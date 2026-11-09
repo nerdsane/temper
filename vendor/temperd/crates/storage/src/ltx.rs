@@ -70,6 +70,23 @@ pub struct ChangeFile {
 }
 
 impl ChangeFile {
+    /// A snapshot holding this database image, as the first file of an actor's history.
+    #[must_use]
+    pub fn of_image(image: &[u8], timestamp_ms: u64) -> Self {
+        let (db_pages, pages) = image_pages(image);
+        let mut sums = PageSums::default();
+        sums.apply(db_pages, &pages);
+        Self {
+            min_txid: 1,
+            txid: 1,
+            timestamp_ms,
+            db_pages,
+            pre_apply: 0,
+            post_apply: sums.rolling(),
+            pages,
+        }
+    }
+
     /// The format's own test: this file holds every page, and stands on its own.
     #[must_use]
     pub const fn snapshot(&self) -> bool {

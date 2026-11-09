@@ -129,6 +129,14 @@ impl ActorRecords {
         };
         Some(fields)
     }
+
+    /// The ids of every stored record of this type.
+    pub fn ids_of(&self, record: &Name) -> impl Iterator<Item = &OpaqueId> {
+        let table = self.tables.get(record).into_iter();
+        let rows = table.flat_map(|table| if let Value::Map(rows) = table { Some(rows) } else { None });
+        rows.flat_map(BTreeMap::keys)
+            .filter_map(|key| if let Value::Id { id, .. } = key { Some(id) } else { None })
+    }
 }
 
 /*@ data { @*/
@@ -373,6 +381,37 @@ pub fn rule_reads_true(
         Some((this, id)) => frame.reading_this(this, id),
         None => frame,
     };
+    let Ok(value) = evaluate(&mut side, expr, &frame) else {
+        return false;
+    };
+    side.may_go_on(&value).unwrap_or(false)
+}
+
+/// Is this expression of a rule across one move true of these tables before it and those after it, as the rule's
+/// own check reads them? What can't be read is not true.
+pub fn step_rule_reads_true(
+    table: &TransitionTable,
+    expr: &Expr,
+    (before, after): (&Tables<Value>, &Tables<Value>),
+    now: &Time,
+    principal: &Principal,
+) -> bool {
+    let server = ServerValues {
+        principal: principal.clone(),
+        commit_time: now.clone(),
+        stored_bytes: None,
+    };
+    let no_keys = InputSchema { keys: Vec::new() };
+    let Ok(input) = no_keys.check_request(&[], &server) else {
+        return false;
+    };
+    let mut side = OnValues::new(MoveFacts {
+        input: &input,
+        now,
+        principal,
+        cause: Cause::Request,
+    });
+    let frame = Frame::over(table.app(), before).reading_next(after);
     let Ok(value) = evaluate(&mut side, expr, &frame) else {
         return false;
     };

@@ -58,7 +58,7 @@ impl ExploreStep for Pairs {
         moves.extend(instance.slots_of(POSTER).map(Move::Post));
     }
 
-    fn pending(&self, state: &Vec<u8>, rows: &mut Vec<PendingRow<Move>>) {
+    fn pending(&self, _: &Instance<Self::Value>, state: &Vec<u8>, rows: &mut Vec<PendingRow<Move>>) {
         for (slot, row) in state.iter().enumerate() {
             let delivers = match *row {
                 SENT => Move::Take(slot),

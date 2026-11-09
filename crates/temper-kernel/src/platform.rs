@@ -38,16 +38,22 @@ use temper_ir::values::Time;
 pub use temper_ir::values::{Int, Name, OpaqueId, Value};
 
 pub use crate::commit::PlatformPosition as LogPosition;
-use crate::commit::{CommitKey, CommitRecord, MoveRequest, WrittenRecord, append_platform_move, commit_time_after};
+use crate::commit::{
+    CommitKey, CommitRecord, MoveRequest, WrittenRecord, append_platform_move, commit_time_after,
+    read_that_did_not_answer,
+};
 use crate::keys::{KeyId, TenantKey, VaultKey};
-use crate::log::{LOG_PREFIX, Reader, put_count, put_text, read_value, write_value};
+use crate::log::{Reader, commit_rows, put_count, put_text, read_value, write_value};
 use crate::outside::OutsideChange;
-use crate::presented::is_a_key_set;
+use crate::presentation::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
+use crate::start::{ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
 /// The actor the cluster's platform log is the log of.
 pub const CLUSTER_LOG: &str = "cluster-platform";
+/// What the read a log's start makes through its own door is told from any caller's by. It commits nothing.
+const START_READ: &str = "a log's start";
 
 /// The names a request's input and a reply's facts use.
 pub mod field {
@@ -569,7 +575,7 @@ impl Facts {
     /// rows before it.
     fn fold(txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut facts = Self::default();
-        for (_, row) in txn.list(LOG_PREFIX, b"", usize::MAX)? {
+        for (_, row) in commit_rows(txn)? {
             let commit = CommitRecord::from_row(&row)?;
             facts.next_position = commit
                 .position
@@ -1369,9 +1375,20 @@ fn made_by(action: PlatformAction, commit: &CommitRecord) -> Fields {
 
 /// Decide and fold for a platform log. It keeps only which log it runs, which the host told it, and that costs
 /// nothing to lose: another instance is told the same.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct PlatformMachine {
     running: Option<RunningScope>,
+    /// What this holder's start read through its door came to.
+    read_at_start: Result<ReadAnswer, StartFailure>,
+}
+
+impl Default for PlatformMachine {
+    fn default() -> Self {
+        Self {
+            running: None,
+            read_at_start: Ok(ReadAnswer::Absent),
+        }
+    }
 }
 
 impl PlatformMachine {
@@ -1385,11 +1402,51 @@ impl PlatformMachine {
     }
 }
 
+/// The key of an ask no caller makes: the start of a digest of what it is, so no caller's key comes near it.
+pub(crate) fn key_named(what: &str) -> u64 {
+    let digest = sha256(what.as_bytes());
+    digest
+        .0
+        .iter()
+        .take(size_of::<u64>())
+        .fold(0, |key, byte| (key << u8::BITS) | u64::from(*byte))
+}
+
 impl ActorMachine for PlatformMachine {
     /// The one machine that runs in no scope, since the cluster's log belongs to no tenant and no app.
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         self.running = running.ok();
         Ok(())
+    }
+
+    /// Reads what this log says of the platform issuer, as the platform. A tenant's log refuses, which shows the
+    /// read path works as well as any answer (S-CLUSTER-03).
+    fn recovered(&mut self, _running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+        let read = PlatformRequest {
+            key: key_named(START_READ),
+            action: PlatformAction::ReadPlatformIssuer,
+            input: Vec::new(),
+            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from("platform")), None),
+            verified_under: None,
+        };
+        let body = read.to_bytes().map_err(|_| StartFailure::RecoveryFailed)?;
+        self.read_at_start = match self.handle(&body, txn) {
+            Err(why) => read_that_did_not_answer(&why, txn)?,
+            Ok(reply) => match PlatformReply::from_bytes(&reply) {
+                Ok(PlatformReply::Found { .. }) => Ok(ReadAnswer::Found),
+                Ok(PlatformReply::Refused {
+                    reason: PlatformRefusal::NoSuch,
+                    ..
+                }) => Ok(ReadAnswer::Absent),
+                Ok(PlatformReply::Refused { .. }) => Ok(ReadAnswer::Refused),
+                Ok(PlatformReply::Applied { .. }) | Err(_) => return Err(StartFailure::RecoveryFailed),
+            },
+        };
+        Ok(())
+    }
+
+    fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
+        self.read_at_start
     }
 
     /// One delivery of a request: what its first delivery committed, if one did, or else one decision, on this

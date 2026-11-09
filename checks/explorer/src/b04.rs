@@ -897,6 +897,7 @@ pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
     a_rule_needing_three_times_is_refused(&tools, log)?;
     a_solver_stops_at_what_is_left(&tools, log)?;
     each_proof_budget_is_refused_by_name(&tools, log)?;
+    crate::gate_checks::run(&tools, log)?;
     mutants_are_rejected_inside_the_budgets("orders", Orders, log);
     mutants_are_rejected_inside_the_budgets("seats", Seats, log);
     mutants_are_rejected_inside_the_budgets("wide", Wide, log);
@@ -918,10 +919,9 @@ pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
         );
     }
     println!(
-        "not yet, so B-04 is not met in full: real corpus apps, since no rule's questions come from an app until the \
-         translation lands and no app reaches the explorer until the one step drives it, so what is here stands in \
-         for them; the explorer's step and a rule's questions being one app's, and admission's own run of these \
-         budgets, which waits on the gate's step that gives each rule its verdict"
+        "not yet, so B-04 is not met in full: real corpus apps here, since those are private and run on the laptop only \
+         (`explorer-check gate-times`), and they are written against the proposed library, which the loader refuses. \
+         What is here is apps the loader takes, through the gate's own second step"
     );
     Ok(())
 }

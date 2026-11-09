@@ -41,7 +41,7 @@ use temperd_ownership::{Activation, Now, Process};
 use temperd_s3::Bucket;
 use temperd_storage::db::LocalDisk;
 use temperd_storage::local::{LocalActors, Slot};
-use temperd_storage::node::IoId;
+use temperd_storage::node::{IoId, Notice};
 use tokio::runtime::{Builder, Handle, Runtime as Tokio};
 use tokio::task::AbortHandle;
 
@@ -111,6 +111,18 @@ pub enum Event {
     Stopped(String),
     /// A planned handoff of this actor finished.
     HandedOff(String),
+    /// This actor's activation hook ended, with what its instance says of its start or why there
+    /// is no instance.
+    StartEnded {
+        actor: String,
+        epoch: u64,
+        ended: Result<Vec<u8>, String>,
+    },
+    /// Storage gave up on this actor here, for this reason.
+    StoreFailed {
+        actor: String,
+        reason: String,
+    },
     /// A call this node's code made through Messaging has ended.
     Finished {
         call: u64,
@@ -231,7 +243,29 @@ impl<A: Actor> Runtime<A> {
             options.execution,
             options.storage,
         );
-        Self::run(&options, bucket, Brain::Engine(Box::new(engine)), None)
+        Self::run(
+            &options,
+            bucket,
+            Brain::Engine(Box::new(engine)),
+            None,
+            Arc::default(),
+        )
+    }
+    /// A node whose actors' code starts with this, for every activation of it here.
+    pub fn start_with(options: Options, bucket: Bucket, given: Arc<A::Given>) -> io::Result<Self> {
+        let engine = Engine::new(
+            options.process,
+            options.address.clone(),
+            options.execution,
+            options.storage,
+        );
+        Self::run(
+            &options,
+            bucket,
+            Brain::Engine(Box::new(engine)),
+            None,
+            given,
+        )
     }
     /// A node that takes part in Messaging. Its code sends with `call`, wherever the actor is. It
     /// records nothing, because `Recorded` is a run of the engine alone.
@@ -252,6 +286,7 @@ impl<A: Actor> Runtime<A> {
             bucket,
             Brain::Router(Box::new(router)),
             Some(messaging),
+            Arc::default(),
         )
     }
     fn run(
@@ -259,6 +294,7 @@ impl<A: Actor> Runtime<A> {
         bucket: Bucket,
         brain: Brain,
         messaging: Option<MessagingOptions>,
+        given: Arc<A::Given>,
     ) -> io::Result<Self> {
         let (to_core, from_all) = mpsc::channel();
         let (to_owner, events) = mpsc::channel();
@@ -286,6 +322,7 @@ impl<A: Actor> Runtime<A> {
             to_core.clone(),
             to_owner.clone(),
             transport,
+            given,
         )?;
         let taken = queued.clone();
         let record = options.record.then(|| recording.clone());
@@ -503,12 +540,15 @@ struct Executor<A: Actor> {
     restore: Lane,
     to_core: Sender<Msg<A>>,
     to_owner: Sender<Event>,
+    /// What this node's program starts its actors' code with.
+    given: Arc<A::Given>,
     instances: BTreeMap<String, A>,
     parked: BTreeMap<u64, (String, A)>,
     /// The database of each handler that has yet to commit or roll back.
     finishing: BTreeMap<u64, Arc<Slot>>,
     tasks: BTreeMap<u64, AbortHandle>,
     transport: Option<net::Transport>,
+    seam: bool,
 }
 
 fn pool(name: &str, threads: usize) -> io::Result<Tokio> {
@@ -526,6 +566,7 @@ impl<A: Actor> Executor<A> {
         to_core: Sender<Msg<A>>,
         to_owner: Sender<Event>,
         transport: Option<net::Transport>,
+        given: Arc<A::Given>,
     ) -> io::Result<Self> {
         let node = options.process.node;
         Ok(Self {
@@ -551,11 +592,13 @@ impl<A: Actor> Executor<A> {
             restore: Lane::new(&format!("temperd-restore-{node}"), options.threads.restore)?,
             to_core,
             to_owner,
+            given,
             instances: BTreeMap::new(),
             parked: BTreeMap::new(),
             finishing: BTreeMap::new(),
             tasks: BTreeMap::new(),
             transport,
+            seam: options.execution.seam,
         })
     }
     fn control(&self) -> Handle {
@@ -721,13 +764,29 @@ impl<A: Actor> Executor<A> {
             Output::Wake { actor, entry } => {
                 let _ = self.to_core.send(Msg::Input(Input::Wake { actor, entry }));
             }
+            Output::StartEnded { activation, ended } => {
+                let _ = self.to_owner.send(Event::StartEnded {
+                    actor: activation.actor,
+                    epoch: activation.epoch,
+                    ended,
+                });
+            }
+            Output::Notice(Notice::Failed { activation, reason }) => {
+                let _ = self.to_owner.send(Event::StoreFailed {
+                    actor: activation.actor,
+                    reason,
+                });
+            }
             Output::Owner(_)
             | Output::Notice(_)
             | Output::Held { .. }
             | Output::GaveUp { .. }
             | Output::WakeRefused { .. }
             | Output::WakeMoved { .. }
-            | Output::EntryTaken { .. } => {}
+            | Output::EntryTaken { .. }
+            | Output::PointerWanted { .. }
+            | Output::StartHook { .. }
+            | Output::Confirmed { .. } => {}
         }
     }
 
@@ -958,24 +1017,29 @@ impl<A: Actor> Executor<A> {
             }
         };
         let hook_slot = slot.clone();
+        let given = self.given.clone();
         let hook = spawn::task(&self.handlers(), async move {
-            let built = run::activate::<A>(Ctx::hook(hook_actor, epoch, slot)).await;
+            let built = run::activate::<A>(given, Ctx::hook(hook_actor, epoch, slot)).await;
             (built, run::read_change(&hook_slot))
         });
         self.tasks.insert(work, hook.abort_handle());
         let to_core = self.to_core.clone();
         spawn::task(&self.control(), async move {
             let (result, instance) = match hook.await {
-                Ok((Ok(Ok(instance)), Ok(change))) => (Ok(change), Some((actor, instance))),
+                Ok((Ok(Ok(instance)), Ok(change))) => {
+                    let said = instance.said_at_start();
+                    (Ok((change, said)), Some((actor, instance)))
+                }
                 Ok((_, Err(error)) | (Ok(Err(error)), _)) => (Err(error), None),
                 Ok((Err(Panicked(error)), _)) => (Err(error), None),
                 Err(_) => (Err("the activation hook was cancelled".to_owned()), None),
             };
             let done = match result {
-                Ok(change) => Done::Built {
+                Ok((change, said)) => Done::Built {
                     work,
                     activation,
                     change,
+                    said,
                 },
                 Err(error) => Done::BuildFailed {
                     work,

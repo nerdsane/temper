@@ -40,15 +40,20 @@ const HEX_DIGITS: [char; 16] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Hash(pub [u8; START.len() * size_of::<u32>()]);
 
+/// These bytes in lower-case hex.
+pub(crate) fn hex_of(bytes: &[u8]) -> String {
+    let mut text = String::new();
+    for byte in bytes {
+        text.extend(HEX_DIGITS.get(usize::from(byte >> 4)));
+        text.extend(HEX_DIGITS.get(usize::from(byte & 0x0f)));
+    }
+    text
+}
+
 impl Hash {
     /// The hash in lower-case hex.
     pub fn hex(&self) -> String {
-        let mut text = String::new();
-        for byte in self.0 {
-            text.extend(HEX_DIGITS.get(usize::from(byte >> 4)));
-            text.extend(HEX_DIGITS.get(usize::from(byte & 0x0f)));
-        }
-        text
+        hex_of(&self.0)
     }
 }
 

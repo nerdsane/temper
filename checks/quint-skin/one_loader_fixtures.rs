@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use temper_check::loader::{Admitted, BundleFile, LoadRefusal, load};
+use temper_check::loader::{Admitted, BundleFile, LoadRefusal, generate_marked_part, load};
 use temper_check::loader_checks::{Ceilings, LoaderRefusal, Problem};
 use temper_ir::limits::Milliseconds;
 use temper_quint::{Reason, Refusal};
@@ -111,11 +111,15 @@ fn main() -> ExitCode {
         Err(LoadRefusal::Spec(Refusal { reason: Reason::RepeatedName, .. })) => {}
         other => broken.push(format!("a pasted module that takes the app's own name: {}", said(&other))),
     }
-    let record = spec.replacen("{ name: \"Customer\", status: \"status\" }", "{ name: \"Item\", status: \"status\" }", 1);
-    match load(&spec_is(record), &CEILINGS) {
-        Err(LoadRefusal::Spec(_)) => {}
-        Err(LoadRefusal::Checks(LoaderRefusal { problem: Problem::Repeated(_), .. })) => {}
-        other => broken.push(format!("a pasted record that takes the app's own name: {}", said(&other))),
+    // Customer's table and its id go under the Item it now says it is, and its marked part is written as the tool
+    // would, so nothing is left for the loader to refuse but the repeat.
+    let record = spec
+        .replace("CustomerId", "ItemId")
+        .replacen("{ name: \"Customer\", status: \"status\" }", "{ name: \"Item\", status: \"status\" }", 1);
+    match generate_marked_part(&record).map(|written| load(&spec_is(written), &CEILINGS)) {
+        Ok(Err(LoadRefusal::Checks(LoaderRefusal { problem: Problem::Repeated(name), .. }))) if name.as_str() == "Item" => {}
+        Ok(other) => broken.push(format!("a pasted record that takes the app's own name: {}", said(&other))),
+        Err(refusal) => broken.push(format!("a pasted record has no marked part to write: {refusal:?}")),
     }
 
     // A move under the name of the kernel's own commits, which its log would read as the kernel's.
@@ -169,6 +173,7 @@ fn main() -> ExitCode {
         other => broken.push(format!("a person written in a spec: {}", said(&other))),
     }
 
+    println!("one-loader: not yet: serve decoding stored IR with the IR crate's one decoder, which waits on S-IR-03's encoder of the whole App");
     if broken.is_empty() {
         println!("one-loader: fixtures ok");
         return ExitCode::SUCCESS;

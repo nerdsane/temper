@@ -1,6 +1,6 @@
 //! The real journal and the real load decision on fixture verdicts (C-15), and what a tool run for admission
-//! is given (S-VERIFY-07). Today's admission refuses a bundle the loader takes at the next step, since the
-//! verifier has not landed, so these records are made here, and then go through the only code that writes one
+//! is given (S-VERIFY-07). Today's admission gives no bundle an admitting record, since the steps after its rules'
+//! verdicts have not landed, so these records are made here, and then go through the only code that writes one
 //! and the only code that decides on one. The serving binary has no crate yet, so this reads the store as it
 //! will, through the I/O crate.
 //! Prints each finding on a line and exits 1 if there is one.
@@ -36,9 +36,10 @@ use temper_quint::library::TEXT as LIBRARY;
 /// new values take a new version, in `THIS_RELEASE` or `IR_VERSION`, which re-admits every app (S-EVOLVE-12),
 /// and a new row here, so a new hash under an old version fails. A checker whose code moved with its table
 /// unchanged takes a new version too, under the same hash.
-const CHECKER_RELEASES: [(u64, &str); 2] = [
+const CHECKER_RELEASES: [(u64, &str); 3] = [
     (1, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
     (2, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
+    (3, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
 ];
 const BUDGET_RELEASES: [(u64, &str); 2] = [
     (1, "4fa25804a24e8ffe9e6c878d0a36ff51401a07d0f9eefd8d63c5417f2ce98da5"),

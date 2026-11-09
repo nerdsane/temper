@@ -114,6 +114,24 @@ scenario=timer_runs_with_no_faults_at_all seed=0 commit=a2201cf974ee6360c80dc7f6
 scenario=timer_give_up_is_recorded seed=0 commit=a2201cf974ee6360c80dc7f697d58dd8f887a201 assertion=a timer gave up and its actor holds no record of it
 scenario=timer_is_delivered_while_set seed=154 commit=a2201cf974ee6360c80dc7f697d58dd8f887a201 assertion=timers set and answered that never ran: ["t2", "t3"], in 19387937 ms
 
+## A request that goes again
+
+`timer_give_up_is_recorded` sent its one request once, so on seed 373 it failed with nothing tested, at the first commit below. No node had stopped: at that seed's 3 s lease the node's read of the owner record outlasted its 600 ms deadline with the reply on its way, so the ownership core failed the read and refused the message as fenced, and a caller that asked for no wait heard that no handler ran. The request now goes again if it is not answered. The other two ran at the commit that holds a timer's record back, each on its own assertion.
+
+scenario=timer_give_up_is_recorded seed=373 commit=3ad38a68cb6bf509585b7526f8d2dc5b1162c808 assertion=the timer never gave up: nothing tested
+scenario=timer_give_up_is_recorded seed=0 commit=14b9a71569c6bad90315d4a5b220888cc5f0ba6b assertion=a timer gave up and its actor holds no record of it
+scenario=timer_give_up_is_recorded seed=373 commit=14b9a71569c6bad90315d4a5b220888cc5f0ba6b assertion=a timer gave up and its actor holds no record of it
+
+The same again at the commit below, once a file the timer scenarios share took rustfmt's form, with the same record held back.
+
+scenario=timer_give_up_is_recorded seed=0 commit=6fce4e936fbb32c9c2a8adcc6490c97341977a2a assertion=a timer gave up and its actor holds no record of it
+scenario=timer_give_up_is_recorded seed=373 commit=6fce4e936fbb32c9c2a8adcc6490c97341977a2a assertion=a timer gave up and its actor holds no record of it
+
+The same again at the commit below, past main's change to the scenarios crate, with the same record held back.
+
+scenario=timer_give_up_is_recorded seed=0 commit=485191b8242aec18c771ac05a6ef7a563e48af83 assertion=a timer gave up and its actor holds no record of it
+scenario=timer_give_up_is_recorded seed=373 commit=485191b8242aec18c771ac05a6ef7a563e48af83 assertion=a timer gave up and its actor holds no record of it
+
 ## A wake on main's simulator, and on the real machine
 
 Merging main changed what these scenarios share, so each needed a new red, from main's `temper-v2 dst`. The wake scenarios and timer_is_delivered_through_network_faults also moved from `Sample` and a wrapper of their own to the real machine through `MachineFrom`, which edited their files. By then main had landed a fix of its own, so the commit below puts back both places that send a wake on: a scan's wake loops back to its own node, and a load's refusal sends nothing further. These ran on a build workspace, through `ws-run`, so the simulator's record of them is in that workspace's clone. Each failed on its own assertion on all of seeds 0 to 19, but timer_is_delivered_while_set, which failed on seeds 53, 58, 61 and 193 of 0 to 299.

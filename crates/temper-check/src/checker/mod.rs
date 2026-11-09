@@ -27,6 +27,7 @@
 mod apply;
 mod arith;
 pub mod basis;
+mod coefficients;
 pub use temper_ir::hash;
 mod lean;
 pub mod schema;
@@ -43,11 +44,11 @@ use temper_ir::errors::LimitReached;
 use temper_ir::limits::{Count, DepthLeft, RECURSION};
 use temper_step::terms::{BOOL, Op, TermError, TermId, Terms};
 
-use apply::{Context, apply_computed};
+use apply::{Context, apply_proved};
 use hash::Hash;
-use schema::apply_schema;
+use schema::apply_row;
 use steps::Steps;
-use table::{CheckerId, Form, row_named, this_checker};
+use table::{CheckerId, Computed, Form, row_named, this_checker};
 use text::{Sexp, TermReader, read_question, read_sexps};
 use verdict::ProofAccepted;
 
@@ -311,6 +312,54 @@ proof fn lemma_lookup_in(lines: Seq<(nat, Tm)>, i: nat)
     }
 }
 
+/// A list of visible steps is what `premisesOf` gives.
+proof fn lemma_premises_of(s: State, numbers: Seq<nat>, ts: Seq<Tm>)
+    requires
+        numbers.len() == ts.len(),
+        forall|i: int| 0 <= i < numbers.len() ==> visible(s, #[trigger] numbers[i]) == Some(ts[i]),
+    ensures
+        premises_of(s, numbers) == Some(ts),
+    decreases numbers.len(),
+{
+    if numbers.len() > 0 {
+        let (n, t) = (numbers.drop_first(), ts.drop_first());
+        assert forall|i: int| 0 <= i < n.len() implies visible(s, #[trigger] n[i]) == Some(t[i]) by {
+            assert(n[i] == numbers[i + 1]);
+            assert(t[i] == ts[i + 1]);
+        }
+        lemma_premises_of(s, n, t);
+        assert(visible(s, numbers[0]) == Some(ts[0]));
+        assert(seq![ts[0]] + t =~= ts);
+    }
+}
+
+/// `cong` asks only whether each variable is free in some open scope, so which order they are read in makes no
+/// difference, and no other row asks.
+proof fn lemma_lean_rule_reads_any_order(
+    rule: Computed,
+    sig: Sig,
+    open: Seq<Tm>,
+    frames: Seq<Tm>,
+    lemmas: Map<String, Seq<Tm>>,
+    ps: Seq<Tm>,
+    given: Seq<Arg>,
+    args: Seq<Tm>,
+)
+    requires
+        frames =~= open.reverse(),
+    ensures
+        computed_conclude(rule, sig, open, lemmas, ps, given, args) == computed_conclude(rule, sig, frames, lemmas, ps, given, args),
+{
+    if rule is Cong && args.len() == 1 && args[0] is Quant {
+        let vs = args[0]->Quant_1;
+        assert((forall|i: int, j: int| 0 <= i < vs.len() && 0 <= j < open.len() ==> !has_free(#[trigger] vs[i], #[trigger] open[j]))
+            == (forall|i: int, j: int| 0 <= i < vs.len() && 0 <= j < frames.len() ==> !has_free(#[trigger] vs[i], #[trigger] frames[j]))) by {
+            assert forall|j: int| 0 <= j < frames.len() implies #[trigger] frames[j] == open[open.len() - 1 - j] by {}
+            assert forall|j: int| 0 <= j < open.len() implies #[trigger] open[j] == frames[frames.len() - 1 - j] by {}
+        }
+    }
+}
+
 /// What a scope's lookup finds is on one of its lines.
 proof fn lemma_frames_lookup_in(frames: Seq<Frame>, i: nat)
     requires
@@ -410,6 +459,32 @@ impl<'t, 'l> Judge<'t, 'l> {
     /// What this id stands for.
     spec fn tree_of(&self, id: TermId) -> Tm {
         self.terms.tm(id)
+    }
+
+    /// These ids are the arena's.
+    spec fn holds_all(&self, ids: Seq<TermId>) -> bool {
+        self.terms.all_held(ids)
+    }
+
+    /// The trees these ids stand for.
+    spec fn trees_of(&self, ids: Seq<TermId>) -> Seq<Tm> {
+        self.terms.tms(ids)
+    }
+
+    /// What is open here, as Lean's `opens` says it, innermost first. A rule asks only whether a variable is free in
+    /// one of them, so their order makes no difference.
+    proof fn lemma_opens_say(&self, open: Seq<TermId>)
+        requires
+            self.mirrors(),
+            open.len() == self.shown.scopes@.len(),
+            forall|at: int| 0 <= at < open.len() ==> open[at] == #[trigger] self.shown.scopes@[at].assumption,
+        ensures
+            opens(self.state@) =~= self.trees_of(open).reverse(),
+    {
+        assert forall|k: int| 0 <= k < self.state@.frames.len() implies opens(self.state@)[k] == self.trees_of(open).reverse()[k] by {
+            assert(self.scope_of(k) == self.shown.scopes@[self.shown.scopes@.len() - 1 - k]);
+            assert(self.terms.holds(self.scope_of(k).assumption));
+        }
     }
 
     /// What these question's facts say.
@@ -958,6 +1033,190 @@ impl<'t, 'l> Judge<'t, 'l> {
         self.conclude(name, implication)
     }
 
+    /// What each of these visible steps concluded.
+    fn premises(&self, names: &[&'t str]) -> Result<Vec<TermId>, Why> /*@ named found @*/
+    /*@
+        requires
+            self.mirrors(),
+        ensures
+            found matches Ok(concluded) ==> {
+                &&& self.holds_all(concluded@)
+                &&& forall|i: int| 0 <= i < names@.len() ==> self.numbers@.contains_key(#[trigger] names@[i])
+                &&& premises_of(self.state@, names@.map_values(|name: &'t str| self.numbers@[name])) == Some(self.trees_of(concluded@))
+            },
+    @*/ {
+        /*@
+        let ghost numbers = names@.map_values(|name: &'t str| self.numbers@[name]);
+        proof { assert(numbers.skip(0) =~= numbers); }
+        @*/
+        let mut concluded: Vec<TermId> = Vec::new();
+        let mut at: usize = 0;
+        while at < names.len()
+        /*@
+            invariant
+                self.mirrors(),
+                0 <= at <= names@.len(),
+                numbers == names@.map_values(|name: &'t str| self.numbers@[name]),
+                self.holds_all(concluded@),
+                forall|i: int| 0 <= i < at ==> self.numbers@.contains_key(#[trigger] names@[i]),
+                concluded@.len() == at,
+                forall|i: int| 0 <= i < at ==> visible(self.state@, numbers[i]) == Some(self.tree_of(#[trigger] concluded@[i])),
+            decreases names@.len() - at,
+        @*/
+        {
+            /*@ let ghost was = concluded@; @*/
+            let Some(held) = names.get(at) else {
+                return Err(Why::PremisesDoNotFit);
+            };
+            let name = *held;
+            let one = self.premise(name)?;
+            concluded.push(one);
+            at = at.saturating_add(1);
+            /*@
+            proof {
+                assert forall|i: int| 0 <= i < concluded@.len() implies self.holds_term(#[trigger] concluded@[i]) by {
+                    if i < was.len() {
+                        assert(concluded@[i] == was[i]);
+                    }
+                }
+                assert forall|i: int| 0 <= i < at implies visible(self.state@, numbers[i]) == Some(self.tree_of(#[trigger] concluded@[i])) by {
+                    if i < was.len() {
+                        assert(concluded@[i] == was[i]);
+                    }
+                }
+            }
+            @*/
+        }
+        /*@
+        proof {
+            lemma_premises_of(self.state@, numbers, self.trees_of(concluded@));
+        }
+        @*/
+        Ok(concluded)
+    }
+
+    /// What this row, written by hand, concludes on what a step gives, if it is a formula.
+    fn by_computed(
+        &mut self,
+        rule: Computed,
+        given_premises: &[TermId],
+        given_args: &[Arg],
+        lemmas: &BTreeMap<String, Vec<TermId>>,
+    ) -> Result<TermId, Why> /*@ named made @*/
+    /*@
+        requires
+            old(self).mirrors(),
+            old(self).holds_all(given_premises@),
+            args_held(*old(self).terms, given_args@),
+            vstd::std_specs::btree::key_obeys_cmp_spec::<String>(),
+            forall|hash: String| #[trigger] lemmas@.contains_key(hash) ==> old(self).holds_all(lemmas@[hash]@),
+        ensures
+            made is Ok ==> final(self).mirrors(),
+            made is Ok ==> old(self).terms.keeps(final(self).terms),
+            made is Ok ==> final(self).shown == old(self).shown,
+            made is Ok ==> final(self).state == old(self).state,
+            made is Ok ==> final(self).numbers == old(self).numbers,
+            made is Ok ==> final(self).facts == old(self).facts,
+            made matches Ok(c) ==> {
+                &&& final(self).holds_term(c)
+                &&& sort_of(final(self).terms.sig(), final(self).tree_of(c)) == Some(BOOL)
+                &&& computed_conclude(
+                    rule,
+                    old(self).terms.sig(),
+                    opens(old(self).state@),
+                    lemmas@.map_values(|facts: Vec<TermId>| old(self).trees_of(facts@)),
+                    old(self).trees_of(given_premises@),
+                    given_args@,
+                    arg_trees(*old(self).terms, given_args@),
+                ) == Some(final(self).tree_of(c))
+            },
+    @*/ {
+        /*@ let ghost before = *self; @*/
+        let open = self.shown.open_assumptions();
+        /*@
+        proof {
+            assert forall|i: int| 0 <= i < open@.len() implies self.terms.holds(#[trigger] open@[i]) by {
+                assert(open@[i] == self.shown.scopes@[i].assumption);
+                let k = open@.len() - 1 - i;
+                assert(self.scope_of(k) == self.shown.scopes@[i]);
+                assert(self.terms.holds(self.scope_of(k).assumption));
+            }
+        }
+        @*/
+        let context = Context {
+            open_assumptions: open.as_slice(),
+            lemmas,
+        };
+        let concluded = apply_proved(self.terms, rule, given_premises, given_args, &context)?;
+        /*@
+        proof {
+            self.lemma_terms_grew(before);
+            before.lemma_opens_say(open@);
+            lemma_lean_rule_reads_any_order(rule, before.terms.sig(), before.terms.tms(open@), opens(before.state@),
+                lemmas@.map_values(|facts: Vec<TermId>| before.trees_of(facts@)), before.trees_of(given_premises@), given_args@, arg_trees(*before.terms, given_args@));
+        }
+        @*/
+        // `reordering` and `chain_m_resolution` return their argument, of any sort. What is no formula
+        // is no conclusion, as Lean's checker has it.
+        if self.terms.sort_of(concluded)? != BOOL {
+            return Err(Why::Term(TermError::IllSorted));
+        }
+        Ok(concluded)
+    }
+
+    /// What this row of data concludes on what a step gives, if it is a formula.
+    fn by_row<'r>(
+        &mut self,
+        var_sexps: &[Sexp<'r>],
+        premise_shapes: &[Sexp<'r>],
+        arg_shapes: &[Sexp<'r>],
+        conclusions: &[Sexp<'r>],
+        given_premises: &[TermId],
+        given_args: &[Arg],
+    ) -> Result<TermId, Why> /*@ named made @*/
+    /*@
+        requires
+            old(self).mirrors(),
+            old(self).holds_all(given_premises@),
+            args_held(*old(self).terms, given_args@),
+        ensures
+            made is Ok ==> final(self).mirrors(),
+            made is Ok ==> old(self).terms.keeps(final(self).terms),
+            made is Ok ==> final(self).shown == old(self).shown,
+            made is Ok ==> final(self).state == old(self).state,
+            made is Ok ==> final(self).numbers == old(self).numbers,
+            made is Ok ==> final(self).facts == old(self).facts,
+            made matches Ok(c) ==> {
+                &&& final(self).holds_term(c)
+                &&& sort_of(final(self).terms.sig(), final(self).tree_of(c)) == Some(BOOL)
+                &&& lean::row_text_apply(
+                    var_sexps@,
+                    premise_shapes@,
+                    arg_shapes@,
+                    conclusions@,
+                    old(self).terms.sig(),
+                    old(self).trees_of(given_premises@),
+                    arg_trees(*old(self).terms, given_args@),
+                ) == Some(final(self).tree_of(c))
+            },
+    @*/ {
+        /*@ let ghost before = *self; @*/
+        let concluded = apply_row(
+            self.terms,
+            var_sexps,
+            premise_shapes,
+            arg_shapes,
+            conclusions,
+            given_premises,
+            given_args,
+        )?;
+        /*@ proof { self.lemma_terms_grew(before); } @*/
+        if self.terms.sort_of(concluded)? != BOOL {
+            return Err(Why::Term(TermError::IllSorted));
+        }
+        Ok(concluded)
+    }
+
     /// The token a proof earns, if it has ended as a proof must.
     fn earned(&self, names_this_obligation: bool) -> Option<ProofAccepted> /*@ named token @*/
     /*@
@@ -1041,11 +1300,11 @@ impl<'t> Run<'t, '_> {
 
     fn rule_conclusion(&mut self, rule: &str, premises: &[Sexp<'t>], args: &[Sexp<'_>]) -> Result<TermId, Why> {
         let row = row_named(rule).ok_or(Why::UnknownRule)?;
-        let mut given_premises = Vec::new();
+        let mut names = Vec::new();
         for premise in premises {
-            let premise = premise.word().ok_or(Why::Malformed)?;
-            given_premises.push(self.judge.premise(premise)?);
+            names.push(premise.word().ok_or(Why::Malformed)?);
         }
+        let given_premises = self.judge.premises(&names)?;
         let mut given_args = Vec::new();
         for arg in args {
             given_args.push(self.argument(arg)?);
@@ -1056,29 +1315,25 @@ impl<'t> Run<'t, '_> {
                 premises,
                 args,
                 conclusion,
-            } => apply_schema(
-                self.judge.terms,
-                vars,
-                premises,
-                args,
-                conclusion,
-                &given_premises,
-                &given_args,
-            )?,
+            } => {
+                let var_sexps = read_sexps(vars)?;
+                let premise_shapes = read_sexps(premises)?;
+                let arg_shapes = read_sexps(args)?;
+                let conclusions = read_sexps(conclusion)?;
+                self.judge.by_row(
+                    &var_sexps,
+                    &premise_shapes,
+                    &arg_shapes,
+                    &conclusions,
+                    &given_premises,
+                    &given_args,
+                )?
+            }
             Form::Computed { rule, .. } => {
-                let open = self.judge.shown.open_assumptions();
-                let context = Context {
-                    open_assumptions: &open,
-                    lemmas: &self.lemma_facts,
-                };
-                apply_computed(self.judge.terms, rule, &given_premises, &given_args, &context)?
+                self.judge
+                    .by_computed(rule, &given_premises, &given_args, &self.lemma_facts)?
             }
         };
-        // `reordering` and `chain_m_resolution` return their argument, of any sort. What is no formula
-        // is no conclusion, as Lean's checker has it.
-        if self.judge.terms.sort_of(concluded)? != BOOL {
-            return Err(Why::Term(TermError::IllSorted));
-        }
         self.steps.push(TracedStep {
             rule: row.name,
             premises: given_premises,

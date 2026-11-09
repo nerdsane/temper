@@ -16,7 +16,7 @@ use temper_ir::limits::{Bytes, DepthLeft, RECURSION};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Value};
 use temper_step::Planned;
 
-use crate::MachineError;
+use crate::{MachineError, Row, Txn};
 
 /// The version of the log's one schema (S-LOG-04), the first thing in every commit row. A row of any other
 /// version is refused, never read as this one. Every actor's log holds this form, a kernel-run actor's and a
@@ -28,9 +28,17 @@ pub const LOG_SCHEMA_VERSION: &[u8] = b"1";
 /// for its own test actor's.
 pub const LOG_PREFIX: &[u8] = b"commit/";
 
+/// Every row of the dedup index starts with this: its rows are the log's, each holding its commit's entry.
+pub const DEDUP_PREFIX: &[u8] = LOG_PREFIX;
+
 /// The key of the commit row at this position of the actor's log.
 pub fn log_key(position: u64) -> Vec<u8> {
     format!("commit/{position:020}").into_bytes()
+}
+
+/// Every commit row of this actor's log, in position order, as this transaction sees them.
+pub(crate) fn commit_rows(txn: &mut impl Txn) -> Result<Vec<Row>, MachineError> {
+    txn.list(LOG_PREFIX, b"", usize::MAX)
 }
 
 impl From<InputError> for MachineError {
@@ -217,9 +225,13 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Reads what [`put_schema_version`] writes, and refuses any other version.
+    /// Reads what [`put_schema_version`] writes, and refuses any other version. The version is held only there:
+    /// the row must start with what it writes, and the length that goes first keeps a longer version out.
     pub(crate) fn schema_version(&mut self) -> Result<(), InputError> {
-        if self.take::<Vec<u8>>()? == LOG_SCHEMA_VERSION {
+        let mut ours = Vec::new();
+        put_schema_version(&mut ours);
+        if self.bytes.get(self.at..).is_some_and(|rest| rest.starts_with(&ours)) {
+            self.at = self.at.saturating_add(ours.len());
             Ok(())
         } else {
             Err(malformed("a commit row's schema version"))

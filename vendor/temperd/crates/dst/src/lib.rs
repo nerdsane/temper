@@ -12,6 +12,7 @@
 mod audit;
 mod bucket;
 mod checks;
+mod conditions;
 mod disk;
 pub mod exec;
 pub mod execution_mbt;
@@ -35,6 +36,7 @@ pub mod timers_scenarios;
 pub use audit::{Audit, Call, Ended};
 pub use bucket::{MemoryBucket, sha256_base64};
 pub use checks::{ProbeBits, all_probes, messaging_probes, timer_probes};
+pub use conditions::Bitten;
 pub use disk::local_disk;
 pub use schedule::{Schedule, stream_seed};
 
@@ -219,6 +221,38 @@ pub enum Step {
     NetCopy(u64),
     /// A frame reaches its node ahead of earlier ones on its connection.
     NetPass(u64),
+    /// From now on each commit's trip to the store costs more, drawn from this seed.
+    SlowStore(u64),
+    /// From now on each frame costs more, drawn from this seed.
+    SlowNetwork(u64),
+    /// A read of the bucket reaches its process with only the first part of what it holds.
+    TearRead(IoId),
+    /// This piece of disk work runs on a disk whose reads fail part way through.
+    TearDiskWork(u64, u64),
+    /// This node's disk has no room at all, for so long on the run's clock if it says.
+    NoRoom(u64, Option<u64>),
+    /// This node's disk has room again.
+    FreeDisk(u64),
+    /// This node keeps this actor loaded, however long it is idle, until it lets it go.
+    Pin(u64, String),
+    /// This node lets this actor go as soon as it has nothing to do.
+    LetGo(u64, String),
+    /// The machine on this node has adopted this change for this app. Its memory of that outlives
+    /// the process, as the start hook's read of the pointer does.
+    Adopt {
+        node: u64,
+        app: String,
+        change: u64,
+    },
+    /// This process takes that node's lease away.
+    Revoke {
+        by: u64,
+        node: u64,
+    },
+    /// Whoever took this node's lease away tells it.
+    Revoked(u64),
+    /// These operations reach the bucket from outside any node.
+    Outside(Vec<Operation>),
     /// These nodes reach no others, and the others reach none of them. No nodes ends the split.
     NetSplit(Vec<u64>),
     /// This frame, and those behind it on its connection, wait until this time on global time.
@@ -430,11 +464,13 @@ impl Runner {
 }
 
 #[derive(Debug)]
-struct Host<A> {
+struct Host<A: Actor> {
     node: Runner,
     local: LocalActors,
     exec: exec::Exec<A>,
     clock: Arc<NodeClock>,
+    /// What this node's program started its actors' code with.
+    given: Arc<A::Given>,
     paused: bool,
     /// The test actor's log as of its last commit here, read from the real database.
     views: BTreeMap<String, Vec<u64>>,
@@ -444,8 +480,10 @@ struct Host<A> {
     paused_at_ms: u64,
     /// The log's generation at the capturer's last look, read from its file header.
     log_generation: BTreeMap<String, Vec<u8>>,
+    /// How many reads this node's disk had served when this process booted.
+    disk_reads_at_boot: u64,
 }
-impl<A> Host<A> {
+impl<A: Actor> Host<A> {
     /// Storage wants a capture, and the database it would read is here.
     fn wants_capture(&self, actor: &str) -> bool {
         self.node.wants_capture(actor) && self.local.has(actor)
@@ -471,6 +509,10 @@ struct Flight {
     /// How many steps had run when this was sent, or for a later page of a listing,
     /// when its first page was sent.
     sent_at: usize,
+    /// The run's clock when this was sent.
+    sent_wall: u64,
+    /// What a slow store charges for this trip.
+    store_price: u64,
 }
 
 /// Fields drop in order: connections close before their disks go, and the run ends last.
@@ -481,6 +523,8 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     /// Each node's disk and clock outlive its processes.
     disks: BTreeMap<u64, SimDisk>,
     clocks: BTreeMap<u64, Arc<NodeClock>>,
+    /// What every life of every node's program starts its actors' code with.
+    given: Arc<A::Given>,
     bucket: MemoryBucket,
     /// Each actor's owner record, as it read when the bucket had seen this many changes.
     owners_read: RefCell<BTreeMap<String, (u64, Option<Owner>)>>,
@@ -493,6 +537,8 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     config: temperd_storage::Config,
     /// When each object landed, in steps.
     landed_at: BTreeMap<String, usize>,
+    /// When the bucket took each object, on its own clock, as an object's last-modified time says.
+    landed_ms: BTreeMap<String, u64>,
     /// Uploads whose last attempt reported a failure, and ones that met a conflict.
     failed_puts: BTreeSet<(Process, String)>,
     conflicted: BTreeSet<(Process, String)>,
@@ -513,6 +559,10 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     exec_tuning: Option<exec::ExecTuning>,
     /// Nodes booted from now on run a router under these limits.
     messaging_tuning: Option<messaging::MessagingTuning>,
+    /// What each node's machine has adopted, which outlives its processes.
+    adopted: BTreeMap<u64, Vec<(String, u64)>>,
+    /// The conditions this run is under.
+    conditions: conditions::Conditions,
     /// The simulated network, and what the senders saw of it.
     pub net: net::Net,
     pub sends: messaging::SendAudit,
@@ -602,6 +652,7 @@ impl<A: Actor> Cluster<A> {
             nodes: BTreeMap::new(),
             disks: BTreeMap::new(),
             clocks: BTreeMap::new(),
+            given: Arc::default(),
             bucket: MemoryBucket::default(),
             owners_read: RefCell::default(),
             probes_noted: BTreeMap::new(),
@@ -611,6 +662,7 @@ impl<A: Actor> Cluster<A> {
             fault: None,
             config: temperd_storage::Config::default(),
             landed_at: BTreeMap::new(),
+            landed_ms: BTreeMap::new(),
             failed_puts: BTreeSet::new(),
             conflicted: BTreeSet::new(),
             built_seq: BTreeMap::new(),
@@ -622,6 +674,8 @@ impl<A: Actor> Cluster<A> {
             checkpoint_ran: false,
             exec_tuning: None,
             messaging_tuning: None,
+            adopted: BTreeMap::new(),
+            conditions: conditions::Conditions::default(),
             net: net::Net::default(),
             sends: messaging::SendAudit::default(),
             next_commit_frames: None,
@@ -685,6 +739,10 @@ impl<A: Actor> Cluster<A> {
                     .actors()
                     .any(|a| !h.node.status(&a.actor).active)
         })
+    }
+    /// What every node booted from here on starts its actors' code with.
+    pub fn start_nodes_with(&mut self, given: Arc<A::Given>) {
+        self.given = given;
     }
     /// How many processes this node has had.
     #[must_use]
@@ -841,12 +899,30 @@ impl<A: Actor> Cluster<A> {
             .collect();
         Ok(replay::rebuild_state(&files)?.map(|state| state.log))
     }
+    /// The bucket's copy of this actor's change files rots, and its owner record stays. Says how many files did.
+    pub fn rot_stored_files(&mut self, actor: &str) -> usize {
+        let prefix = actor_prefix(actor);
+        self.bucket
+            .rot(&prefix, |key| replay::parse_file_key(key).is_some())
+    }
     /// Every object in the bucket under this prefix, as stored.
     pub fn stored_objects<'a>(
         &'a self,
         prefix: &'a str,
     ) -> impl Iterator<Item = (&'a str, &'a [u8])> {
         self.bucket.under(prefix)
+    }
+    /// The objects under this prefix that the bucket held at this time on its own clock, if it has
+    /// deleted none of them since.
+    pub fn stored_by<'a>(
+        &'a self,
+        prefix: &'a str,
+        at_ms: u64,
+    ) -> impl Iterator<Item = (&'a str, &'a [u8])> {
+        let by_then = move |key: &str| self.landed_ms.get(key).is_some_and(|ms| *ms <= at_ms);
+        self.bucket
+            .under(prefix)
+            .filter(move |(key, _)| by_then(key))
     }
     /// What the bucket's change files add up to, read by the replay's own parser.
     pub fn stored_files(&self) -> Result<StoredFiles, String> {
@@ -1186,24 +1262,34 @@ impl<A: Actor> Cluster<A> {
                 Ok(())
             }
             Step::Advance(ms) => {
-                self.wall = self.wall.saturating_add(ms);
-                for h in self.nodes.values() {
-                    h.clock.wall_ms.fetch_add(ms, Ordering::Relaxed);
-                    if !h.paused {
-                        h.clock.mono_ms.fetch_add(ms, Ordering::Relaxed);
-                    }
-                }
+                self.advance(ms);
                 Ok(())
             }
             Step::SkewWall(n, delta) => {
                 self.audit.timers.skewed = true;
+                let limit = self.skew_limit_ms();
+                let run_wall = self.wall;
                 let h = self.nodes.get(&n).ok_or("node not booted")?;
-                let wall = h.clock.wall_ms.load(Ordering::Relaxed);
+                // A jump ahead is its own and ends by itself, so skew is measured without it.
+                let ahead = h.clock.ahead_ms.load(Ordering::Relaxed);
+                let wall = h
+                    .clock
+                    .wall_ms
+                    .load(Ordering::Relaxed)
+                    .saturating_sub(ahead);
+                let skewed = wall.saturating_add_signed(delta);
+                let skewed = limit.map_or(skewed, |limit| {
+                    skewed.clamp(
+                        run_wall.saturating_sub(limit),
+                        run_wall.saturating_add(limit),
+                    )
+                });
+                let moved = skewed as i64 - wall as i64;
                 h.clock
                     .wall_ms
-                    .store(wall.saturating_add_signed(delta), Ordering::Relaxed);
-                h.clock.skew_ms.fetch_add(delta, Ordering::Relaxed);
-                if delta != 0 {
+                    .store(skewed.saturating_add(ahead), Ordering::Relaxed);
+                h.clock.skew_ms.fetch_add(moved, Ordering::Relaxed);
+                if moved != 0 {
                     self.harmed(n, Harm::Skewed);
                 }
                 Ok(())
@@ -1404,8 +1490,14 @@ impl<A: Actor> Cluster<A> {
                 self.net.answers_again((from, to));
                 Ok(())
             }
-            Step::NetCarry(frame) => self.net_carry(frame, false),
-            Step::NetPass(frame) => self.net_carry(frame, true),
+            Step::NetCarry(frame) => {
+                self.pay_for_network();
+                self.net_carry(frame, false)
+            }
+            Step::NetPass(frame) => {
+                self.pay_for_network();
+                self.net_carry(frame, true)
+            }
             Step::NetCopy(frame) => self.net.duplicate(frame),
             Step::LoseSyncs(n, on) => {
                 self.disks
@@ -1447,7 +1539,10 @@ impl<A: Actor> Cluster<A> {
             }
             Step::NetSplit(side) => self.net_split(side),
             Step::NetHold(frame, until_ms) => self.net.hold(frame, until_ms),
-            Step::NetAnswer(stream) => self.net_answer(stream),
+            Step::NetAnswer(stream) => {
+                self.pay_for_network();
+                self.net_answer(stream)
+            }
             Step::FailReads(n, on) => {
                 let disk = self.disks.get(&n).ok_or("node never booted")?.clone();
                 disk.fail_reads(on);
@@ -1466,6 +1561,36 @@ impl<A: Actor> Cluster<A> {
                 self.disks.get(&n).ok_or("node never booted")?.fill(room);
                 Ok(())
             }
+            Step::SlowStore(seed) => {
+                self.make_store_slow(seed);
+                Ok(())
+            }
+            Step::SlowNetwork(seed) => {
+                self.make_network_slow(seed);
+                Ok(())
+            }
+            Step::TearRead(id) => self.deliver_torn(id),
+            Step::TearDiskWork(n, work) => self.run_job_tearing_reads(n, work),
+            Step::NoRoom(n, for_ms) => self.fill_disk(n, for_ms),
+            Step::FreeDisk(n) => self.free_disk(n),
+            Step::Pin(n, actor) => self.engine_step(n, EngineInput::Pin { actor }),
+            Step::LetGo(n, actor) => self.engine_step(n, EngineInput::LetGo { actor }),
+            Step::Adopt { node, app, change } => {
+                self.adopted
+                    .entry(node)
+                    .or_default()
+                    .push((app.clone(), change));
+                if self.nodes.get(&node).is_some_and(|h| !h.paused) {
+                    self.engine_step(node, EngineInput::Owner(Event::Adopt { app, change }))
+                } else {
+                    Ok(())
+                }
+            }
+            Step::Revoke { by, node } => {
+                self.engine_step(by, EngineInput::Owner(Event::Revoke(node)))
+            }
+            Step::Revoked(n) => self.engine_step(n, EngineInput::Owner(Event::Revoked)),
+            Step::Outside(operations) => self.run_outside(&operations),
         }
     }
     /// What a read of this disk that went wrong did, since this last asked.
@@ -1651,6 +1776,7 @@ impl<A: Actor> Cluster<A> {
             SimDisk::new(&format!("temperd-dst-node-{node}"), seed, disk_clock)
         });
         let local = local_disk(disk);
+        let disk_reads_at_boot = disk.reads();
         let address = format!("node-{node}.test");
         let runner = match (self.exec_tuning, self.messaging_tuning) {
             (Some(tuning), Some(messaging)) => Runner::Router(Box::new(Router::new(
@@ -1675,16 +1801,24 @@ impl<A: Actor> Cluster<A> {
                 local: LocalActors::new(local, "data", self.config),
                 exec: exec::Exec::default(),
                 clock,
+                given: self.given.clone(),
                 paused: false,
                 views: BTreeMap::new(),
                 running: BTreeMap::new(),
                 paused_at_ms: 0,
                 log_generation: BTreeMap::new(),
+                disk_reads_at_boot,
             },
         );
+        for (app, change) in self.adopted.get(&node).cloned().unwrap_or_default() {
+            self.engine_step(node, EngineInput::Owner(Event::Adopt { app, change }))?;
+        }
         self.dispatch(node, Input::Owner(Event::Start))
     }
     fn apply(&mut self, id: IoId) -> Result<(), String> {
+        if self.io.get(&id).is_some_and(|f| f.result.is_none()) {
+            self.pay_for_store(id);
+        }
         let f = self.io.get_mut(&id).ok_or("unknown request")?;
         if f.result.is_some() {
             return Err("request already applied".into());
@@ -1692,9 +1826,11 @@ impl<A: Actor> Cluster<A> {
         let response = self.bucket.execute(&f.op);
         if let (Operation::Put { key, .. }, Response::Stored { .. }) = (&f.op, &response) {
             self.landed_at.insert(key.clone(), self.trace.len());
+            self.landed_ms.insert(key.clone(), self.wall);
         }
         if let (Operation::Delete { key }, Response::Deleted) = (&f.op, &response) {
             self.landed_at.remove(key);
+            self.landed_ms.remove(key);
         }
         if self.audit.applied(id, &f.op, &response)? {
             self.coverage.insert("upload landed after a newer claim");
@@ -1867,12 +2003,15 @@ impl<A: Actor> Cluster<A> {
                             self.listing_began.insert(listing, sent_at);
                         }
                     }
+                    let store_price = self.store_price(id, &op);
                     self.io.insert(
                         id,
                         Flight {
                             op,
                             result: None,
                             sent_at,
+                            sent_wall: self.wall,
+                            store_price,
                         },
                     );
                 }
@@ -2013,7 +2152,11 @@ impl<A: Actor> Cluster<A> {
                     temperd_ownership::GiveUpResult::Unknown => "a give-up's result stayed unknown",
                 });
             }
-            Effect::LeaseReady | Effect::Restore(_) | Effect::Send(_) => {}
+            Effect::LeaseReady
+            | Effect::Restore(_)
+            | Effect::Send(_)
+            | Effect::Rechecked { .. }
+            | Effect::Lost(_) => {}
         }
         Ok(())
     }

@@ -262,6 +262,7 @@ impl World {
                         LOADED_LIMIT
                     },
                     holder: self.process(of),
+                    revoked: false,
                     revision: 1,
                     expires_ms: if live {
                         self.now.wall_ms + 10_000

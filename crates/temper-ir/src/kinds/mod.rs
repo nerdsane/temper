@@ -190,6 +190,21 @@ pub open spec fn first_record(records: Seq<Record>, name: Name) -> Option<Record
     }
 }
 
+/// The first of these timers with this name.
+pub open spec fn first_timer(timers: Seq<Timer>, name: Name) -> Option<Timer>
+    decreases timers.len(),
+{
+    if timers.len() == 0 {
+        None
+    } else if first_timer(timers.drop_last(), name) is Some {
+        first_timer(timers.drop_last(), name)
+    } else if timers.last().name@ == name@ {
+        Some(timers.last())
+    } else {
+        None
+    }
+}
+
 /// Where going up from this record type stands after this many parents, staying at a type that has none.
 pub open spec fn gone_up(app: App, record: Name, steps: nat) -> Name
     decreases steps,
@@ -241,13 +256,33 @@ impl App {
         found
     }
 
-    pub fn timer(&self, name: &Name) -> Option<&Timer> {
-        let mut found = None;
-        for timer in &self.timers {
+    pub fn timer(&self, name: &Name) -> Option<&Timer> /*~ named found ~*/
+    /*~
+        ensures
+            found is Some == first_timer(self.timers@, *name) is Some,
+            found matches Some(timer) ==> *timer == first_timer(self.timers@, *name).unwrap(),
+    ~*/ {
+        let mut found: Option<&Timer> = None;
+        for timer in /*~ it: ~*/ self.timers.iter()
+        /*~
+            invariant
+                found is Some == first_timer(self.timers@.take(it.index@ as int), *name) is Some,
+                found matches Some(timer) ==> *timer == first_timer(self.timers@.take(it.index@ as int), *name).unwrap(),
+        ~*/
+        {
             if found.is_none() && timer.name.same(name) {
                 found = Some(timer);
             }
+            /*~
+            proof {
+                let at = it.index@ as int;
+                let upto = self.timers@.take(at + 1);
+                assert(upto.drop_last() =~= self.timers@.take(at));
+                assert(upto.last() == *timer);
+            }
+            ~*/
         }
+        /*~ proof { assert(self.timers@.take(self.timers@.len() as int) =~= self.timers@); } ~*/
         found
     }
 
@@ -278,14 +313,24 @@ impl App {
     pub fn group_root<'a>(&'a self, record: &'a Name) -> &'a Name /*~ named top ~*/
     /*~ ensures *top == group_top(*self, *record), ~*/ {
         let mut current = record;
+        // A type with no parent stays the top however many more steps are taken, so none of them looks it up again.
+        let mut at_the_top = false;
         for _ in /*~ it: ~*/ self.records.iter()
-        /*~ invariant *current == gone_up(*self, *record, it.index@ as nat), ~*/
+        /*~
+            invariant
+                *current == gone_up(*self, *record, it.index@ as nat),
+                at_the_top ==> !(first_record(self.records@, *current) matches Some(Record { parent: Some(_), .. })),
+        ~*/
         {
-            if let Some(Record {
-                parent: Some(parent), ..
-            }) = self.record(current)
-            {
-                current = parent;
+            if !at_the_top {
+                if let Some(Record {
+                    parent: Some(parent), ..
+                }) = self.record(current)
+                {
+                    current = parent;
+                } else {
+                    at_the_top = true;
+                }
             }
         }
         current

@@ -77,7 +77,7 @@ impl ExploreStep for Orders {
         }
     }
 
-    fn pending(&self, state: &Vec<Order>, rows: &mut Vec<PendingRow<Move>>) {
+    fn pending(&self, _: &Instance<Self::Value>, state: &Vec<Order>, rows: &mut Vec<PendingRow<Move>>) {
         for (slot, order) in state.iter().enumerate().filter(|(_, order)| order.ship_queued) {
             let _ = order;
             let actor = slot as u64;
