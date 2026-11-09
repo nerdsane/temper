@@ -78,7 +78,7 @@ PLANTS = [
     ("poly-rel-zero-scale",AR,"    if *scale == 0 {\n        return Err(Why::SideConditionFails);\n    }\n",""),
     ("poly-rel-no-sign",AR,"if op != same || (needs_one_sign && (left_scale > 0) != (right_scale > 0)) {","if op != same {"),
     ("poly-rel-no-args",AR,"    if *x1_read != x1 || *x2_read != x2 || *y1_read != y1 || *y2_read != y2 {\n        return Err(Why::SideConditionFails);\n    }\n","    let _ = (x1_read, x2_read, y1_read, y2_read);\n"),
-    ("mult-neg-no-turn",AR,"            if positive { Op::Lt } else { Op::Gt }","            if positive { Op::Lt } else { Op::Lt }"),
+    ("mult-neg-no-turn",AR,"        Op::Lt => if positive { Op::Lt } else { Op::Gt },","        Op::Lt => if positive { Op::Lt } else { Op::Lt },"),
     ("tight-wrong-way",AR,"        bound.checked_sub(1)\n","        bound.checked_add(1)\n"),
     ("sum-always-strict",AR,"let relation = if strict { Op::Lt } else { Op::Le };","let relation = if strict || true { Op::Lt } else { Op::Le };"),
     ("distinct-any-call",AR,"            if !is_constructor(terms, *left_symbol) || !is_constructor(terms, *right_symbol) {\n                return Ok(false);\n            }\n",""),
