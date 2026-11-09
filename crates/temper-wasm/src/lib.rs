@@ -359,6 +359,11 @@ impl AppModules {
         Ok(Self { loaded })
     }
 
+    /// Whether this app declares no module.
+    pub fn is_empty(&self) -> bool {
+        self.loaded.is_empty()
+    }
+
     /// One call of this module on what its asking commit stored, and what it ran. Its inputs are gathered here, so a call
     /// that can't start from them is refused by name and nothing runs (S-MODULE-04).
     pub fn run(&self, module: &Name, stored: &Value) -> (ModuleEnded, Count) {

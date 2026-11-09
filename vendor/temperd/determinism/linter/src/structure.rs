@@ -133,7 +133,14 @@ const HOST: &[Rule] = &[
 const SERVE: &[Rule] = &[
     NoTests,
     NoWorld(&[IO_FAILURE_KIND]),
-    ListedReach(&[IO_CRATE, "temperd_runtime::node", "temperd_s3::PlainSettings"]),
+    ListedReach(&[
+        IO_CRATE,
+        "temper_egress::client::Client",
+        "temper_egress::door",
+        "temper_egress::effects",
+        "temperd_runtime::node",
+        "temperd_s3::PlainSettings",
+    ]),
     NoSuppression,
     NoPanic,
 ];

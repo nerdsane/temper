@@ -327,6 +327,7 @@ fn record(bundle: &str, versions: Versions, rules: &[(&str, RuleOutcome)]) -> Ve
         sheet: Vec::new(),
         published: Vec::new(),
         stored: None,
+        modules: Vec::new(),
     }
 }
 

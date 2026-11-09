@@ -161,6 +161,7 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         sheet: Vec::new(),
         published: Vec::new(),
         stored: None,
+        modules: Vec::new(),
     };
     if let Some(admitted) = &judged.admitted {
         let sheet = policy_sheet(&SheetFacts {

@@ -10,6 +10,8 @@
 //! a skin (S-EVOLVE-08). It names each app it serves, since a node serves what it was started with, one bundle per app.
 //! What is thin here is in `docs/NOT-WIRED.md` and `docs/FIRST-RUN.md`.
 
+mod outside;
+
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
 
@@ -19,7 +21,8 @@ use temper_host::Hosted;
 use temper_io::listen::{Reading, take_requests};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::encoding::from_ir_bytes;
-use temper_ir::hash::{bundle_hash, sha256};
+use temper_ir::hash::{bundle_hash, bytes_of_hex, sha256};
+use temper_ir::kinds::App;
 use temper_ir::limits::{BOOT_ASK_AGAIN, Count, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
@@ -31,10 +34,13 @@ use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine, PlatformRequest};
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
-use temper_kernel::served::NodeBundles;
+use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport};
+use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{Asked, Node, NodeSettings};
 use temperd_s3::PlainSettings;
+
+use crate::outside::AppHeld;
 
 /// A region's name, which a bucket that is not a cloud's takes as given.
 const REGION: &str = "us-east-1";
@@ -239,10 +245,34 @@ fn verdict_to_serve(app: &NamedApp) -> Result<Option<VerdictRecord>, WillNotServ
     Ok(verdict)
 }
 
+/// What this verdict names of each of an app's modules: its hash, and what is held under that name beside the verdicts, as
+/// hex, since this program reads text. A file that is not there is no artefact, and what names it is what refuses.
+fn artefacts_named(app: &NamedApp, verdict: &VerdictRecord) -> Result<Vec<NamedArtefact>, WillNotServe> {
+    let mut artefacts = Vec::new();
+    for line in &verdict.modules {
+        let named = line.split_once(' ').and_then(|(module, hash)| {
+            let module = Name::parse(module).ok()?;
+            let named: [u8; 32] = bytes_of_hex(hash)?.try_into().ok()?;
+            Some((module, named, hash))
+        });
+        let (module, named, hash) = named.ok_or(WillNotServe::Malformed("a verdict's module line says no module"))?;
+        let held = read_text(&format!("{}/{hash}.artefact", app.verdicts));
+        let bytes = held.ok().and_then(|text| bytes_of_hex(text.trim())).unwrap_or_default();
+        artefacts.push(NamedArtefact { module, named, bytes });
+    }
+    Ok(artefacts)
+}
+
 /// The bundles this node starts with. An app is named by the operator's command line, and no request or record picks
 /// its scope: what the runtime would call its control actor is what the one door mints from.
-fn bundles_of(apps: &[NamedApp], overdue_fires: &[StatedFires], api: &mut Api) -> Result<NodeBundles, WillNotServe> {
+fn bundles_of(
+    apps: &[NamedApp],
+    overdue_fires: &[StatedFires],
+    api: &mut Api,
+    host: &ModuleHost,
+) -> Result<(NodeBundles, Vec<AppHeld>), WillNotServe> {
     let mut bundles = NodeBundles::default();
+    let mut held = Vec::new();
     for app in apps {
         let RunningScope::Actor(control) = mint_running(&format!("{}{CONTROL_ACTOR}", app.prefix))
             .map_err(|_| WillNotServe::Malformed("--app names no app's key prefix"))?
@@ -260,10 +290,27 @@ fn bundles_of(apps: &[NamedApp], overdue_fires: &[StatedFires], api: &mut Api) -
             bundle: app.bundle.clone(),
             control_position: 0,
         };
-        bundles.hold_stored(&control.app(), &stored, serving);
-        // Its generated API comes from the same bytes through the same decoder. Bytes that don't read fail the app's
+        bundles.hold_stored(&control.app(), &stored, serving.clone());
+        // Its generated API comes from the same bytes through the same decoder. Bytes that don't read fail this app's
         // actors alone, by the line above, and describe nothing.
-        if let Ok(decoded) = from_ir_bytes(&stored, DepthLeft::of(RECURSION)) {
+        if let Ok(decoded) = from_ir_bytes::<App>(&stored, DepthLeft::of(RECURSION)) {
+            match AppModules::load(host, &decoded, &artefacts_named(app, &verdict)?) {
+                Ok(modules) => held.push(AppHeld {
+                    prefix: app.prefix.clone(),
+                    doors: decoded.doors.clone(),
+                    modules,
+                }),
+                // What it found of a module is not what the verdict named, so this app's actors fail alone, typed.
+                Err(refused) => {
+                    say(&format!(
+                        "serve: {} holds no sound artefact of module {}, so it serves {} nothing",
+                        app.bundle,
+                        refused.module.as_str(),
+                        app.prefix
+                    ));
+                    bundles.hold(&control.app(), HeldBundle::modules_refused(serving));
+                }
+            }
             api.hold(&app.bundle, decoded, Some(verdict));
         }
         say(&format!(
@@ -271,7 +318,7 @@ fn bundles_of(apps: &[NamedApp], overdue_fires: &[StatedFires], api: &mut Api) -
             app.prefix, app.bundle
         ));
     }
-    Ok(bundles)
+    Ok((bundles, held))
 }
 
 /// The node, the API and what its answers are made with: everything a connection needs.
@@ -400,7 +447,8 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let bucket_keys = bucket_keys_of(&read("the bucket's keys", &settings.bucket_keys)?)?;
     let issuer = configured_issuer_of(&read("the platform issuer", &settings.platform_issuer)?)?;
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
-    let bundles = bundles_of(&settings.apps, &settings.overdue_fires, &mut api)?;
+    let host = ModuleHost::new().map_err(|_| WillNotServe::Node)?;
+    let (bundles, held) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api, &host)?;
     let node = Node::start(
         NodeSettings {
             node: node_number,
@@ -414,6 +462,9 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     )
     .map_err(|_| WillNotServe::Node)?;
     let boot = Node::<Hosted<PlatformMachine>>::now_ms();
+    // What each effect's jitter draws from: this boot, under what only this operator's root key says.
+    let jitter = sha256(&[seed.as_slice(), boot.to_be_bytes().as_slice()].concat()).0;
+    outside::start(&node, held, host.deadline_clock(), jitter).map_err(|_| WillNotServe::Node)?;
     let shell = Shell {
         api,
         node,
