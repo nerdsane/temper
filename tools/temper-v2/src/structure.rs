@@ -914,11 +914,15 @@ impl Graph {
             // does, though nothing builds it. Sesh, on this edit for when `temper-serve` links modules: "all yes". What
             // that node's own features turn on still counts, and `one-unsafe-call` fails if a root crate turns one on.
             let features = node.get("features").arr();
-            let compiler_on = features.iter().any(|one| one.str().is_some_and(|word| COMPILER_FEATURES.contains(&word)));
+            let compiler_on = features
+                .iter()
+                .any(|one| one.str().is_some_and(|word| COMPILER_FEATURES.contains(&word)));
             let names = &graph.names;
             let is_wasmtime = names.get(&id).is_some_and(|name| name == WASMTIME);
             let linked = linked.filter(|dep| {
-                let brought = names.get(dep).is_some_and(|name| COMPILER_PACKAGES.contains(&name.as_str()));
+                let brought = names
+                    .get(dep)
+                    .is_some_and(|name| COMPILER_PACKAGES.contains(&name.as_str()));
                 compiler_on || !is_wasmtime || !brought
             });
             let linked: Vec<String> = linked.collect();

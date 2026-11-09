@@ -139,7 +139,7 @@ pub fn start(node: &ThisNode, apps: Vec<AppHeld>, clock: DeadlineClock, seed: Ke
         }
     }));
     node.run_off_handlers(move |commit: Option<Confirmed>, turn: &mut Context<'_>| {
-        drop(ticking.as_mut().poll(turn));
+        let _started = ticking.as_mut().poll(turn).is_ready();
         if let Some(Confirmed { actor, epoch }) = commit {
             let its_app = works.iter_mut().find(|app| actor.starts_with(&app.prefix));
             if let Some(app) = its_app.filter(|app| actor != app.control) {
