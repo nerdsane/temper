@@ -1940,6 +1940,8 @@ impl<A: Actor> Cluster<A> {
                     self.timer_started(node, &activation, &row, &saved, now_ms)?;
                     self.journal_start_timer(node, &activation.actor, &row);
                 } else {
+                    self.coverage
+                        .insert("a host delivered a timer of its own choosing");
                     self.timer_turn(node, &activation);
                 }
             }
