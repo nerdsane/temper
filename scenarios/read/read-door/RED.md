@@ -14,3 +14,7 @@ scenario=reads_and_guards_go_through_the_door seed=0 commit=f38459681d8a00000751
 Its entries' ids now say `<parent>.<own>`, SPEC's form, with the step still writing the old one.
 
 scenario=a_read_is_decided_for_who_asks seed=1 commit=0dfb80024d3bca665ea066eb8b13140a92abacfc assertion=transition 249: pricer's peek at an entry heard Refused { reason: CouldNotRun { why: "NoSuchKey" } }
+
+Again on main's code at a later merge, with nothing of this work's under `crates/`, so the red is the one just before its green.
+
+scenario=a_read_is_decided_for_who_asks seed=1 commit=68ed0021e2d7d1165d475186192365cca233d62d assertion=transition 249: pricer's peek at an entry heard Refused { reason: CouldNotRun { why: "NoSuchKey" } }
