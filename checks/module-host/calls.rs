@@ -691,6 +691,25 @@ fn values_cross_as_their_types(broken: &mut Vec<String>) {
         broken.push("a value past the depth limit crossed".to_owned());
     }
 
+    // And on the way out: what fits comes back whole, and one level short of what it needs it stops.
+    let levels = RECURSION.value().0;
+    let fits = (1..levels).fold(int(1), |inside, _| Value::List(vec![inside]));
+    let fits_type = (1..levels).fold(Type::Int, |inside, _| Type::List(Box::new(inside)));
+    match (to_val(&fits, depth()), depth().deeper()) {
+        (Ok(crossing), Ok(below)) => {
+            if from_val(&crossing, &fits_type, depth()).as_ref() != Ok(&fits) {
+                broken.push("a value at the depth limit did not come back".to_owned());
+            }
+            if !matches!(from_val(&crossing, &fits_type, below.child()), Err(DidNotCross::TooDeep(_))) {
+                broken.push("an answer past the depth limit crossed".to_owned());
+            }
+        }
+        (crossing, _) => {
+            let heard = crossing.map(|_| "crossed");
+            broken.push(format!("a value at the depth limit would not go in: {heard:?}"));
+        }
+    }
+
     // A number past what the interface carries does not wrap.
     let past = Value::Int(Int::from_i128(i128::from(i64::MAX) + 1));
     if !matches!(to_val(&past, depth()), Err(DidNotCross::NotItsType)) {

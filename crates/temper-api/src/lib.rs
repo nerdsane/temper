@@ -56,6 +56,7 @@ use temper_kernel::caller::{
 use temper_kernel::claims::{ClaimedMove, TaskStep};
 use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPosition, RefusedFor};
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest};
+use temper_kernel::history::{HistoryCursor, HistoryOutcome, HistoryPage, HistoryRequest, history_outcome};
 use temper_kernel::outcome::{
     CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, heard_refusal, read_outcome, write_outcome,
 };
@@ -75,7 +76,7 @@ use crate::described::{
 };
 use crate::json::{as_value, object, parse, quoted, written};
 use crate::kernel_routes::KERNEL_ROUTES;
-use crate::query::{CHECK_ONLY, EXPAND, ListAsk, Options, SELECT, option_named};
+use crate::query::{CHECK_ONLY, EXPAND, ListAsk, Options, PageAsked, SELECT, option_named};
 use crate::refusal::{
     Status, answer, document, of_caller, of_move, of_platform, refused, refused_for, refused_naming, telling,
     unavailable,
@@ -231,6 +232,7 @@ enum Job {
         ask: ListAsk,
         pinned: Option<String>,
         least: Option<u64>,
+        page: Option<PageAsked>,
     },
     Status(Box<StatusAsked>),
     /// What needs the app and what it serves.
@@ -383,6 +385,10 @@ enum At {
         bundle: String,
         ask: ReadAsked,
     },
+    ReadingHistory {
+        actor: String,
+        bundle: String,
+    },
     Status(StatusAt),
     /// What the version serving refuses, unless it repeats a committed key.
     UnlessARepeat {
@@ -466,6 +472,8 @@ struct Reading {
     ask: ListAsk,
     pinned: Option<String>,
     least: Option<u64>,
+    /// A page of the record's history, if that is what this asks and not the record.
+    page: Option<PageAsked>,
 }
 
 /// What a read's answer is held to once its actor has answered.
@@ -802,6 +810,48 @@ fn control_key(key: &str, what: &str, attempt: u64) -> String {
     sha256(&framed).hex()
 }
 
+/// A page of history as its answer says it, or `None` if a value goes deeper than a value may. Each value is written
+/// from the top of that limit, so a move holds what a read of its record could.
+fn page_answer(page: &HistoryPage, bundle: &str) -> Option<ApiAnswer> {
+    let form = |value: Value| {
+        written(
+            &to_json(&value, DepthLeft::of(RECURSION)).ok()?,
+            DepthLeft::of(RECURSION),
+        )
+    };
+    let or_null = |position: Option<u64>| position.map_or_else(|| "null".to_owned(), |position| position.to_string());
+    let mut moves = Vec::new();
+    for one in &page.moves {
+        let parts = object(&[
+            ("position", one.position.to_string()),
+            ("action", quoted(one.action.as_str())),
+            ("time", form(Value::Time(one.time.clone()))?),
+            ("fields", form(Value::Record(one.fields.clone().into()))?),
+        ]);
+        moves.push(String::from_utf8(parts).ok()?);
+    }
+    let reach = match &page.reach {
+        Some(reach) => String::from_utf8(object(&[
+            ("since", form(Value::Time(reach.since.clone()))?),
+            ("oldest", or_null(reach.oldest)),
+        ]))
+        .ok()?,
+        None => "null".to_owned(),
+    };
+    Some(answer(
+        Status::Done,
+        &[
+            ("actor", quoted(&page.reflects.actor)),
+            ("position", page.reflects.position?.to_string()),
+            ("bundle", quoted(bundle)),
+            ("moves", json_array(moves.into_iter())),
+            ("next", or_null(page.next.map(|next| next.after))),
+            ("reach", reach),
+            ("end_of_window", page.end_of_window.is_some().to_string()),
+        ],
+    ))
+}
+
 /// One bundle's IR, as what generates its API reads it, and the verdict that lets it serve.
 struct Held {
     app: App,
@@ -935,6 +985,27 @@ impl Api {
                     ask,
                     pinned,
                     least,
+                    page: None,
+                }))
+            }
+            Route::History {
+                app,
+                set,
+                record,
+                actor,
+            } => {
+                body_empty()?;
+                let page = Some(PageAsked::of(options)?);
+                let pinned = pin_of(request)?;
+                Ok(Read::Job(Job::Read {
+                    app,
+                    actor,
+                    set,
+                    record,
+                    ask: ListAsk::default(),
+                    pinned,
+                    least: None,
+                    page,
                 }))
             }
             Route::List { app, set } => {
@@ -1084,6 +1155,7 @@ impl Api {
             | Route::Described { .. }
             | Route::List { .. }
             | Route::Read { .. }
+            | Route::History { .. }
             | Route::NotServedYet { .. }
             | Route::Authorize
             | Route::KernelRoutes
@@ -1284,6 +1356,7 @@ impl Api {
                 ask,
                 pinned,
                 least,
+                page,
             } => {
                 let Some(log) = caller.tenant_log().map(str::to_owned) else {
                     return not_allowed();
@@ -1296,6 +1369,7 @@ impl Api {
                     ask,
                     pinned,
                     least,
+                    page,
                 };
                 let at = At::AppToRead {
                     reading: Box::new(reading),
@@ -1383,6 +1457,7 @@ impl Api {
                 self.heard_pointer_of_read(control_reply(reply), *reading, &actors)
             }
             At::Reading { actor, bundle, ask } => Self::heard_read(reply, &actor, &bundle, &ask),
+            At::ReadingHistory { actor, bundle } => Self::heard_history(reply, &actor, &bundle),
             At::AppToServe { serving } => Self::heard_app_to_serve(platform_reply(reply), serving),
             At::PointerToServe { serving } => self.heard_pointer_to_serve(control_reply(reply), &serving),
             At::AppToAuthorize { authorizing } => Self::heard_app_to_authorize(platform_reply(reply), authorizing),
@@ -1894,8 +1969,22 @@ impl Api {
             record,
             ask,
             least,
+            page,
             ..
         } = reading;
+        if let Some(PageAsked { after, most }) = page {
+            let asked = HistoryRequest {
+                record: set,
+                id: OpaqueId::new(record),
+                principal,
+                after: after.map(|after| HistoryCursor { after }),
+                most,
+            };
+            return match asked.to_bytes() {
+                Ok(body) => asking(actor.clone(), body, At::ReadingHistory { actor, bundle }),
+                Err(_) => done(unavailable()),
+            };
+        }
         let asked = ReadRequest {
             record: set,
             id: OpaqueId::new(record),
@@ -1929,6 +2018,19 @@ impl Api {
             )),
             Ok(()) => None,
         }
+    }
+
+    /// The page the door let this caller have, or the outcome that says why not. A page that can't be served is
+    /// unavailable and may be asked again, and a page at the window's edge is a page, which says so.
+    fn heard_history(reply: Option<&[u8]>, actor: &str, bundle: &str) -> Turn {
+        let ended = reply.map_or(CallEnded::MayHaveRun, CallEnded::Replied);
+        let answered = match history_outcome(actor, ended) {
+            HistoryOutcome::Page(page) => page_answer(&page, bundle).unwrap_or_else(unavailable),
+            HistoryOutcome::Absent { .. } => refused(Status::NotFound, "no_such_record"),
+            HistoryOutcome::Refused { .. } => refused(Status::NotAllowed, "not_allowed"),
+            HistoryOutcome::Unavailable { .. } => unavailable(),
+        };
+        done(under_bundle(answered, bundle))
     }
 
     /// What the door let this caller have, at the position it names, of what the caller selected, or the outcome that says
