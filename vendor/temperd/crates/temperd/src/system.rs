@@ -891,6 +891,113 @@ pub fn read_ending<M: Message>(ended: Result<Vec<u8>, SendError>) -> Result<M::R
 mod tests {
     use super::*;
 
+    fn a_node() -> Arc<Node> {
+        Arc::new(Node {
+            runtime: Mutex::new(None),
+            calls: Mutex::new(BTreeMap::new()),
+            next_call: AtomicU64::new(0),
+            requests: Mutex::new(Requests::new(1_024, 1_000)),
+            budget_ms: 1_000,
+            table: Arc::new(Table::new()),
+            process: Process { node: 7, boot: 3 },
+            life: watch::channel(Life::Starting).0,
+        })
+    }
+    /// A call that went to a core that has gone, which only the thread that takes a node's events can end.
+    fn a_waiting_call(node: &Node, call: u64) -> oneshot::Receiver<Result<Vec<u8>, SendError>> {
+        let (done, answer) = oneshot::channel();
+        node.calls.lock().unwrap().insert(call, done);
+        answer
+    }
+    /// What the thread that takes a node's events does with these, and it ends when they do.
+    fn take_all(node: &Arc<Node>, reported: Vec<Event>) {
+        let (report, events) = mpsc::channel();
+        for event in reported {
+            report.send(event).unwrap();
+        }
+        drop(report);
+        take_events(&events, &Arc::downgrade(node));
+    }
+
+    /// `Runtime::call` drops a call to a core that has gone without a word, so a call that comes after the core failed what it held,
+    /// and before the node has closed, has nobody to answer it. It may not wait forever, and it can't say it never ran.
+    #[test]
+    fn a_call_nothing_will_answer_ends_when_the_node_stops() {
+        let node = a_node();
+        let mut unanswered = a_waiting_call(&node, 1);
+        take_all(&node, vec![Event::Stopped("lease expired".to_owned())]);
+        assert_eq!(
+            unanswered.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        );
+        assert!(node.calls.lock().unwrap().is_empty());
+    }
+
+    /// What the core said before it went comes first, because it knows more than a dropped call does: this one never ran.
+    #[test]
+    fn a_call_the_core_answered_keeps_its_answer_when_the_node_stops() {
+        let node = a_node();
+        let mut answered = a_waiting_call(&node, 1);
+        let mut unanswered = a_waiting_call(&node, 2);
+        let never_ran = Err(SendError::NeverRan(NeverRan::Refused(
+            RefuseReason::ShuttingDown,
+        )));
+        take_all(
+            &node,
+            vec![
+                Event::Stopped("lease expired".to_owned()),
+                Event::Finished {
+                    call: 1,
+                    result: never_ran.clone(),
+                },
+            ],
+        );
+        assert_eq!(answered.try_recv(), Ok(never_ran));
+        assert_eq!(
+            unanswered.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        );
+    }
+
+    /// An application hears each way a node can stop in the node's own words, once its calls have ended. Real threads drive the
+    /// stops they can reach, and the simulator the two that a real node's timer would get to first. Both end in this event.
+    #[test]
+    fn an_application_hears_each_reason_a_node_stops_for() {
+        for reason in [
+            "lease expired",
+            "lease response arrived after expiry",
+            "lease revision exhausted",
+            "could not establish the node lease",
+            "the lease record names another node",
+            "S3 startup conditional-write probe failed",
+        ] {
+            let node = a_node();
+            let mut unanswered = a_waiting_call(&node, 1);
+            take_all(&node, vec![Event::Stopped(reason.to_owned())]);
+            let system = System { node };
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .unwrap();
+            let soon = Duration::from_secs(5);
+            let expected = Stopped {
+                node: 7,
+                boot: 3,
+                reason: reason.to_owned(),
+            };
+            let heard =
+                runtime.block_on(async { tokio::time::timeout(soon, system.stopped()).await });
+            assert_eq!(heard, Ok(expected.clone()), "{reason}");
+            let ready =
+                runtime.block_on(async { tokio::time::timeout(soon, system.ready()).await });
+            assert_eq!(ready, Ok(Err(expected)), "{reason}");
+            assert_eq!(
+                unanswered.try_recv(),
+                Err(oneshot::error::TryRecvError::Closed)
+            );
+        }
+    }
+
     /// What a node runs with when the author says nothing is what production runs with.
     #[test]
     fn the_defaults_are_productions() {

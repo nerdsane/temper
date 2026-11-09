@@ -357,16 +357,19 @@ impl World {
         }
     }
     fn start(&mut self, node: u64, tls: Tls, behind_proxy: bool) {
+        self.start_boot(node, 1, tls, behind_proxy);
+    }
+    fn start_boot(&mut self, node: u64, boot: u64, tls: Tls, behind_proxy: bool) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let real = listener.local_addr().unwrap();
         let proxy = behind_proxy.then(|| Proxy::start(self.proxies.handle(), real));
         let address = proxy.as_ref().map_or(real, |p| p.address).to_string();
         let options = Options {
-            process: Process { node, boot: 1 },
+            process: Process { node, boot },
             address: address.clone(),
             root: self
                 .dir
-                .join(format!("node-{node}"))
+                .join(format!("node-{node}-{boot}"))
                 .to_str()
                 .unwrap()
                 .to_owned(),
@@ -520,6 +523,57 @@ fn a_message_crosses_nodes_over_mutual_tls_and_its_route_stays() {
         },
     );
     assert_eq!(w.node(1).end_of(6).unwrap().len(), limit * 2);
+}
+
+/// A process that keeps its port open after it is replaced. Node 1 has a connection to it, and the lease now names another address.
+/// One refusal forgets the route, and the lookup after it has to reach the new process over a new connection.
+#[test]
+fn a_replaced_process_with_its_port_open_keeps_no_peer_from_its_replacement() {
+    let mut w = World::new("new-address");
+    w.nodes(2, false);
+    assert!(w.node(2).must("a", &run(1)).is_empty());
+    w.node(1).send("a", 2, &run(2));
+    assert_eq!(w.node(1).end_of(2), Ok(vec![]));
+    assert_eq!((starts(1), starts(2)), (1, 1));
+
+    let old = w.nodes.remove(&2).unwrap();
+    old.runtime().shutdown();
+    let tls = w.authority.node();
+    w.start_boot(2, 2, tls, false);
+    assert_ne!(w.node(2).address, old.address);
+    // The record names node 2 again, so node 1 cannot simply claim the actor once the old process has handed it off.
+    assert!(w.node(2).must("a", &run(100)).is_empty());
+
+    let mut heard = vec![];
+    let mut id = 2;
+    let deadline = time::monotonic() + ANSWER;
+    let got_through = loop {
+        assert!(
+            time::monotonic() < deadline,
+            "never reached the replacement, and heard {heard:?}"
+        );
+        id += 1;
+        w.node(1).send("a", id, &run(id));
+        match w.node(1).end_of(id) {
+            Ok(_) => break id,
+            Err(SendError::NeverRan(why)) => heard.push(why),
+            other => panic!("{other:?}"),
+        }
+        spin(Duration::from_millis(100));
+    };
+    println!("through on call {got_through} after {heard:?}");
+    assert_eq!(starts(got_through), 1);
+    // The next call needs no lookup and no new connection, and the old process's port is still open.
+    let reads = w.node(1).runtime().messaging_counts().unwrap().lookup_reads;
+    w.node(1).send("a", got_through + 1, &run(got_through + 1));
+    assert_eq!(w.node(1).end_of(got_through + 1), Ok(vec![]));
+    assert_eq!(
+        w.node(1).runtime().messaging_counts().unwrap().lookup_reads,
+        reads
+    );
+    assert!(std::net::TcpStream::connect(&old.address).is_ok());
+    let mut old = old;
+    old.kill();
 }
 
 /// Only the authority's certificates get a handler to run.

@@ -260,8 +260,10 @@ struct Send {
     looked: bool,
     /// Execution has a slot for the actor, so the message needs no lookup.
     held_here: bool,
-    /// This node has no such actor type and went straight to the picker, with no refusal.
+    /// This node has no such actor type or is shutting down, and the send went straight to the picker with no further refusal.
     skipped_here: bool,
+    /// This node refused this send as shutting down, so a free actor has to go to another node.
+    leaving: bool,
     /// Nodes that refused this send because they cannot run it, since its last wait.
     cannot: BTreeSet<u64>,
     /// Nodes that refused this send for lack of room.
@@ -712,6 +714,7 @@ impl Messaging {
             looked: false,
             held_here: local.holds,
             skipped_here: false,
+            leaving: false,
             cannot: BTreeSet::new(),
             full: BTreeSet::new(),
         };
@@ -757,6 +760,7 @@ impl Messaging {
             looked: false,
             held_here: local.holds,
             skipped_here: false,
+            leaving: false,
             cannot: BTreeSet::new(),
             full: BTreeSet::new(),
         };
@@ -810,13 +814,13 @@ impl Messaging {
                     self.finish(sequence, Err(SendError::NeverRan(NeverRan::TooManyWaiting)));
                     return;
                 }
-                self.addresses.insert(node, address.clone());
                 match self.conns.get(&node) {
                     Some(Conn::Open) => self.transmit(sequence, node, address),
                     Some(Conn::Opening { .. }) => {
                         self.set_stage(sequence, Stage::Opening { peer: node });
                     }
                     None => {
+                        self.addresses.insert(node, address.clone());
                         self.conns.insert(
                             node,
                             Conn::Opening {
@@ -1115,8 +1119,12 @@ impl Messaging {
         };
         let target = match found {
             // Nothing names this node, so it has nothing to give up and no reason to spend a refusal on itself.
-            Found::Free { own: None } if !runs_here => {
-                self.reached.hit(Probe::SkippedOwnNode);
+            Found::Free { own: None } if !runs_here || y.leaving => {
+                self.reached.hit(if y.leaving {
+                    Probe::LeftStoppingNode
+                } else {
+                    Probe::SkippedOwnNode
+                });
                 y.skipped_here = true;
                 y.cannot.insert(self.process.node);
                 self.routes.remove(&actor);
@@ -1179,6 +1187,15 @@ impl Messaging {
             self.finish(sequence, Err(SendError::NeverRan(NeverRan::NoConnection)));
             return;
         }
+        // The lease names another address than the open connection reaches, so that connection is to an older process. Only a
+        // lookup says so, because a route or a copy of the leases can be older than the connection.
+        if let Target::Peer { node, address } = &target
+            && self.conns.get(node) == Some(&Conn::Open)
+            && self.addresses.get(node) != Some(address)
+        {
+            self.reached.hit(Probe::AddressChanged);
+            self.broke(now, *node);
+        }
         match target {
             Target::Peer { .. } => {
                 self.routes.insert(actor, target);
@@ -1201,15 +1218,17 @@ impl Messaging {
 
     fn opened(&mut self, _now: Now, peer: u64) {
         self.conns.insert(peer, Conn::Open);
-        let address = self.addresses.get(&peer).cloned().unwrap_or_default();
-        let opening: Vec<u64> = self
+        let opening: Vec<(u64, String)> = self
             .sends
             .iter()
             .filter(|(_, y)| y.stage == Stage::Opening { peer })
-            .map(|(sequence, _)| *sequence)
+            .filter_map(|(sequence, y)| match &y.target {
+                Some(Target::Peer { address, .. }) => Some((*sequence, address.clone())),
+                _ => None,
+            })
             .collect();
-        for sequence in opening {
-            self.transmit(sequence, peer, address.clone());
+        for (sequence, address) in opening {
+            self.transmit(sequence, peer, address);
         }
     }
     /// Nothing left on this connection, which is a proof. The route goes, and one fresh lookup
@@ -1388,6 +1407,13 @@ impl Messaging {
                     );
                 } else {
                     self.reached.hit(Probe::WaitingRefusalDrewBudget);
+                    // A node shutting down will not take this later in the budget, so the picker skips it, and this one's own
+                    // refusal sends a free actor to another node. The refusal came before any claim or handler.
+                    if reason == RefuseReason::ShuttingDown {
+                        y.cannot
+                            .insert(refused_target.node().unwrap_or(self.process.node));
+                        y.leaving |= refused_target == Target::Here;
+                    }
                     self.wait_or_end(now, sequence);
                 }
             }

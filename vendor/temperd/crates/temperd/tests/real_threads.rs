@@ -519,6 +519,15 @@ impl NodeProcess {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+    /// Stop every thread of this process where it is, or let them go on, with its clocks still running.
+    fn freeze(&self, frozen: bool) {
+        let signal = if frozen { "-STOP" } else { "-CONT" };
+        let sent = Command::new("kill")
+            .args([signal, &self.child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(sent.success(), "kill {signal}: {sent:?}");
+    }
     fn boot(&self) -> u64 {
         let line = self
             .says(&format!("temperd: node {} boot ", self.node))
@@ -567,6 +576,10 @@ fn node_process() {
         if waiting.ready().await.is_ok() {
             println!("READY");
         }
+    });
+    let listening = system.clone();
+    tasks.spawn(async move {
+        println!("HEARD {}", listening.stopped().await);
     });
     for line in BufReader::new(std::io::stdin()).lines() {
         let line = line.unwrap();
@@ -921,38 +934,50 @@ async fn a_response_follows_an_actor_a_planned_shutdown_moved() {
     assert_eq!(one.request_counts().responses_delivered, 1);
 }
 
-/// If nothing moves the actor first, its `Response` has nowhere to go. The actor is free, the node it left can only try to load it
-/// itself, and it refuses, until the budget ends. The count says so, and only the timer finishes the transfer.
+/// If nothing moves the actor first, the node it left goes to another node once it has refused the `Response` itself. The timer is far
+/// away, so nothing else could finish this. A deploy goes through this path every time.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_response_to_an_actor_nobody_has_picked_up_is_lost_and_its_timer_finishes_the_transfer() {
+async fn a_response_to_an_actor_nobody_has_picked_up_goes_to_another_node() {
     let world = World::new("lost-in-handoff");
     let (one, _two, three, from, _to) =
-        handed_off_with_a_credit_running(&world, Duration::from_secs(25)).await;
+        handed_off_with_a_credit_running(&world, Duration::from_secs(600)).await;
     world.release("t5");
     let began = Instant::now();
-    while one.request_counts().responses_lost == 0 {
-        assert!(began.elapsed() < PATIENCE, "{:?}", one.request_counts());
+    while one.request_counts().responses_delivered == 0 {
+        assert!(
+            one.request_counts().responses_lost == 0 && began.elapsed() < PATIENCE,
+            "{:?}",
+            one.request_counts()
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     println!(
-        "lost {:?} after the credit ended: {:?}",
+        "delivered {:?} after the credit ended: {:?}",
         began.elapsed(),
         one.request_counts()
     );
-    assert!(!world.journal().iter().any(|l| l.starts_with("response ")));
-    let sender = read_until(&three, &from, "the timer settles it", |h| h.pending == 0).await;
+    let sender = read_until(&three, &from, "the Response settles it", |h| h.pending == 0).await;
     assert_eq!(sender.balance, 90);
+    assert_ne!(sender.node, 1);
+    // Long enough for a second copy, if there were one, to have shown up behind the first.
+    tokio::time::sleep(Duration::from_secs(1)).await;
     let journal = world.journal();
     println!("{journal:#?}");
-    assert!(
-        journal.iter().any(|l| l.starts_with("fired ")),
-        "{journal:#?}"
-    );
+    let responses: Vec<&String> = journal
+        .iter()
+        .filter(|l| l.starts_with("response "))
+        .collect();
     assert_eq!(
-        count(&journal, "credit-ended 2 t5 repeat"),
-        1,
+        responses,
+        [&format!("response {} t5 reply", sender.node)],
+        "one handler on one node: {journal:#?}"
+    );
+    assert_eq!(count(&journal, "credit-ended 2 t5 new"), 1, "{journal:#?}");
+    assert!(
+        !journal.iter().any(|l| l.starts_with("fired ")),
         "{journal:#?}"
     );
+    assert_eq!(one.request_counts().responses_lost, 0);
 }
 
 /// The transport has no plain-text path and checks both sides, so a node holding a certificate from another authority cannot reach
@@ -1588,6 +1613,85 @@ async fn an_application_hears_that_its_lease_expired() {
     assert_eq!(world.boots(7).await, 1);
 }
 
+/// Someone rewrites the record under a running node, keeping its name on it, with a revision that has nowhere to go. The node's next
+/// renewal fails its condition, it reads back what looks like its own write, and it takes that revision.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_application_hears_that_its_lease_revision_ran_out() {
+    let world = World::new("hears-a-revision");
+    let system = world.node(7);
+    ready(&system).await.unwrap();
+    let bucket = client(&world.endpoint);
+    loop {
+        let StoreResponse::Found { bytes, etag } =
+            bucket.execute(&Operation::get(lease_key(7))).await
+        else {
+            panic!("the node holds its lease");
+        };
+        let mut lease: Lease = serde_json::from_slice(&bytes).unwrap();
+        lease.revision = u64::MAX;
+        let wrote = bucket
+            .execute(&Operation::put(
+                lease_key(7),
+                Condition::Matches(etag),
+                serde_json::to_vec(&lease).unwrap(),
+            ))
+            .await;
+        if matches!(wrote, StoreResponse::Stored { .. }) {
+            break;
+        }
+    }
+    let stopped = heard(&system).await;
+    println!("{stopped}");
+    assert_eq!(stopped.reason, "lease revision exhausted");
+    assert_eq!(stopped.boot, 1);
+    assert_eq!(ready(&system).await, Err(stopped));
+}
+
+/// A node's first lease write is on its way when its whole process freezes, as it would in a long pause or under a debugger. The
+/// write lands, and the node wakes past the time that lease was good for, with nobody else having touched it. It can't keep what it
+/// won: others may have seen the lease run out. It has no lease yet, so no timer of its own gets there first.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_application_hears_a_lease_answer_that_came_after_expiry() {
+    let world = World::new("hears-a-late-answer");
+    world
+        .store
+        .delay(Some("PUT"), &lease_key(7), LANDS_DURING_THE_FREEZE);
+    let victim = world.process(7, "victim", "victim");
+    // Its read of the record comes just before its write, and the store logs a write only once it lands.
+    until("the node reads for its first lease", || {
+        world
+            .requests_for(&lease_key(7))
+            .contains(&"GET".to_owned())
+    })
+    .await;
+    // On a busy machine the freeze can come after the write's 2 s limit, so the read that follows it has to wait as well.
+    world
+        .store
+        .delay(Some("GET"), &lease_key(7), LANDS_DURING_THE_FREEZE);
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    victim.freeze(true);
+    world.store.no_delays();
+    tokio::time::sleep(Duration::from_millis(temperd_ownership::LEASE_MS + 1_000)).await;
+    victim.freeze(false);
+    let heard = victim.wait_for("HEARD ").await;
+    println!("{heard}");
+    assert!(
+        heard.ends_with("node 7 boot 1 stopped: lease response arrived after expiry"),
+        "{heard}"
+    );
+    assert_eq!(victim.says("READY"), None, "it never held a lease");
+    // Waking, it hears the write's answer or reads the record back, and either way it writes nothing more.
+    let requests = world.requests_for(&lease_key(7));
+    assert_eq!(
+        requests.iter().filter(|method| *method == "PUT").count(),
+        1,
+        "{requests:?}"
+    );
+}
+
+/// How long the store holds a frozen node's first lease write: past when the node stopped running, and well before it wakes.
+const LANDS_DURING_THE_FREEZE: u64 = 4_000;
+
 /// What a start can run into before it holds a lease. The application hears of each, and is never told the node is ready.
 async fn a_start_that_fails(
     name: &str,
@@ -1720,6 +1824,289 @@ async fn a_restart_is_not_ready_on_the_lease_of_the_process_before_it() {
     assert_eq!(world.lease(7).await.holder.boot, 1);
     ready(&second).await.unwrap();
     assert_eq!(world.lease(7).await.holder.boot, second.boot());
+}
+
+// ---- Two releases, on real nodes ----
+
+/// The old release's `till`, and what a new release adds to it: a message on it, and an actor type of its own.
+mod two_releases {
+    use super::*;
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Stay {
+        #[prost(string, tag = "1")]
+        pub id: String,
+    }
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Close {}
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Note {
+        #[prost(uint64, tag = "1")]
+        pub sweep_after_ms: u64,
+    }
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Sweep {}
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Ran {
+        #[prost(uint64, tag = "1")]
+        pub node: u64,
+    }
+    macro_rules! named {
+        ($($t:ident)*) => {$(impl prost::Name for $t {
+            const NAME: &'static str = stringify!($t);
+            const PACKAGE: &'static str = "two_releases";
+        })*};
+    }
+    named!(Stay Close Note Sweep);
+    impl Message for Stay {
+        type Reply = Ran;
+    }
+    impl Message for Close {
+        type Reply = Ran;
+    }
+    impl Message for Note {
+        type Reply = Ran;
+    }
+    impl Payload for Sweep {}
+
+    /// Runs until the test lets it go, so its actor holds its node's room.
+    async fn stay(id: &str, here: u64, folder: &Folder) -> Result<Ran> {
+        folder.note(&format!("stay {here} {id}"))?;
+        while folder.held(id) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok(Ran { node: here })
+    }
+
+    #[actor(name = "till", state_version = 1, handles(Stay))]
+    pub struct OldTill;
+    impl Actor for OldTill {
+        async fn activate(_: &mut Ctx<Self>) -> Result<Self> {
+            Ok(Self)
+        }
+    }
+    impl Handler<Stay> for OldTill {
+        async fn handle(&mut self, msg: Stay, ctx: &mut Ctx<Self>) -> Result<Ran> {
+            stay(&msg.id, ctx.dep::<Here>()?.node, &*ctx.dep::<Folder>()?).await
+        }
+    }
+
+    #[actor(name = "till", state_version = 1, handles(Stay, Close))]
+    pub struct NewTill;
+    impl Actor for NewTill {
+        async fn activate(_: &mut Ctx<Self>) -> Result<Self> {
+            Ok(Self)
+        }
+    }
+    impl Handler<Stay> for NewTill {
+        async fn handle(&mut self, msg: Stay, ctx: &mut Ctx<Self>) -> Result<Ran> {
+            stay(&msg.id, ctx.dep::<Here>()?.node, &*ctx.dep::<Folder>()?).await
+        }
+    }
+    impl Handler<Close> for NewTill {
+        async fn handle(&mut self, _: Close, ctx: &mut Ctx<Self>) -> Result<Ran> {
+            let node = ctx.dep::<Here>()?.node;
+            ctx.dep::<Folder>()?.note(&format!("close {node}"))?;
+            Ok(Ran { node })
+        }
+    }
+
+    #[actor(name = "ledger", state_version = 1, handles(Note, Timer<Sweep>))]
+    pub struct Ledger;
+    impl Actor for Ledger {
+        async fn activate(_: &mut Ctx<Self>) -> Result<Self> {
+            Ok(Self)
+        }
+    }
+    impl Handler<Note> for Ledger {
+        async fn handle(&mut self, msg: Note, ctx: &mut Ctx<Self>) -> Result<Ran> {
+            let node = ctx.dep::<Here>()?.node;
+            ctx.dep::<Folder>()?.note(&format!("note {node}"))?;
+            if msg.sweep_after_ms > 0 {
+                let at = ctx.now() + Duration::from_millis(msg.sweep_after_ms);
+                ctx.set_timer("sweep", at, Sweep {}, 3)?;
+            }
+            Ok(Ran { node })
+        }
+    }
+    impl Handler<Timer<Sweep>> for Ledger {
+        async fn handle(&mut self, _: Timer<Sweep>, ctx: &mut Ctx<Self>) -> Result<()> {
+            let node = ctx.dep::<Here>()?.node;
+            ctx.dep::<Folder>()?.note(&format!("sweep {node}"))
+        }
+    }
+
+    /// A node on threads here, with room for two actors, on one release or the other.
+    pub fn node(world: &World, node: u64, name: &str, new: bool) -> System {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let builder = System::builder()
+            .node(node)
+            .bucket(client(&world.endpoint))
+            .messaging(MessagingOptions::new(listener, world.authority.node()))
+            .data_dir(world.dir.join(name))
+            .max_loaded_actors(2)
+            .timer_scan(TimerScan {
+                every: Duration::from_millis(500),
+                scanner_renew: Duration::from_millis(500),
+                scanner_expiry: Duration::from_secs(3),
+                rewake: Duration::from_secs(1),
+                rewake_cap: Duration::from_secs(3),
+            })
+            .provide(Here {
+                node,
+                process: name.to_owned(),
+            })
+            .provide(Folder(world.dir.clone()));
+        let builder = if new {
+            builder.register::<NewTill>().register::<Ledger>()
+        } else {
+            builder.register::<OldTill>()
+        };
+        builder.start().unwrap()
+    }
+}
+
+/// `CannotRun` crossing gRPC, the picker's filter and its skip, a give-up, and a wake an old scanner sends to a new node. All of these
+/// had run only on the simulator. `System` can't send a type its own node lacks, so a full new node is what reaches an old one here.
+/// Each picker's choice below is one a sender makes wrongly with its rule gone, and then a call with no budget says it never ran.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_releases_refuse_give_up_pick_and_route_wakes_on_real_nodes() {
+    use two_releases::*;
+    /// Runs `Stay` on this node's own actor, which stays until the test lets it go.
+    async fn fill<A>(system: &System, world: &World, node: u64, key: &str)
+    where
+        A: Registered + Accepts<Stay>,
+    {
+        world.hold(key);
+        let call = system.actor::<A>(key).send(Stay { id: key.to_owned() });
+        tokio::spawn(async move {
+            let _ = call.await;
+        });
+        let began = format!("stay {node} {key}");
+        until(&began.clone(), || world.journal().contains(&began)).await;
+    }
+    /// The node's lease says this many actors are loaded, so a sender reading it now sees that.
+    async fn loaded(world: &World, node: u64, count: usize) {
+        let deadline = Instant::now() + PATIENCE;
+        while world.lease(node).await.loaded_actors != count {
+            assert!(Instant::now() < deadline, "node {node}'s lease");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+    async fn owner_of(world: &World, address: &str) -> Option<u64> {
+        let owner: Owner = world.get(&owner_key(address)).await?;
+        owner.holder.map(|holder| holder.node)
+    }
+
+    let world = World::new("two-releases");
+    // The old node starts alone, so it is the one that scans for due timers.
+    let old = node(&world, 1, "old-1", false);
+    ready(&old).await.unwrap();
+    let deadline = Instant::now() + PATIENCE;
+    while world
+        .get::<temperd_timers::core::ScannerRecord>("wake/scanner.json")
+        .await
+        .is_none_or(|record| record.holder.node != 1)
+    {
+        assert!(Instant::now() < deadline, "the old node never scanned");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let other_old = node(&world, 2, "old-2", false);
+    let full = node(&world, 3, "new-3", true);
+    let free = node(&world, 4, "new-4", true);
+    for system in [&other_old, &full, &free] {
+        ready(system).await.unwrap();
+    }
+    fill::<NewTill>(&full, &world, 3, "full-1").await;
+    fill::<NewTill>(&full, &world, 3, "full-2").await;
+    loaded(&world, 3, 2).await;
+
+    // The filter. Both old nodes show room and come first, and neither lists the type, so the sender's one try goes to node 4.
+    let ran = full
+        .actor::<Ledger>("one")
+        .send(Note::default())
+        .await
+        .expect("the picker left out the nodes that lack the type");
+    assert_eq!(ran.node, 4);
+    assert_eq!(owner_of(&world, "ledger/one").await, Some(4));
+
+    // `CannotRun` over gRPC. Node 2 is full now, so of the nodes with room node 1 comes first, and it lists the type and lacks the
+    // message. The actor is free, so it can't stay the owner: it refuses, the sender skips it, and node 4 runs the message.
+    fill::<OldTill>(&other_old, &world, 2, "old-full-1").await;
+    fill::<OldTill>(&other_old, &world, 2, "old-full-2").await;
+    loaded(&world, 2, 2).await;
+    loaded(&world, 1, 0).await;
+    let ran = full
+        .actor::<NewTill>("free")
+        .send(Close {})
+        .await
+        .expect("a refusal that says another node can run it");
+    assert_eq!(ran.node, 4);
+    assert_eq!(count(&world.journal(), "close 4"), 1);
+    assert_eq!(owner_of(&world, "till/free").await, Some(4));
+    assert_eq!(
+        old.unknown_names(),
+        UnknownNames::default(),
+        "nothing reached node 1's dispatcher"
+    );
+    // The sender's read, node 1's and node 4's. Only here does anything show that the message crossed to node 1.
+    let reads = world.requests_for(&owner_key("till/free"));
+    assert!(
+        reads.iter().filter(|method| *method == "GET").count() >= 3,
+        "{reads:?}"
+    );
+
+    // A give-up. Node 4 comes back on the old release while the record names it, and its lease says it is live, so a message goes
+    // there. It gives up what it can never run, and says so, and the sender runs the message itself.
+    let back = node(&world, 4, "back-4", false);
+    assert_eq!(heard(&free).await.node, 4);
+    ready(&back).await.unwrap();
+    assert_eq!(owner_of(&world, "ledger/one").await, Some(4));
+    world.release("full-1");
+    world.release("full-2");
+    let before: Owner = world.get(&owner_key("ledger/one")).await.unwrap();
+    let ran = full
+        .actor::<Ledger>("one")
+        .send(Note::default())
+        .await
+        .expect("the named node gave the record up, so the sender could claim it");
+    assert_eq!(ran.node, 3);
+    let after: Owner = world.get(&owner_key("ledger/one")).await.unwrap();
+    assert_eq!(after.holder.map(|holder| holder.node), Some(3));
+    // Only a claim raises the epoch, so a give-up and one claim raise it by one.
+    assert_eq!(after.epoch, before.epoch + 1);
+    assert_eq!(back.unknown_names(), UnknownNames::default());
+
+    // A wake. Node 3 sets a timer and hands off, and a new process takes its number, so nothing names the actor when it comes due.
+    // Only old node 1 scans. It can't run the type, so it reads the leases and sends the wake across, to the one node that can.
+    let ran = full
+        .actor::<Ledger>("two")
+        .send(Note {
+            sweep_after_ms: 1_500,
+        })
+        .await
+        .unwrap();
+    assert_eq!(ran.node, 3);
+    full.shutdown();
+    let deadline = Instant::now() + PATIENCE;
+    while owner_of(&world, "ledger/two").await.is_some() {
+        assert!(Instant::now() < deadline, "the handoff did not finish");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let again = node(&world, 3, "new-3-again", true);
+    ready(&again).await.unwrap();
+    until("the old scanner's wake runs the timer on node 3", || {
+        world.journal().contains(&"sweep 3".to_owned())
+    })
+    .await;
+    assert_eq!(owner_of(&world, "ledger/two").await, Some(3));
+    let scanner: temperd_timers::core::ScannerRecord =
+        world.get("wake/scanner.json").await.unwrap();
+    assert_eq!(scanner.holder.node, 1, "the scanner stayed on the old node");
+    assert_eq!(old.unknown_names(), UnknownNames::default());
+    println!("{:#?}", world.journal());
+    world.release("old-full-1");
+    world.release("old-full-2");
 }
 
 async fn newer_boot(process: &NodeProcess) -> u64 {

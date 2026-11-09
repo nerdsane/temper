@@ -60,5 +60,7 @@ temperd_probe::probes! {
         NoCapableEnded => "messaging: no node can run this, and the send ended",
         NoCapableWaited => "messaging: no node can run this, and the send waits",
         WakeFoundNoCapable => "messaging: a wake found no node that can run its actor",
+        LeftStoppingNode => "messaging: a sender refused by its own stopping node went to the picker",
+        AddressChanged => "messaging: a lookup named a new address and closed the old connection",
     }
 }

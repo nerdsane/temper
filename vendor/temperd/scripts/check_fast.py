@@ -73,6 +73,8 @@ PHASES = [
      ("timers_models", ["python3", "scripts/timers_models.py"]),
      ("timers_conformance", ["python3", "scripts/timers_conformance.py"]),
      ("actor_conformance", ["python3", "scripts/actor_conformance.py"])],
+    # TLC on its own fixed number of workers, so it takes no part in the sharing above.
+    [("api_models", ["python3", "scripts/api_models.py", "--only", "scenarios,races"])],
     [("messaging_models_exhaustive", ["python3", "scripts/messaging_models.py", "--only", "exhaustive", "--json", "{out}/tlc.jsonl"])],
     [("messaging_models_ownership", ["python3", "scripts/messaging_models.py", "--only", "ownership", "--json", "{out}/tlc.jsonl"])],
     [("cargo_test_timed", ["python3", "scripts/run_tests.py", "--lane", "timed", "--json", "{out}/tests_timed.json", "--output-dir", "{out}/test-output"])],

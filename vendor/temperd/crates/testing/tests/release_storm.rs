@@ -37,18 +37,21 @@ const REACHED: [&str; 19] = [
     "a node with an empty disk found the same",
 ];
 /// The probes these seeds never take. The list is exact, so a probe that starts or stops being taken fails the test.
-const NEVER_TAKEN: [&str; 31] = [
+const NEVER_TAKEN: [&str; 34] = [
     "execution: commit failed",
     "execution: handler returned OK past its limit",
     "execution: hook finished after its activation ended",
     "execution: hook ran past its limit",
     "execution: load waited behind leftover work",
+    "messaging: a lookup named a new address and closed the old connection",
+    "messaging: a wake found its actor's record naming another node",
+    "messaging: a wake found no node with room",
     "messaging: answer for another process",
     "messaging: answer that says nothing",
     "messaging: arrival refused at the limit",
     "messaging: arrival with no body",
     "messaging: owner's lease names another node",
-    "messaging: refusal names this node",
+    "messaging: pick chose this node",
     "messaging: send ended at the peer's limit",
     "messaging: send too large",
     "ownership: epoch exhausted",

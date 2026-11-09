@@ -24,9 +24,10 @@ const REACHED: [&str; 12] = [
 
 /// The code probes these 60 seeds never take. The list is exact, so a probe that starts or stops
 /// being taken fails the test.
-const NEVER_TAKEN: [&str; 41] = [
+const NEVER_TAKEN: [&str; 42] = [
     "execution: commit failed",
     "execution: load waited behind leftover work",
+    "messaging: a lookup named a new address and closed the old connection",
     "messaging: a named node without the actor type gave up the record",
     "messaging: a sender heard cannot run",
     "messaging: a sender heard wrong release",
@@ -38,12 +39,11 @@ const NEVER_TAKEN: [&str; 41] = [
     "messaging: arrival with no body",
     "messaging: caller's limit passed with an attempt out",
     "messaging: caller's limit passed with no attempt out",
+    "messaging: give-up outcome unknown",
     "messaging: lease listing took a second page",
     "messaging: no node can run this, and the send ended",
-    "messaging: no node can run this, and the send waits",
     "messaging: open ran past its limit",
     "messaging: owner's lease names another node",
-    "messaging: pick left out a node that refused this send",
     "messaging: pick left out a node whose lease lacks the actor type",
     "messaging: refusal names this node",
     "messaging: send ended at the peer's limit",
@@ -53,6 +53,7 @@ const NEVER_TAKEN: [&str; 41] = [
     "ownership: epoch exhausted",
     "ownership: eviction refused, not idle",
     "ownership: give-up asked for an actor it holds",
+    "ownership: give-up asked of a node not live",
     "ownership: give-up write conflicted",
     "ownership: give-up write could not be confirmed",
     "ownership: handler observed a regressing TXID",

@@ -66,6 +66,28 @@ The storm with two releases keeps those checks and adds that nothing reaches a d
 
 `scripts/actor_conformance.py` runs both directions, with false states, false journals and bugs planted in the handlers. A run of it covers one actor type, two accounts and two transfers, one step at a time: the storm is what covers everything happening at once.
 
+### Planted bugs in the actor layer
+
+`scripts/actor_planted_bugs.py` plants one bug at a time in a scratch copy, across `crates/macros`, `crates/temperd`, `crates/testing` and the deploy rules in Messaging, and records which checks notice it. It took about 6.5 hours at 4 workers and is not in `check.sh`, like the lower layers' scripts. Each row below is a bug nothing noticed, from the run on commit `2115e5b` with one patch's text corrected. Of 131 bugs, 101 were noticed, 3 only made a test hang, and 27 passed everything.
+
+| Bug | Why nothing noticed |
+| --- | --- |
+| `macro-long-name`, `macro-empty-name`, `macro-empty-list` | No compile test has such a program. |
+| `macro-state-version`, `wire-numbers`, `kind-numbers-swapped` | Nothing pins these values. Both ends of a run share a build, so a changed number agrees with itself. A real mix of releases would show the wire and kind numbers. |
+| `macro-unknown-is-ok`, `unknown-message-not-counted`, `knows-nothing-unframed` | `Dispatch` or Messaging stops each of these earlier, so a test can't reach them through the API. |
+| `ctx-not-back-after-activate`, `activate-can-send`, `wake-checks-the-message` | The patch changes nothing a run can see. The hook's own context refuses a send, nothing reads the context after `activate`, and an entry's key does not decode as a frame, which reads as known. |
+| `clock-moves` | The audit reads the time before and after an awaited call, and this bug moves it only after a send. Its exact probe list changed. |
+| `delete-does-nothing`, `list-ignores-prefix`, `second-value-ignored` | No test uses `Kv::delete`, `Kv::list`, or a second value of one type. |
+| `told-before-closed` | The test allows the listener 2 s to close, which also covers this order. |
+| `loaded-limit-misses-messaging` | No test reads Messaging's copy of the limit on a real node. |
+| `stopped-call-says-never-ran` | Only the window `end_waiting_calls` covers reaches that line, and the unit tests read the closed channel and not what `Node::call` makes of it. |
+| `response-gets-no-budget` | No test on real threads needs a `Response` to wait. |
+| `wait-keeps-refused` | A retry starts a fresh send, so this saves only one send's budget, as Model 2 found. |
+| `harness-skips-validate`, `harness-names-one-release`, `audit-no-money`, `audit-no-labels`, `audit-no-clock`, `audit-no-never-ran` | These turn off a check with the code correct, so nothing is left for it to see. A control would plant a product bug with the audit rule on. |
+
+`call-limit-dropped`, `two-clusters-wait` and `panic-keeps-the-turn` made a test wait until its 300 s limit. `run_tests.py` has no limit, so a gate would hang on them and not fail.
+
+
 
 Each context's `now_ms()` is the node's wall clock when the run started. A firing gets the time that made it due, so it never sees a time before its deadline.
 

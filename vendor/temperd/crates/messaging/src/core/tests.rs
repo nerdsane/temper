@@ -2765,3 +2765,337 @@ fn with_no_release_nothing_changes_for_a_body_or_a_lease() {
     let out = r.arrive_body(9, "z/1", b"new", HOLDS);
     assert!(received(&out).is_some());
 }
+
+/// A lease for node 2 at another address, as its next process holds it.
+fn lease_at(address: &str) -> Response {
+    Response::Found {
+        etag: "lease-2".into(),
+        bytes: serde_json::to_vec(&Lease {
+            address: address.into(),
+            loaded_actors: 0,
+            holder: Process { node: 2, boot: 2 },
+            revision: 1,
+            expires_ms: LEASE_END_MS,
+            actor_types: vec![],
+        })
+        .unwrap(),
+    }
+}
+
+impl Rig {
+    /// Node 2's first process answered a call, so a connection to `addr-2` is open and the route for `actor` stands.
+    fn connected_to_two(&mut self, actor: &str) {
+        let first = self.on_wire(1, actor, 2);
+        let _ = self.step(Event::Answered {
+            id: WireId {
+                sender: HERE,
+                sequence: first,
+            },
+            answer: Answer {
+                kind: Some(answer::Kind::Ok(vec![])),
+            },
+        });
+    }
+    /// A lookup for `actor` finds node 2 at `addr-2-new`.
+    fn lookup_finds_new_address(&mut self, out: &[Effect]) -> Vec<Effect> {
+        let out = self.answer_read(out, owner(Some(2)));
+        self.answer_read(&out, lease_at("addr-2-new"))
+    }
+}
+
+/// Reproducer: a node's lease names a new address, and a connection to its old one is still open.
+#[test]
+fn a_new_address_for_a_node_with_an_open_connection_goes_to_the_new_address() {
+    let mut r = Rig::new();
+    r.connected_to_two("a");
+    // It stops and refuses, with its port still open. A second process of node 2 holds the lease on addr-2-new.
+    let out = r.caller(2, "a");
+    let second = transmits(&out)[0].sequence;
+    let out = r.refuse(second, &RefuseReason::ShuttingDown);
+    assert_eq!(
+        never_ran(ended(&out)),
+        NeverRan::Refused(RefuseReason::ShuttingDown)
+    );
+    let out = r.caller(3, "a");
+    let out = r.lookup_finds_new_address(&out);
+    assert!(
+        out.contains(&Effect::Open {
+            peer: 2,
+            address: "addr-2-new".into()
+        }),
+        "the send went out on the connection to the old address: {out:?}"
+    );
+    assert!(transmits(&out).is_empty(), "{out:?}");
+    r.m.validate().unwrap();
+    let out = r.step(Event::Opened { peer: 2 });
+    assert_eq!(transmits(&out).len(), 1, "{out:?}");
+    assert_eq!(
+        r.m.route("a"),
+        Some(&Target::Peer {
+            node: 2,
+            address: "addr-2-new".into()
+        })
+    );
+    r.m.validate().unwrap();
+    assert!(r.m.probes().any(|p| p == Probe::AddressChanged));
+}
+
+/// Nothing reports on the old connection once it is replaced, and something on it may have run, so its waiters end as a break's do.
+#[test]
+fn a_call_on_the_connection_a_new_address_replaces_ends_unknown() {
+    let mut r = Rig::new();
+    r.connected_to_two("a");
+    // This route is older than the new address, and it goes when the connection does.
+    let out = r.caller(2, "a");
+    assert_eq!(transmits(&out).len(), 1);
+    let out = r.caller(3, "b");
+    let out = r.lookup_finds_new_address(&out);
+    assert!(is_unknown(&ended(&out)), "{out:?}");
+    assert_eq!(opens_to(&out), vec![2]);
+    assert_eq!(r.m.route("a"), None);
+    r.m.validate().unwrap();
+}
+
+/// A route or a send's target can be older than the connection. It has read nothing new, so it closes nothing.
+#[test]
+fn an_older_address_held_by_a_send_does_not_replace_a_newer_connection() {
+    let mut r = Rig::new();
+    r.connected_to_two("a");
+    // The helper's send waits out a full mailbox, and it keeps its target at addr-2.
+    let out = r.send_with(2, "a", true, None, Some(5_000), NONE);
+    let waiting = transmits(&out)[0].sequence;
+    let out = r.refuse(waiting, &RefuseReason::MailboxFull);
+    assert!(finished(&out).is_none());
+    // Meanwhile another actor's lookup finds the new address.
+    let out = r.caller(3, "b");
+    let out = r.lookup_finds_new_address(&out);
+    assert_eq!(opens_to(&out), vec![2]);
+    let out = r.step(Event::Opened { peer: 2 });
+    assert_eq!(transmits(&out).len(), 1);
+    let out = r.after(Config::default().first_delay_ms);
+    assert_eq!(opens_to(&out), Vec::<u64>::new(), "{out:?}");
+    assert_eq!(transmits(&out).len(), 1, "{out:?}");
+    r.m.validate().unwrap();
+    // The next lookup finds what the connection reaches, so it stays.
+    let out = r.caller(4, "c");
+    let out = r.lookup_finds_new_address(&out);
+    assert_eq!(opens_to(&out), Vec::<u64>::new(), "{out:?}");
+    assert_eq!(transmits(&out).len(), 1, "{out:?}");
+}
+
+/// A connection still opening to the old address is left alone, and the send goes on it. It hears the refusal, and the next lookup moves on.
+#[test]
+fn a_send_waiting_on_an_open_to_an_older_address_keeps_its_own_target() {
+    let mut r = Rig::new();
+    let out = r.caller(1, "a");
+    let out = r.lookup_finds(&out, 2);
+    assert_eq!(opens_to(&out), vec![2]);
+    let out = r.caller(2, "b");
+    let out = r.lookup_finds_new_address(&out);
+    assert_eq!(opens_to(&out), Vec::<u64>::new(), "{out:?}");
+    let out = r.step(Event::Opened { peer: 2 });
+    assert_eq!(transmits(&out).len(), 2, "{out:?}");
+    r.m.validate().unwrap();
+    let late = r.caller(3, "c");
+    let out = r.lookup_finds_new_address(&late);
+    assert!(
+        out.contains(&Effect::Open {
+            peer: 2,
+            address: "addr-2-new".into()
+        }),
+        "{out:?}"
+    );
+}
+
+// ---- A send from a node that is shutting down ----
+
+impl Rig {
+    /// A send with no waiter for a free actor reaches this node's Execution, which refuses it as shutting down. It waits out the first delay.
+    fn refused_here_while_stopping(&mut self, actor: &str) -> Vec<Effect> {
+        let out = self.no_waiter(1, actor);
+        let out = self.answer_read(&out, Response::Missing);
+        assert!(asks_about(&out, actor), "{out:?}");
+        let out = self.step(Event::LocalIs {
+            actor: actor.into(),
+            local: ROOM,
+        });
+        let message = received(&out).expect("this node's Execution has it");
+        let out = self.step(Event::Refuse {
+            message: message.id,
+            reason: RefuseReason::ShuttingDown,
+        });
+        assert!(finished(&out).is_none(), "{out:?}");
+        self.m.validate().unwrap();
+        self.after(Config::default().first_delay_ms)
+    }
+    /// The bucket answers a lookup that found the actor free, and shows these nodes' leases.
+    fn free_and_leases(&mut self, out: &[Effect], nodes: &[u64]) -> Vec<Effect> {
+        let out = self.answer_read(out, Response::Missing);
+        self.leases_show(&out, nodes)
+    }
+    fn leases_show(&mut self, out: &[Effect], nodes: &[u64]) -> Vec<Effect> {
+        let mut out = self.answer_read(out, listed(nodes));
+        for node in nodes {
+            let id = the_read_of(&out, &lease_key(*node));
+            let more = self.step(Event::Completed(id, lease(*node, 0)));
+            out.extend(more);
+        }
+        out
+    }
+}
+
+fn the_read_of(out: &[Effect], key: &str) -> RequestId {
+    out.iter()
+        .find_map(|e| match e {
+            Effect::Read(r) if r.operation == Operation::get(key) => Some(r.id),
+            _ => None,
+        })
+        .expect("a read of that key")
+}
+
+/// The finding: nothing but this node was tried, so the budget ran out. The refusal is the proof that lets the send go on, and it goes to
+/// one other node, once.
+#[test]
+fn a_send_refused_by_its_own_stopping_node_goes_to_another_node_once() {
+    let mut r = Rig::new();
+    let out = r.refused_here_while_stopping("a");
+    let out = r.free_and_leases(&out, &[1, 2]);
+    assert_eq!(opens_to(&out), vec![2], "{out:?}");
+    assert!(received(&out).is_none(), "{out:?}");
+    r.m.validate().unwrap();
+    let out = r.step(Event::Opened { peer: 2 });
+    let envelopes = transmits(&out);
+    assert_eq!(envelopes.len(), 1, "{out:?}");
+    assert!(r.m.probes().any(|p| p == Probe::LeftStoppingNode));
+    let out = r.step(Event::Answered {
+        id: WireId {
+            sender: HERE,
+            sequence: envelopes[0].sequence,
+        },
+        answer: Answer {
+            kind: Some(answer::Kind::Ok(b"done".to_vec())),
+        },
+    });
+    assert_eq!(ended(&out), Ok(b"done".to_vec()));
+    assert_eq!(r.m.sends_in_progress(), 0);
+    assert_eq!(r.m.counts().handler_send_errors, 0);
+    assert_eq!(r.after(60_000), vec![]);
+}
+
+/// The attempt on the other node may have run, so what it says ends the send, and this node does not try again.
+#[test]
+fn a_send_that_left_its_stopping_node_ends_on_an_unknown_answer() {
+    let mut r = Rig::new();
+    let out = r.refused_here_while_stopping("a");
+    let _ = r.free_and_leases(&out, &[1, 2]);
+    let out = r.step(Event::Opened { peer: 2 });
+    let sequence = transmits(&out)[0].sequence;
+    let out = r.step(Event::Answered {
+        id: WireId {
+            sender: HERE,
+            sequence,
+        },
+        answer: Answer {
+            kind: Some(answer::Kind::Unknown("no idea".into())),
+        },
+    });
+    assert!(is_unknown(&ended(&out)), "{out:?}");
+    assert_eq!(r.after(60_000), vec![]);
+}
+
+/// While the record names this node its handoff has not ended, and any other node would send the message back. It waits on the budget.
+#[test]
+fn a_send_refused_by_its_own_stopping_node_waits_while_the_record_names_it() {
+    let mut r = Rig::new();
+    let out = r.refused_here_while_stopping("a");
+    let out = r.answer_read(&out, owner(Some(1)));
+    assert!(asks_about(&out, "a"), "{out:?}");
+    let out = r.step(Event::LocalIs {
+        actor: "a".into(),
+        local: ROOM,
+    });
+    let message = received(&out).expect("this node's Execution has it");
+    let out = r.step(Event::Refuse {
+        message: message.id,
+        reason: RefuseReason::ShuttingDown,
+    });
+    assert!(finished(&out).is_none(), "{out:?}");
+    assert_eq!(r.m.counts().lease_reads, 0, "it read no leases");
+    let view = r.m.send_view(1).unwrap();
+    assert_eq!((view.refusals, view.retries), (0, 2));
+    // Then the handoff ends and the record names nobody, so it can leave.
+    let out = r.after(2 * Config::default().first_delay_ms);
+    let out = r.free_and_leases(&out, &[1, 2]);
+    assert_eq!(opens_to(&out), vec![2], "{out:?}");
+}
+
+/// A caller gets the never-ran error at once and retries, by Arun's decision.
+#[test]
+fn a_caller_refused_by_its_own_stopping_node_ends_at_once() {
+    let mut r = Rig::new();
+    let out = r.caller(1, "a");
+    let _ = r.answer_read(&out, Response::Missing);
+    let out = r.step(Event::LocalIs {
+        actor: "a".into(),
+        local: ROOM,
+    });
+    let message = received(&out).expect("this node's Execution has it");
+    let out = r.step(Event::Refuse {
+        message: message.id,
+        reason: RefuseReason::ShuttingDown,
+    });
+    assert_eq!(
+        never_ran(ended(&out)),
+        NeverRan::Refused(RefuseReason::ShuttingDown)
+    );
+    assert_eq!(r.m.counts().lease_reads, 0);
+}
+
+/// Two nodes stopping at once. The other one shows the most room, because it is unloading, and the picker has to skip it once it refuses.
+#[test]
+fn a_send_that_left_its_stopping_node_skips_another_stopping_node() {
+    let mut r = Rig::new();
+    let out = r.refused_here_while_stopping("a");
+    let _ = r.free_and_leases(&out, &[1, 2, 3]);
+    let out = r.step(Event::Opened { peer: 2 });
+    let first = transmits(&out)[0].sequence;
+    let out = r.refuse(first, &RefuseReason::ShuttingDown);
+    assert!(finished(&out).is_none(), "{out:?}");
+    let out = r.after(2 * Config::default().first_delay_ms);
+    // The copy of the leases is still good, so this needs no second reading of them.
+    let out = r.answer_read(&out, Response::Missing);
+    assert_eq!(opens_to(&out), vec![3], "{out:?}");
+    r.m.validate().unwrap();
+}
+
+/// With no other node to go to, the send keeps its growing delays and ends with its budget, as a send with no waiter does.
+#[test]
+fn a_send_with_no_other_node_to_go_to_ends_with_its_budget() {
+    let mut r = Rig::new();
+    let mut out = r.refused_here_while_stopping("a");
+    let mut waits = 0;
+    loop {
+        out = r.answer_read(&out, Response::Missing);
+        let mut reading = out.clone();
+        if !reading.is_empty() {
+            reading = r.leases_show(&reading, &[1]);
+        }
+        assert_eq!(opens_to(&reading), Vec::<u64>::new(), "{reading:?}");
+        assert!(received(&reading).is_none(), "{reading:?}");
+        if let Some((_, result)) = finished(&reading) {
+            assert_eq!(never_ran(result), NeverRan::BudgetUsed);
+            break;
+        }
+        waits += 1;
+        assert!(waits < 40, "it never ended");
+        r.m.validate().unwrap();
+        out = vec![];
+        while !out.iter().any(|e| matches!(e, Effect::Read(_))) {
+            out = r.after(100);
+            if finished(&out).is_some() {
+                break;
+            }
+        }
+    }
+    assert_eq!(r.m.counts().handler_send_errors, 1);
+}

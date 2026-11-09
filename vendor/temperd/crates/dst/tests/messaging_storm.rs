@@ -33,8 +33,9 @@ const REACHED: [&str; 22] = [
 ];
 
 /// Code probes no run takes: every other one is reached, or this list is out of date.
-const NEVER_TAKEN: [&str; 32] = [
+const NEVER_TAKEN: [&str; 31] = [
     "execution: commit failed",
+    "messaging: a lookup named a new address and closed the old connection",
     "messaging: a named node without the actor type gave up the record",
     "messaging: a sender heard cannot run",
     "messaging: a sender heard wrong release",
@@ -47,9 +48,7 @@ const NEVER_TAKEN: [&str; 32] = [
     "messaging: answer that says nothing",
     "messaging: arrival with no body",
     "messaging: no node can run this, and the send ended",
-    "messaging: no node can run this, and the send waits",
     "messaging: owner's lease names another node",
-    "messaging: pick left out a node that refused this send",
     "messaging: pick left out a node whose lease lacks the actor type",
     "messaging: the owner's release lacks this message",
     "messaging: this node's release cannot run this",

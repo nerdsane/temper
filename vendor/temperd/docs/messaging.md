@@ -15,7 +15,7 @@ The one rule most of this code protects: a message goes out again only when the 
 ## How a message runs
 
 1. Code on a node hands over a message. With no route, the node reads the actor's ownership record and, if the record names another node, that node's lease. Everything waiting on one actor shares this lookup.
-2. A live lease names the owner, and the node remembers that as a route. A route stays until a connection fails or a refusal shows it is wrong. `MailboxFull`, `LoadFailed` and `OutOfFiles` leave it. It has no expiry.
+2. A live lease names the owner, and the node remembers that as a route. A route stays until a connection fails or a refusal shows it is wrong. `MailboxFull`, `LoadFailed` and `OutOfFiles` leave it. It has no expiry. A lookup whose lease names another address than an open connection reaches closes that connection, as a break does, and opens one to the new address.
 3. The message goes in an envelope over a long-lived connection with mutual TLS. A record that names nobody, this node or a node whose lease has lapsed means this node may claim the actor, and the message stays on this node with no network.
 4. The owner checks that it holds the actor and hands the message to Execution. The handler runs, its changes reach the bucket, an ownership check passes and the reply leaves on the same call.
 5. The sender hands over the reply.
@@ -42,13 +42,15 @@ What a refusal does depends on who is waiting.
 | `MailboxFull` | End at once. The same for a send with no waiter. | Only the helper's budget waits, and the route stands. |
 | `LoadFailed`, `OutOfFiles` | End at once. | End at once, because a hook that always fails should cost one attempt. |
 
+`ShuttingDown` from a send's own node has one more step with a budget. The refusal comes before any claim or handler, so it is a proof, and the send waits and looks up again as above. While the record still names this node its handoff has not ended, so it keeps waiting. Once nothing names this node the send goes to the picker, leaving this node out, and spends no refusal on it. The picker also leaves out any other node that has refused this send as shutting down. With no other node to pick, the send keeps its delays and ends with its budget. A `Response` from a node shutting down takes this path.
+
 A send with a caller ends at once with the never-ran error when waiting is all it could do. A send with no waiter, `has_caller` false through `Deliver`, has a budget of 20 s, with delays of 100 ms doubling to 2 s. Failures it gets to ride out are a failed connection and the refusals above that can clear up. When the next delay would pass the budget, it ends with `BudgetUsed` and adds one to `handler_send_errors`. The helper `send_with_budget` asks for the same waiting on behalf of a client.
 
 A full node with no idle actor refuses at once. If the record of an actor it evicted still names it, other nodes would keep sending that actor back here, so it gives up the record with a conditional write, naming no owner and keeping the epoch, and then refuses. The write applies only when Execution has no slot for the actor, and a message that arrives during it waits for it to end.
 
 A node whose release lacks a message or an actor type refuses before any claim or handler, as [rolling-deploys.md](rolling-deploys.md) says. An injected `Release` answers, because an address and a body are opaque here, and a node with none takes every message. A node the record names, with no such actor type, gives up the record first, the way a full node does.
 
-The picker keeps nodes that can run the actor, skips every node that has refused this send, and takes the most room. A lease that lists no types counts as able to run anything. When no capable node shows room, the message may wait on one. When no node can run it, a send with a budget waits and a send with none ends as `CannotRun`. A sender with no such type, whose record does not name it, goes straight to the picker and spends no refusal.
+The picker keeps nodes that can run the actor, skips every node that has refused this send as full, unable to run it or shutting down, and takes the most room. A lease that lists no types counts as able to run anything. When no capable node shows room, the message may wait on one. When no node can run it, a send with a budget waits and a send with none ends as `CannotRun`. A sender with no such type, whose record does not name it, goes straight to the picker and spends no refusal.
 
 ## Wakes
 
@@ -98,8 +100,8 @@ Tags in `wire.rs` are fixed once a build runs across nodes. A refusal with a rea
 
 | Model | Question | Size |
 | --- | --- | --- |
-| `models/messaging.qnt` | Model 1. Does a message run at most once, and does a sender hear the truth, as ownership moves underneath? One sending node, two messages, one actor on three nodes. | 17 properties with a rule switch each, 18 races |
-| `models/messaging_placement.qnt` | Model 2. Does a sender find room, and does a node stopping end each send? Several sending nodes and actors, with lease counts that lag. | 6 properties with rule switches, 7 switches in all, 2 more properties with none (`atMostOnce`, `neverRanMeansNotRun`), and `everySendEnds` under weak fairness, once faults have stopped |
+| `models/messaging.qnt` | Model 1. Does a message run at most once, and does a sender hear the truth, as ownership moves underneath? One sending node, two messages, one actor on three nodes. | 18 properties with a rule switch each, 19 races |
+| `models/messaging_placement.qnt` | Model 2. Does a sender find room, and does a node stopping end each send? Several sending nodes and actors, with lease counts that lag. | 8 properties with rule switches, 9 switches in all, 2 more properties with none (`atMostOnce`, `neverRanMeansNotRun`), and `everySendEnds` under weak fairness, once faults have stopped |
 | `scripts/messaging_refinement.py` | Model 3. Do the steps of Model 1 replay through `ownership.qnt` and `execution.qnt`? | Traces through both, with 5 negative controls |
 
 A rule switch removes one rule, and TLC must report a violation of the property that rule protects. An unscripted search with no script then runs each switch on several seeds, because an earlier biased search hid two removals that only 1 seed of 4 found. Witnesses claim a path is never taken, so a search that breaks one has taken that path.
@@ -128,7 +130,12 @@ A rule switch removes one rule, and TLC must report a violation of the property 
 | `DRAIN_HOLDS_CALLER`, `DRAIN_NO_BUDGET` | `drainEnds` |
 | `IGNORE_FULL_FLAG` | `waitOnlyWithFlag` |
 | `WAIT_FIRST` | `waitOnlyWhenAllFull` |
+| `PICK_LAST_ONLY` | `refusedNodesSkipped`, on bounds with two nodes full at once. It is not in `scripts/messaging_controls.py`, whose default bounds can't fill two nodes |
 | `STOP_KEEPS_SENDS` | `stopEndsSends`, `everySendEnds` |
+| `DRAIN_STAYS_HERE` | `drainedSendLeaves` |
+| `KEEP_OLD_CONNECTION` | `newAddressNewConnection`, in the race script only |
+
+Model 1 has no address, so `replaceProcess` stands for a process replaced with its port open. It is outside `step`, so only the race "process replaced with its port open" takes it, and the whole-model searches keep their reach. Model 2 hands off and stops in one step, so an actor free after a handoff with its node still sending is modelled as an actor nobody owned. It does not model the picker skipping another stopping node, which only a Rust test covers.
 
 Wakes have no model. The plan puts them in the Rust tests of the join, because Model 1 has no wake kind.
 
@@ -158,6 +165,8 @@ Model 1 reaching its limit fails the gate: `expect_clean` exits when a run stops
 The search in every order covers one message in Model 1, at 2 refusals, 1 failed open and 1 retry. Neither gate searches three refusals, the real limit, or two messages in Model 1 in every order. They get races, scenarios and random search. A 15-minute run of two messages on November 5, on an older tree, stopped at its limit at 116,885 states with no violation. Model 2's three messages use 2 refusals and 1 retry.
 
 Random model-based traces reached some paths only a few times: `giveUp` 8, `giveUpUnknown` 6, `roomOut` 3, `roomFreed` 7, `unknownArrive` 2, `dropWire` 27, `fence` 18, `breakConn` 96, and 1 trace reached a shared open.
+
+On msg-fixes at `9ccfff3`, November 9, a send can leave its own stopping node, which grows Model 2: two messages 1,239,824 distinct states, depth 44, no violation, 15 s. Three messages 441,146,136 distinct states, depth 77, no violation, 4,133 s, so that search has a limit of 5,400 s. With the skip-every-refused rule as well, at `b07d1a1`, it reached 441,568,984 distinct states, no violation, 4,653 s. It is no longer in either gate: run `scripts/messaging_models.py --only long` when Messaging's rules change, because nothing runs it for you. The gate still searches two messages in Model 2 in every order. Model 1 is unchanged at 26,949,544 states, 1,048 s, because `replaceProcess` is outside `step`. `everySendEnds` holds on 1,239,824 states.
 
 ### Soaks
 
@@ -316,6 +325,8 @@ Of the 76 bugs, unit tests caught 63 and hung on 1, written tests caught 38, sto
 
 Every bug was noticed by at least one test type.
 
+These rows and counts are from `ec92879`. A run at `21b5cea` has 82 bugs, each noticed by at least one test type: unit tests 71, storms 43, written tests 38, journals 21, model-based tests 18, the probe list 9 and the real network test 9. Seven plants were pointed at code step 8 had moved. That script runs the real network test only on some bugs, so `keep-old-connection` was run against `a_replaced_process_with_its_port_open_keeps_no_peer_from_its_replacement` by hand, and the test failed after 60 s.
+
 The first run missed 8 bugs, and each missed for a reason worth keeping:
 
 - `unavailable-never-ran`: no test made a call end in `Unavailable`, because `Watch` usually hears a break first. A unit test now runs all 17 status codes through `call_ended`. No real test produces this status on an open connection.
@@ -392,5 +403,5 @@ Wakes:
 - **A send that spends its budget:** a send with no waiter ends with `Event::DeliveryEnded` and adds to `handler_send_errors`. Nothing else hears of it.
 - **Lease loss under load:** a stream of messages less than 1 ms apart used to starve the core thread's timers, so a live node with a partly idle core stopped renewing and lost its lease. Each empty queue reset the fixed-rate look for timers, and a message ended each wait for one. An empty queue now takes a due timer itself, and `a_stream_with_gaps_under_a_millisecond_leaves_renewals_on_time` fails without that. `real_load_with_a_node_killed_starts_each_handler_at_most_once` now asserts its renewal gaps. Before the fix, at `opt-level = 1` alone with its own scratch directory, it failed 10 of 36, and renewal gaps reached 9,685 ms. After it, 36 of 36 passed with no lease lost and a longest gap of 3,332 ms. Unoptimized, 12 of 12 passed alone with a longest gap of 3,351 ms, and 72 of 72 with three copies at once, at loads up to 70, with a longest gap of 4,574 ms. Those runs had temporary logging, on loopback with about 25 s of load, not on real S3. The test has no limit on its send rate. At `opt-level = 1`, most runs before the fix sent 220,000 to 400,000 messages, and all 36 after it sent under 400,000. The counts of 3.1 to 4.1 million recorded earlier are not typical work: where raw logs exist, runs that high are almost all refusals, mostly from a node that had already stopped, which frees the test's loop. In that retest, every failure with copies at once had a separate cause: copies shared a scratch directory, and 38 of 41 sharers failed, against 0 of the other 103 runs. Each copy now creates its own scratch directory, and takes the next name if one is taken. **A node past expiry:** the serving path does not look at the lease, and a peer can take an actor from the moment of expiry, so a node can still handle messages until a timer step, a claim, a give-up or a lease answer stops it. Nothing leaves in that time without a passing ownership check, including a handler that changes nothing: see `f6_past_expiry_a_handler_that_changes_nothing_cannot_reply_or_send_after_a_takeover`.
 - **Real S3:** not run.
-- **A node's new address:** connections are kept per node number, and `go` in `crates/messaging/src/core.rs` sends on an open connection whatever address the lease now names. A connection is replaced only when it breaks. `System` closes a stopped node for this reason, so its peers see the break. A process that keeps its port open after being replaced, which only something other than `System` could do, would leave its peers answered `ShuttingDown` until their budgets run out.
-- **A `Response` during a planned shutdown:** an actor that has been handed off and not yet picked up looks free, and a free actor is tried on the sending node. A node shutting down refuses it, waits and tries again, so a `Response` from that node goes to no other node unless another node has claimed the actor by then. In `a_response_to_an_actor_nobody_has_picked_up_is_lost_and_its_timer_finishes_the_transfer` it was counted lost after its 20 s budget and the actor's timer finished the transfer. A request with no timer would stay unanswered.
+- **A node's new address:** connections are kept per node number, and only a lookup can replace one. A send that follows a `Moved` naming the new address, or one holding an older route or copy of the leases, still goes out on the connection as it is, and the refusal it hears leads to that lookup. A connection still opening to the old address is left to open. Replacing a connection ends every call waiting on it with the unknown error, as a break does. Two lookups that overlap across a change of address can finish out of order, and the late one puts the old address back until the next refusal.
+- **A `Response` during a planned shutdown:** the node still has to live until the send ends. It goes to another node only if this process is still running when the actor is free, and nothing holds the process open for it.

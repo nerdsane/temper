@@ -4,15 +4,15 @@ A copy of temperd, private until the swap. How it ships in the public repo is se
 
 ## What it is
 
-A 3-way merge of `upstream/temperd`'s main, into this tree, on 9 November:
+A 3-way merge of `upstream/temperd`'s main, into this tree, on 9 November, then a second as main moved that day:
 
 | Side | What |
 | --- | --- |
-| Theirs | main at c4340b500d0a80de96cf7c9f1a6c314a3fe456cf, which holds messaging at 48c1b1a3b6 and durable-timers at 641b9410a6 |
+| Theirs | main at cd0735c8f79c2f5b336920e254625a6220cfa651. The first merge took c4340b500d0a80de96cf7c9f1a6c314a3fe456cf, and the second took the 17 commits after it. Main holds messaging at 48c1b1a3b6 and durable-timers at 641b9410a6 |
 | Base | this tree at its first commit, `ba20753f`: one merge of main 52b9a62391, durable-timers 641b9410a6 and messaging 25eb7c8b16, commit bd9a7342ca81452986ed57b739b7a28f0fef4402 of a scratch clone, never pushed |
 | Ours | this tree, with every patch below |
 
-So upstream's main is now the only pin. The merge's commit here is "Vendored runtime: upstream's main at c4340b500d".
+So upstream's main is now the only pin. The merges' commits here are "Vendored runtime: upstream's main at c4340b500d" and "Vendored runtime: upstream's main at cd0735c8f7".
 
 ## What the first merge had to settle
 

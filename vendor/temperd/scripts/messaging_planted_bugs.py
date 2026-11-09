@@ -59,7 +59,7 @@ BROKE_FINISH = """self.finish(
             );"""
 LIMIT_ENDS = """let result = if matches!(y.stage, Stage::Waiting { .. }) {
                     self.reached.hit(Probe::CallerLimitWithAttemptOut);
-                    SendError::Unknown("the caller's time limit".into())"""
+                    SendError::Unknown(crate::CALLER_LIMIT.into())"""
 FULL_WAITS = """if y.helper {
                     self.reached.hit(Probe::MailboxFullWaited);"""
 HOOK_ENDS = """self.reached.hit(Probe::RefusalEndsEverySend);
@@ -203,10 +203,17 @@ BUGS = [
         (EXECUTION, "if needs_room && !m.may_wait_for_room && !self.has_room() {", "if needs_room && false && !m.may_wait_for_room && !self.has_room() {"),
     ]),
     (RULES, "wait-first", "WAIT_FIRST: a sender asks to wait with another node showing room", [
-        (CORE, "let pick = self.pick(now, &refused);", "let pick = self.pick(now, &refused).filter(|_| false);"),
+        (CORE, ".filter(|l| !y.full.contains(&l.node) && shown_room(l))\n", ".filter(|_| false)\n"),
     ]),
     (RULES, "stop-keeps-sends", "STOP_KEEPS_SENDS: stopping leaves its sends open", [
         (CORE, STOP_SENDS, STOP_SENDS.replace("self.sends.keys().copied().collect()", "self.sends.keys().copied().filter(|_| false).collect()")),
+    ]),
+
+    (RULES, "drain-stays-here", "DRAIN_STAYS_HERE: a send its own stopping node refused goes back to that node", [
+        (CORE, "Found::Free { own: None } if !runs_here || y.leaving => {", "Found::Free { own: None } if !runs_here => {"),
+    ]),
+    (RULES, "keep-old-connection", "KEEP_OLD_CONNECTION: a lease naming a new address leaves the old connection open", [
+        (CORE, "&& self.addresses.get(node) != Some(address)\n", "&& false && self.addresses.get(node) != Some(address)\n"),
     ]),
 
     (TRANSPORT, "failed-call-never-ran", "A failed call counts as proof that nothing ran", [
@@ -251,7 +258,7 @@ BUGS = [
     ]),
 
     (RUST, "limit-says-never-ran", "A caller's limit with an attempt out says never-ran", [
-        (CORE, """SendError::Unknown("the caller's time limit".into())""", NEVER_RAN),
+        (CORE, "SendError::Unknown(crate::CALLER_LIMIT.into())", NEVER_RAN),
     ]),
     (RUST, "stop-says-never-ran", "Stopping with an attempt out says never-ran", [
         (CORE, 'SendError::Unknown("this node stopped".into())', NEVER_RAN),
@@ -290,13 +297,25 @@ BUGS = [
         (CORE, "if now.mono_ms < self.leases_until_ms {", "if self.leases_until_ms > 0 {"),
     ]),
     (RUST, "pick-refused-node", "Placing can pick the node that refused", [
-        (CORE, ".filter(|l| l.node != refused_node && l.expires_ms > now.wall_ms)", ".filter(|l| { let _ = refused_node; l.expires_ms > now.wall_ms })"),
+        (CORE, ".filter(|l| !y.full.contains(&l.node) && shown_room(l))\n", ".filter(|l| shown_room(l))\n"),
     ]),
     (RUST, "pick-dead-node", "Placing can pick a node with an expired lease", [
-        (CORE, ".filter(|l| l.node != refused_node && l.expires_ms > now.wall_ms)", ".filter(|l| l.node != refused_node)"),
+        (CORE, "let live = || self.leases.iter().filter(|l| l.expires_ms > now.wall_ms);", "let live = || self.leases.iter().filter(|_| true);"),
     ]),
     (RUST, "pick-fullest", "Placing picks the node with the least room", [
-        (CORE, "self.config.loaded_limit - l.loaded,\n", "l.loaded,\n"),
+        (CORE, "self.config.loaded_limit.saturating_sub(l.loaded),\n", "l.loaded,\n"),
+    ]),
+    (RUST, "leaves-while-named-here", "A send its own stopping node refused leaves while the record still names that node", [
+        (CORE, "Found::Free { own: None } if !runs_here || y.leaving => {", "Found::Free { own } if (own.is_none() && !runs_here) || y.leaving => {"),
+    ]),
+    (RUST, "stopping-peer-not-skipped", "The picker goes back to another node that refused as shutting down", [
+        (CORE, "y.cannot\n                            .insert(refused_target.node().unwrap_or(self.process.node));\n                        y.leaving", "y.leaving"),
+    ]),
+    (RUST, "replace-keeps-waiters", "Replacing a connection leaves its waiters waiting", [
+        (CORE, "self.reached.hit(Probe::AddressChanged);\n            self.broke(now, *node);", "self.reached.hit(Probe::AddressChanged);\n            self.conns.remove(node);\n            self.forget_routes_to(*node);"),
+    ]),
+    (RUST, "older-address-replaces", "An older address held by a send counts as the connection's", [
+        (CORE, "Some(Conn::Open) => self.transmit(sequence, node, address),", "Some(Conn::Open) => {\n                        self.addresses.insert(node, address.clone());\n                        self.transmit(sequence, node, address);\n                    }"),
     ]),
     (RUST, "lapsed-lease-names-owner", "A lookup trusts a record whose holder's lease has lapsed", [
         (CORE, "Ok(Some((lease, _))) if lease.expires_ms > now.wall_ms => Found::Named {", "Ok(Some((lease, _))) => Found::Named {"),
@@ -345,7 +364,7 @@ BUGS = [
         (CORE, "envelope::Kind::Wake(y.body.clone())", "envelope::Kind::Body(y.body.clone())"),
     ]),
     (WAKES, "wake-waits-for-room", "A wake with no node showing room waits on the full node", [
-        (CORE, "None if y.wake => {", "None if y.wake && false => {"),
+        (CORE, "Pick::NoRoom(_) if y.wake => {", "Pick::NoRoom(_) if y.wake && false => {"),
     ]),
     (WAKES, "wake-not-placed", "A refused wake does not look for another node", [
         (CORE, REFUSAL_LIMIT_FULL, """self.routes.remove(&actor);

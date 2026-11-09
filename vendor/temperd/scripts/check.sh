@@ -26,6 +26,9 @@ fi
 
 # What an author must not be able to compile, and what they must.
 python3 scripts/api_compile_tests.py
+# Models 1 and 2 of the actor API: every written run, and each race with and without its rule. The whole-model TLC runs and
+# scripts/api_controls.py are for a run by hand, about 8 hours between them.
+python3 scripts/api_models.py --only scenarios,races
 
 # SQLite's default VFS and random generator are process-wide, and a run must own them, so each test gets
 # a process. Plain `cargo test` would build the real-time tests optimized, where the real-load test fails.

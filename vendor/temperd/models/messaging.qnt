@@ -46,9 +46,10 @@ module messaging {
   type Send = { st: str, hasCaller: bool, target: int, attempt: int, refusals: int, waits: int,
     retries: int, opens: int, failedAt: int, mayWait: bool, outcome: str,
     changes: int, capacity: int, fullAt: int, bounced: bool, endedAt: int,
-    helper: bool, heardFull: bool, heardHook: bool, roomRefused: Set[int] }
+    helper: bool, heardFull: bool, heardHook: bool, roomRefused: Set[int], sawNewAddress: bool }
+  // old: this node number's connection reaches a process that a later one replaced, with its port still open.
   type State = { owner: int, epoch: int, leased: int -> bool, up: int -> bool, holds: int -> int,
-    room: int -> bool, conn: int -> bool, route: int, attempts: (int, int) -> Attempt,
+    room: int -> bool, conn: int -> bool, old: int -> bool, route: int, attempts: (int, int) -> Attempt,
     sends: int -> Send, handled: int -> int, order: List[int], claims: Set[(int, int)], mut: str }
   var s: State
 
@@ -57,9 +58,9 @@ module messaging {
   pure val noSend: Send = { st: "idle", hasCaller: true, target: 0, attempt: 0, refusals: 0, waits: 0,
     retries: 0, opens: 0, failedAt: 0, mayWait: false, outcome: "none",
     changes: 0, capacity: 0, fullAt: 0, bounced: false, endedAt: -1,
-    helper: false, heardFull: false, heardHook: false, roomRefused: Set() }
+    helper: false, heardFull: false, heardHook: false, roomRefused: Set(), sawNewAddress: false }
   pure val initial: State = { owner: 0, epoch: 0, leased: NODES.mapBy(_ => true), up: NODES.mapBy(_ => true),
-    holds: NODES.mapBy(_ => 0), room: NODES.mapBy(_ => true), conn: NODES.mapBy(_ => false), route: 0,
+    holds: NODES.mapBy(_ => 0), room: NODES.mapBy(_ => true), conn: NODES.mapBy(_ => false), old: NODES.mapBy(_ => false), route: 0,
     attempts: tuples(MSGS, ATTEMPTS).mapBy(_ => noAttempt), sends: MSGS.mapBy(_ => noSend),
     handled: MSGS.mapBy(_ => 0), order: [], claims: Set(), mut: "NONE" }
   action init = s' = initial
@@ -80,6 +81,7 @@ module messaging {
   action init_FULL_WAITS_WITHOUT_BUDGET = s' = { ...initial, mut: "FULL_WAITS_WITHOUT_BUDGET" }
   action init_FULL_ENDS_HELPER = s' = { ...initial, mut: "FULL_ENDS_HELPER" }
   action init_HOOK_WAITS = s' = { ...initial, mut: "HOOK_WAITS" }
+  action init_KEEP_OLD_CONNECTION = s' = { ...initial, mut: "KEEP_OLD_CONNECTION" }
 
   def c(m) = s.sends.get(m)
   def k(m, a) = s.attempts.get((m, a))
@@ -136,7 +138,7 @@ module messaging {
   // Every waiter on this connection ends its wait. Frames already read can still run.
   pure def breakWaiters(st: State, n: int): State = {
     // Decision 2: a failed connection ends a route.
-    val st1 = { ...st, conn: st.conn.set(n, false), route: if (st.route == n) 0 else st.route }
+    val st1 = { ...st, conn: st.conn.set(n, false), old: st.old.set(n, false), route: if (st.route == n) 0 else st.route }
     val st2 = MSGS.fold(st1, (t, m) => {
       val y = t.sends.get(m)
       val x = t.attempts.get((m, y.attempt))
@@ -151,6 +153,10 @@ module messaging {
         setAttempt(t, p._1, p._2, { ...x, st: "gone" }) else t })
   }
   action breakConn(n) = all { n != SENDER, s.conn.get(n), s' = breakWaiters(s, n) }
+  // A new process takes this node number at a new address, and the old one keeps its port open and refuses. Only a race script
+  // takes this step, because it is outside `step`: the whole-model searches keep their reach and their limits.
+  action replaceProcess(n) = all { n != SENDER, s.conn.get(n), not(s.old.get(n)), MSGS.forall(m => not(c(m).sawNewAddress)),
+    s' = { ...s, old: s.old.set(n, true), holds: s.holds.set(n, 0) } }
   // A frame that was on the connection when it broke, and never got read.
   action dropWire(m, a) = { val x = k(m, a)
     all { x.st == "wire", not(s.conn.get(x.node)), x.node != SENDER, s' = setAttempt(s, m, a, { ...x, st: "gone" }) } }
@@ -188,6 +194,10 @@ module messaging {
         s' = { ...setSend(s, m, neverRan({ ...z, endedAt: y.attempt })), route: 0 }
       else if (stuck)
         s' = { ...setSend(s, m, waitOrEnd({ ...z, endedAt: if (callerOnly(y)) y.attempt else -1 }, s.mut)), route: named }
+      // The lease names another address than this connection reaches. The connection goes, with what waits on it, as in a break.
+      else if (s.old.get(named)) {
+        val st1 = if (s.mut == "KEEP_OLD_CONNECTION") s else breakWaiters(s, named)
+        s' = { ...setSend(st1, m, { ...z, st: "open", failedAt: 0, sawNewAddress: true }), route: named } }
       else
         s' = { ...setSend(s, m, { ...z, st: "open", failedAt: 0 }), route: named } } }
   // The message goes on an open connection, or on one this step opens.
@@ -195,7 +205,9 @@ module messaging {
     all { y.st == "open", y.attempt < LOOP_CAP, t == SENDER or s.conn.get(t) or s.up.get(t),
       val a = y.attempt + 1
       s' = { ...setAttempt(setSend(s, m, { ...y, st: "wait", attempt: a, opens: 0 }), m, a,
-          { ...noAttempt, st: "wire", node: t, mayWait: y.mayWait }),
+          // The old process refuses, as a stopped node does.
+          if (s.old.get(t)) { ...noAttempt, st: "refused", why: "fenced", node: t }
+          else { ...noAttempt, st: "wire", node: t, mayWait: y.mayWait }),
         conn: if (t == SENDER) s.conn else s.conn.set(t, true) } } }
   // The connection could not be opened, so nothing left. This is a proof. The route goes, and one
   // fresh lookup comes before any error.
@@ -417,10 +429,12 @@ module messaging {
   val recordOutlivesHolder = NODES.forall(n => s.holds.get(n) == 0 or s.epoch > s.holds.get(n) or s.owner == n)
   // Only a claim raises the epoch, which storage's reuse check counts on.
   val everyEpochClaimed = s.epoch == 0 or NODES.exists(n => s.claims.contains((s.epoch, n)))
+  // A send that has read the new address does not go out on the connection to the old one.
+  val newAddressNewConnection = MSGS.forall(m => not(c(m).sawNewAddress and c(m).st == "open" and s.old.get(c(m).target)))
   val safety = atMostOnce and oneLiveCopy and refusedNeverRan and retryMeansNotRun and okMeansHandled
     and waitHasLifeline and attemptsBounded and ranOnOwner and refusalsNeedAMove and noBounce
     and callerEndsAtOnce and budgetBounded and recordOutlivesHolder and everyEpochClaimed
-    and fullEndsWithoutBudget and helperWaitsOutFull and hookEndsAtOnce
+    and fullEndsWithoutBudget and helperWaitsOutFull and hookEndsAtOnce and newAddressNewConnection
 
   // ---- Witnesses, each false in some reachable state ----
   val witnessErrorAndRan = not(MSGS.exists(m => c(m).outcome == "unknown" and s.handled.get(m) == 1))

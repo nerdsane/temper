@@ -17,6 +17,7 @@ STAGES = [
  ("determinism_default", "cargo determinism check"),
  ("spawn_forms", "forms=$(cd scripts/spawn_forms && cargo determinism check 2>&1 | grep -c '^error: call to nondeterministic' || true); echo forms=$forms; [ \"$forms\" = 15 ]"),
  ("api_compile_tests", "python3 scripts/api_compile_tests.py"),
+ ("api_models", "python3 scripts/api_models.py --only scenarios,races"),
  ("cargo_test", "python3 scripts/run_tests.py"),
  ("conformance", "python3 scripts/conformance.py check"),
  ("storage_models", "python3 scripts/storage_models.py"),

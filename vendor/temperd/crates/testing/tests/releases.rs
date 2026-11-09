@@ -678,6 +678,119 @@ fn every_capable_node_having_refused_for_room_gets_a_last_send_that_may_wait() {
     }
 }
 
+/// The picker skips every node that refused for room, not only the last. The copy shows room on all three, and the lowest number
+/// wins a tie, so a picker that forgot node 1's refusal goes back to it and spends the send's last refusal there.
+#[test]
+fn a_send_refused_for_room_twice_does_not_go_back_to_the_first_node_that_refused() {
+    for seed in 0..SEEDS {
+        let (build, seen) = build(seed, 3);
+        let mut c = build.execution(one_room()).start().unwrap();
+        fill(&mut c, 1, "full1", false);
+        fill(&mut c, 2, "full2", false);
+        let to = c.actor::<OldAccount>("a");
+        let call = c.send(1, &to, &Deposit { amount: 1 }, NO_WAIT).unwrap();
+        c.settle_holding(staying);
+        let ended = c.ended(&call).expect("it has ended");
+        assert!(ended.is_ok(), "seed {seed}: {ended:?}");
+        assert_eq!(holder(&c, "account/a"), Some(3), "seed {seed}");
+        assert_eq!(seen.count("old deposit"), 1, "seed {seed}");
+        // Node 1's own refusal stays on the node. This is node 2's.
+        assert_eq!(
+            refusals(&c, &call),
+            vec![RefuseReason::AtCapacity],
+            "seed {seed}"
+        );
+    }
+}
+
+/// The same for a node that cannot run the message. Two nodes went back a release after the sender read the leases, and it tries
+/// each once, so a picker that forgot the first would spend the send's last refusal going back to it.
+#[test]
+fn a_send_skips_every_node_that_refused_it_as_cannot_run() {
+    for seed in 0..SEEDS {
+        let (mut c, seen) = stale_copies(seed, 1, 3);
+        let ledger = c.actor::<Ledger>("first");
+        let call = send_anyway(&mut c, 1, &ledger, &Note::default(), NO_WAIT);
+        c.wait_for(&call).unwrap();
+        assert_eq!(holder(&c, "ledger/first"), Some(2), "seed {seed}");
+        c.crash_onto(2, OLD);
+        c.crash_onto(3, OLD);
+        let ledger = c.actor::<Ledger>("second");
+        let call = send_anyway(&mut c, 1, &ledger, &Note::default(), NO_WAIT);
+        let ended = c.wait_for(&call);
+        assert!(ended.is_ok(), "seed {seed}: {ended:?}");
+        assert_eq!(
+            refusals(&c, &call),
+            vec![RefuseReason::CannotRun, RefuseReason::CannotRun],
+            "seed {seed}"
+        );
+        assert_eq!(holder(&c, "ledger/second"), Some(4), "seed {seed}");
+        assert_eq!(seen.count("note"), 2);
+    }
+}
+
+// ---- A lease that ran out before the node's timer said so ----
+
+/// Everything but this node's own timer, which would otherwise be the first to notice.
+fn not_its_timer(node: u64) -> impl Fn(&Cluster<Sim>, &Step) -> bool + Copy {
+    move |_, step| matches!(step, Step::Timer(n) if *n == node)
+}
+
+/// A real node can't hold this order for long: its core looks at its timers first. So this runs on the simulator, which can. What
+/// a stop tells the application is shown on real threads, in `crates/temperd/tests/real_threads.rs`.
+#[test]
+fn a_claim_notices_an_expired_lease_and_the_node_stops_with_no_handler_run() {
+    for seed in 0..SEEDS {
+        let (mut c, seen) = cluster(seed, 2, 0);
+        c.apply(Step::Advance(temperd_ownership::LEASE_MS + 1));
+        let to = c.actor::<OldAccount>("a");
+        let call = c.send(1, &to, &Deposit { amount: 1 }, NO_WAIT).unwrap();
+        c.settle_holding(not_its_timer(1));
+        assert!(
+            reached(&c, "ownership: lease expired at a claim"),
+            "seed {seed}"
+        );
+        assert!(reached(&c, "lease expiry stopped a node"), "seed {seed}");
+        assert!(!c.sim().live(1), "seed {seed}");
+        // The attempt was out on the node that stopped, which is all it can say. No handler ran, and the count below shows it.
+        assert!(
+            matches!(c.ended(&call), Some(Err(CallError::Unknown(_)))),
+            "seed {seed}: {:?}",
+            c.ended(&call)
+        );
+        assert_eq!(seen.count("old deposit"), 0, "seed {seed}");
+        assert_eq!(holder(&c, "account/a"), None, "seed {seed}");
+    }
+}
+
+/// The record names a node that has lost its lease without noticing, and it is about to give the record up. It writes nothing.
+#[test]
+fn a_give_up_notices_an_expired_lease_and_leaves_the_record_alone() {
+    for seed in 0..SEEDS {
+        let (mut c, seen) = cluster(seed, 1, 2);
+        let ledger = c.actor::<Ledger>("a");
+        c.call(3, &ledger, Note::default()).unwrap();
+        c.crash_onto(3, OLD);
+        assert_eq!(holder(&c, "ledger/a"), Some(3));
+        c.apply(Step::Advance(temperd_ownership::LEASE_MS + 1));
+        let call = send_anyway(&mut c, 3, &ledger, &Note::default(), NO_WAIT);
+        c.settle_holding(not_its_timer(3));
+        assert!(
+            reached(&c, "ownership: give-up asked of a node not live"),
+            "seed {seed}"
+        );
+        assert!(reached(&c, "lease expiry stopped a node"), "seed {seed}");
+        assert!(!c.sim().live(3), "seed {seed}");
+        assert!(
+            matches!(c.ended(&call), Some(Err(CallError::Unknown(_)))),
+            "seed {seed}: {:?}",
+            c.ended(&call)
+        );
+        assert_eq!(holder(&c, "ledger/a"), Some(3), "seed {seed}");
+        assert_eq!(seen.count("note"), 1, "seed {seed}");
+    }
+}
+
 // ---- A rollback ----
 
 #[test]
