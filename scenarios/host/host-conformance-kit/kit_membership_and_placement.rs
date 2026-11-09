@@ -35,7 +35,9 @@ fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Stale) -> 
     sim.send(LOST_NODE, ACTOR, &request("add", first), checks)?;
     settle(sim, &up, checks, |checks| checks.answered.contains(&first))?;
     let Some(holder) = checks.holder(ACTOR).filter(|_| checks.answered.contains(&first)) else {
-        return Ok(Err("the actor's first write was never answered: nothing tested".to_owned()));
+        return Ok(Err(
+            "the actor's first write was never answered: nothing tested".to_owned()
+        ));
     };
     for node in NODES {
         let placed = sim.placement(node, ACTOR);
