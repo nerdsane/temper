@@ -1223,9 +1223,16 @@ impl History {
             gates,
             dst,
             plants: read_lines(&state.join("plants").join(main), PlantLine::parse),
+            // The count checks/60-dst runs, decision 115, and checks/dst-seeds where it names none.
             seeds_needed: at_main
-                .read(root, "checks/dst-seeds")
-                .and_then(|text| text.trim().parse().ok())
+                .read(root, "checks/60-dst")
+                .as_deref()
+                .and_then(dst::seeds_in)
+                .or_else(|| {
+                    at_main
+                        .read(root, "checks/dst-seeds")
+                        .and_then(|text| text.trim().parse().ok())
+                })
                 .filter(|seeds| *seeds > 0)
                 .unwrap_or(u64::MAX),
             twice_first: at_main.read(root, "checks/60-dst").as_deref().and_then(twice_first_in),
