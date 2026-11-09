@@ -48,6 +48,10 @@ rustfmt changed `a_new_version_replaces_the_policy_whole`'s file, so it ran agai
 
 scenario=a_new_version_replaces_the_policy_whole seed=1 commit=affc16779e790b9b09d2dfd776dd755dcd25e112 assertion=transition 265: NoteTouch on t0000000000000000000000000000000b-a00000000000000000000000000000001-note-loaded is what its bundle forbids, and it answered Applied { position: 2 }
 
+Main's merge changed `notes.rs`, so it ran again at the commit below, on seed 1, through `ws-run`.
+
+scenario=a_new_version_replaces_the_policy_whole seed=1 commit=d753e4da4f1ffd5ae935de4f3e5b1caf9787af19 assertion=transition 281: NoteTouch on t0000000000000000000000000000000b-a00000000000000000000000000000001-note-loaded is what its bundle forbids, and it answered Applied { position: 2 }
+
 These lines hold only while nothing shared changes between them and the first green commit: under `scenarios/` and `crates/temper-scenarios/`, a new file, a `RED.md`, another scenario's own file or a line added to a `main.rs`, a `mod.rs` or a `Cargo.toml` is fine, and anything else, such as `workload.rs` or `orders.rs`, needs a new red.
 
 These say less than each scenario holds. Each stopped at the first move it must refuse, so no later line of a script has run, and no seed reached its faults or its workload. A builder may find a script wrong and can say so.

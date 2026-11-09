@@ -73,3 +73,8 @@ A process-wide flag stood in for a deploy here (R-2 of the DST review), so every
 
 scenario=replay_folds_what_was_stored_under_a_newer_bundle seed=1 commit=affc16779e790b9b09d2dfd776dd755dcd25e112 assertion=transition 691: a move on closed that commits was told Some(Refused { reason: UndeclaredAction, reflects: Reflects { actor: "closed", position: Some(3) } })
 scenario=missing_value_reads_one_way_under_a_newer_bundle seed=1 commit=affc16779e790b9b09d2dfd776dd755dcd25e112 assertion=transition 321: on node 2 the priority of stored reads as None, and its declared initial value is 7
+
+The same two with main merged in, at the commit below.
+
+scenario=replay_folds_what_was_stored_under_a_newer_bundle seed=1 commit=d753e4da4f1ffd5ae935de4f3e5b1caf9787af19 assertion=transition 713: a move on closed that commits was told Some(Refused { reason: UndeclaredAction, reflects: Reflects { actor: "closed", position: Some(3) } })
+scenario=missing_value_reads_one_way_under_a_newer_bundle seed=1 commit=d753e4da4f1ffd5ae935de4f3e5b1caf9787af19 assertion=transition 337: on node 2 the priority of stored reads as None, and its declared initial value is 7

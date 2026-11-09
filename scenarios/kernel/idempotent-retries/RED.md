@@ -35,3 +35,7 @@ scenario=past_the_window_a_repeat_is_new seed=0 commit=2acaa8c3157fdd7536fd3235b
 A process-wide flag stood in for a deploy here (R-2 of the DST review). Now a node holds both versions, and `Script::deploy` goes through the app's control actor as far as its answer. Every node still starts again after it, since a node that holds no control actor hears of a deploy at its next start until `cluster-and-barrier` lands. This ran at the commit below, where no move follows its app's pointer, through `ws-run`.
 
 scenario=a_repeat_comes_before_if_match_and_a_pin seed=1 commit=affc16779e790b9b09d2dfd776dd755dcd25e112 assertion=transition 4024: a repeat of "seed-pinned-19" across the deploy answered Applied { position: 30 }, and must answer Replayed { position: 30 }
+
+The same with main merged in, at the commit below.
+
+scenario=a_repeat_comes_before_if_match_and_a_pin seed=1 commit=d753e4da4f1ffd5ae935de4f3e5b1caf9787af19 assertion=transition 7452: the deploy of the version after was never answered
