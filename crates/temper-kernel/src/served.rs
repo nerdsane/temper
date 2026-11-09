@@ -71,12 +71,12 @@ impl HeldBundle {
     fn holds(&self) -> NodeHolds {
         let mut compiled = self.also_compiled.clone();
         compiled.push(self.serving.bundle.clone());
-        let policy = &self.table.app().policy;
+        let policy = self.table.as_ref().ok().map(|table| &table.app().policy);
         NodeHolds {
             first: self.serving.clone(),
             compiled,
-            groups: policy.groups.clone(),
-            roles: policy.roles.clone(),
+            groups: policy.map(|policy| policy.groups.clone()).unwrap_or_default(),
+            roles: policy.map(|policy| policy.roles.clone()).unwrap_or_default(),
         }
     }
 
@@ -151,9 +151,12 @@ impl ServedMachine {
     /// moves, and that table's bundle is the one bundle compiled on it.
     pub(crate) fn serving_only(moves: MoveMachine) -> Self {
         let first = moves.serving().clone();
+        let policy = moves.policy();
         let holds = NodeHolds {
             compiled: vec![first.bundle.clone()],
             first,
+            groups: policy.groups.clone(),
+            roles: policy.roles.clone(),
         };
         Self {
             moves: Some(moves),

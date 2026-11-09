@@ -60,6 +60,7 @@ use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::door::Destination;
+use temper_ir::kinds::policy::Policy;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
@@ -1747,6 +1748,11 @@ impl MoveMachine {
     /// What this machine runs under.
     pub(crate) const fn serving(&self) -> &Serving {
         &self.serving
+    }
+
+    /// The policy of the bundle this machine serves.
+    pub(crate) fn policy(&self) -> &Policy {
+        &self.table.app().policy
     }
 
     /// Loads what this actor's app serves under, as this host holds it. An app whose bundle can't be loaded fails alone

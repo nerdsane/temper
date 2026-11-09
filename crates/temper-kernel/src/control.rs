@@ -695,7 +695,7 @@ pub struct Grant {
 /// Writes into a grant's row what it gives.
 fn write_gives(gives: &Grantable, fields: &mut BTreeMap<Name, Value>) -> Result<(), MachineError> {
     let mut named = |word: &str, text: &Name| -> Result<(), MachineError> {
-        fields.insert(name(word)?, Value::Text(String::from(text.as_str())));
+        fields.insert(name(word)?, Value::Text(text.as_str().into()));
         Ok(())
     };
     match gives {
@@ -1446,7 +1446,7 @@ impl Control<'_> {
     ) -> Result<ControlReply, MachineError> {
         let refused = |reason| Ok(ControlReply::Refused { reason });
         let at = Value::Int(Int::from_i128(i128::from(proposal)));
-        let named = Value::Text(String::from(content));
+        let named = Value::Text(content.into());
         let params = alloc::vec![
             (String::from(OF_PROPOSAL), at.clone()),
             (String::from(CONTENT), named.clone())
