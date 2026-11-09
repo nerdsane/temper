@@ -35,10 +35,11 @@ const DOOR_FUNCTION: &str = "authorized::through_the_door";
 const AUTHORIZED: &str = "authorized::Authorized";
 const AUTHORIZED_MOVE: &str = "authorized::AuthorizedMove";
 const WRITTEN_RECORD: &str = "commit::WrittenRecord";
-/// Who may build a `WrittenRecord`, by where it sits in `temper-kernel`: the door's end, what reads a row back, and
-/// what commits no record of the app.
-const BUILDS_WRITTEN: [(&str, &str); 5] = [
+/// Who may build a `WrittenRecord`, by where it sits in `temper-kernel`: the door's end, what the compiler derives to
+/// copy one, what reads a row back, and what commits no record of the app.
+const BUILDS_WRITTEN: [(&str, &str); 6] = [
     ("commit::written_records", ""),
+    ("commit::{impl#", "}::clone"),
     ("commit::{impl#", "}::from_row"),
     ("outside::{impl#", "}::to_written"),
     ("platform::", ""),
