@@ -1,16 +1,16 @@
 # Results of the grants model
 
-Run on a the upstream team workspace at commit `96acf22f`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
+Run on a workspace at commit `e8618871a`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
 
 ## Searches
 
 | Arguments | States | Generated | Depth | Seconds | Properties | Witnesses not reached |
 |---|---:|---:|---:|---:|---|---|
-| `--size=default` | 32,187 | 49,163 | 10 | 0.6 | 11 hold | `a_node_decides_under_a_grant_it_has_adopted`, `a_change_is_answered_with_a_node_behind_it_lost` |
-| `--size=two-versions` | 44,213 | 68,135 | 10 | 0.6 | 11 hold | `a_node_decides_under_a_grant_it_has_adopted`, `a_change_is_answered_with_a_node_behind_it_lost` |
-| `--size=lost-tail` | 200 | 512 | 15 | 0.0 | 11 hold | `an_owner_gives_ownership_to_another`, `the_last_owner_is_erased`, `the_platform_records_a_new_owner`, `the_approver_gives_a_role`, `an_owner_answers_a_widening`, `a_change_is_answered_with_a_node_behind_it_lost` |
-| `--size=adoption` | 1,622 | 6,227 | 22 | 0.1 | 11 hold | `an_owner_gives_ownership_to_another`, `the_last_owner_is_erased`, `the_platform_records_a_new_owner`, `the_approver_gives_a_role`, `an_owner_answers_a_widening`, `a_change_is_answered_with_a_node_behind_it_lost` |
-| `--size=lease` | 7,688 | 35,303 | 23 | 0.2 | 11 hold | `an_owner_gives_ownership_to_another`, `the_last_owner_is_erased`, `the_platform_records_a_new_owner`, `the_approver_gives_a_role`, `an_owner_answers_a_widening` |
+| `--size=default` | 32,187 | 49,163 | 10 | 1.0 | 11 hold | `a_node_decides_under_a_grant_it_has_adopted`, `a_change_is_answered_with_a_node_behind_it_lost` |
+| `--size=two-versions` | 44,213 | 68,135 | 10 | 1.0 | 11 hold | `a_node_decides_under_a_grant_it_has_adopted`, `a_change_is_answered_with_a_node_behind_it_lost` |
+| `--size=lost-tail` | 200 | 512 | 15 | 0.1 | 11 hold | `an_owner_gives_ownership_to_another`, `the_last_owner_is_erased`, `the_platform_records_a_new_owner`, `the_approver_gives_a_role`, `an_owner_answers_a_widening`, `a_change_is_answered_with_a_node_behind_it_lost` |
+| `--size=adoption` | 1,622 | 6,227 | 22 | 0.2 | 11 hold | `an_owner_gives_ownership_to_another`, `the_last_owner_is_erased`, `the_platform_records_a_new_owner`, `the_approver_gives_a_role`, `an_owner_answers_a_widening`, `a_change_is_answered_with_a_node_behind_it_lost` |
+| `--size=lease` | 7,688 | 35,303 | 22 | 0.1 | 11 hold | `an_owner_gives_ownership_to_another`, `the_last_owner_is_erased`, `the_platform_records_a_new_owner`, `the_approver_gives_a_role`, `an_owner_answers_a_widening` |
 
 ## Each rule taken out
 

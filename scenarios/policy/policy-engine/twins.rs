@@ -20,6 +20,7 @@ use temper_ir::limits::POLICY_WORK;
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
 use temper_ir::values::{Name, OpaqueId, Type, Value};
 use temper_kernel::MakesMachine;
+use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{MoveMachine, MoveRequest};
 use temper_kernel::policy::{Authority, HeldGrant, REQUEST_KEYS};
 use temper_policy::machine_for;
@@ -444,9 +445,9 @@ impl MakesMachine for TwinApp {
 /// A record of a type, by its id.
 pub type Named<'a> = (&'a str, &'a str);
 
-/// The actor a record lives in.
+/// The actor a record lives in, by the name the door gives it.
 pub fn actor_of((record, record_id): Named<'_>) -> String {
-    format!("{}-{record_id}", record.to_ascii_lowercase())
+    name_at_the_door(&name(record), record_id)
 }
 
 /// A request of this action by this caller on this record. The judge gives each ask of it a key of its own.
