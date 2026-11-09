@@ -124,6 +124,7 @@ const HOST: &[Rule] = &[
         "temper_egress::effects::DoorCalling",
         "temper_egress::effects::attempt_heard",
         "temper_egress::effects::status_heard",
+        "temperd_execution::FirePace",
         "temperd_execution::actor",
         "temperd_messaging::NeverRan",
         "temperd_messaging::SendError",
