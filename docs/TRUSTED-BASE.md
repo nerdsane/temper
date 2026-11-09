@@ -15,6 +15,7 @@ Trusting a part means: if it is wrong, a proof here can be wrong with it, and no
 | Verus with its bundled solver | It says every Verus proof here holds, and it trusts Z3 for that, unlike the small checker, which trusts no solver. Its version is pinned by `checks/49-core-proofs`, and the check runs with `--no-cheating`. |
 | rustc | Verus reads Rust through rustc, and the release build is rustc's output: a miscompile breaks what was proved. That includes its derived `Ord` on names, which `names_are_ordered` in the step's proof takes to be a lawful order, and its derived `PartialEq`. The toolchain is pinned in `rust-toolchain.toml`. |
 | cedar-policy | `temper-policy` evaluates the IR's typed policy with it. A proof of a policy rule is about the prover's encoding, and S-VERIFY-05's differential holds Cedar to that, sample by sample and not for all inputs. |
+| cedar-policy-core | Cedar's engine, which `cedar-policy` wraps, and what `temper-policy` links, by the `uses` line in `checks/crates.txt`, with its dependencies. `cedar-policy`'s own API builds a policy only from text or JSON, which S-POLICY-02 rules out. Nothing proves what it decides, as the row above says. |
 | wasmtime | `temper-wasm` runs modules in it. A module's Verus proof is about its Rust, so what the compiled module does in the sandbox rests on wasmtime's compiler and its limits. |
 | Lean with its kernel | It says each Lean proof under `proofs/lean` holds: the checker's rules, the explorer's search and the translation. Each proof's check refuses `sorry` and any axiom past Lean's three standard ones, and the version is pinned by each `lean-toolchain`. |
 | the rule table's Lean statement | The theorem that a proof the checker accepts means the claim holds is about the rules as Lean states them. The 104 data rows are generated from `table.rs`, and the 46 by-hand rows are ports, so that they say what `apply.rs` and `arith.rs` do is trusted until the Verus proof of those lands. Every stored proof running through both checkers narrows this and does not close it. |
@@ -28,7 +29,7 @@ Trusting a part means: if it is wrong, a proof here can be wrong with it, and no
 | temper-api | Pure request handling, but over text and HTTP's shapes. It decides what reaches a move, not what a move means. Simulation and QA check it. |
 | temper-egress | The one way out, over an HTTP client no proof can reach. Simulation checks its door and QA uses it. |
 | temper-wasm | The host of modules, calling into wasmtime, which can't be proved. Simulation checks it. |
-| temper-policy | Calls cedar-policy, which can't be proved. The differential in S-VERIFY-05 checks it. |
+| temper-policy | Calls cedar-policy-core, which can't be proved. The differential in S-VERIFY-05 checks it. |
 | temper-io | The only crate that calls files, the environment and processes. It moves bytes and decides nothing, so there is nothing of a verdict in it to prove. |
 | temper-serve | The serving binary, which wires the others together and links no solver or verifier. QA runs it. |
 | temper-admission | The install gate's binary. It pipes text to solvers and translates what they write, and the small checker judges all of that, so a bug here can refuse a rule and can't prove one. It does choose what the checker is asked, and that is what the translation's proof is for. |
