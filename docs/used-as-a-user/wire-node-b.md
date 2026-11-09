@@ -127,5 +127,5 @@ What the node said of the claims, from its own log: the first sign-up's actor sa
 ## What did not run
 
 - The whole gate, `plant all`, and every check under `checks/`: one gate runs on main. `81-lines-and-packages` stays with Sesh.
-- On `2b2acc31`, 29 scenarios of the read routes, the API, history, the read door and real apps' inputs ran on seed 0 and the seeds their `RED.md` names, and all passed but `an_app_is_described_from_what_it_serves`, which fails on main's vault route and not on anything here: finding 73.
+- On `2b2acc31`, 29 scenarios of the read routes, the API, history, the read door and real apps' inputs ran on seed 0 and the seeds their `RED.md` names, and all passed but `an_app_is_described_from_what_it_serves`, which fails on main's vault route and not on anything here: finding 76.
 - Nothing in the user run ran under a fault. One node, one healthy machine, three `kill -9`s.
