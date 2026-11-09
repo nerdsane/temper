@@ -54,8 +54,8 @@ impl UnderFaults {
         } else {
             rename(account, &key, email)
         };
-        let (task, step) =
-            ClaimedMove::start(account, request, self.next_key).map_err(|why| format!("a task did not start: {why:?}"))?;
+        let (task, step) = ClaimedMove::start(account, request, self.next_key)
+            .map_err(|why| format!("a task did not start: {why:?}"))?;
         let TaskStep::Ask { actor, body, after_ms } = step else {
             return Err(format!("a task's first step was {step:?}"));
         };
@@ -72,7 +72,10 @@ impl UnderFaults {
     /// The tasks hear how what they asked ended, and each goes on or is done.
     fn deliver(&mut self) -> Result<(), String> {
         for (actor, body, reply) in self.checks.take_all_ended() {
-            let at = self.tasks.iter().position(|one| one.sent && one.actor == actor && one.body == body);
+            let at = self
+                .tasks
+                .iter()
+                .position(|one| one.sent && one.actor == actor && one.body == body);
             let Some(at) = at else {
                 continue;
             };
@@ -97,7 +100,8 @@ impl UnderFaults {
             }
         }
         let now_ms = self.now_ms;
-        self.tasks.retain(|one| now_ms.saturating_sub(one.began_ms) < CALLER_WAITS_MS);
+        self.tasks
+            .retain(|one| now_ms.saturating_sub(one.began_ms) < CALLER_WAITS_MS);
         Ok(())
     }
 }
@@ -111,7 +115,10 @@ impl Scenario for UnderFaults {
             }
         }
         let now_ms = self.now_ms;
-        let ready = self.tasks.iter_mut().find(|one| !one.sent && one.not_before_ms <= now_ms)?;
+        let ready = self
+            .tasks
+            .iter_mut()
+            .find(|one| !one.sent && one.not_before_ms <= now_ms)?;
         ready.sent = true;
         Some(Request {
             actor: ready.actor.clone(),
@@ -160,7 +167,9 @@ fn after_the_faults(run: &mut Run) -> Result<(), temper_sim::Failure> {
             id: temper_ir::values::OpaqueId::new(actor.clone()),
             principal: super::accounts::person("a-person"),
         };
-        let bytes = read.to_bytes().or_else(|why| run.stop(format!("a read's form: {why:?}")))?;
+        let bytes = read
+            .to_bytes()
+            .or_else(|why| run.stop(format!("a read's form: {why:?}")))?;
         run.call(1, actor, &bytes)?;
     }
     let registry_read = ReadRequest {
@@ -168,7 +177,9 @@ fn after_the_faults(run: &mut Run) -> Result<(), temper_sim::Failure> {
         id: temper_ir::values::OpaqueId::new("nobody".to_owned()),
         principal: super::accounts::person("a-person"),
     };
-    let bytes = registry_read.to_bytes().or_else(|why| run.stop(format!("a read's form: {why:?}")))?;
+    let bytes = registry_read
+        .to_bytes()
+        .or_else(|why| run.stop(format!("a read's form: {why:?}")))?;
     let registry = super::accounts::the_registry();
     run.call(1, &registry, &bytes)?;
     run.logs_hold(&actors)?;
@@ -178,7 +189,10 @@ fn after_the_faults(run: &mut Run) -> Result<(), temper_sim::Failure> {
     let (task, step) = run.start(right, register(right, "right-key", "fresh@f"))?;
     let other = Going { from: 2, task, step };
     let replies = run.race(vec![one, other])?;
-    let commits = replies.iter().filter(|reply| matches!(reply, Some(MoveReply::Applied { .. }))).count();
+    let commits = replies
+        .iter()
+        .filter(|reply| matches!(reply, Some(MoveReply::Applied { .. })))
+        .count();
     if commits > 1 {
         return run.stop(format!("two creates of one value both committed: {replies:?}"));
     }

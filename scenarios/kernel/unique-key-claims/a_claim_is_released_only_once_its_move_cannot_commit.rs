@@ -43,7 +43,10 @@ fn script(run: &mut Run) -> Result<(), Failure> {
         return run.stop("a create that gives a value named no claim");
     };
     let (answer, step) = run.one_ask(1, &mut dead, step)?;
-    if !matches!(answer.as_deref().map(ClaimAnswer::from_bytes), Some(Ok(ClaimAnswer::Granted))) {
+    if !matches!(
+        answer.as_deref().map(ClaimAnswer::from_bytes),
+        Some(Ok(ClaimAnswer::Granted))
+    ) {
         return run.stop(format!("a claim on a free value answered {answer:?}"));
     }
     let TaskStep::Ask { body: late_commit, .. } = step else {
@@ -52,7 +55,9 @@ fn script(run: &mut Run) -> Result<(), Failure> {
 
     let reply = run.moved(WINNER, register(WINNER, "winner-key", EMAIL))?;
     if !held_by(&reply, None) {
-        return run.stop(format!("a value whose claim can still commit was not held: a create answered {reply:?}"));
+        return run.stop(format!(
+            "a value whose claim can still commit was not held: a create answered {reply:?}"
+        ));
     }
     run.logs_hold(&everyone)?;
 
@@ -67,18 +72,27 @@ fn script(run: &mut Run) -> Result<(), Failure> {
     run.logs_hold(&everyone)?;
 
     let reply = run.ask(1, CLAIMER, &late_commit)?;
-    let wrote = run.log(CLAIMER)?.iter().any(|commit| email_written(commit, CLAIMER).is_some());
+    let wrote = run
+        .log(CLAIMER)?
+        .iter()
+        .any(|commit| email_written(commit, CLAIMER).is_some());
     if matches!(MoveReply::from_bytes(&reply), Ok(MoveReply::Applied { .. })) || wrote {
         return run.stop("a claim was abandoned and released, and its dead task's commit went in after it");
     }
 
-    run.committed("a create of a released value", WINNER, register(WINNER, "winner-key", EMAIL))?;
+    run.committed(
+        "a create of a released value",
+        WINNER,
+        register(WINNER, "winner-key", EMAIL),
+    )?;
 
     let (mut again, step) = run.start(CLAIMER, register(CLAIMER, "claimer-key", EMAIL))?;
     let (reply, step) = run.one_ask(1, &mut again, step)?;
     let (_, _, named) = named_claims(run, "a repeat whose claim ended", reply.as_deref())?;
     if named.iter().any(|one| one.claim == claim) {
-        return run.stop(format!("a repeat whose claim was released has that claim's id: {claim:?}"));
+        return run.stop(format!(
+            "a repeat whose claim was released has that claim's id: {claim:?}"
+        ));
     }
     let end = run.carry(1, &mut again, step)?;
     if !end.as_ref().is_some_and(|end| held_by(end, Some(WINNER))) {
@@ -86,7 +100,10 @@ fn script(run: &mut Run) -> Result<(), Failure> {
     }
 
     run.until("the winner's claim's binding", |run| {
-        Ok(run.facts(&the_registry())?.iter().any(|fact| matches!(fact, ClaimFact::Bound { .. })))
+        Ok(run
+            .facts(&the_registry())?
+            .iter()
+            .any(|fact| matches!(fact, ClaimFact::Bound { .. })))
     })?;
     run.pass(PAST_ANY_LEASE_MS)?;
     let reply = run.moved(THIRD, register(THIRD, "third-key", EMAIL))?;

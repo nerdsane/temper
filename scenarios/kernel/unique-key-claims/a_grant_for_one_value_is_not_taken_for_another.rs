@@ -48,13 +48,20 @@ fn script(run: &mut Run) -> Result<(), Failure> {
         return run.stop(format!("a claim on a free value answered {answer:?}"));
     }
     let again = run.ask(1, &registry, &resend)?;
-    let claimed = |facts: &[ClaimFact]| facts.iter().filter(|fact| matches!(fact, ClaimFact::Claimed { .. })).count();
+    let claimed = |facts: &[ClaimFact]| {
+        facts
+            .iter()
+            .filter(|fact| matches!(fact, ClaimFact::Claimed { .. }))
+            .count()
+    };
     if !matches!(ClaimAnswer::from_bytes(&again), Ok(ClaimAnswer::Granted)) || claimed(&run.facts(&registry)?) != 1 {
         return run.stop("a resend of a claim is not the same claim");
     }
 
     let other = register(CLAIMER, KEY, SECOND);
-    let bytes = other.to_bytes().or_else(|why| run.stop(format!("a request's form: {why:?}")))?;
+    let bytes = other
+        .to_bytes()
+        .or_else(|why| run.stop(format!("a request's form: {why:?}")))?;
     let reply = run.ask(1, CLAIMER, &bytes)?;
     let (other_epoch, other_position, other_named) = named_claims(run, "a retry with another value", Some(&reply))?;
     let [other_claim] = other_named.as_slice() else {
@@ -64,7 +71,9 @@ fn script(run: &mut Run) -> Result<(), Failure> {
         return run.stop("with nothing moving, a retry was named another epoch or position");
     }
     if other_claim.claim == claim.claim || other_claim.slot == claim.slot {
-        return run.stop(format!("two values got one claim or one slot: {claim:?} and {other_claim:?}"));
+        return run.stop(format!(
+            "two values got one claim or one slot: {claim:?} and {other_claim:?}"
+        ));
     }
 
     let TaskStep::Ask { body, .. } = &step else {
@@ -75,11 +84,15 @@ fn script(run: &mut Run) -> Result<(), Failure> {
         return run.stop(format!("a task with one grant asked with {:?}", taken.grants));
     }
     taken.request = other;
-    let bytes = taken.to_bytes().or_else(|why| run.stop(format!("a commit's form: {why:?}")))?;
+    let bytes = taken
+        .to_bytes()
+        .or_else(|why| run.stop(format!("a commit's form: {why:?}")))?;
     let reply = run.ask(1, CLAIMER, &bytes)?;
     let log = run.log(CLAIMER)?;
     if matches!(MoveReply::from_bytes(&reply), Ok(MoveReply::Applied { .. })) || !log.is_empty() {
-        return run.stop(format!("a grant for {FIRST} was taken for a move on {SECOND}: its log holds {log:?}"));
+        return run.stop(format!(
+            "a grant for {FIRST} was taken for a move on {SECOND}: its log holds {log:?}"
+        ));
     }
 
     let (_, end) = run.one_ask(1, &mut task, step)?;
@@ -90,6 +103,10 @@ fn script(run: &mut Run) -> Result<(), Failure> {
     if log.iter().find_map(|commit| email_written(commit, CLAIMER)).as_deref() != Some(FIRST) {
         return run.stop(format!("a move with its own grant left {log:?}"));
     }
-    run.committed("a create of the value no grant was for", "other", register("other", "other-key", SECOND))?;
+    run.committed(
+        "a create of the value no grant was for",
+        "other",
+        register("other", "other-key", SECOND),
+    )?;
     run.logs_hold(&[CLAIMER.to_owned(), "other".to_owned()])
 }

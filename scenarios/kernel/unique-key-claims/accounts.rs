@@ -174,7 +174,10 @@ pub fn app() -> App {
         giving_email(
             "RegisterWaiting",
             Sources::Absent,
-            vec![set("status", status("Waiting")), set("owner", Expr::Literal(no_owner()))],
+            vec![
+                set("status", status("Waiting")),
+                set("owner", Expr::Literal(no_owner())),
+            ],
             vec![FollowOn::ArmTimer {
                 timer: name("expiry"),
                 input: BTreeMap::new(),
@@ -220,7 +223,13 @@ pub fn app() -> App {
                 }],
             ),
             record("Seat", Some("Account"), &["Fresh"], vec![], vec![]),
-            record("Guest", None, &["Visited"], vec![field("seen", Type::Time, None, None)], vec![]),
+            record(
+                "Guest",
+                None,
+                &["Visited"],
+                vec![field("seen", Type::Time, None, None)],
+                vec![],
+            ),
         ],
         policy: everyone(&actions),
         actions,
@@ -303,7 +312,8 @@ pub fn the_registry() -> String {
 
 /// The email a commit left on this account, if it wrote one.
 pub fn email_written(commit: &CommitRecord, record: &str) -> Option<String> {
-    let of_account = |one: &&temper_kernel::commit::WrittenRecord| one.record == name("Account") && one.id.as_str() == record;
+    let of_account =
+        |one: &&temper_kernel::commit::WrittenRecord| one.record == name("Account") && one.id.as_str() == record;
     match commit.written.iter().find(of_account)?.fields.get(&name("email")) {
         Some(Value::Text(email)) => Some(email.clone()),
         _ => None,
@@ -315,13 +325,16 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 /// Which claim holds each slot: its id, its claiming actor, and whether it is bound.
-type Holds = BTreeMap<Slot, (ClaimId, String, bool)>;
+pub type Holds = BTreeMap<Slot, (ClaimId, String, bool)>;
 
 /// A registry actor's log, folded: which claim holds each slot, in what state. Says what breaks on the way.
-fn registry_holds(actor: &str, commits: &[CommitRecord]) -> Result<Holds, String> {
+pub fn registry_holds(actor: &str, commits: &[CommitRecord]) -> Result<Holds, String> {
     let mut holds = Holds::new();
     let slot_of = |holds: &Holds, wanted: &ClaimId| {
-        holds.iter().find(|(_, held)| held.0 == *wanted).map(|(slot, _)| slot.clone())
+        holds
+            .iter()
+            .find(|(_, held)| held.0 == *wanted)
+            .map(|(slot, _)| slot.clone())
     };
     for commit in commits {
         let at = commit.position;
@@ -344,7 +357,9 @@ fn registry_holds(actor: &str, commits: &[CommitRecord]) -> Result<Holds, String
                         return Err(format!("{actor} at {at}: {claim:?} released and holds no slot"));
                     };
                     if holds.get(&slot).is_some_and(|held| held.2) {
-                        return Err(format!("{actor} at {at}: {claim:?} was bound, and so can't be released"));
+                        return Err(format!(
+                            "{actor} at {at}: {claim:?} was bound, and so can't be released"
+                        ));
                     }
                     holds.remove(&slot);
                 }
@@ -374,13 +389,17 @@ fn claimer_holds(actor: &str, commits: &[CommitRecord]) -> Result<(), String> {
         for fact in &facts {
             match fact {
                 ClaimFact::Carried { claim } if abandoned.contains(claim) => {
-                    return Err(format!("{actor} at {at}: a record carries {claim:?}, which it abandoned"));
+                    return Err(format!(
+                        "{actor} at {at}: a record carries {claim:?}, which it abandoned"
+                    ));
                 }
                 ClaimFact::Carried { claim } => {
                     carried.insert(claim.clone());
                 }
                 ClaimFact::Abandoned { claim } if carried.contains(claim) => {
-                    return Err(format!("{actor} at {at}: it abandoned {claim:?}, which a record carries"));
+                    return Err(format!(
+                        "{actor} at {at}: it abandoned {claim:?}, which a record carries"
+                    ));
                 }
                 ClaimFact::Abandoned { claim } => {
                     abandoned.insert(claim.clone());
@@ -409,7 +428,9 @@ fn claimer_holds(actor: &str, commits: &[CommitRecord]) -> Result<(), String> {
 /// Reads rows as a log.
 fn commits_in(actor: &str, rows: &[temper_kernel::Row]) -> Result<Vec<CommitRecord>, String> {
     rows.iter()
-        .map(|(_, row)| CommitRecord::from_row(row).map_err(|why| format!("a row of {actor}'s log does not read: {why:?}")))
+        .map(|(_, row)| {
+            CommitRecord::from_row(row).map_err(|why| format!("a row of {actor}'s log does not read: {why:?}"))
+        })
         .collect()
 }
 
@@ -487,7 +508,10 @@ impl Checks {
 
     /// What an ask has heard, if it has, off the list.
     pub fn take_ended(&mut self, actor: &str, body: &[u8]) -> Option<Option<Vec<u8>>> {
-        let at = self.ended.iter().position(|(to, sent, _)| to == actor && sent == body)?;
+        let at = self
+            .ended
+            .iter()
+            .position(|(to, sent, _)| to == actor && sent == body)?;
         Some(self.ended.remove(at).2)
     }
 
@@ -563,7 +587,9 @@ impl Run {
         self.pass(PAST_ANY_LEASE_MS)?;
         match self.checks.take_ended(actor, body) {
             Some(reply) => Ok(reply),
-            None => self.stop(format!("{actor} was asked from node {from} and its caller heard nothing")),
+            None => self.stop(format!(
+                "{actor} was asked from node {from} and its caller heard nothing"
+            )),
         }
     }
 
@@ -686,7 +712,10 @@ impl Run {
                 self.sim.send(*from, actor, body, &mut self.checks)?;
             }
             self.sim.drive(&mut self.checks, |_| true, |_| false)?;
-            if waiting.iter().any(|(_, actor, body, _)| !self.checks.take_ended_peek(actor, body)) {
+            if waiting
+                .iter()
+                .any(|(_, actor, body, _)| !self.checks.take_ended_peek(actor, body))
+            {
                 self.pass(PAST_ANY_LEASE_MS)?;
             }
             for at in 0..going.len() {
@@ -738,7 +767,9 @@ impl Run {
             self.pass(LOOK_EVERY_MS)?;
             waited += LOOK_EVERY_MS;
         }
-        self.stop(format!("{what} had not come {NOTHING_ASKING_MS} ms on, with nothing asking"))
+        self.stop(format!(
+            "{what} had not come {NOTHING_ASKING_MS} ms on, with nothing asking"
+        ))
     }
 
     /// The rules over every log, each on these actors: at most one record holds a value, a record's claim is in
@@ -789,17 +820,23 @@ impl Run {
                 continue;
             };
             let claiming = holder_facts.iter().find_map(|said| match said {
-                ClaimFact::Claimed { claim: asked, claiming, .. } if asked == claim => Some(claiming.clone()),
+                ClaimFact::Claimed {
+                    claim: asked, claiming, ..
+                } if asked == claim => Some(claiming.clone()),
                 _ => None,
             });
             let Some(claiming) = claiming else {
                 return self.stop(format!("{registry} released {claim:?}, which its log never claimed"));
             };
             if !all_abandoned.contains(&(claiming.clone(), claim.clone())) {
-                return self.stop(format!("{registry} released {claim:?}, which {claiming} never abandoned"));
+                return self.stop(format!(
+                    "{registry} released {claim:?}, which {claiming} never abandoned"
+                ));
             }
             if all_carried.contains(&(claiming.clone(), claim.clone())) {
-                return self.stop(format!("{registry} released {claim:?}, which a record of {claiming} carries"));
+                return self.stop(format!(
+                    "{registry} released {claim:?}, which a record of {claiming} carries"
+                ));
             }
         }
         Ok(())
@@ -819,11 +856,12 @@ pub fn named_claims(run: &Run, what: &str, reply: Option<&[u8]>) -> Result<(u64,
     let said = reply.map(MoveReply::from_bytes);
     match said {
         Some(Ok(MoveReply::Refused {
-            reason: RefusedFor::NeedsClaims {
-                epoch,
-                position,
-                claims,
-            },
+            reason:
+                RefusedFor::NeedsClaims {
+                    epoch,
+                    position,
+                    claims,
+                },
         })) => Ok((epoch, position, claims)),
         other => run.stop(format!(
             "{what} gives a value of a unique key, and must name its claims before anything else: it answered {other:?}"
@@ -845,7 +883,12 @@ pub fn ended(sim: &Sim<Accounts>, failure: Option<Failure>) -> Ending {
 /// A seed's script, on nodes up with no faults drawn unless the script asks for them.
 pub fn scripted(seed: u64, checks: Checks, script: fn(&mut Run) -> Result<(), Failure>) -> Ending {
     let mut checks = checks;
-    let sim = match Sim::<Accounts>::start(seed, Options::default(), &mut checks) {
+    // Nothing a script waits for may depend on an actor staying unloaded, and its logs are read where they are.
+    let options = Options {
+        idle_ms: 10 * NOTHING_ASKING_MS,
+        ..Options::default()
+    };
+    let sim = match Sim::<Accounts>::start(seed, options, &mut checks) {
         Ok(sim) => sim,
         Err(failure) => return Ending::failed(failure.trace, failure.message),
     };

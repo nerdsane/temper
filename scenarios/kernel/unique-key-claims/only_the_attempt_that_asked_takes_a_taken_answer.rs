@@ -28,7 +28,10 @@ fn script(run: &mut Run) -> Result<(), Failure> {
         return run.stop("a create that gives a value named no claim");
     };
     let (answer, _) = run.one_ask(1, &mut lost, step)?;
-    if !matches!(answer.as_deref().map(ClaimAnswer::from_bytes), Some(Ok(ClaimAnswer::Granted))) {
+    if !matches!(
+        answer.as_deref().map(ClaimAnswer::from_bytes),
+        Some(Ok(ClaimAnswer::Granted))
+    ) {
         return run.stop(format!("a claim on a free value answered {answer:?}"));
     }
 
@@ -54,7 +57,9 @@ fn script(run: &mut Run) -> Result<(), Failure> {
     let (reply, step) = run.one_ask(1, &mut second, step)?;
     let (epoch, position, named) = named_claims(run, "a later attempt", reply.as_deref())?;
     if (epoch, position) == (first_epoch, first_position) && named != first_named {
-        return run.stop(format!("two attempts at one epoch and position named {first_named:?} and {named:?}"));
+        return run.stop(format!(
+            "two attempts at one epoch and position named {first_named:?} and {named:?}"
+        ));
     }
     if !matches!(step, TaskStep::Ask { .. }) {
         return run.stop(format!("a task with a claim to make did {step:?}"));

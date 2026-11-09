@@ -6,7 +6,7 @@
 //! bound on attempts, past which its caller is told a typed retryable outcome, a 503, with nothing of the move
 //! committed. Every claim its attempts made ends, and the value is free again.
 use super::accounts::{
-    Checks, PAST_ANY_LEASE_MS, Run, body_of, email_written, move_of, named_claims, register, rename, scripted,
+    Checks, PAST_ANY_LEASE_MS, Run, email_written, move_of, named_claims, register, registry_holds, rename, scripted,
     the_registry,
 };
 use crate::Ending;
@@ -34,7 +34,8 @@ fn script(run: &mut Run) -> Result<(), Failure> {
 }
 
 fn with_key(run: &Run, key: &str) -> Result<usize, Failure> {
-    let keeps_it = |commit: &&temper_kernel::commit::CommitRecord| matches!(&commit.key, CommitKey::Caller(kept) if kept == key);
+    let keeps_it =
+        |commit: &&temper_kernel::commit::CommitRecord| matches!(&commit.key, CommitKey::Caller(kept) if kept == key);
     Ok(run.log(BUSY)?.iter().filter(keeps_it).count())
 }
 
@@ -44,7 +45,10 @@ fn moved_once(run: &mut Run) -> Result<(), Failure> {
     let (reply, step) = run.one_ask(1, &mut task, step)?;
     let (_, position, named) = named_claims(run, "a rename", reply.as_deref())?;
     let (answer, step) = run.one_ask(1, &mut task, step)?;
-    if !matches!(answer.as_deref().map(ClaimAnswer::from_bytes), Some(Ok(ClaimAnswer::Granted))) {
+    if !matches!(
+        answer.as_deref().map(ClaimAnswer::from_bytes),
+        Some(Ok(ClaimAnswer::Granted))
+    ) {
         return run.stop(format!("a claim on a free value answered {answer:?}"));
     }
     run.committed("a move in between", BUSY, move_of("Touch", BUSY, "in-between", None))?;
@@ -60,7 +64,9 @@ fn moved_once(run: &mut Run) -> Result<(), Failure> {
         return run.stop(format!("a move whose position moved once ended {end:?}"));
     };
     if filled <= position {
-        return run.stop(format!("named at {position}, a move's position moved, and it filled {filled}"));
+        return run.stop(format!(
+            "named at {position}, a move's position moved, and it filled {filled}"
+        ));
     }
     if with_key(run, "rename-once")? != 1 {
         return run.stop("a move that ran again is not one commit under its request's key");
@@ -72,7 +78,8 @@ fn moved_once(run: &mut Run) -> Result<(), Failure> {
     if commit.principal != request.principal || email_written(commit, BUSY).as_deref() != Some(SECOND) {
         return run.stop(format!("a move that ran again left {commit:?}"));
     }
-    let stale = |fact: &ClaimFact| matches!(fact, ClaimFact::Carried { claim } if named.iter().any(|one| one.claim == *claim));
+    let stale =
+        |fact: &ClaimFact| matches!(fact, ClaimFact::Carried { claim } if named.iter().any(|one| one.claim == *claim));
     if temper_kernel::claims::claims_in(commit).iter().any(stale) {
         return run.stop("a move carried the claim of an attempt its position had moved past");
     }
@@ -108,22 +115,24 @@ fn keeps_moving(run: &mut Run) -> Result<(), Failure> {
         }
     };
     if !transient {
-        return run.stop(format!("a move whose position kept moving ended {step:?}, and must be told to try again"));
+        return run.stop(format!(
+            "a move whose position kept moving ended {step:?}, and must be told to try again"
+        ));
     }
     if with_key(run, "rename-never")? != 0 {
         return run.stop("a move told to try again committed");
     }
     run.until("the end of every claim of a move told to try again", |run| {
-        let facts = run.facts(&the_registry())?;
-        let claimed = facts.iter().filter(|fact| matches!(fact, ClaimFact::Claimed { .. })).count();
-        let ended = facts
-            .iter()
-            .filter(|fact| matches!(fact, ClaimFact::Bound { .. } | ClaimFact::Released { .. }))
-            .count();
-        Ok(claimed == ended)
+        let registry = the_registry();
+        Ok(registry_holds(&registry, &run.log(&registry)?)
+            .or_else(|why| run.stop(why))?
+            .values()
+            .all(|held| held.2))
     })?;
-    let bytes = body_of(&move_of("Touch", BUSY, "after-all", None));
-    run.ask(1, BUSY, &bytes)?;
-    run.committed("a create of a value whose claims ended", OTHER, register(OTHER, "other-key", NEVER))?;
+    run.committed(
+        "a create of a value whose claims ended",
+        OTHER,
+        register(OTHER, "other-key", NEVER),
+    )?;
     run.logs_hold(&[BUSY.to_owned(), OTHER.to_owned()])
 }

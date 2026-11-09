@@ -100,8 +100,16 @@ fn ids_name_their_actors(run: &mut Run) -> Result<(), Failure> {
         } => true,
         MoveReply::Refused { .. } => false,
     };
-    holds(run, "a create's repeat was not answered from its first attempt", reached_it)?;
-    holds(run, "a create's repeat made a second commit", run.log(&actor)?.len() == 1)
+    holds(
+        run,
+        "a create's repeat was not answered from its first attempt",
+        reached_it,
+    )?;
+    holds(
+        run,
+        "a create's repeat made a second commit",
+        run.log(&actor)?.len() == 1,
+    )
 }
 
 fn nothing_else_makes_a_record(run: &mut Run) -> Result<(), Failure> {
@@ -128,7 +136,11 @@ fn nothing_else_makes_a_record(run: &mut Run) -> Result<(), Failure> {
             run.log(&id)?.is_empty(),
         )?;
     }
-    let reply = run.ask(1, "badinput", &body_of(&move_of("Register", "badinput", "bad-key", None)))?;
+    let reply = run.ask(
+        1,
+        "badinput",
+        &body_of(&move_of("Register", "badinput", "bad-key", None)),
+    )?;
     let said = MoveReply::from_bytes(&reply);
     holds(
         run,
@@ -142,7 +154,11 @@ fn nothing_else_makes_a_record(run: &mut Run) -> Result<(), Failure> {
     )?;
     holds(run, "a refused first move left a row", run.log("badinput")?.is_empty())?;
     let registry = super::accounts::the_registry();
-    holds(run, "a move that could not commit claimed a value", run.facts(&registry)?.is_empty())
+    holds(
+        run,
+        "a move that could not commit claimed a value",
+        run.facts(&registry)?.is_empty(),
+    )
 }
 
 fn made_by_its_initial_action(run: &mut Run) -> Result<(), Failure> {
@@ -158,7 +174,8 @@ fn made_by_its_initial_action(run: &mut Run) -> Result<(), Failure> {
     let log = run.log("timed")?;
     let armed = log.first().is_some_and(|commit| {
         let each = commit.follow_ons.iter();
-        each.clone().any(|one| matches!(one, Planned::ArmTimer { timer, .. } if *timer == name("expiry")))
+        each.clone()
+            .any(|one| matches!(one, Planned::ArmTimer { timer, .. } if *timer == name("expiry")))
     });
     holds(run, "a create into a timed status has no timer in its commit", armed)?;
     run.logs_hold(&["made".to_owned(), "timed".to_owned()])
@@ -179,7 +196,11 @@ fn onto_what_is_there(run: &mut Run) -> Result<(), Failure> {
         ),
     )?;
     let after = run.log("made")?;
-    holds(run, "a create onto an id that is there changed its record", after == before)?;
+    holds(
+        run,
+        "a create onto an id that is there changed its record",
+        after == before,
+    )?;
     holds(
         run,
         "a create onto an id that is there claimed a value",
@@ -188,7 +209,9 @@ fn onto_what_is_there(run: &mut Run) -> Result<(), Failure> {
     holds(
         run,
         "the record lost its email to a create onto its id",
-        after.iter().any(|commit| email_written(commit, "made").as_deref() == Some("made@a")),
+        after
+            .iter()
+            .any(|commit| email_written(commit, "made").as_deref() == Some("made@a")),
     )?;
     run.committed("a spawn", "made", move_of("AddSeat", "made", "seat-1", None))?;
     let seated = run.log("made")?;
@@ -203,7 +226,11 @@ fn onto_what_is_there(run: &mut Run) -> Result<(), Failure> {
             }
         ),
     )?;
-    holds(run, "a spawn onto a child that is there wrote", run.log("made")? == seated)
+    holds(
+        run,
+        "a spawn onto a child that is there wrote",
+        run.log("made")? == seated,
+    )
 }
 
 fn opening(run: &mut Run) -> Result<(), Failure> {
@@ -218,9 +245,21 @@ fn opening(run: &mut Run) -> Result<(), Failure> {
             }
         ),
     )?;
-    let first = run.committed("an opening action on an absent id", "guest", move_of("Visit", "guest", "visit-1", None))?;
-    let second = run.committed("an opening action on a present id", "guest", move_of("Visit", "guest", "visit-2", None))?;
+    let first = run.committed(
+        "an opening action on an absent id",
+        "guest",
+        move_of("Visit", "guest", "visit-1", None),
+    )?;
+    let second = run.committed(
+        "an opening action on a present id",
+        "guest",
+        move_of("Visit", "guest", "visit-2", None),
+    )?;
     holds(run, "an opening action's two moves are not two commits", second > first)?;
-    run.committed("a move on what an opening action made", "guest", move_of("Leave", "guest", "leave-2", None))?;
+    run.committed(
+        "a move on what an opening action made",
+        "guest",
+        move_of("Leave", "guest", "leave-2", None),
+    )?;
     Ok(())
 }

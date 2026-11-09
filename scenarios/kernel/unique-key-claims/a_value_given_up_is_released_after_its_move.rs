@@ -56,6 +56,15 @@ fn script(run: &mut Run) -> Result<(), Failure> {
         let is_it = |fact: &ClaimFact| matches!(fact, ClaimFact::GivenUp { by, .. } if by == RENAMED);
         Ok(run.facts(&the_registry())?.iter().any(is_it))
     })?;
-    run.committed("a create of a value released by its message", TAKER, register(TAKER, "taker-key", GIVEN_UP))?;
-    run.logs_hold(&[RENAMED.to_owned(), HOLDER.to_owned(), TAKER.to_owned(), LOSER.to_owned()])
+    run.committed(
+        "a create of a value released by its message",
+        TAKER,
+        register(TAKER, "taker-key", GIVEN_UP),
+    )?;
+    run.logs_hold(&[
+        RENAMED.to_owned(),
+        HOLDER.to_owned(),
+        TAKER.to_owned(),
+        LOSER.to_owned(),
+    ])
 }

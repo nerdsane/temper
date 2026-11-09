@@ -50,7 +50,11 @@ fn one_round(run: &mut Run, round: usize) -> Result<(), Failure> {
             "two creates of one value must be one commit and one typed conflict naming {winner}: they ended {ended:?}"
         ));
     }
-    if run.log(loser)?.iter().any(|commit| email_written(commit, loser).is_some()) {
+    if run
+        .log(loser)?
+        .iter()
+        .any(|commit| email_written(commit, loser).is_some())
+    {
         return run.stop(format!("{loser} lost its create and has a record"));
     }
     let actors = [left.clone(), right.clone(), later.clone()];
