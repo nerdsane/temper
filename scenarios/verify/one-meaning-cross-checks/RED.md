@@ -7,7 +7,11 @@ scenario=fixture_readings_match_the_key seed=1 commit=019e43a4bc2a0032081ffe59eb
 
 ## Left out until it can pass
 
-`terms_and_values_agree_on_every_move`, as it stands at a661565a, with its red there (`seed=1`, "the machine answered 1 moves that reached the step, and the invariant compared 0"). It holds the two readings to agreement on every move the simulator drives. With the code built they never parted on any seed tried, but it asks for 20 applied and 20 refused answers in 20,000 transitions under the default fault rates, and about half the seeds answer too few: of seeds 0 to 39, 19 ended "the run drove too little" (2 to 19 applied, the calls dying with their nodes). No code it runs can change that, and a scenario is not the builder's to edit. Its author settles that bar and brings it back with a new red.
+`terms_and_values_agree_on_every_move`, as it stands at a661565a, with its red there (`seed=1`, "the machine answered 1 moves that reached the step, and the invariant compared 0"). It holds the two readings to agreement on every move the simulator drives. With the code built they never parted on any seed tried, but it asks for 20 applied and 20 refused answers in 20,000 transitions under the default fault rates, and about half the seeds answer too few: of seeds 0 to 39, 19 ended "the run drove too little" (2 to 19 applied, the calls dying with their nodes). No code it runs can change that, and a scenario is not the builder's to edit. Its author settles that bar and brings it back with a new red. Tried on a throwaway copy, its sibling's `options.rates` (each fault at 1) gave 48 of 48 seeds passing, in about 5 seconds a seed against 25.
+
+## Known to fail past the gate's seeds
+
+`fixture_readings_match_the_key` fails seed 245 of 1000, at transition 594: "line 16 of the key, close []: the machine said Refused { reason: UndeclaredAction }, and the key applied". It is the scenario's own race, in `FixedList`: a probe sent while a commit is unread can be answered after that commit is read, and `heard` then takes the probe's answer for the next line's. Seeds 0 to 199, the gate's, pass. Tried on a throwaway copy, skipping the answer to a probe passes seed 245. It is its author's to change.
 
 ## For the builder
 

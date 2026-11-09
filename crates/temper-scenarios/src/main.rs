@@ -5,6 +5,8 @@
 
 use std::process::ExitCode;
 
+#[path = "../../../scenarios/auth/agent-kind/mod.rs"]
+mod auth_agent_kind;
 #[path = "../../../scenarios/auth/caller-identity/mod.rs"]
 mod auth_caller_identity;
 #[path = "../../../scenarios/door/declared-destinations/mod.rs"]
@@ -70,6 +72,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(auth_caller_identity::SCENARIOS)
         .chain(kernel_idempotent_retries::SCENARIOS)
         .chain(kernel_timers::SCENARIOS)
+        .chain(auth_agent_kind::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {
