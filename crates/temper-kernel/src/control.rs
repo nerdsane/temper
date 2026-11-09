@@ -637,11 +637,8 @@ impl Control<'_> {
     /// Whether the barrier has answered this deploy. No node has adopted one yet, so none is answered.
     fn answer_of(&self, deploy: u64) -> ControlReply {
         let moves = pointer_moves(&self.log.commits);
-        if let Some(one) = moves.into_iter().find(|one| one.position == deploy) {
-            return ControlReply::Answered {
-                position: deploy,
-                bundle: one.bundle,
-            };
+        if moves.iter().any(|one| one.position == deploy) {
+            return ControlReply::Waiting { position: deploy };
         }
         ControlReply::Refused {
             reason: ControlRefusal::NoSuchProposal,
