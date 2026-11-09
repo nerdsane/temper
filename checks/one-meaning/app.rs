@@ -299,6 +299,7 @@ fn applying() -> Vec<(&'static str, Expr)> {
         ("acting_for", Expr::Context(Context::ActingFor)),
         ("caused_by", Expr::CausedBy(Cause::Request)),
         ("caller_is", Expr::CallerIs(CallerKind::AgentForPerson)),
+        ("agent_kind_is", Expr::AgentKindIs(name("helper"))),
         ("input", Expr::Input(name("by"))),
         ("literal_truth", lit(Value::Bool(true))),
         ("literal_number", num(-5)),
