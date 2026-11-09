@@ -284,13 +284,14 @@ fn name_string(bytes: &[u8]) -> String
 /// `Display`, so no code can take one apart. Beside its text it holds where its last child part stands, read once
 /// by `last_child_part` as it is made, which goes on no wire: all a request's id says of its parent is known by then.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct OpaqueId(Text, Option<usize>);
+pub struct OpaqueId(Text, usize);
 
 /*~ } ~*/
 
-/// Where the last child part of an id's text stands, if it holds one: the `.` between a parent's id and a child's own
-/// part (S-COMMIT-04), read from the right, so a root's id may hold one and an own part may not.
-fn last_child_part(text: &[u8]) -> Option<usize> {
+/// Where the last child part of an id's text stands: the `.` between a parent's id and a child's own part (S-COMMIT-04),
+/// read from the right, so a root's id may hold one and an own part may not. An id with none says its length, where no
+/// part can stand, and in no more room than that, since every value and expression can hold an id.
+fn last_child_part(text: &[u8]) -> usize {
     let mut at = text.len();
     while at > 0
     //@ invariant at <= text@.len(),
@@ -298,10 +299,10 @@ fn last_child_part(text: &[u8]) -> Option<usize> {
     {
         at = at.saturating_sub(1);
         if matches!(text.get(at), Some(b'.')) {
-            return Some(at);
+            return at;
         }
     }
-    None
+    text.len()
 }
 
 impl OpaqueId {
@@ -602,7 +603,10 @@ impl OpaqueId {
     /// The id of the parent this child's id names, read from the right, so a root's id may hold what stands between
     /// the parts and an own part may not. An id with no parts names none.
     pub fn parent_of_child(&self) -> Option<Self> {
-        let parent = self.0.as_str().get(..self.1?)?;
+        if self.1 >= self.0.utf8.len() {
+            return None;
+        }
+        let parent = self.0.as_str().get(..self.1)?;
         Some(Self::new(String::from(parent)))
     }
 
