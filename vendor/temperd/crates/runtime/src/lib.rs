@@ -230,6 +230,10 @@ pub struct Runtime<A: Actor> {
     counts: Arc<Mutex<Option<Counts>>>,
     /// What this life of the node keeps for its actors' code.
     board: Arc<NodeBoard>,
+    /// The pool the control plane's bucket calls run on. One bucket client is one connection pool, and
+    /// a connection is driven by the runtime that opened it, so every call through the node's client
+    /// runs on a pool of its own that lives as long as the node.
+    control: Handle,
 }
 
 /// What the core thread runs: the engine alone, or the engine under Messaging.
@@ -347,6 +351,7 @@ impl<A: Actor> Runtime<A> {
             transport,
             (given, board.clone()),
         )?;
+        let control = executor.control();
         let taken = queued.clone();
         let record = options.record.then(|| recording.clone());
         let longest_step = LongestStep::default();
@@ -377,6 +382,7 @@ impl<A: Actor> Runtime<A> {
             longest_step,
             counts,
             board,
+            control,
         })
     }
     /// What this life of the node keeps for its actors' code, which whoever runs it reads and writes too.
@@ -399,6 +405,12 @@ impl<A: Actor> Runtime<A> {
         let (told, hears) = mpsc::channel();
         let _ = self.to_core.send(Msg::OfBucket(operation, told));
         hears
+    }
+    /// Where a caller outside the node runs a call on the node's bucket client, so that a connection it
+    /// opens stays driven once the call is over and another of the node's calls can take it.
+    #[must_use]
+    pub fn control_handle(&self) -> Handle {
+        self.control.clone()
     }
     /// A message that goes straight to Execution on this node. On a node with Messaging, its code
     /// uses `call`, which can reach any node and hears how the message ended.
