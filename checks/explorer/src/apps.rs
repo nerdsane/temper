@@ -1365,3 +1365,32 @@ pub fn asked() -> App {
         vec![],
     )
 }
+
+/// Two types with nothing between them, and an action with more assignments than the other does: 2 to the 4 of them.
+/// A rule on one type runs only that type's actions.
+pub fn unconnected() -> App {
+    let small = record("Small", None, &["Open"], vec![]);
+    let big = record("Big", None, &["Open"], vec![]);
+    let open_small = Action {
+        effects: vec![set_status("Open")],
+        ..action("open_small", "Small", Sources::Absent)
+    };
+    let open_big = Action {
+        input: InputSchema {
+            keys: ["one", "two", "three", "four"]
+                .map(|key| caller_key(key, Type::Bool))
+                .to_vec(),
+        },
+        effects: vec![set_status("Open")],
+        ..action("open_big", "Big", Sources::Absent)
+    };
+    app(
+        vec![small, big],
+        vec![open_small, open_big],
+        vec![
+            cross("smalls_are_small", over_rows(BindOp::ForAll, "Small", "s", truth(true))),
+            cross("bigs_are_big", over_rows(BindOp::ForAll, "Big", "b", truth(true))),
+        ],
+        vec![],
+    )
+}

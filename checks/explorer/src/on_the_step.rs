@@ -97,6 +97,9 @@ impl<A> ExploreStep for OnStep<A> {
     fn rename_move(&self, one_move: &AppMove, renaming: &Renaming) -> AppMove {
         self.step.rename_move(one_move, renaming)
     }
+    fn action_runs_in(&self, action: usize, instance: &Instance<Pick>) -> bool {
+        self.step.action_runs_in(action, instance)
+    }
 }
 
 impl<A: SmallApp> Twin for OnStep<A> {
@@ -504,6 +507,7 @@ pub fn search_on_the_step(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     a_rule_the_step_refuses(tlc, log)?;
     a_waiting_call_is_renamed_with_its_record(log);
     bounds_come_from_the_app(log);
+    an_action_past_its_budget_on_the_step(log);
     the_report_counts_only_what_ran(log);
     renaming_goes_through_a_childs_id(log);
     stored_references_are_renamed(log);
@@ -1007,6 +1011,64 @@ fn bounds_come_from_the_app(log: &mut Log) {
         format!(
             "every kind of input, on the step: its {} assignments are each a move of their own",
             moves.len()
+        ),
+    );
+}
+
+/// Which actions an instance can run is what admission reads, so an action past a search's budget refuses it by name
+/// with nothing explored, a product exactly at the budget runs, and an action no record of the instance can run costs
+/// nothing. A rule that fits stands, and the app is refused by the rule that does not.
+fn an_action_past_its_budget_on_the_step(log: &mut Log) {
+    let app = on_step(NoTwin(apps::unconnected));
+    let facts = app.facts();
+    let product: u64 = 16;
+    let at_most = |states: u64| SearchLimits {
+        max_states: Count(states),
+        ..no_limits()
+    };
+    let bigs = instance_for(&facts, &facts.rules[1]);
+    let past = search(&app, &bigs, Some(1), Shortcut::Renaming, &at_most(product - 1)).report;
+    let named = matches!(
+        &past.ending,
+        Ending::AssignmentsPastBudget { action, product: Some(found), budget: BudgetKind::StatesPerRule }
+            if action == "open_big" && *found == product
+    );
+    log.check(
+        named && past.states == 0 && past.spent() == 0,
+        format!(
+            "unconnected, on the step: an action of {product} assignments, past a budget of {}, is refused with zero states: {}",
+            product - 1,
+            past.ending_line()
+        ),
+    );
+    let at = search(&app, &bigs, Some(1), Shortcut::Renaming, &at_most(product)).report;
+    log.check(
+        at.ending == Ending::RanOutOfBudget(BudgetKind::StatesPerRule) && at.tried == product,
+        format!(
+            "unconnected, on the step: a product exactly at the budget runs, and tries {} moves: {}",
+            at.tried,
+            at.ending_line()
+        ),
+    );
+    let smalls = instance_for(&facts, &facts.rules[0]);
+    let beside = search(&app, &smalls, Some(0), Shortcut::Renaming, &at_most(product - 1)).report;
+    log.check(
+        beside.ending == Ending::Exhausted,
+        format!(
+            "unconnected, on the step: an action no record of the instance can run costs a search nothing: {}",
+            beside.ending_line()
+        ),
+    );
+    let small_budget = Budget {
+        states_per_rule: Count(product - 1),
+        ..enough()
+    };
+    let report = explore_app(&app, &small_budget);
+    log.check(
+        report.out_of_budget() == Some(("bigs_are_big", BudgetKind::StatesPerRule)),
+        format!(
+            "unconnected, on the step: so the app is refused by the rule past it, and no other: {:?}",
+            report.out_of_budget()
         ),
     );
 }
