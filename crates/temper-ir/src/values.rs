@@ -31,7 +31,7 @@ pub struct Name(String);
 
 impl Clone for Name {
     fn clone(&self) -> Self /*~ named copy ~*/
-    /*~ ensures copy@ == self@, ~*/ {
+    /*~ ensures copy == *self, copy@ == self@, ~*/ {
         Self(self.0.clone())
     }
 }

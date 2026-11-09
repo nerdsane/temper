@@ -193,7 +193,7 @@ echo "trusted base: every part C-12 names has its reason in $base"
 # What C-12 names that no Verus proof here holds yet. A line leaves when the proof that holds it lands, and
 # promises/held.txt holds the row until none is left.
 cat <<'NOT_YET'
-not yet: the step past its transition, its checks, what each rule's check is and its evaluator's depth: what an expression means
+not yet: the step past its transition, its checks, what each rule's check is and what an expression means in terms of its operations: what each operation gives, in on_values.rs and on_terms.rs
 not yet: the commit path past the step, the record and the seam's timers: commit_move around them, how a row spells a record, and the fold that reads the log back
 not yet: that the checker's Rust applies exactly the rule table: apply.rs, arith.rs, schema.rs and table.rs, then Run in mod.rs around what Judge proves
 not yet: of the arena of terms, substitute and what a question's reader calls to declare
