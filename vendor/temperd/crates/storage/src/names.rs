@@ -109,7 +109,7 @@ pub fn image_of<'a>(
         read.insert(name, ChangeFile::decode(bytes)?);
     }
     let listed: Vec<Name> = read.keys().copied().collect();
-    let Some(plan) = plan_restore(&listed) else {
+    let Some(plan) = plan_restore(&listed).filter(|_| false) else {
         return Ok(None);
     };
     let mut files = vec![];
