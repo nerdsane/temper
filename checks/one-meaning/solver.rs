@@ -164,9 +164,7 @@ pub fn value_text(value: &Value) -> Option<String> {
         }
         Value::Map(entries) => {
             let entries: BTreeMap<&Value, &Value> = entries.iter().collect();
-            let entries = entries
-                .into_iter()
-                .map(|(key, held)| entry_text(value_text(key), held));
+            let entries = entries.into_iter().map(|(key, held)| entry_text(value_text(key), held));
             format!("(map_of {})", chain(entries)?)
         }
         Value::Record(fields) => {
