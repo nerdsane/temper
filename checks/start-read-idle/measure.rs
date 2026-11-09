@@ -881,8 +881,9 @@ fn pending_keeps_it_loaded(seed: u64, broken: &mut Vec<String>) -> Done<()> {
 
 /// What these three entries promise and this can't measure yet, each with what it waits on. `promises/held.txt` holds
 /// the rows until they are gone.
-const NOT_YET: [&str; 9] = [
+const NOT_YET: [&str; 10] = [
     "S-CLUSTER-06: overdue fires released at B-10's stated rate, which B-10's unit states",
+    "S-CLUSTER-06: a platform log's start folds its whole log, as every request of one does, since what it answers of its issuer is held by a scenario and no compaction yet gives it less to read",
     "S-CLUSTER-06: a calling module's run keeps its actor loaded: no module runs yet",
     "S-CLUSTER-06: a control actor stays loaded while a change it committed is unanswered: no change is answered yet (deploy-one-node)",
     "B-06: installing a new version refuses no read and keeps reads within the warm budget: no node adopts a deploy yet (deploy-one-node)",

@@ -7,7 +7,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{BOOT_ASK_AGAIN, BOOT_ASK_LASTS};
 use temper_ir::values::{Name, OpaqueId, Value};
@@ -72,8 +72,8 @@ impl StartRead {
 /// How an instance says how its start went and what it read, to whoever runs its node.
 pub fn said_at_start(read: ReadAnswer, cost: StartRead) -> Vec<u8> {
     let mut said = vec![read.said()];
-    cost.rows.encode(&mut said);
-    cost.bytes.encode(&mut said);
+    write_u64(cost.rows, &mut said);
+    write_u64(cost.bytes, &mut said);
     said
 }
 
