@@ -48,6 +48,17 @@ A search can't stop at a silent cap: stopping short has its own ending, and that
 
 The line is per action, as the Rust prints it through `action_of`. `actions` is the list it picks from, and `actionOf` says which action a move belongs to.
 
+The Rust's line reads only the states it went on from, and says how many (`Explorer/Expanded.lean`): every level before the one it stopped at, which is every state it holds if it ended exhausted. Reading what the last level's moves do would be work its budget never counted.
+
+| What it reads | Theorem | What it says |
+|---|---|---|
+| The states it went on from | `search_expanded` | Exactly what fewer moves than the depth reached can reach, and every state it holds when it ended exhausted. |
+| No shortcut | `never_enabled_expanded_is_exact` | Exact over those states. |
+| Renaming, which is what admission runs | `never_enabled_expanded_is_exact_up_to_renaming`, `explore_never_enabled_expanded_is_exact` | Exact about the real system over those states, if a renamed move stays the same action. |
+| Beside a line over every state it holds | `this_line_says_less`, `the_lines_agree_when_exhausted` | It names all that one names, and may name more. When it ended exhausted the two name the same actions. |
+
+The table below is of `neverEnabled`, a line over every state a report holds, which nothing prints unless the search ended exhausted. One order and all three shortcuts have only this one, as the Rust runs neither.
+
 | Mode | Theorem | What it says |
 |---|---|---|
 | No shortcut | `never_enabled_is_exact` | Exact within the depth reached. |
@@ -160,11 +171,11 @@ This is from reading `crates/temper-check/src/explorer/` at the commit that last
 | `undoRenamings`, `brokenRun` | `Walk::real_run`, `Walk::broken_run` |
 | `explore` | `search` with `Shortcut::Renaming`, and with `noRenaming` for `Shortcut::None` |
 | `replay` | `replay` |
-| `Report.neverEnabled` | `never_enabled`, from `enabled` and `note_coverage` |
+| `Report.neverEnabledExpanded` | `never_enabled`, from `enabled` as the last level it finished left it |
 
 ### On random systems
 
-`agreement/` has 18,000 random systems, written by `gen.py` with seed 7, and keeps what `explore` says of each: how it ended, the depth, the states, the actions never enabled and a violation's real run. `check.sh` holds Lean to those files. `checks/48-explorer-search` holds the real explorer to them, so the gate needs no Lean.
+`agreement/` has 18,000 random systems, written by `gen.py` with seed 7, and keeps what `explore` says of each: how it ended, the depth, the states, the actions never enabled over the states it went on from and a violation's real run. `check.sh` holds Lean to those files. `checks/48-explorer-search` holds the real explorer to them, so the gate needs no Lean.
 
 | Set | What it stresses | End the same | Cut short by moves tried |
 |---|---|---|---|

@@ -6,8 +6,9 @@
 # said by the run. The fixture's fixed list against the key written by hand, through the explorer's replay on the real
 # step it drives and as Quint tests on the pinned official Quint simulator's TypeScript backend, and random traces of the
 # fixture and of every other Quint file in the tree an app loads from, from that simulator, replayed through the step.
-# What waits on a machine not yet built, it prints as not yet (C-07's default): the policy encoding against Cedar,
-# a path admission reports as a Quint test, Stateright and TLC on the corpus apps, and Ethos and Logos on an app's proofs.
+# Each path admission's search reports on those apps, as a Quint test on that simulator, and the proofs the gate's rule
+# step stores for them, through Ethos and Logos. What waits, it prints as not yet (C-07's default): the policy encoding
+# against Cedar, on the prover's encoding of policy, and Stateright and TLC on the corpus apps.
 # Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-VERIFY-05"]
 # route = "structure"
@@ -23,9 +24,16 @@ case "$(node -p "require('$quint_package/package.json').version")" in
     0.33.*) ;;
     *) echo "one-meaning: Quint is not the pinned 0.33.x"; exit 2 ;;
 esac
-z3="${TEMPER_V2_SOLVERS:-}/z3"
-if [ ! -x "$z3" ]; then
-    echo "one-meaning: no Z3 where TEMPER_V2_SOLVERS says"
+solvers="${TEMPER_V2_SOLVERS:-}"
+z3="$solvers/z3"
+for tool in "$z3" "$solvers/cvc5" "$solvers/ethos" "$solvers/logos"; do
+    if [ ! -x "$tool" ]; then
+        echo "one-meaning: no ${tool##*/} where TEMPER_V2_SOLVERS says"
+        exit 2
+    fi
+done
+if [ ! -f "$solvers/cpc/Cpc.eo" ]; then
+    echo "one-meaning: no calculus for Ethos where TEMPER_V2_SOLVERS says"
     exit 2
 fi
 case "$("$z3" --version)" in
@@ -42,4 +50,4 @@ rustc --edition 2024 -o "$built/one_meaning" -L "dependency=$debug/deps" \
     --extern "temper_check=$debug/libtemper_check.rlib" \
     --extern "temper_admission=$debug/libtemper_admission.rlib" \
     checks/one-meaning/main.rs || exit 2
-"$built/one_meaning" "$PWD/scenarios/verify/one-meaning-cross-checks" "$built" "$z3"
+"$built/one_meaning" "$PWD/scenarios/verify/one-meaning-cross-checks" "$built" "$solvers"

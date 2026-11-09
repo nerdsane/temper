@@ -151,8 +151,14 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
 /// 1,024, so whoever runs it can see that from its first line.
 fn say_open_files() {
     let limits = std::fs::read_to_string("/proc/self/limits").unwrap_or_default();
-    if let Some(line) = limits.lines().find(|line| line.starts_with("Max open files")) {
-        eprintln!("node: {}", line.split_whitespace().collect::<Vec<_>>().join(" "));
+    if let Some(line) = limits
+        .lines()
+        .find(|line| line.starts_with("Max open files"))
+    {
+        eprintln!(
+            "node: {}",
+            line.split_whitespace().collect::<Vec<_>>().join(" ")
+        );
     }
 }
 

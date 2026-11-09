@@ -23,6 +23,11 @@
 //! `InputSchema::check_request` says, and an object's keys are its own to close. A blob's hash and size
 //! and a principal are what only the kernel gives (S-IR-06), so they leave and never enter.
 //!
+//! An input key of the library's optional type also takes, on the way in, a bare value of what it holds, as `Some`,
+//! since its type says which it is (S-IR-06's default, [`as_its_type`]). The table's forms read first, so `"None"` is
+//! `None`. That is an input key's rule alone: what nests in a record or a list and an option of an option take only the
+//! table's form, a bare value of another type is refused, and an answer always writes the table's form.
+//!
 //! A field that must keep a text form declares it (`DoorMark::KeepsTextForm`), and then its number is a
 //! string of decimal digits, both ways. [`json_from_text`] is the one reader of JSON's own text, which takes the
 //! numbers' digits through `Int::from_decimal`, and it holds no writer of it, which is the API's.
@@ -35,9 +40,11 @@ use alloc::vec::Vec;
 use crate::errors::{InputError, LimitReached};
 use crate::hash::hex_of;
 use crate::kinds::App;
+use crate::kinds::action::Action;
 use crate::kinds::principal::{CallerKind, Principal};
 use crate::kinds::record::Field;
 use crate::limits::{Bytes, DepthLeft, RECURSION};
+use crate::schema::InputKey;
 use crate::sorted::{SortedMap, SortedSet};
 use crate::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 
@@ -295,13 +302,57 @@ pub fn from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value
     })
 }
 
+/// The `Some` of the library's optional type and what it holds, unless that is optional too, whose forms only the table's
+/// can tell apart.
+fn some_of_an_option(ty: &Type) -> Option<(&Name, &Type)> {
+    ty.left_out_value()?;
+    let Type::Sum(variants) = ty else {
+        return None;
+    };
+    let (some, held) = variants.iter().find(|(name, _)| name.as_str() == "Some")?;
+    let held = held.as_ref()?;
+    held.left_out_value().is_none().then_some((some, held))
+}
+
 /// What a request's value is once its key's type reads it (S-READ-03), for a route that holds no table and hands on
-/// each JSON form as it came: a text as a status, an id or a person. A value that is no form of this type comes back as
+/// each JSON form as it came: a text as a status, an id or a person, or if this key is optional and the table's forms
+/// don't read it, a bare value of what it holds, as `Some` (S-IR-06). A value that is no form of this type comes back as
 /// it was, for the action's schema to refuse, naming the key, as it does any other.
 pub fn as_its_type(value: Value, expected: &Type) -> Value {
+    let Ok(form) = to_json(&value, DepthLeft::of(RECURSION)) else {
+        return value;
+    };
+    if let Ok(read) = from_json(&form, expected, DepthLeft::of(RECURSION)) {
+        return read;
+    }
+    let bare = some_of_an_option(expected).and_then(|(some, held)| {
+        let payload = from_json(&form, held, DepthLeft::of(RECURSION)).ok()?;
+        Some(Value::Sum {
+            variant: some.clone(),
+            payload: Some(alloc::boxed::Box::new(payload)),
+        })
+    });
+    bare.unwrap_or(value)
+}
+
+/// The field of its action's record that this key sets and that keeps a text form, if it names one of that type.
+pub fn field_keeping_text<'a>(app: &'a App, action: &Action, key: &InputKey) -> Option<&'a Field> {
+    app.record(&action.record)?
+        .fields
+        .iter()
+        .find(|field| field.name == key.name && field.ty == key.ty)
+        .filter(|field| app.keeps_text_form(&action.record, &field.name))
+}
+
+/// What a request's value of this key is once its action reads it (S-IR-06): [`as_its_type`], or if it sets a field that
+/// keeps a text form, by that field's rule, so a form a read gives can be sent back as it is.
+pub fn key_as_its_type(app: &App, action: &Action, key: &InputKey, value: Value) -> Value {
+    let Some(field) = field_keeping_text(app, action, key) else {
+        return as_its_type(value, &key.ty);
+    };
     let read = to_json(&value, DepthLeft::of(RECURSION))
         .ok()
-        .and_then(|form| from_json(&form, expected, DepthLeft::of(RECURSION)).ok());
+        .and_then(|form| field_from_json(app, &action.record, field, &form).ok());
     read.unwrap_or(value)
 }
 

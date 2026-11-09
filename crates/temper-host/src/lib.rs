@@ -19,11 +19,7 @@ use crate::scope::{name_under, running_scope};
 pub mod node_task;
 
 /// A machine as the runtime sees it, made by what `M` says.
-pub struct Hosted<M: temper_kernel::MakesMachine> {
-    machine: M::Machine,
-    /// What its start read through its transaction, which its node reports (S-CLUSTER-06).
-    start_read: StartRead,
-}
+pub struct Hosted<M: temper_kernel::MakesMachine>(M::Machine);
 
 /// One handler's transaction, for one move. It holds the scope handle minted for that move, from the name
 /// the runtime holds the actor under and from nothing the move carries (S-TENANT-01, the model's
@@ -162,20 +158,19 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         machine
             .recovered(running.as_ref(), &mut starting)
             .map_err(|why| why.word().to_owned())?;
-        let start_read = starting.read;
-        Ok(Self { machine, start_read })
+        let read = starting.read;
+        machine.started_on(read);
+        Ok(Self(machine))
     }
     /// What this start's read through the read door came to, which is what its node reports it by.
     fn said_at_start(&self) -> Vec<u8> {
-        match self.machine.read_at_start() {
-            Ok(read) => said_at_start(read, self.start_read),
+        match self.0.read_at_start() {
+            Ok(read) => said_at_start(read, self.0.read_by_start()),
             Err(why) => why.word().as_bytes().to_vec(),
         }
     }
     async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
-        self.machine
-            .handle(&message, &mut HandlerTxn::new(ctx))
-            .map_err(|e| e.0)
+        self.0.handle(&message, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
     }
     async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = DueTimer {
@@ -184,9 +179,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             attempt: timer.attempt,
             payload: timer.payload,
         };
-        self.machine
-            .on_timer(&timer, &mut HandlerTxn::new(ctx))
-            .map_err(|e| e.0)
+        self.0.on_timer(&timer, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
     }
     async fn on_give_up(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = DueTimer {
@@ -196,7 +189,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             payload: timer.payload,
         };
         let mut txn = HandlerTxn::new(ctx);
-        let journaled = self.machine.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
+        let journaled = self.0.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
         if journaled {
             txn.ctx.forget_give_up(&timer.name)?;
         }
