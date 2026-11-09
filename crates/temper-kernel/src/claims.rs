@@ -373,19 +373,18 @@ impl ClaimRuling {
 pub(crate) struct ClaimWake {
     pub(crate) claim: ClaimId,
     pub(crate) holder: String,
+    /// Where in its holder's log the commit that took the slot sits, which the wake-up's name is made from: one
+    /// per claim, so a stream of claims never pushes another's check back.
+    pub(crate) at: u64,
 }
 
 impl ClaimWake {
-    /// The name of this claim's wake-up: one per claim, so a stream of claims never pushes another's check back.
-    pub(crate) fn name(&self) -> String {
-        format!("claim-{}", self.claim.as_str())
-    }
-
     pub(crate) fn to_bytes(&self) -> Result<Vec<u8>, InputError> {
         // A first byte no timer's move starts with.
         let mut out = alloc::vec![b'w'];
         put_text(self.claim.as_str(), &mut out)?;
         put_text(&self.holder, &mut out)?;
+        write_u64(self.at, &mut out);
         Ok(out)
     }
 
@@ -399,6 +398,7 @@ impl ClaimWake {
         let wake = Self {
             claim: ClaimId::of_digest(reader.text()?),
             holder: reader.text()?,
+            at: reader.number()?,
         };
         reader.finished()?;
         Ok(Some(wake))

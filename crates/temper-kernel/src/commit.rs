@@ -1655,10 +1655,10 @@ fn of_claim(making: u8, claim: &ClaimId) -> (CommitKey, CommitCause) {
 
 /// Sets one claim's wake-up, a machine's own and in no commit's follow-ons: it decides nothing, and nothing about a
 /// claim rests on when it runs, as the model's `AskCheck` adds no record (S-COMMIT-04).
-fn wake_to_ask(wake: &ClaimWake, txn: &mut impl Txn) -> Result<(), MachineError> {
-    let (timer, fires) = (wake.name(), wake.to_bytes()?);
-    let deadline_ms = &txn.now().saturating_add(CLAIM_CHECK_AFTER.value().0);
-    txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
+fn wake_to_ask(at: u64, fires: &[u8], txn: &mut impl Txn) -> Result<(), MachineError> {
+    let timer = format!("claim-{at}");
+    let deadline_ms = txn.now().saturating_add(CLAIM_CHECK_AFTER.value().0);
+    txn.set_timer(timer.as_str(), deadline_ms, fires, fire_retries())?;
     Ok(())
 }
 
@@ -2683,6 +2683,7 @@ impl MoveMachine {
     /// One commit that says this of a claim, as the platform, under this key and cause.
     fn commit_claim_fact(
         &self,
+        position: u64,
         log: &LogSoFar,
         (key, cause): (CommitKey, CommitCause),
         fact: ClaimFact,
@@ -2691,7 +2692,7 @@ impl MoveMachine {
         let request = kernel_request(Vec::new())?;
         let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
         stored.claims.push(fact);
-        Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)?;
+        Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
         Ok(())
     }
 
@@ -2709,12 +2710,14 @@ impl MoveMachine {
                     claiming: asked.claiming.clone(),
                     slot: asked.slot.clone(),
                 };
-                self.commit_claim_fact(&log, of_claim(b'c', claim), fact, txn)?;
+                let at = log.next_position;
+                self.commit_claim_fact(at, &log, of_claim(b'c', claim), fact, txn)?;
                 let wake = ClaimWake {
                     claim: claim.clone(),
                     holder: asked.holder.clone(),
+                    at,
                 };
-                wake_to_ask(&wake, txn)?;
+                wake_to_ask(at, &wake.to_bytes()?, txn)?;
                 Ok(ClaimAnswer::Granted)
             }
         }
@@ -2722,7 +2725,7 @@ impl MoveMachine {
 
     /// `AskCheck`: a claim that still holds its slot and has no ruling is put to its actor, and asked about again
     /// if that goes unanswered. The clock decides only when, and a lost message costs one more wait.
-    fn wake_for_claim(&self, wake: &ClaimWake, txn: &mut impl Txn) -> Result<(), MachineError> {
+    fn wake_for_claim(&self, at: u64, wake: &ClaimWake, txn: &mut impl Txn) -> Result<(), MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let Some(claiming) = log.claims.unsettled(&wake.claim) else {
             return Ok(());
@@ -2732,7 +2735,7 @@ impl MoveMachine {
             holder: wake.holder.clone(),
         };
         txn.send(claiming, log.next_position, check.to_bytes()?);
-        wake_to_ask(wake, txn)
+        wake_to_ask(at, &wake.to_bytes()?, txn)
     }
 
     /// `AnswerCheck`: the claiming actor rules on its own claim in its own log. Bound if a record carries it, or
@@ -2745,7 +2748,7 @@ impl MoveMachine {
             let fact = ClaimFact::Abandoned {
                 claim: asked.claim.clone(),
             };
-            self.commit_claim_fact(&log, of_claim(b'a', &asked.claim), fact, txn)?;
+            self.commit_claim_fact(log.next_position, &log, of_claim(b'a', &asked.claim), fact, txn)?;
         }
         let ruling = ClaimRuling {
             claim: asked.claim.clone(),
@@ -2763,9 +2766,21 @@ impl MoveMachine {
         }
         let claim = ruled.claim.clone();
         if ruled.bound {
-            self.commit_claim_fact(&log, of_claim(b'b', &ruled.claim), ClaimFact::Bound { claim }, txn)
+            self.commit_claim_fact(
+                log.next_position,
+                &log,
+                of_claim(b'b', &ruled.claim),
+                ClaimFact::Bound { claim },
+                txn,
+            )
         } else {
-            self.commit_claim_fact(&log, of_claim(b'r', &ruled.claim), ClaimFact::Released { claim }, txn)
+            self.commit_claim_fact(
+                log.next_position,
+                &log,
+                of_claim(b'r', &ruled.claim),
+                ClaimFact::Released { claim },
+                txn,
+            )
         }
     }
 
@@ -3017,7 +3032,7 @@ impl ActorMachine for MoveMachine {
     /// no commit ever armed included, finds nothing to fire and writes nothing.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
         if let Some(wake) = ClaimWake::from_payload(&timer.payload)? {
-            return self.wake_for_claim(&wake, txn);
+            return self.wake_for_claim(wake.at, &wake, txn);
         }
         if timer.name == WAKE_TIMER {
             return self.on_wake(txn);
@@ -3044,7 +3059,7 @@ impl ActorMachine for MoveMachine {
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
         if let Some(wake) = ClaimWake::from_payload(&timer.payload)? {
             // A wake-up holds no arming to end, and its claim still has to settle, so it goes round again.
-            self.wake_for_claim(&wake, txn)?;
+            self.wake_for_claim(wake.at, &wake, txn)?;
             return Ok(true);
         }
         if timer.name == WAKE_TIMER {
