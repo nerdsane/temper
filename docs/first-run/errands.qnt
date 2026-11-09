@@ -104,7 +104,10 @@ module errand_record {
   type ErrandId = Id
   type ErrandStatus = Sent | Landed | Turned
   type Row = { status: ErrandStatus, desk: desk_record::DeskId }
-  type Msg = DoTake({ from: str })
+  // A message is the move it asks of the desk, named as the desk's generated `Do` names it. Quint keeps one name for each
+  // variant across a file's modules, so this sum is the desk's whole `Do`: with fewer variants, `DoTake` would read as the
+  // desk's and its type as no `Msg`. The loader reads what each send names, never this type.
+  type Msg = DoOpen_desk(NoInput) | DoTake({ from: str }) | DoTidy(NoInput) | DoShut(NoInput)
   type Ask = NoAsks
   type SendIn = { desk: desk_record::DeskId }
 
