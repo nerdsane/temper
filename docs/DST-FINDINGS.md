@@ -332,7 +332,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: what `vendor/temperd/crates/runtime/src/node.rs` starts a node on.
 - **Fixed:** this push. `Config::waits_for_its_lease`, on in `Config::of_a_node`, holds what comes in until the node has its lease, as the seam does. It leaves the seam off on a real node, where a lapsed lease ends the process, which `checks/44-serve-runs` holds, and it is one line to take back if the lead turns the seam on there.
 
-## 55. A log the kernel runs committed whatever a caller sent it
+## 100. A log the kernel runs committed whatever a caller sent it
 
 - **Scenario:** `caller_text_stops_at_its_type` seed 1, and `a_proposal_holds_only_bundle_hashes` seed 1.
 - **Found at:** 4a47a500, on seeds 1 to 3 of each.
@@ -347,6 +347,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** a repeat of a create-app read what it made from the commit, and had been told to say where the app's actors are. Its first delivery wrote its answer by hand and left that out, so the two answers differed, and the route that tells a new app's control actor its first owner had no name to send to.
 - **Where:** our code.
 - **Fixed:** c900235f, on that branch: the first answer says it too.
+
+## 99. A commit kept a caller's key and trace context as whatever came
+
+- **Scenario:** `a_key_and_a_trace_stop_at_their_types` seed 1, and `a_control_key_stops_at_its_type` seed 1.
+- **Found at:** c2c12bb48, on seeds 1 to 3 of each.
+- **Wrong:** A key of any bytes within its bound went in a commit, so one with line ends or a control character did, and a control actor took any at all. A trace context was any bytes. So what a caller pasted there reached the log untyped, against S-DOOR-09 and C-03.
+- **Where:** our code, `crates/temper-kernel/src/commit.rs` and `control.rs`.
+- **Fixed:** this push. A key is a `CallerKey`, refused like a missing one when it is no key, and a trace context a `TraceContext`, a W3C traceparent, and one that is not is ignored as W3C says a receiver does: each in `crates/temper-kernel/src/facts.rs`, read at the commit line itself, and `checks/44-secret-type` holds that.
 
 ## 57. Admission refused every bundle: this release's key named a checker that no longer ran
 
@@ -823,6 +831,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator.
 - **Fixed:** this push. A machine says what it starts on, `ActorMachine::STARTS_ON_ITS_FIRST_SNAPSHOT`, and all of ours say so. S-LOG-06's kit keeps its sample machine, which does not, since `kit_restore_starts_from_a_first_snapshot` stages that window on purpose. It passes both before and after.
 
+## 101. A proposal in a start-path scenario named no bundle
+
+- **Scenario:** `a_read_of_no_control_actor_claims_nothing` seeds 0 and 1, told `Refused { reason: NotABundle }`.
+- **Found at:** the keeper's run at a21ed3ef, after 41c584967 made a control actor refuse a bundle that is no hash, as decision 102 asks. The last `dst all` before that push ran at e6435c7d, before this scenario came in by a merge, and the push's final merges had none.
+- **Wrong:** Its proposal named `a-later-bundle` on `bundle-of-orders`, neither a hash. The scenario's input was what was wrong, and the refusal stays.
+- **Where:** the scenario, `scenarios/kernel/start-path/a_read_of_no_control_actor_claims_nothing.rs`, and `starting.rs`.
+- **Fixed:** this push. Both name a hash. It failed again on what it is about at c2c12bb48, with `told_on_nothing` taken out, and that commit's lines are in its `RED.md`. While it failed, nothing after its proposal step ran, the look under faults included.
+
 ## 96. Once every node's disk had room again, the platform logs never ran again
 
 - **Scenario:** `a_failed_commit_says_what_failed` as it stood at 27aa5363, before its retry came out, seeds 0, 1 and 2: every node's disk fills (`Step::FillDisk(node, Some(0))`) as a move is about to reach its actor, every node gets its room back (`Step::FreeDisk`), 25 simulated seconds pass, and the same request goes again under its key, up to five times with 25 s between.
@@ -851,3 +867,12 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** every simulated node runs the router and its transport, while `temperd_runtime::node::Node::start` started the engine alone, and its event loop dropped what a handler sent. So each scenario where a handler sends passed on a path no real node ran, `as_a_node_runs` among them, which reads only `seam` and `waits_for_its_lease` from what a node is.
 - **Where:** the simulator's claim to run nodes as a node's program does: `Options::as_a_node_runs`, `crates/temper-sim/src/lib.rs`. The code that was missing was the node's.
 - **Fixed:** this push, by the node: it starts the router and its transport over mutual TLS, and `temper-serve` won't start without its Messaging port and certificate, so the two now run the same path. `docs/used-as-a-user/wire-way-in.md`.
+
+## 102. The simulator's door read the cluster's clock and not its node's
+
+- **Scenario:** `a_door_judges_by_its_nodes_own_clock` seeds 0 to 3, red at 663fe99c with the door's clock as it was for one commit.
+- **Found at:** the DST audit (dst-fix-prod), reading `Sim::call` beside `temper-serve`'s `Shell::ask`.
+- **Wrong:** `Sim::call` handed `at_the_door` the cluster's `elapsed_ms`, while a real node's door reads `Node::now_ms`, its own wall clock, and a handler in the simulator reads its own node's. So a skewed clock never reached a door: one let through a first move its node's clock had put past its guard, and the actor it started refused the move on that clock, having been claimed for nothing.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
+- **Fixed:** 8488b837, on main at 14b6cb57. The start and grants turns still read the cluster's clock, which stays open.
+

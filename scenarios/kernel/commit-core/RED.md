@@ -227,6 +227,14 @@ scenario=a_row_reads_back_as_it_was_written seed=1 commit=620c0fb5527bfad552be65
 
 scenario=answers_hold_under_heavy_load seed=0 commit=141ddbbeba769fc61dab1fc3d7f7d98c7b72a3c2 assertion=over 3 seeds under faults callers were answered 158 times over 3 runs, under its floor of 190 a run: Shown { runs: 3, answered: 158, answered_on_a_repeat: 0, attempts_lost: 5679, receipts: 216, repeats_replayed: 8, restores_checked: 206, killed_in_recovery: 368, harm: 3720, harm_in_recovery: 2974, fires: 0, give_ups: 0, ended_with_nothing_asking: 0, chosen_deliveries: 0, real_rows: 274, longest_real_log: 15, stops: 579, lease_ms: 40000, transitions: 90516, elapsed_ms: 9246643 }
 
+## It sends traceparents of its own
+
+A trace context that is no traceparent is ignored now, as W3C says, so this sends real ones and is seen failing again on what it holds: e0409eaee has a commit hold a traceparent as nothing, and the next commit puts it back.
+
+scenario=commit_holds_the_whole_move seed=0 commit=e0409eaeefa6468a9f1d08ee05b559e85e93fab7 assertion=transition 74: whole on node 1, Open at position 0: its commit does not hold its trace context
+scenario=commit_holds_the_whole_move seed=1 commit=e0409eaeefa6468a9f1d08ee05b559e85e93fab7 assertion=transition 74: whole on node 1, Open at position 0: its commit does not hold its trace context
+scenario=commit_holds_the_whole_move seed=2 commit=e0409eaeefa6468a9f1d08ee05b559e85e93fab7 assertion=transition 76: whole on node 1, Open at position 0: its commit does not hold its trace context
+
 ## A frame arriving twice, back in the seed's faults
 
 `books.rs` left `MessageDuplicated` out of the seed's faults for DST findings 19 and 20, and since d58fcf1e and 67924c51 a copy of a frame its node has read runs nothing, so the nine scenarios that run on its `under_faults` (`a_commit_stamps_each_record_it_writes_once`, `a_commit_holds_each_follow_on_as_declared`, `an_action_takes_only_its_closed_input`, `a_fire_takes_what_its_arming_stored`, `a_row_reads_back_as_it_was_written`, `a_move_is_refused_by_what_its_app_declares`, `a_rule_refuses_what_would_break_it`, `a_fire_that_arms_itself_keeps_firing`, `a_long_log_is_read_whole`) now take every fault `Options::default` draws. With the copy check taken out of `Messaging::arrived` at 34a1d899, none of them failed on seeds 0 to 29, nor `a_commit_holds_each_follow_on_as_declared` on seeds 30 to 199, so there is no line for them here: they now draw the fault, and nothing here says they catch a copy that runs. `confirmed-outcomes`' `RED.md` has the lines that do.
