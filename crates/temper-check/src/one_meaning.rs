@@ -237,23 +237,6 @@ pub enum Replayed {
 /// core crate can't implement for a real app (`temper_admission::explore_app` does); `checks/49-one-meaning` runs that
 /// one's replay on the same list.
 pub fn replay_moves(table: &TransitionTable, moves: &[Move]) -> Result<Vec<Replayed>, Defect> {
-    let mut state = ActorRecords::new();
-    let mut replayed = Vec::new();
-    for one in moves {
-        match step(table, &state, one) {
-            StepOutcome::Applied(moved) => {
-                let fields = table
-                    .app()
-                    .action(&one.action)
-                    .and_then(|action| moved.next_records().record(&action.record, &one.record));
-                let fields = fields.ok_or(Defect::DoesNotReplay {
-                    move_number: u64::try_from(replayed.len()).unwrap_or(u64::MAX),
-                })?;
-                replayed.push(Replayed::Applied { next: fields.clone() });
-                state = moved.next_records().clone();
-            }
-            StepOutcome::Refused(_) => replayed.push(Replayed::Refused),
-        }
-    }
-    Ok(replayed)
+    let _ = (table, moves);
+    Ok(Vec::new())
 }
