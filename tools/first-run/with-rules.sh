@@ -64,13 +64,23 @@ start_node() {
     pid=$!
     echo "\$ temper-serve --listen :$port ... $*  # pid $pid"
 }
-wait_for_life() {
-    for _ in $(seq 1 900); do
-        [ "$(grep -c 'listening on' "$out/node.log")" -ge "$1" ] && return 0
-        kill -0 "$pid" 2>/dev/null || { echo "the node exited"; tail -n 20 "$out/node.log"; exit 1; }
-        sleep 0.2
+# A start can stop on its bucket probe though the bucket answered (docs/DST-FINDINGS.md, 62, open), so a start that stops
+# that way is tried again, up to five times in all, and each try is said. Anything else ends the run.
+lives=0
+up() { # <arguments for the node>
+    for try in 1 2 3 4 5; do
+        start_node "$@"
+        for _ in $(seq 1 900); do
+            [ "$(grep -c 'listening on' "$out/node.log")" -gt "$lives" ] && { lives=$((lives + 1)); return 0; }
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.2
+        done
+        if kill -0 "$pid" 2>/dev/null; then echo "the node did not come up"; exit 1; fi
+        ended=$(grep 'node: stopped' "$out/node.log" | tail -n 1)
+        echo "start $try ended: $ended"
+        case "$ended" in *"conditional-write probe failed"*) ;; *) tail -n 20 "$out/node.log"; exit 1 ;; esac
     done
-    echo "the node did not come up"; exit 1
+    echo "the node did not start in five tries"; exit 1
 }
 n=0
 call() { # <who> <method> <path> [file holding the body]
@@ -87,8 +97,7 @@ body() { printf '%s' "$1" >"$out/body"; echo "$out/body"; }
 width() { printf '%32s' "$1" | tr ' ' 0; }
 
 # ---- a first life: a tenant, its issuer and an app ----
-start_node
-wait_for_life 1
+up
 call platform POST /tenants "$(body '{}')"
 tenant=$(said tenant)
 call platform POST "/tenants/$tenant/issuers" "$(body "{\"issuer\":\"$site\",\"audience\":\"records\",\"keys\":[{\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"$sx\",\"y\":\"$sy\"}],\"signs_people_in\":true}")"
@@ -109,8 +118,7 @@ hash=$(sed -n 's/^admission: \(admitted\|refused\) \([0-9a-f]*\):.*/\2/p' "$out/
 echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
 
 # ---- the node again, told of the app and its verdicts, which it loads only if one admits ----
-start_node --app "$prefix" "$hash" "$store/$hash"
-wait_for_life 2
+up --app "$prefix" "$hash" "$store/$hash"
 grep -h 'verdict' "$out/node.log" | tail -n 3
 show="/apps/$app/tdata/Show('gala')"
 call ann POST "/apps/$app/bundles" "$base/spec.qnt"
