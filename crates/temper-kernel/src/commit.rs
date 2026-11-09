@@ -1227,21 +1227,7 @@ impl MoveMachine {
         let mut stored = Stored::at(log.commit_time(txn.now()), log.next_due());
         stored.fired = fired.cloned();
         stored.caused_by = caused_by;
-        // Taken out on purpose, to see a scenario fail: a fire is decided on the log one row back.
-        let one_row_back = if fired.is_some() {
-            let mut records = ActorRecords::new();
-            let rows = txn.list(LOG_PREFIX, b"", usize::MAX)?;
-            for (_, row) in rows.iter().take(rows.len().saturating_sub(1)) {
-                for written in &CommitRecord::from_row(row)?.written {
-                    let fields = under_this_bundle(self.table.app(), written);
-                    records = records.with_stored(&written.record, &written.id, fields);
-                }
-            }
-            records
-        } else {
-            log.records.clone()
-        };
-        match self.decide(request, cause, &stored.commit_time, &one_row_back) {
+        match self.decide(request, cause, &stored.commit_time, &log.records) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => return Ok((MoveReply::Refused { reason }, decided_on)),
             Err(reason) => stored.refused = Some(reason),
