@@ -1,6 +1,6 @@
 # Used as a user: a person's first time
 
-A person with no help, going from nothing to a working app from `docs/FIRST-RUN.md`, `docs/first-run/spec.qnt` and `tools/first-run/run.sh`, and reading code only after something failed. The app is a shelf of tools people borrow: `Loan`, with `lend`, `renew` and `give_back`, and the rule that a loan is renewed at most twice. It is invented for this, and its text is at the end.
+A person with no help, going from nothing to a working app from `docs/FIRST-RUN.md`, `docs/first-run/spec.qnt` and `tools/first-run/run.sh`, and reading code only after something failed. The app is a shelf of tools people borrow: `Loan`, with `lend`, `renew` and `give_back`, and the rule that a loan is renewed at most twice. It is invented for this, and its four versions are in `user-first-time/apps/`.
 
 All of it ran on `workspace-temper-v2-9`, with real `curl` from another process, a real SeaweedFS in docker (`chrislusf/seaweedfs:latest`, which pulled the digest `docs/FIRST-RUN.md` names), and keys made there for the run and never printed. Findings are numbered as in `docs/DST-FINDINGS.md`.
 
@@ -21,7 +21,7 @@ All of it ran on `workspace-temper-v2-9`, with real `curl` from another process,
 
 ## Run 2, at `d638a821`: the whole path, cut off by an outage
 
-This ran from about 16:55 to 17:40 UTC, when the session was cut off. What each request answered printed to that session and was lost with it, so this part gives what the node's own log kept: each request's status, and what each actor said. Run 3 is the same path on a newer main, as printed, and goes below when it has run.
+This ran from about 16:55 to 17:40 UTC, when the session was cut off. What each request answered printed to that session and was lost with it, so this part gives what the node's own log kept: each request's status, and what each actor said. Run 3 is the same path on a newer main, as printed.
 
 ### Writing the app
 
@@ -81,9 +81,52 @@ The node was started again told of the app and `46411c69...`, as `tools/first-ru
 | The node ended by SIGTERM | it ended |
 | The node started told of the second version | `drill` read as before. Three more `renew` 200, the fourth 422 with `A loan is renewed at most three times.`: the second version served |
 | `GET $metadata` on that life | 503 |
-| Starting the node on a host at load 60-90 | It stopped 5 times before it served: `node: stopped: S3 startup conditional-write probe failed: ... Failed("deadline elapsed")`, once `node: stopped: deadline elapsed` |
+| Starting the node on a host at load 60-90 | It stopped 5 times before it served: `node: stopped: S3 startup conditional-write probe failed: ... Failed("deadline elapsed")`, once `node: stopped: deadline elapsed`. Finding 62, `user-big-app`'s |
 | A second app, `POST /apps/<id2>/bundles` with `shelf-broken.qnt` and then `shelf-fixed.qnt`, with the node told of each refused verdict | 422 each, and its moves 422 |
 | The node told of a hash its directory has no verdict on, for the app with records | Each read and move of `plane` 503, and the node logged `the start of ...-Loan-plane failed: recovery-failed` about 500 times for each request. Finding 60 |
+
+## Run 3, at `18c715b1`: the same path, as printed
+
+`18c715b1` is main at `b57684ee` with one scenario added and no product code changed, after `user-big-app` moved the checker's key again (finding 64). It ran from 18:41 to 18:50 UTC on `workspace-temper-v2-9` at a load of 99 to 131 on 16 threads, with the node's start up on its first try each time. It is one script, `user-first-time/journey.sh` with `user-first-time/lib.sh`, on the apps in `user-first-time/apps/`, and what it printed is `user-first-time/run3.txt`, whole.
+
+| Tried | Answered |
+|---|---|
+| `GET /apps`, `GET /apps/<id>` | 404 `undeclared_route` each |
+| `POST /apps/<id>/bundles` with `shelf-broken.qnt`, before admission | 503 `admission_unknown` |
+| Admission of `shelf-broken.qnt` | `refused dfa10345...: a verdict for every rule: rejected at_most_two_renewals`, exit 1, `rule at_most_two_renewals rejected-false` |
+| Admission of `shelf-fixed.qnt`, with `renew` guarded | `refused dce9c5a7...: the evolution check against stored records: it has not landed, so this step can't run`, with `rule at_most_two_renewals proven` |
+| Admission of `shelf-no-rule.qnt` | `admitted 445b391d...`, exit 0 |
+| A move before any deploy, on a node told of the app | 422 `no_bundle` |
+| `POST /apps/<id>/bundles` with `shelf-no-rule.qnt` | 200 `{"bundle":"445b391d...","position":4,"nodes_confirmed":false}` |
+| `lend` of `hammer`, and the same key again | 200 `"mark":"recorded"`, then 200 `"mark":"replayed"`, both at position 0 with `"chain_head":""`. Finding 65 |
+| `GET Loan('hammer')` | 200, its fields, and a chain head: a read names one where a move's answer names none |
+| `renew` three times | 200, 200, then 422 `{"code":"guard","why":"A loan is renewed at most twice.", ... "printed":"(renewals of this < 2)"}` |
+| `saw`: `lend`, `give_back`, `renew` | 200, 200, then 409 `wrong_status`: `a record in Out would pass` |
+| `GET Loan`, `GET Loan?$top=10` | 503 `{"code":"list_not_served","names":"Loan"}`: records can't be listed |
+| `GET Loan/$count` | 404 `undeclared_route` |
+| `GET Loan('hammer')/$history` | 200, each move with its action, time and fields |
+| `GET $metadata`, `GET openapi.json` | 200 each, and the OpenAPI names a `Loan_list` the node doesn't serve |
+| `lend` and `GET` of `Loan('')` | 503 `unavailable` each. Finding 58 |
+| `lend` of a 300-byte id | 503 `unknown` after 60 s, with `File name too long (os error 36)` 259 times in the node's log. Finding 59 |
+| Admission of `shelf-no-rule-v2.qnt` | `admitted afd3cb44...` |
+| `POST /apps/<id>/bundles` with it | 422 `new_version_not_checked_yet`. At `d638a821` the same answered 200. A second version of an app with records can't be deployed today |
+| `renew` of `drill`, on the node still told of the first version | 422 `A loan is renewed at most twice.` |
+| The node killed and started told of the second version's hash | `drill` read as before. One more `renew` 200, at position 3, and the next 422 with `A loan is renewed at most three times.`: the node runs the second version, which the app's owner was refused, and each answer names `"bundle":"445b391d..."`, the first. Finding 66 |
+| The node killed and started again | `hammer`, `saw` and `drill` read as they were, and `give_back` of `hammer` 200 at position 3 |
+| `GET /status` as platform | 503 `unavailable`, and the node's log says `the door of reports-of-the-nodes could not read what it was asked`. Not wired, as in run 2 |
+| SIGTERM | the node ended within a second |
+
+## After the fix for finding 58, at `4405175b`
+
+`4405175b` is main at `b57684ee` merged again, with the route parsing a record's id where its path enters. On the same disk and bucket as run 3, with the node told of the second version, `user-first-time/retry.sh` printed `user-first-time/retry.txt`:
+
+| Tried | Answered |
+|---|---|
+| `GET Loan('')`, `POST Loan('')/App.lend`, `GET Loan('')/$history` | 404 `undeclared_route` each, where run 3 had 503 `unavailable` |
+| A read and a `lend` of a 1025-byte id | 404 `undeclared_route` each |
+| `GET Loan('hammer')`, and `lend` and `GET` of `plane` | 200 each, as before, the `lend` still with `"chain_head":""` |
+
+`what_is_no_id_is_no_outage` was red at `18c715b1` on seed 0, with `a read of an empty id should have been refused with a typed reason, and got 503 {"code":"unavailable"}`, and passed seeds 0, 1 and 2 twice at `4405175b`, with `cargo build --workspace` and `cargo fmt --all --check` passing there.
 
 ## What `docs/` doesn't tell a person
 
@@ -95,3 +138,9 @@ Each of these a person needs, and found only in a script, a crate or the library
 4. That a move needs an `Idempotency-Key` header, and a body of `{}` when it takes no input.
 5. That a node serves only what it was started with: a deploy answers `"nodes_confirmed":false` and the running node keeps the old version until it is started again told of the new hash. FIRST-RUN says so under "What is thin", and a person reads it there only after her second version didn't take.
 6. How to list one's apps or records: no route answers either.
+
+## Where a first-time user stands
+
+What works, at `18c715b1`: making a tenant, an issuer and an app; admission refusing an app whose moves break its rule, with the rule named; admitting an app with no rule; deploying it once; moves, with typed refusals that say what would pass (a guard's sentence, a wrong status, a bad input key, a conflict on a repeated key); a repeat of a move answered as a replay; reading a record and its history; `$metadata` and `openapi.json`; and records surviving `kill -9` and restarts on the same disk and bucket.
+
+What doesn't: an app with a rule can't be admitted, even with the rule proven, since the evolution step hasn't landed; a second version of an app with records can't be deployed (`new_version_not_checked_yet`), while a node told of it on its command line serves it anyway (finding 66); records and apps can't be listed; a move's answer names no chain head (finding 65); an empty id read as an outage (finding 58, fixed by this run's push); an id within `RECORD_ID` can't be stored past about 182 bytes, and the node retries it without end (finding 59); a node told of no verdict retries each actor's start hundreds of times (finding 60); `GET /status` isn't wired on a real node; and on a loaded host a node's start often stops at its bucket probe (finding 62).
