@@ -12,5 +12,5 @@ pub fn the_one_path<Door: PolicySide>(
     door: &Door,
 ) -> Option<Vec<WrittenRecord>> {
     let authorized = through_the_door(moved, before, one, position, door).ok()?;
-    written_records(&authorized, position).ok()
+    written_records(&authorized).ok()
 }

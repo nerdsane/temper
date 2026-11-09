@@ -172,6 +172,16 @@ impl PolicySide for Door {
     }
 }
 
+/// The real engine, asked of the position after the one the step asks of.
+struct AnotherPosition(Door);
+
+impl PolicySide for AnotherPosition {
+    fn authorize(&self, asked: &WriteAsked<'_>) -> Result<Authorized<WriteRecord>, NotAuthorized> {
+        let request = PolicyRequest::for_write(asked, &Authority::default());
+        self.0.0.authorize(&request, asked.position + 1)
+    }
+}
+
 fn checks(broken: &mut Vec<String>) -> Result<(), String> {
     let app = app();
     let door = Door(CedarDoor::new(&app, POLICY_WORK.value()));
@@ -186,7 +196,7 @@ fn checks(broken: &mut Vec<String>) -> Result<(), String> {
     let next = opened.next_records().clone();
     match through_the_door(opened, &empty, &open, POSITION, &door) {
         Ok(authorized) => {
-            let written = written_records(&authorized, POSITION).map_err(|why| format!("{why:?}"))?;
+            let written = written_records(&authorized).map_err(|why| format!("{why:?}"))?;
             if written.len() != 1 || authorized.each().len() != 1 {
                 broken.push(format!("a first move wrote {written:?} under {:?}", authorized.each()));
             }
@@ -196,12 +206,19 @@ fn checks(broken: &mut Vec<String>) -> Result<(), String> {
             if !bound {
                 broken.push(format!("a first move's value is bound to {:?}", authorized.each()));
             }
-            // Bound to the position it was asked for, so a commit at another can't spend it.
-            if written_records(&authorized, POSITION + 1).is_ok() {
-                broken.push("a value for one position wrote a commit at another".to_owned());
+            // Bound to the position it was asked for, which is what a commit compares with its own.
+            if authorized.position() != POSITION {
+                broken.push(format!("a move asked at {POSITION} is held for {}", authorized.position()));
             }
         }
         Err(why) => broken.push(format!("a permitted first move stopped at the door: {why:?}")),
+    }
+
+    // A value bound to anything but what was asked stops the move, as a value for another position would.
+    let opened = stepped(&table, &empty, &open)?;
+    let another_position = AnotherPosition(Door(CedarDoor::new(table.app(), POLICY_WORK.value())));
+    if through_the_door(opened, &empty, &open, POSITION, &another_position).is_ok() {
+        broken.push("a value for one position let through a move at another".to_owned());
     }
 
     // One value for each record a move writes, a child it spawns among them.

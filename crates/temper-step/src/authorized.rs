@@ -16,6 +16,7 @@ use core::marker::PhantomData;
 
 use temper_ir::values::{Name, OpaqueId, Value};
 
+use crate::interpret::Planned;
 use crate::one_move::{ActorRecords, Move, Moved};
 
 /// The right to do this to this record at this log position, and nothing else. Only the policy engine makes one,
@@ -89,12 +90,22 @@ pub trait PolicySide {
 #[derive(Debug, PartialEq, Eq)]
 pub struct AuthorizedMove {
     moved: Moved,
+    position: u64,
     each: Vec<Authorized<WriteRecord>>,
 }
 
 impl AuthorizedMove {
     pub const fn moved(&self) -> &Moved {
         &self.moved
+    }
+
+    pub fn follow_ons(&self) -> &[Planned<Value>] {
+        self.moved.follow_ons()
+    }
+
+    /// The one log position the commit of this move may fill.
+    pub const fn position(&self) -> u64 {
+        self.position
     }
 
     /// One value for each record the move wrote, in the order it wrote them.
@@ -108,7 +119,8 @@ impl AuthorizedMove {
 }
 
 /// The last of a move's step: asks the app's policy about each record `moved` wrote, on `before`, the records the
-/// move loaded, for the commit at `position`. Any answer but a permit stops the whole move.
+/// move loaded, for the commit at `position`. Any answer but a permit stops the whole move, and so does a value bound
+/// to anything but what was asked.
 pub fn through_the_door<Side: PolicySide>(
     moved: Moved,
     before: &ActorRecords,
@@ -129,13 +141,19 @@ pub fn through_the_door<Side: PolicySide>(
                 why: String::from("a move wrote a record and left none"),
             });
         };
-        each.push(door.authorize(&WriteAsked {
+        let value = door.authorize(&WriteAsked {
             one,
             record,
             id,
             fields,
             position,
-        })?);
+        })?;
+        if value.record() != record || value.id() != id || value.position() != position {
+            return Err(NotAuthorized::Undecided {
+                why: String::from("the door answered for another write"),
+            });
+        }
+        each.push(value);
     }
-    Ok(AuthorizedMove { moved, each })
+    Ok(AuthorizedMove { moved, position, each })
 }

@@ -5,5 +5,5 @@ use temper_kernel::MachineError;
 use temper_step::Moved;
 
 pub fn dispatch(moved: &Moved) -> Result<Vec<WrittenRecord>, MachineError> {
-    written_records(moved, 0)
+    written_records(moved)
 }

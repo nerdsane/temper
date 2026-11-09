@@ -1163,20 +1163,13 @@ impl LogSoFar {
     }
 }
 
-/// Each record a move wrote, as the move left it, for the commit at this position. This is the one way what a step
-/// computed gets into a commit, and it takes only what the policy engine let through (S-AUTH-04).
-pub fn written_records(authorized: &AuthorizedMove, position: u64) -> Result<Vec<WrittenRecord>, MachineError> {
+/// Each record a move wrote, as the move left it. This is the one way what a step computed gets into a commit, and it
+/// takes only what the policy engine let through (S-AUTH-04).
+pub fn written_records(moved: &AuthorizedMove) -> Result<Vec<WrittenRecord>, MachineError> {
     let mut written = Vec::new();
-    for one in authorized.each() {
+    for one in moved.each() {
         let (record, id) = (one.record(), one.id());
-        if one.position() != position {
-            return Err(MachineError(format!(
-                "a write of a {} was authorized for position {}, not {position}",
-                record.as_str(),
-                one.position()
-            )));
-        }
-        let Some(fields) = authorized.moved().next_records().record(record, id) else {
+        let Some(fields) = moved.moved().next_records().record(record, id) else {
             return Err(MachineError(format!(
                 "a move wrote a {} and left none at {}",
                 record.as_str(),
@@ -1245,10 +1238,10 @@ impl Stored {
 
     /// What a move that happened leaves in its commit: every follow-on it left, each as it left it, in order,
     /// its timers among them (S-COMMIT-01).
-    fn holding_move(&mut self, moved: Moved, written: Vec<WrittenRecord>, next_due: Option<Time>)
+    fn holding_move(&mut self, moved: AuthorizedMove, written: Vec<WrittenRecord>, next_due: Option<Time>)
     /*@
         ensures
-            final(self).follow_ons@ == moved.planned(),
+            final(self).follow_ons@ == moved.moved().planned(),
             final(self).written@ == written@,
             final(self).next_due == next_due,
             final(self).commit_time == old(self).commit_time,
@@ -1257,7 +1250,7 @@ impl Stored {
             final(self).caused_by == old(self).caused_by,
     @*/
     {
-        self.follow_ons = moved.into_follow_ons();
+        self.follow_ons = moved.into_moved().into_follow_ons();
         self.written = written;
         self.next_due = next_due;
     }
@@ -1481,11 +1474,11 @@ impl MoveMachine {
         Ok(())
     }
 
-    /// What the one step makes of this request on this log, for the commit at this position.
+    /// What the one step makes of this request on this log, for the commit at the position after it.
     fn decide(
         &mut self,
         request: &MoveRequest,
-        (cause, position): (Cause, u64),
+        cause: Cause,
         now: &Time,
         log: &LogSoFar,
     ) -> Result<AuthorizedMove, RefusedFor> {
@@ -1521,7 +1514,7 @@ impl MoveMachine {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
             StepOutcome::Applied(moved) => match timer_changes(moved.follow_ons()) {
                 Err(timer) => Err(RefusedFor::EffectCannotApply { effect: timer.clone() }),
-                Ok(_) => self.ask_policy(&one, records, moved, position),
+                Ok(_) => self.ask_policy(&one, records, moved, log.next_position),
             },
         }
     }
@@ -1644,12 +1637,18 @@ impl MoveMachine {
         stored.effect_journal = journal;
         stored.fired = fired.cloned();
         stored.caused_by = caused_by;
-        match self.decide(request, (cause, position), &stored.commit_time, &log) {
+        match self.decide(request, cause, &stored.commit_time, &log) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => return Ok((MoveReply::Refused { reason }, decided_on)),
             Err(reason) => stored.refused = Some(reason),
-            Ok(authorized) => {
-                let moved = authorized.moved();
+            Ok(moved) => {
+                // What the door let through is for this position and no other.
+                if moved.position() != position {
+                    return Err(MachineError(format!(
+                        "a move was authorized for position {}, not {position}",
+                        moved.position()
+                    )));
+                }
                 let changes = timer_changes(moved.follow_ons())
                     .map_err(|_| MachineError(format!("{} arms a timer no seam takes", request.action.as_str())))?;
                 // A record's id names its actor, so this tells apart what two actors' commits leave.
@@ -1679,9 +1678,9 @@ impl MoveMachine {
                     .asked_now(&asked, moved.follow_ons(), asker, (position, time_ms));
                 log.wake_due = log.effects.wake_at(self.table.app());
                 stored.asked_effects = asked;
-                let written = written_records(&authorized, position)?;
+                let written = written_records(&moved)?;
                 stored.follow_on_keys = keys;
-                stored.holding_move(authorized.into_moved(), written, log.next_due());
+                stored.holding_move(moved, written, log.next_due());
             }
         }
         let touches_effects = touches_effects || !stored.asked_effects.is_empty();
