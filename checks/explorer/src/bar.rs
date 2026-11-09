@@ -18,6 +18,7 @@ use crate::fixtures::Twin;
 use crate::fixtures::registry::{
     ASK, ASKING, Asker, DENY, GRANT, HOLDING, IDLE, Move, NO_REPLY, RELEASE, Registry, State,
 };
+use crate::fixtures::calls::Calls;
 use crate::fixtures::seats::Seats;
 use crate::on_the_step::{Carried, Heard, Shop, on_step};
 use crate::reference::{Drivable, Driver};
@@ -315,6 +316,7 @@ pub fn run(shape: &str, rule: &str, tool: &str, threads: usize) -> Result<(), St
         }
         "registry" => on(Registry, &counts, rule, tool, threads),
         "seats" => on(Seats, &counts, rule, tool, threads),
+        "calls" => on(Calls { journal_only: true }, &counts, rule, tool, threads),
         "shop" => on(on_step(Shop), &counts, rule, tool, threads),
         "carried" => on(on_step(Carried), &counts, rule, tool, threads),
         "heard" => on(on_step(Heard), &counts, rule, tool, threads),
