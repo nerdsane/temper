@@ -109,6 +109,7 @@ impl ExploreStep for Refusals {
                 kind: RuleKind::Safety,
                 mentions: Vec::new(),
                 compares: Vec::new(),
+                at_least: 0,
             }],
         }
     }
