@@ -198,7 +198,6 @@ what has run as Lean's `runCommands` has it. `run_proof` promises, of a proof it
 | `run_proof` | `accepts` and `isQuestion` on what was read | yes |
 | `check_within`, `check_traced`, `check` | none: one call each, and they make the `Acceptance` | no: they name SHA-256 and `RULES`, which Verus doesn't read |
 | `GivenLemmas`, as `Outside` | none: what a stored lemma is | yes, as below |
-| `row_named` | none: one call of `row_among` over `RULES`, for what isn't a run | no: `RULES` is built by calls Verus can't read in a `const` |
 
 A lemma's refutation must have been accepted, and that goes as far as this. `hold_lemma` proves a lemma enters `known`
 only when `Outside::accepted` said so, and `run_proof` promises that of each. `GivenLemmas::accepted` is proved to say so
