@@ -53,6 +53,7 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | `DedupEntry::from_row` | A log row's dedup entry, as scenarios read it | the receipts' reader, which reads the fold today | history-reads | no |
 | `ScopeHandle::runtime_name`, `actor_key_prefix`, `ActorScope::app_scope`, `actor`, `ActorId::as_str` | The name a door addresses an actor by | the action and read routes | first-path | yes |
 | `MoveMachine::run_move`, `may_go_next` | A follow-on's move, and which follow-on may go next. `checks/49-a-fire-applies-once` prints the first as not yet | what delivers follow-ons | messages-between-actors | yes |
+| `temperd_ownership::APP_MARK`, `control_of`, `READ_POINTER`, the router's `Todo::AskPointer` | A start hook's read of its app's pointer (S-LOG-06's kit holds it). It reads only for a name that holds the mark, and no name the kernel writes does, so only the kit's actors read a pointer | the start of an actor on a kernel-named app, once a node adopts what the pointer names | deploy-one-node | yes |
 | `HandlerTxn::send`, `name_under` | The seam's send. No machine sends | the outbox's delivery | messages-between-actors | yes |
 | `HandlerTxn::get`, `HandlerTxn::delete` | The seam's one-row read and delete. Machines fold by `list` and delete nothing | the first rows kept by key, then compaction's | none names `get`; compaction | no |
 | `MoveMachine::journal_outside`, `CommitRecord::outside_changes`, `Journaled` | A move that names a change to a store outside every actor (S-LOG-04, held) | what writes the key table, the vault and blob bytes | log-schema-and-key-table; vault, files | yes; no |
@@ -148,6 +149,7 @@ Every read of a machine goes through `AuthorizedRead::mint`, and a move's answer
 | S-WORK-01, `checks/49-one-timer-kind` | the machine's own wake-ups | timers, pending-work | yes; no |
 | S-VERIFY-05, `checks/49-one-meaning` | what that check prints as waiting: the prover's encoding of policy, corpus apps and stored proofs | one-meaning-cross-checks | no |
 | C-06, C-07, C-11, C-12, C-17, `checks/49-core-proofs`, `checks/43-small-checker` | plants, proofs and coverage, not wiring | core-proofs, kernel-models-on-host | no |
+| S-LOG-06 | its plants, and a send to another app's actor, which the seam can't write yet, with `kit_send_to_another_apps_actor` back with a new red | host-conformance-kit, messages-between-apps | no |
 | S-WORK-03 | its plants, and scenarios for Quarantine's exception, for firing through a deploy and for firing through compaction, not wiring | timers, evolution-check, deploy-one-node, compaction | yes |
 
 ## Wired

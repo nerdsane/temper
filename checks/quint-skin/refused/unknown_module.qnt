@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  import nothing_here as nothing_here // here
+  import nothing_here as nothing_here // here 3 naming nothing_here
 }
 
 module app {
