@@ -9,7 +9,7 @@
 //! that same record, every node dies and comes back, and the same moves are refused again. On every log of every node,
 //! read here from the fields a commit wrote and with no generated check, no commit ever leaves a count at the edge or
 //! a count that fell.
-use super::running::{COMMITS_IN_A_RUN, Run, STEPS, ask, committed, committed_at_least, ended, started, stopped};
+use super::running::{COMMITS_IN_A_RUN, PAST_ANY_LEASE_MS, Run, STEPS, committed_at_least, ended, started, stopped};
 use super::table_workload::scripted;
 use super::texts::TALLIES;
 use crate::Ending;
@@ -20,7 +20,7 @@ use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::commit::{CommitCause, CommitRecord, MessageEnded, MoveReply, RefusedFor};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::served::ServedMachine;
-use temper_sim::{Failure, NodeView, Sim, Step};
+use temper_sim::{Failure, NodeView, Request, Sim, Step};
 
 const TALLY: &str = "edge-tally";
 const FEEDER: &str = "edge-feeder";
@@ -30,6 +30,8 @@ const NEVER_FALLS: &str = "count_never_falls";
 const EDGE: i128 = 64;
 /// Past the bell's wait, which is 40 seconds.
 const PAST_THE_BELL_MS: u64 = 45_000;
+/// How many times a script asks under one key before it says a node never answered.
+const TRIES: usize = 8;
 /// How many moves at the edge go out under faults, one for each client of a run.
 const CLIENTS_AT_THE_EDGE: usize = 16;
 /// Past a follow-on's delivery.
@@ -68,6 +70,48 @@ fn up_nodes(sim: &Sim<ServedMachine>) -> Vec<u64> {
     sim.world().nodes().iter().map(NodeView::id).collect()
 }
 
+/// What a caller does: it asks again under its one key, until a holder answers. A node that lost the actor while it
+/// was asked says nothing of the move, and the rule is what this looks at.
+fn ask_until_answered(
+    sim: &mut Sim<ServedMachine>,
+    run: &mut Run,
+    seed: u64,
+    request: &Request,
+) -> Result<MoveReply, Failure> {
+    for _ in 0..TRIES {
+        run.checks.reply = None;
+        run.checks.not_answered = None;
+        sim.send(1, &request.actor, &request.body, run)?;
+        sim.drive(run, |_| true, |_| false)?;
+        if run.checks.reply.is_none() {
+            let up = up_nodes(sim);
+            sim.pass(PAST_ANY_LEASE_MS, &up, run)?;
+        }
+        if let Some(reply) = run.checks.reply.take() {
+            return MoveReply::from_bytes(&reply)
+                .map_err(|why| stopped(sim, seed, format!("a reply does not read: {why:?}")));
+        }
+    }
+    let said = run.checks.not_answered.take().unwrap_or_else(|| "nothing".to_owned());
+    Err(stopped(
+        sim,
+        seed,
+        format!("{} was asked {TRIES} times and said {said}", request.actor),
+    ))
+}
+
+/// It committed, on this asking or an earlier one under its key.
+fn moved(sim: &Sim<ServedMachine>, seed: u64, what: &str, reply: &MoveReply) -> Result<u64, Failure> {
+    match reply {
+        MoveReply::Applied { position } | MoveReply::Replayed { position } => Ok(*position),
+        other => Err(stopped(
+            sim,
+            seed,
+            format!("{what} did not commit: it answered {other:?}"),
+        )),
+    }
+}
+
 fn must_commit(
     sim: &mut Sim<ServedMachine>,
     run: &mut Run,
@@ -76,8 +120,8 @@ fn must_commit(
     action: &str,
 ) -> Result<u64, Failure> {
     let request = scripted(TALLY, action, vec![], &keys.next());
-    let reply = ask(sim, run, seed, &request)?;
-    committed(sim, seed, action, &reply)
+    let reply = ask_until_answered(sim, run, seed, &request)?;
+    moved(sim, seed, action, &reply)
 }
 
 fn must_be_broken(
@@ -89,7 +133,7 @@ fn must_be_broken(
     rule: &str,
 ) -> Result<(), Failure> {
     let request = scripted(TALLY, action, vec![], &keys.next());
-    match ask(sim, run, seed, &request)? {
+    match ask_until_answered(sim, run, seed, &request)? {
         MoveReply::Refused {
             reason: RefusedFor::RuleBroken { rule: broke, .. },
         } if broke.as_str() == rule => Ok(()),
@@ -250,8 +294,8 @@ fn every_way_is_refused(
     let sent_before = refused_commits(sim, seed, "add", Cause::Message, STAYS_LOW)?;
     let heard_before = senders_heard_the_rule(sim, seed)?;
     let request = scripted(FEEDER, "feed", vec![], &keys.next());
-    let reply = ask(sim, run, seed, &request)?;
-    committed(sim, seed, "feed", &reply)?;
+    let reply = ask_until_answered(sim, run, seed, &request)?;
+    moved(sim, seed, "feed", &reply)?;
     let up = up_nodes(sim);
     sim.pass(PAST_A_DELIVERY_MS, &up, run)?;
     if refused_commits(sim, seed, "add", Cause::Message, STAYS_LOW)? <= sent_before {
@@ -291,8 +335,8 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
         id: OpaqueId::new(TALLY.to_owned()),
     };
     let start = scripted(FEEDER, "start", vec![("tally".to_owned(), tally)], &keys.next());
-    let reply = ask(sim, run, seed, &start)?;
-    committed(sim, seed, "start", &reply)?;
+    let reply = ask_until_answered(sim, run, seed, &start)?;
+    moved(sim, seed, "start", &reply)?;
     every_way_is_refused(sim, run, seed, &mut keys)?;
     no_commit_broke_a_rule(sim, seed)?;
 
