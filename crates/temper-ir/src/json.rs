@@ -16,7 +16,7 @@
 //! | `Id` | a string, the opaque id, which its type says the record type of |
 //! | `ForeignId` | a string, the opaque id, which its type says the alias of |
 //! | `User` | a string, the opaque id |
-//! | `Principal` | `{"kind": "<kind>", "id": "<id>", "acting_for": "<id>" or null}`, out only |
+//! | `Principal` | `{"kind": "<kind>", "id": "<id>", "acting_for": "<id>" or null}`, and `"agent_kind": "<name>"` for an agent of a kind, out only |
 //!
 //! So a value comes back from its form as the same value, given its type, and nothing else reads as it.
 //! No type's form is `null` on the way in: a left-out optional input key means `None` (S-IR-06), which
@@ -24,8 +24,8 @@
 //! and a principal are what only the kernel gives (S-IR-06), so they leave and never enter.
 //!
 //! A field that must keep a text form declares it (`DoorMark::KeepsTextForm`), and then its number is a
-//! string of decimal digits, both ways. This holds no parser or writer of JSON's own text, which is the
-//! API's, and that takes the numbers' digits through `Int::to_decimal` and `Int::from_decimal`.
+//! string of decimal digits, both ways. [`json_from_text`] is the one reader of JSON's own text, which takes the
+//! numbers' digits through `Int::from_decimal`, and it holds no writer of it, which is the API's.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
@@ -33,6 +33,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::errors::{InputError, LimitReached};
+use crate::hash::hex_of;
 use crate::kinds::App;
 use crate::kinds::principal::{CallerKind, Principal};
 use crate::kinds::record::Field;
@@ -84,23 +85,21 @@ fn kind_word(kind: CallerKind) -> &'static str {
 
 fn principal_form(principal: &Principal) -> Json {
     let acting_for = principal.acting_for().map_or(Json::Null, id_text);
-    Json::Object(vec![
+    let mut form = vec![
         ("kind".to_string(), Json::Text(kind_word(principal.kind()).to_string())),
         ("id".to_string(), id_text(principal.id())),
         ("acting_for".to_string(), acting_for),
-    ])
+    ];
+    if let Some(kind) = principal.agent_kind() {
+        form.push(("agent_kind".to_string(), Json::Text(kind.as_str().to_string())));
+    }
+    Json::Object(form)
 }
 
 fn blob_form(blob: &Blob) -> Json {
-    const HEX_DIGITS: &[u8] = b"0123456789abcdef";
-    let mut hash = String::new();
-    for byte in &blob.hash {
-        hash.extend(HEX_DIGITS.get(usize::from(byte >> 4)).copied().map(char::from));
-        hash.extend(HEX_DIGITS.get(usize::from(byte & 0x0f)).copied().map(char::from));
-    }
     let Bytes(size) = blob.size;
     Json::Object(vec![
-        ("hash".to_string(), Json::Text(hash)),
+        ("hash".to_string(), Json::Text(hex_of(&blob.hash))),
         ("size".to_string(), Json::Number(Int::from_i128(i128::from(size)))),
     ])
 }
@@ -345,5 +344,225 @@ pub fn field_from_json(app: &App, record: &Name, field: &Field, json: &Json) -> 
         | Type::ForeignId(_)
         | Type::User
         | Type::Principal => Err(JsonRefusal::NotOfItsType),
+    }
+}
+
+/// The JSON a text holds, whole, or why it holds none (S-TENANT-06). It takes one strict form and fails closed: its
+/// depth is spent as it goes, whatever its caller has already bounded of its length, a byte out of place refuses it
+/// all, and a key may repeat, which is for the table to refuse. A number with a fraction or an exponent is no
+/// value of any type the table holds, so it reads as what no type takes, and refuses only what asks for it.
+pub fn json_from_text(text: &[u8], depth: DepthLeft) -> Result<Json, JsonRefusal> {
+    let text = core::str::from_utf8(text).map_err(|_| JsonRefusal::NotOfItsType)?;
+    let mut reader = TextReader { text, at: 0 };
+    let json = reader.value(depth)?;
+    reader.spaces();
+    if reader.at == text.len() {
+        Ok(json)
+    } else {
+        Err(JsonRefusal::NotOfItsType)
+    }
+}
+
+/// How much each of a `\u` escape's digits counts for.
+const ESCAPE_DIGITS: [u16; 4] = [0x1000, 0x100, 0x10, 0x1];
+
+/// A text being read, front to back.
+struct TextReader<'a> {
+    text: &'a str,
+    at: usize,
+}
+
+impl TextReader<'_> {
+    fn next_byte(&self) -> Option<u8> {
+        self.text.as_bytes().get(self.at).copied()
+    }
+
+    fn step(&mut self) {
+        self.at = self.at.saturating_add(1);
+    }
+
+    fn spaces(&mut self) {
+        while matches!(self.next_byte(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.step();
+        }
+    }
+
+    /// Goes past this word, if it comes next.
+    fn word(&mut self, word: &str, value: Json) -> Result<Json, JsonRefusal> {
+        let rest = self.text.get(self.at..).unwrap_or_default();
+        if !rest.starts_with(word) {
+            return Err(JsonRefusal::NotOfItsType);
+        }
+        self.at = self.at.saturating_add(word.len());
+        Ok(value)
+    }
+
+    fn expect(&mut self, byte: u8) -> Result<(), JsonRefusal> {
+        if self.next_byte() != Some(byte) {
+            return Err(JsonRefusal::NotOfItsType);
+        }
+        self.step();
+        Ok(())
+    }
+
+    fn value(&mut self, depth: DepthLeft) -> Result<Json, JsonRefusal> {
+        let below = depth.deeper().map_err(JsonRefusal::Limit)?;
+        self.spaces();
+        match self.next_byte() {
+            Some(b'n') => self.word("null", Json::Null),
+            Some(b't') => self.word("true", Json::Bool(true)),
+            Some(b'f') => self.word("false", Json::Bool(false)),
+            Some(b'"') => Ok(Json::Text(self.string()?)),
+            Some(b'[') => {
+                self.step();
+                let mut items = Vec::new();
+                self.spaces();
+                if self.next_byte() == Some(b']') {
+                    self.step();
+                    return Ok(Json::Array(items));
+                }
+                loop {
+                    items.push(self.value(below.child())?);
+                    self.spaces();
+                    if self.next_byte() == Some(b']') {
+                        self.step();
+                        return Ok(Json::Array(items));
+                    }
+                    self.expect(b',')?;
+                }
+            }
+            Some(b'{') => {
+                self.step();
+                let mut pairs = Vec::new();
+                self.spaces();
+                if self.next_byte() == Some(b'}') {
+                    self.step();
+                    return Ok(Json::Object(pairs));
+                }
+                loop {
+                    self.spaces();
+                    let key = self.string()?;
+                    self.spaces();
+                    self.expect(b':')?;
+                    pairs.push((key, self.value(below.child())?));
+                    self.spaces();
+                    if self.next_byte() == Some(b'}') {
+                        self.step();
+                        return Ok(Json::Object(pairs));
+                    }
+                    self.expect(b',')?;
+                }
+            }
+            Some(_) | None => self.written_number(),
+        }
+    }
+
+    fn digits(&mut self) -> usize {
+        let from = self.at;
+        while self.next_byte().is_some_and(|byte| byte.is_ascii_digit()) {
+            self.step();
+        }
+        self.at.saturating_sub(from)
+    }
+
+    fn written_number(&mut self) -> Result<Json, JsonRefusal> {
+        let from = self.at;
+        if self.next_byte() == Some(b'-') {
+            self.step();
+        }
+        if self.digits() == 0 {
+            return Err(JsonRefusal::NotOfItsType);
+        }
+        let whole = self.text.get(from..self.at).unwrap_or_default();
+        let number = Int::from_decimal(whole).map_err(|_| JsonRefusal::NotOfItsType)?;
+        let mut held = Json::Number(number);
+        if self.next_byte() == Some(b'.') {
+            self.step();
+            if self.digits() == 0 {
+                return Err(JsonRefusal::NotOfItsType);
+            }
+            held = Json::Null;
+        }
+        if matches!(self.next_byte(), Some(b'e' | b'E')) {
+            self.step();
+            if matches!(self.next_byte(), Some(b'+' | b'-')) {
+                self.step();
+            }
+            if self.digits() == 0 {
+                return Err(JsonRefusal::NotOfItsType);
+            }
+            held = Json::Null;
+        }
+        Ok(held)
+    }
+
+    /// The four digits of a `\u` escape.
+    fn escape_unit(&mut self) -> Result<u16, JsonRefusal> {
+        let mut unit = 0_u16;
+        for worth in ESCAPE_DIGITS {
+            let digit = self
+                .next_byte()
+                .and_then(|byte| char::from(byte).to_digit(0x10))
+                .and_then(|digit| u16::try_from(digit).ok())
+                .ok_or(JsonRefusal::NotOfItsType)?;
+            self.step();
+            unit = unit.saturating_add(digit.saturating_mul(worth));
+        }
+        Ok(unit)
+    }
+
+    /// A `\u` escape past its mark, with its other half if it is one half of a character.
+    fn escaped_char(&mut self) -> Result<char, JsonRefusal> {
+        let first = self.escape_unit()?;
+        if let Some(whole) = char::from_u32(u32::from(first)) {
+            return Ok(whole);
+        }
+        self.expect(b'\\')?;
+        self.expect(b'u')?;
+        let second = self.escape_unit()?;
+        match char::decode_utf16([first, second]).next() {
+            Some(Ok(whole)) => Ok(whole),
+            Some(Err(_)) | None => Err(JsonRefusal::NotOfItsType),
+        }
+    }
+
+    fn string(&mut self) -> Result<String, JsonRefusal> {
+        self.expect(b'"')?;
+        let mut made = String::new();
+        loop {
+            let rest = self.text.get(self.at..).unwrap_or_default();
+            let found = rest
+                .char_indices()
+                .find(|(_, one)| matches!(one, '"' | '\\') || one.is_control());
+            let Some((plain, stop)) = found else {
+                return Err(JsonRefusal::NotOfItsType);
+            };
+            made.push_str(rest.get(..plain).unwrap_or_default());
+            self.at = self.at.saturating_add(plain);
+            match stop {
+                '"' => {
+                    self.step();
+                    return Ok(made);
+                }
+                '\\' => {
+                    self.step();
+                    let escape = self.next_byte().ok_or(JsonRefusal::NotOfItsType)?;
+                    self.step();
+                    made.push(match escape {
+                        b'"' => '"',
+                        b'\\' => '\\',
+                        b'/' => '/',
+                        b'b' => '\u{8}',
+                        b'f' => '\u{c}',
+                        b'n' => '\n',
+                        b'r' => '\r',
+                        b't' => '\t',
+                        b'u' => self.escaped_char()?,
+                        _ => return Err(JsonRefusal::NotOfItsType),
+                    });
+                }
+                _ => return Err(JsonRefusal::NotOfItsType),
+            }
+        }
     }
 }

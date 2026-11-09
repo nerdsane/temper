@@ -2,7 +2,7 @@
 
 Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists what `main` holds and no production path calls. Keep it true: a piece leaves the moment it is wired, in the same push.
 
-**How it was found.** From rustc's MIR (`RUSTFLAGS=--emit=mir cargo check --workspace`), walking what each function body names from these roots: `main` of `temper-admission`, `main` of `proof-gate`, and what a node runs, `temper_host::Hosted` over the two real machines, `MoveMachine` and `PlatformMachine`. `temper-v2` links none of these crates, and `temper-sim` and `temper-scenarios` are the harness, so neither counts as a path. A trait call with an unknown type reaches every impl, and an outside trait's impl (`Display`, `From`) counts as reached once its type is named, so this errs towards calling a thing wired. At `6cca5308`, 133 public functions were reached from no root. The rows below group them with `promises/held.txt` and what the checks print as not yet.
+**How it was found.** From rustc's MIR (`RUSTFLAGS=--emit=mir cargo check --workspace`), walking what each function body names from these roots: `main` of `temper-admission`, and what a node runs, `temper_host::Hosted` over the two real machines, `MoveMachine` and `PlatformMachine`. `temper-v2` links none of these crates. `temper-sim` and `temper-scenarios` are the harness, and only `checks/43-small-checker` runs `proof-gate`, so none of them counts as a path. A trait call with an unknown type reaches every impl, and an outside trait's impl (`Display`, `From`) counts as reached once its type is named, so this errs towards calling a thing wired. At `10ca8717`, 200 public functions were reached from no root, after striking the one that a `const` evaluates at build time, `DepthLeft::whole`, which MIR no longer shows as a call. The rows below group them with `promises/held.txt` and what the checks print as not yet.
 
 **Route** says whether the unit that owns the caller is on the route to `first-path`, in the build's dependency order.
 
@@ -10,21 +10,28 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 
 | Piece | What it is | What should call it | Unit | Route |
 |---|---|---|---|---|
-| `temper_host::Hosted` | Runs a machine on the runtime. Only the simulator hosts one, since `crates/temper-serve` does not exist, so all that follows has no process to run in | a node's `main` | start-path | yes |
+| `temper_host::Hosted` | Runs a machine on the runtime. Only the simulator hosts one, since `crates/temper-serve` does not exist, so all that follows has no process to run in. A serving binary can't be written within the rows as they stand: the linter's `temper-serve` row and `HOST` row reach neither `temper_io` nor `temperd_runtime`, `checks/crates.txt` gives it neither `runtime` nor `entry`, and `SERVE_MAY_NAME` in `checks/admission-binary/structure.rs` has nothing that takes a connection. Widening them needs Sesh's words | a node's `main` | start-path | yes |
 
 ## On a node
 
 | Piece | What it is | What should call it | Unit | Route |
 |---|---|---|---|---|
+| `ServedMachine`, `NodeBundles`, `HeldBundle`, `ActorMachine::serves`, `Runtime::start_with` | How a node serves what the one loader returned, with nothing made per app. It is thin: a node serves what its program was started with, one bundle per app, with no swap and no pointer, it takes the `App` itself, not stored bytes through the IR's one decoder, and the door has no bundle, so a request for an actor with no files claims it. Only the simulator starts a node with a bundle | a node's `main`, then the deploy move once the pointer names a bundle | first-path, deploy-one-node | yes |
+| `Expr::CronNext`, `ValueSide::cron_next` | A cron's next time (S-WORK-10). Over values it stops with `NoCronFunction`, so a move that writes one is refused. `checks/49-quint-walks-the-step` counts those moves apart | the function S-WORK-10 asks for, over pinned time-zone rules | cron | no |
+| `temper_kernel::start::NodeStarts`, `status_of`, `app_status_of`, `temper_host::door::at_the_door`, `temperd_runtime::Event::StartEnded`, `Event::StoreFailed` | One start path (S-CLUSTER-02, S-CLUSTER-03): how each start on a node ended, what the node asks the cluster's log when it boots, and what its door answers with no claim. The simulator drives them as a node's shell would, and its listing reads the bucket with no step of its own and fails only when a scenario says so. A store's failure is told apart by the words the file system and SQLite use, a node loads an app's bundle once per actor's start, where B-06 asks for once per app, and a run with `Options::seam` on keeps the seam's hook, which goes before its first snapshot lands, so a node with both on has no scenario yet. A machine that wraps another, such as `AppMachine` or a `PlatformMachine` beside one, hands on `recovered`, `read_at_start` and `told_on_nothing` | `temper-serve`: its event loop, its status route and its door, listing through the bucket | start-path | yes |
 | `TransitionTable::new`, `generate_checks`, `GeneratedCheck`, `MoveMachine::new`, `MachineFrom`, `MoveTable` | A machine from an app's table. Only scenarios make one | what serves an admitted bundle on a node | deploy-one-node | yes |
-| `PlatformMachine`, `PlatformRequest::to_bytes`, `PlatformReply::from_bytes` | The platform logs, and how a caller speaks to them | `temper-host/src/platform.rs`, `temper-serve/src/tenants.rs` | platform-logs-and-apps | yes |
+| `PlatformMachine`, `PlatformRequest::to_bytes`, `PlatformReply::from_bytes` | The platform logs, and how a caller speaks to them | `temper-host/src/platform.rs`, `temper-serve/src/tenants.rs`, neither of which exists until `crates/temper-serve` does | start-path, which makes that crate; platform-logs-and-apps has built the machine and waits on it | yes |
 | `write_outcome`, `read_outcome`, `CallEnded`, `MoveReply::from_bytes`, `MoveReply::reflecting`, `FailureCode::sentence` | What a caller hears of a call. Only `temper_sim::Event` reads one, which also holds the only mapping of the runtime's `SendError` to `CallEnded`. Moving that mapping to `temper-host/src/confirm.rs` was tried on a commit not on main, and `checks/47-determinism` refuses it: the linter's `HOST` row reaches neither `temperd_messaging::SendError` nor `NeverRan`, and changing that row needs Sesh's words, so it goes with its caller | the action routes and the read door, by way of `temper-host/src/confirm.rs` | first-path, read-door | yes |
-| `ReadRequest::to_bytes` | Asks an actor for a record | the read door | read-door | yes |
+| `ReadRequest::to_bytes`, `read_outcome`, `FailureCode::ReadRefused` | Asks an actor for a record through the read door, which every read of a machine passes (S-READ-01), and what its caller hears. Only scenarios and `checks/49-read-door` ask | the read route in `temper-api`, once first-path lands that crate | read-door | yes |
+| `temper_policy::machine_for`, `CedarDoor::new`, `MoveMachine::under_policy`, `MoveTable::policy`, `Authority::of` | A machine whose moves go through the Cedar door (S-POLICY-02, S-AUTH-05, S-AUTH-11). Only scenarios and `checks/49-policy-typed` make one | what serves an admitted bundle on a node, with the grants its control actor's log holds | deploy-one-node | yes |
+| `PolicyDoor::part_readable`, `PartRequest::for_part` | What the door says of a read of a part of the app. Only `checks/49-policy-typed` asks | what reads a part of the app | authorized-door | yes |
+| Grants' generated set | S-POLICY-02's default: grants get a generated set with the same reads and paging as any other. Not built: the door decides a statement on grants, and `crates/temper-api`, which would generate the set, is only a line in `checks/crates.txt` | the API generator | none names it; the nearest is authorized-door | no |
+| `to_json`, `from_json`, `field_to_json`, `field_from_json`, `Int::from_decimal`, `App::keeps_text_form`, `Conditional::to_bytes` | A value's JSON form both ways (S-IR-06), and a conditional request. Only checks and scenarios use them | the action and read routes | first-path, read-door | yes |
+| `DedupEntry::from_row` | A log row's dedup entry, as scenarios read it | the receipts' reader, which reads the fold today | history-reads | no |
 | `ScopeHandle::runtime_name`, `actor_key_prefix`, `ActorScope::app_scope`, `actor`, `ActorId::as_str` | The name a door addresses an actor by | the action and read routes | first-path | yes |
 | `MoveMachine::run_move`, `may_go_next` | A follow-on's move, and which follow-on may go next. `checks/49-a-fire-applies-once` prints the first as not yet | what delivers follow-ons | messages-between-actors | yes |
 | `HandlerTxn::send`, `name_under` | The seam's send. No machine sends | the outbox's delivery | messages-between-actors | yes |
 | `HandlerTxn::get`, `HandlerTxn::delete` | The seam's one-row read and delete. Machines fold by `list` and delete nothing | the first rows kept by key, then compaction's | none names `get`; compaction | no |
-| `read_models::rows_of` | The read models' rows of a commit, none yet | `MoveMachine::append_commit`, its one line in `read_models.rs` | log-schema-and-key-table | yes |
 | `MoveMachine::journal_outside`, `CommitRecord::outside_changes`, `Journaled` | A move that names a change to a store outside every actor (S-LOG-04, held) | what writes the key table, the vault and blob bytes | log-schema-and-key-table; vault, files | yes; no |
 | `KeyTable`, `RootKey`, `KeyId::per_record`, `short_lived`, `parse` | The key table's decisions, moving no byte (S-LOG-04, held) | the key store's shell, `temper-egress/src/key_store.rs`, `temper-io/src/key_store.rs` | log-schema-and-key-table | yes |
 | `seal`, `open`, `KeyMaterial::from_bytes` | Sealing. Only `RootKey` calls it | the key table, the vault, sealed fields | log-schema-and-key-table; vault, erasure | yes; no |
@@ -40,9 +47,10 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 
 | Piece | What it is | What should call it | Unit | Route |
 |---|---|---|---|---|
-| `EgressDoor`, `Client`, `Target`, `Refused` | The one way out. Only scenarios go through it | `temper-egress/src/effects.rs`, `temper-host/src/node_task.rs` | outside-effects | yes |
-| `OsNetwork`, `OsStream` | The real sockets. Only `Client::on_this_host` names them | the same | outside-effects | yes |
-| `Destination::may_repeat` | The "may repeat" label (S-DOOR-12). Only a check reads it | the door's answer and the sheet | outside-effects; policy-sheet | yes; no |
+| `NodeWork`, `NodeSeam`, `EgressDoor`, `Client::on_this_host`, `OsNetwork`, `OsStream` | A node's outside work over the one way out (S-WORK-07). Only the simulator runs a `NodeWork`, over its own `NodeSeam` and network. A node's `main` builds one from `Client::on_this_host` and answers `NodeSeam` from the runtime: `ask` by `Runtime::call` and `Event::Finished`, `after` by a sleep, and `NodeWork::heard` from each commit the runtime confirms. The engine says so in `Output::Confirmed`, and `Runtime` does not pass that on to its owner yet, so a node's `main` needs that one line in `vendor/temperd/crates/runtime` | a node's `main`, `crates/temper-serve` | start-path, deploy-one-node | yes |
+| `Refused`, `RefusedFor::word` | The door's typed refusal. Only `temper-egress/src/effects.rs` reads one, for the `refused` path's move | the same node's `main` | start-path | yes |
+| `Destination::may_repeat` on the sheet | The "may repeat" label (S-DOOR-12). A commit stores it. The policy sheet does not show it yet, and nothing counts it as irreversible yet | the sheet, the consequence class | policy-sheet | no |
+| An effect's budget, a contract's key from named input fields, and a bound on one node's attempts in flight | S-WORK-09 charges each effect to its app's budget, S-WORK-07's default lets a contract declare a key, and each node takes effects in turn across destinations. No effect is charged yet, no contract declares a key, and one attempt per actor with an effect waiting goes at once, so nothing delays anything but its own actor | the follow-on budget, calling modules | typed-refusals, the module units | no |
 | `Secret`, `send_with_key`, `presented`, `matches`, `unsealed` | The secret type's few doors (S-DOOR-09) | the vault's and the inbound routes' code | vault, routes-and-webhooks | no |
 | `TelemetryWriter`, `LogWriter`, `View::encoded` | The writers of typed views. Nothing writes a log or a telemetry line yet | `temper-serve/src/telemetry.rs` | telemetry | no |
 
@@ -50,10 +58,14 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 
 | Piece | What it is | What should call it | Unit | Route |
 |---|---|---|---|---|
-| `explore_app`, `search`, `search_liveness`, `search_sends`, `replay`, `Report`, `StateStore`, `input_candidates`, `instance_for`, `renamings`, `sends_no_rule_reaches`; `Instance`, `Renaming`, `Taken`, `run_is_fair` | The explorer. Only `checks/explorer` runs it (S-VERIFY-04, S-WORK-12, held) | the gate's rule step, `temper-admission/src/gate.rs`, on branch `work/rule-verdicts` | first-path | yes |
+| `explore_app`, `AppReport`, `AppOnTheStep`, `AppState`, `slot_id`, `rule_reads_true`, `compared_literals`, `tables_gone_through`, `actions_it_sends_to`, `actions_it_sends_to_input`, `Reads`, `search`, `search_liveness`, `search_sends`, `replay`, `Report`, `StateStore`, `input_candidates`, `instance_for`, `renamings`, `sends_no_rule_reaches`; `Instance`, `Renaming`, `Taken`, `run_is_fair` | The explorer. Only `checks/explorer` runs it (S-VERIFY-04, S-WORK-12, held) | the gate's rule step, `temper-admission/src/gate.rs`, on branch `work/rule-verdicts` | first-path | yes |
 | `prove_app`, `ProofStore`, `AppProof` | A whole app's proving under its budget. Only `checks/explorer` runs it (B-04, held) | the same | first-path | yes |
-| `Kind::proof_method` | The proof method a rule's kind gets (S-IR-04). Only a check reads it | the same | first-path | yes |
-| `Issued::facts`, `Acceptance::checker`, `table::computed`, `rewrite`, `from_premise` | The small checker's readers. Only checks read them | the same | first-path, small-checker | yes |
+| `verdict_of`, `issue`, `Issued`, `Basis::today`, `Acceptance`, `instances_of_row`, `solver_input`, `cvc5_version`, `ask_cvc5`, `ask_cvc5_counted`, `second_opinion_counted`, `translate`, `judge_claims`, `ethos_accepts`, `logos_accepts`, `mutants_of`, `compare_at`, `suggested_fix`, `Op::word`, `Terms::name_text`, `temper_io::read_text`, `write_text`, `files_in`, `run_with_input` | A rule's verdict from real solvers and the small checker. Only `proof-gate` runs them (S-VERIFY-03, held) | the same | first-path, small-checker | yes |
+| `Kind::proof_method`, `AggregateForm::proof_method` | The proof method a rule's kind gets (S-IR-04). Only a check reads it | the same | first-path | yes |
+| `Problem::suggestion` | What a refusal suggests instead (S-VERIFY-03). The gate prints a refusal with no suggestion | the gate's refused line, `temper-admission/src/gate.rs` | first-path | yes |
+| `OnTerms`, `move_over_terms`, `Fact::on`, `Terms::depth`, `Terms::monomials` | The step over solver terms. Only scenarios and `checks/one-meaning` run it | the gate's obligations | first-path | yes |
+| `Evaluator`, `compare_move`, `values_of_the_move`, `replay_moves` | The one-meaning comparison (S-VERIFY-05). Only scenarios and checks run it, which is what it is for, and the gate's own comparison is to come | the gate's rule step | first-path; one-meaning-cross-checks | yes; no |
+| `table::computed`, `rewrite`, `from_premise` | The small checker's rule table's forms. Only checks read them | the same | first-path, small-checker | yes |
 | `generate_marked_part`, `write_generated`, `with_generated_parts`, `types::show`, `Typed::shown` | A spec's generated part (S-IR-01). Only checks run it | `temper-bundle`, on branch `work/bundle-tool` | quint-skin | yes |
 | `from_ir_bytes` | The IR's one decoder (S-EVOLVE-08, held) | what serves reading stored IR | ir-encoding | no |
 
@@ -65,8 +77,26 @@ Each is named by a check, so it stays. A caller would add nothing.
 |---|---|---|---|
 | `TransitionTable::checks`, `GeneratedCheck::rule`, `over`, `holds`, `reads`, `RefusedMove::is_kernel_move` (the machine asks `cause == Cause::Request` itself, which also covers a refusal the step never saw) | `checks/one-step` | one-step | yes |
 | `ActorRecords::new` | `checks/quint-skin` | quint-skin | yes |
-| `App::final_statuses`, `CheckedInput::keys` | `checks/ir-vocabulary` | ir-vocabulary | yes |
+| `App::final_statuses`, `App::reply_short_lived`, `CheckedInput::keys` | `checks/ir-vocabulary` | ir-vocabulary | yes |
 | `QualifiedName::parts` | `checks/quint-parser` | quint-parser | yes |
+
+## What the read door doesn't reach yet (S-READ-01)
+
+Every read of a machine goes through `AuthorizedRead::mint`, and a move's answer holds no value. These surfaces don't exist yet, and each meets `checks/49-read-door` the day it does.
+
+| Surface or part | What it needs | Unit | Route |
+|---|---|---|---|
+| The HTTP read route | `temper-api`, for `GET /apps/<id>/tdata/<Set>('<id>')` beside the action routes | read-door, first-path | yes |
+| Grants at a read | `Authority` is what the machine was made with, not what the control actor's log holds now | deploy-one-node, policy-sheet | yes; no |
+| Lists, totals, `$expand` | A `StoredRecord` from an index row (S-READ-04) | lists-and-offered-moves | no |
+| History | The history reader minting per commit | history-reads | no |
+| Streams and waits | Minting at delivery (S-READ-06, S-WORK-04) | none names them | no |
+| Blob bytes, under a fixed content type and never inline | The upload and download routes (S-READ-08) | none names them | no |
+| Outbound webhooks, module reads, explain answers | Those surfaces | routes-and-webhooks; none names the others | no |
+| Telemetry's personal fields as pseudonyms (S-OBSERVE-03), and why an engine error withheld a read | The telemetry writer. `ReadReply::of` drops the why until then | telemetry | no |
+| A refused read's count (S-READ-02) | The denial event and the control actor's counts | none names them | no |
+| A read of a child record over HTTP, once the route is in | The route names a record's actor by its own set and id, as a move does, and a child's actor is its parent's | read-door, lists-and-offered-moves | yes; no |
+| Which row a guard's read picks | A guard names a table and a value picks the row, which only the step knows, so `guard_may_read` asks of every other row of that table. It refuses more than it must, and never less | none names it | no |
 
 ## Can't be wired as the checks stand
 
@@ -79,21 +109,25 @@ Each is named by a check, so it stays. A caller would add nothing.
 | Row or line | What it waits for | Unit | Route |
 |---|---|---|---|
 | C-03 | a simulator run with bad bundles and corrupt rows | construction-rules | no |
-| C-14, `checks/no-unrun-code/not-yet-run.txt` (208 functions, 44 of them the door's) | a check that runs each | no-unrun-code | no |
+| C-14, `checks/no-unrun-code/not-yet-run.txt` (206 functions, 44 of them the door's) | a check that runs each | no-unrun-code | no |
 | C-15, `checks/44-admission-out-of-serve` | the serving binary | start-path, admission-binary | yes |
 | S-TENANT-01 | a run with two tenants | two-app-isolation | no |
 | S-LOG-04 | the key store's shell and the control actor | log-schema-and-key-table, deploy-one-node | yes |
-| S-VERIFY-03, S-VERIFY-04, S-VERIFY-07, S-WORK-12, B-04, `checks/48-explorer-search`, `checks/48-explorer-follow-ons`, `checks/82-proof-budget` | the gate's rule step, then real apps through it | first-path, explorer, proof-budget | yes |
-| S-EVOLVE-08, `checks/49-bundle-hash` | the encoder and decoder of a whole app | ir-encoding | no |
-| `checks/49-a-fire-applies-once` | follow-on delivery | messages-between-actors | yes |
-| `checks/49-one-timer-kind` | the machine's own wake-ups | timers, pending-work | yes; no |
-| C-06, C-07, C-11, C-12, C-17, `checks/49-core-proofs`, `checks/43-small-checker` | plants, proofs and coverage, not wiring | core-proofs, kernel-models-on-host | no |
+| S-VERIFY-03, S-VERIFY-04, S-VERIFY-07, S-WORK-12, B-04, `checks/48-explorer-search`, `checks/48-explorer-follow-ons`, `checks/82-proof-budget` | the gate's rule step, then real apps through it | first-path, explorer; proof-budget | yes; no |
+| S-EVOLVE-08, S-IR-01, `checks/49-bundle-hash`, `checks/49-one-loader` | the encoder and decoder of a whole app, and serve reading stored IR with that decoder | ir-encoding | no |
+| S-EVOLVE-08, `checks/49-bundle-hash` | an approval and a deploy naming the hash, since no such move exists yet | approvals, deploy-one-node | no |
+| S-IR-02, `checks/49-quint-forms` | `cron_next`'s answer through the step, which gives `NoCronFunction` until the cron function lands, so only its lowering is held | S-WORK-10's unit | no |
+| S-WORK-02, `checks/49-a-fire-applies-once` | follow-on delivery | messages-between-actors | yes |
+| S-WORK-01, `checks/49-one-timer-kind` | the machine's own wake-ups | timers, pending-work | yes; no |
+| S-VERIFY-05, `checks/49-one-meaning` | what that check prints as waiting: Cedar's side, corpus apps and stored proofs | one-meaning-cross-checks | no |
+| C-06, C-07, C-11, C-12, C-17, S-WORK-03, `checks/49-core-proofs`, `checks/43-small-checker` | plants, proofs, coverage and a scenario left out, not wiring | core-proofs, kernel-models-on-host, timers | no; S-WORK-03's yes |
 
 ## Wired
 
 | Piece | Now called by | Held by |
 |---|---|---|
 | `Span::location` | `temper_quint::refusal`, for every refusal's line and column | `checks/49-quint-skin`, which holds each refused file to the line it marks |
+| `read_models::rows_of`, by `store_rows_of` | `MoveMachine::append_commit`, for every commit, a platform log's too | `checks/49-one-log-schema`: its structure holds the call right after the commit line, and its fixture holds that a machine's store has what folding the log gives |
 
 ## Gone
 

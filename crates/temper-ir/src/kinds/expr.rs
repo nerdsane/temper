@@ -14,6 +14,8 @@ use crate::kinds::record::Stamp;
 use crate::sorted::SortedMap;
 use crate::values::{Name, Text, Value};
 //@ use vstd::prelude::*;
+/*~ use vstd::std_specs::btree::key_obeys_cmp_spec; ~*/
+/*~ use vstd::std_specs::iter::IteratorSpec; ~*/
 
 /*~ data { ~*/
 
@@ -39,6 +41,9 @@ pub enum Expr {
     CausedBy(Cause),
     /// Is the move's principal of this kind?
     CallerIs(CallerKind),
+    /// Is the move's principal an agent known to be of this kind (S-AUTH-08)? For anyone else it is false, so where
+    /// its truth would stop a move the loader refuses it (`Problem::AgentKindReadStops`).
+    AgentKindIs(Name),
     /// One field of a record value of a declared type.
     Field {
         of: Box<Expr>,
@@ -229,9 +234,12 @@ pub struct MatchArm {
 
 /*~ } ~*/
 
+/*~ verus! { ~*/
+
+/*~
 impl Expr {
-    /// The expressions directly inside this one.
-    pub fn parts(&self) -> Vec<&Expr> {
+    /// Is that expression directly inside this one?
+    pub open spec fn holds_part(self, part: Expr) -> bool {
         match self {
             Expr::Literal(_)
             | Expr::Bound(_)
@@ -241,32 +249,243 @@ impl Expr {
             | Expr::Input(_)
             | Expr::Context(_)
             | Expr::CausedBy(_)
-            | Expr::CallerIs(_) => Vec::new(),
+            | Expr::CallerIs(_)
+            | Expr::AgentKindIs(_) => false,
             Expr::Field { of, .. }
             | Expr::Stamp { of, .. }
             | Expr::CronNext { after: of, .. }
             | Expr::Calendar { of, .. }
-            | Expr::Digest(of) => vec![of.as_ref()],
-            Expr::Unary(_, one) => vec![one.as_ref()],
-            Expr::Binary(_, one, two) => vec![one.as_ref(), two.as_ref()],
-            Expr::Many(_, items) | Expr::Format { values: items, .. } => items.iter().collect(),
-            Expr::If {
-                condition,
-                then,
-                otherwise,
-            } => vec![condition.as_ref(), then.as_ref(), otherwise.as_ref()],
-            Expr::MakeRecord(fields) => fields.values().collect(),
-            Expr::With { of, value, .. } => vec![of.as_ref(), value.as_ref()],
-            Expr::MakeMap(entries) => entries.iter().flat_map(|(key, value)| [key, value]).collect(),
-            Expr::Put { map, key, value } => vec![map.as_ref(), key.as_ref(), value.as_ref()],
-            Expr::Variant { payload, .. } => payload.iter().map(Box::as_ref).collect(),
-            Expr::Match { on, arms } => {
-                let mut parts = vec![on.as_ref()];
-                parts.extend(arms.iter().map(|arm| &arm.body));
-                parts
-            }
-            Expr::Bind { over, body, .. } => vec![over.as_ref(), body.as_ref()],
-            Expr::Fold { over, start, body, .. } => vec![over.as_ref(), start.as_ref(), body.as_ref()],
+            | Expr::Digest(of)
+            | Expr::Unary(_, of) => part == *of,
+            Expr::Binary(_, one, two) | Expr::With { of: one, value: two, .. } => part == *one || part == *two,
+            Expr::Many(_, items) | Expr::Format { values: items, .. } => items@.contains(part),
+            Expr::If { condition: one, then: two, otherwise: three }
+            | Expr::Put { map: one, key: two, value: three } => part == *one || part == *two || part == *three,
+            Expr::MakeRecord(fields) => fields@.values().contains(part),
+            Expr::MakeMap(entries) => exists|at: int| {
+                &&& 0 <= at < entries@.len()
+                &&& part == (#[trigger] entries@[at]).0 || part == entries@[at].1
+            },
+            Expr::Variant { payload, .. } => payload matches Some(one) && part == *one,
+            Expr::Match { on, arms } => part == *on || exists|at: int| {
+                &&& 0 <= at < arms@.len()
+                &&& part == (#[trigger] arms@[at]).body
+            },
+            Expr::Bind { over: one, body: two, .. } => part == *one || part == *two,
+            Expr::Fold { over: one, start: two, body: three, .. } => part == *one || part == *two || part == *three,
         }
     }
 }
+~*/
+
+/// Each of these in order.
+fn each_of(items: &[Expr]) -> Vec<&Expr> /*~ named each ~*/
+/*~ ensures forall|part: Expr| items@.contains(part) <==> each@.contains(&part), ~*/
+{
+    let mut each = Vec::new();
+    for item in /*~ it: ~*/ items.iter()
+    /*~
+        invariant
+            each@.len() == it.index@,
+            forall|at: int| 0 <= at < it.index@ ==> each@[at] == items@[at],
+    ~*/
+    {
+        each.push(item);
+    }
+    /*~
+    proof {
+        assert forall|part: Expr| items@.contains(part) implies each@.contains(&part) by {
+            let at = choose|at: int| 0 <= at < items@.len() && items@[at] == part;
+            assert(each@[at] == part);
+        }
+    }
+    ~*/
+    each
+}
+
+fn one_part(one: &Expr) -> Vec<&Expr> /*~ named parts ~*/
+/*~ ensures forall|part: Expr| part == *one <==> parts@.contains(&part), ~*/
+{
+    let parts = vec![one];
+    /*~ proof { assert(parts@[0] == *one); } ~*/
+    parts
+}
+
+fn two_parts<'a>(one: &'a Expr, two: &'a Expr) -> Vec<&'a Expr> /*~ named parts ~*/
+/*~ ensures forall|part: Expr| (part == *one || part == *two) <==> parts@.contains(&part), ~*/
+{
+    let parts = vec![one, two];
+    /*~ proof { assert(parts@[0] == *one && parts@[1] == *two); } ~*/
+    parts
+}
+
+fn three_parts<'a>(one: &'a Expr, two: &'a Expr, three: &'a Expr) -> Vec<&'a Expr> /*~ named parts ~*/
+/*~ ensures forall|part: Expr| (part == *one || part == *two || part == *three) <==> parts@.contains(&part), ~*/
+{
+    let parts = vec![one, two, three];
+    /*~ proof { assert(parts@[0] == *one && parts@[1] == *two && parts@[2] == *three); } ~*/
+    parts
+}
+
+impl Expr {
+    /// The expressions directly inside this one.
+    pub fn parts(&self) -> Vec<&Expr> /*~ named parts ~*/
+    /*~
+        requires
+            key_obeys_cmp_spec::<Name>(),
+        ensures
+            forall|part: Expr| self.holds_part(part) <==> parts@.contains(&part),
+    ~*/ {
+        match self {
+            Expr::Literal(_)
+            | Expr::Bound(_)
+            | Expr::This
+            | Expr::Table(_)
+            | Expr::NextTable(_)
+            | Expr::Input(_)
+            | Expr::Context(_)
+            | Expr::CausedBy(_)
+            | Expr::CallerIs(_)
+            | Expr::AgentKindIs(_) => Vec::new(),
+            Expr::Field { of, .. }
+            | Expr::Stamp { of, .. }
+            | Expr::CronNext { after: of, .. }
+            | Expr::Calendar { of, .. }
+            | Expr::Digest(of)
+            | Expr::Unary(_, of) => one_part(of),
+            Expr::Binary(_, one, two)
+            | Expr::With {
+                of: one, value: two, ..
+            } => two_parts(one, two),
+            Expr::Many(_, items) | Expr::Format { values: items, .. } => each_of(items.as_slice()),
+            Expr::If {
+                condition: one,
+                then: two,
+                otherwise: three,
+            }
+            | Expr::Put {
+                map: one,
+                key: two,
+                value: three,
+            }
+            | Expr::Fold {
+                over: one,
+                start: two,
+                body: three,
+                ..
+            } => three_parts(one, two, three),
+            Expr::MakeRecord(fields) => {
+                let mut parts = Vec::new();
+                let values = fields.values();
+                /*~ let ghost all = values.remaining(); ~*/
+                for value in /*~ it: ~*/ values
+                /*~
+                    invariant
+                        it.seq() == all,
+                        parts@ == it.seq().take(it.index@ as int),
+                ~*/
+                {
+                    parts.push(value);
+                    /*~ proof { assert(parts@ =~= it.seq().take(it.index@ + 1)); } ~*/
+                }
+                /*~
+                proof {
+                    assert(parts@ =~= all);
+                    assert(all.unref().to_set() == fields@.values());
+                    assert forall|part: Expr| fields@.values().contains(part) implies parts@.contains(&part) by {
+                        assert(all.unref().to_set().contains(part));
+                        assert(all.unref().contains(part));
+                        let at = choose|at: int| 0 <= at < all.unref().len() && all.unref()[at] == part;
+                        assert(parts@[at] == part);
+                    }
+                    assert forall|part: Expr| parts@.contains(&part) implies fields@.values().contains(part) by {
+                        let at = choose|at: int| 0 <= at < parts@.len() && parts@[at] == part;
+                        assert(all.unref()[at] == part);
+                        assert(all.unref().contains(part));
+                        assert(all.unref().to_set().contains(part));
+                    }
+                }
+                ~*/
+                parts
+            }
+            Expr::MakeMap(entries) => {
+                let mut parts = Vec::new();
+                for entry in /*~ it: ~*/ entries.iter()
+                /*~
+                    invariant
+                        parts@.len() == 2 * it.index@,
+                        forall|at: int| 0 <= at < it.index@ ==> {
+                            &&& parts@[2 * at] == entries@[at].0
+                            &&& parts@[2 * at + 1] == entries@[at].1
+                        },
+                ~*/
+                {
+                    parts.push(&entry.0);
+                    parts.push(&entry.1);
+                }
+                /*~
+                proof {
+                    assert forall|part: Expr| parts@.contains(&part) implies self.holds_part(part) by {
+                        let place = choose|place: int| 0 <= place < parts@.len() && parts@[place] == part;
+                        let at = place / 2;
+                        assert(0 <= at < entries@.len());
+                        assert(place == 2 * at || place == 2 * at + 1);
+                        assert(part == entries@[at].0 || part == entries@[at].1);
+                    }
+                    assert forall|part: Expr| self.holds_part(part) implies parts@.contains(&part) by {
+                        let at = choose|at: int| 0 <= at < entries@.len()
+                            && (part == entries@[at].0 || part == entries@[at].1);
+                        if part == entries@[at].0 {
+                            assert(parts@[2 * at] == part);
+                        } else {
+                            assert(parts@[2 * at + 1] == part);
+                        }
+                    }
+                }
+                ~*/
+                parts
+            }
+            Expr::Variant { payload, .. } => match payload {
+                Some(one) => one_part(one),
+                None => Vec::new(),
+            },
+            Expr::Match { on, arms } => {
+                let mut parts = vec![&**on];
+                for arm in /*~ it: ~*/ arms.iter()
+                /*~
+                    invariant
+                        parts@.len() == 1 + it.index@,
+                        parts@[0] == **on,
+                        forall|at: int| 0 <= at < it.index@ ==> parts@[at + 1] == arms@[at].body,
+                ~*/
+                {
+                    parts.push(&arm.body);
+                }
+                /*~
+                proof {
+                    assert forall|part: Expr| parts@.contains(&part) implies self.holds_part(part) by {
+                        let place = choose|place: int| 0 <= place < parts@.len() && parts@[place] == part;
+                        if place > 0 {
+                            assert(part == arms@[place - 1].body);
+                        }
+                    }
+                    assert forall|part: Expr| self.holds_part(part) implies parts@.contains(&part) by {
+                        if part == **on {
+                            assert(parts@[0] == part);
+                        } else {
+                            let at = choose|at: int| 0 <= at < arms@.len() && part == arms@[at].body;
+                            assert(parts@[at + 1] == part);
+                        }
+                    }
+                }
+                ~*/
+                parts
+            }
+            Expr::Bind {
+                over: one, body: two, ..
+            } => two_parts(one, two),
+        }
+    }
+}
+
+/*~ } ~*/

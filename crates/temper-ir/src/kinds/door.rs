@@ -11,6 +11,15 @@ use crate::values::{Name, Text};
 
 //@ verus! {
 
+/// What no bundle's route may start with, since these paths are the platform's (S-AUTH-03).
+pub const RESERVED_ROUTE_PREFIXES: [&str; 1] = ["/platform/"];
+
+/// The names of the platform's hooks, which no bundle may name (S-AUTH-03).
+pub const PLATFORM_HOOKS: [&str; 1] = ["GenerateCedarPolicy"];
+
+/// The names of the platform's types, which no bundle may declare (S-AUTH-03).
+pub const PLATFORM_TYPES: [&str; 1] = ["AgentCredential"];
+
 /*~ data { ~*/
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +43,10 @@ pub enum DoorMark {
 
 /*~ } ~*/
 //@ } // verus!
+
+/// The verifiers the kernel ships. A route that names any other would be declared and then run by nothing
+/// (S-IR-02).
+pub const SHIPPED_VERIFIERS: [&str; 1] = ["hmac"];
 
 impl Door {
     /// What a route, a key handle or a destination is called. A mark is none of them, and has no name.
@@ -61,7 +74,7 @@ pub struct Route {
 }
 
 /// What checks a route's caller: a verifier the kernel ships, by name, and the key handle it checks
-/// with.
+/// with. The loader refuses any name [`SHIPPED_VERIFIERS`] does not list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verifier {
     pub name: Name,

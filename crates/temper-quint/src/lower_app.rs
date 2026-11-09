@@ -34,7 +34,7 @@ use temper_quint_parser::{
 
 use crate::forms::{annotated, constructor_of, field_of, list_items, moves_of, record_of, text_of, texts_of, value_of};
 use crate::generate::{marked_part, move_value};
-use crate::lower::{Env, Held, Lowered, Lowering, Shape};
+use crate::lower::{AGENT_KINDS, Env, Held, Lowered, Lowering, Shape};
 use crate::program::{Found, Indexed, Program, TypeDeclared, parameter_names};
 use crate::refusal::{Reason, Refusal};
 use crate::shape::in_marked_part;
@@ -65,9 +65,9 @@ pub struct SpecRead {
 }
 
 /// The names the forms of a record module take, each read by the form it is.
-const RECORD_FORMS: [&str; 6] = ["record", "moves", "marks", "initial", "timers", "wire_names"];
+pub const RECORD_FORMS: [&str; 6] = ["record", "moves", "marks", "initial", "timers", "wire_names"];
 /// The names the forms of an app module take.
-const APP_FORMS: [&str; 11] = [
+pub const APP_FORMS: [&str; 12] = [
     "parents",
     "imports",
     "doors",
@@ -76,6 +76,7 @@ const APP_FORMS: [&str; 11] = [
     "converters",
     "groups",
     "roles",
+    AGENT_KINDS,
     "statements",
     "limits",
     "templates",
@@ -2734,6 +2735,12 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(match form {
             "CallerPerson" => Who::Caller(CallerKind::Person),
             "CallerAgent" => Who::Caller(CallerKind::AgentForPerson),
+            "CallerAgentOfKind" => {
+                let Some(kind) = payload.and_then(text_of) else {
+                    return self.not_literal(index, who.span, form);
+                };
+                Who::AgentOfKind(self.lowering.agent_kind_named(index, kind, who.span)?)
+            }
             "CallerApp" => Who::Caller(CallerKind::App),
             "CallerPlatform" => Who::Caller(CallerKind::Platform),
             "CallerAnonymous" => Who::Caller(CallerKind::Anonymous),

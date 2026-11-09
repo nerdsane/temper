@@ -254,7 +254,7 @@ impl ValueSide for OnValues<'_> {
     }
 
     fn acting_for(&mut self) -> Step<Value> {
-        let person = self.facts.principal.acting_for().cloned();
+        let person = self.facts.principal.person().cloned();
         person.map(Value::User).ok_or(StepError::NoPerson)
     }
 
@@ -264,6 +264,10 @@ impl ValueSide for OnValues<'_> {
 
     fn caller_is(&mut self, kind: CallerKind) -> Step<Value> {
         Ok(truth(self.facts.principal.kind() == kind))
+    }
+
+    fn agent_kind_is(&mut self, kind: &Name) -> Step<Value> {
+        Ok(truth(self.facts.principal.agent_kind() == Some(kind)))
     }
 
     fn may_go_on(&mut self, condition: &Value) -> Step<bool> {
@@ -625,13 +629,7 @@ impl ValueSide for OnValues<'_> {
         let Value::Principal(principal) = principal else {
             return wrong_type("a principal's person");
         };
-        let person = match principal.kind() {
-            CallerKind::Person => Some(principal.id()),
-            CallerKind::AgentForPerson | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => {
-                principal.acting_for()
-            }
-        };
-        person.cloned().map(Value::User).ok_or(StepError::NoPerson)
+        principal.person().cloned().map(Value::User).ok_or(StepError::NoPerson)
     }
 
     fn format(&mut self, template: &Text, values: Vec<Value>) -> Step<Value> {

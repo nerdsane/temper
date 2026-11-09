@@ -21,7 +21,8 @@ use temper_ir::values::{Name, OpaqueId, Value};
 
 use crate::MachineError;
 use crate::commit::{MoveReply, RefusedFor};
-use crate::log::{Reader, put_position, read_position, read_value, write, write_value};
+use crate::log::{Reader, put_position, put_text, read_position, read_value, write, write_value};
+use crate::read::{AuthorizedRead, Minted};
 
 /// What failed, and all an answer says of it. What else is known of it goes only to telemetry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +31,8 @@ pub enum FailureCode {
     Runtime,
     PolicyEngine,
     Module,
+    /// The policy decided, and this caller may read nothing of this record (S-READ-01).
+    ReadRefused,
 }
 
 impl FailureCode {
@@ -40,6 +43,7 @@ impl FailureCode {
             Self::Runtime => "the runtime could not answer",
             Self::PolicyEngine => "the policy engine could not answer",
             Self::Module => "a module could not answer",
+            Self::ReadRefused => "this caller may not read this record",
         }
     }
 }
@@ -116,6 +120,16 @@ pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
                     position,
                 },
             },
+            // The policy could not decide, which says nothing of the move and is no refusal (S-AUTH-11).
+            Ok((
+                MoveReply::Refused {
+                    reason: RefusedFor::EngineError { .. },
+                },
+                position,
+            )) => WriteOutcome::Failed {
+                code: FailureCode::PolicyEngine,
+                reflects: reflects(position),
+            },
             Ok((MoveReply::Refused { reason }, position)) => WriteOutcome::Refused {
                 reason,
                 reflects: reflects(position),
@@ -140,7 +154,8 @@ pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
 }
 
 /// What the caller of a read of this actor hears. A read changes nothing, so anything but a reply that says
-/// found or absent is failed, and absent is never said for any of those.
+/// found or absent is failed, and absent is never said for any of those. A refused read names no position, since how
+/// far a record's log has come is something of that record.
 pub fn read_outcome(actor: &str, ended: CallEnded<'_>) -> ReadOutcome {
     let reflects = |position| Reflects {
         actor: actor.to_string(),
@@ -151,14 +166,16 @@ pub fn read_outcome(actor: &str, ended: CallEnded<'_>) -> ReadOutcome {
         reflects: reflects(None),
     };
     match ended {
-        CallEnded::Replied(reply) => match ReadReply::from_bytes(reply) {
-            Ok(ReadReply::Found { fields, position }) => ReadOutcome::Found {
+        CallEnded::Replied(reply) => match HeardRead::from_bytes(reply) {
+            Ok(HeardRead::Found { fields, position }) => ReadOutcome::Found {
                 fields,
                 reflects: reflects(Some(position)),
             },
-            Ok(ReadReply::Absent { position }) => ReadOutcome::Absent {
+            Ok(HeardRead::Absent { position }) => ReadOutcome::Absent {
                 reflects: reflects(position),
             },
+            Ok(HeardRead::Refused) => failed(FailureCode::ReadRefused),
+            Ok(HeardRead::Undecided) => failed(FailureCode::PolicyEngine),
             Err(_) => failed(FailureCode::Runtime),
         },
         CallEnded::HandlerFailed => failed(FailureCode::Store),
@@ -166,35 +183,62 @@ pub fn read_outcome(actor: &str, ended: CallEnded<'_>) -> ReadOutcome {
     }
 }
 
-/// What a machine replies to a read, on the log as it stood in that handler.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a machine replies to a read, on the log as it stood in that handler. Record data is in it only as what the
+/// read door minted.
+#[derive(Debug)]
 pub(crate) enum ReadReply {
-    Found {
-        fields: BTreeMap<Name, Value>,
-        /// The last position of the log.
-        position: u64,
-    },
+    Found(AuthorizedRead),
     /// The log holds no such record, and this is its last position, if it holds any.
-    Absent { position: Option<u64> },
+    Absent {
+        position: Option<u64>,
+    },
+    Refused,
+    /// Why goes only to telemetry.
+    Undecided,
 }
 
 impl ReadReply {
+    pub(crate) fn of(minted: Minted) -> Self {
+        match minted {
+            Minted::Read(read) => Self::Found(read),
+            Minted::Refused => Self::Refused,
+            Minted::Undecided { .. } => Self::Undecided,
+        }
+    }
+
     pub(crate) fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
         match self {
-            Self::Found { fields, position } => {
+            Self::Found(read) => {
                 out.push(b'f');
-                write_u64(*position, &mut out);
-                write_value(&Value::Record(fields.clone().into()), &mut out)?;
+                write_u64(read.position(), &mut out);
+                write_value(&Value::Record(read.fields().clone().into()), &mut out)?;
             }
             Self::Absent { position } => {
                 out.push(b'n');
                 put_position(*position, &mut out);
             }
+            Self::Refused => out.push(b'x'),
+            Self::Undecided => out.push(b'u'),
         }
         Ok(out)
     }
+}
 
+/// A read's reply as its caller's side hears it.
+enum HeardRead {
+    Found {
+        fields: BTreeMap<Name, Value>,
+        position: u64,
+    },
+    Absent {
+        position: Option<u64>,
+    },
+    Refused,
+    Undecided,
+}
+
+impl HeardRead {
     fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let malformed = |reading| MachineError::from(InputError::Malformed { reading });
         let mut reader = Reader::over(bytes);
@@ -212,6 +256,8 @@ impl ReadReply {
             b'n' => Self::Absent {
                 position: read_position(&mut reader)?,
             },
+            b'x' => Self::Refused,
+            b'u' => Self::Undecided,
             _ => return Err(malformed("a read's reply")),
         };
         reader.finished()?;

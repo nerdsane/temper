@@ -40,6 +40,10 @@ pub enum Decision {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Who {
     Caller(CallerKind),
+    /// An agent of this kind (S-AUTH-08). A permit holds only for an agent known to be of it. A forbid holds as
+    /// well for an agent whose kind is unknown, which could be this one, so an absent kind never widens what a
+    /// caller may do. Neither holds for a caller who is no agent.
+    AgentOfKind(Name),
     Group(GroupRef),
     Role(RoleRef),
     /// The app behind an import's alias, so a receiver can permit one sender.

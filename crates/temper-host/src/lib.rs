@@ -2,6 +2,8 @@
 //! context. The runtime gives one handler at a time, the transaction, the fence and the timers.
 #![forbid(unsafe_code)]
 
+pub mod door;
+pub mod node;
 pub mod scope;
 
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
@@ -9,8 +11,11 @@ use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
 use temper_kernel::scope::{InputError, RunningScope};
+use temper_kernel::served::NodeBundles;
 
 use crate::scope::{name_under, running_scope};
+
+pub mod node_task;
 
 /// A machine as the runtime sees it, made by what `M` says.
 pub struct Hosted<M: temper_kernel::MakesMachine>(M::Machine);
@@ -51,7 +56,10 @@ impl Txn for HandlerTxn<'_> {
         self.ctx.delete(key).map_err(MachineError)
     }
     fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
-        self.ctx.list_page(prefix, start, most).map_err(MachineError)
+        self.ctx
+            .list_page(prefix, start, most)
+            .map(|page| page.rows)
+            .map_err(MachineError)
     }
     /// A name a machine writes is bare, and the handle says what it sits under.
     fn send(&mut self, to: &str, id: u64, body: Vec<u8>) {
@@ -70,12 +78,29 @@ impl Txn for HandlerTxn<'_> {
 }
 
 impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
-    async fn activate(ctx: &mut Ctx) -> Result<Self, String> {
+    /// What this node's program started it with.
+    type Given = NodeBundles;
+
+    async fn activate(given: &NodeBundles, ctx: &mut Ctx) -> Result<Self, String> {
         let mut machine = M::machine();
         let mut txn = HandlerTxn::new(ctx);
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
+        if let Ok(RunningScope::Actor(actor)) = &txn.scope {
+            machine.serves(given.held(&actor.app()));
+        }
         machine.start(&mut txn).map_err(|e| e.0)?;
+        let running = txn.scope.clone().ok();
+        machine
+            .recovered(running.as_ref(), &mut txn)
+            .map_err(|why| why.word().to_owned())?;
         Ok(Self(machine))
+    }
+    /// What this start's read through the read door came to, which is what its node reports it by.
+    fn said_at_start(&self) -> Vec<u8> {
+        match self.0.read_at_start() {
+            Ok(read) => vec![read.said()],
+            Err(why) => why.word().as_bytes().to_vec(),
+        }
     }
     async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         self.0.handle(&message, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)

@@ -33,12 +33,14 @@ use temper_ir::kinds::{App, KINDS};
 use temper_ir::limits::Milliseconds;
 use temper_ir::schema::InputSource;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
-use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving};
-use temper_kernel::log::LOG_PREFIX;
+use temper_kernel::commit::{
+    CommitCause, CommitKey, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving, fire_key,
+};
+use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_quint::Reason;
 use temper_quint::library::TEXT as LIBRARY;
-use temper_step::TransitionTable;
+use temper_step::{Planned, TransitionTable};
 
 const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
@@ -703,6 +705,8 @@ fn show_refusal(reason: &RefusedFor, turn: &dyn Fn(&str) -> String) -> String {
         RefusedFor::RuleUnreadable { rule, why } => format!("rule {} unreadable: {}", turn(rule.as_str()), quoted_words(why, turn)),
         RefusedFor::EffectCannotApply { effect } => format!("effect {} cannot apply", turn(effect.as_str())),
         RefusedFor::CouldNotRun { why } => format!("could not run: {}", quoted_words(why, turn)),
+        RefusedFor::PolicyRefused => "policy refused".to_string(),
+        RefusedFor::EngineError { why } => format!("engine error: {}", quoted_words(why, turn)),
         RefusedFor::NoKey => "no key".to_string(),
         RefusedFor::KeyConflict => "key conflict".to_string(),
         RefusedFor::RecordMoved => "record moved".to_string(),
@@ -758,6 +762,48 @@ fn serving() -> Serving {
     }
 }
 
+/// The timer a walk's fires come from, by a name no rename touches.
+const FIRE: &str = "fire";
+
+/// A commit in the log that arms this move's fire, due by now and writing nothing, and the move as that arming
+/// fires it. A delivery with no arming fires nothing, so a walk's fire would show nothing of the path it is here
+/// for. The commit is the fixture's, so it goes into the rows behind the seam and crosses nothing the trace reads.
+fn armed_in_the_log(one: &MoveRequest, rows: &mut Rows<'_>) -> Result<MoveRequest, String> {
+    let timer = Name::parse(FIRE).map_err(|why| format!("{why:?}"))?;
+    let armed_at = u64::try_from(rows.rows.len()).map_err(|why| format!("{why:?}"))?;
+    let due = Time(Int::from_i128(i128::from(rows.now)));
+    let arming = CommitRecord {
+        position: armed_at,
+        action: one.action.clone(),
+        cause: CommitCause::Move(Cause::Request),
+        principal: one.principal.clone(),
+        commit_time: due.clone(),
+        written: Vec::new(),
+        key: CommitKey::Caller(format!("a walk's arming {armed_at}")),
+        params_digest: Vec::new(),
+        bundle: serving().bundle,
+        control_position: serving().control_position,
+        platform_positions: Vec::new(),
+        follow_ons: vec![Planned::ArmTimer {
+            timer: timer.clone(),
+            at: Value::Time(due.clone()),
+            input: BTreeMap::new(),
+        }],
+        follow_on_keys: vec![CommitKey::Kernel(format!("a walk's fire {armed_at}").into_bytes())],
+        next_due: Some(due),
+        trace_context: Vec::new(),
+        refused: None,
+        fired: None,
+        caused_by: None,
+    };
+    let row = arming.to_row().map_err(|why| format!("{why:?}"))?;
+    rows.rows.insert(log_key(armed_at), row);
+    Ok(MoveRequest {
+        key: fire_key(armed_at, &timer),
+        ..one.clone()
+    })
+}
+
 /// One walk on the real machine. `turn` says a name the way the trace to compare with does.
 fn run_walk(app: &App, steps: &[Step], turn: &dyn Fn(&str) -> String) -> Result<Trace, String> {
     let mut machine = MoveMachine::new(TransitionTable::new(app.clone()), serving());
@@ -780,11 +826,12 @@ fn run_walk(app: &App, steps: &[Step], turn: &dyn Fn(&str) -> String) -> Result<
                 machine.handle(&bytes, &mut rows).and_then(|reply| MoveReply::from_bytes(&reply))
             }
             Cause::TimerFire => {
+                let fire = armed_in_the_log(&step.request, &mut rows)?;
                 let timer = DueTimer {
-                    name: "fire".to_string(),
+                    name: FIRE.to_string(),
                     deadline_ms: rows.now,
                     attempt: 0,
-                    payload: step.request.to_bytes().map_err(|why| format!("{why:?}"))?,
+                    payload: fire.to_bytes().map_err(|why| format!("{why:?}"))?,
                 };
                 machine.on_timer(&timer, &mut rows).map(|()| MoveReply::Applied { position: 0 })
             }

@@ -83,7 +83,7 @@ pub struct Name(String);
 
 impl Clone for Name {
     fn clone(&self) -> Self /*~ named copy ~*/
-    /*~ ensures copy@ == self@, ~*/ {
+    /*~ ensures copy == *self, copy@ == self@, ~*/ {
         Self(self.0.clone())
     }
 }
@@ -656,7 +656,7 @@ impl Int {
             None => (false, text),
         };
         let bytes = digits.as_bytes();
-        let is_zero = bytes == b"0";
+        let is_zero = matches!(bytes, [b'0']);
         if bytes.is_empty() || (bytes.first() == Some(&b'0') && !is_zero) || (negative && is_zero) {
             return Err(refused);
         }

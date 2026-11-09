@@ -27,19 +27,17 @@ pub enum Unit {
     Levels,
 }
 
-/*~ } ~*/
+/*~ verus! { ~*/
 
 //@ } // verus!
 
 /// An amount in one unit, which only a limit in that unit can be asked about.
 pub trait Amount: Copy + PartialOrd {
-    const UNIT: Unit;
+    fn unit() -> Unit;
     fn get(self) -> u64;
 }
 
 //@ verus! {
-
-/*~ verus! { ~*/
 
 /// A number of bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -64,7 +62,9 @@ pub struct Levels(pub u64);
 macro_rules! amount {
     ($name:ident) => {
         impl Amount for $name {
-            const UNIT: Unit = Unit::$name;
+            fn unit() -> Unit {
+                Unit::$name
+            }
             fn get(self) -> u64 {
                 self.0
             }
@@ -78,8 +78,6 @@ amount!(Count);
 amount!(Levels);
 
 //@ verus! {
-
-/*~ verus! { ~*/
 
 /// Why a limit is what it is. A number with none of these reasons is an invented limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,9 +98,25 @@ pub struct Limit<A> {
     reason: Reason,
 }
 
-/*~ } ~*/
-
 //@ } // verus!
+
+impl<A: Amount> Limit<A> {
+    /// The amount, if this limit allows it, or else the typed refusal to show.
+    pub fn within(&self, amount: A) -> Result<A, LimitReached> {
+        if amount > self.value {
+            return Err(LimitReached {
+                resource: self.resource,
+                unit: A::unit(),
+                limit: self.value.get(),
+                amount: amount.get(),
+                reason: self.reason,
+            });
+        }
+        Ok(amount)
+    }
+}
+
+/*~ } ~*/
 
 impl<A: Amount> Limit<A> {
     /// Only an amount has a unit, so `Limit<u64>` can't be made.
@@ -124,20 +138,6 @@ impl<A: Amount> Limit<A> {
 
     pub const fn reason(&self) -> Reason {
         self.reason
-    }
-
-    /// The amount, if this limit allows it, or else the typed refusal to show.
-    pub fn within(&self, amount: A) -> Result<A, LimitReached> {
-        if amount > self.value {
-            return Err(LimitReached {
-                resource: self.resource,
-                unit: A::UNIT,
-                limit: self.value.get(),
-                amount: amount.get(),
-                reason: self.reason,
-            });
-        }
-        Ok(amount)
     }
 }
 
@@ -191,6 +191,29 @@ pub const MOVE_WORK: Limit<Count> = Limit::new(
     Reason::Attack("a spec whose fold doubles a value until the node runs out of memory"),
 );
 
+/// How deep a value in one policy request may nest. What goes deeper never reaches the evaluator, and ends
+/// the move with an engine error (S-AUTH-11).
+pub const POLICY_REQUEST_DEPTH: Limit<Levels> = Limit::new(
+    "nesting of one policy request",
+    Levels(32),
+    Reason::Attack("a nested input that once aborted the process every tenant shared"),
+);
+
+/// How many values one policy request may hold. What holds more never reaches the evaluator, and ends the
+/// move with an engine error (S-AUTH-11).
+pub const POLICY_REQUEST_VALUES: Limit<Count> = Limit::new(
+    "values in one policy request",
+    Count(65_536),
+    Reason::Attack("a request or a record so large that reading it for policy holds a node up"),
+);
+
+/// The most one policy evaluation may spend, whatever an app's budget says (S-AUTH-11).
+pub const POLICY_WORK: Limit<Count> = Limit::new(
+    "work of one policy evaluation",
+    Count(16_777_216),
+    Reason::Attack("a request built to hold a node in policy evaluation"),
+);
+
 /// How many tokens the Quint parser may read again, past the file's one pass, while it looks for the reading
 /// Quint's own parser takes. A file of any size that people write takes far less, since a dead end lies near
 /// the token that caused it. A file built so that each of its readings dies at its end takes the square of
@@ -199,6 +222,22 @@ pub const QUINT_TOKENS_READ_AGAIN: Limit<Count> = Limit::new(
     "tokens the Quint parser reads again",
     Count(4_194_304),
     Reason::Attack("a Quint file built so that every reading of it dies at its end"),
+);
+
+/// How long what a request presents may be. It is read before its signature is checked, so what it costs to read
+/// is what anyone at all can make a node spend (S-AUTH-02).
+pub const PRESENTED_BYTES: Limit<Bytes> = Limit::new(
+    "what a request presents as its credential",
+    Bytes(16_384),
+    Reason::Attack("a credential made long so that reading it costs more than refusing it should"),
+);
+
+/// How many keys one issuer's set may hold: its current key and those on their way in or out (S-AUTH-02). Every
+/// verification looks in the set, and every fold of its log reads it.
+pub const ISSUER_KEYS: Limit<Count> = Limit::new(
+    "keys in one issuer's set",
+    Count(16),
+    Reason::Attack("a key set made long so that every verification, and every fold of its log, costs more"),
 );
 
 //@ verus! {
@@ -282,13 +321,15 @@ impl Below {
     }
 }
 
-/*~ } ~*/
-
 //@ } // verus!
 
 impl DepthLeft {
     /// All of a limit's levels, for the outermost call.
-    pub const fn of(limit: Limit<Levels>) -> Self {
+    pub const fn of(limit: Limit<Levels>) -> Self /*~ named all ~*/
+    /*~
+        ensures
+            all.levels() == limit.levels(),
+    ~*/ {
         Self {
             limit,
             left: limit.value.0,
@@ -300,6 +341,17 @@ impl DepthLeft {
         Below(Self::of(limit))
     }
 }
+
+impl Limit<Levels> {
+    /*~
+    /// How many levels this limit gives.
+    pub closed spec fn levels(self) -> nat {
+        self.value.0 as nat
+    }
+    ~*/
+}
+
+/*~ } ~*/
 
 /// How many nodes the skin may write while it lowers one spec, helpers inlined. A helper that uses its
 /// argument twice doubles what it is given, so a short file could ask for more than the admission's memory
@@ -479,7 +531,7 @@ pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
 /// accepts, and `small-checker-` with this number is what the checker calls itself.
 pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     "version of the proof checker",
-    Count(2),
+    Count(3),
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
 );
 
@@ -488,7 +540,7 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(3),
+    Count(4),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 
@@ -525,6 +577,64 @@ pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
     "the window a dedup entry and a history read last",
     Milliseconds(2_592_000_000),
     Reason::Spec("S-LOG-10: the one 30-day history window, which dedup shares"),
+);
+
+/// How long the kernel waits before its first resend of an effect. Each next wait is twice the last.
+pub const EFFECT_FIRST_RESEND_WAIT: Limit<Milliseconds> = Limit::new(
+    "the wait before an effect's first resend",
+    Milliseconds(1_000),
+    Reason::Spec("S-WORK-07: an effect is resent at a stated backoff"),
+);
+
+/// The longest wait between two attempts of one effect, before its jitter.
+pub const EFFECT_LONGEST_WAIT: Limit<Milliseconds> = Limit::new(
+    "the longest wait between an effect's attempts",
+    Milliseconds(21_600_000),
+    Reason::Spec("S-WORK-07: an effect is resent at a stated backoff, so a long outage costs few attempts"),
+);
+
+/// How long after its commit an effect may begin an attempt, three days, well inside the dedup window, so no attempt
+/// outlives v2's record of its key, and with its waits that is some 25 attempts.
+pub const EFFECT_RETRY_SPAN: Limit<Milliseconds> = Limit::new(
+    "how long after its commit an effect's attempts may begin",
+    Milliseconds(259_200_000),
+    Reason::Spec("S-WORK-07: retries stop at a stated bound inside the dedup window, and then the effect ends unknown"),
+);
+
+const _: [(); 1] = [(); if EFFECT_RETRY_SPAN.value().0 < HISTORY_WINDOW.value().0 {
+    1
+} else {
+    0
+}];
+
+/// How long a holder gives its node's outside work to take the next step of a pending effect before its wake-up
+/// comes due, on top of the destination's deadline where one is running. It is what a lost node's pending effect waits.
+pub const EFFECT_WAKE_AFTER: Limit<Milliseconds> = Limit::new(
+    "how long an effect's next step may wait before its actor wakes",
+    Milliseconds(30_000),
+    Reason::Spec("S-WORK-01: a machine's wake-up behind pending work lets a takeover see it with nothing else asking"),
+);
+
+/// How many times a node's outside work asks its actor to journal what it knows, before leaving that to the next
+/// holder's unknown.
+pub const EFFECT_JOURNAL_ASKS: Limit<Count> = Limit::new(
+    "asks to journal an attempt's end",
+    Count(3),
+    Reason::Resource("what a node cut off from its actor's holder spends before that attempt ends unknown"),
+);
+
+/// How long a node waits to ask the cluster's log again when what it asked at boot came to nothing.
+pub const BOOT_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
+    "a wait to ask the cluster's log again at boot",
+    Milliseconds(1_000),
+    Reason::Spec("S-CLUSTER-02: a first start that met a node's own recovery still records its issuer"),
+);
+
+/// How long a node waits for a reply to what it asked at boot before it asks again. A late reply still counts.
+pub const BOOT_ASK_LASTS: Limit<Milliseconds> = Limit::new(
+    "a wait for a reply from the cluster's log at boot",
+    Milliseconds(30_000),
+    Reason::Spec("S-CLUSTER-02: a call can end in no reply, and a first start must still end"),
 );
 
 /// How many times a timer's delivery that could not run is tried again before the host gives up on it. With the host's

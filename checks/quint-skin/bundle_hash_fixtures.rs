@@ -9,13 +9,14 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use temper_admission::gate::{bundle_hash, verdict_on};
-use temper_check::loader::{Admitted, BundleFile, generate_marked_part, load};
+use temper_check::loader::{Admitted, BundleFile, LoadRefusal, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::encoding::IR_VERSION;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::Milliseconds;
 use temper_ir::verdict_record::{Basis, THIS_RELEASE, VerdictKey, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load};
+use temper_quint::{Reason, Refusal};
 
 const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
@@ -37,6 +38,12 @@ module routes_as_records {
   import temper.* from \"./temper\"
   import route_record as route_record
 }
+";
+/// The app module's lines that hold a route where no form looks.
+const A_LIST_OF_DOORS_NO_FORM_READS: &str = "  import route_record as route_record
+  pure val doors_not_read: List[DoorDecl] = [
+    RouteDoor({ name: \"in\", path: \"/in\", verifier: \"hmac\", key: \"k\", move: \"go\" }),
+  ]
 ";
 
 fn file(path: &str, text: &str) -> BundleFile {
@@ -117,13 +124,16 @@ fn main() -> ExitCode {
     if !base.ir.doors.iter().any(|door| matches!(door, Door::Route(_))) {
         broken.push("the route the spec declares is not in the IR".to_string());
     }
-    let not_read = spec.replacen("pure val doors: List[DoorDecl] = [", "pure val doors_not_read: List[DoorDecl] = [", 1);
-    match loaded(&not_read) {
-        Ok(admitted) if admitted.ir.doors.iter().any(|door| matches!(door, Door::Route(_))) => {
+    // In a spec nothing else names a door in, so all there is to refuse is that no form reads the list.
+    let not_read = A_RECORD_CALLED_ROUTE.replacen("  import route_record as route_record\n", A_LIST_OF_DOORS_NO_FORM_READS, 1);
+    match generate_marked_part(&not_read).map(|text| load(&[file("spec.qnt", &text)], &CEILINGS)) {
+        Ok(Err(LoadRefusal::Spec(Refusal { reason: Reason::UnusedDeclaration, .. }))) => {}
+        Ok(Ok(admitted)) if admitted.ir.doors.iter().any(|door| matches!(door, Door::Route(_))) => {
             broken.push("a route exists with no `doors` declaring it".to_string());
         }
-        Ok(_) => broken.push("a list of doors no form reads is accepted and ignored".to_string()),
-        Err(_) => {}
+        Ok(Ok(_)) => broken.push("a list of doors no form reads is accepted and ignored".to_string()),
+        Ok(Err(refusal)) => broken.push(format!("a list of doors no form reads is refused for something else: {refusal:?}")),
+        Err(refusal) => broken.push(format!("a list of doors no form reads has no marked part to write: {refusal:?}")),
     }
     let record_called_route = generate_marked_part(A_RECORD_CALLED_ROUTE)
         .map_err(|refusal| format!("{refusal:?}"))
@@ -135,6 +145,7 @@ fn main() -> ExitCode {
     }
 
     println!("bundle-hash: not yet: the lowered IR's bytes in the hash, and the IR's one decoder, which wait on S-IR-03's encoder of the whole App");
+    println!("bundle-hash: not yet: an approval and a deploy naming the hash and applying to no other, which wait on S-POLICY-05's approvals and S-EVOLVE-03's deploy move");
     if broken.is_empty() {
         println!("bundle-hash: fixtures ok");
         return ExitCode::SUCCESS;
@@ -156,7 +167,7 @@ fn verdicts_name_the_hash(spec: &str, other_spec: &str, broken: &mut Vec<String>
     if judged.key.bundle != one {
         broken.push(format!("a verdict names {}, and the bundle's hash is {one}", judged.key.bundle));
     }
-    // What a passing verdict comes to, since no real one passes until the verifier lands.
+    // What a passing verdict comes to, since no real one passes until every step has landed.
     let admitting = VerdictRecord {
         key: VerdictKey {
             bundle: one.clone(),
