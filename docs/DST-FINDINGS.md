@@ -359,11 +359,11 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 58. An empty record id read as an outage
 
-- **Scenario:** none on main. Used as a user, `docs/used-as-a-user/user-first-time.md`: `POST /apps/<id>/tdata/Loan('')/App.lend` and `GET /apps/<id>/tdata/Loan('')` on a real `temper-serve`, 503 each. `an_id_is_held_at_its_route`, on the local branch `work/uft-red` (d52597c8), asks the same through the production API, and its red is not taken yet.
+- **Scenario:** `what_is_no_id_is_no_outage` seed 0, through the production API. Used as a user first, `docs/used-as-a-user/user-first-time.md`: `POST /apps/<id>/tdata/Loan('')/App.lend` and `GET /apps/<id>/tdata/Loan('')` on a real `temper-serve`, 503 each, at d638a821 and again at 18c715b1.
 - **Found at:** d638a821.
-- **Wrong:** S-IR-05's default says a read on an invalid id is absent with its code before any store is asked, so it never reads as an outage, and a first move naming one is refused with a typed reason. An empty id was told to come back later. The route keeps a record's id as text (`record_of` in `crates/temper-api/src/route.rs`) and names an actor by it, and the kernel's `names_an_invalid_id` answers only a read that reaches a machine. Where the 503 came from was not looked into.
+- **Wrong:** S-IR-05's default says a read on an invalid id is absent with its code before any store is asked, so it never reads as an outage, and a first move naming one is refused with a typed reason. An empty id was told to come back later. The route kept a record's id as text (`record_of` in `crates/temper-api/src/route.rs`), and the API made it an `OpaqueId` by `new`, which gives an invalid one no bytes, so the request the kernel got did not read.
 - **Where:** our code.
-- **Fixed:** open.
+- **Fixed:** this push: the route parses the id with `OpaqueId::parse`, so what is no id is an undeclared route, and no store is asked. `an_id_is_held_at_its_route`, on the local branch `work/uft-red`, also asks that a read of an id at `RECORD_ID`'s limit answers `no_such_record`, and it answers 503 in the simulator too, red at 1406620b: that waits on finding 59.
 
 ## 59. A record id within its limit can't be stored on a real disk, and the store retries it without end
 
@@ -437,7 +437,38 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel/src/served.rs`, since fb8c055f.
 - **Fixed:** in the push that adds this line. The door decides under the grants the node has adopted, and until it has adopted any it starts following them and sends the request to the actor, which says it hasn't heard them yet.
 
-## 62. A platform log took a second write under one key, and told another write the first one's receipt
+## 74. A move's answer names no chain head
+
+- **Scenario:** `a_receipt_names_its_head` seed 0, red at 1406620b, on the local branch `work/uft-red`: `a move's answer names no chain head: {"actor":"...-Note-n1","position":0,"chain_head":"", ...}`. Used as a user on a real `temper-serve` at 18c715b1: every `"mark":"recorded"` and `"mark":"replayed"` answer said `"chain_head":""`, while each read named a head.
+- **Found at:** 1406620b.
+- **Wrong:** S-LOG-07 says every receipt names the chain head at the position it reflects, so an owner's tool has something to keep. A move's answer goes out through `naming_its_head` (`crates/temper-kernel/src/commit.rs`), which asks `head_at` for the commit's row, and the API's `head_text` reads none. Where the head is lost was not found.
+- **Where:** our code.
+- **Fixed:** open.
+
+## 75. A node served a version its app's owner was refused, and named the old one
+
+- **Scenario:** none. Used as a user on a real `temper-serve` at 18c715b1.
+- **Found at:** 18c715b1.
+- **Wrong:** `POST /apps/<id>/bundles` with a second admitted version of an app with records answered 422 `new_version_not_checked_yet`. A node then started with `--app <prefix> <that hash> <its verdicts>` served it: a `renew` the first version's guard refuses went through at position 3, and the next was refused with the second version's sentence. Each answer said `"bundle":"445b391d..."`, the first version's hash. So what a node runs is what its command line names, whatever the app's log says was deployed, and a receipt names a bundle that didn't decide it.
+- **Where:** our code: `temper-serve`'s `--app`, and what a node loads beside the app's pointer.
+
+## 76. A program's id that is no text made a person
+
+- **Scenario:** `a_program_id_that_is_no_text_is_no_person` seed 0, in `scenarios/read/real-app-inputs/RED.md`. Used as a user, `docs/used-as-a-user/user-team.md`.
+- **Found at:** 63b8ed80, as a user, and again at a2a55cb3 (main's 60f66b38), where the scenario went red.
+- **Wrong:** under a binding that signs people in, a credential its issuer signed whose `client_id` was `7`, `null`, a list or an object was read as the person its subject names, where S-AUTH-02 says no person is the default. On a real node it read every field of a loan only people read, and made `take_out`, which only the borrower in person may make. `text_in` in `crates/temper-kernel/src/presentation.rs` reads a claim that is no text as no claim, so `CallerDoor::found` saw no client id. Left as it was: an `agent_kind` that is no text is no kind, which `a_kind_comes_from_its_credential_alone` holds, so a forbid on that kind doesn't reach such a program, though no permit of the kind does either.
+- **Where:** our code.
+- **Fixed:** in the push that adds this line: a `client_id` that is there and is no text makes no presentation, so the caller hears `401 malformed`.
+
+## 77. A pending decision was taken for what the app doesn't declare
+
+- **Scenario:** none. Used as a user, `docs/used-as-a-user/user-team.md`.
+- **Found at:** 63b8ed80, and again at a2a55cb3.
+- **Wrong:** `POST /apps/<id>/decisions` took `{"action":"nonesuch","record":"there"}`, `{"read":"Nonesuch","record":"x"}` and `{"action":"ask","record":"not-there"}`, a move its caller may already make, each `200 {"decision":<n>}`. The move route says of the same `nonesuch` "Refused by the app, which declares no nonesuch; nothing in this version would pass. No decision would change this.", so one route files what the other says no decision changes. Nothing answers a decision yet (`docs/NOT-WIRED.md`), so none of these allowed anything.
+- **Where:** our code, the decisions route in `crates/temper-api`. Not looked into further.
+- **Fixed:** open.
+
+## 78. A platform log took a second write under one key, and told another write the first one's receipt
 
 - **Scenario:** `another_move_under_a_key_is_no_second_delivery` seed 0, at 514435c4. An audit of this unit wrote it.
 - **Found at:** 514435c4.
@@ -446,6 +477,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Fixed:** f0593ea2 on the branch `work/platform-logs-and-apps`. A commit's digest covers its input, a log's fold keeps the first commit under a key, its own write again is told that commit's receipt, and every other write under that key is `KeyConflict`, before anything else is looked at. A read writes nothing and stays out of it.
 
 # Part 2: bugs in the DST harness itself
+
+## 73. The simulator's node asks its grants again only on a clock, where a real node asks on each control commit
+
+- **Scenario:** `a_role_given_lets_its_first_move_through` seeds 0 to 4, red on main: "Zoe holds the filer role, and her File on filed-814 at the door was told Refused { reason: PolicyRefused }" at b5e932b4. The trace has moved since its red at a8f6680d, since the door now reads the node's own life (`Cluster::given_of`).
+- **Found at:** b5e932b4, on `work/deploy-board`.
+- **Wrong:** `temper-serve`'s `follow_grants` asks an app's control actor for its grants again on each commit of it that the node confirms. The simulator's grants turn (`a_grants_turn_on_each_node`) asks only on `FollowedGrants::next_ask`, once `GRANTS_ASK_AGAIN` has passed, so at the door a role given since is read under the grants from before it. The simulator's start and grants turns are a copy of what serve does, as are `LearnedGrants` in both, which follow the grants of an app a node found in its store as it ran.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs`. A fix that asks again on each confirmed control commit was written (e5c89821, on `work/deploy-board`) and not landed, since it grows the copy. dst-fix-prod is replacing the copy with serve's own shell, and this goes with it.
+- **Fixed:** open, until the simulator's node runs serve's grants code.
 
 ## 66. The scenarios of unique keys and of the route never went through a node's door
 
@@ -611,7 +650,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the scenario.
 - **Shown:** those counts, replayed through a look's rule, fail on exactly the seeds and floors the real run did. Replayed with a look of at most 4 seeds, 2 of 1,000 still fail, and with at most 5, none. A probe with `MOST_SEEDS` at 5, every floor as it stands and a 40-minute watch passed 1,000 of 1,000 through `temper-v2 dst` at c66f35bb and at 0815ff12.
 - **Fixed:** on Sesh's ruling, a look of this scenario runs at most 5 seeds, every floor as it stands, under a new red at ee220399. The 20-minute watch stays, and with finding 50's ceiling no seed of 1,000 comes near it. Its floors, which 3dd5cb99 and ce22a7db had lowered to fit bad seeds, are back at ANSWERED 320, RECEIPTS 160 and KILLED_IN_RECOVERY 11 at 141ddbbe, and none of 1,000 seeds fails on them.
-- **Also met:** `answers_hold_under_heavy_load` seeds 114 and 115 at 982abebf, the same way: their three seeds answered 167 and 186 a run, against a floor of 190. Its looks stay at 3 seeds as ruled, and its floors stand. The gate at 7be71e1a failed on seeds 39, 114 and 115 of it, with no reason kept. It now runs 4 times the bucket's ceiling (finding 50), 28,000 steps and 128 last asks, and at 7410524e none of 1,000 seeds fails, those three among them.
+- **Also met:** `answers_hold_under_heavy_load` seeds 114 and 115 at 982abebf, the same way: their three seeds answered 167 and 186 a run, against a floor of 190. Its looks stay at 3 seeds as ruled, and its floors stand. The gates at 7be71e1a and a24e6008 failed on seeds 39, 114 and 115 of it, both before the ceiling: at 7be71e1a they answered about 187, 142 and 160 a run over 3 seeds, under the floor of 190, and nothing in a log was lost. It now runs 4 times the bucket's ceiling (finding 50), 28,000 steps and 128 last asks, and at 7410524e none of 1,000 seeds fails, those three among them.
 
 ## 44. An image read in one run changed what the next run wrote to disk
 
@@ -653,6 +692,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator.
 - **Fixed:** 7410524e, for the heavy scenarios: `Options::bucket_ceiling`, 1 by default so no other schedule moves, divides each ordinary move of time. Both ask for 4, about 120 requests a simulated second, the least at which the stops above went, and still far under a real bucket. Every other scenario keeps the old ceiling, so what they see of a busy bucket is still this.
 - **Shown, with it:** 1,000 seeds of each at 7410524e, each with its floors as first set: none failed. `answers_hold_under_heavy_load`, at most 3 seeds a look, took more than one on 14. `timers_fire_once_under_heavy_load`, at most 5, took more than one on 127. Seeds 114 and 115 of the first, and 567, 705, 868, 255 and 995 of the second, pass. Stops after the faults fell to about 0.5 a run. The last arming ended 12.6 minutes after the asking stopped at most, so the 20-minute watch stands.
+
+## 72. The turn audit reads an overdue timer's pace as a broken turn
+
+- **Scenario:** `timers_fire_once_under_heavy_load` at ad900b58 on main, 25 of 200 seeds: 17, 20, 30, 31, 34, 42, 48, 56, 58, 65, 70, 94, 96, 106, 108, 116, 133, 136, 137, 141, 145, 157, 161, 169 and 184, each `two messages ran in a row on load-N-M while a timer was due`. Main is red on these until Sesh answers.
+- **Found at:** ad900b58, the first commit with both 7410524e, the bucket's ceiling for heavy scenarios (finding 50), and e2f2b16b, the pace for overdue timers (B-10). With only the ceiling, at 7410524e, 1,000 seeds passed. With only the pace, the gate at a24e6008 failed only `answers_hold_under_heavy_load`.
+- **Wrong:** at the ceiling a node starts more than 8 of an app's overdue fires a second, so B-10's pace turns an overdue timer away and, as e2f2b16b says, lets a waiting message go first. The vendored turn audit, `vendor/temperd/crates/dst/src/timers_audit.rs` `turns`, still holds that a message and a due timer take turns, so it fails the run. Nothing was lost and nothing starved: the timer runs at its next look.
+- **Where:** the simulator, in the vendored harness's audit, which e2f2b16b didn't change.
+- **Fixed:** open, for Sesh, since a fix changes what a check accepts. On branch `scratch/pace-audit`, 1bb6f546: the core says for itself when the pace let a message by (`View::let_by_pace`), and the audit allows that turn and no other. 03525ac9 plants a starved timer with no pace behind it (`plants/S-WORK-03/messages-always-go-ahead-of-a-due-timer.patch`), which the audit must still fail. The scenario's load stays as it is.
 
 # Not sorted
 

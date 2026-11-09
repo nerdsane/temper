@@ -299,8 +299,8 @@ struct Reached {
     ended_unknown: usize,
 }
 
-fn walk(size: &str, seed: u64, reached: &mut Reached) -> Result<(), String> {
-    let m = Board::at(size, &[], None).ok_or("no such size")?;
+fn walk(size: &str, seed: u64, without: Option<&'static str>, reached: &mut Reached) -> Result<(), String> {
+    let m = Board::at(size, &[], without).ok_or("no such size")?;
     let mut s = m.init_states().remove(0);
     let mut real = Real::new().map_err(|why| format!("{why:?}"))?;
     let mut random = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
@@ -339,20 +339,30 @@ fn walk(size: &str, seed: u64, reached: &mut Reached) -> Result<(), String> {
     Ok(())
 }
 
-fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() != Some("walk") {
-        eprintln!("usage: board-tie walk");
-        return ExitCode::from(2);
-    }
+/// Every walk at every size, on the model with this rule out or none.
+fn walks(without: Option<&'static str>) -> Result<Reached, String> {
     let mut reached = Reached::default();
     for size in SIZES {
         for seed in 1..=WALKS {
-            if let Err(why) = walk(size, seed, &mut reached) {
-                println!("board-tie: {why}");
-                return ExitCode::from(1);
-            }
+            walk(size, seed, without, &mut reached)?;
         }
     }
+    Ok(reached)
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) != Some("walk") {
+        eprintln!("usage: board-tie walk [rule ...]");
+        return ExitCode::from(2);
+    }
+    let reached = match walks(None) {
+        Ok(reached) => reached,
+        Err(why) => {
+            println!("board-tie: {why}");
+            return ExitCode::from(1);
+        }
+    };
     let Reached { steps, landed, deploys, conflicts, ended_unknown } = reached;
     // Walks that never got there would agree with anything.
     if deploys < 100 || conflicts < 10 || ended_unknown < 10 {
@@ -362,5 +372,21 @@ fn main() -> ExitCode {
     println!(
         "board-tie: {WALKS} walks at each of {SIZES:?}, {steps} steps, {landed} rows landed, {deploys} deploys, {conflicts} conflicts, {ended_unknown} ends of a holder gone, the model and the machine at one on each"
     );
-    ExitCode::SUCCESS
+    // Each rule named is taken out of the model in turn, and the walks must find the two apart, so a rule named is one they
+    // hold the code to.
+    let mut failed = false;
+    for named in &args[1..] {
+        let Some(rule) = model::RULES.iter().find(|rule| rule.name == named.as_str()) else {
+            println!("board-tie: {named} is no rule of the model");
+            return ExitCode::from(1);
+        };
+        match walks(Some(rule.name)) {
+            Ok(_) => {
+                println!("board-tie: without {named}, the walks found the model and the machine at one: they don't hold the code to it");
+                failed = true;
+            }
+            Err(why) => println!("board-tie: without {named}: {}", why.lines().next().unwrap_or_default()),
+        }
+    }
+    if failed { ExitCode::from(1) } else { ExitCode::SUCCESS }
 }
