@@ -2161,7 +2161,7 @@ impl<M: MakesMachine> Sim<M> {
                     found_own: found.is_some_and(|found| recording::is_own_record(found, &activation)),
                     node,
                     epoch: activation.epoch,
-                    actor: activation.actor,
+                    actor: scenario_name(&activation.actor),
                 })
             }
             Output::Engine(EngineOutput::Owner(Effect::Restore(activation))) => Some(Event::RestoreBegan {

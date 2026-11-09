@@ -5,7 +5,7 @@
 //! A timer's firing is taken from the very table its row is in, so the row can't say a commit set it. So
 //! a firing is held against what was seen here: the settings that showed after a rollback, and did not
 //! show when that run began.
-use crate::{Event, Plant};
+use crate::{Event, Plant, scenario_name};
 use std::collections::{BTreeMap, BTreeSet};
 use temper_kernel::Row;
 use temperd_dst::exec::Op;
@@ -62,7 +62,9 @@ impl Runs {
             Step::Report(node, work) => match cluster.report_on_its_way(node, work) {
                 Some(Done::Returned { sends, .. }) => {
                     if let Some(open) = self.open.get_mut(&(node, work)) {
-                        let sent = sends.iter().map(|message| (message.to.clone(), message.body.clone()));
+                        let sent = sends
+                            .iter()
+                            .map(|message| (scenario_name(&message.to), message.body.clone()));
                         open.sends = sent.collect();
                     }
                     None
@@ -126,14 +128,14 @@ impl Runs {
     fn called(actor: &str, program: &[Op]) -> Option<Event> {
         program.iter().find_map(|op| match op {
             Op::Body(body) => Some(Event::Called {
-                actor: actor.to_owned(),
+                actor: scenario_name(actor),
                 body: body.clone(),
             }),
             _ => None,
         })
     }
     fn committing<A: Actor>(&self, node: u64, work: u64, cluster: &Cluster<A>) -> Option<Event> {
-        let actor = cluster.commit_on_its_way(node, work)?.actor.clone();
+        let actor = scenario_name(&cluster.commit_on_its_way(node, work)?.actor);
         let rows = cluster.rows_of_commit_on_its_way(node, work);
         let open = self.open.get(&(node, work));
         let began = open.and_then(|open| open.began.as_ref());
@@ -165,7 +167,7 @@ impl Runs {
             left: left
                 .map(|(key, _)| String::from_utf8_lossy(&key).into_owned())
                 .collect(),
-            actor: open.actor,
+            actor: scenario_name(&open.actor),
         })
     }
 }
