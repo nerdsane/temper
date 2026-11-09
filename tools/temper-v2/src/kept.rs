@@ -8,14 +8,20 @@
 //! commit. A script with no `reads` line runs on every commit, and so does every check under `TEMPER_V2_FRESH`.
 //! `version:<tool>` names a tool outside the tree by what `<tool> --version` says, and `outside:<absolute path>` or
 //! `outside:$VARIABLE` a file or directory outside it by each file's path, size and modification time.
+//!
+//! The passes are kept for the machine, not for one tree, in `~/.temper-v2/kept/<check>/<key>` or in `TEMPER_V2_KEPT`,
+//! so every tree on it with the same inputs takes the pass one of them earned. The key holds the hash of the running
+//! `temper-v2` too, so a tool built elsewhere and run on this tree keeps nothing for this tree's tool. A gate machine
+//! runs only the gate's trees, so what agents' trees keep on theirs never reaches it.
 
 use std::env;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
-use crate::{git, state_dir, structure};
+use crate::{git, structure};
 
 /// What every check reads, whatever it says.
 const ALWAYS: [&str; 6] = [
@@ -35,12 +41,15 @@ pub struct Kept {
 }
 
 impl Kept {
-    /// Keeps this commit's pass. Failing to write it only means the check runs again.
+    /// Keeps this commit's pass. Failing to write it only means the check runs again. Trees beside this one may read
+    /// it as it is written, so it is written whole beside and then moved into place.
     pub fn record(&self, commit: &str) {
-        if let Some(dir) = self.file.parent() {
-            fs::create_dir_all(dir).ok();
+        let Some(dir) = self.file.parent() else { return };
+        fs::create_dir_all(dir).ok();
+        let beside = self.file.with_extension(format!("new-{}", std::process::id()));
+        if fs::write(&beside, format!("{commit}\n")).is_ok() && fs::rename(&beside, &self.file).is_err() {
+            fs::remove_file(&beside).ok();
         }
-        fs::write(&self.file, format!("{commit}\n")).ok();
     }
 }
 
@@ -63,9 +72,27 @@ pub fn lookup(tree: &Path, commit: &str, name: &str, script: &Path) -> Option<Ke
     let text = fs::read_to_string(script).ok()?;
     let reads = reads_of(&text)?;
     let key = key(tree, commit, name, &reads)?;
-    let file = state_dir(tree).ok()?.join("kept").join(name).join(key);
+    let file = store()?.join(name).join(key);
     let passed_at = fs::read_to_string(&file).ok().map(|text| text.trim().to_string());
     Some(Kept { file, passed_at })
+}
+
+/// Where this machine keeps its passes.
+fn store() -> Option<PathBuf> {
+    if let Some(dir) = env::var_os("TEMPER_V2_KEPT") {
+        return Some(PathBuf::from(dir));
+    }
+    Some(PathBuf::from(env::var_os("HOME")?).join(".temper-v2").join("kept"))
+}
+
+/// The hash of the running `temper-v2`, worked out once a run.
+fn tool_hash(tree: &Path) -> Option<String> {
+    static HASH: OnceLock<Option<String>> = OnceLock::new();
+    HASH.get_or_init(|| {
+        let exe = env::current_exe().ok()?;
+        git(tree, &["hash-object", "--no-filters", &exe.to_string_lossy()]).ok()
+    })
+    .clone()
 }
 
 /// The hash of everything the check reads at this commit. Anything it can't name makes it run.
@@ -147,6 +174,7 @@ fn key(tree: &Path, commit: &str, name: &str, reads: &[String]) -> Option<String
         let id = git(tree, &["rev-parse", "--verify", "--quiet", &format!("{commit}:{path}")]);
         text.push_str(&format!("{path} {}\n", id.unwrap_or_else(|_| "absent".to_string())));
     }
+    text.push_str(&format!("temper-v2 {}\n", tool_hash(tree)?));
     let rustc = Command::new("rustc").arg("-vV").current_dir(tree).output().ok()?;
     if !rustc.status.success() {
         return None;
