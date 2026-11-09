@@ -295,6 +295,16 @@ pub fn from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value
     })
 }
 
+/// What a request's value is once its key's type reads it (S-READ-03), for a route that holds no table and hands on
+/// each JSON form as it came: a text as a status, an id or a person. A value that is no form of this type comes back as
+/// it was, for the action's schema to refuse, naming the key, as it does any other.
+pub fn as_its_type(value: Value, expected: &Type) -> Value {
+    let read = to_json(&value, DepthLeft::of(RECURSION))
+        .ok()
+        .and_then(|form| from_json(&form, expected, DepthLeft::of(RECURSION)).ok());
+    read.unwrap_or(value)
+}
+
 /// A field's JSON form: the table's, or for a field that keeps a text form, its number's digits.
 pub fn field_to_json(app: &App, record: &Name, field: &Field, value: &Value) -> Result<Json, LimitReached> {
     if app.keeps_text_form(record, &field.name) {
