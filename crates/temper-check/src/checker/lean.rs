@@ -872,11 +872,8 @@ pub open spec fn flatten_list(op: Op, identity: bool, ts: Seq<Tm>) -> Set<Tm>
 
 /// Lean's `sameUnderAci`.
 pub open spec fn same_under_aci(a: Tm, b: Tm) -> bool {
-    if is_op(a, Op::And) || is_op(b, Op::And) {
-        flatten(Op::And, true, a) == flatten(Op::And, true, b)
-    } else {
-        (is_op(a, Op::Or) || is_op(b, Op::Or)) && flatten(Op::Or, false, a) == flatten(Op::Or, false, b)
-    }
+    ((is_op(a, Op::And) || is_op(b, Op::And)) && flatten(Op::And, true, a) == flatten(Op::And, true, b))
+        || ((is_op(a, Op::Or) || is_op(b, Op::Or)) && flatten(Op::Or, false, a) == flatten(Op::Or, false, b))
 }
 
 /// Lean's `aciNorm`.

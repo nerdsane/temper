@@ -303,21 +303,22 @@ def Term.isApp (h : Head) : Term → Bool
   | .app g _ => g == h
   | _ => false
 
-/-- Whether flattening the `and`s, if either side is one, or else the `or`s, if either side is one,
-gives the same members. Order, nesting and repeats don't matter. -/
+/-- Whether flattening the `and`s, if either side is one, or the `or`s, if either side is one, gives the
+same members. Order, nesting and repeats don't matter, and one side may be the only item of the other's list:
+`(or (and a b) false)` is `(and a b)` under the `or`. -/
 def sameUnderAci (a b : Term) : Bool :=
-  if a.isApp .and || b.isApp .and then sameMembers (flattenAnd a) (flattenAnd b)
-  else (a.isApp .or || b.isApp .or) && sameMembers (flattenOr a) (flattenOr b)
+  ((a.isApp .and || b.isApp .and) && sameMembers (flattenAnd a) (flattenAnd b)) ||
+    ((a.isApp .or || b.isApp .or) && sameMembers (flattenOr a) (flattenOr b))
 
 theorem holds_of_sameUnderAci {sig : Signature} {m : Model sig} {env : Env m} {a b : Term}
     (h : sameUnderAci a b = true) : Holds m env a ↔ Holds m env b := by
   unfold sameUnderAci at h
-  split at h
+  rw [Bool.or_eq_true, Bool.and_eq_true, Bool.and_eq_true] at h
+  rcases h with ⟨_, h⟩ | ⟨_, h⟩
   · obtain ⟨hab, hba⟩ := sameMembers_spec h
     rw [holds_flattenAnd a, holds_flattenAnd b]
     exact ⟨fun h l hl => h l (hba l hl), fun h l hl => h l (hab l hl)⟩
-  · simp only [Bool.and_eq_true] at h
-    obtain ⟨hab, hba⟩ := sameMembers_spec h.2
+  · obtain ⟨hab, hba⟩ := sameMembers_spec h
     rw [holds_flattenOr a, holds_flattenOr b]
     exact ⟨fun ⟨l, hl, ht⟩ => ⟨l, hab l hl, ht⟩, fun ⟨l, hl, ht⟩ => ⟨l, hba l hl, ht⟩⟩
 

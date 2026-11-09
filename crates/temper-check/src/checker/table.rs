@@ -694,7 +694,8 @@ pub const RULES: [Row; 152] = [
     computed(
         "aci_norm",
         Computed::AciNorm,
-        "(= a b) where a and b, flattened through one of and or or and dropping its identity, hold the same items",
+        "(= a b) where a or b is an and and the two, flattened through and and dropping true, hold the same items, or \
+         a or b is an or and the two, flattened through or and dropping false, do",
     ),
     computed(
         "absorb",
@@ -884,7 +885,7 @@ pub struct CheckerId {
 /// This checker. Its version moves whenever what the code accepts changes without the table changing.
 pub fn this_checker() -> CheckerId {
     CheckerId {
-        version: "small-checker-3",
+        version: "small-checker-4",
         table: sha256(table_text().as_bytes()),
     }
 }

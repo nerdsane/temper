@@ -1250,6 +1250,35 @@ example : firstRefused signature [] facts {} commands = some 2 := by
 
 end AnAndAbsorbedWithNoFalseInIt
 
+namespace AnOrNormalisedToAnAndItDoesNotHold
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app .and [t0, t1])
+def t4 : Term := (.app .eq [t2, t3])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .assume t2,
+  .step .aciNorm [] [t4] none,
+  .step .eqResolve [0, 1] [] none,
+  .step .andElim [2] [(.int (0))] none]
+
+/-- Rust: refused at command 2, SideConditionFails. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 1 := by
+  decide +kernel
+
+end AnOrNormalisedToAnAndItDoesNotHold
+
 namespace AnOrAbsorbedToFalse
 
 def signature : Signature where

@@ -2317,6 +2317,53 @@ fn all_among(items: &[TermId], among: &[TermId]) -> bool /*@ named all @*/
     true
 }
 
+/// Whether two terms, flattened through this operator and dropping its identity, hold the same items.
+fn same_items(terms: &Terms, left: TermId, right: TermId, op: Op, identity: TermId) -> Result<bool, Why> /*@ named same @*/
+/*@
+    requires
+        terms.well(),
+        terms.holds(left),
+        terms.holds(right),
+        terms.holds(identity),
+        terms.tm(identity) is Bool,
+    ensures
+        same matches Ok(true) ==> lean::flatten(op, terms.tm(identity)->Bool_0, terms.tm(left))
+            == lean::flatten(op, terms.tm(identity)->Bool_0, terms.tm(right)),
+@*/ {
+    let one = flattened(terms, left, op, identity, terms.depth())?;
+    let other = flattened(terms, right, op, identity, terms.depth())?;
+    if !all_among(one.as_slice(), other.as_slice()) || !all_among(other.as_slice(), one.as_slice()) {
+        return Ok(false);
+    }
+    /*@
+    proof {
+        let side = terms.tm(identity)->Bool_0;
+        let (fl, fr) = (lean::flatten(op, side, terms.tm(left)), lean::flatten(op, side, terms.tm(right)));
+        assert(forall|t: Tm| #[trigger] fl.contains(t) <==> terms.tms(one@).contains(t));
+        assert(forall|t: Tm| #[trigger] fr.contains(t) <==> terms.tms(other@).contains(t));
+        assert(fl =~= fr) by {
+            assert forall|t: Tm| fl.contains(t) <==> fr.contains(t) by {
+                if fl.contains(t) {
+                    assert(terms.tms(one@).contains(t));
+                    let k = choose|k: int| 0 <= k < terms.tms(one@).len() && terms.tms(one@)[k] == t;
+                    assert(other@.contains(one@[k]));
+                    let p = choose|p: int| 0 <= p < other@.len() && other@[p] == one@[k];
+                    assert(terms.tms(other@)[p] == t);
+                }
+                if fr.contains(t) {
+                    assert(terms.tms(other@).contains(t));
+                    let k = choose|k: int| 0 <= k < terms.tms(other@).len() && terms.tms(other@)[k] == t;
+                    assert(one@.contains(other@[k]));
+                    let p = choose|p: int| 0 <= p < one@.len() && one@[p] == other@[k];
+                    assert(terms.tms(one@)[p] == t);
+                }
+            }
+        }
+    }
+    @*/
+    Ok(true)
+}
+
 fn aci_norm(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
 /*@
     requires
@@ -2354,39 +2401,15 @@ fn aci_norm(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named ma
     if !is_and && !is_or {
         return Err(Why::ArgumentsDoNotFit);
     }
-    let (op, identity) = if is_and { (Op::And, TRUE) } else { (Op::Or, FALSE) };
-    let one = flattened(terms, left, op, identity, terms.depth())?;
-    let other = flattened(terms, right, op, identity, terms.depth())?;
-    if !all_among(one.as_slice(), other.as_slice()) || !all_among(other.as_slice(), one.as_slice()) {
+    // One side may be an item of the other's list: `(or (and a b) false)` is `(and a b)` under the `or` alone.
+    let under_and = is_and && same_items(terms, left, right, Op::And, TRUE)?;
+    let under_or = is_or && same_items(terms, left, right, Op::Or, FALSE)?;
+    if !under_and && !under_or {
         return Err(Why::SideConditionFails);
     }
     /*@
     proof {
-        let side = if is_and { true } else { false };
         let (l, r) = (before.tm(left), before.tm(right));
-        let (fl, fr) = (lean::flatten(op, side, l), lean::flatten(op, side, r));
-        assert(before.tm(identity) == Tm::Bool(side));
-        assert(before.tm(identity)->Bool_0 == side);
-        assert(forall|t: Tm| #[trigger] fl.contains(t) <==> before.tms(one@).contains(t));
-        assert(forall|t: Tm| #[trigger] fr.contains(t) <==> before.tms(other@).contains(t));
-        assert(fl =~= fr) by {
-            assert forall|t: Tm| fl.contains(t) <==> fr.contains(t) by {
-                if fl.contains(t) {
-                    assert(before.tms(one@).contains(t));
-                    let k = choose|k: int| 0 <= k < before.tms(one@).len() && before.tms(one@)[k] == t;
-                    assert(other@.contains(one@[k]));
-                    let p = choose|p: int| 0 <= p < other@.len() && other@[p] == one@[k];
-                    assert(before.tms(other@)[p] == t);
-                }
-                if fr.contains(t) {
-                    assert(before.tms(other@).contains(t));
-                    let k = choose|k: int| 0 <= k < before.tms(other@).len() && before.tms(other@)[k] == t;
-                    assert(one@.contains(other@[k]));
-                    let p = choose|p: int| 0 <= p < one@.len() && one@[p] == other@[k];
-                    assert(before.tms(one@)[p] == t);
-                }
-            }
-        }
         temper_step::terms::lemma_parts_sorted(before.sig(), Head::Op(Op::Eq), seq![l, r]);
         lemma_formula_side(before, left, right);
     }

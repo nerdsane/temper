@@ -14,6 +14,7 @@ accepted  by both  unique_owner_any_number_of_records
 accepted  by both  child_points_at_live_parent
 accepted  by both  someone_is_still_owner
 accepted  by both  either_way_needs_another_value
+accepted  by both  one_way_out_left_and_it_is_closed
 accepted  by both  timer_rank_goes_down
 accepted  by both  approval_waits_for_a_person
 accepted  by both  agent no_number_is_both
@@ -64,6 +65,7 @@ refused   by both  a_negative_scale_makes_equal_less_than: Rust 1 ConclusionDiff
 refused   by both  adding_what_goes_the_other_way: Rust 3 PremisesDoNotFit; Lean accepts = false; refused at the same command, 3
 refused   by both  an_and_normalised_to_what_it_does_not_hold: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
 refused   by both  an_and_absorbed_with_no_false_in_it: Rust 3 SideConditionFails; Lean accepts = false; refused at the same command, 3
+refused   by both  an_or_normalised_to_an_and_it_does_not_hold: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
 refused   by both  an_or_absorbed_to_false: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
 refused   by both  an_and_absorbed_to_what_it_holds: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
 refused   by both  distinct_with_another_meaning: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
@@ -514,18 +516,32 @@ no  line 378: rust=refused 1 SideConditionFails
 no  line 379: rust=refused 1 SideConditionFails
 no  line 380: rust=refused 1 SideConditionFails
 no  line 381: rust=refused 1 SideConditionFails
-no  line 382: rust=refused 1 SideConditionFails
-no  line 383: rust=refused 1 SideConditionFails
-no  line 384: rust=refused 1 SideConditionFails
-no  line 385: rust=refused 1 SideConditionFails
-no  line 386: rust=refused 1 SideConditionFails
-no  line 387: rust=refused 1 SideConditionFails
-no  line 388: rust=refused 1 ArgumentsDoNotFit
-no  line 389: rust=refused 1 ArgumentsDoNotFit
-no  line 390: rust=refused 1 ArgumentsDoNotFit
-no  line 393: rust=refused 4 SideConditionFails
-ok  line 394: rust=passes
-ok  line 395: rust=passes
+ok  line 384: rust=passes
+ok  line 385: rust=passes
+ok  line 386: rust=passes
+ok  line 387: rust=passes
+ok  line 388: rust=passes
+ok  line 389: rust=passes
+ok  line 390: rust=passes
+no  line 391: rust=refused 1 SideConditionFails
+no  line 392: rust=refused 1 SideConditionFails
+no  line 393: rust=refused 1 SideConditionFails
+no  line 394: rust=refused 1 SideConditionFails
+no  line 395: rust=refused 1 SideConditionFails
+no  line 396: rust=refused 1 SideConditionFails
+no  line 397: rust=refused 1 SideConditionFails
+no  line 398: rust=refused 1 SideConditionFails
+no  line 399: rust=refused 1 SideConditionFails
+no  line 400: rust=refused 1 SideConditionFails
+no  line 401: rust=refused 1 SideConditionFails
+no  line 402: rust=refused 1 SideConditionFails
+no  line 403: rust=refused 1 SideConditionFails
+no  line 404: rust=refused 1 ArgumentsDoNotFit
+no  line 405: rust=refused 1 ArgumentsDoNotFit
+no  line 406: rust=refused 1 ArgumentsDoNotFit
+no  line 409: rust=refused 4 SideConditionFails
+ok  line 410: rust=passes
+ok  line 411: rust=passes
 whole accepted line 2: rust=accepted
 whole accepted line 3: rust=accepted
 whole accepted line 4: rust=accepted
