@@ -24,13 +24,13 @@ use alloc::vec::Vec;
 
 use temper_ir::limits::{DepthLeft, Levels, Limit, RECURSION};
 use temper_step::terms::{
-    ConstructorDeclaration, FieldDeclaration, Op, Quantifier, SortId, TRUE, TermError, TermId, Terms,
+    BOOL, ConstructorDeclaration, FieldDeclaration, INT, Node, Op, Quantifier, SortId, TRUE, TermError, TermId, Terms,
 };
 
 use super::Why;
 use super::hash::{Hash, sha256};
 
-/*@ use temper_step::terms::op_named; @*/
+/*@ use temper_step::terms::{declarations_are_lawful, is_said_before, keys_are_lawful, name_said, op_named, says_each_name_once}; @*/
 /*@ use super::steps::names_are_ordered; @*/
 /*@ use vstd::std_specs::iter::*; @*/
 /*@ use vstd::string::*; @*/
@@ -1070,33 +1070,33 @@ pub open spec fn has_prefix(word: Seq<char>, start: Seq<char>) -> bool {
 }
 
 /// What the language's text reserves, and SMT-LIB and its solvers do.
-pub open spec fn reserved_word(word: &str) -> bool {
-    has_prefix(word@, "@"@)
-        || has_prefix(word@, "."@)
-        || word@ == "true"@
-        || word@ == "false"@
-        || word@ == "forall"@
-        || word@ == "exists"@
-        || word@ == "var"@
-        || word@ == "is"@
-        || word@ == "purify"@
-        || word@ == "witness"@
-        || word@ == "list"@
-        || word@ == "_"@
-        || word@ == "!"@
-        || word@ == "as"@
-        || word@ == "let"@
-        || word@ == "match"@
-        || word@ == "par"@
-        || word@ == "lambda"@
-        || word@ == "BINARY"@
-        || word@ == "DECIMAL"@
-        || word@ == "HEXADECIMAL"@
-        || word@ == "NUMERAL"@
-        || word@ == "STRING"@
-        || op_named(word@) is Some
-        || number_in_range(word.spec_bytes(), i128::MIN as int, i128::MAX as int) is Some
-        || number_word(word.spec_bytes())
+pub open spec fn reserved_word(word: Seq<char>) -> bool {
+    has_prefix(word, "@"@)
+        || has_prefix(word, "."@)
+        || word == "true"@
+        || word == "false"@
+        || word == "forall"@
+        || word == "exists"@
+        || word == "var"@
+        || word == "is"@
+        || word == "purify"@
+        || word == "witness"@
+        || word == "list"@
+        || word == "_"@
+        || word == "!"@
+        || word == "as"@
+        || word == "let"@
+        || word == "match"@
+        || word == "par"@
+        || word == "lambda"@
+        || word == "BINARY"@
+        || word == "DECIMAL"@
+        || word == "HEXADECIMAL"@
+        || word == "NUMERAL"@
+        || word == "STRING"@
+        || op_named(word) is Some
+        || number_in_range(encode_utf8(word), i128::MIN as int, i128::MAX as int) is Some
+        || number_word(encode_utf8(word))
 }
 
 /// A sort's name a solver holds for itself.
@@ -1194,13 +1194,13 @@ pub open spec fn solvers_function(word: Seq<char>) -> bool {
 }
 
 /// What a sort can't be named.
-pub open spec fn refused_sort_name(name: &str) -> bool {
-    builtin_sort(name@) || reserved_word(name)
+pub open spec fn refused_sort_name(name: Seq<char>) -> bool {
+    builtin_sort(name) || reserved_word(name)
 }
 
 /// What a constructor or a selector can't be named.
-pub open spec fn refused_datatype_name(name: &str) -> bool {
-    solvers_function(name@) || reserved_word(name)
+pub open spec fn refused_datatype_name(name: Seq<char>) -> bool {
+    solvers_function(name) || reserved_word(name)
 }
 
 /// Whether every word in this is a plain one.
@@ -1441,7 +1441,7 @@ fn starts_with(word: &str, start: &str) -> bool /*@ named starts @*/
 fn is_reserved(word: &str) -> bool /*@ named reserved @*/
 /*@
     ensures
-        reserved == reserved_word(word),
+        reserved == reserved_word(word@),
 @*/ {
     starts_with(word, "@")
         || starts_with(word, ".")
@@ -1907,7 +1907,7 @@ fn read_number(word: &str) -> Result<Option<i128>, Why> /*@ named number @*/
 fn refuse_reserved(name: &str) -> Result<(), Why> /*@ named refused @*/
 /*@
     ensures
-        refused is Err <==> reserved_word(name),
+        refused is Err <==> reserved_word(name@),
 @*/ {
     if is_reserved(name) {
         return Err(Why::ReservedName);
@@ -1918,7 +1918,7 @@ fn refuse_reserved(name: &str) -> Result<(), Why> /*@ named refused @*/
 fn refuse_reserved_sort(name: &str) -> Result<(), Why> /*@ named refused @*/
 /*@
     ensures
-        refused is Err <==> refused_sort_name(name),
+        refused is Err <==> refused_sort_name(name@),
 @*/ {
     if is_builtin_sort(name) {
         return Err(Why::ReservedName);
@@ -1930,12 +1930,1492 @@ fn refuse_reserved_sort(name: &str) -> Result<(), Why> /*@ named refused @*/
 fn refuse_datatype_name(name: &str) -> Result<(), Why> /*@ named refused @*/
 /*@
     ensures
-        refused is Err <==> refused_datatype_name(name),
+        refused is Err <==> refused_datatype_name(name@),
 @*/ {
     if is_solvers_function(name) {
         return Err(Why::ReservedName);
     }
     refuse_reserved(name)
+}
+
+/*@ } @*/
+
+/*@ verus! { @*/
+
+/*@
+// ---- the grammar of a question ----
+//
+//   question    ::= command*                 in plain text, every word of it a plain one
+//   command     ::= '(' 'declare-sort' sort-name '0' ')'
+//                 | '(' 'declare-const' name sort ')'
+//                 | '(' 'declare-fun' name '(' sort* ')' sort ')'
+//                 | '(' 'declare-datatype' sort-name '(' constructor+ ')' ')'
+//                 | '(' 'assert' term ')'
+//   constructor ::= '(' datatype-name field* ')'
+//   field       ::= '(' datatype-name sort ')'
+//   sort        ::= word | '(' 'Array' sort sort ')'
+//   term        ::= word
+//                 | '(' ('forall' | 'exists') '(' binding* ')' term ')'
+//                 | '(' '(' '_' 'is' word ')' term ')'
+//                 | '(' head term+ ')'
+//   binding     ::= '(' name sort ')'
+//
+// A sort-name is no `refused_sort_name`, a name no `reserved_word` and a datatype-name no `refused_datatype_name`. No
+// sort-name is said twice in a question, and no name of a function. A head is an operator or no reserved word, and
+// no binder above it holds its name. `read_question_by` takes nothing else. A text it takes can still say what is not
+// so: a word that names nothing, or a term of the wrong sort. What says those is the arena, and Lean's `sortOf` is
+// what it holds a fact to.
+
+/// The text of a word the grammar read.
+pub open spec fn text_of_word(read: Read) -> Seq<char> {
+    match read {
+        Read::Word(word) => decode_utf8(word),
+        Read::Quoted(_) | Read::List(_) => Seq::empty(),
+    }
+}
+
+/// Whether this is that word.
+pub open spec fn says(read: Read, word: Seq<char>) -> bool {
+    read is Word && text_of_word(read) == word
+}
+
+/// `sort`: a word or a map, as deep as it goes.
+pub open spec fn reads_as_sort(read: Read) -> bool
+    decreases read,
+{
+    match read {
+        Read::Word(_) => true,
+        Read::Quoted(_) => false,
+        Read::List(items) => items.len() == 3 && says(items[0], "Array"@) && reads_as_sort(items[1]) && reads_as_sort(items[2]),
+    }
+}
+
+/// Whether all of these from here on are sorts.
+pub open spec fn all_read_as_sorts(items: Seq<Read>) -> bool {
+    forall|at: int| 0 <= at < items.len() ==> reads_as_sort(#[trigger] items[at])
+}
+
+/// `field`.
+pub open spec fn reads_as_field(read: Read) -> bool {
+    &&& read is List
+    &&& read->List_0.len() == 2
+    &&& read->List_0[0] is Word
+    &&& !refused_datatype_name(text_of_word(read->List_0[0]))
+    &&& reads_as_sort(read->List_0[1])
+}
+
+/// `constructor`.
+pub open spec fn reads_as_constructor(read: Read) -> bool {
+    &&& read is List
+    &&& read->List_0.len() > 0
+    &&& read->List_0[0] is Word
+    &&& !refused_datatype_name(text_of_word(read->List_0[0]))
+    &&& forall|at: int| 1 <= at < read->List_0.len() ==> reads_as_field(#[trigger] read->List_0[at])
+}
+
+/// A name a datatype's constructors say, as the grammar read them: a constructor's where `field` is below 0, or a
+/// selector's.
+pub open spec fn name_as_read(constructors: Seq<Read>, constructor: int, field: int) -> Seq<char> {
+    if field < 0 {
+        text_of_word(constructors[constructor]->List_0[0])
+    } else {
+        text_of_word(constructors[constructor]->List_0[field + 1]->List_0[0])
+    }
+}
+
+/// Whether a constructor says this name, at this place.
+pub open spec fn says_at(constructors: Seq<Read>, constructor: int, field: int) -> bool {
+    &&& 0 <= constructor < constructors.len()
+    &&& -1 <= field < constructors[constructor]->List_0.len() - 1
+}
+
+/// Whether a datatype says each name once, its constructors and its selectors together. So no selector reads two
+/// fields, which `Signature` can't say and which once let the Rust checker accept a proof of false.
+pub open spec fn says_each_name_once_as_read(constructors: Seq<Read>) -> bool {
+    forall|one: int, field: int, other: int, other_field: int|
+        says_at(constructors, one, field) && says_at(constructors, other, other_field)
+            && (one != other || field != other_field)
+            ==> #[trigger] name_as_read(constructors, one, field) != #[trigger] name_as_read(constructors, other, other_field)
+}
+
+/// `declare-sort`.
+pub open spec fn is_declare_sort(items: Seq<Read>) -> bool {
+    &&& items.len() == 3
+    &&& says(items[0], "declare-sort"@)
+    &&& items[1] is Word
+    &&& says(items[2], "0"@)
+    &&& !refused_sort_name(text_of_word(items[1]))
+}
+
+/// `declare-const`.
+pub open spec fn is_declare_const(items: Seq<Read>) -> bool {
+    &&& items.len() == 3
+    &&& says(items[0], "declare-const"@)
+    &&& items[1] is Word
+    &&& !reserved_word(text_of_word(items[1]))
+    &&& reads_as_sort(items[2])
+}
+
+/// `declare-fun`.
+pub open spec fn is_declare_fun(items: Seq<Read>) -> bool {
+    &&& items.len() == 4
+    &&& says(items[0], "declare-fun"@)
+    &&& items[1] is Word
+    &&& !reserved_word(text_of_word(items[1]))
+    &&& items[2] is List
+    &&& all_read_as_sorts(items[2]->List_0)
+    &&& reads_as_sort(items[3])
+}
+
+/// `declare-datatype`.
+pub open spec fn is_declare_datatype(items: Seq<Read>) -> bool {
+    &&& items.len() == 3
+    &&& says(items[0], "declare-datatype"@)
+    &&& items[1] is Word
+    &&& !refused_sort_name(text_of_word(items[1]))
+    &&& items[2] is List
+    &&& items[2]->List_0.len() > 0
+    &&& forall|at: int| 0 <= at < items[2]->List_0.len() ==> reads_as_constructor(#[trigger] items[2]->List_0[at])
+    &&& says_each_name_once_as_read(items[2]->List_0)
+}
+
+/// `assert`.
+pub open spec fn is_assert(items: Seq<Read>) -> bool {
+    &&& items.len() == 2
+    &&& says(items[0], "assert"@)
+    &&& reads_as_term(items[1], Seq::empty())
+}
+
+/// `command`.
+pub open spec fn reads_as_command(read: Read) -> bool {
+    &&& read is List
+    &&& {
+        let items = read->List_0;
+        is_declare_sort(items) || is_declare_const(items) || is_declare_fun(items) || is_declare_datatype(items) || is_assert(items)
+    }
+}
+
+/// What a command says is a sort's name, if it does.
+pub open spec fn sort_said_by(read: Read) -> Option<Seq<char>> {
+    match read {
+        Read::List(items) => if is_declare_sort(items) || is_declare_datatype(items) { Some(text_of_word(items[1])) } else { None },
+        _ => None,
+    }
+}
+
+/// What a command says is a function's name, if it does.
+pub open spec fn function_said_by(read: Read) -> Option<Seq<char>> {
+    match read {
+        Read::List(items) => if is_declare_const(items) || is_declare_fun(items) { Some(text_of_word(items[1])) } else { None },
+        _ => None,
+    }
+}
+
+/// Whether these commands say each name once, as cvc5 and Z3 ask.
+pub open spec fn says_each_declaration_once(reads: Seq<Read>, upto: int) -> bool {
+    &&& forall|one: int, other: int| 0 <= one < other < upto && sort_said_by(reads[one]) is Some
+        ==> #[trigger] sort_said_by(reads[one]) != #[trigger] sort_said_by(reads[other])
+    &&& forall|one: int, other: int| 0 <= one < other < upto && function_said_by(reads[one]) is Some
+        ==> #[trigger] function_said_by(reads[one]) != #[trigger] function_said_by(reads[other])
+}
+
+/// `term`. `bound` holds the names of the binders above it.
+pub open spec fn reads_as_term(read: Read, bound: Seq<Seq<char>>) -> bool
+    decreases read, 0int,
+{
+    match read {
+        Read::Word(_) => true,
+        Read::Quoted(_) => false,
+        Read::List(items) => {
+            if items.len() == 3 && (says(items[0], "forall"@) || says(items[0], "exists"@)) && items[1] is List {
+                &&& forall|at: int| 0 <= at < items[1]->List_0.len() ==> reads_as_binding(#[trigger] items[1]->List_0[at])
+                &&& reads_as_term(items[2], bound + binders_of(items[1]->List_0))
+            } else if items.len() == 2 && items[0] is List {
+                &&& is_a_tester(items[0]->List_0)
+                &&& !bound.contains(text_of_word(items[0]->List_0[2]))
+                &&& reads_as_term(items[1], bound)
+            } else {
+                &&& items.len() >= 2
+                &&& items[0] is Word
+                &&& !bound.contains(text_of_word(items[0]))
+                &&& (op_named(text_of_word(items[0])) is Some || !reserved_word(text_of_word(items[0])))
+                &&& terms_from(items, 1, bound)
+            }
+        }
+    }
+}
+
+/// `term*`, from this place on.
+pub open spec fn terms_from(items: Seq<Read>, from: int, bound: Seq<Seq<char>>) -> bool
+    decreases items, items.len() - from,
+{
+    from < 0 || from >= items.len() || (reads_as_term(items[from], bound) && terms_from(items, from + 1, bound))
+}
+
+/// `( _ is word )`.
+pub open spec fn is_a_tester(items: Seq<Read>) -> bool {
+    items.len() == 3 && says(items[0], "_"@) && says(items[1], "is"@) && items[2] is Word
+}
+
+/// `binding`.
+pub open spec fn reads_as_binding(read: Read) -> bool {
+    &&& read is List
+    &&& read->List_0.len() == 2
+    &&& read->List_0[0] is Word
+    &&& !reserved_word(text_of_word(read->List_0[0]))
+    &&& reads_as_sort(read->List_0[1])
+}
+
+/// The names a list of bindings binds.
+pub open spec fn binders_of(bindings: Seq<Read>) -> Seq<Seq<char>> {
+    bindings.map_values(|binding: Read| text_of_word(binding->List_0[0]))
+}
+@*/
+
+/*@
+/// A list reads as what its items read as.
+proof fn a_list_reads_as_its_items(sexp: Sexp)
+    requires
+        sexp is List,
+    ensures
+        shape(sexp) is List,
+        shape(sexp)->List_0.len() == sexp->List_0@.len(),
+        forall|at: int| 0 <= at < sexp->List_0@.len() ==> #[trigger] shape(sexp)->List_0[at] == shape(sexp->List_0@[at]),
+{
+    shapes_hold_each(sexp->List_0@, sexp->List_0@.len() as int);
+}
+
+/// A word reads as its own text.
+proof fn a_word_reads_as_itself(word: &str)
+    ensures
+        text_of_word(Read::Word(word.spec_bytes())) == word@,
+{
+    encode_utf8_decode_utf8(word@);
+}
+
+/// `term*`, each one by one.
+proof fn terms_from_each(items: Seq<Read>, from: int, bound: Seq<Seq<char>>)
+    requires
+        0 <= from,
+        forall|at: int| from <= at < items.len() ==> reads_as_term(#[trigger] items[at], bound),
+    ensures
+        terms_from(items, from, bound),
+    decreases items.len() - from,
+{
+    if from < items.len() {
+        terms_from_each(items, from + 1, bound);
+    }
+}
+
+/// One more command that says what it says for the first time keeps a question's names said once.
+proof fn a_command_joins(reads: Seq<Read>, upto: int)
+    requires
+        0 <= upto < reads.len(),
+        says_each_declaration_once(reads, upto),
+        sort_said_by(reads[upto]) is Some ==> forall|before: int| 0 <= before < upto ==> #[trigger] sort_said_by(reads[before]) != sort_said_by(reads[upto]),
+        function_said_by(reads[upto]) is Some ==> forall|before: int| 0 <= before < upto ==> #[trigger] function_said_by(reads[before]) != function_said_by(reads[upto]),
+    ensures
+        says_each_declaration_once(reads, upto + 1),
+{
+    assert forall|one: int, other: int| 0 <= one < other < upto + 1 && sort_said_by(reads[one]) is Some
+        implies #[trigger] sort_said_by(reads[one]) != #[trigger] sort_said_by(reads[other]) by {
+    }
+    assert forall|one: int, other: int| 0 <= one < other < upto + 1 && function_said_by(reads[one]) is Some
+        implies #[trigger] function_said_by(reads[one]) != #[trigger] function_said_by(reads[other]) by {
+    }
+}
+
+/// Whether a set holds every `str` that says this text, which is the one, as `declarations_are_lawful` has it.
+pub open spec fn said_in<'t>(said: Set<&'t str>, text: Seq<char>) -> bool {
+    forall|word: &'t str| #[trigger] word@ == text ==> said.contains(word)
+}
+
+proof fn said_in_stays<'t>(before: Set<&'t str>, after: Set<&'t str>, text: Seq<char>)
+    requires
+        said_in(before, text),
+        before.subset_of(after),
+    ensures
+        said_in(after, text),
+{
+}
+
+proof fn said_in_a_new_one<'t>(before: Set<&'t str>, word: &'t str)
+    requires
+        declarations_are_lawful(),
+    ensures
+        said_in(before.insert(word), word@),
+        !before.contains(word) ==> !said_in(before, word@),
+        before.subset_of(before.insert(word)),
+{
+}
+
+/// The words that start a command are different words.
+proof fn heads_are_different_words()
+    ensures
+        "declare-sort"@ != "declare-const"@,
+        "declare-sort"@ != "declare-fun"@,
+        "declare-sort"@ != "declare-datatype"@,
+        "declare-sort"@ != "assert"@,
+        "declare-const"@ != "declare-fun"@,
+        "declare-const"@ != "declare-datatype"@,
+        "declare-const"@ != "assert"@,
+        "declare-fun"@ != "declare-datatype"@,
+        "declare-fun"@ != "assert"@,
+        "declare-datatype"@ != "assert"@,
+{
+    reveal_strlit("declare-sort");
+    reveal_strlit("declare-const");
+    reveal_strlit("declare-fun");
+    reveal_strlit("declare-datatype");
+    reveal_strlit("assert");
+}
+
+/// What a field declared is, of what the grammar read.
+pub open spec fn field_says(field: FieldDeclaration, read: Read) -> bool {
+    field.selector@ == text_of_word(read->List_0[0])
+}
+
+/// What a constructor declared is, of what the grammar read.
+pub open spec fn declaration_says(declared: ConstructorDeclaration, read: Read) -> bool {
+    &&& declared.name@ == text_of_word(read->List_0[0])
+    &&& declared.fields@.len() == read->List_0.len() - 1
+    &&& forall|at: int| 0 <= at < declared.fields@.len() ==> field_says(#[trigger] declared.fields@[at], read->List_0[at + 1])
+}
+
+/// What `Terms::declare_datatype` held to its declarations holds of what the grammar read.
+proof fn what_is_said_once_reads_once(declared: Seq<ConstructorDeclaration>, constructors: Seq<Sexp>)
+    requires
+        declared.len() == constructors.len(),
+        forall|place: int| 0 <= place < declared.len() ==> declaration_says(#[trigger] declared[place], shape(constructors[place])),
+        forall|place: int| 0 <= place < constructors.len() ==> reads_as_constructor(#[trigger] shape(constructors[place])),
+        says_each_name_once(declared),
+    ensures
+        says_each_name_once_as_read(shapes(constructors, constructors.len() as int)),
+{
+    let reads = shapes(constructors, constructors.len() as int);
+    shapes_hold_each(constructors, constructors.len() as int);
+    assert forall|one: int, field: int, other: int, other_field: int|
+        says_at(reads, one, field) && says_at(reads, other, other_field) && (one != other || field != other_field)
+        implies #[trigger] name_as_read(reads, one, field) != #[trigger] name_as_read(reads, other, other_field) by {
+        assert(declaration_says(declared[one], shape(constructors[one])));
+        assert(declaration_says(declared[other], shape(constructors[other])));
+        assert(is_said_before(declared, one, field, declared.len() as int, -1));
+        assert(is_said_before(declared, other, other_field, declared.len() as int, -1));
+        assert(name_said(declared, one, field) != name_said(declared, other, other_field));
+        if field >= 0 {
+            assert(field_says(declared[one].fields@[field], shape(constructors[one])->List_0[field + 1]));
+        }
+        if other_field >= 0 {
+            assert(field_says(declared[other].fields@[other_field], shape(constructors[other])->List_0[other_field + 1]));
+        }
+    }
+}
+
+/// What a binder's place in a scope holds, of what the grammar read.
+pub open spec fn binding_says<'t>(bound: (&'t str, TermId), read: Read) -> bool {
+    bound.0@ == text_of_word(read->List_0[0])
+}
+
+/// A scope after its binders holds their names.
+proof fn names_of_binders<'t>(scope: Seq<(&'t str, TermId)>, before: Seq<(&'t str, TermId)>, binder: Seq<Sexp>)
+    requires
+        scope.len() == before.len() + binder.len(),
+        scope.subrange(0, before.len() as int) == before,
+        forall|place: int| 0 <= place < binder.len() ==> binding_says(scope[before.len() + place], #[trigger] shape(binder[place])),
+    ensures
+        names_in_scope(scope) == names_in_scope(before) + binders_of(shapes(binder, binder.len() as int)),
+{
+    shapes_hold_each(binder, binder.len() as int);
+    assert forall|at: int| 0 <= at < before.len() implies scope[at] == before[at] by {
+        assert(scope.subrange(0, before.len() as int)[at] == scope[at]);
+    }
+    let reads = shapes(binder, binder.len() as int);
+    assert forall|at: int| 0 <= at < names_in_scope(scope).len()
+        implies #[trigger] names_in_scope(scope)[at] == (names_in_scope(before) + binders_of(reads))[at] by {
+        if at >= before.len() {
+            let place = at - before.len();
+            assert(binding_says(scope[before.len() + place], shape(binder[place])));
+            assert(binders_of(reads)[place] == text_of_word(reads[place]->List_0[0]));
+        }
+    }
+    assert(names_in_scope(scope) =~= names_in_scope(before) + binders_of(reads));
+}
+
+/// A text the reader takes: what a question's text is, as the grammar says it.
+pub open spec fn is_a_question(text: &str, top: nat) -> bool {
+    &&& plain_text(text@)
+    &&& all_at(text.spec_bytes(), 0, top) is Some
+    &&& {
+        let reads = all_at(text.spec_bytes(), 0, top)->0;
+        &&& forall|at: int| 0 <= at < reads.len() ==> #[trigger] words_plain(reads[at])
+        &&& forall|at: int| 0 <= at < reads.len() ==> #[trigger] reads_as_command(reads[at])
+        &&& says_each_declaration_once(reads, reads.len() as int)
+    }
+}
+
+/// The names a scope of binders holds.
+pub open spec fn names_in_scope<'t>(scope: Seq<(&'t str, TermId)>) -> Seq<Seq<char>> {
+    scope.map_values(|bound: (&'t str, TermId)| bound.0@)
+}
+@*/
+
+/*@
+/// What rustc's derived orders must be for the reader's sets and maps to do as they say, as C-12's trusted base holds.
+pub open spec fn reading_is_ordered() -> bool {
+    keys_are_lawful() && declarations_are_lawful()
+}
+@*/
+
+/// A question as it was read: its facts, and its commands written so that blank space and comments change nothing.
+pub struct ReadQuestion {
+    pub facts: Vec<TermId>,
+    pub canonical: String,
+}
+
+/// Reads a question into an arena, however it cuts its words, with the levels this limit gives. Its facts are closed:
+/// the text has no way to write a free variable.
+pub fn read_question_by<C: Cut>(
+    cut: &C,
+    top: Limit<Levels>,
+    terms: &mut Terms,
+    text: &str,
+) -> Result<ReadQuestion, Why> /*@ named read @*/
+/*@
+    requires
+        old(terms).ready(),
+        reading_is_ordered(),
+    ensures
+        final(terms).reads_well(),
+        final(terms).extends(old(terms)),
+        final(terms).keeps_terms_of(old(terms)),
+        read matches Ok(question) ==> {
+            &&& is_a_question(text, top.levels())
+            &&& final(terms).ready()
+            &&& final(terms).says_only_what_lean_can()
+            &&& forall|at: int| 0 <= at < question.facts@.len() ==> final(terms).is_a_formula(#[trigger] question.facts@[at])
+        },
+@*/ {
+    /*@ proof { old(terms).extends_itself(); old(terms).ready_holds(); } @*/
+    if !is_plain_text(text) {
+        return Err(Why::Unsupported);
+    }
+    let commands = read_sexps_by(cut, top, text)?;
+    /*@ let ghost reads = shapes(commands@, commands@.len() as int); @*/
+    /*@ proof { shapes_hold_each(commands@, commands@.len() as int); } @*/
+    for command in /*@ one: @*/ commands.iter()
+    /*@
+        invariant
+            *terms == *old(terms),
+            terms.extends(old(terms)),
+            terms.keeps_terms_of(old(terms)),
+            terms.reads_well(),
+            forall|at: int| 0 <= at < one.index@ ==> #[trigger] words_plain(shape(commands@[at])),
+    @*/
+    {
+        refuse_words_a_solver_reads_otherwise(command, DepthLeft::of(top))?;
+    }
+    let mut sorts_said: BTreeSet<&str> = BTreeSet::new();
+    let mut functions_said: BTreeSet<&str> = BTreeSet::new();
+    let mut facts: Vec<TermId> = Vec::new();
+    let mut canonical = String::new();
+    for command in /*@ one: @*/ commands.iter()
+    /*@
+        invariant
+            terms.ready(),
+            terms.extends(old(terms)),
+            terms.keeps_terms_of(old(terms)),
+            reading_is_ordered(),
+            forall|at: int| 0 <= at < facts@.len() ==> terms.is_a_formula(#[trigger] facts@[at]),
+            forall|at: int| 0 <= at < one.index@ ==> #[trigger] reads_as_command(shape(commands@[at])),
+            forall|at: int| 0 <= at < one.index@ ==> (sort_said_by(#[trigger] shape(commands@[at])) matches Some(text) ==> said_in(sorts_said@, text)),
+            forall|at: int| 0 <= at < one.index@ ==> (function_said_by(#[trigger] shape(commands@[at])) matches Some(text) ==> said_in(functions_said@, text)),
+            says_each_declaration_once(reads, one.index@ as int),
+            reads.len() == commands@.len(),
+            forall|at: int| 0 <= at < commands@.len() ==> #[trigger] reads[at] == shape(commands@[at]),
+    @*/
+    {
+        /*@ let ghost at = one.index@ as int; @*/
+        /*@ let ghost before = *terms; @*/
+        /*@ let ghost sorts_before = sorts_said@; @*/
+        /*@ let ghost functions_before = functions_said@; @*/
+        /*@ proof { terms.ready_holds(); } @*/
+        /*@
+        proof {
+            assert forall|place: int| 0 <= place < at implies (sort_said_by(#[trigger] shape(commands@[place])) matches Some(text) ==> said_in(sorts_before, text)) by {}
+            assert forall|place: int| 0 <= place < at implies (function_said_by(#[trigger] shape(commands@[place])) matches Some(text) ==> said_in(functions_before, text)) by {}
+        }
+        @*/
+        write_sexp(command, &mut canonical, DepthLeft::of(top))?;
+        canonical.push('\n');
+        let done = read_command(top, terms, command, &mut sorts_said, &mut functions_said, &mut facts);
+        /*@
+        proof {
+            terms.extends_on(&before, old(terms));
+            terms.keeps_on(&before, old(terms));
+            if done is Ok {
+                assert forall|place: int| 0 <= place < at + 1 implies (sort_said_by(#[trigger] shape(commands@[place])) matches Some(text) ==> said_in(sorts_said@, text)) by {
+                    if place < at {
+                        if let Some(text) = sort_said_by(shape(commands@[place])) {
+                            assert(said_in(sorts_before, text));
+                            said_in_stays(sorts_before, sorts_said@, text);
+                        }
+                    }
+                }
+                assert forall|place: int| 0 <= place < at + 1 implies (function_said_by(#[trigger] shape(commands@[place])) matches Some(text) ==> said_in(functions_said@, text)) by {
+                    if place < at {
+                        if let Some(text) = function_said_by(shape(commands@[place])) {
+                            assert(said_in(functions_before, text));
+                            said_in_stays(functions_before, functions_said@, text);
+                        }
+                    }
+                }
+                if sort_said_by(reads[at]) is Some {
+                    assert forall|place: int| 0 <= place < at implies #[trigger] sort_said_by(reads[place]) != sort_said_by(reads[at]) by {
+                        if sort_said_by(reads[place]) == sort_said_by(reads[at]) {
+                            assert(sort_said_by(shape(commands@[place])) == sort_said_by(reads[at]));
+                            assert(said_in(sorts_before, sort_said_by(reads[at])->0));
+                        }
+                    }
+                }
+                if function_said_by(reads[at]) is Some {
+                    assert forall|place: int| 0 <= place < at implies #[trigger] function_said_by(reads[place]) != function_said_by(reads[at]) by {
+                        if function_said_by(reads[place]) == function_said_by(reads[at]) {
+                            assert(function_said_by(shape(commands@[place])) == function_said_by(reads[at]));
+                            assert(said_in(functions_before, function_said_by(reads[at])->0));
+                        }
+                    }
+                }
+                a_command_joins(reads, at);
+            }
+        }
+        @*/
+        done?;
+    }
+    /*@
+    proof {
+        terms.ready_holds();
+        terms.says_it_as_lean_can();
+        assert(all_at(text.spec_bytes(), 0, top.levels())->0 == reads);
+    }
+    @*/
+    Ok(ReadQuestion { facts, canonical })
+}
+
+/// One command of a question.
+fn read_command<'t>(
+    top: Limit<Levels>,
+    terms: &mut Terms,
+    command: &Sexp<'t>,
+    sorts_said: &mut BTreeSet<&'t str>,
+    functions_said: &mut BTreeSet<&'t str>,
+    facts: &mut Vec<TermId>,
+) -> Result<(), Why> /*@ named done @*/
+/*@
+    requires
+        old(terms).ready(),
+        reading_is_ordered(),
+        forall|at: int| 0 <= at < old(facts)@.len() ==> old(terms).is_a_formula(#[trigger] old(facts)@[at]),
+    ensures
+        final(terms).reads_well(),
+        final(terms).extends(old(terms)),
+        final(terms).keeps_terms_of(old(terms)),
+        done is Ok ==> {
+            &&& final(terms).ready()
+            &&& reads_as_command(shape(*command))
+            &&& forall|at: int| 0 <= at < final(facts)@.len() ==> final(terms).is_a_formula(#[trigger] final(facts)@[at])
+            &&& old(sorts_said)@.subset_of(final(sorts_said)@)
+            &&& old(functions_said)@.subset_of(final(functions_said)@)
+            &&& sort_said_by(shape(*command)) matches Some(text) ==> !said_in(old(sorts_said)@, text) && said_in(final(sorts_said)@, text)
+            &&& function_said_by(shape(*command)) matches Some(text) ==> !said_in(old(functions_said)@, text) && said_in(final(functions_said)@, text)
+        },
+@*/ {
+    /*@ proof { old(terms).extends_itself(); old(terms).read_nothing_more(); old(terms).ready_holds(); heads_are_different_words(); } @*/
+    let items = command.list().ok_or(Why::Malformed)?;
+    /*@ proof { a_list_reads_as_its_items(*command); } @*/
+    let Some(Sexp::Word(head)) = items.first() else {
+        return Err(Why::Unsupported);
+    };
+    if *head == "declare-sort" {
+        let [_, Sexp::Word(name), Sexp::Word(zero)] = items else {
+            return Err(Why::Unsupported);
+        };
+        if *zero == "0" {
+            refuse_reserved_sort(name)?;
+            said_once(sorts_said, name)?;
+            let declared = terms.declare_sort(name);
+            /*@
+            proof {
+                terms.ready_holds();
+                a_word_reads_as_itself(*head);
+                a_word_reads_as_itself(*name);
+                a_word_reads_as_itself(*zero);
+                said_in_a_new_one(old(sorts_said)@, *name);
+                terms.formulas_stay(old(terms), facts@);
+                let r = shape(*command)->List_0;
+                assert(r[0] == shape(items@[0]));
+                assert(r[1] == shape(items@[1]));
+                assert(r[2] == shape(items@[2]));
+                assert(is_declare_sort(r));
+                assert(sort_said_by(shape(*command)) == Some((*name)@));
+                assert(!is_declare_const(r) && !is_declare_fun(r));
+                assert(function_said_by(shape(*command)) is None);
+                assert(reads_as_command(shape(*command)));
+                assert(!said_in(old(sorts_said)@, (*name)@));
+                assert(said_in(sorts_said@, (*name)@));
+                assert(functions_said@ == old(functions_said)@);
+            }
+            @*/
+            declared?;
+            /*@
+            proof {
+                assert(old(sorts_said)@.subset_of(sorts_said@));
+                assert(old(functions_said)@.subset_of(functions_said@));
+            }
+            @*/
+            return Ok(());
+        }
+        return Err(Why::Unsupported);
+    }
+    if *head == "declare-const" {
+        let [_, Sexp::Word(name), sort] = items else {
+            return Err(Why::Unsupported);
+        };
+        refuse_reserved(name)?;
+        said_once(functions_said, name)?;
+        let result = read_sort(terms, sort, DepthLeft::of(top));
+        /*@ proof { terms.a_read_extends(old(terms)); terms.ready_carries_on(old(terms)); terms.ready_holds(); } @*/
+        let result = result?;
+        /*@ let ghost sorted = *terms; @*/
+        let declared = terms.declare_function(name, Vec::new(), result);
+        /*@
+        proof {
+            terms.extends_on(&sorted, old(terms));
+            terms.keeps_on(&sorted, old(terms));
+            terms.ready_holds();
+            a_word_reads_as_itself(*head);
+            a_word_reads_as_itself(*name);
+            said_in_a_new_one(old(functions_said)@, *name);
+            terms.formulas_stay(old(terms), facts@);
+            let r = shape(*command)->List_0;
+            assert(r[0] == shape(items@[0]));
+            assert(r[1] == shape(items@[1]));
+            assert(r[2] == shape(items@[2]));
+            assert(is_declare_const(r));
+            assert(function_said_by(shape(*command)) == Some((*name)@));
+            assert(!is_declare_sort(r) && !is_declare_datatype(r));
+            assert(sort_said_by(shape(*command)) is None);
+            assert(reads_as_command(shape(*command)));
+            assert(!said_in(old(functions_said)@, (*name)@));
+            assert(said_in(functions_said@, (*name)@));
+            assert(sorts_said@ == old(sorts_said)@);
+            assert forall|at: int| 0 <= at < facts@.len() implies terms.is_a_formula(#[trigger] facts@[at]) by {}
+        }
+        @*/
+        declared?;
+        /*@
+        proof {
+            assert(old(sorts_said)@.subset_of(sorts_said@));
+            assert(old(functions_said)@.subset_of(functions_said@));
+        }
+        @*/
+        return Ok(());
+    }
+    if *head == "declare-fun" {
+        let [_, Sexp::Word(name), Sexp::List(params), result] = items else {
+            return Err(Why::Unsupported);
+        };
+        refuse_reserved(name)?;
+        said_once(functions_said, name)?;
+        let mut sorts: Vec<SortId> = Vec::new();
+        for param in /*@ each: @*/ params.iter()
+        /*@
+            invariant
+                terms.ready(),
+                terms.read_more_of(old(terms)),
+                forall|at: int| 0 <= at < sorts@.len() ==> terms.holds_sort(#[trigger] sorts@[at]),
+                reading_is_ordered(),
+                forall|at: int| 0 <= at < each.index@ ==> reads_as_sort(#[trigger] shape(params@[at])),
+        @*/
+        {
+            /*@ let ghost before_param = *terms; @*/
+            /*@ proof { terms.ready_holds(); } @*/
+            let one = read_sort(terms, param, DepthLeft::of(top));
+            /*@ proof { terms.read_more_on(&before_param, old(terms)); terms.ready_carries_on(&before_param); terms.a_read_extends(&before_param); terms.sorts_are_held_on(&before_param, sorts@); terms.a_read_extends(old(terms)); terms.ready_holds(); } @*/
+            sorts.push(one?);
+        }
+        /*@ let ghost before_result = *terms; @*/
+        /*@ proof { terms.ready_holds(); } @*/
+        let result = read_sort(terms, result, DepthLeft::of(top));
+        /*@ proof { terms.read_more_on(&before_result, old(terms)); terms.ready_carries_on(&before_result); terms.a_read_extends(&before_result); terms.sorts_are_held_on(&before_result, sorts@); terms.a_read_extends(old(terms)); terms.ready_holds(); } @*/
+        let result = result?;
+        /*@ let ghost sorted = *terms; @*/
+        let declared = terms.declare_function(name, sorts, result);
+        /*@
+        proof {
+            terms.extends_on(&sorted, old(terms));
+            terms.keeps_on(&sorted, old(terms));
+            terms.ready_holds();
+            a_word_reads_as_itself(*head);
+            a_word_reads_as_itself(*name);
+            said_in_a_new_one(old(functions_said)@, *name);
+            terms.formulas_stay(old(terms), facts@);
+            a_list_reads_as_its_items(items@[2]);
+            let r = shape(*command)->List_0;
+            assert(r[0] == shape(items@[0]));
+            assert(r[1] == shape(items@[1]));
+            assert(r[2] == shape(items@[2]));
+            assert(r[3] == shape(items@[3]));
+            assert forall|at: int| 0 <= at < r[2]->List_0.len() implies reads_as_sort(#[trigger] r[2]->List_0[at]) by {
+                assert(r[2]->List_0[at] == shape(params@[at]));
+            }
+            assert(all_read_as_sorts(r[2]->List_0));
+            assert(is_declare_fun(r));
+            assert(function_said_by(shape(*command)) == Some((*name)@));
+            assert(!is_declare_sort(r) && !is_declare_datatype(r));
+            assert(sort_said_by(shape(*command)) is None);
+            assert(reads_as_command(shape(*command)));
+            assert(!said_in(old(functions_said)@, (*name)@));
+            assert(said_in(functions_said@, (*name)@));
+            assert(sorts_said@ == old(sorts_said)@);
+            assert forall|at: int| 0 <= at < facts@.len() implies terms.is_a_formula(#[trigger] facts@[at]) by {}
+        }
+        @*/
+        declared?;
+        /*@
+        proof {
+            assert(old(sorts_said)@.subset_of(sorts_said@));
+            assert(old(functions_said)@.subset_of(functions_said@));
+        }
+        @*/
+        return Ok(());
+    }
+    if *head == "declare-datatype" {
+        let [_, Sexp::Word(name), Sexp::List(constructors)] = items else {
+            return Err(Why::Unsupported);
+        };
+        refuse_reserved_sort(name)?;
+        said_once(sorts_said, name)?;
+        let declared = declare_datatype(top, terms, name, constructors.as_slice());
+        /*@
+        proof {
+            if declared is Ok {
+                terms.ready_holds();
+                terms.formulas_stay(old(terms), facts@);
+            }
+            a_word_reads_as_itself(*head);
+            a_word_reads_as_itself(*name);
+            said_in_a_new_one(old(sorts_said)@, *name);
+            a_list_reads_as_its_items(items@[2]);
+            let r = shape(*command)->List_0;
+            assert(r[0] == shape(items@[0]));
+            assert(r[1] == shape(items@[1]));
+            assert(r[2] == shape(items@[2]));
+            if declared is Ok {
+                assert forall|at: int| 0 <= at < r[2]->List_0.len() implies reads_as_constructor(#[trigger] r[2]->List_0[at]) by {
+                    assert(r[2]->List_0[at] == shape(constructors@[at]));
+                }
+                assert(r[2]->List_0 == shapes(constructors@, constructors@.len() as int));
+                assert(is_declare_datatype(r));
+                assert(sort_said_by(shape(*command)) == Some((*name)@));
+                assert(!is_declare_const(r) && !is_declare_fun(r));
+                assert(function_said_by(shape(*command)) is None);
+                assert(reads_as_command(shape(*command)));
+                assert(!said_in(old(sorts_said)@, (*name)@));
+                assert(said_in(sorts_said@, (*name)@));
+                assert(functions_said@ == old(functions_said)@);
+                assert forall|at: int| 0 <= at < facts@.len() implies terms.is_a_formula(#[trigger] facts@[at]) by {}
+            }
+        }
+        @*/
+        declared?;
+        /*@
+        proof {
+            assert(old(sorts_said)@.subset_of(sorts_said@));
+            assert(old(functions_said)@.subset_of(functions_said@));
+        }
+        @*/
+        return Ok(());
+    }
+    if *head == "assert" {
+        let [_, fact] = items else {
+            return Err(Why::Unsupported);
+        };
+        let lets = BTreeMap::new();
+        let reading = Reading {
+            lets: &lets,
+            in_question: true,
+        };
+        let mut scope: Vec<(&'t str, TermId)> = Vec::new();
+        let read = reading.read(terms, fact, &mut scope, DepthLeft::of(top));
+        /*@ proof { terms.a_read_extends(old(terms)); terms.ready_holds(); terms.formulas_stay(old(terms), facts@); } @*/
+        let fact_read = read?;
+        let sort = terms.sort_of(fact_read)?;
+        let of_bool = sort == BOOL;
+        if !of_bool {
+            return Err(Why::Term(TermError::IllSorted));
+        }
+        /*@ let ghost facts_before = facts@; @*/
+        facts.push(fact_read);
+        /*@
+        proof {
+            a_word_reads_as_itself(*head);
+            assert(names_in_scope(Seq::<(&'t str, TermId)>::empty()) =~= Seq::<Seq<char>>::empty());
+            assert forall|at: int| 0 <= at < facts@.len() implies terms.is_a_formula(#[trigger] facts@[at]) by {
+                if at < facts_before.len() {
+                    assert(facts@[at] == facts_before[at]);
+                }
+            }
+            let r = shape(*command)->List_0;
+            assert(r[0] == shape(items@[0]));
+            assert(r[1] == shape(items@[1]));
+            assert(is_assert(r));
+            assert(!is_declare_sort(r) && !is_declare_const(r) && !is_declare_fun(r) && !is_declare_datatype(r));
+            assert(reads_as_command(shape(*command)));
+            assert(sort_said_by(shape(*command)) is None);
+            assert(function_said_by(shape(*command)) is None);
+            assert(sorts_said@ == old(sorts_said)@);
+            assert(functions_said@ == old(functions_said)@);
+            assert(old(sorts_said)@.subset_of(sorts_said@));
+            assert(old(functions_said)@.subset_of(functions_said@));
+        }
+        @*/
+        return Ok(());
+    }
+    Err(Why::Unsupported)
+}
+
+fn declare_datatype(top: Limit<Levels>, terms: &mut Terms, name: &str, constructors: &[Sexp<'_>]) -> Result<(), Why> /*@ named declared @*/
+/*@
+    requires
+        old(terms).ready(),
+        reading_is_ordered(),
+    ensures
+        final(terms).reads_well(),
+        final(terms).extends(old(terms)),
+        final(terms).keeps_terms_of(old(terms)),
+        declared is Ok ==> {
+            &&& final(terms).ready()
+            &&& constructors@.len() > 0
+            &&& forall|at: int| 0 <= at < constructors@.len() ==> reads_as_constructor(#[trigger] shape(constructors@[at]))
+            &&& says_each_name_once_as_read(shapes(constructors@, constructors@.len() as int))
+        },
+@*/ {
+    /*@ proof { old(terms).ready_holds(); } @*/
+    let made = terms.datatype_sort(name);
+    /*@ proof { if made is Err { terms.ready_holds(); } else { terms.ready_but_holds(made->Ok_0); } } @*/
+    let datatype = made?;
+    /*@ let ghost opened = *terms; @*/
+    /*@ proof { opened.read_nothing_more(); } @*/
+    let mut declared: Vec<ConstructorDeclaration> = Vec::new();
+    for constructor in /*@ one: @*/ constructors.iter()
+    /*@
+        invariant
+            terms.ready_but(datatype),
+            terms.read_more_of(&opened),
+            opened.extends(old(terms)),
+            opened.keeps_terms_of(old(terms)),
+            opened.ready_but(datatype),
+            opened.is_datatype(datatype),
+            opened.may_close(datatype),
+            reading_is_ordered(),
+            declared@.len() == one.index@,
+            forall|place: int| 0 <= place < one.index@ ==> reads_as_constructor(#[trigger] shape(constructors@[place])),
+            forall|place: int| 0 <= place < one.index@ ==> declaration_says(#[trigger] declared@[place], shape(constructors@[place])),
+            forall|place: int, each: int| 0 <= place < declared@.len() && 0 <= each < declared@[place].fields@.len()
+                ==> terms.holds_sort(#[trigger] declared@[place].fields@[each].sort),
+    @*/
+    {
+        /*@ let ghost place_of_this = one.index@ as int; @*/
+        /*@ proof { terms.ends_the_same(&opened, old(terms)); terms.ready_but_holds(datatype); } @*/
+        let Some(items) = constructor.list() else {
+            return Err(Why::Malformed);
+        };
+        let Some(Sexp::Word(constructor_name)) = items.first() else {
+            return Err(Why::Malformed);
+        };
+        refuse_datatype_name(constructor_name)?;
+        /*@ proof { a_list_reads_as_its_items(*constructor); a_word_reads_as_itself(*constructor_name); } @*/
+        let mut read_fields: Vec<FieldDeclaration> = Vec::new();
+        let mut at: usize = 1;
+        while at < items.len()
+        /*@
+            invariant
+                terms.ready_but(datatype),
+                terms.read_more_of(&opened),
+                opened.extends(old(terms)),
+                opened.keeps_terms_of(old(terms)),
+                opened.ready_but(datatype),
+                opened.is_datatype(datatype),
+                opened.may_close(datatype),
+                reading_is_ordered(),
+                1 <= at <= items@.len(),
+                read_fields@.len() == at - 1,
+                *constructor is List,
+                items@ == constructor->List_0@,
+                forall|each: int| 0 <= each < read_fields@.len() ==> terms.holds_sort(#[trigger] read_fields@[each].sort),
+                forall|each: int| 0 <= each < read_fields@.len() ==> reads_as_field(#[trigger] shape(items@[each + 1])),
+                forall|each: int| 0 <= each < read_fields@.len() ==> field_says(#[trigger] read_fields@[each], shape(items@[each + 1])),
+                forall|place: int, each: int| 0 <= place < declared@.len() && 0 <= each < declared@[place].fields@.len()
+                    ==> terms.holds_sort(#[trigger] declared@[place].fields@[each].sort),
+            decreases items@.len() - at,
+        @*/
+        {
+            /*@ proof { terms.ends_the_same(&opened, old(terms)); terms.ready_but_holds(datatype); } @*/
+            let Some(field) = items.get(at) else {
+                return Err(Why::Malformed);
+            };
+            let Some([Sexp::Word(selector), sort]) = field.list() else {
+                return Err(Why::Malformed);
+            };
+            refuse_datatype_name(selector)?;
+            /*@ let ghost before_field = *terms; @*/
+            let sort_read = read_sort(terms, sort, DepthLeft::of(top));
+            /*@
+            proof {
+                terms.read_more_on(&before_field, &opened);
+                terms.ready_but_carries_on(&before_field, datatype);
+                terms.ends_the_same(&opened, old(terms));
+                terms.a_read_extends(&before_field);
+                terms.fields_are_held_on(&before_field, read_fields@);
+                terms.declared_are_held_on(&before_field, declared@);
+                terms.ready_but_holds(datatype);
+            }
+            @*/
+            let sort_read = sort_read?;
+            /*@ let ghost fields_before = read_fields@; @*/
+            let said = (*selector).to_string();
+            read_fields.push(FieldDeclaration {
+                selector: said,
+                sort: sort_read,
+            });
+            /*@
+            proof {
+                a_list_reads_as_its_items(*field);
+                a_word_reads_as_itself(*selector);
+                assert forall|each: int| 0 <= each < read_fields@.len() implies field_says(#[trigger] read_fields@[each], shape(items@[each + 1])) by {
+                    if each < fields_before.len() {
+                        assert(read_fields@[each] == fields_before[each]);
+                    }
+                }
+            }
+            @*/
+            at = at.saturating_add(1);
+        }
+        /*@ let ghost declared_before = declared@; @*/
+        /*@ let ghost fields_said = read_fields@; @*/
+        let said = (*constructor_name).to_string();
+        declared.push(ConstructorDeclaration {
+            name: said,
+            fields: read_fields,
+        });
+        /*@
+        proof {
+            let read = shape(*constructor);
+            assert(at == items@.len());
+            assert forall|place: int| 1 <= place < read->List_0.len() implies reads_as_field(#[trigger] read->List_0[place]) by {
+                assert(read->List_0[place] == shape(items@[place]));
+                assert(reads_as_field(shape(items@[(place - 1) + 1])));
+            }
+            assert(reads_as_constructor(read));
+            assert forall|place: int| 0 <= place < fields_said.len() implies field_says(#[trigger] fields_said[place], read->List_0[place + 1]) by {
+                assert(read->List_0[place + 1] == shape(items@[place + 1]));
+            }
+            assert(declaration_says(declared@[place_of_this], read));
+            assert forall|place: int| 0 <= place < declared@.len() implies declaration_says(#[trigger] declared@[place], shape(constructors@[place])) by {
+                if place < declared_before.len() {
+                    assert(declared@[place] == declared_before[place]);
+                }
+            }
+        }
+        @*/
+    }
+    /*@ proof { terms.a_read_adds_only_terms(&opened); terms.a_read_extends(&opened); terms.may_close_carries_on(&opened, datatype); terms.is_datatype_carries_on(&opened, datatype); terms.complete_for(&opened, datatype); } @*/
+    /*@ let ghost before_declaring = *terms; @*/
+    let done = terms.declare_datatype(datatype, declared.as_slice());
+    /*@
+    proof {
+        terms.extends_on(&before_declaring, &opened);
+        terms.extends_on(&opened, old(terms));
+        terms.keeps_on(&before_declaring, &opened);
+        terms.keeps_on(&opened, old(terms));
+        if done is Ok {
+            what_is_said_once_reads_once(declared@, constructors@);
+        }
+    }
+    @*/
+    done?;
+    Ok(())
+}
+
+/// Reads a sort. A sort this language does not have is refused here, so no term can have it.
+pub fn read_sort(terms: &mut Terms, sexp: &Sexp<'_>, depth: DepthLeft) -> Result<SortId, Why> /*@ named sort @*/
+/*@
+    requires
+        old(terms).well(),
+        old(terms).reads_well(),
+        reading_is_ordered(),
+    ensures
+        final(terms).well(),
+        final(terms).reads_well(),
+        final(terms).read_more_of(old(terms)),
+        sort matches Ok(sort) ==> final(terms).holds_sort(sort) && reads_as_sort(shape(*sexp)),
+    decreases depth.levels(),
+@*/ {
+    /*@ proof { old(terms).read_nothing_more(); old(terms).bool_and_int_are_held(); } @*/
+    match sexp {
+        Sexp::Word(name) => {
+            if *name == "Bool" {
+                return Ok(BOOL);
+            }
+            if *name == "Int" {
+                return Ok(INT);
+            }
+            match terms.named_sort(name) {
+                Ok(sort) => Ok(sort),
+                Err(_) => Err(Why::Unsupported),
+            }
+        }
+        Sexp::List(items) => {
+            let below = depth.deeper()?;
+            match items.as_slice() {
+                [Sexp::Word(head), index, element] if *head == "Array" => {
+                    let index = read_sort(terms, index, below.child())?;
+                    /*@ let ghost after_index = *terms; @*/
+                    let element = read_sort(terms, element, below.child());
+                    /*@ proof { terms.read_more_on(&after_index, old(terms)); } @*/
+                    let element = element?;
+                    /*@ let ghost after_element = *terms; @*/
+                    let made = terms.array_sort(index, element);
+                    /*@
+                    proof {
+                        terms.read_more_on(&after_element, old(terms));
+                        a_list_reads_as_its_items(*sexp);
+                        a_word_reads_as_itself(*head);
+                    }
+                    @*/
+                    Ok(made?)
+                }
+                _ => Err(Why::Unsupported),
+            }
+        }
+        Sexp::Quoted(_) => Err(Why::Malformed),
+    }
+}
+
+/// How terms are read, for a question or for a proof.
+struct Reading<'a> {
+    /// The names a proof's `let` commands gave. A question has none.
+    lets: &'a BTreeMap<String, TermId>,
+    /// A question can write no free variable, no solver's skolem and no shared name.
+    in_question: bool,
+}
+
+impl Reading<'_> {
+    /// Reads one term. `scope` holds the variables the quantifiers above it bind.
+    fn read<'t>(
+        &self,
+        terms: &mut Terms,
+        sexp: &Sexp<'t>,
+        scope: &mut Vec<(&'t str, TermId)>,
+        depth: DepthLeft,
+    ) -> Result<TermId, Why> /*@ named read @*/
+    /*@
+        requires
+            old(terms).ready(),
+            reading_is_ordered(),
+        ensures
+            final(terms).ready(),
+            final(terms).read_more_of(old(terms)),
+            read is Ok ==> final(scope)@ == old(scope)@,
+            read is Ok && self.in_question ==> reads_as_term(shape(*sexp), names_in_scope(old(scope)@)),
+        decreases depth.levels(),
+    @*/ {
+        /*@ proof { old(terms).read_nothing_more(); old(terms).ready_holds(); } @*/
+        match sexp {
+            Sexp::Word(word) => {
+                /*@ proof { assert(reads_as_term(shape(*sexp), names_in_scope(old(scope)@))); } @*/
+                self.read_word(terms, word, scope.as_slice())
+            }
+            Sexp::Quoted(_) => Err(Why::Unsupported),
+            Sexp::List(items) => {
+                let below = depth.deeper()?;
+                match items.as_slice() {
+                    [Sexp::Word(word), Sexp::List(binder), body] if *word == "forall" || *word == "exists" => {
+                        let quantifier = if *word == "forall" {
+                            Quantifier::Forall
+                        } else {
+                            Quantifier::Exists
+                        };
+                        let outer = scope.len();
+                        let mut vars = Vec::new();
+                        /*@ let ghost scope_before = scope@; @*/
+                        for binding in /*@ one: @*/ binder.iter()
+                        /*@
+                            invariant
+                                terms.ready(),
+                                terms.read_more_of(old(terms)),
+                                reading_is_ordered(),
+                                scope@.len() == scope_before.len() + one.index@,
+                                scope@.subrange(0, scope_before.len() as int) == scope_before,
+                                forall|place: int| 0 <= place < one.index@ ==> binding_says(scope@[scope_before.len() + place], #[trigger] shape(binder@[place])),
+                                self.in_question ==> forall|place: int| 0 <= place < one.index@ ==> reads_as_binding(#[trigger] shape(binder@[place])),
+                        @*/
+                        {
+                            /*@ let ghost place_of_this = one.index@ as int; @*/
+                            /*@ let ghost scope_so_far = scope@; @*/
+                            let Some([Sexp::Word(name), sort]) = binding.list() else {
+                                return Err(Why::Malformed);
+                            };
+                            // A solver reads `true` under a binder of that name as the variable, and
+                            // the reader here as the constant. A question must mean one thing to both.
+                            if self.in_question {
+                                refuse_reserved(name)?;
+                            }
+                            /*@ let ghost before = *terms; @*/
+                            /*@ proof { terms.ready_holds(); } @*/
+                            let sort = read_sort(terms, sort, below.child());
+                            /*@ proof { terms.ready_carries_on(&before); terms.read_more_on(&before, old(terms)); } @*/
+                            let sort = sort?;
+                            /*@ let ghost sorted = *terms; @*/
+                            /*@ proof { terms.ready_holds(); terms.every_sort_is_declared(sort); } @*/
+                            let var = terms.var(name, sort);
+                            /*@ proof { terms.ready_carries_on(&sorted); terms.read_more_on(&sorted, old(terms)); } @*/
+                            vars.push(var);
+                            scope.push((*name, var));
+                            /*@
+                            proof {
+                                a_list_reads_as_its_items(*binding);
+                                a_word_reads_as_itself(*name);
+                                assert(scope@.subrange(0, scope_before.len() as int) =~= scope_before);
+                                assert forall|place: int| 0 <= place < place_of_this + 1 implies binding_says(scope@[scope_before.len() + place], #[trigger] shape(binder@[place])) by {
+                                    if place < place_of_this {
+                                        assert(scope@[scope_before.len() + place] == scope_so_far[scope_before.len() + place]);
+                                    }
+                                }
+                            }
+                            @*/
+                        }
+                        /*@ proof { names_of_binders(scope@, scope_before, binder@); } @*/
+                        /*@ let ghost before_body = *terms; @*/
+                        /*@ let ghost scope_of_body = scope@; @*/
+                        let body = self.read(terms, body, scope, below.child());
+                        /*@ proof { terms.read_more_on(&before_body, old(terms)); } @*/
+                        scope.truncate(outer);
+                        /*@
+                        proof {
+                            if body is Ok {
+                                assert(scope@ =~= scope_before);
+                                a_list_reads_as_its_items(*sexp);
+                                a_word_reads_as_itself(*word);
+                                a_list_reads_as_its_items(items@[1]);
+                                if self.in_question {
+                                    let reads = shape(*sexp)->List_0;
+                                    assert(reads[1] == shape(items@[1]));
+                                    assert(reads[2] == shape(items@[2]));
+                                    assert(reads_as_term(reads[2], names_in_scope(scope_of_body)));
+                                    assert forall|at: int| 0 <= at < reads[1]->List_0.len() implies reads_as_binding(#[trigger] reads[1]->List_0[at]) by {
+                                        assert(reads[1]->List_0[at] == shape(binder@[at]));
+                                    }
+                                    assert(reads[1]->List_0 == shapes(binder@, binder@.len() as int));
+                                    assert(reads_as_term(shape(*sexp), names_in_scope(old(scope)@)));
+                                }
+                            }
+                        }
+                        @*/
+                        let body = body?;
+                        /*@ let ghost before_quantifier = *terms; @*/
+                        /*@ proof { terms.ready_holds(); } @*/
+                        let made = terms.quantified(quantifier, vars, body);
+                        /*@ proof { terms.kept_stays_ready(&before_quantifier); terms.read_more_on(&before_quantifier, old(terms)); } @*/
+                        Ok(made?)
+                    }
+                    [Sexp::Word(word), Sexp::Word(name), sort] if *word == "var" && !self.in_question => {
+                        let sort = read_sort(terms, sort, below.child());
+                        /*@ proof { terms.ready_carries_on(old(terms)); } @*/
+                        let sort = sort?;
+                        /*@ let ghost sorted = *terms; @*/
+                        /*@ proof { terms.ready_holds(); terms.every_sort_is_declared(sort); } @*/
+                        let made = terms.var(name, sort);
+                        /*@ proof { terms.ready_carries_on(&sorted); terms.read_more_on(&sorted, old(terms)); } @*/
+                        Ok(made)
+                    }
+                    [Sexp::Word(word), of] if *word == "purify" && !self.in_question => {
+                        let of = self.read(terms, of, scope, below.child())?;
+                        /*@ let ghost read_it = *terms; @*/
+                        /*@ proof { terms.ready_holds(); } @*/
+                        let made = terms.purified(of);
+                        /*@ proof { terms.kept_stays_ready(&read_it); terms.read_more_on(&read_it, old(terms)); } @*/
+                        Ok(made?)
+                    }
+                    [Sexp::Word(word), of, Sexp::Word(index)] if *word == "witness" && !self.in_question => {
+                        let of = self.read(terms, of, scope, below.child())?;
+                        let index = index_of_this_word(index).ok_or(Why::Malformed)?;
+                        /*@ let ghost read_it = *terms; @*/
+                        /*@ proof { terms.ready_holds(); } @*/
+                        let made = terms.witness(of, index);
+                        /*@ proof { terms.kept_stays_ready(&read_it); terms.read_more_on(&read_it, old(terms)); } @*/
+                        Ok(made?)
+                    }
+                    // No solver reads this way of writing a tester, so only a proof may use it.
+                    [Sexp::Word(word), Sexp::Word(constructor), of] if *word == "is" && !self.in_question => {
+                        let of = self.read(terms, of, scope, below.child())?;
+                        /*@ let ghost read_it = *terms; @*/
+                        let made = self.read_tester(terms, constructor, of);
+                        /*@ proof { terms.read_more_on(&read_it, old(terms)); } @*/
+                        made
+                    }
+                    [Sexp::List(head), of] => match head.as_slice() {
+                        [Sexp::Word(under), Sexp::Word(is), Sexp::Word(constructor)]
+                            if *under == "_" && *is == "is" =>
+                        {
+                            self.refuse_hidden_head(constructor, scope.as_slice())?;
+                            let of = self.read(terms, of, scope, below.child())?;
+                            /*@ let ghost read_it = *terms; @*/
+                            let made = self.read_tester(terms, constructor, of);
+                            /*@
+                            proof {
+                                terms.read_more_on(&read_it, old(terms));
+                                a_list_reads_as_its_items(*sexp);
+                                a_list_reads_as_its_items(items@[0]);
+                                a_word_reads_as_itself(*under);
+                                a_word_reads_as_itself(*is);
+                                a_word_reads_as_itself(*constructor);
+                                if made is Ok && self.in_question {
+                                    let reads = shape(*sexp)->List_0;
+                                    assert(reads[0] == shape(items@[0]));
+                                    assert(reads[1] == shape(items@[1]));
+                                    assert(reads[0]->List_0[0] == shape(head@[0]));
+                                    assert(reads[0]->List_0[1] == shape(head@[1]));
+                                    assert(reads[0]->List_0[2] == shape(head@[2]));
+                                    assert(is_a_tester(reads[0]->List_0));
+                                    assert(!names_in_scope(old(scope)@).contains(text_of_word(reads[0]->List_0[2])));
+                                    assert(reads_as_term(reads[1], names_in_scope(old(scope)@)));
+                                    assert(reads_as_term(shape(*sexp), names_in_scope(old(scope)@)));
+                                }
+                            }
+                            @*/
+                            made
+                        }
+                        _ => Err(Why::Unsupported),
+                    },
+                    _ => {
+                        let Some(Sexp::Word(head)) = items.first() else {
+                            return Err(Why::Unsupported);
+                        };
+                        // `(x)` is no term of SMT-LIB's.
+                        if self.in_question && items.get(1).is_none() {
+                            return Err(Why::Unsupported);
+                        }
+                        self.refuse_hidden_head(head, scope.as_slice())?;
+                        let mut args = Vec::new();
+                        let mut at: usize = 1;
+                        while at < items.len()
+                        /*@
+                            invariant
+                                terms.ready(),
+                                terms.read_more_of(old(terms)),
+                                reading_is_ordered(),
+                                below.levels() < depth.levels(),
+                                scope@ == old(scope)@,
+                                1 <= at,
+                                items@ == sexp->List_0@,
+                                *sexp is List,
+                                self.in_question ==> forall|place: int| 1 <= place < at && place < items@.len()
+                                    ==> reads_as_term(#[trigger] shape(items@[place]), names_in_scope(old(scope)@)),
+                            decreases items@.len() - at,
+                        @*/
+                        {
+                            if let Some(argument) = items.get(at) {
+                                /*@ let ghost before = *terms; @*/
+                                let one = self.read(terms, argument, scope, below.child());
+                                /*@ proof { terms.read_more_on(&before, old(terms)); } @*/
+                                args.push(one?);
+                            }
+                            at = at.saturating_add(1);
+                        }
+                        /*@ let ghost read_them = *terms; @*/
+                        let made = self.read_call(terms, head, args);
+                        /*@
+                        proof {
+                            terms.read_more_on(&read_them, old(terms));
+                            a_list_reads_as_its_items(*sexp);
+                            a_word_reads_as_itself(*head);
+                            if made is Ok && self.in_question {
+                                let reads = shape(*sexp)->List_0;
+                                assert forall|place: int| 1 <= place < reads.len() implies reads_as_term(#[trigger] reads[place], names_in_scope(old(scope)@)) by {
+                                    assert(reads[place] == shape(items@[place]));
+                                }
+                                terms_from_each(reads, 1, names_in_scope(old(scope)@));
+                                assert(reads.len() >= 2);
+                                assert(reads[0] == shape(items@[0]));
+                                assert(!names_in_scope(old(scope)@).contains(text_of_word(reads[0])));
+                                assert(reads_as_term(shape(*sexp), names_in_scope(old(scope)@)));
+                            }
+                        }
+                        @*/
+                        made
+                    }
+                }
+            }
+        }
+    }
+
+    /// A binder hides a function or constructor of its name, so in a question a solver reads `(f 1)` under a
+    /// binder named `f` as applying a variable. This reader looks a call up among declarations alone.
+    fn refuse_hidden_head(&self, head: &str, scope: &[(&str, TermId)]) -> Result<(), Why> /*@ named refused @*/
+    /*@
+        ensures
+            refused is Err <==> (self.in_question && names_in_scope(scope@).contains(head@)),
+    @*/ {
+        if self.in_question {
+            for bound in /*@ one: @*/ scope.iter()
+            /*@
+                invariant
+                    self.in_question,
+                    forall|place: int| 0 <= place < one.index@ ==> scope@[place].0@ != head@,
+            @*/
+            {
+                if bound.0 == head {
+                    /*@ proof { assert(names_in_scope(scope@)[one.index@ as int] == head@); } @*/
+                    return Err(Why::Unsupported);
+                }
+            }
+            /*@
+            proof {
+                if names_in_scope(scope@).contains(head@) {
+                    let at = choose|at: int| 0 <= at < names_in_scope(scope@).len() && names_in_scope(scope@)[at] == head@;
+                    assert(scope@[at].0@ == head@);
+                }
+            }
+            @*/
+        }
+        Ok(())
+    }
+
+    fn read_word(&self, terms: &mut Terms, word: &str, scope: &[(&str, TermId)]) -> Result<TermId, Why> /*@ named read @*/
+    /*@
+        requires
+            old(terms).ready(),
+            reading_is_ordered(),
+        ensures
+            final(terms).ready(),
+            final(terms).read_more_of(old(terms)),
+    @*/ {
+        /*@ proof { old(terms).read_nothing_more(); old(terms).ready_holds(); } @*/
+        if word == "true" {
+            return Ok(TRUE);
+        }
+        if word == "false" {
+            return Ok(terms.truth(false));
+        }
+        if let Some(value) = read_number(word)? {
+            let made = terms.int(value);
+            /*@ proof { terms.kept_stays_ready(old(terms)); } @*/
+            return Ok(made);
+        }
+        let mut at = scope.len();
+        while at > 0
+        /*@
+            invariant
+                at <= scope@.len(),
+                *terms == *old(terms),
+                terms.ready(),
+                terms.read_more_of(old(terms)),
+            decreases at,
+        @*/
+        {
+            at = at.saturating_sub(1);
+            match scope.get(at) {
+                Some(bound) if bound.0 == word => return Ok(bound.1),
+                _ => {}
+            }
+        }
+        let key = word.to_string();
+        if let Some(shared) = self.lets.get(&key) {
+            return Ok(*shared);
+        }
+        let name = terms.known_name(word).ok_or(Why::Unsupported)?;
+        let made = terms.call(name, Vec::new());
+        /*@ proof { terms.kept_stays_ready(old(terms)); } @*/
+        match made {
+            Ok(called) => Ok(called),
+            Err(_) => Err(Why::Unsupported),
+        }
+    }
+
+    fn read_tester(&self, terms: &mut Terms, constructor: &str, of: TermId) -> Result<TermId, Why> /*@ named read @*/
+    /*@
+        requires
+            old(terms).ready(),
+            reading_is_ordered(),
+        ensures
+            final(terms).ready(),
+            final(terms).read_more_of(old(terms)),
+    @*/ {
+        /*@ proof { old(terms).read_nothing_more(); old(terms).ready_holds(); } @*/
+        let constructor = terms.known_name(constructor).ok_or(Why::Unsupported)?;
+        let made = terms.is_built_by(constructor, of);
+        /*@ proof { terms.kept_stays_ready(old(terms)); } @*/
+        Ok(made?)
+    }
+
+    fn read_call(&self, terms: &mut Terms, head: &str, args: Vec<TermId>) -> Result<TermId, Why> /*@ named read @*/
+    /*@
+        requires
+            old(terms).ready(),
+            reading_is_ordered(),
+        ensures
+            final(terms).ready(),
+            final(terms).read_more_of(old(terms)),
+            read is Ok ==> op_named(head@) is Some || !reserved_word(head@),
+    @*/ {
+        /*@ proof { old(terms).read_nothing_more(); old(terms).ready_holds(); } @*/
+        match args.as_slice() {
+            [arg] if head == "-" => return self.negate(terms, *arg),
+            _ => {}
+        }
+        if let Some(op) = Op::named(head) {
+            let made = terms.op(op, args);
+            /*@ proof { terms.kept_stays_ready(old(terms)); } @*/
+            return Ok(made?);
+        }
+        if is_reserved(head) {
+            return Err(Why::Unsupported);
+        }
+        let name = terms.known_name(head).ok_or(Why::Unsupported)?;
+        let made = terms.call(name, args);
+        /*@ proof { terms.kept_stays_ready(old(terms)); } @*/
+        match made {
+            Ok(called) => Ok(called),
+            Err(TermError::UnknownName) => Err(Why::Unsupported),
+            Err(error) => Err(Why::Term(error)),
+        }
+    }
+
+    /// `(- 5)` is the literal -5, as a solver prints it. Anything else stays a negation.
+    fn negate(&self, terms: &mut Terms, arg: TermId) -> Result<TermId, Why> /*@ named read @*/
+    /*@
+        requires
+            old(terms).ready(),
+            reading_is_ordered(),
+        ensures
+            final(terms).ready(),
+            final(terms).read_more_of(old(terms)),
+    @*/ {
+        /*@ proof { old(terms).read_nothing_more(); old(terms).ready_holds(); } @*/
+        if let Node::Int(value) = terms.node(arg)? {
+            let value = *value;
+            if value >= 0 {
+                let negative = 0i128.checked_sub(value).ok_or(Why::Unsupported)?;
+                let made = terms.int(negative);
+                /*@ proof { terms.kept_stays_ready(old(terms)); } @*/
+                return Ok(made);
+            }
+        }
+        let made = terms.op(Op::Neg, alloc::vec![arg]);
+        /*@ proof { terms.kept_stays_ready(old(terms)); } @*/
+        Ok(made?)
+    }
 }
 
 /*@ } @*/
@@ -1949,121 +3429,11 @@ pub struct Question {
 
 /// Reads a question into an arena. Its facts are closed: the text has no way to write a free variable.
 pub fn read_question(terms: &mut Terms, text: &str) -> Result<Question, Why> {
-    if !is_plain_text(text) {
-        return Err(Why::Unsupported);
-    }
-    let commands = read_sexps(text)?;
-    for command in &commands {
-        refuse_words_a_solver_reads_otherwise(command, DepthLeft::of(RECURSION))?;
-    }
-    let mut sorts_said = BTreeSet::new();
-    let mut functions_said = BTreeSet::new();
-    let mut facts = Vec::new();
-    let mut canonical = String::new();
-    for command in &commands {
-        write_sexp(command, &mut canonical, DepthLeft::of(RECURSION))?;
-        canonical.push('\n');
-        let items = command.list().ok_or(Why::Malformed)?;
-        match items {
-            [Sexp::Word("declare-sort"), Sexp::Word(name), Sexp::Word("0")] => {
-                refuse_reserved_sort(name)?;
-                said_once(&mut sorts_said, name)?;
-                terms.declare_sort(name)?;
-            }
-            [Sexp::Word("declare-const"), Sexp::Word(name), sort] => {
-                refuse_reserved(name)?;
-                said_once(&mut functions_said, name)?;
-                let result = read_sort(terms, sort, DepthLeft::of(RECURSION))?;
-                terms.declare_function(name, Vec::new(), result)?;
-            }
-            [Sexp::Word("declare-fun"), Sexp::Word(name), Sexp::List(params), result] => {
-                refuse_reserved(name)?;
-                said_once(&mut functions_said, name)?;
-                let mut sorts = Vec::new();
-                for param in params {
-                    sorts.push(read_sort(terms, param, DepthLeft::of(RECURSION))?);
-                }
-                let result = read_sort(terms, result, DepthLeft::of(RECURSION))?;
-                terms.declare_function(name, sorts, result)?;
-            }
-            [
-                Sexp::Word("declare-datatype"),
-                Sexp::Word(name),
-                Sexp::List(constructors),
-            ] => {
-                refuse_reserved_sort(name)?;
-                said_once(&mut sorts_said, name)?;
-                declare_datatype(terms, name, constructors)?;
-            }
-            [Sexp::Word("assert"), fact] => {
-                let lets = BTreeMap::new();
-                let mut reader = TermReader {
-                    terms,
-                    lets: &lets,
-                    in_question: true,
-                };
-                let fact = reader.read(fact, &mut Vec::new(), DepthLeft::of(RECURSION))?;
-                if reader.terms.sort_of(fact)? != temper_step::terms::BOOL {
-                    return Err(Why::Term(temper_step::terms::TermError::IllSorted));
-                }
-                facts.push(fact);
-            }
-            _ => return Err(Why::Unsupported),
-        }
-    }
+    let read = read_question_by(&BySlicing, RECURSION, terms, text)?;
     Ok(Question {
-        facts,
-        obligation: sha256(canonical.as_bytes()),
+        facts: read.facts,
+        obligation: sha256(read.canonical.as_bytes()),
     })
-}
-
-fn declare_datatype(terms: &mut Terms, name: &str, constructors: &[Sexp<'_>]) -> Result<(), Why> {
-    let datatype = terms.datatype_sort(name)?;
-    let mut declared = Vec::new();
-    for constructor in constructors {
-        let Some([Sexp::Word(constructor_name), fields @ ..]) = constructor.list() else {
-            return Err(Why::Malformed);
-        };
-        refuse_datatype_name(constructor_name)?;
-        let mut read_fields = Vec::new();
-        for field in fields {
-            let Some([Sexp::Word(selector), sort]) = field.list() else {
-                return Err(Why::Malformed);
-            };
-            refuse_datatype_name(selector)?;
-            read_fields.push(FieldDeclaration {
-                selector: selector.to_string(),
-                sort: read_sort(terms, sort, DepthLeft::of(RECURSION))?,
-            });
-        }
-        declared.push(ConstructorDeclaration {
-            name: constructor_name.to_string(),
-            fields: read_fields,
-        });
-    }
-    terms.declare_datatype(datatype, &declared)?;
-    Ok(())
-}
-
-/// Reads a sort. A sort this language does not have is refused here, so no term can have it.
-pub fn read_sort(terms: &mut Terms, sexp: &Sexp<'_>, depth: DepthLeft) -> Result<SortId, Why> {
-    match sexp {
-        Sexp::Word("Bool") => Ok(temper_step::terms::BOOL),
-        Sexp::Word("Int") => Ok(temper_step::terms::INT),
-        Sexp::Word(name) => terms.named_sort(name).map_err(|_| Why::Unsupported),
-        Sexp::List(items) => {
-            let below = depth.deeper()?;
-            match items.as_slice() {
-                [Sexp::Word("Array"), index, element] => {
-                    let index = read_sort(terms, index, below.child())?;
-                    let element = read_sort(terms, element, below.child())?;
-                    Ok(terms.array_sort(index, element)?)
-                }
-                _ => Err(Why::Unsupported),
-            }
-        }
-        Sexp::Quoted(_) => Err(Why::Malformed),
-    }
 }
 
 /// Reads terms, for a question or for a proof.
@@ -2083,145 +3453,10 @@ impl TermReader<'_> {
         scope: &mut Vec<(&'t str, TermId)>,
         depth: DepthLeft,
     ) -> Result<TermId, Why> {
-        match sexp {
-            Sexp::Word(word) => self.read_word(word, scope),
-            Sexp::Quoted(_) => Err(Why::Unsupported),
-            Sexp::List(items) => {
-                let below = depth.deeper()?;
-                match items.as_slice() {
-                    [Sexp::Word(word @ ("forall" | "exists")), Sexp::List(binder), body] => {
-                        let quantifier = if *word == "forall" {
-                            Quantifier::Forall
-                        } else {
-                            Quantifier::Exists
-                        };
-                        let outer = scope.len();
-                        let mut vars = Vec::new();
-                        for binding in binder {
-                            let Some([Sexp::Word(name), sort]) = binding.list() else {
-                                return Err(Why::Malformed);
-                            };
-                            // A solver reads `true` under a binder of that name as the variable, and
-                            // the reader here as the constant. A question must mean one thing to both.
-                            if self.in_question {
-                                refuse_reserved(name)?;
-                            }
-                            let sort = read_sort(self.terms, sort, below.child())?;
-                            let var = self.terms.var(name, sort);
-                            vars.push(var);
-                            scope.push((name, var));
-                        }
-                        let body = self.read(body, scope, below.child());
-                        scope.truncate(outer);
-                        Ok(self.terms.quantified(quantifier, vars, body?)?)
-                    }
-                    [Sexp::Word("var"), Sexp::Word(name), sort] if !self.in_question => {
-                        let sort = read_sort(self.terms, sort, below.child())?;
-                        Ok(self.terms.var(name, sort))
-                    }
-                    [Sexp::Word("purify"), of] if !self.in_question => {
-                        let of = self.read(of, scope, below.child())?;
-                        Ok(self.terms.purified(of)?)
-                    }
-                    [Sexp::Word("witness"), of, Sexp::Word(index)] if !self.in_question => {
-                        let of = self.read(of, scope, below.child())?;
-                        let index = index_of_this_word(index).ok_or(Why::Malformed)?;
-                        Ok(self.terms.witness(of, index)?)
-                    }
-                    // No solver reads this way of writing a tester, so only a proof may use it.
-                    [Sexp::Word("is"), Sexp::Word(constructor), of] if !self.in_question => {
-                        let of = self.read(of, scope, below.child())?;
-                        self.read_tester(constructor, of)
-                    }
-                    [Sexp::List(head), of] => match head.as_slice() {
-                        [Sexp::Word("_"), Sexp::Word("is"), Sexp::Word(constructor)] => {
-                            self.refuse_hidden_head(constructor, scope)?;
-                            let of = self.read(of, scope, below.child())?;
-                            self.read_tester(constructor, of)
-                        }
-                        _ => Err(Why::Unsupported),
-                    },
-                    [Sexp::Word(head), arguments @ ..] => {
-                        // `(x)` is no term of SMT-LIB's.
-                        if self.in_question && arguments.is_empty() {
-                            return Err(Why::Unsupported);
-                        }
-                        self.refuse_hidden_head(head, scope)?;
-                        let mut args = Vec::new();
-                        for argument in arguments {
-                            args.push(self.read(argument, scope, below.child())?);
-                        }
-                        self.read_call(head, args)
-                    }
-                    _ => Err(Why::Unsupported),
-                }
-            }
-        }
-    }
-
-    /// A binder hides a function or constructor of its name, so in a question a solver reads `(f 1)` under a
-    /// binder named `f` as applying a variable. This reader looks a call up among declarations alone.
-    fn refuse_hidden_head(&self, head: &str, scope: &[(&str, TermId)]) -> Result<(), Why> {
-        if self.in_question && scope.iter().any(|(name, _)| *name == head) {
-            return Err(Why::Unsupported);
-        }
-        Ok(())
-    }
-
-    fn read_word(&mut self, word: &str, scope: &[(&str, TermId)]) -> Result<TermId, Why> {
-        match word {
-            "true" => return Ok(TRUE),
-            "false" => return Ok(self.terms.truth(false)),
-            _ => {}
-        }
-        if let Some(value) = read_number(word)? {
-            return Ok(self.terms.int(value));
-        }
-        if let Some((_, var)) = scope.iter().rev().find(|(name, _)| *name == word) {
-            return Ok(*var);
-        }
-        if let Some(shared) = self.lets.get(word) {
-            return Ok(*shared);
-        }
-        let name = self.terms.known_name(word).ok_or(Why::Unsupported)?;
-        self.terms.call(name, Vec::new()).map_err(|_| Why::Unsupported)
-    }
-
-    fn read_tester(&mut self, constructor: &str, of: TermId) -> Result<TermId, Why> {
-        let constructor = self.terms.known_name(constructor).ok_or(Why::Unsupported)?;
-        Ok(self.terms.is_built_by(constructor, of)?)
-    }
-
-    fn read_call(&mut self, head: &str, args: Vec<TermId>) -> Result<TermId, Why> {
-        if head == "-"
-            && let [arg] = args.as_slice()
-        {
-            return self.negate(*arg);
-        }
-        if let Some(op) = Op::named(head) {
-            return Ok(self.terms.op(op, args)?);
-        }
-        if is_reserved(head) {
-            return Err(Why::Unsupported);
-        }
-        let name = self.terms.known_name(head).ok_or(Why::Unsupported)?;
-        self.terms.call(name, args).map_err(|error| {
-            if error == temper_step::terms::TermError::UnknownName {
-                Why::Unsupported
-            } else {
-                Why::Term(error)
-            }
-        })
-    }
-
-    /// `(- 5)` is the literal -5, as a solver prints it. Anything else stays a negation.
-    fn negate(&mut self, arg: TermId) -> Result<TermId, Why> {
-        if let temper_step::terms::Node::Int(value) = self.terms.node(arg)?
-            && *value >= 0
-        {
-            let negative = value.checked_neg().ok_or(Why::Unsupported)?;
-            return Ok(self.terms.int(negative));
-        }
-        Ok(self.terms.op(Op::Neg, alloc::vec![arg])?)
+        let reading = Reading {
+            lets: self.lets,
+            in_question: self.in_question,
+        };
+        reading.read(self.terms, sexp, scope, depth)
     }
 }
