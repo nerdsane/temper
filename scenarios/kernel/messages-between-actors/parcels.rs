@@ -459,22 +459,27 @@ fn message_ended(
     Ok(())
 }
 
-/// One intent that a commit holds, and whether it was carried out as many times as the commit asked.
-fn intent_ended(actor: &str, log: &[CommitRecord], commit: &CommitRecord, action: &Name) -> Result<(), String> {
-    let is_this = |one: &&Planned<Value>| matches!(one, Planned::Intent { action: named, .. } if named == action);
-    let asked = commit.follow_ons.iter().filter(is_this).count();
-    let delivered = |one: &&CommitRecord| {
-        one.cause == CommitCause::Move(Cause::IntentDelivery)
-            && one.caused_by == Some(commit.position)
-            && one.action == *action
-    };
-    let carried = log.iter().filter(delivered).count();
-    if carried != asked {
+/// One intent that a commit holds, carried out once under the key that commit stored for it, naming that commit.
+fn intent_ended(actor: &str, log: &[CommitRecord], commit: &CommitRecord, at: usize) -> Result<(), String> {
+    let Some(key) = commit.follow_on_keys.get(at) else {
         return Err(format!(
-            "{actor}'s commit at {} left {asked} intents of {}, and its log holds {carried} moves caused by them: it holds {:?}",
+            "{actor}'s commit at {} keeps no key for its intent",
+            commit.position
+        ));
+    };
+    let carried: Vec<&CommitRecord> = log.iter().filter(|one| one.key == *key).collect();
+    let [one] = carried[..] else {
+        return Err(format!(
+            "{actor}'s commit at {} left an intent, and its log holds {} moves under its key: it holds {:?}",
             commit.position,
-            action.as_str(),
+            carried.len(),
             actions_of(log)
+        ));
+    };
+    if one.cause != CommitCause::Move(Cause::IntentDelivery) || one.caused_by != Some(commit.position) {
+        return Err(format!(
+            "{actor}'s intent from {} moved under the cause {:?}, caused by {:?}",
+            commit.position, one.cause, one.caused_by
         ));
     }
     Ok(())
@@ -518,7 +523,7 @@ pub fn every_follow_on_ended_once(actor: &str, log: &[CommitRecord]) -> Result<(
         for (at, follow_on) in commit.follow_ons.iter().enumerate() {
             match follow_on {
                 Planned::Message { to, .. } => message_ended(actor, log, commit, step_of(at), to)?,
-                Planned::Intent { action, .. } => intent_ended(actor, log, commit, action)?,
+                Planned::Intent { .. } => intent_ended(actor, log, commit, at)?,
                 Planned::ArmTimer { timer, .. } => arming_ended(actor, log, commit, timer)?,
                 _ => {}
             }
@@ -527,52 +532,55 @@ pub fn every_follow_on_ended_once(actor: &str, log: &[CommitRecord]) -> Result<(
     Ok(())
 }
 
-/// What the senders' logs say of their messages is what their receivers' logs hold: no message decided twice, and no
-/// outcome that its receiver did not decide. Unknown says nothing of a decision.
-pub fn outcomes_are_true(logs: &BTreeMap<String, Vec<CommitRecord>>) -> Result<(), String> {
-    #[derive(Default)]
-    struct Told {
-        sent: usize,
-        applied: usize,
-        refused: usize,
+/// One message's outcome is what its receiver's log holds under the key its commit stored for it. Unknown says nothing
+/// of a decision.
+fn outcome_is_true(ended: Option<&MessageEnded>, decision: Option<&&CommitRecord>, to: &str) -> Result<(), String> {
+    let refused = decision.map(|one| one.refused.as_ref());
+    let true_of_it = match ended {
+        Some(MessageEnded::Applied) => matches!(refused, Some(None)),
+        Some(MessageEnded::Refused { reason }) => matches!(refused, Some(Some(said)) if said == reason),
+        Some(MessageEnded::Unknown) | None => true,
+    };
+    if !true_of_it {
+        return Err(format!(
+            "a sender journaled {ended:?} of a message to {to}, and {to}'s log says {refused:?} under its key"
+        ));
     }
-    let mut told: BTreeMap<String, Told> = BTreeMap::new();
+    Ok(())
+}
+
+/// What the senders' logs say of their messages is what their receivers' logs hold, and a receiver decides only what a
+/// sender's commit sent. These logs must hold every sender.
+pub fn outcomes_are_true(logs: &BTreeMap<String, Vec<CommitRecord>>) -> Result<(), String> {
+    let no_log = &[][..];
+    let mut sent = BTreeSet::new();
     for log in logs.values() {
         for commit in log {
             for (at, follow_on) in commit.follow_ons.iter().enumerate() {
                 let Planned::Message { to, .. } = follow_on else {
                     continue;
                 };
-                let this = told.entry(receiver_of(to).unwrap_or_default()).or_default();
-                this.sent += 1;
+                let Some(key) = commit.follow_on_keys.get(at) else {
+                    return Err(format!("a commit at {} keeps no key for its message", commit.position));
+                };
+                sent.insert(key);
+                let receiver = receiver_of(to).unwrap_or_default();
+                let decisions = decisions_of(logs.get(&receiver).map_or(no_log, Vec::as_slice));
+                let decision = decisions.iter().find(|one| one.key == *key);
                 let outcomes = outcomes_of(log, commit.position, step_of(at));
                 let ended = outcomes.first().and_then(|one| one.message_outcome.as_ref());
-                match ended.map(|one| &one.ended) {
-                    Some(MessageEnded::Applied) => this.applied += 1,
-                    Some(MessageEnded::Refused { .. }) => this.refused += 1,
-                    Some(MessageEnded::Unknown) | None => {}
-                }
+                outcome_is_true(ended.map(|one| &one.ended), decision, &receiver)?;
             }
         }
     }
-    for (receiver, one) in &told {
-        let log = logs.get(receiver).map_or(&[][..], Vec::as_slice);
-        let decisions = decisions_of(log);
-        let refused = decisions.iter().filter(|commit| commit.refused.is_some()).count();
-        let applied = decisions.len() - refused;
-        if decisions.len() > one.sent {
-            return Err(format!(
-                "{receiver} was sent {} messages and decided {}: {:?}",
-                one.sent,
-                decisions.len(),
-                actions_of(log)
-            ));
-        }
-        if one.applied > applied || one.refused > refused {
-            return Err(format!(
-                "senders journaled {} applied and {} refused of what {receiver} was sent, and its log decided {applied} and {refused}",
-                one.applied, one.refused
-            ));
+    for (receiver, log) in logs {
+        for decision in decisions_of(log) {
+            if !sent.contains(&decision.key) {
+                return Err(format!(
+                    "{receiver} decided a message at {} under a key no sender's commit holds: {:?}",
+                    decision.position, decision.key
+                ));
+            }
         }
     }
     Ok(())

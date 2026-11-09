@@ -54,8 +54,14 @@ fn outcome_on_its_path<'a>(
     Ok(outcome)
 }
 
-/// The one decision in a receiver's log of the one message it was sent, which is a refusal holding its key alone.
-fn refusal_in<'a>(depot: &str, log: &'a [CommitRecord], before: usize) -> Result<&'a RefusedFor, String> {
+/// The one decision in a receiver's log of the one message it was sent, under the key the sender's commit stored for
+/// it, which is a refusal holding that key alone.
+fn refusal_in<'a>(
+    depot: &str,
+    log: &'a [CommitRecord],
+    before: usize,
+    key: &CommitKey,
+) -> Result<&'a RefusedFor, String> {
     let decisions = decisions_of(log);
     let [decision] = decisions[..] else {
         return Err(format!(
@@ -64,8 +70,11 @@ fn refusal_in<'a>(depot: &str, log: &'a [CommitRecord], before: usize) -> Result
             actions_of(log)
         ));
     };
-    if log.len() != before + 1 || !matches!(decision.key, CommitKey::Kernel(_)) {
-        return Err(format!("{depot}'s refusal holds the key {:?}", decision.key));
+    if log.len() != before + 1 || decision.key != *key {
+        return Err(format!(
+            "{depot}'s refusal holds the key {:?}, and {key:?} is its message's",
+            decision.key
+        ));
     }
     let Some(reason) = &decision.refused else {
         return Err(format!("{depot} should have refused its message, and it applied it"));
@@ -81,7 +90,11 @@ fn refused_both_ways(
     before: usize,
 ) -> Result<RefusedFor, String> {
     let outcome = outcome_on_its_path(order, log, (sent_at, 0), "Bounced")?;
-    let reason = refusal_in(depot, depot_log, before)?;
+    let sent = log.iter().find(|one| one.position == sent_at);
+    let Some(key) = sent.and_then(|one| one.follow_on_keys.first()) else {
+        return Err(format!("{order}'s commit at {sent_at} keeps no key for its message"));
+    };
+    let reason = refusal_in(depot, depot_log, before, key)?;
     let ended = outcome.message_outcome.as_ref().map(|one| &one.ended);
     let same = matches!(ended, Some(MessageEnded::Refused { reason: said }) if said == reason);
     if !same {
