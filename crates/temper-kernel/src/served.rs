@@ -490,7 +490,8 @@ impl ActorMachine for ServedMachine {
             let mut stored = NothingStored { now_ms, wrote: false };
             let holds = self.holds.as_ref().unwrap_or(&nothing);
             let reply = run_control(holds, (&NodeBundles::default(), false), request, &mut stored)?;
-            return Ok((!stored.wrote).then_some(reply));
+            let _ = reply;
+            return Ok(None);
         }
         if let Some(grants) = self.grants.as_ref().filter(|grants| grants.adopted().is_none()) {
             grants.need();
