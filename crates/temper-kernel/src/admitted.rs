@@ -188,9 +188,7 @@ fn chosen(seen: &[Seen], own: &Versions) -> Option<(usize, bool)> /*@ named chos
             !(may_serve_under(#[trigger] seen@[before], *own) && !own_version(seen@[before].versions, *own)),
     @*/
     {
-        let Some(one) = seen.get(at) else {
-            return None;
-        };
+        let one = seen.get(at)?;
         if one.for_bundle && is_own_version(&one.versions, own) {
             own_best = match own_best {
                 Some(best) if own_before(one, &seen[best]) => Some(best),
