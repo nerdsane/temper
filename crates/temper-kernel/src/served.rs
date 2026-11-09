@@ -147,22 +147,41 @@ impl NodeBundles {
 
 }
 
-impl FindsTables for NodeBundles {
-    fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
+impl NodeBundles {
+    /// What it holds of this app.
+    pub fn of_app(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
         self.held.get(app)
     }
 
-    fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
-        self.held(app).is_some_and(|bundle| !bundle.also.is_empty())
+    /// It holds more than one bundle of this app, so this app's actors follow its pointer.
+    #[must_use]
+    pub fn holds_others(&self, app: &ScopeHandle<AppScope>) -> bool {
+        self.of_app(app).is_some_and(|bundle| !bundle.also.is_empty())
     }
 
-    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
-        let held = self.held(app)?;
+    /// The table of this bundle of this app, if it holds one, or why what it holds is none.
+    #[must_use]
+    pub fn table_held(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
+        let held = self.of_app(app)?;
         if held.serving.bundle == bundle {
             return Some(held.table.clone());
         }
         let also = held.also.iter().find(|one| one.bundle == bundle)?;
         Some(Ok(also.table.clone()))
+    }
+}
+
+impl FindsTables for NodeBundles {
+    fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
+        self.of_app(app)
+    }
+
+    fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
+        self.holds_others(app)
+    }
+
+    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
+        self.table_held(app, bundle)
     }
 }
 
@@ -258,7 +277,7 @@ impl ActorMachine for ServedMachine {
         doors: &impl MakesDoors,
         running: Option<&RunningScope>,
     ) -> Result<(), MachineError> {
-        let (Some(running), true) = (running, self.follows && !is_control_actor(running) && row.is_none()) else {
+        let (Some(running), true) = (running, self.follows && !is_control_actor(running)) else {
             return Ok(());
         };
         let RunningScope::Actor(actor) = running else {
@@ -316,7 +335,7 @@ impl ActorMachine for ServedMachine {
         if self.unreadable.is_some() {
             return Err(StartFailure::MalformedBundle);
         }
-        if is_control_actor(running) && self.moves.is_some() {
+        if is_control_actor(running) {
             // What an app stands as is what its control actor's start came to, so a bundle that can't be loaded shows.
             if let Some(moves) = &mut self.moves {
                 moves.load_bundle(running)?;

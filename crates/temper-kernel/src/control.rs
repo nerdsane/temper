@@ -519,10 +519,8 @@ impl ControlLog {
                 Some(why) => AdmissionOutcome::Refused { why },
                 None => AdmissionOutcome::Admitted,
             },
-            None => {
-                let _ = epoch;
-                AdmissionOutcome::Running
-            }
+            None if fields.get(&name(HOLDER_EPOCH).ok()?) == Some(&epoch_value(epoch)) => AdmissionOutcome::Running,
+            None => AdmissionOutcome::Unknown,
         };
         Some(Proposal {
             bundle: text_of(fields, BUNDLE)?,
@@ -551,8 +549,11 @@ impl ControlLog {
         let same = first.action.as_str() == action
             && first.principal == *principal
             && written_of(first, record).is_some_and(same_fields);
-        let _ = same;
-        Ok(Some(first.position))
+        if same {
+            Ok(Some(first.position))
+        } else {
+            Err(ControlRefusal::KeyConflict)
+        }
     }
 }
 
@@ -578,8 +579,13 @@ fn outcome_of_verdict(bundle: &str, text: &str) -> AdmissionOutcome {
             why: format!("its verdict is on {}", record.key.bundle),
         };
     }
-    let _ = (decide_load(bundle, &THIS_RELEASE, &[record]), Load::Refused);
-    AdmissionOutcome::Admitted
+    let refused_at = record.refused_at.clone();
+    match decide_load(bundle, &THIS_RELEASE, &[record]) {
+        Load::Serve { .. } => AdmissionOutcome::Admitted,
+        Load::Refused => AdmissionOutcome::Refused {
+            why: refused_at.unwrap_or_else(|| String::from("its verdict does not admit it")),
+        },
+    }
 }
 
 /// A position as it stands on a node's board.
@@ -685,7 +691,7 @@ impl<G: FindsTables> Control<'_, G> {
                 reason: ControlRefusal::NoSuchProposal,
             });
         };
-        if asked.outcome == AdmissionOutcome::Unknown {
+        if asked.outcome != AdmissionOutcome::Running {
             return Ok(ControlReply::Admission { outcome: asked.outcome });
         }
         let outcome = outcome_of_verdict(&asked.bundle, verdict);
@@ -742,7 +748,7 @@ impl<G: FindsTables> Control<'_, G> {
         if !self.holds.compiled.contains(&asked.bundle) && !self.can_load(&asked.bundle) {
             return refused(ControlRefusal::NotCompiled);
         }
-        if self.head.bundle != asked.parent && asked.parent == asked.bundle {
+        if self.head.bundle != asked.parent {
             return Ok(ControlReply::Conflict {
                 head: self.head.bundle.clone(),
                 parent: asked.parent,
@@ -923,15 +929,15 @@ fn adopted_position(txn: &impl OnNode) -> Option<u64> {
 
 /// What a row of a node's board says the pointer names, as the reply that named it.
 pub(crate) fn serving_of_row(row: &[u8]) -> Result<Serving, MachineError> {
-    match ControlReply::from_bytes(row)? {
-        ControlReply::Pointer { bundle, position } => Ok(Serving {
-            bundle,
-            control_position: position,
-        }),
-        _ => Err(MachineError(String::from(
+    let ControlReply::Pointer { bundle, position } = ControlReply::from_bytes(row)? else {
+        return Err(MachineError(String::from(
             "what this node holds of its pointer is no pointer",
-        ))),
-    }
+        )));
+    };
+    Ok(Serving {
+        bundle,
+        control_position: position,
+    })
 }
 
 /// One request of a control actor. Whatever it found, a node that follows this app's pointer hears of a position it has

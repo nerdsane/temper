@@ -84,15 +84,15 @@ fn table_in(
 
 impl FindsTables for Given {
     fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
-        self.bundles.held(app)
+        self.bundles.of_app(app)
     }
 
     fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
-        self.store.is_some() || self.bundles.follows(app)
+        self.store.is_some() || self.bundles.holds_others(app)
     }
 
     fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
-        let held = self.bundles.table_of(app, bundle);
+        let held = self.bundles.table_held(app, bundle);
         held.or_else(|| table_in(self.store.as_ref(), app, bundle))
     }
 }
@@ -112,7 +112,7 @@ impl OfItsApp {
         };
         let app = actor.app();
         let mut held = NodeBundles::default();
-        if let Some(bundle) = given.held(&app) {
+        if let Some(bundle) = given.bundles.of_app(&app) {
             held.hold(&app, bundle.clone());
         }
         Self {
@@ -124,15 +124,15 @@ impl OfItsApp {
 
 impl FindsTables for OfItsApp {
     fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
-        self.held.held(app)
+        self.held.of_app(app)
     }
 
     fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
-        self.store.is_some() || self.held.follows(app)
+        self.store.is_some() || self.held.holds_others(app)
     }
 
     fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
-        let held = self.held.table_of(app, bundle);
+        let held = self.held.table_held(app, bundle);
         held.or_else(|| table_in(self.store.as_ref(), app, bundle))
     }
 }

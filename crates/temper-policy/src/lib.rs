@@ -18,6 +18,7 @@ use cedar_policy_core::extensions::Extensions;
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Cause};
+use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::limits::{Count, DepthLeft, POLICY_REQUEST_DEPTH, POLICY_REQUEST_VALUES, POLICY_WORK};
 use temper_ir::values::{Name, Time, Value};
 use temper_kernel::commit::{MoveMachine, Serving};
@@ -149,6 +150,8 @@ impl Compiled {
 pub struct CedarDoor {
     compiled: Result<Compiled, Undecided>,
     budget: Count,
+    /// The records this version's converters map, which is what lets a conversion move write them (S-AUTH-04).
+    converted: Vec<Name>,
 }
 
 /// What a request holds that Cedar reads.
@@ -268,6 +271,7 @@ impl CedarDoor {
         Self {
             compiled: Compiled::of(app, ""),
             budget,
+            converted: app.converters.iter().map(|one| one.record.clone()).collect(),
         }
     }
 
@@ -276,6 +280,7 @@ impl CedarDoor {
         Self {
             compiled: Compiled::of(app, &serving_in.app_key_prefix()),
             budget,
+            converted: app.converters.iter().map(|one| one.record.clone()).collect(),
         }
     }
 
@@ -443,6 +448,18 @@ impl PolicyDoor for CedarDoor {
 
     /// The one place an [`Authorized`] value is made: when Cedar has permitted the write it names.
     fn authorize(&self, request: &PolicyRequest, position: u64) -> Result<Authorized<WriteRecord>, NotAuthorized> {
+        // A conversion takes its value from the version whose converter it applies, and no statement says anything of it
+        // (S-AUTH-04). Only the kernel asks under this action, which the loader lets no app declare.
+        if request.action.0.as_str() == KERNEL_COMMIT_ACTION {
+            if !self.converted.contains(&request.resource.record) {
+                return Err(NotAuthorized::Refused);
+            }
+            return Ok(Authorized::mint(
+                request.resource.record.clone(),
+                request.resource.id.clone(),
+                position,
+            ));
+        }
         match self.decide_move(request) {
             Ok(true) => Ok(Authorized::mint(
                 request.resource.record.clone(),

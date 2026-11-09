@@ -164,6 +164,32 @@ impl ActorRecords {
         side.stamped(&Value::Record(next.into_iter().collect()), Stamp::Updated, &time)
     }
 
+    /// What this version's converters make of these records, as one move, the only other thing that makes a [`Moved`]: it
+    /// writes each of them as its converter maps it and leaves nothing for later (S-EVOLVE-03). It passes through the door
+    /// as any move does, and what lets it through there is the converter, not a statement (S-AUTH-04).
+    pub fn conversion_of(
+        &self,
+        app: &App,
+        conversions: &[(&Converter, &OpaqueId)],
+        at: (&Time, &Principal),
+    ) -> Result<Moved, StepError> {
+        let mut next = self.clone();
+        let mut written = Vec::new();
+        for (converter, id) in conversions {
+            let Value::Record(fields) = self.converted(app, converter, id, at)? else {
+                return Err(StepError::NoRecordHere);
+            };
+            let fields = fields.iter().map(|(name, value)| (name.clone(), value.clone()));
+            next = next.with_stored(&converter.record, id, fields.collect());
+            written.push((converter.record.clone(), id_value(&converter.record, id)));
+        }
+        Ok(Moved {
+            next,
+            written,
+            follow_ons: Vec::new(),
+        })
+    }
+
     /// One record's fields, its stamps among them, if it is there.
     pub fn record(&self, record: &Name, id: &OpaqueId) -> Option<BTreeMap<Name, Value>> {
         let Value::Map(rows) = self.tables.get(record)? else {

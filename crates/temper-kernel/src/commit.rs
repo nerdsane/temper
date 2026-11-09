@@ -67,7 +67,7 @@ use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::{CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES};
-use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSource, ServerValues};
+use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
 use temper_step::authorized::{
@@ -1971,46 +1971,63 @@ impl MoveMachine {
         self.serving = serving;
     }
 
-    /// Each record a converter of this bundle takes, as it maps it, by the bundle the record was last written under.
-    fn conversions(&self, log: &LogSoFar, now: &Time) -> Result<Vec<WrittenRecord>, MachineError> {
-        let mut converted = Vec::new();
+    /// What this bundle's converters take of this log, by the bundle each record was last written under, as one move
+    /// through the door, for the commit that fills its next position. A record no converter takes stays as it is.
+    fn conversions(&self, log: &LogSoFar, now: &Time) -> Result<Option<AuthorizedMove>, MachineError> {
         if log.written_under.is_empty() {
-            return Ok(converted);
+            return Ok(None);
         }
         let app = self.table.app();
-        let platform = kernel_request(Vec::new())?.principal;
-        for ((record, id), bundle) in &log.written_under {
+        let converter_of = |record: &Name, bundle: &String| {
             let takes = |one: &&Converter| one.record == *record && one.from_version == bundle.as_bytes();
-            let Some(converter) = app.converters.iter().find(takes) else {
-                continue;
-            };
-            let Value::Record(fields) = log
-                .records
-                .converted(app, converter, id, (now, &platform))
-                .map_err(|why| MachineError(format!("a converter of {} could not run: {why:?}", record.as_str())))?
-            else {
-                return Err(MachineError(format!(
-                    "a converter of {} left no record",
-                    record.as_str()
-                )));
-            };
-            converted.push(WrittenRecord {
-                record: record.clone(),
-                id: id.clone(),
-                fields: fields.iter().map(|(name, value)| (name.clone(), value.clone())).collect(),
-            });
+            app.converters.iter().find(takes)
+        };
+        let taken = log
+            .written_under
+            .iter()
+            .filter_map(|((record, id), bundle)| Some((converter_of(record, bundle)?, id)));
+        let taken: Vec<(&Converter, &OpaqueId)> = taken.collect();
+        if taken.is_empty() {
+            return Ok(None);
         }
-        Ok(converted)
+        let asked = kernel_request(Vec::new())?;
+        let moved = log
+            .records
+            .conversion_of(app, &taken, (now, &asked.principal))
+            .map_err(|why| MachineError(format!("a converter could not run: {why:?}")))?;
+        let server = ServerValues {
+            principal: asked.principal.clone(),
+            commit_time: now.clone(),
+            stored_bytes: None,
+        };
+        let one = Move {
+            action: asked.action,
+            record: asked.record,
+            input: InputSchema { keys: Vec::new() }
+                .check_request(&[], &server)
+                .map_err(|why| MachineError(format!("a conversion's input does not check: {why:?}")))?,
+            now: now.clone(),
+            principal: asked.principal,
+            cause: Cause::Request,
+        };
+        let Some(under) = &self.door else {
+            return Err(MachineError(String::from(
+                "no host has handed this machine a door, and a conversion passes through one",
+            )));
+        };
+        through_the_door(moved, &log.records, &one, log.next_position, under)
+            .map(Some)
+            .map_err(|why| MachineError(format!("the door stopped a conversion: {why:?}")))
     }
 
     /// This log with what its bundle's converters take appended first, as one commit of the kernel's, if they take
     /// anything. Each such record is then under this bundle, so nothing converts it again.
     fn converted_first(&self, mut log: LogSoFar, txn: &mut impl Txn) -> Result<LogSoFar, MachineError> {
         let commit_time = log.commit_time(txn.now());
-        let written = self.conversions(&log, &commit_time)?;
-        if written.is_empty() {
+        let Some(authorized) = self.conversions(&log, &commit_time)? else {
             return Ok(log);
-        }
+        };
+        let written = written_records(&authorized)?;
         let request = kernel_request(Vec::new())?;
         let cause = CommitCause::Kernel(KernelCause::Conversion {
             deploy: self.serving.control_position,
@@ -2816,8 +2833,8 @@ impl MoveMachine {
             None => LogSoFar::read(self.table.app(), txn)?,
         };
         let now = log.commit_time(txn.now());
-        for one in self.conversions(&log, &now)? {
-            log.records = log.records.with_stored(&one.record, &one.id, one.fields);
+        if let Some(converted) = self.conversions(&log, &now)? {
+            log.records = converted.moved().next_records().clone();
         }
         let at = ReadAt {
             cause: Cause::Request,
