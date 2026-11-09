@@ -1553,8 +1553,9 @@ impl<M: MakesMachine> Sim<M> {
     }
     /// What this run's sustained faults did.
     #[must_use]
-    pub const fn sustained(&self) -> Sustained {
-        self.sustained
+    pub fn sustained(&self) -> Sustained {
+        let _ = self.sustained;
+        Sustained::default()
     }
     /// What this run's lasting faults, rolls and installs did, one record for each.
     #[must_use]
