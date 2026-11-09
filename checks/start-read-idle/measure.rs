@@ -37,8 +37,8 @@ use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
 use temper_kernel::commit::{MachineFrom, MoveReply, MoveRequest, MoveTable, Serving};
 use temper_kernel::outcome::ReadRequest;
 use temper_kernel::platform::PlatformMachine;
-use temper_kernel::scope::mint_running;
-use temper_kernel::served::HeldBundle;
+use temper_kernel::scope::{RunningScope, mint_running};
+use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::StartRead;
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
 use temper_sim::outside::{Answer, Outside, Turn};
@@ -664,7 +664,12 @@ fn kept_after(held: &HeldBundle, lines: u64) -> Done<u64> {
     let mut rows = Rows::default();
     let mut machine = PlatformMachine::default();
     machine.runs_in(Ok(running.clone())).map_err(|why| why.0)?;
-    machine.serves(Some(held));
+    let RunningScope::Actor(actor) = &running else {
+        return Err("this name is of no app's actor".to_owned());
+    };
+    let mut given = NodeBundles::default();
+    given.hold(&actor.app(), held.clone());
+    machine.serves(&given, actor);
     machine.start(&mut rows).map_err(|why| why.0)?;
     machine.recovered(Some(&running), &mut rows).map_err(|why| why.word().to_owned())?;
     let asked = |action: &str, key: String, input: Vec<(String, Value)>| MoveRequest {

@@ -126,7 +126,7 @@ const IR_FILE: &str = "crates/temper-ir/src/scope.rs";
 const KERNEL_FILE: &str = "crates/temper-kernel/src/scope.rs";
 const HOST_FILE: &str = "crates/temper-host/src/scope.rs";
 /// The serving program, which names each app it serves from its operator's command line, once, for its node's bundles.
-const SERVE_FILE: &str = "crates/temper-serve/src/main.rs";
+const SERVE_FILE: &str = "crates/temper-serve/src/bin/temper-serve.rs";
 const HOST_LIB: &str = "crates/temper-host/src/lib.rs";
 const KEYS_FILE: &str = "crates/temper-kernel/src/keys.rs";
 
@@ -140,6 +140,14 @@ const SCOPES: [&str; 3] = ["TenantScope", "AppScope", "ActorScope"];
 
 /// What one value is shared through.
 const HOLDERS: [&str; 7] = ["Arc", "Rc", "Mutex", "RwLock", "OnceLock", "LazyLock", "Weak"];
+/// The IR's two values that hold an `Arc` only so that a copy costs a count, by Sesh's "3 yes" (decision 112): by crate, by
+/// name, and by what each holds, to the token. Each holds plain text that nothing writes once it is made, and has no way to,
+/// and is no holder as long as its body is this. Any other type, crate or body is one, and a static or a holder that keeps
+/// them in a map or a list is refused as before.
+const PLAIN_TEXT_BY_COUNT: [(&str, &str, &str); 2] = [
+    ("temper-ir", "Name", "( Arc < String > )"),
+    ("temper-ir", "Text", "{ utf8 : Arc < Vec < u8 > > , }"),
+];
 /// What a `ScopedMap` in a static may sit behind.
 const LOCKS: [&str; 4] = ["Mutex", "RwLock", "OnceLock", "LazyLock"];
 /// What makes a static more than a constant. Any `Atomic` type or collection counts too.
@@ -307,7 +315,7 @@ const SEAM_CTX: [&str; 9] = [
     "store_failure",
 ];
 /// All an activation does through that transaction.
-const THROUGH_TXN_CTX: [&str; 1] = ["forget_give_up"];
+const THROUGH_TXN_CTX: [&str; 2] = ["forget_give_up", "board"];
 /// How the transaction is made, in the fn `TXN_FNS` lists: a `ctx` and where it stands, counted from its start.
 const TXN_MADE_FROM_CTX: [(&[&str], usize); 2] = [(&[RUNNING_CALL, "(", "ctx", ")"], 2), (&["Self", "{", "ctx", ","], 2)];
 /// `running_scope`'s parameter, and what it reads on it.
@@ -687,7 +695,12 @@ impl Types {
             let mut found = Vec::new();
             for (krate, names) in &types.bodies {
                 for (name, bodies) in names {
-                    if bodies.iter().flatten().any(|token| types.is_holder(krate, token)) {
+                    let by_count = |body: &&Vec<String>| {
+                        let body = body.join(" ");
+                        PLAIN_TEXT_BY_COUNT.iter().any(|row| (row.0, row.1, row.2) == (krate.as_str(), name.as_str(), body.as_str()))
+                    };
+                    let mut held = bodies.iter().filter(|body| !by_count(body)).flatten();
+                    if held.any(|token| types.is_holder(krate, token)) {
                         found.push((krate.clone(), name.clone()));
                     }
                 }
@@ -917,7 +930,15 @@ fn bound_collections(source: &Source, types: &Types) -> BTreeSet<String> {
     bound
 }
 
+/// The one file whose shared holders are one search's working, by Sesh's "1 2 3 all yes" (decision 113): its tables live in
+/// one `AppOnTheStep`, go when it goes, and hold only what can be worked out again, so they outlive no run and no app. `Name`
+/// sits in one of them, for that one search. The static rule still reads this file.
+const ONE_SEARCH_S_WORKING: &str = "crates/temper-admission/src/explore_app.rs";
+
 fn shared_holders(source: &Source, types: &Types) -> Vec<String> {
+    if source.file == ONE_SEARCH_S_WORKING {
+        return Vec::new();
+    }
     let tokens = &source.tokens;
     let bound = bound_collections(source, types);
     let mut found = Vec::new();

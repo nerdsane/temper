@@ -3,6 +3,7 @@
 use super::running::Sample;
 
 mod counter;
+mod errands;
 mod fuses;
 mod parcels;
 mod registry;
@@ -10,6 +11,7 @@ mod shelves;
 mod shop;
 mod shop_charge;
 mod shop_score;
+mod tallies;
 
 /// A carrier's parcels: records, a child type, guards, a timer that arms itself again, intents, a rule on one record
 /// and a rule across moves.
@@ -18,6 +20,15 @@ pub const PARCELS: Sample = Sample {
     text: parcels::TEXT,
     modules: &[],
     leaves_its_marked_part: false,
+    permits_every_move: false,
+};
+
+/// An errand that reaches a desk only by a message, whose end comes back on the path it declares.
+pub const ERRANDS: Sample = Sample {
+    path: "errands.qnt",
+    text: errands::TEXT,
+    modules: &[],
+    leaves_its_marked_part: true,
     permits_every_move: false,
 };
 
@@ -63,5 +74,14 @@ pub const SHELVES: Sample = Sample {
     text: shelves::TEXT,
     modules: &[],
     leaves_its_marked_part: false,
+    permits_every_move: false,
+};
+
+/// A count whose rules no search inside its budget reaches the edge of and no proof can show, as each is false.
+pub const TALLIES: Sample = Sample {
+    path: "tallies.qnt",
+    text: tallies::TEXT,
+    modules: &[],
+    leaves_its_marked_part: true,
     permits_every_move: false,
 };
