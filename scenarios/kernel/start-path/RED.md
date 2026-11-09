@@ -295,3 +295,7 @@ scenario=a_door_judges_by_its_nodes_own_clock seed=0 commit=663fe99c17a129fd4b18
 scenario=a_door_judges_by_its_nodes_own_clock seed=1 commit=663fe99c17a129fd4b18178a04add9f4b708013b assertion=transition 566: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
 scenario=a_door_judges_by_its_nodes_own_clock seed=2 commit=663fe99c17a129fd4b18178a04add9f4b708013b assertion=transition 742: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
 scenario=a_door_judges_by_its_nodes_own_clock seed=3 commit=663fe99c17a129fd4b18178a04add9f4b708013b assertion=transition 564: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
+Main changed `starting.rs` (a caller asks a door again when its listing failed), so the lines above stop counting. At the commit below, the door branch merged with main and the round's wrong changes put back, `a_start_reads_through_its_door` fails again, through `ws-run`, on seed 1.
+
+scenario=a_start_reads_through_its_door seed=1 commit=dbb9d50439c4ef24903ce925957fce929ae0bbd8 assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused

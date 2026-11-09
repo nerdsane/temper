@@ -109,3 +109,7 @@ Again once its comment named its finding by its title, since finding numbers mov
 scenario=a_failed_commit_says_what_failed seed=0 commit=1c4b05f695a32c0e7adbd2b8ac753b0c830eaf51 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
 scenario=a_failed_commit_says_what_failed seed=1 commit=1c4b05f695a32c0e7adbd2b8ac753b0c830eaf51 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
 scenario=a_failed_commit_says_what_failed seed=2 commit=1c4b05f695a32c0e7adbd2b8ac753b0c830eaf51 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
+
+Main changed `world.rs` (an ask that came to nothing tells the API how it ended), so the lines above stop counting. At the commit below, the door branch merged with main and the round's wrong changes put back, `a_caller_no_statement_permits_reaches_nothing` fails again, through `ws-run`, on seed 1.
+
+scenario=a_caller_no_statement_permits_reaches_nothing seed=1 commit=dbb9d50439c4ef24903ce925957fce929ae0bbd8 assertion=an ask about amend on closed-one from an agent no statement names heard {"caller":"8457c15a4cb033693026816a29468b0e0fdbc06cc9ae10ca1fdd0613ebd9db36","answers":[{"set":"Note","id":"closed-one","action":"amend","allowed":false,"position":1,"refusal":{"code":"wrong_status"}}]}
