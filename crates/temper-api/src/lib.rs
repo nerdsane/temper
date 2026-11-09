@@ -79,7 +79,7 @@ use crate::described::{
     kernel_openapi, metadata, openapi, text_of as document_text,
 };
 use crate::json::{as_value, object, parse, quoted, written};
-use crate::kernel_routes::KERNEL_ROUTES;
+use crate::kernel_routes::{KERNEL_ROUTES, VAULT_EXPECTED_HEADER, VAULT_USER_HEADER};
 use crate::query::{CHECK_ONLY, EXPAND, ListAsk, Options, PageAsked, SELECT};
 use crate::refusal::{
     Status, answer, by_policy, document, of_caller, of_control, of_move, of_platform, refused, refused_for,
@@ -228,6 +228,14 @@ enum Job {
         readable: String,
         nonce: NonceBytes,
     },
+    /// Holds no value: what the request's body holds is the node's to seal, on the word of the commit this makes.
+    WriteVaultKey {
+        key: u64,
+        app: AppId,
+        handle: Name,
+        expected: u64,
+        user: Option<OpaqueId>,
+    },
     Propose {
         app: AppId,
         key: String,
@@ -366,6 +374,7 @@ enum At {
         binding: Binding,
     },
     Binding,
+    WritingVaultKey,
     MakingApp {
         caller: Box<VerifiedCaller>,
         key: u64,
@@ -1201,6 +1210,7 @@ impl Api {
             | Route::BindIssuer { .. }
             | Route::MakeApp
             | Route::AskDecision { .. }
+            | Route::WriteVaultKey { .. }
             | Route::ChangeGrant { .. }
             | Route::Move { .. }) => {
                 options.none()?;
@@ -1226,8 +1236,27 @@ impl Api {
         wait_ms: Option<u64>,
     ) -> Option<Job> {
         let body = request.body.as_slice();
-        let numbered = platform_key(&[key.as_bytes(), request.path.as_bytes(), body]);
+        // A vault write's body is the value, so nothing kept is worked out from it.
+        let vault_write = matches!(route, Route::WriteVaultKey { .. });
+        let keyed_body: &[u8] = if vault_write { &[] } else { body };
+        let numbered = platform_key(&[key.as_bytes(), request.path.as_bytes(), keyed_body]);
         Some(match route {
+            Route::WriteVaultKey { app, handle } => {
+                (!body.is_empty()).then_some(())?;
+                let expected = one_header(request, VAULT_EXPECTED_HEADER).ok()??.parse().ok()?;
+                let user = one_header(request, VAULT_USER_HEADER).ok()?;
+                let user = match user {
+                    Some(user) => Some(OpaqueId::parse(user).ok()?),
+                    None => None,
+                };
+                Job::WriteVaultKey {
+                    key: numbered,
+                    app,
+                    handle,
+                    expected,
+                    user,
+                }
+            }
             Route::MakeTenant => {
                 fields_of(body)?.is_empty().then_some(())?;
                 Job::MakeTenant { key: numbered }
@@ -1419,6 +1448,36 @@ impl Api {
                 };
                 Self::ask_log(&log, &asked, at)
             }
+            Job::WriteVaultKey {
+                key,
+                app,
+                handle,
+                expected,
+                user,
+            } => {
+                let Some(log) = caller.tenant_log().map(str::to_owned) else {
+                    return not_allowed();
+                };
+                let mut input = vec![
+                    (field::APP.to_owned(), app_value(app)),
+                    (field::HANDLE.to_owned(), Value::Text(handle.as_str().into())),
+                    (
+                        field::EXPECTED.to_owned(),
+                        Value::Int(Int::from_i128(i128::from(expected))),
+                    ),
+                ];
+                if let Some(user) = user {
+                    input.push((field::USER.to_owned(), Value::User(user)));
+                }
+                let asked = PlatformRequest {
+                    key,
+                    action: PlatformAction::WriteVaultKey,
+                    input,
+                    principal: caller.principal.clone(),
+                    verified_under: caller.verified_under.clone(),
+                };
+                Self::ask_log(&log, &asked, At::WritingVaultKey)
+            }
             Job::Propose {
                 app,
                 key,
@@ -1585,6 +1644,7 @@ impl Api {
                 binding,
             } => Self::heard_claim(platform_reply(reply), key, principal, binding),
             At::Binding => Self::heard_binding(platform_reply(reply)),
+            At::WritingVaultKey => Self::heard_vault_write(platform_reply(reply)),
             At::MakingApp { caller, key, nonce } => Self::heard_app(platform_reply(reply), caller, key, nonce),
             At::RecordingOwner {
                 first,
@@ -1718,6 +1778,18 @@ impl Api {
         match reply {
             Some(PlatformReply::Applied { position, .. }) => {
                 done(answer(Status::Done, &[("position", position.to_string())]))
+            }
+            Some(PlatformReply::Refused { reason, .. }) => done(of_platform(&reason)),
+            Some(PlatformReply::Found { .. }) | None => done(unavailable()),
+        }
+    }
+
+    /// A vault key's write: its version is its commit's position, and a key at another version is the writer's to read
+    /// again (S-DOOR-03). A value the node could not seal reads as no answer, and the same request again seals it.
+    fn heard_vault_write(reply: Option<PlatformReply>) -> Turn {
+        match reply {
+            Some(PlatformReply::Applied { position, .. }) => {
+                done(answer(Status::Done, &[("version", position.to_string())]))
             }
             Some(PlatformReply::Refused { reason, .. }) => done(of_platform(&reason)),
             Some(PlatformReply::Found { .. }) | None => done(unavailable()),
