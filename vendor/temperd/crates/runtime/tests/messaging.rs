@@ -91,7 +91,8 @@ fn spin(how_long: Duration) {
 #[derive(Debug)]
 struct Worker;
 impl Actor for Worker {
-    async fn activate(ctx: &mut Ctx) -> Result<Self, String> {
+    type Given = ();
+    async fn activate(_: &(), ctx: &mut Ctx) -> Result<Self, String> {
         ctx.get(b"hook")?;
         Ok(Self)
     }
