@@ -5,6 +5,8 @@
 
 use std::process::ExitCode;
 
+#[path = "../../../scenarios/auth/caller-identity/mod.rs"]
+mod auth_caller_identity;
 #[path = "../../../scenarios/door/declared-destinations/mod.rs"]
 mod door_declared_destinations;
 #[path = "../../../scenarios/host/conformance/mod.rs"]
@@ -55,6 +57,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(door_declared_destinations::SCENARIOS)
         .chain(kernel_commit_core::SCENARIOS)
         .chain(kernel_confirmed_outcomes::SCENARIOS)
+        .chain(auth_caller_identity::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {

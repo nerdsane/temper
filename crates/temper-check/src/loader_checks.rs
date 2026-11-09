@@ -59,6 +59,10 @@ pub enum Problem {
     RecordTakesKernelName(Name),
     /// A declaration takes a name only the kernel writes or knows.
     DeclaresKernelName(Name),
+    /// A declaration names a hook or a type of the platform's (S-AUTH-03). Not checked yet.
+    NamesPlatform(Name),
+    /// A route claims a prefix reserved for the platform (S-AUTH-03). Not checked yet.
+    ClaimsReservedRoute(Name),
     /// A record's status mark names a field that is not a payload-free sum.
     StatusNotPayloadFree(Name),
     /// A personal field names an owner that is not a user field.

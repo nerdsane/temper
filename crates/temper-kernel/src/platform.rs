@@ -56,6 +56,8 @@ pub mod field {
     pub const SIGNS_PEOPLE_IN: &str = "signs_people_in";
     /// The binding's mark that it manages apps (S-AUTH-02).
     pub const MANAGES_APPS: &str = "manages_apps";
+    /// The agent types a binding lets a verified claim name (S-AUTH-08).
+    pub const AGENT_KINDS: &str = "agent_kinds";
     /// The position in the cluster's log of the claim a binding commits under.
     pub const CLAIM_POSITION: &str = "claim_position";
     pub const TENANT: &str = "tenant";
@@ -103,6 +105,7 @@ pub enum PlatformAction {
     ReadBinding,
     RecordIdentity,
     ReadIdentity,
+    RevokeIdentity,
     RecordVaultEntry,
     ReadVaultEntry,
     CreateApp,
@@ -115,7 +118,7 @@ pub enum PlatformAction {
 }
 
 impl PlatformAction {
-    const ALL: [Self; 20] = [
+    const ALL: [Self; 21] = [
         Self::RecordPlatformIssuer,
         Self::ReadPlatformIssuer,
         Self::JoinNode,
@@ -127,6 +130,7 @@ impl PlatformAction {
         Self::ReadBinding,
         Self::RecordIdentity,
         Self::ReadIdentity,
+        Self::RevokeIdentity,
         Self::RecordVaultEntry,
         Self::ReadVaultEntry,
         Self::CreateApp,
@@ -152,6 +156,7 @@ impl PlatformAction {
             Self::ReadBinding => "read_binding",
             Self::RecordIdentity => "record_identity",
             Self::ReadIdentity => "read_identity",
+            Self::RevokeIdentity => "revoke_identity",
             Self::RecordVaultEntry => "record_vault_entry",
             Self::ReadVaultEntry => "read_vault_entry",
             Self::CreateApp => "create_app",
@@ -506,6 +511,7 @@ impl Log<'_> {
             | PlatformAction::ReadBinding
             | PlatformAction::RecordIdentity
             | PlatformAction::ReadIdentity
+            | PlatformAction::RevokeIdentity
             | PlatformAction::RecordVaultEntry
             | PlatformAction::ReadVaultEntry
             | PlatformAction::CreateApp
@@ -666,6 +672,7 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::ReadBinding
         | PlatformAction::RecordIdentity
         | PlatformAction::ReadIdentity
+        | PlatformAction::RevokeIdentity
         | PlatformAction::RecordVaultEntry
         | PlatformAction::ReadVaultEntry
         | PlatformAction::ReadApp
@@ -987,6 +994,11 @@ impl Asked<'_> {
         Ok(Decided::Found(fields.clone()))
     }
 
+    /// A credential that yields this id is refused as revoked from here on (S-AUTH-02). Not built yet.
+    fn revoke_identity(&self) -> Result<Decided, PlatformRefusal> {
+        Err(PlatformRefusal::NotAllowed)
+    }
+
     fn a_handle(value: &Value) -> Result<Name, PlatformRefusal> {
         Name::parse(some_text(value)?).map_err(|_| bad_input("a vault's handle is a declared name"))
     }
@@ -1151,6 +1163,7 @@ impl Asked<'_> {
             PlatformAction::ReadBinding => self.read_binding(),
             PlatformAction::RecordIdentity => self.record_identity(),
             PlatformAction::ReadIdentity => self.read_identity(),
+            PlatformAction::RevokeIdentity => self.revoke_identity(),
             PlatformAction::RecordVaultEntry => self.record_vault_entry(),
             PlatformAction::ReadVaultEntry => self.read_vault_entry(),
             PlatformAction::CreateApp => self.create_app(),
