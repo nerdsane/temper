@@ -845,7 +845,8 @@ impl Asked<'_> {
         if self.facts.fact(fact::NODE, &id).is_some() {
             return Err(PlatformRefusal::AlreadyRecorded);
         }
-        Ok(Decided::moved(vec![]))
+        let fields = fields_of([(field::NODE, node.clone()), (field::CERTIFICATE, certificate.clone())])?;
+        Ok(Decided::moved(vec![written(fact::NODE, id, fields)?]))
     }
 
     fn read_node(&self) -> Result<Decided, PlatformRefusal> {
@@ -1086,7 +1087,26 @@ impl Asked<'_> {
     /// One move that destroys every key this tenant's data is sealed under, and after it this log takes nothing.
     fn delete_tenant(&self) -> Result<Decided, PlatformRefusal> {
         taken(self.request, [])?;
-        Ok(Decided::moved(vec![]))
+        let tenant = self.tenant_handle()?;
+        let mut keys = vec![
+            KeyId::of_tenant(tenant, TenantKey::Data),
+            KeyId::of_tenant(tenant, TenantKey::Identity),
+        ];
+        for (id, app) in self.facts.all_of(fact::APP) {
+            if !is_set(app, field::RETIRED) {
+                keys.extend(self.facts.app_keys.get(id).into_iter().flatten().cloned());
+            }
+        }
+        for (id, identity) in self.facts.all_of(fact::IDENTITY) {
+            if !is_set(identity, field::ERASED) {
+                keys.push(KeyId::of_user(tenant, id.clone()));
+            }
+        }
+        let mut writes = Vec::new();
+        for key in keys {
+            writes.push(journaled(&OutsideChange::KeyDestroyed { key })?);
+        }
+        Ok(Decided::moved(writes))
     }
 
     /// A person erases themselves, or the platform does at the tenant's request, by destroying that user's key.
