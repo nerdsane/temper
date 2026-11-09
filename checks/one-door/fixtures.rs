@@ -33,7 +33,7 @@ fn name(text: &str) -> Name {
 }
 
 fn opaque(text: &str) -> OpaqueId {
-    OpaqueId::new(text)
+    OpaqueId::new(text.to_owned())
 }
 
 fn status_is(variant: &str) -> Effect {
