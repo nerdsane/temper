@@ -1254,12 +1254,12 @@ impl LogSoFar {
                 .position
                 .checked_add(1)
                 .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
+            log.follow_work(&commit)?;
+            log.claims.fold(&commit.claims);
             let changes = timer_changes(&commit.follow_ons)
                 .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
             log.spend_arming(commit.fired.as_ref());
             log.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
-            log.follow_work(&commit)?;
-            log.claims.fold(&commit.claims);
             for written in &commit.written {
                 log.records = log
                     .records
@@ -1643,17 +1643,11 @@ impl MoveMachine {
     }
 }
 
-/// Where a commit's key and cause come from, when the move is not a caller's.
-struct Origin {
+/// What a commit carries from the one that left its work: the key that commit stored for it (S-COMMIT-03), and how the
+/// message it journals ended, if it journals that.
+struct Carried {
     key: CommitKey,
-    /// The position in this log of the commit that left this work.
-    caused_by: Option<u64>,
-    /// The timer whose arming this commit spends.
-    fired: Option<Name>,
-    /// How the message this commit journals ended.
     message_outcome: Option<MessageOutcome>,
-    /// What this commit journals of outside effects, whatever becomes of its move.
-    journal: Vec<EffectEntry>,
 }
 
 /// Which app a machine serves: its table and what it runs under. That is all it can say, so whoever writes one
@@ -1877,7 +1871,7 @@ impl MoveMachine {
         fired: Option<&Name>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
-        self.commit_journaling(position, log, (request, cause, None), fired, Vec::new(), txn)
+        self.commit_journaling(position, log, (request, cause, None, None), fired, Vec::new(), txn)
     }
 
     /// The same, and this commit also journals these of outside effects, whatever becomes of its move. Whatever
@@ -1887,56 +1881,39 @@ impl MoveMachine {
         &mut self,
         position: u64,
         mut log: LogSoFar,
-        (request, cause, answers): (&MoveRequest, Cause, Option<u64>),
+        (request, cause, answers, carried): (&MoveRequest, Cause, Option<u64>, Option<Carried>),
         fired: Option<&Name>,
         journal: Vec<EffectEntry>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
+        let decided_on = log.last_position();
         let armed = log.spend_arming(fired);
         let caused_by = armed.as_ref().map(|armed| armed.armed_at).or(answers);
         let key = armed.map_or_else(|| request.commit_key(CommitCause::Move(cause)), |armed| armed.key);
-        let origin = Origin {
-            key,
-            caused_by,
-            fired: fired.cloned(),
-            message_outcome: None,
-            journal,
-        };
-        self.commit_from(position, log, request, cause, origin, txn)
-    }
-
-    /// One move as one append on this log, at the position after it, under the key and cause its origin says, and
-    /// journaling what its origin says of outside effects, whatever becomes of its move.
-    fn commit_from(
-        &mut self,
-        position: u64,
-        mut log: LogSoFar,
-        request: &MoveRequest,
-        cause: Cause,
-        origin: Origin,
-        txn: &mut impl Txn,
-    ) -> Result<(MoveReply, Option<u64>), MachineError> {
-        let decided_on = log.last_position();
         let commit_time = log.commit_time(txn.now());
         let time_ms = seam_ms(&commit_time).unwrap_or(0);
-        log.effects.journal(&origin.journal, time_ms);
+        log.effects.journal(&journal, time_ms);
         log.wake_due = log.effects.wake_at(self.table.app());
-        let mut stored = Stored::at(origin.key, commit_time, log.next_due());
-        let touches_effects = !origin.journal.is_empty();
+        let mut stored = Stored::at(key, commit_time, log.next_due());
+        let touches_effects = !journal.is_empty();
         let mut leaves_work = false;
-        stored.effect_journal = origin.journal;
-        stored.fired = origin.fired;
-        stored.caused_by = origin.caused_by;
-        stored.message_outcome = origin.message_outcome;
+        let mut gives_up = Vec::new();
+        if let Some(carried) = carried {
+            stored.key = carried.key;
+            stored.message_outcome = carried.message_outcome;
+        }
+        stored.effect_journal = journal;
+        stored.fired = fired.cloned();
+        stored.caused_by = caused_by;
         match self.decide(request, cause, &stored.commit_time, &log) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => return Ok((MoveReply::Refused { reason }, decided_on)),
             Err(reason) => stored.refused = Some(reason),
             Ok(moved) => {
-                let written = written_records(&moved)?;
-                let keys = key_changes(self.table.app(), |record, id| log.stored(record, id), &written)?;
-                let claims = self.claims_needed(request, &keys, txn.epoch(), position);
-                let unheld = if let Some((key, by)) = keys.twice.clone() {
+                let changed = written_records(&moved)?;
+                let values = key_changes(self.table.app(), |record, id| log.stored(record, id), &changed)?;
+                let claims = self.claims_needed(request, &values, txn.epoch(), position);
+                let unheld = if let Some((key, by)) = values.twice.clone() {
                     Some(RefusedFor::KeyHeld { key, by: Some(by) })
                 } else if claims.iter().all(|one| log.claims.may_carry(&log.grants, &one.claim)) {
                     None
@@ -1966,10 +1943,10 @@ impl MoveMachine {
                 // A record's id names its actor, so this tells apart what two actors' commits leave.
                 let sender = request.record.as_str();
                 let steps = (0_u64..).zip(moved.follow_ons());
-                let follow_on_keys: Vec<CommitKey> = steps
+                let keys: Vec<CommitKey> = steps
                     .map(|(step, _)| follow_on_key(sender, &stored.key, position, step))
                     .collect();
-                log.follow_timers(&changes, moved.follow_ons(), position, &follow_on_keys)?;
+                log.follow_timers(&changes, moved.follow_ons(), position, &keys)?;
                 for change in &changes {
                     match change {
                         TimerChange::Set {
@@ -1984,29 +1961,31 @@ impl MoveMachine {
                         TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,
                     }
                 }
-                leaves_work = delivery::leaves_work(moved.follow_ons()) || !keys.gives_up.is_empty();
-                let asked = self.effects_of(request, moved.follow_ons(), &follow_on_keys);
+                leaves_work = delivery::leaves_work(moved.follow_ons()) || !values.gives_up.is_empty();
+                gives_up = values.gives_up;
+                stored.claims = claims
+                    .into_iter()
+                    .map(|one| ClaimFact::Carried { claim: one.claim })
+                    .collect();
+                let asked = self.effects_of(request, moved.follow_ons(), &keys);
                 let asker = (&request.principal, request.trace_context.as_slice());
                 log.effects
                     .asked_now(&asked, moved.follow_ons(), asker, (position, time_ms));
                 log.wake_due = log.effects.wake_at(self.table.app());
                 stored.asked_effects = asked;
-                stored.follow_on_keys = follow_on_keys;
-                stored.claims = claims
-                    .into_iter()
-                    .map(|one| ClaimFact::Carried { claim: one.claim })
-                    .collect();
+                let written = written_records(&moved)?;
+                stored.follow_on_keys = keys;
                 stored.holding_move(moved, written, log.next_due());
-                // What it gives up is released by a message after this commit, the kernel's own, after what the step left.
-                for given in &keys.gives_up {
-                    let step = u64::try_from(stored.follow_ons.len()).unwrap_or(u64::MAX);
-                    let key = follow_on_key(request.record.as_str(), &stored.key, position, step);
-                    stored.follow_ons.push(give_up_message(given)?);
-                    stored.follow_on_keys.push(key);
-                }
             }
         }
         let touches_effects = touches_effects || !stored.asked_effects.is_empty();
+        // What it gives up is released by a message after this commit, the kernel's own, after what the step left.
+        for given in &gives_up {
+            let step = u64::try_from(stored.follow_ons.len()).unwrap_or(u64::MAX);
+            let key = follow_on_key(request.record.as_str(), &stored.key, position, step);
+            stored.follow_ons.push(give_up_message(given)?);
+            stored.follow_on_keys.push(key);
+        }
         let reply = Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
         if touches_effects || leaves_work {
             set_wake(log.wake_after_commit(leaves_work, time_ms), txn)?;
@@ -2290,7 +2269,7 @@ impl MoveMachine {
         self.commit_journaling(
             position,
             log,
-            (&request, Cause::EffectAnswer, asked_by),
+            (&request, Cause::EffectAnswer, asked_by, None),
             None,
             journal,
             txn,

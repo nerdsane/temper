@@ -33,8 +33,8 @@ use temper_step::Planned;
 use temper_step::explore::{FollowOn, PendingRow, may_go_next};
 
 use super::{
-    CommitCause, CommitKey, CommitRecord, KernelCause, LogSoFar, MessageEnded, MessageOutcome, MoveMachine, MoveReply,
-    MoveRequest, Origin, Stored, kernel_request, seam_ms, set_wake,
+    Carried, CommitCause, CommitKey, CommitRecord, KernelCause, LogSoFar, MessageEnded, MessageOutcome, MoveMachine,
+    MoveReply, MoveRequest, Stored, kernel_request, seam_ms, set_wake,
 };
 use crate::claims::{ClaimFact, given_up};
 use crate::dedup::{Settled, outcome_key};
@@ -387,15 +387,13 @@ impl MoveMachine {
             intent.record.clone()
         };
         let request = intent.move_of(action.clone(), record, input);
-        let origin = Origin {
+        let carried = Carried {
             key: intent.key.clone(),
-            caused_by: Some(intent.position),
-            fired: None,
             message_outcome: None,
-            journal: Vec::new(),
         };
+        let asked = (&request, Cause::IntentDelivery, Some(intent.position), Some(carried));
         let position = log.next_position;
-        self.commit_from(position, log, &request, Cause::IntentDelivery, origin, txn)?;
+        self.commit_journaling(position, log, asked, None, Vec::new(), txn)?;
         Ok(())
     }
 
@@ -426,14 +424,12 @@ impl MoveMachine {
         if let Some(path) = path {
             let no_input = BTreeMap::new();
             let request = message.move_of(path.clone(), message.record.clone(), &no_input);
-            let origin = Origin {
+            let carried = Carried {
                 key,
-                caused_by: Some(message.position),
-                fired: None,
                 message_outcome: Some(outcome),
-                journal: Vec::new(),
             };
-            self.commit_from(position, log, &request, Cause::Message, origin, txn)?;
+            let asked = (&request, Cause::Message, Some(message.position), Some(carried));
+            self.commit_journaling(position, log, asked, None, Vec::new(), txn)?;
             return Ok(());
         }
         let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
@@ -473,18 +469,13 @@ impl MoveMachine {
                     MessageEnded::Applied
                 }
                 None => {
-                    let origin = Origin {
+                    let carried = Carried {
                         key: copy.key.clone(),
-                        caused_by: None,
-                        fired: None,
                         message_outcome: None,
-                        journal: Vec::new(),
                     };
+                    let asked = (&copy.request, Cause::Message, None, Some(carried));
                     let position = log.next_position;
-                    match self
-                        .commit_from(position, log, &copy.request, Cause::Message, origin, txn)?
-                        .0
-                    {
+                    match self.commit_journaling(position, log, asked, None, Vec::new(), txn)?.0 {
                         MoveReply::Refused { reason } => MessageEnded::Refused { reason },
                         MoveReply::Applied { .. } | MoveReply::Replayed { .. } => MessageEnded::Applied,
                     }
