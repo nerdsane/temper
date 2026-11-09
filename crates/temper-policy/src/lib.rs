@@ -19,7 +19,7 @@ use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
-use temper_ir::kinds::record::STAMP_NAMES;
+use temper_ir::kinds::record::Stamp;
 use temper_ir::limits::{Count, DepthLeft, POLICY_REQUEST_DEPTH, POLICY_REQUEST_VALUES, POLICY_WORK};
 use temper_ir::values::{Name, Time, Value};
 use temper_kernel::commit::{MoveMachine, Serving};
@@ -173,7 +173,7 @@ impl Compiled {
 
 /// The fields each record's type declares, its stamps among them, as a read statement covers them.
 fn declared_fields(app: &App) -> BTreeMap<Name, Vec<Name>> {
-    let stamps: Vec<Name> = STAMP_NAMES.iter().filter_map(|stamp| Name::parse(stamp).ok()).collect();
+    let stamps: Vec<Name> = Stamp::BOTH.iter().map(|stamp| stamp.name()).collect();
     let of_each = app.records.iter().map(|record| {
         let declared = record.fields.iter().map(|field| field.name.clone());
         let fields: Vec<Name> = declared.chain(stamps.iter().cloned()).collect();
@@ -471,20 +471,24 @@ fn reached(
 ) -> Result<Reached, Undecided> {
     let known = |uid| cedar::EntityUIDEntry::known(uid, None);
     let request = cedar::Request::new_unchecked(known(principal), known(action), known(resource), Some(context));
-    // Cedar's `is_authorized` is this, with the statements that decided put in a set in hash order. Nothing here is
-    // unknown, so nothing is left to decide, and what could be left is never a permit (S-AUTH-11).
-    let response = Authorizer::new().is_authorized_core(request, &compiled.set, entities);
-    if let Some(AuthorizationError::PolicyEvaluationError { id, .. }) = response.errors.first() {
+    let authorizer = Authorizer::new();
+    let response = authorizer.is_authorized(request.clone(), &compiled.set, entities);
+    if let Some(AuthorizationError::PolicyEvaluationError { id, .. }) = response.diagnostics.errors.first() {
         return Err(Undecided::Evaluation(id.clone()));
     }
-    Ok(match response.decision() {
-        Some(Decision::Allow) => Reached {
+    Ok(match response.decision {
+        Decision::Allow => Reached {
             allowed: true,
             forbids: Vec::new(),
         },
-        Some(Decision::Deny) | None => {
-            let holds_a_permit = !response.satisfied_permits.is_empty();
-            let by_name: BTreeSet<String> = response
+        // Which statements decided it, as what that answer is made from says: its own set of them reads in hash order.
+        Decision::Deny => {
+            let core = authorizer.is_authorized_core(request, &compiled.set, entities);
+            // Read through Cedar's own iterator, so no hash map is walked here and no order of one is relied on.
+            let holds_a_permit = core
+                .definitely_satisfied()
+                .any(|statement| statement.effect() == cedar::Effect::Permit);
+            let by_name: BTreeSet<String> = core
                 .must_be_determining()
                 .map(|statement| statement.id().to_string())
                 .collect();

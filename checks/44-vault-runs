@@ -43,6 +43,7 @@ printf '%s\nk1\n%s\n%s\n' "$operator" "$ox" "$oy" >"$keys/operator-issuer"
 $token sign "$keys/operator.pem" k1 "$operator" platform operator >"$keys/platform.token"
 $token sign "$keys/site.pem" k1 "$site" records subject-ann >"$keys/ann.token"
 $token sign "$keys/site.pem" k1 "$site" records subject-ann first-run-agent >"$keys/agent.token"
+(umask 077; "$root/tools/first-run/node-keys.sh" "$keys")
 
 port=$((20000 + RANDOM % 20000)) store_port=$((40000 + RANDOM % 10000)) node_port=$((50000 + RANDOM % 10000))
 docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
@@ -70,7 +71,8 @@ up -T "$work/ready" "http://127.0.0.1:$store_port/vault/ready" || { echo "vault-
 ulimit -n "$(ulimit -Hn)"
 "$serve" --listen ":$node_port" --bucket-endpoint "http://127.0.0.1:$port" --bucket run --bucket-keys "$work/secrets/keys" \
     --node 1 --data "$work/node" --root-key "$keys/root" --platform-issuer "$keys/operator-issuer" \
-    --vault-store "http://127.0.0.1:$store_port/vault/" >>"$work/out/node.log" 2>&1 &
+    --messaging ":$((node_port + 1))" --node-authority "$keys/node-authority.pem" --node-certificate "$keys/node.pem" \
+    --node-key "$keys/node-key.pem" --vault-store "http://127.0.0.1:$store_port/vault/" >>"$work/out/node.log" 2>&1 &
 pid=$!
 for _ in $(seq 1 900); do
     grep -q 'listening on' "$work/out/node.log" && break

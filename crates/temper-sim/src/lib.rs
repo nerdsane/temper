@@ -73,8 +73,9 @@ use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind as AnswerKind;
 use temperd_messaging::{NeverRan, SendError};
-use temperd_ownership::store::Operation;
+use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{APP_MARK, Effect, Now, Process, Timing};
+use temperd_storage::names::list_prefix;
 use temperd_storage::node::Notice;
 pub use watch::{
     BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
@@ -1030,9 +1031,15 @@ pub struct World<'a> {
     starts: &'a BTreeMap<u64, NodeStarts>,
     fired: &'a BTreeMap<FaultKind, u64>,
     fired_in_recovery: u64,
+    disks_damaged: &'a BTreeSet<u64>,
     seam: bool,
 }
 impl World<'_> {
+    /// A fault has changed this node's own disk where it lay, since it was last lost with its disk.
+    #[must_use]
+    pub fn disk_damaged(&self, node: u64) -> bool {
+        self.disks_damaged.contains(&node)
+    }
     /// The nodes up now. Under the seam, a process that has stopped is not up, and those that can serve
     /// come first.
     #[must_use]
@@ -1282,6 +1289,10 @@ pub struct Sim<M: MakesMachine> {
     epoch_reads: BTreeMap<ReadId, Option<EpochRecord>>,
     /// How often each kind did harm, as far as `landed_seen` of the harness's records say.
     fired: BTreeMap<FaultKind, u64>,
+    /// Nodes whose own disk a fault has changed where it lay, since each was last lost with its disk. What such a
+    /// database shows says nothing of what a commit left, so the assertion library reads no rows from it, and judges
+    /// everything else.
+    disks_damaged: BTreeSet<u64>,
     landed_seen: usize,
     /// A node has died, whatever else has happened.
     deaths: u64,
@@ -1431,6 +1442,7 @@ impl<M: MakesMachine> Sim<M> {
             tickets: BTreeMap::new(),
             epoch_reads: BTreeMap::new(),
             fired: BTreeMap::new(),
+            disks_damaged: BTreeSet::new(),
             landed_seen: 0,
             deaths: 0,
             losing_syncs: BTreeSet::new(),
@@ -1691,8 +1703,12 @@ impl<M: MakesMachine> Sim<M> {
         if self.holds(from, &name) {
             return self.send(from, actor, body, scenario);
         }
-        let keys = self.cluster.stored_keys(&name);
-        let has_files = (!self.options.listings_fail).then(|| keys.iter().any(|key| parse_file_key(key).is_some()));
+        // What a real node's door asks the bucket (`temperd_runtime::node::Node::has_files`): one page under the
+        // actor's own folder of files, and any key there is a file.
+        let has_files = match self.cluster.first_page(&list_prefix(&name)) {
+            Response::Listed { keys, .. } if !self.options.listings_fail => Some(!keys.is_empty()),
+            _ => None,
+        };
         let now_ms = self.cluster.elapsed_ms();
         let on_board = |key: &[u8]| self.cluster.board_get(from, key);
         // The door is the node's, so what it decides under is what that life of the node was started with.
@@ -2130,6 +2146,7 @@ impl<M: MakesMachine> Sim<M> {
             starts: &self.starts,
             fired: &self.fired,
             fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
+            disks_damaged: &self.disks_damaged,
             seam: self.options.seam,
         }
     }
@@ -2680,6 +2697,9 @@ impl<M: MakesMachine> Sim<M> {
         self.landed_seen = self.cluster.landed.len();
         for record in new {
             if let Some(kind) = FaultKind::of(record.harm) {
+                if kind == FaultKind::DiskCorrupted {
+                    self.disks_damaged.insert(record.node);
+                }
                 self.fire(kind);
             }
         }
@@ -2690,6 +2710,7 @@ impl<M: MakesMachine> Sim<M> {
         match step {
             Step::LoseNode(n) => {
                 self.losing_syncs.remove(n);
+                self.disks_damaged.remove(n);
                 self.skews.remove(n);
                 let its_own = |step: &Step| matches!(step, Step::LoseSyncs(on, _) | Step::ClockAhead(on, _) if on == n);
                 self.later.retain(|(_, step)| !its_own(step));
@@ -3249,25 +3270,21 @@ impl<M: MakesMachine> Sim<M> {
             starts: &self.starts,
             fired: &self.fired,
             fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
+            disks_damaged: &self.disks_damaged,
             seam: self.options.seam,
         };
-        // The pinned runtime does not keep its facts once a disk has been damaged, and the known-failing
-        // list holds how such a run fails.
-        let judged = !self.fired.contains_key(&FaultKind::DiskCorrupted);
+        // The library judges every event of every run, a damaged disk's included: it reads no rows from a node
+        // whose disk was damaged, and the rest of what that node and every other does is held to every property.
         // The library decides first, and a scenario still hears what the library judged: a backend it
         // holds must hear the same run, and what the scenario says of it comes second.
         for event in events {
-            let verdict = if judged {
-                self.assertions.hear_event(event, &world)
-            } else {
-                Ok(())
-            };
+            let verdict = self.assertions.hear_event(event, &world);
             let said = scenario.heard(event, &world);
             verdict?;
             said?;
         }
         let looks = (self.transitions as u64).is_multiple_of(self.options.steps_between_whole_looks);
-        let verdict = if judged && looks {
+        let verdict = if looks {
             self.assertions.hear_world(&world)
         } else {
             Ok(())

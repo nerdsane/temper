@@ -69,6 +69,12 @@ exit 0
 //! read-back takes a handle and writes the prefix from it, and the read-back is `pub(crate)`, named only by the
 //! destroyed-key list and a commit's record, each of which the kernel wrote. No trait makes one from a value.
 //!
+//! The node's catalog is `NodeBundles`: the runtime holds one for the whole node, in the host's `Given`, and hands it
+//! to every activation of every tenant, behind no holder. So the host's `Given` holds exactly that catalog, as the
+//! kernel defines it, where a node finds a bundle it was not started with, which holds no bundle, and how it follows an
+//! app's grants; and the catalog holds exactly its two `ScopedMap`s, each app's bundle and each app's pace under that
+//! app's scope (L2-186: v1's catalog keyed by bare app name).
+//!
 //! By compiling against the real crate: a value can't become a handle, a handle can't be re-pointed and
 //! reaches no sibling or narrower scope, and a `ScopedMap` can't be walked or reached with anything but its
 //! scope's handle.
@@ -79,7 +85,9 @@ exit 0
 //!
 //! What this can't see, which S-TENANT-07's run with two tenants has to catch:
 //! - A map or a struct holding one that a long-lived task owns outright, in a local variable and behind no
-//!   holder, and so reaches over a channel.
+//!   holder, and so reaches over a channel, but for the node's catalog above.
+//! - What the trait object in the host's `Given` holds: a `FollowsGrants` is asked by an app's handle, and the serving
+//!   program's and the simulator's each keep what they like.
 //! - A map that reaches a holder by more than one `let` or through a parameter, or sits behind a generic
 //!   parameter. A trait object behind a holder is refused, since nothing can read what it holds. A channel's
 //!   end is the same: `let (tx, rx) = mpsc::channel();` writes no type, so `Arc::new(tx)` is not seen, and
@@ -128,9 +136,31 @@ const IR_FILE: &str = "crates/temper-ir/src/scope.rs";
 const KERNEL_FILE: &str = "crates/temper-kernel/src/scope.rs";
 const HOST_FILE: &str = "crates/temper-host/src/scope.rs";
 /// The serving program, which names each app it serves from its operator's command line, once, for its node's bundles.
-const SERVE_FILE: &str = "crates/temper-serve/src/main.rs";
+const SERVE_FILE: &str = "crates/temper-serve/src/bin/temper-serve.rs";
 const HOST_LIB: &str = "crates/temper-host/src/lib.rs";
 const KEYS_FILE: &str = "crates/temper-kernel/src/keys.rs";
+const SERVED_FILE: &str = "crates/temper-kernel/src/served.rs";
+
+/// The node's catalog, which every activation of every tenant is handed: what it holds, and how the host names it.
+const NODE_CATALOG: &str = "NodeBundles";
+const NODE_CATALOG_FIELDS: &str = "{ held : ScopedMap < HeldBundle > , overdue : ScopedMap < StatedOverdue > , }";
+const KERNEL_CRATE: &str = "temper-kernel";
+/// What the runtime holds for the node and hands every activation: the host's `Given`, holding the catalog, where a node
+/// finds a bundle it was not started with, which is a place and a fn and holds nothing it read, and how it follows the
+/// grants of an app it finds, which it asks by an app's handle.
+const HOST_GIVEN: &str = "type Given = Given ;";
+const HOST_GIVEN_TYPES: [(&str, &str); 2] = [
+    ("Given", "{ bundles : NodeBundles , store : Option < BundleStore > , grants : Option < Box < dyn FollowsGrants > > , }"),
+    (
+        "BundleStore",
+        "{ pub at : String , pub read : fn ( at : & str , app : & ScopeHandle < AppScope > , bundle : & str ) - > Option < Vec < u8 > > , }",
+    ),
+];
+/// What each of its maps is keyed by: an app's whole scope, which carries its tenant.
+const NODE_CATALOG_SCOPES: [(&str, &str); 2] = [
+    (SERVED_FILE, "impl Scoped for HeldBundle { type Scope = AppScope ; }"),
+    ("crates/temper-kernel/src/overdue.rs", "impl Scoped for StatedOverdue { type Scope = AppScope ; }"),
+];
 
 const HANDLE: &str = "ScopeHandle";
 const RUNNING: &str = "RunningScope";
@@ -142,6 +172,14 @@ const SCOPES: [&str; 3] = ["TenantScope", "AppScope", "ActorScope"];
 
 /// What one value is shared through.
 const HOLDERS: [&str; 7] = ["Arc", "Rc", "Mutex", "RwLock", "OnceLock", "LazyLock", "Weak"];
+/// The IR's two values that hold an `Arc` only so that a copy costs a count, by Sesh's "3 yes" (decision 112): by crate, by
+/// name, and by what each holds, to the token. Each holds plain text that nothing writes once it is made, and has no way to,
+/// and is no holder as long as its body is this. Any other type, crate or body is one, and a static or a holder that keeps
+/// them in a map or a list is refused as before.
+const PLAIN_TEXT_BY_COUNT: [(&str, &str, &str); 2] = [
+    ("temper-ir", "Name", "( Arc < String > )"),
+    ("temper-ir", "Text", "{ utf8 : Arc < Vec < u8 > > , }"),
+];
 /// What a `ScopedMap` in a static may sit behind.
 const LOCKS: [&str; 4] = ["Mutex", "RwLock", "OnceLock", "LazyLock"];
 /// What makes a static more than a constant. Any `Atomic` type or collection counts too.
@@ -386,6 +424,14 @@ fn check(built: &Path) -> Result<Vec<String>> {
         broken.extend(found.into_iter().map(|line| format!("{}: {line}", source.file)));
     }
     broken.extend(definitions_in_place(&sources));
+    for (file, keyed) in NODE_CATALOG_SCOPES {
+        let found = sources.iter().find(|source| source.file == file);
+        if !found.is_some_and(|source| at_top_level(&spaced(&source.tokens), keyed)) {
+            broken.push(format!(
+                "{file}: the node's catalog keys this by an app's whole scope, so it must say so, at the top of the file: `{keyed}`"
+            ));
+        }
+    }
     for (file, rules) in [
         (IR_FILE, scope_types as fn(&Source) -> Vec<String>),
         (KERNEL_FILE, handle_rules),
@@ -393,11 +439,22 @@ fn check(built: &Path) -> Result<Vec<String>> {
         (HOST_LIB, host_module),
         (HOST_LIB, real_path),
         (KEYS_FILE, key_id_rules),
+        (SERVED_FILE, node_catalog),
+        (HOST_LIB, node_given),
     ] {
         match sources.iter().find(|source| source.file == file) {
             Some(source) => broken.extend(rules(source).into_iter().map(|line| format!("{file}: {line}"))),
             None => broken.push(format!("{file}: it is gone, and the scope's rules live there")),
         }
+    }
+    // The catalog the host hands every activation is the kernel's, under that name in the host's crate.
+    let catalog = types.find(HOST_CRATE, NODE_CATALOG);
+    if catalog.is_empty() || catalog.iter().any(|(owner, _)| *owner != KERNEL_CRATE) {
+        let owners: Vec<&str> = catalog.iter().map(|(owner, _)| *owner).collect();
+        broken.push(format!(
+            "{HOST_LIB}: {NODE_CATALOG} in {HOST_CRATE} must be the kernel's own, and is written in {owners:?}: another one \
+             could key the node's bundles by less than an app's scope"
+        ));
     }
     if let Some(source) = sources.iter().find(|source| source.file == HOST_FILE) {
         if !types.find(&source.krate, HOST_CTX_TYPE).is_empty() {
@@ -678,7 +735,12 @@ impl Types {
             let mut found = Vec::new();
             for (krate, names) in &types.bodies {
                 for (name, bodies) in names {
-                    if bodies.iter().flatten().any(|token| types.is_holder(krate, token)) {
+                    let by_count = |body: &&Vec<String>| {
+                        let body = body.join(" ");
+                        PLAIN_TEXT_BY_COUNT.iter().any(|row| (row.0, row.1, row.2) == (krate.as_str(), name.as_str(), body.as_str()))
+                    };
+                    let mut held = bodies.iter().filter(|body| !by_count(body)).flatten();
+                    if held.any(|token| types.is_holder(krate, token)) {
                         found.push((krate.clone(), name.clone()));
                     }
                 }
@@ -908,7 +970,15 @@ fn bound_collections(source: &Source, types: &Types) -> BTreeSet<String> {
     bound
 }
 
+/// The one file whose shared holders are one search's working, by Sesh's "1 2 3 all yes" (decision 113): its tables live in
+/// one `AppOnTheStep`, go when it goes, and hold only what can be worked out again, so they outlive no run and no app. `Name`
+/// sits in one of them, for that one search. The static rule still reads this file.
+const ONE_SEARCH_S_WORKING: &str = "crates/temper-admission/src/explore_app.rs";
+
 fn shared_holders(source: &Source, types: &Types) -> Vec<String> {
+    if source.file == ONE_SEARCH_S_WORKING {
+        return Vec::new();
+    }
     let tokens = &source.tokens;
     let bound = bound_collections(source, types);
     let mut found = Vec::new();
@@ -1192,6 +1262,49 @@ fn real_path(source: &Source) -> Vec<String> {
     let activate = functions.iter().find(|function| function.header == HOST_ACTOR && function.name == "activate");
     if !activate.is_some_and(|function| function.body.starts_with(ACTIVATE_STARTS)) {
         broken.push(format!("activate must start `{ACTIVATE_STARTS}`, or an actor the door refused is served"));
+    }
+    broken
+}
+
+/// The node's catalog keeps each app's bundle and pace under that app's scope, whichever tenant's activation reads it.
+fn node_catalog(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let definitions = type_definitions(tokens);
+    let mut holds = definitions.iter().filter(|definition| definition.name == NODE_CATALOG);
+    let first = holds.next().map(|definition| spaced(&tokens[definition.body.clone()]));
+    if first.as_deref() == Some(NODE_CATALOG_FIELDS) && holds.next().is_none() {
+        return Vec::new();
+    }
+    vec![format!(
+        "{NODE_CATALOG} is the node's catalog, handed to every activation of every tenant, and must be defined once here \
+         holding exactly `{NODE_CATALOG_FIELDS}`, and holds {first:?}: keyed by less than an app's scope, one tenant's \
+         install replaces what another's actors are served (L2-186)"
+    )]
+}
+
+/// What the runtime holds for the whole node, and hands every activation, is the kernel's catalog and where a node finds
+/// a bundle it was not started with, and nothing else.
+fn node_given(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let text = spaced(tokens);
+    let mut broken = Vec::new();
+    let given = text.matches("type Given =").count();
+    if given != 1 || !text.contains(HOST_GIVEN) {
+        broken.push(format!(
+            "the runtime's `Given` is written {given} times here, and must be once, as `{HOST_GIVEN}`: what the runtime \
+             holds for the node is handed to every activation of every tenant"
+        ));
+    }
+    let definitions = type_definitions(tokens);
+    for (name, fields) in HOST_GIVEN_TYPES {
+        let mut defined = definitions.iter().filter(|definition| definition.name == name);
+        let first = defined.next().map(|definition| spaced(&tokens[definition.body.clone()]));
+        if first.as_deref() != Some(fields) || defined.next().is_some() {
+            broken.push(format!(
+                "{name} is what the runtime holds for the node, and must be defined once here holding exactly `{fields}`, \
+                 and holds {first:?}: whatever else it kept, every tenant's activation would read"
+            ));
+        }
     }
     broken
 }
