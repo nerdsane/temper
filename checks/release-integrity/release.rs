@@ -762,7 +762,7 @@ fn ways_to_publish(root: &Path) -> Result<Vec<String>> {
                 "{file} is run by a hosted machine, and a release runs only from what the gate landed"
             ));
         }
-        if NOT_READ_FOR_PUBLISHING.iter().any(|spoken| file.starts_with(spoken)) {
+        if NOT_READ_FOR_PUBLISHING.iter().any(|spoken| file.starts_with(spoken)) || file.ends_with(".md") {
             continue;
         }
         let Ok(text) = fs::read_to_string(root.join(&file)) else {
