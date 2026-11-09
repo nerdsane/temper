@@ -218,7 +218,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Fixed:** open. `ended` and `let_go` still pool by request body at main's tip, so from reading the code, a request whose runs commit more than once can still be credited this way, such as a repeat that commits again after a restore has lost its first commit. That hasn't been run, and no scenario on main is known to reach it now.
 - **Reached again:** `a_commit_holds_each_follow_on_as_declared` seed 131, at f12e7d63 on branch `dev/dst-strength-seed-131`: `f1 restored at epoch 4 without write commit/00000000000000000001, answered in epoch 3`. The reply credited there said `Refused`, and the commit is the duplicate run's. So a first run that writes nothing reaches this too, with no restore involved in making it, as finding 20 shows. Scenarios that came of `docs/DST-STRENGTH.md` leave duplicated frames out until this is settled, unless they ask for one themselves. Since d58fcf1e a copy of a frame runs nothing, so a copy no longer reaches this and that seed passes.
 
-## 22. The assertion library credited a reply with a later run of its request
+## 29. The assertion library credited a reply with a later run of its request
 
 - **Scenario:** `answers_hold_under_heavy_load` seed 176 at 9ddc2246 on `scratch/heavy-try`, 1 of 200 seeds. No scenario on main could reach it before this one, since it takes one body running twice in one epoch.
 - **Found at:** 9ddc2246.
@@ -239,7 +239,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** `watch.rs`, `crosses_the_line`. Scans on two sides of a cut can each hold a wake of one entry, and the check read the first it found, not the delivering node's own, so a run that had done nothing wrong failed with "DeliverWake crossed a partition".
 - **Fixed:** the check now holds it to all of that entry's wakes, in the push that adds this line.
 
-## 23. A roll going when the faults ended left a node draining for good
+## 30. A roll going when the faults ended left a node draining for good
 
 - **Scenario:** `ready_means_recovered` seed 51.
 - **Found at:** on the way to S-CLUSTER-03's green, on a commit that did not reach main. The seed may have moved since.
@@ -247,7 +247,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator.
 - **Fixed:** in the push that holds this line: `quiet` takes a roll under way to its end, by the roll's own moves.
 
-## 24. A node that woke in quiet with its lease gone stayed stopped
+## 31. A node that woke in quiet with its lease gone stayed stopped
 
 - **Scenario:** `first_start_records_the_platform_issuer_once` seeds 6 and 8. Before that, `moves_run_under_the_hash_their_position_named` seeds 10, 31 and 32 of 40, at 6ea10c0b on the branch `unit/deploy-one-node`, fixed there at e20e62c6.
 - **Found at:** on the way to S-CLUSTER-02's green, on a commit that did not reach main. The seeds may have moved since.
