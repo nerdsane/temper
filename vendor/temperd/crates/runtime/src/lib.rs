@@ -28,7 +28,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
-use temperd_execution::actor::{Actor, Ctx, NodeBoard};
+use temperd_execution::actor::{Actor, Ctx};
 use temperd_execution::engine::{Done, Engine, Input, Output, Work};
 use temperd_execution::run::{self, Panicked};
 use temperd_execution::{
@@ -243,7 +243,29 @@ impl<A: Actor> Runtime<A> {
             options.execution,
             options.storage,
         );
-        Self::run(&options, bucket, Brain::Engine(Box::new(engine)), None)
+        Self::run(
+            &options,
+            bucket,
+            Brain::Engine(Box::new(engine)),
+            None,
+            Arc::default(),
+        )
+    }
+    /// A node whose actors' code starts with this, for every activation of it here.
+    pub fn start_with(options: Options, bucket: Bucket, given: Arc<A::Given>) -> io::Result<Self> {
+        let engine = Engine::new(
+            options.process,
+            options.address.clone(),
+            options.execution,
+            options.storage,
+        );
+        Self::run(
+            &options,
+            bucket,
+            Brain::Engine(Box::new(engine)),
+            None,
+            given,
+        )
     }
     /// A node that takes part in Messaging. Its code sends with `call`, wherever the actor is. It
     /// records nothing, because `Recorded` is a run of the engine alone.
@@ -264,6 +286,7 @@ impl<A: Actor> Runtime<A> {
             bucket,
             Brain::Router(Box::new(router)),
             Some(messaging),
+            Arc::default(),
         )
     }
     fn run(
@@ -271,6 +294,7 @@ impl<A: Actor> Runtime<A> {
         bucket: Bucket,
         brain: Brain,
         messaging: Option<MessagingOptions>,
+        given: Arc<A::Given>,
     ) -> io::Result<Self> {
         let (to_core, from_all) = mpsc::channel();
         let (to_owner, events) = mpsc::channel();
@@ -298,6 +322,7 @@ impl<A: Actor> Runtime<A> {
             to_core.clone(),
             to_owner.clone(),
             transport,
+            given,
         )?;
         let taken = queued.clone();
         let record = options.record.then(|| recording.clone());
@@ -515,8 +540,8 @@ struct Executor<A: Actor> {
     restore: Lane,
     to_core: Sender<Msg<A>>,
     to_owner: Sender<Event>,
-    /// What this life of the node keeps for its actors' code.
-    board: Arc<NodeBoard>,
+    /// What this node's program starts its actors' code with.
+    given: Arc<A::Given>,
     instances: BTreeMap<String, A>,
     parked: BTreeMap<u64, (String, A)>,
     /// The database of each handler that has yet to commit or roll back.
@@ -541,6 +566,7 @@ impl<A: Actor> Executor<A> {
         to_core: Sender<Msg<A>>,
         to_owner: Sender<Event>,
         transport: Option<net::Transport>,
+        given: Arc<A::Given>,
     ) -> io::Result<Self> {
         let node = options.process.node;
         Ok(Self {
@@ -566,7 +592,7 @@ impl<A: Actor> Executor<A> {
             restore: Lane::new(&format!("temperd-restore-{node}"), options.threads.restore)?,
             to_core,
             to_owner,
-            board: Arc::default(),
+            given,
             instances: BTreeMap::new(),
             parked: BTreeMap::new(),
             finishing: BTreeMap::new(),
@@ -991,9 +1017,9 @@ impl<A: Actor> Executor<A> {
             }
         };
         let hook_slot = slot.clone();
-        let board = self.board.clone();
+        let given = self.given.clone();
         let hook = spawn::task(&self.handlers(), async move {
-            let built = run::activate::<A>(Ctx::hook(hook_actor, epoch, slot, board)).await;
+            let built = run::activate::<A>(given, Ctx::hook(hook_actor, epoch, slot)).await;
             (built, run::read_change(&hook_slot))
         });
         self.tasks.insert(work, hook.abort_handle());
@@ -1053,11 +1079,10 @@ impl<A: Actor> Executor<A> {
         };
         let body = message.body;
         let name = actor.clone();
-        let board = self.board.clone();
         // Taking the lock for `begin` may wait, so this happens on the handler's own thread.
         let handler = spawn::task(&self.handlers(), async move {
             slot.begin().map_err(Stopped::CouldNotBegin)?;
-            run::start(instance, body, Ctx::handler(name, epoch, slot, board))
+            run::start(instance, body, Ctx::handler(name, epoch, slot))
                 .await
                 .map_err(Stopped::Panicked)
         });
@@ -1128,7 +1153,6 @@ impl<A: Actor> Executor<A> {
         // Kept here so that a panic or a cancel does not lose which timer this run fired.
         let chosen: Arc<Mutex<Option<temperd_execution::Firing>>> = Arc::default();
         let choosing = chosen.clone();
-        let board = self.board.clone();
         let handler = spawn::task(&self.handlers(), async move {
             let row = run::begin_firing(&slot, now_ms).map_err(Stopped::CouldNotBegin)?;
             let Some(row) = row else {
@@ -1141,7 +1165,7 @@ impl<A: Actor> Executor<A> {
                     generation: row.generation,
                 });
             }
-            run::fire(instance, row, Ctx::handler(name, epoch, slot, board))
+            run::fire(instance, row, Ctx::handler(name, epoch, slot))
                 .await
                 .map(Firing::Ran)
                 .map_err(Stopped::Panicked)

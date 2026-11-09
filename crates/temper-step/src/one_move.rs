@@ -11,10 +11,8 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
-use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::expr::{CalendarPart, Expr};
 use temper_ir::kinds::principal::{Cause, Principal};
-use temper_ir::kinds::record::Stamp;
 use temper_ir::schema::{CheckedInput, InputSchema, ServerValues};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 
@@ -130,46 +128,6 @@ impl ActorRecords {
             return None;
         };
         Some(fields)
-    }
-
-    /// This stored record as this converter maps it (S-EVOLVE-03): each field the converter names from what the
-    /// record holds, the rest as they are, and updated at this time. It changes nothing here.
-    pub fn converted(
-        &self,
-        app: &App,
-        converter: &Converter,
-        id: &OpaqueId,
-        (now, principal): (&Time, &Principal),
-    ) -> Result<Value, StepError> {
-        let record = &converter.record;
-        let Some(fields) = self.record(record, id) else {
-            return Err(StepError::NoRecordHere);
-        };
-        let server = ServerValues {
-            principal: principal.clone(),
-            commit_time: now.clone(),
-            stored_bytes: None,
-        };
-        let no_keys = InputSchema { keys: Vec::new() };
-        let input = no_keys
-            .check_request(&[], &server)
-            .map_err(|_| StepError::NoRecordHere)?;
-        let mut side = OnValues::new(MoveFacts {
-            input: &input,
-            now,
-            principal,
-            cause: Cause::Request,
-        });
-        let this = Value::Record(fields.clone());
-        let tables = self.tables_for_group(app, record);
-        let own = id_value(record, id);
-        let frame = Frame::over(app, &tables).reading_this(&this, &own);
-        let mut next = fields.clone();
-        for (field, value) in &converter.fields {
-            next.insert(field.clone(), evaluate(&mut side, value, &frame)?);
-        }
-        let time = side.now()?;
-        side.stamped(&Value::Record(next), Stamp::Updated, &time)
     }
 
     /// The ids of every stored record of this type.
@@ -423,6 +381,37 @@ pub fn rule_reads_true(
         Some((this, id)) => frame.reading_this(this, id),
         None => frame,
     };
+    let Ok(value) = evaluate(&mut side, expr, &frame) else {
+        return false;
+    };
+    side.may_go_on(&value).unwrap_or(false)
+}
+
+/// Is this expression of a rule across one move true of these tables before it and those after it, as the rule's
+/// own check reads them? What can't be read is not true.
+pub fn step_rule_reads_true(
+    table: &TransitionTable,
+    expr: &Expr,
+    (before, after): (&Tables<Value>, &Tables<Value>),
+    now: &Time,
+    principal: &Principal,
+) -> bool {
+    let server = ServerValues {
+        principal: principal.clone(),
+        commit_time: now.clone(),
+        stored_bytes: None,
+    };
+    let no_keys = InputSchema { keys: Vec::new() };
+    let Ok(input) = no_keys.check_request(&[], &server) else {
+        return false;
+    };
+    let mut side = OnValues::new(MoveFacts {
+        input: &input,
+        now,
+        principal,
+        cause: Cause::Request,
+    });
+    let frame = Frame::over(table.app(), before).reading_next(after);
     let Ok(value) = evaluate(&mut side, expr, &frame) else {
         return false;
     };

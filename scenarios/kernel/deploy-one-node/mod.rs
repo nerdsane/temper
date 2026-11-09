@@ -1,53 +1,28 @@
-//! A deploy on one node (S-VERIFY-02, S-EVOLVE-03): an app's control actor and its one pointer, on the real
-//! machine through the simulator.
+//! An app's control actor (S-VERIFY-02, S-EVOLVE-03) and its one pointer, on the real machine through the simulator.
+//! What a node does with a pointer is on `work/deploy-swap`, with the scenarios that need it (`docs/NOT-WIRED.md`).
 use crate::Entry;
 
-mod a_deploy_answers_after_moves_already_sent;
-mod a_deploy_is_one_small_move;
-mod a_deploy_survives_a_restart;
-mod a_second_proposal_on_one_base_is_a_conflict;
-mod converted_records_move_by_their_own_commits;
-mod crashed_admission_ends_refused_and_unknown;
+mod a_deploy_on_an_old_base_is_a_conflict;
+mod a_refused_admission_moves_no_pointer;
+mod a_start_with_no_end_ends_unknown;
 mod deploying;
-mod moves_run_under_the_hash_their_position_named;
-mod refused_admission_leaves_every_app_as_it_was;
-mod the_old_hash_serves_through_admission_and_the_flip;
+mod the_pointer_moves_from_its_head_under_faults;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
-        name: "moves_run_under_the_hash_their_position_named",
-        run: moves_run_under_the_hash_their_position_named::run,
+        name: "a_refused_admission_moves_no_pointer",
+        run: a_refused_admission_moves_no_pointer::run,
     },
     Entry {
-        name: "refused_admission_leaves_every_app_as_it_was",
-        run: refused_admission_leaves_every_app_as_it_was::run,
+        name: "a_deploy_on_an_old_base_is_a_conflict",
+        run: a_deploy_on_an_old_base_is_a_conflict::run,
     },
     Entry {
-        name: "crashed_admission_ends_refused_and_unknown",
-        run: crashed_admission_ends_refused_and_unknown::run,
+        name: "a_start_with_no_end_ends_unknown",
+        run: a_start_with_no_end_ends_unknown::run,
     },
     Entry {
-        name: "the_old_hash_serves_through_admission_and_the_flip",
-        run: the_old_hash_serves_through_admission_and_the_flip::run,
-    },
-    Entry {
-        name: "a_deploy_survives_a_restart",
-        run: a_deploy_survives_a_restart::run,
-    },
-    Entry {
-        name: "a_deploy_is_one_small_move",
-        run: a_deploy_is_one_small_move::run,
-    },
-    Entry {
-        name: "a_second_proposal_on_one_base_is_a_conflict",
-        run: a_second_proposal_on_one_base_is_a_conflict::run,
-    },
-    Entry {
-        name: "a_deploy_answers_after_moves_already_sent",
-        run: a_deploy_answers_after_moves_already_sent::run,
-    },
-    Entry {
-        name: "converted_records_move_by_their_own_commits",
-        run: converted_records_move_by_their_own_commits::run,
+        name: "the_pointer_moves_from_its_head_under_faults",
+        run: the_pointer_moves_from_its_head_under_faults::run,
     },
 ];

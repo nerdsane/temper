@@ -2,12 +2,7 @@
 //!
 //! Bytes go in and bytes come out. The typed `Handler<M>` API goes on top of this later.
 use crate::{Firing, MessageId, Outgoing, TimerChange};
-use std::{
-    collections::BTreeMap,
-    future::Future,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-    task::Waker,
-};
+use std::{future::Future, sync::Arc};
 use temperd_storage::{
     db::{Page, Txn},
     local::Slot,
@@ -17,9 +12,13 @@ type Result<T = ()> = std::result::Result<T, String>;
 
 /// An actor's code. An instance belongs to one activation of the actor on this node.
 pub trait Actor: Send + Sized + 'static {
-    /// Build the instance from saved state. The `Ctx` here refuses writes, so a rebuild
-    /// leaves state as it was, and a hook must cope with tables that do not exist yet.
-    fn activate(ctx: &mut Ctx) -> impl Future<Output = Result<Self>> + Send;
+    /// What a node's program starts this actor's code with, for every activation of it on that
+    /// node. The runtime holds it and never reads it, and it lasts as long as the program does.
+    type Given: Default + Send + Sync + 'static;
+    /// Build the instance from what its node was given and from saved state. The `Ctx` here
+    /// refuses writes, so a rebuild leaves state as it was, and a hook must cope with tables that
+    /// do not exist yet.
+    fn activate(given: &Self::Given, ctx: &mut Ctx) -> impl Future<Output = Result<Self>> + Send;
     /// What this instance says of how its start went, for whoever runs the node, once
     /// `activate` has made it. The runtime carries it and never reads it.
     fn said_at_start(&self) -> Vec<u8> {
@@ -61,57 +60,6 @@ pub struct Timer {
     pub payload: Vec<u8>,
 }
 
-/// One row of a [`NodeBoard`].
-pub type BoardRow = (Vec<u8>, Vec<u8>);
-
-/// What one life of a node keeps for the code of its actors, and for whatever drives that node. It is
-/// outside every transaction and dies with the process, so nothing on it is durable, and each boot
-/// starts with an empty one. The runtime holds it and never reads it.
-#[derive(Debug, Default)]
-pub struct NodeBoard {
-    held: Mutex<BoardHeld>,
-}
-
-#[derive(Debug, Default)]
-struct BoardHeld {
-    rows: BTreeMap<Vec<u8>, Vec<u8>>,
-    waiting: Vec<Waker>,
-}
-
-impl NodeBoard {
-    fn held(&self) -> MutexGuard<'_, BoardHeld> {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-    #[must_use]
-    pub fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
-        self.held().rows.get(key).cloned()
-    }
-    pub fn put(&self, key: &[u8], value: &[u8]) {
-        self.held().rows.insert(key.to_vec(), value.to_vec());
-    }
-    /// Takes this row away, and wakes whatever waits on the board to look again.
-    pub fn remove(&self, key: &[u8]) {
-        let woken = {
-            let mut held = self.held();
-            held.rows.remove(key);
-            std::mem::take(&mut held.waiting)
-        };
-        woken.into_iter().for_each(Waker::wake);
-    }
-    /// Every row, in key order.
-    #[must_use]
-    pub fn rows(&self) -> Vec<BoardRow> {
-        let held = self.held();
-        let rows = held.rows.iter();
-        rows.map(|(key, value)| (key.clone(), value.clone()))
-            .collect()
-    }
-    /// Wakes this the next time a row is taken away.
-    pub fn wake_me(&self, waker: &Waker) {
-        self.held().waiting.push(waker.clone());
-    }
-}
-
 /// How a handler reaches its actor's database and other actors.
 ///
 /// Each call locks the database for that call alone. The lock's guard is not `Send`, so a
@@ -133,7 +81,6 @@ pub struct Ctx {
     /// The epoch this node holds the actor under.
     epoch: u64,
     slot: Arc<Slot>,
-    board: Arc<NodeBoard>,
     sends: Vec<Outgoing>,
     read_only: bool,
     change: Option<TimerChange>,
@@ -142,17 +89,11 @@ pub struct Ctx {
 impl Ctx {
     /// For a handler, whose transaction the executor has begun.
     #[must_use]
-    pub const fn handler(
-        actor: String,
-        epoch: u64,
-        slot: Arc<Slot>,
-        board: Arc<NodeBoard>,
-    ) -> Self {
+    pub const fn handler(actor: String, epoch: u64, slot: Arc<Slot>) -> Self {
         Self {
             actor,
             epoch,
             slot,
-            board,
             sends: vec![],
             read_only: false,
             change: None,
@@ -160,12 +101,11 @@ impl Ctx {
     }
     /// For an activation hook, which may read and nothing else.
     #[must_use]
-    pub const fn hook(actor: String, epoch: u64, slot: Arc<Slot>, board: Arc<NodeBoard>) -> Self {
+    pub const fn hook(actor: String, epoch: u64, slot: Arc<Slot>) -> Self {
         Self {
             actor,
             epoch,
             slot,
-            board,
             sends: vec![],
             read_only: true,
             change: None,
@@ -178,11 +118,6 @@ impl Ctx {
     #[must_use]
     pub const fn epoch(&self) -> u64 {
         self.epoch
-    }
-    /// What this life of the node keeps for its actors' code.
-    #[must_use]
-    pub fn board(&self) -> &NodeBoard {
-        &self.board
     }
     /// Run one call against the database, with the lock held for the call alone.
     pub fn with<T>(&mut self, f: impl FnOnce(&mut Txn<'_>) -> Result<T>) -> Result<T> {

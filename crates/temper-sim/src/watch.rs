@@ -333,9 +333,10 @@ impl<M: MakesMachine> Sim<M> {
                 .is_some_and(|f| line.apart(f.from.node, f.to.node)),
             Step::NetAnswer(stream) => net.answers.get(stream).is_some_and(|a| line.apart(a.by, a.to.node)),
             Step::DeliverWake { node, actor, entry } => {
-                let wake = self.wakes.iter().find(|(_, of, named)| of == actor && named == entry);
-                let from = wake.and_then(|(origin, ..)| *origin);
-                from.is_some_and(|from| line.apart(from, *node))
+                // Two scans on two sides of a cut can each hold a wake of one entry, and each goes back to its own.
+                let wakes = self.wakes.iter().filter(|(_, of, named)| of == actor && named == entry);
+                let mut origins = wakes.filter_map(|(origin, ..)| *origin).peekable();
+                origins.peek().is_some() && origins.all(|from| line.apart(from, *node))
             }
             Step::NetBreak(from, to) => {
                 let ran_out = net.stall_ended((*from, *to), self.cluster.mono_ms(*from));

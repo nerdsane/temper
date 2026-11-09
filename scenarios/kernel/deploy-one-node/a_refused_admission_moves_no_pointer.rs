@@ -1,7 +1,7 @@
 //! covers = ["S-VERIFY-02"]
 //! route = "dst"
 //!
-//! Admission that refuses leaves nothing half-applied (L2-194): a proposal whose verdict refuses it, one whose
+//! On what a node is started with, admission that refuses leaves nothing half-applied (L2-194): a proposal whose verdict refuses it, one whose
 //! verdict is for another bundle and one whose verdict can't be read each end in a typed outcome. The pointer does
 //! not move, a deploy of any of them is refused and commits nothing, this app's logs and records are as they were
 //! apart from the moves asked of them, every one under the old hash, and all the while another app's moves commit
@@ -97,6 +97,7 @@ fn script(run: &mut Run<NoMore>) -> Result<(), Failure> {
 
     // The other app's pointer is its own: deploying here moves nothing there, and refusals there move nothing here.
     run.deployed(APP, SECOND, FIRST)?;
+    run.pointer_names(APP, SECOND)?;
     run.pointer_names(OTHER_APP, FIRST)?;
     run.runs_under(&other_order("elsewhere"), FIRST)?;
     let fields = run.read(&other_order("elsewhere"))?;

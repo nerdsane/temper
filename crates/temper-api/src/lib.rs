@@ -23,9 +23,7 @@ use temper_ir::encoding::Canonical;
 use temper_ir::hash::{bundle_hash, sha256};
 use temper_ir::json::Json;
 use temper_ir::kinds::principal::Principal;
-use temper_ir::limits::{
-    ASKS_FOR_A_DEPLOYS_ANSWER, Bytes, Count, IDEMPOTENCY_KEY, Limit, PROPOSALS_OF_ONE_REQUEST, REQUEST_BODY,
-};
+use temper_ir::limits::{Bytes, Count, IDEMPOTENCY_KEY, Limit, PROPOSALS_OF_ONE_REQUEST, REQUEST_BODY};
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_ir::verdict_record::VerdictRecord;
@@ -46,6 +44,9 @@ use crate::route::{Route, route_of};
 
 /// The header a write's key comes in (S-COMMIT-03).
 const IDEMPOTENCY_HEADER: &str = "idempotency-key";
+/// What a bundle's answer says of whether every node has adopted its deploy, the barrier having answered it.
+const CONFIRMED: &str = "true";
+const NOT_YET_CONFIRMED: &str = "false";
 /// What is left of a bounded retry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Attempts {
@@ -203,8 +204,6 @@ enum At {
     },
     DeployAnswer {
         proposing: Box<Proposing>,
-        deploy: u64,
-        asks: Attempts,
     },
     AppToMove {
         moving: Box<Moving>,
@@ -629,11 +628,7 @@ impl Api {
             At::Proposed { proposing } => Self::heard_proposed(control_reply(reply), proposing),
             At::EndingAdmission { proposing } => Self::heard_admission(control_reply(reply), proposing),
             At::Deploying { proposing } => Self::heard_deploy(control_reply(reply), proposing),
-            At::DeployAnswer {
-                proposing,
-                deploy,
-                asks,
-            } => Self::heard_deploy_answer(control_reply(reply), proposing, deploy, asks),
+            At::DeployAnswer { proposing } => Self::heard_deploy_answer(control_reply(reply), &proposing),
             At::AppToMove { moving } => Self::heard_app_to_move(platform_reply(reply), moving),
             At::PointerOfMove { moving, actors } => Self::heard_pointer_of_move(control_reply(reply), moving, &actors),
             At::Moving { actor, bundle } => Self::heard_move(reply, &actor, &bundle),
@@ -748,7 +743,7 @@ impl Api {
         };
         if position > 0 {
             if bundle == proposing.hash {
-                return done(Self::bundle_answer(&bundle, position));
+                return done(Self::bundle_answer(&bundle, position, NOT_YET_CONFIRMED));
             }
             return done(refused(Status::Refused, "evolution_check_not_landed"));
         }
@@ -837,7 +832,9 @@ impl Api {
     fn heard_deploy(reply: Option<ControlReply>, proposing: Box<Proposing>) -> Turn {
         match reply {
             Some(ControlReply::Committed { position }) => {
-                Self::ask_deploy_answer(proposing, position, Attempts::of(ASKS_FOR_A_DEPLOYS_ANSWER))
+                let control = proposing.control.clone();
+                let asked = ControlRequest::AnswerOf { deploy: position };
+                Self::ask_control(&control, &asked, At::DeployAnswer { proposing })
             }
             Some(ControlReply::Conflict { .. }) => done(refused(Status::Conflict, "conflict")),
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
@@ -845,38 +842,27 @@ impl Api {
         }
     }
 
-    fn ask_deploy_answer(proposing: Box<Proposing>, deploy: u64, asks: Attempts) -> Turn {
-        let control = proposing.control.clone();
-        let at = At::DeployAnswer {
-            proposing,
-            deploy,
-            asks,
-        };
-        Self::ask_control(&control, &ControlRequest::AnswerOf { deploy }, at)
-    }
-
-    /// A deploy is answered once its barrier has answered it, and the barrier answers it off any handler.
-    fn heard_deploy_answer(
-        reply: Option<ControlReply>,
-        proposing: Box<Proposing>,
-        deploy: u64,
-        asks: Attempts,
-    ) -> Turn {
+    /// The pointer has moved. A deploy is answered once its barrier has answered it, and no node follows the pointer yet,
+    /// so `Waiting` is what a moved pointer says, and the caller hears that no node has confirmed it (`docs/NOT-WIRED.md`).
+    fn heard_deploy_answer(reply: Option<ControlReply>, proposing: &Proposing) -> Turn {
         match reply {
-            Some(ControlReply::Answered { position, bundle }) => done(Self::bundle_answer(&bundle, position)),
-            Some(ControlReply::Waiting { .. }) => asks.spend().map_or_else(
-                || done(unavailable()),
-                |asks| Self::ask_deploy_answer(proposing, deploy, asks),
-            ),
+            Some(ControlReply::Answered { position, bundle }) => done(Self::bundle_answer(&bundle, position, CONFIRMED)),
+            Some(ControlReply::Waiting { position }) => {
+                done(Self::bundle_answer(&proposing.hash, position, NOT_YET_CONFIRMED))
+            }
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
             Some(_) | None => done(unavailable()),
         }
     }
 
-    fn bundle_answer(bundle: &str, position: u64) -> ApiAnswer {
+    fn bundle_answer(bundle: &str, position: u64, nodes_confirmed: &str) -> ApiAnswer {
         answer(
             Status::Done,
-            &[("bundle", quoted(bundle)), ("position", position.to_string())],
+            &[
+                ("bundle", quoted(bundle)),
+                ("position", position.to_string()),
+                ("nodes_confirmed", nodes_confirmed.to_owned()),
+            ],
         )
     }
 

@@ -5,14 +5,17 @@
 //! on one served hash are both admitted, and the second to deploy gets a typed conflict that names the head and the
 //! parent, commits no row and moves nothing, however often it asks; it needs admission against the new head, and
 //! with that it goes through. So the second can't silently drop the first. A deploy is also refused for a proposal
-//! not yet admitted, a bundle whose modules aren't compiled here and an anonymous caller, each typed, none moving the
-//! pointer.
+//! not yet admitted, a bundle a node was not started with compiled and an anonymous caller, each typed, none moving the
+//! pointer. Asked for its answer, a deploy no node has adopted is not answered.
 use super::deploying::{
     APP, FIRST, NoMore, Run, SECOND, THIRD, UNCOMPILED, anonymous, control_of, order, scripted, verdict,
 };
 use crate::Ending;
 use temper_kernel::control::{AdmissionOutcome, ControlRefusal, ControlReply, ControlRequest};
 use temper_sim::Failure;
+
+/// A position of the control actor's log no deploy is at.
+const NEVER_MADE: u64 = 1_000_000;
 
 /// A deploy of this proposal must be refused for this reason, and leave the log and the pointer as they were.
 fn refused(run: &mut Run<NoMore>, request: &ControlRequest, reason: &ControlRefusal) -> Result<(), Failure> {
@@ -60,9 +63,7 @@ fn script(run: &mut Run<NoMore>) -> Result<(), Failure> {
     let second = running;
     let third = run.admitted(APP, THIRD, FIRST)?;
     let position = run.deploy(APP, second)?;
-    run.answered(APP, position)?;
     run.pointer_names(APP, SECOND)?;
-    run.runs_under(&order("o0"), SECOND)?;
     for _ in 0..2 {
         let rows = run.log(&control_of(APP))?.len();
         let request = run.deploy_request(third);
@@ -80,12 +81,22 @@ fn script(run: &mut Run<NoMore>) -> Result<(), Failure> {
         }
         run.pointer_names(APP, SECOND)?;
     }
-    run.runs_under(&order("o0"), SECOND)?;
+
+    // A deploy is not its answer, and no answer is asked of a position no deploy is at.
+    run.not_answered_yet(APP, position)?;
+    let asked = run.control(APP, &ControlRequest::AnswerOf { deploy: NEVER_MADE })?;
+    if !matches!(
+        asked,
+        ControlReply::Refused {
+            reason: ControlRefusal::NoSuchProposal
+        }
+    ) {
+        return run.fail(format!("the answer of a deploy never made was asked for: {asked:?}"));
+    }
 
     // Admitted against the new head, it goes through.
     run.deployed(APP, THIRD, SECOND)?;
-    run.pointer_names(APP, THIRD)?;
-    run.runs_under(&order("o0"), THIRD).map(|_| ())
+    run.pointer_names(APP, THIRD)
 }
 
 pub fn run(seed: u64) -> Ending {

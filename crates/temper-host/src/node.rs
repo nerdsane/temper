@@ -2,37 +2,9 @@
 //! keeps the records and runs the requests. What to make of those records is decided here, once, so the
 //! node's own tasks and the conformance kit read them the same way.
 use std::collections::BTreeMap;
-use temper_kernel::{MachineError, Txn};
-use temperd_execution::{GAVE_UP_PREFIX, GiveUpRecord};
 use temperd_ownership::{Activation, Lease};
 
 pub use temperd_ownership::LeaseState;
-
-/// A timer's give-up, as the runtime recorded it where a later holder can read it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GiveUp {
-    pub timer: String,
-    /// How many runs of the timer failed.
-    pub attempts: u32,
-}
-
-/// Each give-up the actor's own rows hold, for the machine to read in a transaction. It commits a
-/// give-up's outcome, and deletes the row with [`give_up_key`] in that commit.
-pub fn give_ups(txn: &mut impl Txn) -> Result<Vec<GiveUp>, MachineError> {
-    let rows = txn.list(GAVE_UP_PREFIX, b"", usize::MAX)?;
-    let records = rows.iter().filter_map(|(key, value)| GiveUpRecord::parse(key, value));
-    Ok(records
-        .map(|record| GiveUp {
-            timer: record.timer,
-            attempts: record.attempts,
-        })
-        .collect())
-}
-/// The row that holds this timer's give-up.
-#[must_use]
-pub fn give_up_key(timer: &str) -> Vec<u8> {
-    [GAVE_UP_PREFIX, timer.as_bytes()].concat()
-}
 
 /// What the barrier's signal says of one change for one app, right now.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -209,14 +209,6 @@ pub const PROPOSALS_OF_ONE_REQUEST: Limit<Count> = Limit::new(
     Reason::Resource("each runs a whole admission and adds two commits to the control log"),
 );
 
-/// How many times one request asks whether the barrier has answered its deploy, before its caller hears that it can't
-/// say yet, and a repeat of the request gets the answer (S-VERIFY-02).
-pub const ASKS_FOR_A_DEPLOYS_ANSWER: Limit<Count> = Limit::new(
-    "asks of one request for its deploy's answer",
-    Count(64),
-    Reason::Resource("each is one read of the control actor, and a node adopts a deploy within its next few turns"),
-);
-
 /// How long a request's head may be, read before anything else it says counts (S-DOOR-06).
 pub const REQUEST_HEAD: Limit<Bytes> = Limit::new(
     "a request's head",
@@ -321,7 +313,11 @@ impl Below {
 
 impl DepthLeft {
     /// All of a limit's levels, for the outermost call.
-    pub const fn of(limit: Limit<Levels>) -> Self {
+    pub const fn of(limit: Limit<Levels>) -> Self /*~ named all ~*/
+    /*~
+        ensures
+            all.levels() == limit.levels(),
+    ~*/ {
         Self {
             limit,
             left: limit.value.0,
@@ -332,6 +328,15 @@ impl DepthLeft {
     pub const fn whole(limit: Limit<Levels>) -> Below {
         Below(Self::of(limit))
     }
+}
+
+impl Limit<Levels> {
+    /*~
+    /// How many levels this limit gives.
+    pub closed spec fn levels(self) -> nat {
+        self.value.0 as nat
+    }
+    ~*/
 }
 
 /*~ } ~*/
@@ -514,7 +519,7 @@ pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
 /// accepts, and `small-checker-` with this number is what the checker calls itself.
 pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     "version of the proof checker",
-    Count(2),
+    Count(3),
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
 );
 
@@ -562,6 +567,50 @@ pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-LOG-10: the one 30-day history window, which dedup shares"),
 );
 
+/// How long the kernel waits before its first resend of an effect. Each next wait is twice the last.
+pub const EFFECT_FIRST_RESEND_WAIT: Limit<Milliseconds> = Limit::new(
+    "the wait before an effect's first resend",
+    Milliseconds(1_000),
+    Reason::Spec("S-WORK-07: an effect is resent at a stated backoff"),
+);
+
+/// The longest wait between two attempts of one effect, before its jitter.
+pub const EFFECT_LONGEST_WAIT: Limit<Milliseconds> = Limit::new(
+    "the longest wait between an effect's attempts",
+    Milliseconds(21_600_000),
+    Reason::Spec("S-WORK-07: an effect is resent at a stated backoff, so a long outage costs few attempts"),
+);
+
+/// How long after its commit an effect may begin an attempt, three days, well inside the dedup window, so no attempt
+/// outlives v2's record of its key, and with its waits that is some 25 attempts.
+pub const EFFECT_RETRY_SPAN: Limit<Milliseconds> = Limit::new(
+    "how long after its commit an effect's attempts may begin",
+    Milliseconds(259_200_000),
+    Reason::Spec("S-WORK-07: retries stop at a stated bound inside the dedup window, and then the effect ends unknown"),
+);
+
+const _: [(); 1] = [(); if EFFECT_RETRY_SPAN.value().0 < HISTORY_WINDOW.value().0 {
+    1
+} else {
+    0
+}];
+
+/// How long a holder gives its node's outside work to take the next step of a pending effect before its wake-up
+/// comes due, on top of the destination's deadline where one is running. It is what a lost node's pending effect waits.
+pub const EFFECT_WAKE_AFTER: Limit<Milliseconds> = Limit::new(
+    "how long an effect's next step may wait before its actor wakes",
+    Milliseconds(30_000),
+    Reason::Spec("S-WORK-01: a machine's wake-up behind pending work lets a takeover see it with nothing else asking"),
+);
+
+/// How many times a node's outside work asks its actor to journal what it knows, before leaving that to the next
+/// holder's unknown.
+pub const EFFECT_JOURNAL_ASKS: Limit<Count> = Limit::new(
+    "asks to journal an attempt's end",
+    Count(3),
+    Reason::Resource("what a node cut off from its actor's holder spends before that attempt ends unknown"),
+);
+
 /// How long a node waits to ask the cluster's log again when what it asked at boot came to nothing.
 pub const BOOT_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
     "a wait to ask the cluster's log again at boot",
@@ -571,7 +620,7 @@ pub const BOOT_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
 
 /// How long a node waits for a reply to what it asked at boot before it asks again. A late reply still counts.
 pub const BOOT_ASK_LASTS: Limit<Milliseconds> = Limit::new(
-    "a wait for the cluster's log at boot",
+    "a wait for a reply from the cluster's log at boot",
     Milliseconds(30_000),
     Reason::Spec("S-CLUSTER-02: a call can end in no reply, and a first start must still end"),
 );

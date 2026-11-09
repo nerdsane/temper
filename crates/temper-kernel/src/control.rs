@@ -4,15 +4,13 @@
 //! A proposal is a move of this actor, and is answered as soon as it is journaled. Admission runs as outside
 //! work, and [`ControlRequest::EndAdmission`] is how its answer, the text of the verdict record it wrote, comes
 //! back to be journaled. A deploy is one more move that moves the pointer, committed only from the parent its
-//! bundle was admitted against, and on one node it is answered after a pointer swap and a drain of the moves
-//! already sent, so its commit and its answer are two things: [`ControlReply::Committed`] says the move is in the
-//! log, and [`ControlRequest::AnswerOf`] asks whether the barrier has answered it.
+//! bundle was admitted against, so its commit and its answer are two things: [`ControlReply::Committed`] says the
+//! move is in the log, and [`ControlRequest::AnswerOf`] asks whether the barrier has answered it.
 //!
-//! A move of any other actor of the app runs under what this node has adopted of the pointer. On one node that swap
-//! is one row on the node's board, written once a read of the pointer has passed its reply check, and the barrier is
-//! that swap with a drain of the moves already sent, which `temper_host::pointers` drives from outside any handler.
-//! A control actor tells the node what it finds, and reads back what the barrier has passed. Beyond one node the
-//! barrier waits on Sesh's answer (S-CLUSTER-01), so an answer here says only what this node knows.
+//! [`ServedMachine`](crate::served::ServedMachine) runs this for the actor named [`CONTROL_ACTOR`], and runs every other
+//! actor of the app under what its node was started with. No node takes up a move of the pointer yet, for the reason
+//! `docs/NOT-WIRED.md` gives, so no node has adopted any deploy, and [`ControlRequest::AnswerOf`] says
+//! [`ControlReply::Waiting`] of each one, since an answer says every node has adopted it or lost its lease.
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -24,17 +22,16 @@ use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
-use temper_step::TransitionTable;
 
 use crate::admitted::{Load, decide_load};
 use crate::commit::{
-    CommitKey, CommitRecord, MoveMachine, MoveRequest, Serving, WrittenRecord, append_control_move, commit_time_after,
-    every_commit, kernel_request,
+    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_control_move, commit_time_after, every_commit,
+    kernel_request, read_that_did_not_answer,
 };
 use crate::log::{Reader, put_text, read_value, write_value};
 use crate::scope::RunningScope;
 use crate::start::{ReadAnswer, StartFailure};
-use crate::{ActorMachine, DueTimer, MachineError, OnNode, Txn};
+use crate::{MachineError, Txn};
 
 /// What an app's control actor is called, under the app's prefix.
 pub const CONTROL_ACTOR: &str = "control";
@@ -366,54 +363,6 @@ const HOLDER_EPOCH: &str = "holder_epoch";
 const REFUSED_WHY: &str = "refused_why";
 const ADMITTED: &str = "admitted";
 
-/// What this node has adopted of an app's pointer, as the reply that named it.
-pub fn pointer_key(app: &str) -> Vec<u8> {
-    format!("pointer/{app}").into_bytes()
-}
-/// The last deploy of an app the barrier has passed on this node, as eight bytes.
-pub fn barrier_key(app: &str) -> Vec<u8> {
-    format!("barrier/{app}").into_bytes()
-}
-/// A position of an app's control log this node has to adopt, as eight bytes.
-pub fn wants_key(app: &str) -> Vec<u8> {
-    format!("wants/{app}").into_bytes()
-}
-/// Someone has asked for an answer the barrier has not given.
-pub fn counts_key(app: &str) -> Vec<u8> {
-    format!("counts/{app}").into_bytes()
-}
-/// The deploy of a bundle with converters, as eight bytes, which a background pass follows.
-pub fn pass_key(app: &str) -> Vec<u8> {
-    format!("pass/{app}").into_bytes()
-}
-/// This actor's start hook waits for its app's pointer.
-pub fn waiting_key(actor: &str) -> Vec<u8> {
-    format!("waiting/{actor}").into_bytes()
-}
-
-/// What a row of a node's board asks of the node, which it takes off the board once it has read it.
-pub enum NodeSignal<'a> {
-    /// This position of this app's control log has to be adopted.
-    Wants { app: &'a str, position: u64 },
-    /// Someone asked this app for an answer the barrier has not given.
-    Counts { app: &'a str },
-    /// This deploy of this app has converters.
-    Pass { app: &'a str, deploy: u64 },
-}
-
-/// What this row asks of the node, if it asks anything.
-pub fn node_signal<'a>(key: &'a [u8], value: &[u8]) -> Option<NodeSignal<'a>> {
-    let app_after = |kind: &[u8]| core::str::from_utf8(key.strip_prefix(kind)?).ok();
-    let position = position_on_board(value).unwrap_or_default();
-    if let Some(app) = app_after(b"wants/") {
-        return Some(NodeSignal::Wants { app, position });
-    }
-    if let Some(app) = app_after(b"counts/") {
-        return Some(NodeSignal::Counts { app });
-    }
-    app_after(b"pass/").map(|app| NodeSignal::Pass { app, deploy: position })
-}
-
 fn name(text: &str) -> Result<Name, MachineError> {
     Ok(Name::parse(text)?)
 }
@@ -538,19 +487,11 @@ fn outcome_of_verdict(bundle: &str, text: &str) -> AdmissionOutcome {
     }
 }
 
-/// A position as it stands on a node's board.
-pub fn position_on_board(row: &[u8]) -> Option<u64> {
-    Some(u64::from_be_bytes(row.try_into().ok()?))
-}
-
 /// What one request of a control actor reads and writes under.
 struct Control<'a> {
-    app: &'a str,
     log: ControlLog,
     head: Serving,
-    /// The bundle this host made its machines for, which it holds by having them.
-    held: &'a str,
-    table_of: fn(&str) -> Option<TransitionTable>,
+    holds: &'a NodeHolds,
 }
 
 impl Control<'_> {
@@ -670,7 +611,7 @@ impl Control<'_> {
         if asked.outcome != AdmissionOutcome::Admitted {
             return refused(ControlRefusal::NotAdmitted);
         }
-        if asked.bundle != self.held && (self.table_of)(&asked.bundle).is_none() {
+        if !self.holds.compiled.contains(&asked.bundle) {
             return refused(ControlRefusal::NotCompiled);
         }
         if self.head.bundle != asked.parent {
@@ -693,42 +634,26 @@ impl Control<'_> {
         Ok(ControlReply::Committed { position })
     }
 
-    /// Whether the barrier has answered this deploy on this node. If not, this says someone is waiting.
-    fn answer_of(&self, deploy: u64, txn: &mut impl OnNode) -> ControlReply {
+    /// Whether the barrier has answered this deploy. No node has adopted one yet, so none is answered.
+    fn answer_of(&self, deploy: u64) -> ControlReply {
         let moves = pointer_moves(&self.log.commits);
-        let Some(moved) = moves.into_iter().find(|one| one.position == deploy) else {
-            return ControlReply::Refused {
-                reason: ControlRefusal::NoSuchProposal,
-            };
-        };
-        let passed = txn.on_node(&barrier_key(self.app));
-        if passed
-            .and_then(|row| position_on_board(&row))
-            .is_some_and(|last| last >= deploy)
-        {
-            return ControlReply::Answered {
-                position: deploy,
-                bundle: moved.bundle,
-            };
+        if moves.iter().any(|one| one.position == deploy) {
+            return ControlReply::Waiting { position: deploy };
         }
-        txn.tell_node(&counts_key(self.app), &[]);
-        ControlReply::Waiting { position: deploy }
+        ControlReply::Refused {
+            reason: ControlRefusal::NoSuchProposal,
+        }
     }
 
-    /// What the pointer names. If that bundle has converters, a background pass follows it on this node.
-    fn pointer(&self, txn: &mut impl OnNode) -> ControlReply {
-        let position = self.head.control_position;
-        let converts = (self.table_of)(&self.head.bundle).is_some_and(|table| !table.app().converters.is_empty());
-        if converts {
-            txn.tell_node(&pass_key(self.app), &position.to_be_bytes());
-        }
+    /// What the pointer names.
+    fn pointer(&self) -> ControlReply {
         ControlReply::Pointer {
             bundle: self.head.bundle.clone(),
-            position,
+            position: self.head.control_position,
         }
     }
 
-    fn run(&self, request: &ControlRequest, txn: &mut impl OnNode) -> Result<ControlReply, MachineError> {
+    fn run(&self, request: &ControlRequest, txn: &mut impl Txn) -> Result<ControlReply, MachineError> {
         match request {
             ControlRequest::Propose {
                 bundle,
@@ -748,171 +673,54 @@ impl Control<'_> {
                 principal,
                 key,
             } => self.deploy(*proposal, principal, key, txn),
-            ControlRequest::AnswerOf { deploy } => Ok(self.answer_of(*deploy, txn)),
-            ControlRequest::Pointer => Ok(self.pointer(txn)),
+            ControlRequest::AnswerOf { deploy } => Ok(self.answer_of(*deploy)),
+            ControlRequest::Pointer => Ok(self.pointer()),
         }
     }
 }
 
-/// What an actor of an app is to the app's pointer.
-enum Serves {
-    /// One bundle for good: an app whose table holds no other, or what is no actor of an app.
-    OneBundle,
-    /// It is the app's control actor.
-    Control { app: String },
-    /// It runs under what its node has adopted of the pointer.
-    ThePointer { app: String, actor: String },
+/// What a node holds for an app, as its control actor reads it.
+#[derive(Clone, Debug)]
+pub(crate) struct NodeHolds {
+    /// What the app serves before anything is deployed.
+    pub(crate) first: Serving,
+    /// The hashes of the bundles whose modules are compiled on this node.
+    pub(crate) compiled: Vec<String>,
 }
 
-/// The one machine of every actor of an app (S-VERIFY-02). It tells the app's control actor from the others by the
-/// name the runtime holds it under, through the scope of the transaction it runs in, and a [`MoveMachine`] decides
-/// every move.
-pub struct AppMachine {
-    moves: MoveMachine,
-    table_of: fn(&str) -> Option<TransitionTable>,
-    /// This host holds the app's first bundle by its hash, so the app's pointer can move.
-    has_a_pointer: bool,
-}
-
-impl AppMachine {
-    pub(crate) fn new(moves: MoveMachine, table_of: fn(&str) -> Option<TransitionTable>) -> Self {
-        let has_a_pointer = table_of(&moves.serving().bundle).is_some();
+impl NodeHolds {
+    /// A node started with nothing of this app: the pointer names nothing, and no bundle's modules are compiled here.
+    pub(crate) const fn nothing() -> Self {
         Self {
-            moves,
-            table_of,
-            has_a_pointer,
+            first: Serving {
+                bundle: String::new(),
+                control_position: 0,
+            },
+            compiled: Vec::new(),
         }
-    }
-
-    fn serves(&self, txn: &impl OnNode) -> Serves {
-        let Some(RunningScope::Actor(actor)) = txn.running() else {
-            return Serves::OneBundle;
-        };
-        let app = actor.app().app_key_prefix();
-        if actor.scope().actor().as_str() == CONTROL_ACTOR {
-            Serves::Control { app }
-        } else if self.has_a_pointer {
-            Serves::ThePointer {
-                app,
-                actor: actor.runtime_name(),
-            }
-        } else {
-            Serves::OneBundle
-        }
-    }
-
-    /// One request of the control actor. Whatever it found, the node hears of a pointer it has not adopted.
-    fn run_control(&self, app: &str, request: &[u8], txn: &mut impl OnNode) -> Result<Vec<u8>, MachineError> {
-        let asked = ControlRequest::from_bytes(request)?;
-        let log = ControlLog::read(txn)?;
-        let held = self.moves.serving();
-        let head = log.head(held);
-        let control = Control {
-            app,
-            log,
-            head,
-            held: &held.bundle,
-            table_of: self.table_of,
-        };
-        let reply = control.run(&asked, txn)?;
-        let mut latest = control.head.control_position;
-        if let ControlReply::Committed { position } = reply {
-            latest = position;
-        }
-        if adopted_position(app, txn).is_none_or(|adopted| adopted < latest) {
-            txn.tell_node(&wants_key(app), &latest.to_be_bytes());
-        }
-        Ok(reply.to_bytes())
-    }
-
-    /// From here on this runs under what this node has adopted, before it decides anything.
-    fn follow_the_pointer(&mut self, txn: &mut impl OnNode) -> Result<(), MachineError> {
-        let Serves::ThePointer { app, .. } = self.serves(txn) else {
-            return Ok(());
-        };
-        let row = txn
-            .on_node(&pointer_key(&app))
-            .ok_or_else(|| MachineError(String::from("this node has not read its app's pointer")))?;
-        let ControlReply::Pointer { bundle, position } = ControlReply::from_bytes(&row)? else {
-            return Err(MachineError(String::from(
-                "what this node holds of its pointer is no pointer",
-            )));
-        };
-        let serving = Serving {
-            bundle,
-            control_position: position,
-        };
-        self.moves.serve_under(serving, self.table_of)
     }
 }
 
-/// The position of the control log this node has adopted for this app, if it has read its pointer.
-fn adopted_position(app: &str, txn: &impl OnNode) -> Option<u64> {
-    let row = txn.on_node(&pointer_key(app))?;
-    let Ok(ControlReply::Pointer { position, .. }) = ControlReply::from_bytes(&row) else {
-        return None;
-    };
-    Some(position)
+/// Is this the actor of its app the runtime holds under the control actor's name?
+pub(crate) fn is_control_actor(running: Option<&RunningScope>) -> bool {
+    matches!(running, Some(RunningScope::Actor(actor)) if actor.scope().actor().as_str() == CONTROL_ACTOR)
 }
 
-impl ActorMachine for AppMachine {
-    /// S-EVOLVE-03's read: once it holds this actor, a holder reads the pointer from the control actor's holder and
-    /// serves nothing before it has. The node asks once for every actor of the app that waits.
-    fn can_serve(&mut self, txn: &mut impl OnNode) -> bool {
-        let Serves::ThePointer { app, actor } = self.serves(txn) else {
-            return true;
-        };
-        if txn.on_node(&pointer_key(&app)).is_some() {
-            return true;
-        }
-        txn.tell_node(&waiting_key(&actor), &[]);
-        txn.tell_node(&wants_key(&app), &0_u64.to_be_bytes());
-        false
-    }
+/// What a control actor's start comes to. Its log holds no record of the app's, so it reads that log, and no read door
+/// has anything to decide.
+pub(crate) fn read_of_its_log(txn: &mut impl Txn) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
+    Ok(match ControlLog::read(txn) {
+        Ok(log) if log.commits.is_empty() => Ok(ReadAnswer::Absent),
+        Ok(_) => Ok(ReadAnswer::Found),
+        Err(why) => read_that_did_not_answer(&why, txn)?,
+    })
+}
 
-    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
-        self.moves.recovered(running, txn)
-    }
-
-    fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
-        self.moves.read_at_start()
-    }
-
-    /// A control actor's request goes to that actor, and anything else is for the machine that decides moves.
-    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
-        if ControlRequest::from_bytes(request).is_ok() {
-            return Ok(None);
-        }
-        self.moves.told_on_nothing(request, now_ms)
-    }
-
-    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        self.moves.handle(request, txn)
-    }
-
-    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.moves.on_timer(timer, txn)
-    }
-
-    fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
-        self.moves.on_give_up(timer, txn)
-    }
-
-    fn handle_on_node(&mut self, request: &[u8], txn: &mut impl OnNode) -> Result<Vec<u8>, MachineError> {
-        if let Serves::Control { app } = self.serves(txn) {
-            return self.run_control(&app, request, txn);
-        }
-        self.follow_the_pointer(txn)?;
-        self.handle(request, txn)
-    }
-
-    fn on_timer_on_node(&mut self, timer: &DueTimer, txn: &mut impl OnNode) -> Result<(), MachineError> {
-        self.follow_the_pointer(txn)?;
-        self.on_timer(timer, txn)
-    }
-
-    fn on_give_up_on_node(&mut self, timer: &DueTimer, txn: &mut impl OnNode) -> Result<bool, MachineError> {
-        self.follow_the_pointer(txn)?;
-        self.on_give_up(timer, txn)
-    }
+/// One request of a control actor.
+pub(crate) fn run_control(holds: &NodeHolds, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+    let asked = ControlRequest::from_bytes(request)?;
+    let log = ControlLog::read(txn)?;
+    let head = log.head(&holds.first);
+    let control = Control { log, head, holds };
+    Ok(control.run(&asked, txn)?.to_bytes())
 }
