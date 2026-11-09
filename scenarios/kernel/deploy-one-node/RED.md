@@ -14,6 +14,14 @@ With those judged again and every deploy in the log saying `Answered`, what a de
 scenario=a_deploy_on_an_old_base_is_a_conflict seed=1 commit=b6fe40c7c803f5a74d69cdd2712855d3d678f556 assertion=transition 288: no node has adopted the deploy at position 6, and its answer was asked for: Answered { position: 6, bundle: "bundle-second" }
 scenario=the_pointer_moves_from_its_head_under_faults seed=1 commit=b6fe40c7c803f5a74d69cdd2712855d3d678f556 assertion=transition 3290: no node has adopted the deploy at position 2, and its answer was asked for: Answered { position: 2, bundle: "bundle-second" }
 
+## Following the pointer
+
+A running node learns a new version through `ctx.board()` (Sesh, decision 101). A machine names a row of the board by its kind, and the host writes the key from the handle it minted for the move, so these scenarios changed with the machine: `deploying.rs` holds every other bundle with its table, a whole deploy waits for its answer, and what said `Waiting` of every deploy now waits for `Answered`. Each ran at a commit that takes one behaviour out, through `ws-run`, with `temper-v2 dst`, on the commit named. No file under `scenarios/` changes after these until the commit that restores the code.
+
+With a row of the board written with no app in it, one app's move reads and writes another's:
+
+scenario=one_apps_move_cant_reach_anothers_pointer seed=0 commit=547af3b7eb35c48ecda91c0b8636ac55b4cac1c3 assertion=transition 48: the row barrier: holds "t00000000000000000000000000000003-a00000000000000000000000000000001-wrote-first", which a move of another app wrote
+
 ## What the scenarios need of the machine
 
 - `ServedMachine` is one machine for every actor, the one a node's bundles are served by. It tells a control actor from the others by the name the runtime holds it under, `t<tenant>-a<app>-control`, as its start is told it.
