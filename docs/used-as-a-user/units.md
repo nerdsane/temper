@@ -110,7 +110,7 @@ So, on one node: every answered move was in every later restore, from the same d
 
 ## authoring-pilot (B-15)
 
-9 November 2026, 20:24 to 20:42 UTC, on `workspace-temper-v2-8`, whose load was 107 to 122 on 16 threads, at `df51d385` (main merged in at about 20:20 UTC). An earlier run of the same at `b4ea14bc`, before main's evolution check for a first version landed, gave the same HTTP answers.
+9 November 2026, 20:24 to 20:42 UTC, on `workspace-temper-v2-8`, whose load was 107 to 122 on 16 threads, at `df51d385` (main merged in at about 20:20 UTC). An earlier run at `b4ea14bc`, before main's evolution check for a first version landed and before the copy of `pages` below was added, gave the same answers to the same requests.
 
 **What the unit added, used from outside.** It added a way to measure whether an agent can write an app from a plain description: what a Quint author is told (the library's own text and one small app, `docs/AUTHORING-PILOT.md`, "What a Quint session is told"), one try through the real generator and the real admission (`checks/authoring-pilot/admit`, with `fill.rs`), three bundles fresh agents wrote, the sessions that wrote them, and the numbers the gate prints. So I did what a session does, as an agent writing an app from a plain description: wrote one of my own (`authoring-pilot/description.txt`, a shelf of books lent among friends) against the library's text and the small app, tried it through `admit`, and then served it, and the pilot's own `pages` bundle, on a real `temper-serve` over real HTTP. I am no fresh agent: I had read `docs/first-run/spec.qnt` and the pilot's `pages` bundle before writing, so my tries say nothing of B-15's numbers.
 
