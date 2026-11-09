@@ -561,7 +561,6 @@ fn body_of(event: &Event) -> Option<&[u8]> {
 }
 
 /// One run, as a script drives it. A script draws no fault until it asks for them.
-#[derive(Debug)]
 pub struct Run {
     pub sim: Sim<Node>,
     pub eyes: Eyes,
