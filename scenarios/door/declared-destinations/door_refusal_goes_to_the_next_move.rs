@@ -2,18 +2,22 @@
 //! route = "dst"
 //!
 //! A refusal is data. Each cause goes to the next transition as a typed outcome that says which cause it
-//! was, on the path the effect declared, and commits on the actor under the seed's faults, so a refused
+//! was and on which hop, on the path the effect declared, and commits on the actor under the seed's faults,
+//! a refusal on a redirect hop included, a redirect to this cluster's own API and one too many, so a refused
 //! call ends in a journaled move rather than in an error nobody hears. Inside one run of several calls, as
 //! a calling module makes, a refused call's reply is that call's alone and the run goes on (v1 failed a
 //! whole WASM run on one refusal). The module host isn't here yet, so the run is the door's one call
 //! function called in turn: a module's own run waits for S-MODULE-11's scenarios.
-use super::world::{API_ADDRESS, EVIL_ADDRESS, Going, LOOKUP_HOST, LOOPBACK, Run, get, holds, name, paths, some_of};
+use super::world::{
+    API_ADDRESS, EVIL_ADDRESS, Going, LOOKUP_HOST, LOOPBACK, OWN_API_HOST, Run, get, holds, name, paths, some_of,
+};
 use crate::Ending;
 use core::net::{IpAddr, Ipv4Addr};
 use std::collections::BTreeSet;
 use temper_egress::client::ConnectRefused;
 use temper_egress::door::{EffectDescriptor, Outcome, Refused, RefusedFor};
 use temper_ir::kinds::action::OutcomePaths;
+use temper_ir::limits::{Count, REDIRECTS_A_CALL_FOLLOWS};
 use temper_ir::values::{Int, Value};
 use temper_sim::outside::Answer;
 
@@ -30,14 +34,18 @@ enum Cause {
     LeavesDestination,
     Address,
     ReachedAnother,
+    ClusterApi,
+    TooManyRedirects,
 }
-const CAUSES: [Cause; 6] = [
+const CAUSES: [Cause; 8] = [
     Cause::NotDeclared,
     Cause::NoParse,
     Cause::LeavesPrefix,
     Cause::LeavesDestination,
     Cause::Address,
     Cause::ReachedAnother,
+    Cause::ClusterApi,
+    Cause::TooManyRedirects,
 ];
 
 impl Cause {
@@ -49,6 +57,20 @@ impl Cause {
             Self::LeavesDestination => *cause == RefusedFor::LeavesDestination,
             Self::Address => matches!(cause, RefusedFor::PrivateAddress(_)),
             Self::ReachedAnother => matches!(cause, RefusedFor::Connect(ConnectRefused::ReachedAnother { .. })),
+            Self::ClusterApi => *cause == RefusedFor::ClusterApi,
+            Self::TooManyRedirects => *cause == RefusedFor::TooManyRedirects,
+        }
+    }
+
+    /// The hop it is refused on: the destination itself, or the redirect that brings it.
+    fn on_its_hop(self, hop: u32) -> bool {
+        match self {
+            Self::NotDeclared | Self::NoParse | Self::LeavesPrefix | Self::Address | Self::ReachedAnother => hop == 0,
+            Self::LeavesDestination | Self::ClusterApi => hop == 1,
+            Self::TooManyRedirects => {
+                let past = |hop: u32| REDIRECTS_A_CALL_FOLLOWS.within(Count(u64::from(hop))).is_err();
+                past(hop) && hop.checked_sub(1).is_some_and(|before| !past(before))
+            }
         }
     }
 
@@ -75,6 +97,19 @@ impl Cause {
                 run.outside.divert(DIVERTED, EVIL_ADDRESS);
                 run.outside.name(LOOKUP_HOST, vec![vec![DIVERTED]]);
                 ("lookup", "x")
+            }
+            Self::ClusterApi => {
+                run.outside.answer(
+                    API_ADDRESS,
+                    "/v1/home",
+                    Answer::redirect(307, &format!("http://{OWN_API_HOST}/v1/apps")),
+                );
+                ("api", "home")
+            }
+            Self::TooManyRedirects => {
+                run.outside
+                    .answer(API_ADDRESS, "/v1/round", Answer::redirect(302, "/v1/round"));
+                ("api", "round")
             }
         }
     }
@@ -126,6 +161,9 @@ fn each_cause_commits(run: &mut Run) -> Going<()> {
                 "{destination} {path} was refused for the wrong cause: {:?}",
                 refused.cause
             )
+        })?;
+        holds(cause.on_its_hop(refused.hop), || {
+            format!("{destination} {path} was refused on the wrong hop: {refused:?}")
         })?;
         says_its_cause(refused)?;
         words.insert(refused.cause.word());

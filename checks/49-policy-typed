@@ -11,6 +11,8 @@
 # and is never skipped.
 # covers = ["S-POLICY-02"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/policy-typed", "checks/quint-skin", "checks/crates.txt", "crates", "vendor", ".cargo", "tools/temper-v2/src/structure/rustc-with-mir"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT

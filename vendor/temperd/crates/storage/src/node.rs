@@ -30,14 +30,18 @@ pub enum IoId {
     Timers(RequestId),
     /// A lookup. The layer above this one reads its response, and it never reaches this node.
     Messaging(RequestId),
+    /// A read a node's door makes of the bucket, with no actor behind it. Whatever asked reads its response.
+    Door(RequestId),
 }
 impl IoId {
     #[must_use]
     pub const fn process(self) -> Process {
         match self {
-            Self::Core(id) | Self::Storage(id) | Self::Timers(id) | Self::Messaging(id) => {
-                id.process
-            }
+            Self::Core(id)
+            | Self::Storage(id)
+            | Self::Timers(id)
+            | Self::Messaging(id)
+            | Self::Door(id) => id.process,
         }
     }
 }
@@ -214,7 +218,7 @@ impl Node {
             }
             // An `Engine` hands these to its Timers core, so they never come this far.
             Input::Completed(IoId::Timers(_), _) => vec![],
-            Input::Completed(IoId::Messaging(_), _) => vec![],
+            Input::Completed(IoId::Messaging(_) | IoId::Door(_), _) => vec![],
             Input::Installed {
                 activation,
                 reused,
