@@ -24,7 +24,7 @@ says() {
     local what="$1" last="$2" line="$3" questions="$4" manifest="$5" cvc5="$6"
     timeout 300 "$gate" run \
         --questions "$questions" --agent "$scratch/empty" --refused "$scratch/empty" --manifest "$manifest" \
-        --cases "$scratch/empty" --cvc5 "$cvc5" --z3 "$tools/z3" --ethos "$tools/ethos" --logos "$tools/logos" \
+        --cases proofs/lean/checker --cvc5 "$cvc5" --z3 "$tools/z3" --ethos "$tools/ethos" --logos "$tools/logos" \
         --calculus "$tools/cpc/Cpc.eo" --scratch "$scratch/work" --every 1 --audit no >"$scratch/said" 2>&1
     if [ "$(tail -n 1 "$scratch/said")" != "gate: $last" ] || ! grep -qF -- "$line" "$scratch/said"; then
         echo "proof-gate-says-no: $what should end \"gate: $last\" and say \"$line\", and it said:"
