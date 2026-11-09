@@ -2,11 +2,12 @@
 //! workload and faults, and whatever each scenario then asks of what the run came to.
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
+use temper_ir::encoding::{from_ir_bytes, value_to_ir_bytes};
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{ActionRef, Decision, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::CallerKind;
-use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
+use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
 use temper_kernel::commit::MoveReply;
 use temper_kernel::commit::Serving;
 use temper_kernel::served::{HeldBundle, ServedMachine};
@@ -124,10 +125,16 @@ pub type Run = Clients<TableAsks, Watching>;
 /// The seed's nodes up, holding this app, with its clients ready.
 pub fn started(seed: u64, sample: Sample, steps: usize) -> Result<(Sim<ServedMachine>, Run), Ending> {
     let app = sample.loaded().map_err(|why| Ending::failed(String::new(), why))?;
+    let bundle = sample.bundle(app.clone());
+    holding(seed, app, bundle, steps)
+}
+
+/// The seed's nodes up, holding this of this app, with its clients ready.
+fn holding(seed: u64, app: App, bundle: HeldBundle, steps: usize) -> Result<(Sim<ServedMachine>, Run), Ending> {
     let options = Options {
         steps,
         work_between_faults: WORK_BETWEEN_FAULTS,
-        bundle: Some(sample.bundle(app.clone())),
+        bundle: Some(bundle),
         ..Options::default()
     };
     let seen = Seen::default();
@@ -145,6 +152,38 @@ pub fn under_faults(
     steps: usize,
 ) -> Result<(Sim<ServedMachine>, Run, Option<Failure>), Ending> {
     let (mut sim, mut run) = started(seed, sample, steps)?;
+    let failure = sim.run(&mut run).err();
+    Ok((sim, run, failure))
+}
+
+/// The seed's run of this app under the seed's faults, its nodes holding it as a store does: the IR's one encoder's
+/// bytes of what the one loader made, which read back as that same app.
+pub fn stored_under_faults(
+    seed: u64,
+    sample: Sample,
+    steps: usize,
+) -> Result<(Sim<ServedMachine>, Run, Option<Failure>), Ending> {
+    let app = sample.loaded().map_err(|why| Ending::failed(String::new(), why))?;
+    let depth = || DepthLeft::of(RECURSION);
+    let stored = value_to_ir_bytes(&app, depth(), depth())
+        .map_err(|why| Ending::failed(String::new(), format!("the app has no stored form: {why:?}")))?;
+    if from_ir_bytes::<App>(stored.as_slice(), depth()).ok().as_ref() != Some(&app) {
+        let said = "what the one loader made did not read back from its stored form as itself";
+        return Err(Ending::failed(String::new(), said));
+    }
+    holding_stored_under_faults(seed, sample, steps, stored.as_slice())
+}
+
+/// The seed's run of this app under the seed's faults, its nodes holding these bytes of it as a store does.
+pub fn holding_stored_under_faults(
+    seed: u64,
+    sample: Sample,
+    steps: usize,
+    stored: &[u8],
+) -> Result<(Sim<ServedMachine>, Run, Option<Failure>), Ending> {
+    let app = sample.loaded().map_err(|why| Ending::failed(String::new(), why))?;
+    let bundle = HeldBundle::of_stored(stored, sample.serving());
+    let (mut sim, mut run) = holding(seed, app, bundle, steps)?;
     let failure = sim.run(&mut run).err();
     Ok((sim, run, failure))
 }

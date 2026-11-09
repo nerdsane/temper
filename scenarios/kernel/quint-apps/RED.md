@@ -68,3 +68,11 @@ scenario=a_quint_app_does_what_its_text_says seed=1 commit=08f982056db071831b353
 `a_quint_app_does_what_its_text_says` now says its statements already permit its moves, which the sample's new field asks, and asserts what it did. Here no host hands a machine its door, so no move commits, on seed 1, through `ws-run`.
 
 scenario=a_quint_app_does_what_its_text_says seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: guards: open was refused for EngineError { why: "no host has handed this machine a policy door" } on the log at None, and the step says otherwise
+
+An app as a store holds it: the bytes of what the one loader made, read back through the IR's one decoder. At the commit below no stored bytes read as a bundle, so no actor of the app starts.
+
+scenario=a_stored_bundle_runs_what_the_loader_made seed=1 commit=da8626342c2f58e236d5aabd63cb814cb8650e16 assertion=the run committed 0 moves, and it should have at least 20: 0 answered as applied, 0 as replayed, 0 refused, 1268 not answered {"NeverRan(BudgetUsed)": 172, "NeverRan(NoConnection)": 185, "NeverRan(Refused(Fenced))": 65, "NeverRan(Refused(LoadFailed))": 499, "NeverRan(Refused(ShuttingDown))": 19, "Unknown(\"the connection broke\")": 65, "Unknown(\"this node stopped\")": 226, "the caller's node died": 37}
+
+A verdict is all a node has to go by, so what it serves comes from the verdict that lets it. At the commit below a verdict that admits a bundle holds nothing to serve.
+
+scenario=an_admitting_verdict_holds_what_a_node_serves seed=1 commit=bb684bd937d2362687d53b8858b443d4e01cba10 assertion=a verdict that admits a bundle holds nothing to serve

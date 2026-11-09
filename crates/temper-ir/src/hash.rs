@@ -50,6 +50,24 @@ pub(crate) fn hex_of(bytes: &[u8]) -> String {
     text
 }
 
+/// The bytes this lower-case hex is, and nothing for anything else.
+pub(crate) fn bytes_of_hex(text: &str) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut high = None;
+    for letter in text.chars() {
+        let digit = HEX_DIGITS.iter().position(|known| *known == letter)?;
+        let digit = u8::try_from(digit).ok()?;
+        high = match high {
+            None => Some(digit),
+            Some(held) => {
+                bytes.push(held << 4 | digit);
+                None
+            }
+        };
+    }
+    high.is_none().then_some(bytes)
+}
+
 impl Hash {
     /// The hash in lower-case hex.
     pub fn hex(&self) -> String {

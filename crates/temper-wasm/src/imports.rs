@@ -5,7 +5,7 @@
 use temper_ir::kinds::module::ModuleForm;
 use wasmtime::Engine;
 use wasmtime::component::Component;
-use wasmtime::component::types::{ComponentFunc, ComponentItem, Type as InterfaceType};
+use wasmtime::component::types::{ComponentFunc, ComponentItem, Type};
 
 /// The kernel's debug-message function: `func(message: list<u8>) -> bool`.
 pub const DEBUG_MESSAGE: &str = "debug-message";
@@ -21,13 +21,9 @@ pub struct ImportRefused {
 /// Is this `func(message: list<u8>) -> bool`?
 fn is_debug_message(function: &ComponentFunc) -> bool {
     let mut parameters = function.params();
-    let takes_bytes =
-        matches!(parameters.next(), Some((_, InterfaceType::List(list))) if list.ty() == InterfaceType::U8);
+    let takes_bytes = matches!(parameters.next(), Some((_, Type::List(list))) if list.ty() == Type::U8);
     let mut results = function.results();
-    takes_bytes
-        && parameters.next().is_none()
-        && matches!(results.next(), Some(InterfaceType::Bool))
-        && results.next().is_none()
+    takes_bytes && parameters.next().is_none() && matches!(results.next(), Some(Type::Bool)) && results.next().is_none()
 }
 
 /// Every import of this component, or the first it may not have.
