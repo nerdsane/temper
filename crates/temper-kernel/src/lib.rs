@@ -85,8 +85,11 @@ impl<M: ActorMachine + Default + Send + 'static> MakesMachine for M {
 /// Decide and fold for one actor.
 pub trait ActorMachine {
     /// Told, before it starts, the scope the host minted from the name the runtime holds this actor under
-    /// (S-TENANT-01), or why that name is in no scope. A machine that keeps nothing by scope needs nothing.
-    fn runs_in(&mut self, _running: Result<RunningScope, InputError>) {}
+    /// (S-TENANT-01), or why that name is in no scope. `Err` here means the actor serves nothing, so a machine
+    /// runs in no scope only if it says so.
+    fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
+        running.map(drop).map_err(MachineError::from)
+    }
     /// Runs before this holder serves anything, with what a restore gave it.
     fn start(&mut self, _txn: &mut impl Txn) -> Result<(), MachineError> {
         Ok(())

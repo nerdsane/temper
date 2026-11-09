@@ -145,6 +145,8 @@ pub fn instance_for<V: InputValue>(facts: &AppFacts<V>, rule: &RuleFacts) -> Ins
     instance
 }
 
+/*@ data { @*/
+
 /// The renamings a search tries on each state, and the record types it had to leave out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Renamings {
@@ -152,6 +154,8 @@ pub struct Renamings {
     pub all: Vec<Renaming>,
     pub not_renamed: Vec<usize>,
 }
+
+/*@ } @*/
 
 /// Every order of one type's slots, with their own order first.
 fn orders_of(records: &RecordSlots) -> Vec<Vec<usize>> {

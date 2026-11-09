@@ -145,8 +145,6 @@ pub const MOVE_WORK: Limit<Count> = Limit::new(
     Reason::Attack("a spec whose fold doubles a value until the node runs out of memory"),
 );
 
-/*~ verus! { ~*/
-
 /// How many tokens the Quint parser may read again, past the file's one pass, while it looks for the reading
 /// Quint's own parser takes. A file of any size that people write takes far less, since a dead end lies near
 /// the token that caused it. A file built so that each of its readings dies at its end takes the square of
@@ -156,6 +154,8 @@ pub const QUINT_TOKENS_READ_AGAIN: Limit<Count> = Limit::new(
     Count(4_194_304),
     Reason::Attack("a Quint file built so that every reading of it dies at its end"),
 );
+
+/*~ verus! { ~*/
 
 /// How many more levels a recursive function may go. Every recursive function in kernel code takes one
 /// and spends it, so that no input can take it past its limit (C-03). It can't be copied or kept after
