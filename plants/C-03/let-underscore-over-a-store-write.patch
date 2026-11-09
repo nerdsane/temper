@@ -1,0 +1,17 @@
+check: 45-app-input
+why: C-03: `let _ =` over the store's answer to the read-model row a commit adds, so a failed write is dropped and the commit goes on without it.
+
+diff --git a/crates/temper-kernel/src/read_models.rs b/crates/temper-kernel/src/read_models.rs
+index 16e6411dc..5bc778aa9 100644
+--- a/crates/temper-kernel/src/read_models.rs
++++ b/crates/temper-kernel/src/read_models.rs
+@@ -47,5 +47,8 @@ pub(crate) fn tail_from(txn: &mut impl Txn) -> Result<u64, MachineError> {
+ 
+ /// Stores what the commit at this position adds to its actor's read models, in the commit's own transaction.
+ pub(crate) fn store_rows_of(at: u64, txn: &mut impl Txn) -> Result<(), MachineError> {
+-    rows_of(at).iter().try_for_each(|(key, value)| txn.put(key, value))
++    for (key, value) in rows_of(at) {
++        let _ = txn.put(&key, &value);
++    }
++    Ok(())
+ }

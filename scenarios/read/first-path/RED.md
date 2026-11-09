@@ -66,6 +66,10 @@ Again beside main as it stood before this landed, since the Rust these scenarios
 
 scenario=a_path_names_the_record_it_moves seed=1 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=a path naming a set no app declares made a second note n1, at Some("teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Elsewhere-n1") beside Some("teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Note-n1"): {"actor":"teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Elsewhere-n1","position":0,"chain_head":"","bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","mark":"recorded"}
 
+What is no id (S-IR-05), found used as a user (`docs/used-as-a-user/user-first-time.md`, finding 58): the route kept an id as text, and an id it couldn't parse reached the kernel as no bytes, which read as an outage.
+
+scenario=what_is_no_id_is_no_outage seed=0 commit=18c715b177ddb947e0a4e4649f0aa0f482c0a7d3 assertion=a read of an empty id should have been refused with a typed reason, and got 503 {"code":"unavailable"}
+
 ## Red of a commit that failed
 
 The API heard a reply or none, so a call that failed was said as unknown, which is for what the kernel can't tell, and no answer held what failed.
@@ -76,7 +80,7 @@ Again beside main as it stood when this landed, since `scenarios/read/first-path
 
 scenario=a_failed_commit_says_what_failed seed=0 commit=e6b7545b7c099895f8a75a54e8383e535e1c6de1 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
 
-Its retry once the disks have room never went through, on any seed tried, since the platform logs never ran again (DST-FINDINGS 67), so the scenario now stops at what the failed move is told. It took a new red at the commit below, which reads how a call ended as only its reply for that one commit, and the commit after this line puts that line back byte for byte (decision 106).
+Its retry once the disks have room never went through, on any seed tried, since the platform logs never ran again (DST-FINDINGS 80), so the scenario now stops at what the failed move is told. It took a new red at the commit below, which reads how a call ended as only its reply for that one commit, and the commit after this line puts that line back byte for byte (decision 106).
 
 scenario=a_failed_commit_says_what_failed seed=0 commit=2fba0f988daff75a231dfcc82973d90c550ea8d0 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
 scenario=a_failed_commit_says_what_failed seed=1 commit=2fba0f988daff75a231dfcc82973d90c550ea8d0 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
