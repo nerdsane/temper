@@ -49,7 +49,7 @@ def stub_clones(body):
         name, generics = item.group(1), item.group(2)
         if generics:
             params = [param.split(":")[0].strip() for param in generics[1:-1].split(",")]
-            bounds = ", ".join(f"{param}: Clone" for param in params)
+            bounds = ", ".join(param if param.startswith("'") else f"{param}: Clone" for param in params)
             stubs.append(f"impl<{bounds}> Clone for {name}<{', '.join(params)}> {{ fn clone(&self) -> Self {{ loop {{}} }} }}")
         else:
             stubs.append(f"impl Clone for {name} {{ fn clone(&self) -> Self {{ loop {{}} }} }}")
