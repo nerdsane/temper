@@ -147,8 +147,7 @@ pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
             code: FailureCode::Runtime,
             reflects: reflects(None),
         },
-        CallEnded::MayHaveRun => WriteOutcome::Failed {
-            code: FailureCode::Runtime,
+        CallEnded::MayHaveRun => WriteOutcome::Unknown {
             reflects: reflects(None),
         },
     }
@@ -179,9 +178,7 @@ pub fn read_outcome(actor: &str, ended: CallEnded<'_>) -> ReadOutcome {
             Ok(HeardRead::Undecided) => failed(FailureCode::PolicyEngine),
             Err(_) => failed(FailureCode::Runtime),
         },
-        CallEnded::HandlerFailed => ReadOutcome::Absent {
-            reflects: reflects(None),
-        },
+        CallEnded::HandlerFailed => failed(FailureCode::Store),
         CallEnded::NeverRan | CallEnded::MayHaveRun => failed(FailureCode::Runtime),
     }
 }

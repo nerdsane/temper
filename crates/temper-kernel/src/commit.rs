@@ -985,7 +985,7 @@ fn under_this_bundle(app: &App, written: &WrittenRecord) -> BTreeMap<Name, Value
         .into_iter()
         .flat_map(|record| &record.fields);
     for field in declared {
-        if let (Some(initial), false) = (&field.initial, true) {
+        if let (Some(initial), false) = (&field.initial, fields.contains_key(&field.name)) {
             fields.insert(field.name.clone(), initial.clone());
         }
     }
@@ -1008,7 +1008,7 @@ impl LogSoFar {
     fn read(app: &App, txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut log = Self::default();
         for (_, row) in commit_rows(txn)? {
-            let Ok(commit) = CommitRecord::from_row(&row) else { continue };
+            let commit = CommitRecord::from_row(&row)?;
             log.next_position = commit
                 .position
                 .checked_add(1)
@@ -1423,7 +1423,7 @@ impl MoveMachine {
         match outcome {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
             StepOutcome::Applied(moved) => match timer_changes(moved.follow_ons()) {
-                Err(_) => Err(RefusedFor::WrongStatus),
+                Err(timer) => Err(RefusedFor::EffectCannotApply { effect: timer.clone() }),
                 Ok(_) => {
                     self.ask_policy(&one, declared, records, &moved)?;
                     Ok(moved)
@@ -1451,7 +1451,7 @@ impl MoveMachine {
                 .iter()
                 .map(|(key, value)| (String::from(key.as_str()), value.clone()))
                 .collect(),
-            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+            principal: armed_by.principal.clone(),
             key: fire_key(armed_at, timer),
             trace_context: armed_by.trace_context.clone(),
             platform_positions: Vec::new(),
