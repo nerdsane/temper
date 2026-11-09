@@ -24,7 +24,7 @@ use temper_ir::sorted::{SortedMap, SortedSet};
 use temper_ir::values::{Int, Name, Text, Time, Value};
 /*@ use temper_ir::values::OpaqueId; @*/
 
-use crate::value_side::{Step, StepError, ValueSide};
+use crate::value_side::{Step, StepError, ValueSide, are_equal, copy_of};
 use crate::{calendar, integers};
 /*@ use crate::value_side::{comparing_is_being_one, copies_are_the_term, terms_behave}; @*/
 /*@ use temper_ir::values::{lemma_a_number_of_bytes_is_not_zero, lemma_magnitude_bounds, magnitude_of}; @*/
@@ -493,15 +493,6 @@ fn time_apart(one: &Value, two: &Value) -> Step<Value> /*@ named made @*/
     }
 }
 
-/// A copy of one term, which is that term if copies are.
-fn copy_of<T: Clone>(one: &T) -> T /*@ named copy @*/
-/*@ ensures copies_are_the_term::<T>() ==> copy == *one, @*/
-{
-    let copy = one.clone();
-    /*@ proof { assert(vstd::pervasive::cloned(*one, copy)); } @*/
-    copy
-}
-
 /// These items from this place on, after what `into` holds.
 fn with_copies(mut into: Vec<Value>, items: &[Value], from: usize) -> Vec<Value> /*@ named made @*/
 /*@
@@ -730,13 +721,6 @@ fn size_of_set(set: &Value) -> Step<Value> /*@ named made @*/
 @*/
 {
     Ok(count_of(as_set(set, "size")?.items().len()))
-}
-
-/// Whether these terms compare as equal, which is whether they are one term if comparing says so.
-fn are_equal<T: PartialEq>(one: &T, two: &T) -> bool /*@ named same @*/
-/*@ ensures comparing_is_being_one::<T>() ==> same == (*one == *two), @*/
-{
-    *one == *two
 }
 
 /*@

@@ -76,12 +76,35 @@ pub struct AppFacts<V> {
 
 /// A value the search can step around: the constant itself, one below it and one above it.
 pub trait InputValue: Clone + Ord + core::fmt::Debug {
+    /*@
+    /// What each of these gives, a function of what it reads, and `docs/TRUSTED-BASE.md` says why that is taken.
+    closed spec fn first_value() -> Self {
+        vstd::pervasive::arbitrary()
+    }
+
+    closed spec fn one_below(self) -> Option<Self> {
+        vstd::pervasive::arbitrary()
+    }
+
+    closed spec fn one_above(self) -> Option<Self> {
+        vstd::pervasive::arbitrary()
+    }
+
+    closed spec fn of_slot(slot: usize) -> Self {
+        vstd::pervasive::arbitrary()
+    }
+    @*/
+
     /// What to try when no guard or rule compares the input with anything.
-    fn first() -> Self;
-    fn minus_one(&self) -> Option<Self>;
-    fn plus_one(&self) -> Option<Self>;
+    fn first() -> Self /*@ named made @*/
+    /*@ ensures made == Self::first_value(), @*/;
+    fn minus_one(&self) -> Option<Self> /*@ named made @*/
+    /*@ ensures made == (*self).one_below(), @*/;
+    fn plus_one(&self) -> Option<Self> /*@ named made @*/
+    /*@ ensures made == (*self).one_above(), @*/;
     /// The id whose record is in this slot. Past the last slot, it is an id no record has.
-    fn id(slot: usize) -> Self;
+    fn id(slot: usize) -> Self /*@ named made @*/
+    /*@ ensures made == Self::of_slot(slot), @*/;
 }
 
 /*@ } @*/
@@ -133,19 +156,47 @@ pub struct Instance<V> {
 
 /*@ } @*/
 
-impl<V> Instance<V> {
-    /// The slots of one type, none if this instance has no record of it.
-    pub fn slots_of(&self, record_type: usize) -> core::ops::Range<usize> {
-        let found = self.records.iter().find(|records| records.record_type == record_type);
-        found.map_or(0..0, |records| {
-            records.first_slot..records.first_slot.saturating_add(records.count)
-        })
-    }
-}
-
 /*@ verus! { @*/
 
+/*@
+/// The first of these of this type gives these slots, or none does and there are none.
+pub open spec fn slots_are(records: Seq<RecordSlots>, record_type: usize, first: usize, past: usize) -> bool {
+    ||| exists|at: int| {
+        &&& 0 <= at < records.len()
+        &&& (#[trigger] records[at]).record_type == record_type
+        &&& forall|before: int| 0 <= before < at ==> (#[trigger] records[before]).record_type != record_type
+        &&& first == records[at].first_slot
+        &&& past as int == if records[at].first_slot + records[at].count > usize::MAX { usize::MAX as int } else { records[at].first_slot + records[at].count }
+    }
+    ||| first == 0 && past == 0 && forall|at: int| 0 <= at < records.len() ==> (#[trigger] records[at]).record_type != record_type
+}
+@*/
+
 impl<V> Instance<V> {
+    /// The slots of one type, none if this instance has no record of it.
+    pub fn slots_of(&self, record_type: usize) -> core::ops::Range<usize> /*@ named slots @*/
+    /*@ ensures slots_are(self.records@, record_type, slots.start, slots.end), @*/ {
+        for records in /*@ it: @*/ self.records.iter()
+        /*@
+            invariant
+                forall|before: int| 0 <= before < it.index@ ==> (#[trigger] self.records@[before]).record_type != record_type,
+        @*/
+        {
+            /*@ proof { assert(self.records@[it.index@ as int] == *records); } @*/
+            if records.record_type == record_type {
+                let slots = records.first_slot..records.first_slot.saturating_add(records.count);
+                /*@
+                proof {
+                    let at = it.index@ as int;
+                    assert(self.records@[at].record_type == record_type);
+                }
+                @*/
+                return slots;
+            }
+        }
+        0..0
+    }
+
     /// How many record slots there are, of every type.
     pub fn slot_count(&self) -> usize {
         let mut total = 0_usize;
