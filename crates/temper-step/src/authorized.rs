@@ -18,8 +18,9 @@ use temper_ir::values::{Name, OpaqueId, Value};
 
 use crate::one_move::{ActorRecords, Move, Moved};
 
-/// The right to do this to this record at this log position, and nothing else. Only the policy engine makes one.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The right to do this to this record at this log position, and nothing else. Only the policy engine makes one,
+/// and it can't be copied.
+#[derive(Debug, PartialEq, Eq)]
 pub struct Authorized<Op> {
     record: Name,
     id: OpaqueId,
@@ -28,7 +29,7 @@ pub struct Authorized<Op> {
 }
 
 /// A move's write of one record of the app.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct WriteRecord;
 
 impl<Op> Authorized<Op> {
@@ -85,7 +86,7 @@ pub trait PolicySide {
 
 /// A move the app's policy has let through: what the step computed, with one [`Authorized`] value for each record
 /// it wrote. Only [`through_the_door`] makes one, and nothing else gets a move's records into a commit.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct AuthorizedMove {
     moved: Moved,
     each: Vec<Authorized<WriteRecord>>,
