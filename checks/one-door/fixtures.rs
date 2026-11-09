@@ -67,7 +67,7 @@ fn record(called: &str, parent: Option<&str>) -> Record {
         name: name(called),
         fields: vec![field("status", Type::Sum([(name("Live"), None)].into()))],
         status: name("status"),
-        status_sentences: BTreeMap::new(),
+        status_sentences: Default::default(),
         superstates: vec![],
         alternate_ids: vec![],
         parent: parent.map(name),

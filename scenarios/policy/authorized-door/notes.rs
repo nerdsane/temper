@@ -67,7 +67,7 @@ fn record(called: &str, fields: Vec<Field>) -> Record {
         name: name(called),
         fields: all,
         status: name("status"),
-        status_sentences: BTreeMap::new(),
+        status_sentences: Default::default(),
         superstates: vec![],
         alternate_ids: vec![],
         parent: None,
@@ -141,7 +141,7 @@ pub fn app() -> App {
     let open = || Sources::Statuses([name("Open")].into_iter().collect());
     let arm = FollowOn::ArmTimer {
         timer: name("reminder"),
-        input: BTreeMap::new(),
+        input: BTreeMap::new().into(),
     };
     let actions = vec![
         action(
