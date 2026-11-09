@@ -493,7 +493,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `key_of` and its caller in `crates/temper-api/src/lib.rs`.
 - **Fixed:** open.
 
-## 83. A request no machine can read was told the store had failed
+## 84. A node of newer main can't read a bucket an older main wrote, and one life of it neither listens nor stops
+
+- **Scenario:** none: the simulator runs one commit's code over its own bucket, and never starts a newer program over what an older one wrote. Used as a user, `docs/used-as-a-user/user-breaker.md`.
+- **Found at:** f417f8ad, over a SeaweedFS bucket that `temper-serve` at 8fafb5b8 had written: a cluster, two tenants, two apps, their bundles and a few hundred moves.
+- **Wrong:** started again with the newer program on the same bucket and disk, the node said `node: a handler of cluster-platform failed: Malformed { reading: "a byte" }` and stopped, twice; its third life wrote that line 614 times in under a minute and neither listened nor stopped, so a supervisor waiting on its exit waits for good. Admission at f417f8ad admitted both apps again under the new key `1-1-6-0-4`, so the bundles were not what failed: the cluster's platform log was. The same program on a new bucket came up first time and served. Which commit between 8fafb5b8 and f417f8ad changed what that log's commits are read as was not bisected; `crates/temper-kernel/src/platform.rs` and the IR's readers moved in that range.
+- **Where:** our code, or how a log's commits are read across commits: not looked into further. Whether a development build owes a bucket an earlier one wrote is for the lead; a node that loops on a log it can't read, with no exit, is wrong either way.
+- **Fixed:** open.
+
+## 85. A request no machine can read was told the store had failed
 
 - **Scenario:** `failures_hold_a_code_and_a_fixed_sentence` seeds 1 and 2 at d7b834e5 and again at 330587d7, seed 0 at bc7bf72c, all on `work/confirmed-outcomes-audit`.
 - **Found at:** bc7bf72c on `work/confirmed-outcomes-audit`.
@@ -732,6 +740,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** `Sim::call` answered a door's listing from `Cluster::stored_keys`, which read every key under `actors/<actor>` with no slash and took any that parsed as a file, whoever's it was. A real node's door (`Node::has_files`, `vendor/temperd/crates/runtime/src/node.rs`) asks the bucket for one page under `actors/<actor>/e`. So beside `alone-next`, which has files, a read of `alone`, which has none, went to the actor and claimed it in the simulator, where a real node answers it absent with no claim (S-CLUSTER-02). `Sim::stored_files`, which scenarios read as the truth of what the bucket holds, and `rot_stored_files` read the same way, so a scenario could count, or rot, a neighbour's files as an actor's own.
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs` and `vendor/temperd/crates/dst/src/lib.rs`.
 - **Fixed:** this push. Each reads under the actor's own folder, and the door's listing is one page under `names::list_prefix`, as the real door asks. Still open: the listing takes no fault from the seed but a partition, and `fail_listings` is a script's stand-in, until the node's core asks the listing itself (one-executor).
+
+## 83. 47-determinism's structure lints read nothing above a crate with a finding
+
+- **Scenario:** none. A gate check went blind. It showed when module-node planted `temper_egress::client::ClientError` in `temper-serve` to test its row, and no run of `checks/47-determinism` named it.
+- **Found at:** main 001d8e01, where the structure lints named `resume_unwind` in `temper-io` (from c1a38c88a) and a `HashMap` in `temper-policy`, and nothing in any crate above either.
+- **Wrong:** under `DETERMINISM_STRUCTURE` the driver forbids every structure lint, so a finding fails its crate. cargo compiles nothing on a crate that failed, `--keep-going` or not. So from the first commit with either finding, `temper-serve`, `temper-host`, `temper-sim`, `temper-egress`, `temper-scenarios` and every other crate above `temper-io` or `temper-policy` went unlinted, and the check named only the four findings below them. Its comment said one crate's finding "does not hide another's", which held for crates side by side, not above. `checks/20-lint` had the same shape the same day: clippy stopped at `temper-egress`, and then at `temper-quint`, and lints above each showed only once that crate passed. That check is unchanged here.
+- **Where:** the check, `lint_structure` in `tools/temper-v2/src/determinism.rs`.
+- **Fixed:** this push. Each crate with a finding is built by plain rustc on the next pass, behind a wrapper whose path names that set, and the passes go on until one finds no crate it had not judged. cargo keeps a crate's output apart by that path (cargo 1.95, the linter's toolchain: two wrappers gave two `-C metadata` hashes of one crate, and going back to the first rebuilt nothing), so a plain build is never taken for a linted one. Shown on ws-10 with `temper-io`'s `resume_unwind` kept and a `HashMap` planted in `temper-serve`. Main's check named 4 structure findings (`temper-io` 1, `temper-policy` 3) and nothing of `temper-serve`; it failed on the plant only through its determinism half. The new check names 490, the plant at `temper-serve/src/main.rs:795` among them, and the same 490 again on a second run over the kept build. Without the plant, and with `temper-io` fixed, it names 485: `temper-egress` 11, `temper-host` 47, `temper-policy` 3, `temper-scenarios` 325, `temper-serve` 23 and `temper-sim` 76, which no run had read. Their owners are in the red-owner's `run/reds.md`. A red run now costs a check of the workspace's crates for each level of crates that fail.
 
 # Not sorted
 

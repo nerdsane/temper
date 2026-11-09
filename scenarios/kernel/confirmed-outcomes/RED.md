@@ -123,6 +123,24 @@ The same two with main merged in, at the commit below.
 scenario=replay_folds_what_was_stored_under_a_newer_bundle seed=1 commit=d753e4da4f1ffd5ae935de4f3e5b1caf9787af19 assertion=transition 713: a move on closed that commits was told Some(Refused { reason: UndeclaredAction, reflects: Reflects { actor: "closed", position: Some(3) } })
 scenario=missing_value_reads_one_way_under_a_newer_bundle seed=1 commit=d753e4da4f1ffd5ae935de4f3e5b1caf9787af19 assertion=transition 337: on node 2 the priority of stored reads as None, and its declared initial value is 7
 
+## A frame arriving twice, back in the seed's faults
+
+`truth.rs` left `MessageDuplicated` out of the seed's faults for DST findings 19 and 20, and since d58fcf1e and 67924c51 a copy of a frame its node has read runs nothing, so the scenarios that run on its `under_faults` now take every fault `Options::default` draws. The commit below took the copy check out of `Messaging::arrived` on purpose, so a copy ran as a frame never read, and each line is a caller told refused or failed while a log holds its move. Over seeds 0 to 29 of the three, only `answers_name_their_actor_and_position` failed, on seed 18; over seeds 30 to 199, `outcomes_tell_the_truth_under_faults` failed on its runs of seeds 112, 174 and 189, and `effect_that_cannot_apply_is_refused_by_name` on seed 45. The next commit puts the code back exactly.
+
+scenario=answers_name_their_actor_and_position seed=18 commit=34a1d89965eaf8083a0f6f60c5ec69d4af572be0 assertion=transition 2040: move 1000085 was told Some(Failed { code: Runtime, reflects: Reflects { actor: "o0", position: None } }), and o0's log holds it at position 0
+scenario=outcomes_tell_the_truth_under_faults seed=112 commit=34a1d89965eaf8083a0f6f60c5ec69d4af572be0 assertion=seed 112, transition 2628: move 1000175 was told Some(Failed { code: Runtime, reflects: Reflects { actor: "o2", position: None } }), and o2's log holds it at position 5
+scenario=outcomes_tell_the_truth_under_faults seed=174 commit=34a1d89965eaf8083a0f6f60c5ec69d4af572be0 assertion=seed 174, transition 1187: move 1000076 was told Some(Refused { reason: NoSuchRecord, reflects: Reflects { actor: "o1", position: None } }), and o1's log holds it at position 1
+scenario=outcomes_tell_the_truth_under_faults seed=189 commit=34a1d89965eaf8083a0f6f60c5ec69d4af572be0 assertion=seed 189, transition 2991: move 1000185 was told Some(Failed { code: Runtime, reflects: Reflects { actor: "o2", position: None } }), and o2's log holds it at position 2
+scenario=effect_that_cannot_apply_is_refused_by_name seed=45 commit=34a1d89965eaf8083a0f6f60c5ec69d4af572be0 assertion=transition 779: move 1000035 was told Some(Refused { reason: NoSuchRecord, reflects: Reflects { actor: "o0", position: None } }), and o0's log holds it at position 1
+
+The same five again on the tree with main merged in, since main changed `truth.rs` under the lines above: the commit below takes the copy check out once more, and each failed as before.
+
+scenario=outcomes_tell_the_truth_under_faults seed=112 commit=e08adef287e308a4ab7354488b4f676e3b89a19a assertion=seed 112, transition 2628: move 1000175 was told Some(Failed { code: Runtime, reflects: Reflects { actor: "o2", position: None } }), and o2's log holds it at position 5
+scenario=outcomes_tell_the_truth_under_faults seed=174 commit=e08adef287e308a4ab7354488b4f676e3b89a19a assertion=seed 174, transition 1187: move 1000076 was told Some(Refused { reason: NoSuchRecord, reflects: Reflects { actor: "o1", position: None } }), and o1's log holds it at position 1
+scenario=outcomes_tell_the_truth_under_faults seed=189 commit=e08adef287e308a4ab7354488b4f676e3b89a19a assertion=seed 189, transition 2991: move 1000185 was told Some(Failed { code: Runtime, reflects: Reflects { actor: "o2", position: None } }), and o2's log holds it at position 2
+scenario=answers_name_their_actor_and_position seed=18 commit=e08adef287e308a4ab7354488b4f676e3b89a19a assertion=transition 2040: move 1000085 was told Some(Failed { code: Runtime, reflects: Reflects { actor: "o0", position: None } }), and o0's log holds it at position 0
+scenario=effect_that_cannot_apply_is_refused_by_name seed=45 commit=e08adef287e308a4ab7354488b4f676e3b89a19a assertion=transition 779: move 1000035 was told Some(Refused { reason: NoSuchRecord, reflects: Reflects { actor: "o0", position: None } }), and o0's log holds it at position 1
+
 ## After main's merge of 9 November
 
 The merge of main at f2f8e0a9 changed `shipping.rs`, `truth.rs`, `armed_work_takes_what_its_commit_stored.rs` and `crates/temper-scenarios/src/heavy.rs`, text taken as `.into()` where it was `.to_owned()`. Those are files every scenario here shares, so a red above counts only for a green that ran before that merge. These two count after it.

@@ -7,9 +7,9 @@
 //! restore and each node's view keeps [`Truth`]'s rules: a fire takes who it acts as and what it carries from the
 //! commit that armed it, under a cause of its own that names that commit, and what a read found is what the commits of
 //! every later restore stored, up to the position it names, with what none of them stored read as its declared default,
-//! one way, whichever bundle served it (L2-080, L2-081, L2-089). Once the faults end, a deploy they left under way goes
-//! on to its answer, and each order is rebuilt twice more, so what the second bundle's machine read is held to a
-//! restore.
+//! one way, whichever bundle served it (L2-080, L2-081, L2-089). Once the faults end, a deploy they left short of
+//! moving the pointer goes on until it has, and each order is rebuilt twice more, so what the second bundle's machine
+//! read is held to a restore.
 //!
 //! Before the faults, one order arms a timer, so that a fire comes whatever the workload manages, and one is opened,
 //! shipped and left alone, so that what the first bundle stored meets the second bundle's machine with nothing written
@@ -43,7 +43,7 @@ fn drive(run: &mut Run<Truth>) -> Result<(), Failure> {
 
 fn enough(told: &Tally) -> Result<(), String> {
     let missing = if told.deployed == 0 {
-        "no second bundle was deployed"
+        "no deploy of the second bundle moved the app's pointer"
     } else if told.fires_applied + told.fires_refused == 0 {
         "no fire came"
     } else if told.folds_checked == 0 {

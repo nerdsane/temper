@@ -675,8 +675,10 @@ pub struct Tally {
     pub folds_checked: u64,
     /// Of what those reads said, the values no commit stored and a bundle's declared default gave.
     pub defaults_read: u64,
-    /// Whether this run deployed its second bundle.
+    /// Deploys of the second bundle whose pointer moved, through the app's control actor.
     pub deployed: u64,
+    /// Of those, the deploys whose answer came: every node serves what the pointer names.
+    pub deploys_answered: u64,
     /// Times reads of a disk went wrong under a handler.
     pub reads_gone_wrong: u64,
 }
@@ -696,6 +698,7 @@ impl Tally {
         self.folds_checked += other.folds_checked;
         self.defaults_read += other.defaults_read;
         self.deployed += other.deployed;
+        self.deploys_answered += other.deploys_answered;
         self.reads_gone_wrong += other.reads_gone_wrong;
     }
 }
@@ -1007,13 +1010,16 @@ impl Truth {
             .map_err(|why| format!("the control actor's answer to {step:?} does not read: {why:?}"))?;
         match step.heard(&reply) {
             DeployHeard::Next(next) => {
+                if matches!(next, DeployStep::AnswerOf { .. }) {
+                    self.told.deployed += 1;
+                }
                 self.deploying = Some(next);
                 self.deploy_asked_at = None;
             }
             DeployHeard::Answered => {
                 self.deploying = None;
                 self.deploy_asked_at = None;
-                self.told.deployed += 1;
+                self.told.deploys_answered += 1;
             }
             DeployHeard::Waiting => self.deploy_asked_at = Some(self.drawn),
             DeployHeard::Wrong(said) => return Err(said),
@@ -1397,10 +1403,12 @@ impl Run<Truth> {
         Ok(())
     }
 
-    /// A deploy the workload began and the faults left under way goes on from where it stands to its answer, from
-    /// a node up, once they have ended and what they held back has come, as its caller would ask on.
+    /// A deploy the workload began and the faults left short of moving the pointer goes on from where it stands until
+    /// the pointer moves, from a node up, once the faults have ended and what they held back has come, as its caller
+    /// would ask on. Whether every node then serves the second bundle is the barrier's to answer, and the workload asks
+    /// for that answer while it runs.
     pub fn deploy_goes_on(&mut self) -> Result<(), Failure> {
-        let Some(step) = self.checks.deploying.take() else {
+        let Some(mut step) = self.checks.deploying.take() else {
             return Ok(());
         };
         self.checks.deploy_asked_at = None;
@@ -1408,7 +1416,16 @@ impl Run<Truth> {
         let Some(from) = self.up().first().copied() else {
             return self.fail("no node is up to go on with the deploy of the second bundle");
         };
-        self.deploy_from(from, step)?;
+        while !matches!(step, DeployStep::AnswerOf { .. }) {
+            let reply = self.of_control(from, &step.request())?;
+            match step.heard(&reply) {
+                DeployHeard::Next(next) => step = next,
+                DeployHeard::Wrong(said) => return self.fail(said),
+                heard @ (DeployHeard::Answered | DeployHeard::Waiting) => {
+                    return self.fail(format!("{step:?} of the second bundle was answered as {heard:?}"));
+                }
+            }
+        }
         self.checks.told.deployed += 1;
         Ok(())
     }
