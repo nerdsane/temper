@@ -23,7 +23,7 @@ use temper_ir::values::{Name, OpaqueId, Type};
 use temper_kernel::chain::{CommitRange, Link, Verdict, links_from_reply, verify};
 use temper_kernel::commit::{MoveMachine, MoveRequest, Serving};
 use temper_kernel::outcome::{CallEnded, ReadRequest, chain_head_named};
-use temper_kernel::policy::{Authority, HeldGrant, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest as PolicyRead};
+use temper_kernel::policy::{Authority, DecidedBy, HeldGrant, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest as PolicyRead};
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
 use temper_step::TransitionTable;
 
@@ -79,7 +79,7 @@ fn app() -> App {
                 sentence: None,
             }],
             status: name("status"),
-            status_sentences: BTreeMap::new(),
+            status_sentences: BTreeMap::new().into(),
             superstates: vec![],
             alternate_ids: vec![],
             parent: None,
@@ -116,6 +116,12 @@ struct Opens;
 impl PolicyDoor for Opens {
     fn decide(&self, _: &PolicyRequest) -> PolicyAnswer {
         PolicyAnswer::Permit
+    }
+    fn decided_by(&self, _: &PolicyRequest) -> DecidedBy {
+        DecidedBy::Permit
+    }
+    fn read_decided_by(&self, _: &PolicyRead) -> DecidedBy {
+        DecidedBy::Permit
     }
     fn readable(&self, request: &PolicyRead) -> ReadAnswer {
         ReadAnswer::Fields(request.resource.fields.keys().cloned().collect())
