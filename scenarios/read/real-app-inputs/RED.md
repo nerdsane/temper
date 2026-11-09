@@ -141,3 +141,12 @@ scenario=an_input_option_takes_what_it_holds seed=3 commit=7d92da68fd6a14caad157
 
 - A key typed `User` given as a person's subject, for the door to turn into an id (S-AUTH-01's default). The route holds no types and the machine holds no identity key. It is in `docs/NOT-WIRED.md`.
 - A real bundle swap. `a_repeat_is_read_as_it_was_sent` has a host load another table at each actor's next start, through `MoveTable`, the seam a node's bundles come through, since no running node follows the pointer yet.
+
+## A long id
+
+`a_long_id_is_kept_as_a_short_one` ran through `temper-v2 dst` on workspace 5 at the commit below, the first where the simulated disk refuses a part of a path past 255 bytes as a real disk does (DST findings 61), and failed on its own assertion on seeds 0 to 3. On each, the id of 183 bytes, whose actor's name is 255, made its tag, was found made, and was found made again once its holder had died; the id of 184 bytes was told 503 `unknown`, as a real node told a caller nothing for an id that long (DST findings 59).
+
+scenario=a_long_id_is_kept_as_a_short_one seed=0 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
+scenario=a_long_id_is_kept_as_a_short_one seed=1 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
+scenario=a_long_id_is_kept_as_a_short_one seed=2 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
+scenario=a_long_id_is_kept_as_a_short_one seed=3 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
