@@ -3,7 +3,7 @@
 //! record's id stays one segment of an actor's name, so a slash or a dot segment reaches no other scope.
 
 use temper_ir::scope::{ActorId, AppId, TenantId};
-use temper_ir::values::{Name, Value};
+use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::claims::name_at_the_door;
 use temper_kernel::platform::{app_in, tenant_in};
 
@@ -204,11 +204,13 @@ fn tenant_named(id: &str) -> Option<TenantId> {
     tenant_in(&Value::Text(id.into()))
 }
 
-/// `<Set>('<id>')`: the record's declared name and its id.
+/// `<Set>('<id>')`: the record's declared name and its id. What is no id, empty, past `RECORD_ID` or holding a control
+/// character, names no record, so its path is an undeclared route and no store is asked (S-IR-05).
 fn record_of(segment: &str) -> Option<(Name, String)> {
     let (set, rest) = segment.split_once('(')?;
     let id = rest.strip_suffix(')')?.strip_prefix('\'')?.strip_suffix('\'')?;
-    Some((Name::parse(set).ok()?, id.to_owned()))
+    let id = OpaqueId::parse(id).ok()?;
+    Some((Name::parse(set).ok()?, id.to_string()))
 }
 
 /// What a bound action's segment names, in the namespace of its app: its id, or the alias its `$metadata` gives that.
