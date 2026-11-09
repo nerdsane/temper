@@ -12,7 +12,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
-use temper_quint::{Refusal, TemplateUse, read_spec, write_generated};
+pub use temper_quint::TemplateUse;
+use temper_quint::{Refusal, read_spec, write_generated};
 
 use crate::checker::hash::sha256;
 use crate::loader_checks::{Ceilings, LoaderRefusal, check_app};

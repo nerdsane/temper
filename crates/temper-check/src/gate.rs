@@ -127,13 +127,13 @@ pub fn judge(bundle: &[u8], rule_step: impl FnOnce(&App) -> Judged) -> Judged {
 /// step that can't run counting as failed.
 pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord {
     let judged = judge(bundle, |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()));
-    record_of(bundle, judged, pinned_tools)
+    verdict_record_of(bundle, judged, pinned_tools)
 }
 
 /// The record of what the gate made of a bundle, with the policy sheet of one the loader took (S-POLICY-08), which shows
 /// every verdict and what it rests on. No check off the admission path has run on a bundle still here. It reads no
 /// clock, variable or machine.
-pub fn record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<PinnedTool>) -> VerdictRecord {
+pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<PinnedTool>) -> VerdictRecord {
     let list = |lines: &[&str]| lines.iter().map(ToString::to_string).collect();
     let mut record = VerdictRecord {
         key: VerdictKey {
