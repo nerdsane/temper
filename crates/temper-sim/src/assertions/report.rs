@@ -137,7 +137,7 @@ impl ActorMachine for SendsThenFails {
     }
 }
 
-/// An app of one record and one action that makes it, for the kernel's own machine to serve.
+/// An app of one record and one action that makes it and moves it on, for the kernel's own machine to serve.
 #[derive(Debug)]
 struct NoteApp;
 impl MoveTable for NoteApp {
@@ -186,7 +186,9 @@ fn an_app_of_one_note() -> App {
         actions: vec![Action {
             name: name("Write"),
             record: name("Note"),
-            sources: Sources::Absent,
+            // A note's first write makes it, and each later one moves it on from Live, so an actor commits again and
+            // again and is restored after a fault with all it answered.
+            sources: Sources::Opening(vec![name("Live")]),
             input: InputSchema { keys: Vec::new() },
             guard: Vec::new(),
             effects: Vec::new(),
@@ -217,11 +219,12 @@ fn an_app_of_one_note() -> App {
     }
 }
 
-/// A move that makes a note of its own.
-fn a_move(number: u64) -> Vec<u8> {
+/// A write of the note this actor holds. A note has no parent, so its id is the name of the actor it is in, and a
+/// move on any other note there is refused (S-COMMIT-04).
+fn a_move(actor: &str, number: u64) -> Vec<u8> {
     let request = MoveRequest {
         action: name("Write"),
-        record: OpaqueId::new(format!("note-{number}")),
+        record: OpaqueId::new(actor.to_owned()),
         input: Vec::new(),
         principal: Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_owned()), None),
         key: format!("key-{number}"),
@@ -475,7 +478,8 @@ fn commit_of_the_reply(_: &[u8], reply: &[u8]) -> Option<String> {
 /// A seed's writes, with hyp's backend listening to the same run.
 struct GuestListening {
     requests: u64,
-    body: fn(u64) -> Vec<u8>,
+    /// A request's body, for the actor it goes to and its number.
+    body: fn(&str, u64) -> Vec<u8>,
     doctor: Doctor,
     /// Says its own failure on every rollback it hears of.
     says_at_a_rollback: bool,
@@ -511,7 +515,7 @@ impl GuestListening {
     fn new() -> Self {
         Self {
             requests: 0,
-            body: |number| number.to_string().into_bytes(),
+            body: |_, number| number.to_string().into_bytes(),
             doctor: as_it_was,
             says_at_a_rollback: false,
             says_of_a_world: false,
@@ -521,6 +525,8 @@ impl GuestListening {
             seen: Seen::default(),
         }
     }
+    /// Moves of the note app, each on the one note of the actor it goes to, since the kernel's machine holds a record
+    /// to the actor its id names and refuses a move on another's (S-COMMIT-04).
     fn with_moves() -> Self {
         Self {
             body: a_move,
@@ -563,9 +569,10 @@ impl GuestListening {
 impl Scenario for GuestListening {
     fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
         self.requests += 1;
+        let actor = ACTORS[rng.choose(ACTORS.len())];
         Some(Request {
-            actor: ACTORS[rng.choose(ACTORS.len())].to_owned(),
-            body: (self.body)(self.requests),
+            actor: actor.to_owned(),
+            body: (self.body)(actor, self.requests),
         })
     }
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {

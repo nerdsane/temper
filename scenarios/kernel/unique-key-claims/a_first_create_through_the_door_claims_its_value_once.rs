@@ -13,8 +13,8 @@ use temper_sim::Failure;
 
 const RECORD: &str = "first";
 const EMAIL: &str = "first@e";
-/// More asks than a create with nobody else asking needs.
-const MOST_ASKS: usize = 40;
+/// More asks than a create with nobody else asking needs, which is this scenario's own bound and no limit of the kernel's.
+const LONE_CREATE_ASKS: usize = 40;
 
 pub fn run(seed: u64) -> Ending {
     scripted(seed, Checks::default(), script)
@@ -35,9 +35,9 @@ fn script(run: &mut Run) -> Result<(), Failure> {
             TaskStep::NoAnswer => break None,
             TaskStep::Ask { actor, body, after_ms } => {
                 asks += 1;
-                if asks > MOST_ASKS {
+                if asks > LONE_CREATE_ASKS {
                     return run.stop(format!(
-                        "a create with nobody else asking was still asking after {MOST_ASKS} asks"
+                        "a create with nobody else asking was still asking after {LONE_CREATE_ASKS} asks"
                     ));
                 }
                 run.pass(after_ms)?;
