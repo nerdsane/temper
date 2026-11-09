@@ -6,7 +6,7 @@ module desk_record {
   import temper.* from "./temper"
 
   type DeskId = Id
-  type DeskStatus = Open
+  type DeskStatus = Open | Shut
   type Row = { status: DeskStatus, taken: int, last_from: str, tidied: bool }
   type Msg = NoMsgs
   type Ask = NoAsks
@@ -17,6 +17,7 @@ module desk_record {
     { name: "open_desk", from: FirstMove },
     { name: "take", from: Statuses([Open]) },
     { name: "tidy", from: Statuses([Open]) },
+    { name: "shut", from: Statuses([Open]) },
   ]
   pure val timers: List[TimerDecl] = [
     { name: "tidying", fires: "tidy", when: WaitFor(seconds(20)) },
@@ -27,15 +28,18 @@ module desk_record {
     next: { status: Open, taken: 0, last_from: "", tidied: false },
     follow: [ArmTimer({ timer: "tidying", input: DoTidy(Nothing) })],
   }
-  pure def take_guard(t: Row, i: TakeIn, c: Ctx): bool = by_message(c)
+  pure def take_guard(t: Row, i: TakeIn, c: Ctx): bool = require(by_message(c), "A desk takes an errand by a message.")
   pure def take_apply(t: Row, i: TakeIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, taken: t.taken + 1, last_from: i.from }, follow: [] }
-  pure def tidy_guard(t: Row, i: NoInput, c: Ctx): bool = by_timer(c)
+  pure def tidy_guard(t: Row, i: NoInput, c: Ctx): bool = require(by_timer(c), "A desk tidies by its timer.")
   pure def tidy_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, tidied: true }, follow: [] }
+  pure def shut_guard(t: Row, i: NoInput, c: Ctx): bool = true
+  pure def shut_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, status: Shut }, follow: [] }
   // temper:generated begin
   type Do =
     | DoOpen_desk(NoInput)
     | DoTake(TakeIn)
     | DoTidy(NoInput)
+    | DoShut(NoInput)
   var desk_record_rows: DeskId -> Row
   var desk_record_out: List[Follow[Do, Msg, Ask]]
   action desk_record_init: bool = all {
@@ -72,12 +76,22 @@ module desk_record {
       desk_record_out' = tidy_apply(desk_record_rows.get(id), i, c).follow,
     }
   }
+  action do_shut(id: DeskId, i: NoInput, c: Ctx): bool = {
+    all {
+      desk_record_rows.keys().contains(id),
+      Set(Open).contains(desk_record_rows.get(id).status),
+      shut_guard(desk_record_rows.get(id), i, c),
+      desk_record_rows' = desk_record_rows.put(id, shut_apply(desk_record_rows.get(id), i, c).next),
+      desk_record_out' = shut_apply(desk_record_rows.get(id), i, c).follow,
+    }
+  }
   action desk_record_step(c: Ctx): bool = {
     nondet id = oneOf(wrapper_ids)
     any {
       { do_open_desk(id, Nothing, c) },
       { nondet k_from = oneOf(Set("a", "b")) do_take(id, { from: k_from, }, c) },
       { do_tidy(id, Nothing, c) },
+      { do_shut(id, Nothing, c) },
     }
   }
   // temper:generated end
@@ -107,9 +121,9 @@ module errand_record {
     next: { status: Sent, desk: i.desk },
     follow: [SendToRecord({ to: i.desk, msg: DoTake({ from: "an errand" }), paths: ended })],
   }
-  pure def landed_guard(t: Row, i: NoInput, c: Ctx): bool = not(by_request(c))
+  pure def landed_guard(t: Row, i: NoInput, c: Ctx): bool = require(not(by_request(c)), "An errand lands by how its message ended.")
   pure def landed_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, status: Landed }, follow: [] }
-  pure def turned_guard(t: Row, i: NoInput, c: Ctx): bool = not(by_request(c))
+  pure def turned_guard(t: Row, i: NoInput, c: Ctx): bool = require(not(by_request(c)), "An errand turns back by how its message ended.")
   pure def turned_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, status: Turned }, follow: [] }
   // temper:generated begin
   type Do =
@@ -169,7 +183,7 @@ module errands {
   import errand_record as errand_record
 
   pure val statements: List[Statement] = [
-    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Desk", moves: ["open_desk", "take", "tidy"] }), when: Always },
+    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Desk", moves: ["open_desk", "take", "tidy", "shut"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Errand", moves: ["send", "landed", "turned"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Desk", fields: AllFields }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Errand", fields: AllFields }), when: Always },

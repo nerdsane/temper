@@ -30,9 +30,9 @@ module desk_record {
     next: { status: Open, taken: 0, last_from: "", tidied: false },
     follow: [ArmTimer({ timer: "tidying", input: DoTidy(Nothing) })],
   }
-  pure def take_guard(t: Row, i: TakeIn, c: Ctx): bool = by_message(c)
+  pure def take_guard(t: Row, i: TakeIn, c: Ctx): bool = require(by_message(c), "A desk takes an errand by a message.")
   pure def take_apply(t: Row, i: TakeIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, taken: t.taken + 1, last_from: i.from }, follow: [] }
-  pure def tidy_guard(t: Row, i: NoInput, c: Ctx): bool = by_timer(c)
+  pure def tidy_guard(t: Row, i: NoInput, c: Ctx): bool = require(by_timer(c), "A desk tidies by its timer.")
   pure def tidy_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, tidied: true }, follow: [] }
   pure def shut_guard(t: Row, i: NoInput, c: Ctx): bool = true
   pure def shut_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, status: Shut }, follow: [] }
@@ -62,9 +62,9 @@ module errand_record {
     next: { status: Sent, desk: i.desk },
     follow: [SendToRecord({ to: i.desk, msg: DoTake({ from: "an errand" }), paths: ended })],
   }
-  pure def landed_guard(t: Row, i: NoInput, c: Ctx): bool = not(by_request(c))
+  pure def landed_guard(t: Row, i: NoInput, c: Ctx): bool = require(not(by_request(c)), "An errand lands by how its message ended.")
   pure def landed_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, status: Landed }, follow: [] }
-  pure def turned_guard(t: Row, i: NoInput, c: Ctx): bool = not(by_request(c))
+  pure def turned_guard(t: Row, i: NoInput, c: Ctx): bool = require(not(by_request(c)), "An errand turns back by how its message ended.")
   pure def turned_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, status: Turned }, follow: [] }
 }
 

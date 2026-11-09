@@ -34,27 +34,38 @@ $token sign "$keys/site.pem" k1 "$site" records subject-ann >"$keys/ann.token"
 "$root/tools/first-run/node-keys.sh" "$keys"
 umask 022
 
-# ---- the node, as its own process ----
+# ---- the node, as its own process, and what runs it: a node that finds its bucket too slow stops, for this to start it again ----
+serving=()
 start_node() {
     "$built/temper-serve" --listen ":$port" --bucket-endpoint "$endpoint" --bucket "$bucket" \
         --bucket-keys "$bucket_keys" --node 1 --data "$base/data" --root-key "$keys/root" \
         --platform-issuer "$keys/operator-issuer" --messaging ":$node_port" --node-authority "$keys/node-authority.pem" \
-        --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" "$@" >>"$base/out/node.log" 2>&1 &
+        --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" "${serving[@]}" >>"$base/out/node.log" 2>&1 &
     pid=$!
-    echo "\$ temper-serve --listen :$port --messaging :$node_port --bucket $bucket $*  # pid $pid"
+    echo "\$ temper-serve --listen :$port --messaging :$node_port --bucket $bucket ${serving[*]}  # pid $pid"
 }
-wait_for_life() {
+listening() { grep -c 'listening on' "$base/out/node.log" 2>/dev/null || true; }
+new_life() {
+    local before
+    before=$(listening)
+    start_node
     for _ in $(seq 1 900); do
-        [ "$(grep -c 'listening on' "$base/out/node.log")" -ge "$1" ] && return 0
-        kill -0 "$pid" 2>/dev/null || { echo "the node exited"; tail -n 20 "$base/out/node.log"; exit 1; }
+        [ "$(listening)" -gt "${before:-0}" ] && return 0
+        kill -0 "$pid" 2>/dev/null || { echo "the node stopped as it started: $(tail -n 1 "$base/out/node.log")"; start_node; }
         sleep 0.2
     done
     echo "the node did not come up"; exit 1
+}
+still_up() {
+    kill -0 "$pid" 2>/dev/null && return 0
+    echo "the node had stopped: $(grep '^node: stopped' "$base/out/node.log" | tail -n 1)"
+    new_life
 }
 n=0
 call() { # <who> <method> <path> [file holding the body]
     local who=$1 method=$2 path=$3 body=${4:-} conf="$keys/curl.conf" args=()
     n=$((n + 1))
+    still_up
     printf 'header = "Authorization: Bearer %s"\n' "$(cat "$keys/$who.token")" >"$conf"
     if [ "$method" = POST ]; then
         args=(-X POST -H "Idempotency-Key: errands-$n" --data-binary "@${body:-/dev/null}")
@@ -79,8 +90,7 @@ until_it_holds() { # <path> <what it holds>
 }
 
 # ---- a first life, with no app: a tenant, an issuer, and an app, whose ids a node must be told ----
-start_node
-wait_for_life 1
+new_life
 call platform POST /tenants "$(body '{}')"
 tenant=$(said tenant)
 [ -n "$tenant" ] || { echo "no tenant: this needs a bucket no earlier run used"; kill -9 "$pid"; exit 1; }
@@ -100,8 +110,7 @@ hash=$(sed -n 's/^admission: admitted \([0-9a-f]*\):.*/\1/p' "$base/out/admissio
 
 echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
 serving=(--app "$prefix" "$hash" "$store/$hash")
-start_node "${serving[@]}"
-wait_for_life 2
+new_life
 call ann POST "/apps/$app/bundles" "$spec"
 
 # ---- a message between two actors, and its end coming back ----
@@ -110,14 +119,13 @@ call ann POST "$desk/App.open_desk" "$(body '{}')"
 call ann POST "/apps/$app/tdata/Errand('first')/App.send" "$(body '{"desk":"front"}')"
 until_it_holds "/apps/$app/tdata/Errand('first')" '"status":"Landed"'
 call ann GET "$desk"
-# Only the kernel moves a desk's count, and a person's own ask of that move is refused.
+# Only a message moves a desk's count, and a person's own ask of that move is refused.
 call ann POST "$desk/App.take" "$(body '{"from":"a person"}')"
 
 # ---- sent, and the node dies at once: a later life carries it, from the commit ----
 call ann POST "/apps/$app/tdata/Errand('second')/App.send" "$(body '{"desk":"front"}')"
 echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
-start_node "${serving[@]}"
-wait_for_life 3
+new_life
 until_it_holds "/apps/$app/tdata/Errand('second')" '"status":"Landed"'
 until_it_holds "$desk" '"taken":2'
 # A desk's timer came due with its actor gone or back, and only the node's own wake-up can have moved it.
