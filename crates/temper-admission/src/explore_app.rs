@@ -414,8 +414,11 @@ trait Writes: Sized + 'static {
     fn put(&self, out: &mut Vec<u8>);
     fn put_renamed(&self, renaming: &Renaming, out: &mut Vec<u8>);
     /// The parts of this kind this thread has met, by the bytes they write as.
-    fn met() -> &'static LocalKey<RefCell<HashMap<Box<[u8]>, Part<Self>>>>;
+    fn met() -> &'static LocalKey<PartsMet<Self>>;
 }
+
+/// The parts of one kind a thread has met, by the bytes they write as.
+type PartsMet<T> = RefCell<HashMap<Box<[u8]>, Part<T>>>;
 
 /// One part of a state, shared with every state that holds the same one, with the bytes it writes as, worked out once
 /// and kept under each renaming they are asked for. A search makes far more states than it makes parts: most moves
@@ -2263,7 +2266,7 @@ fn put_state_renamed(state: &AppState, renaming: &Renaming, out: &mut Vec<u8>) {
 }
 
 impl Writes for Records {
-    fn met() -> &'static LocalKey<RefCell<HashMap<Box<[u8]>, Part<Self>>>> {
+    fn met() -> &'static LocalKey<PartsMet<Self>> {
         &READ_RECORDS
     }
 
@@ -2304,7 +2307,7 @@ impl Writes for Records {
 }
 
 impl Writes for Lanes {
-    fn met() -> &'static LocalKey<RefCell<HashMap<Box<[u8]>, Part<Self>>>> {
+    fn met() -> &'static LocalKey<PartsMet<Self>> {
         &READ_LANES
     }
 
@@ -2347,7 +2350,7 @@ impl Writes for Lanes {
 }
 
 impl Writes for Timers {
-    fn met() -> &'static LocalKey<RefCell<HashMap<Box<[u8]>, Part<Self>>>> {
+    fn met() -> &'static LocalKey<PartsMet<Self>> {
         &READ_TIMERS
     }
 
@@ -2380,7 +2383,7 @@ impl Writes for Timers {
 }
 
 impl Writes for Vec<AnswerRow> {
-    fn met() -> &'static LocalKey<RefCell<HashMap<Box<[u8]>, Part<Self>>>> {
+    fn met() -> &'static LocalKey<PartsMet<Self>> {
         &READ_ANSWERS
     }
 
@@ -2407,10 +2410,10 @@ thread_local! {
     static READ_NAMES: RefCell<BTreeMap<Box<[u8]>, Name>> = const { RefCell::new(BTreeMap::new()) };
     static READ_IDS: RefCell<BTreeMap<Box<[u8]>, OpaqueId>> = const { RefCell::new(BTreeMap::new()) };
     static READ_ROWS: RefCell<BTreeMap<Box<[u8]>, Arc<Row>>> = const { RefCell::new(BTreeMap::new()) };
-    static READ_RECORDS: RefCell<HashMap<Box<[u8]>, Part<Records>>> = RefCell::new(HashMap::new());
-    static READ_LANES: RefCell<HashMap<Box<[u8]>, Part<Lanes>>> = RefCell::new(HashMap::new());
-    static READ_TIMERS: RefCell<HashMap<Box<[u8]>, Part<Timers>>> = RefCell::new(HashMap::new());
-    static READ_ANSWERS: RefCell<HashMap<Box<[u8]>, Part<Vec<AnswerRow>>>> = RefCell::new(HashMap::new());
+    static READ_RECORDS: PartsMet<Records> = RefCell::new(HashMap::new());
+    static READ_LANES: PartsMet<Lanes> = RefCell::new(HashMap::new());
+    static READ_TIMERS: PartsMet<Timers> = RefCell::new(HashMap::new());
+    static READ_ANSWERS: PartsMet<Vec<AnswerRow>> = RefCell::new(HashMap::new());
 }
 
 /// How many of each part of a state a thread keeps from what it read. It only costs time to forget one.
