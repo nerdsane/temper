@@ -29,13 +29,13 @@ use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario
 use crate::Ending;
 
 /// What an app serves before anything is deployed.
-pub const FIRST: &str = "bundle-first";
-pub const SECOND: &str = "bundle-second";
-pub const THIRD: &str = "bundle-third";
+pub const FIRST: &str = "e38146216231136647cbf1da85df830a3d89a8af4165054ff5b6e82e0826404f";
+pub const SECOND: &str = "cc4c87747cbd4a3f1ac366c7937cbd35f8fbce09f871bec25141a4653b01a921";
+pub const THIRD: &str = "8f03d30573f750b112f9a12688af03e2d93c4db89a8488b716fb3d7b38f761d6";
 /// A bundle whose verdicts here refuse it. A node has its modules compiled, so a defect can reach it.
-pub const NEVER: &str = "bundle-never-admitted";
+pub const NEVER: &str = "22abdd7eee757c23c99e8ca25989fe0f352a9125409bd9a40a6ae695fe40c7c2";
 /// A bundle a node here holds no compiled form of.
-pub const UNCOMPILED: &str = "bundle-uncompiled";
+pub const UNCOMPILED: &str = "3a567805406446dc37520874950ef1512e587c82874f72622675e0a8ed152581";
 
 /// The one node these scenarios run.
 pub const NODE: u64 = 1;
