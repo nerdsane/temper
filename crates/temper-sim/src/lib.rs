@@ -173,17 +173,29 @@ impl LearnedGrants {
     }
 }
 
+impl LearnedGrants {
+    /// What this life keeps of the grants of the app of this control actor, from now on if it kept nothing yet.
+    fn of_control(&self, control: &str) -> GrantsHere {
+        let mut all = self.held();
+        if let Some((here, _)) = all.iter().find(|(_, one)| one.control() == control) {
+            return here.clone();
+        }
+        let here = GrantsHere::default();
+        all.push((here.clone(), FollowedGrants::of(control.to_owned(), here.again())));
+        here
+    }
+}
+
 impl FollowsGrants for LearnedGrants {
     fn of_app(&self, app: &ScopeHandle<AppScope>) -> Option<Box<dyn HeldGrants>> {
         let control = format!("{}{CONTROL_ACTOR}", app.app_key_prefix());
-        let mut all = self.held();
-        if let Some((here, _)) = all.iter().find(|(_, one)| one.control() == control) {
-            return Some(here.again());
-        }
-        let here = GrantsHere::default();
-        all.push((here.clone(), FollowedGrants::of(control, here.again())));
-        Some(Box::new(here))
+        Some(Box::new(self.of_control(&control)))
     }
+}
+
+/// Is this the runtime's name of an app's control actor?
+fn names_a_control_actor(actor: &str) -> bool {
+    matches!(mint_running(actor), Ok(RunningScope::Actor(held)) if held.scope().actor().as_str() == CONTROL_ACTOR)
 }
 
 /// The name a scenario knows a runtime's actor by.
@@ -1332,6 +1344,9 @@ pub struct Sim<M: MakesMachine> {
     followed: BTreeMap<u64, Vec<FollowedGrants>>,
     /// What each life of each node follows of the grants of the apps it found in its store as it ran.
     learned: BTreeMap<u64, LearnedGrants>,
+    /// The commits each node has confirmed since its grants' last turn, by actor: a control actor's is a change of the
+    /// grants its node follows, which a real node's program asks again for at once.
+    grants_commits: Vec<(u64, String)>,
     /// The asks of a control actor out now, by call: the node, its life, and which it asked.
     grant_calls: BTreeMap<u64, (u64, u64, String)>,
     /// What came of those asks, for that life's next turn.
@@ -1461,6 +1476,7 @@ impl<M: MakesMachine> Sim<M> {
             served: vec![],
             followed: BTreeMap::new(),
             learned: BTreeMap::new(),
+            grants_commits: vec![],
             grant_calls: BTreeMap::new(),
             grant_replies: vec![],
         };
@@ -2963,6 +2979,9 @@ impl<M: MakesMachine> Sim<M> {
             if let (node, Output::Engine(EngineOutput::Confirmed { activation, .. })) = output {
                 self.confirmed_heard
                     .push((*node, scenario_name(&activation.actor), activation.epoch));
+                if !self.followed.is_empty() || !self.learned.is_empty() {
+                    self.grants_commits.push((*node, activation.actor.clone()));
+                }
             }
         }
         self.runs.after_step(&outputs, &self.cluster);
@@ -3107,16 +3126,44 @@ impl<M: MakesMachine> Sim<M> {
             if self.cluster.paused(node) {
                 continue;
             }
+            // A control actor's commit here changes what this node follows of its grants, so it asks again at once, as
+            // temper-serve's program does on each commit it confirms.
+            let committed: BTreeSet<String> = self
+                .grants_commits
+                .iter()
+                .filter(|(on, _)| *on == node)
+                .map(|(_, actor)| actor.clone())
+                .collect();
+            if let Some(learned) = self.learned.get(&node) {
+                for control in committed.iter().filter(|actor| names_a_control_actor(actor)) {
+                    let started_with = self
+                        .followed
+                        .get(&node)
+                        .into_iter()
+                        .flatten()
+                        .any(|one| one.control() == control);
+                    if !started_with {
+                        learned.of_control(control);
+                    }
+                }
+            }
+            let ask = |one: &FollowedGrants| {
+                if committed.contains(one.control()) {
+                    one.ask()
+                } else {
+                    one.next_ask(now_ms)
+                }
+            };
             let followed = self.followed.get(&node).into_iter().flatten();
             let mut due: Vec<(String, Vec<u8>)> = followed
-                .filter_map(|one| Some((one.control().to_owned(), one.next_ask(now_ms)?)))
+                .filter_map(|one| Some((one.control().to_owned(), ask(one)?)))
                 .collect();
             if let Some(learned) = self.learned.get(&node) {
                 let asked = learned.held();
                 due.extend(
                     asked
                         .iter()
-                        .filter_map(|(_, one)| Some((one.control().to_owned(), one.next_ask(now_ms)?))),
+                        .filter_map(|(_, one)| Some((one.control().to_owned(), ask(one)?))),
                 );
             }
             for (control, body) in due {
@@ -3136,6 +3183,7 @@ impl<M: MakesMachine> Sim<M> {
                 self.take(step, scenario)?;
             }
         }
+        self.grants_commits.clear();
         Ok(())
     }
     /// The trace check (C-11): this step of the run, replayed through the copy of the protocol.
