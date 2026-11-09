@@ -1,9 +1,10 @@
 //! A path admission reports, as a Quint test: each run `explore_rules` gives on an app, through the actions the generator
 //! wrote for it, on the official simulator's TypeScript backend. The explorer's own step says what each move came to, and
-//! Quint must agree: a move that applied it takes, a move the receiver refused it won't take, and where the run says a
-//! rule breaks, Quint finds that rule false. Quint's action holds no copy of a rule's check, so a move a rule's check
-//! stops at the end of a run it takes. A rule read across one move, a liveness rule and a refused send have no one value
-//! Quint can read at the end, so those runs are held to their moves alone, and the run says how many there were.
+//! Quint must agree: a move that applied it takes, and where the run says a rule breaks, Quint finds that rule false. A
+//! move the receiver refused changed nothing, so the run goes on without it, and a test of its own holds that Quint won't
+//! take it there. Quint's action holds no copy of a rule's check, so a move a rule's check stops at the end of a run it
+//! takes. A rule read across one move, a liveness rule and a refused send have no one value Quint can read at the end, so
+//! those runs are held to their moves alone, and the run says how many there were.
 //!
 //! Each test that reads a rule has a second one beside it, with the run's first move left out, which must not pass: these
 //! runs are shortest, so what passes without that move would be a run the explorer never found, or a test that reads nothing.
@@ -216,11 +217,11 @@ fn asked_of(app: &App, one: &AppMove) -> Option<Asked> {
 }
 
 impl Writing<'_> {
-    /// Each record type's way of standing still, leaving out what this action writes itself.
-    fn keeps(&self, moved: Option<&Name>) -> String {
+    /// The clock and each record type's way of standing still, leaving out what this action writes itself.
+    fn keeps(&self, moved: &Name) -> String {
         let mut written = format!("{main}::now' = {main}::now", main = self.main);
         for record in &self.app.records {
-            let takes_it = moved.is_some_and(|moved| record.name == *moved || record.parent.as_ref() == Some(moved));
+            let takes_it = record.name == *moved || record.parent.as_ref() == Some(moved);
             if !takes_it {
                 if let Some(module) = self.modules.get(&record.name) {
                     written.push_str(&format!(", {module}::{module}_keep"));
@@ -230,7 +231,7 @@ impl Writing<'_> {
         written
     }
 
-    /// The action this move takes in Quint, from this state.
+    /// The action this move is in Quint, from this state.
     fn call(&self, state: &AppState, asked: &Asked) -> Result<(String, Name), String> {
         let declared = self
             .app
@@ -278,8 +279,9 @@ impl Writing<'_> {
         ))
     }
 
-    /// Each Quint step of a run, as the explorer's own step says its moves came out.
-    fn steps(&self, run: &Run, tally: &mut PathTally) -> Result<Vec<String>, String> {
+    /// The Quint steps of a run, and each move refused on the way, with how many steps came before it, as the explorer's
+    /// own step says its moves came out.
+    fn steps(&self, run: &Run, tally: &mut PathTally) -> Result<(Vec<String>, Vec<(usize, String)>), String> {
         let facts = self.stepper.facts();
         let nothing = Instance {
             records: Vec::new(),
@@ -291,6 +293,7 @@ impl Writing<'_> {
             .pop()
             .ok_or("the explorer's step starts nowhere")?;
         let mut steps = Vec::new();
+        let mut refusals = Vec::new();
         for (place, one) in run.moves.iter().enumerate() {
             let mut taken = Taken::none_of(facts.branches.len());
             let next = self
@@ -320,17 +323,17 @@ impl Writing<'_> {
                 if refused {
                     tally.refused = tally.refused.saturating_add(1);
                     let (call, _) = self.call(&state, &asked)?;
-                    steps.push(format!("all {{ {call}.fail(), {} }}", self.keeps(None)));
+                    refusals.push((steps.len(), call));
                 } else if applied || is_last {
                     // Past a rule's check at its end, Quint takes the move and finds the rule false.
                     let (call, record) = self.call(&state, &asked)?;
-                    steps.push(format!("all {{ {call}, {} }}", self.keeps(Some(&record))));
+                    steps.push(format!("all {{ {call}, {} }}", self.keeps(&record)));
                 }
                 // Stopped by another rule's check before its end, it changed no record, and Quint has no such check.
             }
             state = next;
         }
-        Ok(steps)
+        Ok((steps, refusals))
     }
 }
 
@@ -405,7 +408,7 @@ pub fn reported_paths_as_tests(
     let mut must_pass = Vec::new();
     let mut must_not_pass = Vec::new();
     for (place, run) in runs.iter().enumerate() {
-        let steps = writing.steps(run, tally)?;
+        let (steps, refusals) = writing.steps(run, tally)?;
         let ending = match &run.breaks {
             Some(rule) => {
                 let held = module_of_rule(spec, rule).ok_or_else(|| format!("{file}: no value holds {rule}"))?;
@@ -416,6 +419,12 @@ pub fn reported_paths_as_tests(
         let name = format!("path_{place}");
         module.push_str(&format!("  run {name} = {}\n", chain(main, &steps, &ending)));
         must_pass.push((name, run));
+        for (refusal, (before, call)) in refusals.iter().enumerate() {
+            let name = format!("path_{place}_refuses_{refusal}");
+            let ending = format!("\n    .then({call}.fail())");
+            module.push_str(&format!("  run {name} = {}\n", chain(main, &steps[..*before], &ending)));
+            must_pass.push((name, run));
+        }
         if let Some(rule) = &run.breaks {
             tally.read_their_rule = tally.read_their_rule.saturating_add(1);
             tally.rules_read.insert(rule.clone());
