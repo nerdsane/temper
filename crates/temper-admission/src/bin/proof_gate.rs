@@ -370,7 +370,8 @@ fn run_mutants(
 /// Asks Z3 whether every step of an accepted proof follows from its premises. A rule's soundness is the
 /// Lean proof's to show (C-12), and this is the solver's word on each step a real proof took meanwhile.
 /// `skolemize` and `lemma` are left out, since what they conclude rests on a witness's meaning and on
-/// another proof, which no single step shows.
+/// another proof, which no single step shows. A claim that concludes `true` is one Z3 can't find wrong, so a
+/// trace must end on the `false` its proof ended on, or it is not that proof's steps Z3 is judging.
 fn judge_steps(
     report: &mut Report,
     settings: &Settings,
@@ -378,6 +379,11 @@ fn judge_steps(
     question: &str,
     trace: &Trace,
 ) -> Result<(), CouldNotRun> {
+    if trace.steps.last().is_none_or(|step| step.conclusion != FALSE) {
+        report.fail(format!(
+            "{name}: the steps traced don't end on the false its proof ended on"
+        ));
+    }
     let mut claims = Vec::new();
     let mut rules = Vec::new();
     for step in &trace.steps {
@@ -1143,8 +1149,9 @@ fn broken_for_the_judges(proof: &str) -> Vec<(&'static str, String)> {
 }
 
 /// A judge never seen to say no may be saying nothing at all, so each is asked what has one answer. Z3 must
-/// refute a known-false claim, by its place among the claims, find a true one follows, tell a question
-/// that can't hold from one that can, and not pass off a question it can't read as an answer. Ethos and Logos
+/// refute a known-false claim, by its place among the claims, find a true one follows, read a claim's
+/// premises, tell a question that can't hold from one that can, and not pass off a question it can't read as
+/// an answer. Ethos and Logos
 /// must each refuse a real proof with one thing wrong, of a question they accept the whole proof of (the
 /// questions above show that), and Logos must refuse an empty one.
 fn run_judges_say_no(report: &mut Report, settings: &Settings) -> Result<(), CouldNotRun> {
@@ -1180,6 +1187,17 @@ fn run_judges_say_no(report: &mut Report, settings: &Settings) -> Result<(), Cou
     let follows = judge_claims(&settings.tools, "", &terms, &[claim(TRUE)])?;
     if !follows.is_ok_and(|judged| judged.follows == 1) {
         report.fail(format!("Z3 did not find that a known-true claim follows: {follows:?}"));
+    }
+    // A proof's steps have premises, and premises written wrong could make every one of them follow.
+    let given = |premise, conclusion| StepClaim {
+        premises: vec![premise],
+        conclusion,
+    };
+    let refuted = judge_claims(&settings.tools, "", &terms, &[given(FALSE, FALSE), given(TRUE, FALSE)])?;
+    if refuted != Err(1) {
+        report.fail(format!(
+            "Z3 did not find that false gives false and true does not: {refuted:?}"
+        ));
     }
     let tools = &settings.tools;
     if second_opinion(tools, "(assert false)")? != SecondOpinion::Agrees {
