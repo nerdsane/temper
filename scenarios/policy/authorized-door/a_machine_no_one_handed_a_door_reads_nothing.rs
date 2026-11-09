@@ -20,7 +20,7 @@ use temper_kernel::overdue::OverduePace;
 use temper_kernel::policy::MakesDoors;
 use temper_kernel::scope::{ActorScope, InputError, RunningScope, ScopeHandle};
 use temper_kernel::served::FindsTables;
-use temper_kernel::start::{ReadAnswer, StartFailure, StartRead};
+use temper_kernel::start::{NotRecovered, ReadAnswer, StartFailure, StartRead};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, MakesMachine, OnNode, Txn};
 use temper_sim::{Event, Failure, NodeView, Request, Scenario, Schedule, Sim, Step, World};
 
@@ -81,7 +81,7 @@ impl ActorMachine for Forgets {
     fn start(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
         self.0.start(txn)
     }
-    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), NotRecovered> {
         self.0.recovered(running, txn)
     }
     fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
