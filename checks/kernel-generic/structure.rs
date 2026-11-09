@@ -166,10 +166,13 @@ const READS_ITS_OWN_TEXT: [(&str, &str); 9] = [
     ("crates/temper-step/src/terms.rs", "the words of SMT-LIB, the solvers' own language"),
 ];
 
-/// Functions of the kernel, by name, that read what the kernel itself calls an actor, each with what it reads. Only that
-/// function: the rest of its file reads no text (decision 99).
-const READS_ITS_OWN_ACTOR: [(&str, &str); 1] =
-    [("is_control_actor", "what the kernel calls the actor that holds an app's control log")];
+/// Functions of the kernel, by name, that read what the kernel itself calls an actor or a row, each with what it reads.
+/// Only that function: the rest of its file reads no text (decisions 99 and 109).
+const READS_ITS_OWN_NAME: [(&str, &str); 3] = [
+    ("is_control_actor", "what the kernel calls the actor that holds an app's control log"),
+    ("state_of", "the same, to say how an app stands by what that actor's start came to"),
+    ("tail_from", "the one row the kernel's read model keeps, which no app can name"),
+];
 
 /// Where SMT-LIB's own words mean what they say there: a datatype's selector, a proof rule named dual. No
 /// other file may say them.
@@ -316,8 +319,8 @@ fn keyed_on_a_literal(program: &Program, mir: &Mir) -> Vec<String> {
     for body in &mir.bodies {
         let files = mir.files_of(body);
         let own_text = |file: &String| READS_ITS_OWN_TEXT.iter().any(|(prefix, _)| file.starts_with(prefix));
-        let own_actor = mir.krate == "temper-kernel" && READS_ITS_OWN_ACTOR.iter().any(|(name, _)| *name == body.short);
-        let own_words = whole_crate || own_actor || (!files.is_empty() && files.iter().all(own_text));
+        let own_name = mir.krate == "temper-kernel" && READS_ITS_OWN_NAME.iter().any(|(name, _)| *name == body.short);
+        let own_words = whole_crate || own_name || (!files.is_empty() && files.iter().all(own_text));
         for call in &body.calls {
             let makes_a_name = call.qualifier_is("Name") && call.method == "parse";
             if !makes_a_name && !COMPARING.contains(&call.method.as_str()) {
