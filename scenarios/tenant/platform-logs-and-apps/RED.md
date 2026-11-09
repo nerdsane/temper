@@ -179,3 +179,17 @@ S-DOOR-09 and C-03, on the real machine, before `crates/temper-kernel/src/facts.
 scenario=caller_text_stops_at_its_type seed=1 commit=4a47a5001c757537229857031c279fc19c659a7c assertion=record_platform_issuer by Principal { kind: Platform, id: OpaqueId(platform, 8), acting_for: None, agent_kind: None } on cluster-platform should have been refused, and got Applied { position: 4, read: [PlatformPosition { log: "cluster-platform", position: 3 }], made: {} }
 scenario=caller_text_stops_at_its_type seed=2 commit=4a47a5001c757537229857031c279fc19c659a7c assertion=record_platform_issuer by Principal { kind: Platform, id: OpaqueId(platform, 8), acting_for: None, agent_kind: None } on cluster-platform should have been refused, and got Applied { position: 4, read: [PlatformPosition { log: "cluster-platform", position: 3 }], made: {} }
 scenario=caller_text_stops_at_its_type seed=3 commit=4a47a5001c757537229857031c279fc19c659a7c assertion=record_platform_issuer by Principal { kind: Platform, id: OpaqueId(platform, 8), acting_for: None, agent_kind: None } on cluster-platform should have been refused, and got Applied { position: 4, read: [PlatformPosition { log: "cluster-platform", position: 3 }], made: {} }
+
+## Two scenarios build on main again, and count a new holder's rows
+
+The builder found three things wrong in two scenarios here once main was merged in. `another_move_under_a_key_is_no_second_delivery` gave back its tenant's log as main's `Text` where it says `String`, so it did not build, and counted 0 rows on a log no node had loaded, which is how a log with no pending work stands after its holder dies and before anyone asks it, so a create delivered again under a new holder read as taking its log from 0 to 3 rows on a correct machine. Its holder's death now ends with a read of the pair's binding, so a new holder has loaded the log before its rows are counted. `every_row_of_the_table_is_held` had no row for six actions main added, so it did not build, and one flag per row, the cluster's log or a tenant's, which can't say that both take `read_commit`. Each row now says each log apart. Nothing either asserts is weaker.
+
+Both ran on the real path through the simulator, on a branch from before the one-write machine (f0593ea25) with main merged in.
+
+One key is one write. The machine isn't there, so a rename under the create's key commits beside it.
+
+scenario=another_move_under_a_key_is_no_second_delivery seed=0 commit=2880f56ae39faf7391dd04c0713d772a28680c99 assertion=transition 166: tdc88c0cdb296e7d50b720b13e951a41c-platform holds one key at 1 and 2: Caller("4")
+
+Every row of the table. Main has each row right, so the commit below takes one out, a tenant's log taking `read_commit`, which the old table could not say, and the commit after these lines puts it back.
+
+scenario=every_row_of_the_table_is_held seed=0 commit=e9e63ebacd723c5df233dd3016e1ebb7e02058d2 assertion=read_commit by Platform on tdc88c0cdb296e7d50b720b13e951a41c-platform: the table says it gets past it, and it answered Refused { reason: NotAllowed, read: [PlatformPosition { log: "tdc88c0cdb296e7d50b720b13e951a41c-platform", position: 2 }] }
