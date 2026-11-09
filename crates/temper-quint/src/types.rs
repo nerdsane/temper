@@ -322,7 +322,7 @@ impl Unifier {
     @*/ {
         /*@ let ghost rank = choose|rank: Seq<nat>| ranked(self.types@, rank); @*/
         let mut current = ty;
-        loop
+        while let Ty::Var(variable) = current
         /*@
             invariant
                 ranked(self.types@, rank),
@@ -332,16 +332,12 @@ impl Unifier {
                 height(self.types@, rank, *current),
         @*/
         {
-            if let Ty::Var(variable) = current {
-                match self.types.get(*variable) {
-                    Some(Some(bound)) => {
-                        /*@ proof { assert(steps_down(self.types@, rank, *variable as int)); } @*/
-                        current = bound;
-                    }
-                    Some(None) | None => break,
+            match self.types.get(*variable) {
+                Some(Some(bound)) => {
+                    /*@ proof { assert(steps_down(self.types@, rank, *variable as int)); } @*/
+                    current = bound;
                 }
-            } else {
-                break;
+                Some(None) | None => break,
             }
         }
         same_type(current)
