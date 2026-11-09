@@ -77,6 +77,10 @@ pub mod field {
     /// The actor a tenant's platform log is the log of.
     pub const LOG: &str = "log";
     pub const APP: &str = "app";
+    /// Every tenant the cluster's log made, each with its id and its log.
+    pub const TENANTS: &str = "tenants";
+    /// Every live app a tenant's log made, each with its id, its readable name and what its actors are called.
+    pub const APPS: &str = "apps";
     /// What the name the runtime holds each actor of this app under starts with, as its create move's handle wrote it.
     pub const ACTORS: &str = "actors";
     pub const IMPORTER: &str = "importer";
@@ -138,6 +142,10 @@ pub enum PlatformAction {
     RenameApp,
     DeleteApp,
     ReadApp,
+    /// Every tenant, for the platform's status of them (S-CLUSTER-07).
+    ReadTenants,
+    /// Every live app of this tenant, for the platform's status of them (S-CLUSTER-07).
+    ReadApps,
     /// The app, for a caller who may change it: its owner, or an agent for its owner under a binding that manages
     /// apps (S-EVOLVE-01). Anyone else is refused, and it writes nothing.
     ReadAppToChange,
@@ -149,7 +157,7 @@ pub enum PlatformAction {
 }
 
 impl PlatformAction {
-    const ALL: [Self; 24] = [
+    const ALL: [Self; 26] = [
         Self::RecordPlatformIssuer,
         Self::ReadPlatformIssuer,
         Self::JoinNode,
@@ -168,6 +176,8 @@ impl PlatformAction {
         Self::RenameApp,
         Self::DeleteApp,
         Self::ReadApp,
+        Self::ReadTenants,
+        Self::ReadApps,
         Self::ReadAppToChange,
         Self::RecordImport,
         Self::DeleteTenant,
@@ -197,6 +207,8 @@ impl PlatformAction {
             Self::RenameApp => "rename_app",
             Self::DeleteApp => "delete_app",
             Self::ReadApp => "read_app",
+            Self::ReadTenants => "read_tenants",
+            Self::ReadApps => "read_apps",
             Self::ReadAppToChange => "read_app_to_change",
             Self::RecordImport => "record_import",
             Self::DeleteTenant => "delete_tenant",
@@ -486,6 +498,16 @@ pub(crate) fn is_set(fields: &Fields, word: &str) -> bool {
     field_in(fields, word) == Some(&Value::Bool(true))
 }
 
+/// One line of a list a read gives: these fields of a fact, all of which it was written with.
+fn listed_record<const N: usize>(shown: [(&str, Option<Value>); N]) -> Result<Value, PlatformRefusal> {
+    let mut fields = Fields::new();
+    for (word, value) in shown {
+        let value = value.ok_or_else(|| bad_input("a fact without a field it is written with"))?;
+        fields.insert(word_name(word)?, value);
+    }
+    Ok(Value::Record(fields.into()))
+}
+
 /// One fact as a commit writes it.
 fn written(kind: &str, id: OpaqueId, fields: Fields) -> Result<WrittenRecord, PlatformRefusal> {
     Ok(WrittenRecord {
@@ -553,6 +575,7 @@ impl Log<'_> {
             | PlatformAction::JoinNode
             | PlatformAction::ReadNode
             | PlatformAction::CreateTenant
+            | PlatformAction::ReadTenants
             | PlatformAction::ClaimPair
             | PlatformAction::ResolveIssuer => matches!(self, Self::Cluster),
             PlatformAction::BindIssuer
@@ -567,6 +590,7 @@ impl Log<'_> {
             | PlatformAction::RenameApp
             | PlatformAction::DeleteApp
             | PlatformAction::ReadApp
+            | PlatformAction::ReadApps
             | PlatformAction::ReadAppToChange
             | PlatformAction::RecordImport
             | PlatformAction::DeleteTenant
@@ -730,6 +754,8 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::RecordVaultEntry
         | PlatformAction::ReadVaultEntry
         | PlatformAction::ReadApp
+        | PlatformAction::ReadTenants
+        | PlatformAction::ReadApps
         | PlatformAction::RecordImport
         | PlatformAction::DeleteTenant
         | PlatformAction::ResolveIssuer
@@ -988,6 +1014,33 @@ impl Asked<'_> {
             also_read: None,
             made,
         })
+    }
+
+    /// Every tenant this log made: its id and its log, and nothing else of it.
+    fn read_tenants(&self) -> Result<Decided, PlatformRefusal> {
+        taken(self.request, [])?;
+        let listed = self.facts.all_of(fact::TENANT).map(|(_, tenant)| {
+            let shown = [field::TENANT, field::LOG].map(|word| (word, field_in(tenant, word).cloned()));
+            listed_record(shown)
+        });
+        let tenants = Value::List(listed.collect::<Result<_, _>>()?);
+        Ok(Decided::Found(fields_of([(field::TENANTS, tenants)])?))
+    }
+
+    /// Every app this log made and has not retired: its id, its readable name and what its actors are called.
+    fn read_apps(&self) -> Result<Decided, PlatformRefusal> {
+        taken(self.request, [])?;
+        let live = self
+            .facts
+            .all_of(fact::APP)
+            .filter(|(_, app)| !is_set(app, field::RETIRED));
+        let listed = live.map(|(_, app)| {
+            let shown =
+                [field::APP, field::READABLE_NAME, field::ACTORS].map(|word| (word, field_in(app, word).cloned()));
+            listed_record(shown)
+        });
+        let apps = Value::List(listed.collect::<Result<_, _>>()?);
+        Ok(Decided::Found(fields_of([(field::APPS, apps)])?))
     }
 
     /// Claims a pair for a tenant this log made, in the one log every claim on a pair is in (S-AUTH-02).
@@ -1380,6 +1433,8 @@ impl Asked<'_> {
             PlatformAction::RenameApp => self.rename_app(),
             PlatformAction::DeleteApp => self.delete_app(),
             PlatformAction::ReadApp => self.read_app(),
+            PlatformAction::ReadTenants => self.read_tenants(),
+            PlatformAction::ReadApps => self.read_apps(),
             PlatformAction::ReadAppToChange => self.read_app_to_change(),
             PlatformAction::RecordImport => self.record_import(),
             PlatformAction::DeleteTenant => self.delete_tenant(),
