@@ -56,7 +56,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::door::Destination;
@@ -65,12 +65,12 @@ use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::{CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES};
 use temper_ir::schema::{InputRefusal, ServerValues};
-use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
+use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
-    GrantedMove, KeyChanges, actor_of_record, claim_commit_key, claim_id, give_up_message, key_changes,
+    GrantedMove, KeyChanges, actor_of_record, claim_commit_key, claim_id, give_up_message, is_actor_of, key_changes,
     names_a_registry,
 };
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
@@ -82,7 +82,7 @@ use crate::effects::{
 use crate::history::{HistoryReply, HistoryRequest, history_page};
 use crate::log::{
     Reader, commit_rows, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
-    read_optional, read_position, read_value, write_follow_on, write_optional, write_value,
+    read_optional, read_position, read_value, write, write_follow_on, write_optional, write_value,
 };
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
@@ -109,12 +109,13 @@ pub struct PlatformPosition {
 /*@ } @*/
 
 impl PlatformPosition {
-    pub(crate) fn put(positions: &[Self], out: &mut Vec<u8>) {
+    pub(crate) fn put(positions: &[Self], out: &mut Vec<u8>) -> Result<(), InputError> {
         put_count(positions.len(), out);
         for one in positions {
-            put_text(&one.log, out);
-            one.position.encode(out);
+            put_text(&one.log, out)?;
+            write_u64(one.position, out);
         }
+        Ok(())
     }
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Vec<Self>, InputError> {
@@ -151,17 +152,17 @@ pub struct MoveRequest {
 impl MoveRequest {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'm'];
-        put_text(self.action.as_str(), &mut out);
-        put_text(self.record.as_str(), &mut out);
+        write(&self.action, &mut out)?;
+        write(&self.record, &mut out)?;
         put_count(self.input.len(), &mut out);
         for (key, value) in &self.input {
-            put_text(key, &mut out);
+            put_text(key, &mut out)?;
             write_value(value, &mut out)?;
         }
-        write_value(&Value::Principal(self.principal.clone()), &mut out)?;
-        put_text(&self.key, &mut out);
-        put_bytes(&self.trace_context, &mut out);
-        PlatformPosition::put(&self.platform_positions, &mut out);
+        write(&self.principal, &mut out)?;
+        put_text(&self.key, &mut out)?;
+        put_bytes(&self.trace_context, &mut out)?;
+        PlatformPosition::put(&self.platform_positions, &mut out)?;
         Ok(out)
     }
 
@@ -180,12 +181,7 @@ impl MoveRequest {
             let key = reader.text()?;
             input.push((key, read_value(&mut reader)?));
         }
-        let Value::Principal(principal) = read_value(&mut reader)? else {
-            return Err(InputError::Malformed {
-                reading: "a request's principal",
-            }
-            .into());
-        };
+        let principal = reader.read()?;
         let key = reader.text()?;
         let trace_context = reader.bytes()?;
         let platform_positions = PlatformPosition::read(&mut reader)?;
@@ -232,18 +228,18 @@ impl Conditional {
         match self.if_match {
             Some(position) => {
                 out.push(1);
-                position.encode(&mut out);
+                write_u64(position, &mut out);
             }
             None => out.push(0),
         }
         match &self.pinned {
             Some(bundle) => {
                 out.push(1);
-                put_text(bundle, &mut out);
+                put_text(bundle, &mut out)?;
             }
             None => out.push(0),
         }
-        put_bytes(&self.request.to_bytes()?, &mut out);
+        put_bytes(&self.request.to_bytes()?, &mut out)?;
         Ok(out)
     }
 
@@ -295,15 +291,15 @@ impl KernelCause {
         match self {
             Self::Move { position } => {
                 out.push(b'm');
-                position.encode(out);
+                write_u64(position, out);
             }
             Self::Period { period } => {
                 out.push(b'p');
-                period.encode(out);
+                write_u64(period, out);
             }
             Self::GiveUp { arming } => {
                 out.push(b'g');
-                arming.encode(out);
+                write_u64(arming, out);
             }
             Self::Claim => out.push(b'c'),
         }
@@ -398,6 +394,8 @@ pub struct NeededClaim {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RefusedFor {
     UndeclaredAction,
+    /// The request names an id no record can have (S-IR-05), and no store was asked.
+    InvalidId,
     /// The action's schema refused the input, before the step.
     BadInput {
         why: String,
@@ -490,81 +488,87 @@ impl From<Refusal> for RefusedFor {
 }
 
 impl RefusedFor {
-    fn write(&self, out: &mut Vec<u8>) {
-        let (tag, name, text) = match self {
-            Self::UndeclaredAction => (b'u', None, None),
-            Self::BadInput { why } => (b'i', None, Some(why)),
-            Self::RecordExists => (b'e', None, None),
-            Self::NoSuchRecord => (b'n', None, None),
-            Self::WrongStatus => (b's', None, None),
-            Self::Guard { sentence } => (b'g', None, Some(&sentence.0)),
-            Self::NoSuchChild { record } => (b'c', Some(record), None),
-            Self::ChildExists { record } => (b'x', Some(record), None),
-            Self::RuleBroken { rule, sentence } => (b'r', Some(rule), Some(&sentence.0)),
-            Self::RuleUnreadable { rule, why } => (b'R', Some(rule), Some(why)),
-            Self::EffectCannotApply { effect } => (b'E', Some(effect), None),
-            Self::CouldNotRun { why } => (b'f', None, Some(why)),
-            Self::DispatchTransient => (b'D', None, None),
+    fn write(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        let (tag, name, text, sentence) = match self {
+            Self::UndeclaredAction => (b'u', None, None, None),
+            Self::InvalidId => (b'v', None, None, None),
+            Self::BadInput { why } => (b'i', None, Some(why), None),
+            Self::RecordExists => (b'e', None, None, None),
+            Self::NoSuchRecord => (b'n', None, None, None),
+            Self::WrongStatus => (b's', None, None, None),
+            Self::Guard { sentence } => (b'g', None, None, Some(sentence)),
+            Self::NoSuchChild { record } => (b'c', Some(record), None, None),
+            Self::ChildExists { record } => (b'x', Some(record), None, None),
+            Self::RuleBroken { rule, sentence } => (b'r', Some(rule), None, Some(sentence)),
+            Self::RuleUnreadable { rule, why } => (b'R', Some(rule), Some(why), None),
+            Self::EffectCannotApply { effect } => (b'E', Some(effect), None, None),
+            Self::CouldNotRun { why } => (b'f', None, Some(why), None),
+            Self::DispatchTransient => (b'D', None, None, None),
             Self::NeedsClaims {
                 epoch,
                 position,
                 claims,
             } => {
                 out.push(b'N');
-                epoch.encode(out);
-                position.encode(out);
+                write_u64(*epoch, out);
+                write_u64(*position, out);
                 put_count(claims.len(), out);
                 for one in claims {
-                    put_text(one.claim.as_str(), out);
-                    put_text(&one.holder, out);
-                    put_text(one.record.as_str(), out);
-                    put_text(one.key.as_str(), out);
-                    put_bytes(&one.slot.0, out);
+                    put_text(one.claim.as_str(), out)?;
+                    put_text(&one.holder, out)?;
+                    put_text(one.record.as_str(), out)?;
+                    put_text(one.key.as_str(), out)?;
+                    put_bytes(&one.slot.0, out)?;
                 }
-                return;
+                return Ok(());
             }
             Self::KeyHeld { key, by } => {
                 out.push(b'H');
-                put_text(key.as_str(), out);
+                put_text(key.as_str(), out)?;
                 match by {
                     Some(by) => {
                         out.push(1);
-                        put_text(by.as_str(), out);
+                        put_text(by.as_str(), out)?;
                     }
                     None => out.push(0),
                 }
-                return;
+                return Ok(());
             }
-            Self::PolicyRefused => (b'p', None, None),
-            Self::EngineError { why } => (b'P', None, Some(why)),
-            Self::NoKey => (b'K', None, None),
-            Self::KeyConflict => (b'C', None, None),
-            Self::RecordMoved => (b'M', None, None),
+            Self::PolicyRefused => (b'p', None, None, None),
+            Self::EngineError { why } => (b'P', None, Some(why), None),
+            Self::NoKey => (b'K', None, None, None),
+            Self::KeyConflict => (b'C', None, None, None),
+            Self::RecordMoved => (b'M', None, None, None),
         };
         out.push(tag);
         if let Some(name) = name {
-            put_text(name.as_str(), out);
+            write(name, out)?;
         }
         if let Some(text) = text {
-            put_text(text, out);
+            put_text(text, out)?;
         }
+        if let Some(sentence) = sentence {
+            write(&sentence.0, out)?;
+        }
+        Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
         Ok(match reader.byte()? {
             b'u' => Self::UndeclaredAction,
+            b'v' => Self::InvalidId,
             b'i' => Self::BadInput { why: reader.text()? },
             b'e' => Self::RecordExists,
             b'n' => Self::NoSuchRecord,
             b's' => Self::WrongStatus,
             b'g' => Self::Guard {
-                sentence: Sentence(reader.text()?),
+                sentence: Sentence(reader.read()?),
             },
             b'c' => Self::NoSuchChild { record: reader.name()? },
             b'x' => Self::ChildExists { record: reader.name()? },
             b'r' => Self::RuleBroken {
                 rule: reader.name()?,
-                sentence: Sentence(reader.text()?),
+                sentence: Sentence(reader.read()?),
             },
             b'R' => Self::RuleUnreadable {
                 rule: reader.name()?,
@@ -648,30 +652,34 @@ impl MoveReply {
 impl MoveReply {
     /// Its form. A refusal says after its reason the last position of the log it was decided on, if the log
     /// holds any, since it filled none of its own.
-    pub fn to_bytes(&self, decided_on: Option<u64>) -> Vec<u8> {
+    pub fn to_bytes(&self, decided_on: Option<u64>) -> Result<Vec<u8>, MachineError> {
         self.telling(decided_on, None)
     }
 
     /// Its form, with what a refused caller reads (S-POLICY-06).
-    pub(crate) fn telling(&self, decided_on: Option<u64>, told: Option<&TypedRefusal>) -> Vec<u8> {
+    pub(crate) fn telling(
+        &self,
+        decided_on: Option<u64>,
+        told: Option<&TypedRefusal>,
+    ) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
         match self {
             Self::Refused { reason } => {
                 out.push(b'r');
-                reason.write(&mut out);
+                reason.write(&mut out)?;
                 put_position(decided_on, &mut out);
-                put_told(told, &mut out);
+                put_told(told, &mut out)?;
             }
             Self::Applied { position } => {
                 out.push(b'a');
-                position.encode(&mut out);
+                write_u64(*position, &mut out);
             }
             Self::Replayed { position } => {
                 out.push(b'p');
-                position.encode(&mut out);
+                write_u64(*position, &mut out);
             }
         }
-        out
+        Ok(out)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
@@ -743,15 +751,15 @@ pub enum CommitKey {
 /*@ } @*/
 
 impl CommitKey {
-    pub(crate) fn put(&self, out: &mut Vec<u8>) {
+    pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::Caller(key) => {
                 out.push(b'c');
-                put_text(key, out);
+                put_text(key, out)
             }
             Self::Kernel(key) => {
                 out.push(b'k');
-                put_bytes(key, out);
+                put_bytes(key, out)
             }
         }
     }
@@ -816,17 +824,18 @@ pub struct MessageOutcome {
 /*@ } @*/
 
 impl MessageOutcome {
-    fn put(&self, out: &mut Vec<u8>) {
-        self.sent_at.encode(out);
-        self.step.encode(out);
+    fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        write_u64(self.sent_at, out);
+        write_u64(self.step, out);
         match &self.ended {
             MessageEnded::Applied => out.push(b'a'),
             MessageEnded::Refused { reason } => {
                 out.push(b'r');
-                reason.write(out);
+                reason.write(out)?;
             }
             MessageEnded::Unknown => out.push(b'u'),
         }
+        Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
@@ -958,57 +967,57 @@ impl CommitRecord {
     /// else or later.
     pub fn to_row(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
-        put_schema_version(&mut out);
-        self.position.encode(&mut out);
-        put_text(self.action.as_str(), &mut out);
+        put_schema_version(&mut out)?;
+        write_u64(self.position, &mut out);
+        write(&self.action, &mut out)?;
         self.cause.put(&mut out);
-        write_value(&Value::Principal(self.principal.clone()), &mut out)?;
-        write_value(&Value::Time(self.commit_time.clone()), &mut out)?;
+        write(&self.principal, &mut out)?;
+        write(&self.commit_time, &mut out)?;
         put_count(self.written.len(), &mut out);
         for written in &self.written {
-            put_text(written.record.as_str(), &mut out);
-            put_text(written.id.as_str(), &mut out);
-            write_value(&Value::Record(written.fields.clone()), &mut out)?;
+            write(&written.record, &mut out)?;
+            write(&written.id, &mut out)?;
+            write_value(&Value::Record(written.fields.clone().into()), &mut out)?;
         }
-        self.key.put(&mut out);
-        put_bytes(&self.params_digest, &mut out);
-        put_text(&self.bundle, &mut out);
-        self.control_position.encode(&mut out);
-        PlatformPosition::put(&self.platform_positions, &mut out);
+        self.key.put(&mut out)?;
+        put_bytes(&self.params_digest, &mut out)?;
+        put_text(&self.bundle, &mut out)?;
+        write_u64(self.control_position, &mut out);
+        PlatformPosition::put(&self.platform_positions, &mut out)?;
         put_count(self.follow_ons.len(), &mut out);
         for follow_on in &self.follow_ons {
             write_follow_on(follow_on, &mut out)?;
         }
         put_count(self.follow_on_keys.len(), &mut out);
         for key in &self.follow_on_keys {
-            key.put(&mut out);
+            key.put(&mut out)?;
         }
         write_optional(self.next_due.clone().map(Value::Time).as_ref(), &mut out)?;
-        put_bytes(&self.trace_context, &mut out);
+        put_bytes(&self.trace_context, &mut out)?;
         match &self.refused {
             Some(reason) => {
                 out.push(1);
-                reason.write(&mut out);
+                reason.write(&mut out)?;
             }
             None => out.push(0),
         }
         match &self.fired {
             Some(timer) => {
                 out.push(1);
-                put_text(timer.as_str(), &mut out);
+                write(timer, &mut out)?;
             }
             None => out.push(0),
         }
         put_position(self.caused_by, &mut out);
         put_count(self.claims.len(), &mut out);
         for fact in &self.claims {
-            fact.put(&mut out);
+            fact.put(&mut out)?;
         }
-        put_effects(&self.asked_effects, &self.effect_journal, &mut out);
+        put_effects(&self.asked_effects, &self.effect_journal, &mut out)?;
         match &self.message_outcome {
             Some(outcome) => {
                 out.push(1);
-                outcome.put(&mut out);
+                outcome.put(&mut out)?;
             }
             None => out.push(0),
         }
@@ -1023,12 +1032,8 @@ impl CommitRecord {
         let action = reader.name()?;
         let cause = CommitCause::read(&mut reader)?;
         let misread = |reading| MachineError::from(InputError::Malformed { reading });
-        let Value::Principal(principal) = read_value(&mut reader)? else {
-            return Err(misread("a commit's principal"));
-        };
-        let Value::Time(commit_time) = read_value(&mut reader)? else {
-            return Err(misread("a commit's time"));
-        };
+        let principal = reader.read()?;
+        let commit_time = reader.read()?;
         let mut written = Vec::new();
         for _ in 0..reader.number()? {
             let record = reader.name()?;
@@ -1036,7 +1041,11 @@ impl CommitRecord {
             let Value::Record(fields) = read_value(&mut reader)? else {
                 return Err(misread("a written record's fields"));
             };
-            written.push(WrittenRecord { record, id, fields });
+            written.push(WrittenRecord {
+                record,
+                id,
+                fields: fields.into_entries().into_iter().collect(),
+            });
         }
         let key = CommitKey::read(&mut reader)?;
         let params_digest = reader.bytes()?;
@@ -1412,13 +1421,13 @@ fn written_records(moved: &Moved) -> Result<Vec<WrittenRecord>, MachineError> {
             return Err(MachineError(format!(
                 "a move wrote a {} and left none at {}",
                 record.as_str(),
-                id.as_str()
+                id
             )));
         };
         written.push(WrittenRecord {
             record: record.clone(),
             id: id.clone(),
-            fields: fields.clone(),
+            fields,
         });
     }
     Ok(written)
@@ -1573,7 +1582,7 @@ fn of_claim(making: u8, claim: &ClaimId) -> (CommitKey, CommitCause) {
 /// Sets one claim's wake-up, a machine's own and in no commit's follow-ons: it decides nothing, and nothing about a
 /// claim rests on when it runs, as the model's `AskCheck` adds no record (S-COMMIT-04).
 fn wake_to_ask(wake: &ClaimWake, txn: &mut impl Txn) -> Result<(), MachineError> {
-    let (timer, fires) = (wake.name(), wake.to_bytes());
+    let (timer, fires) = (wake.name(), wake.to_bytes()?);
     let deadline_ms = &txn.now().saturating_add(CLAIM_CHECK_AFTER.value().0);
     txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
     Ok(())
@@ -1879,15 +1888,28 @@ impl MoveMachine {
         }
     }
 
+    /// The same of a move, whose record's actor has its id's name or the one the door gives it.
+    fn move_is_for_me(&self, request: &MoveRequest, what: &str) -> Result<(), MachineError> {
+        let (Some(me), Some(declared)) = (&self.own_name, self.table.app().action(&request.action)) else {
+            return Ok(());
+        };
+        if is_actor_of(me, self.table.app(), &declared.record, &request.record) {
+            return Ok(());
+        }
+        let named = request.record.as_str();
+        Err(MachineError(format!("{what} for {named} reached {me}")))
+    }
+
     /// The claims a move that gives these values needs at this epoch and position, each named by what its id is a
     /// digest of, so a task holding them can commit only as this very move at this very place (S-COMMIT-04).
     fn claims_needed(&self, request: &MoveRequest, keys: &KeyChanges, epoch: u64, position: u64) -> Vec<NeededClaim> {
-        let claiming = self.actor_of_move(request);
+        let named = self.actor_of_move(request);
+        let claiming = self.own_name.as_deref().unwrap_or_else(|| named.as_str());
         keys.gives
             .iter()
             .map(|given| NeededClaim {
                 claim: claim_id(ClaimParts {
-                    claiming: claiming.as_str(),
+                    claiming,
                     key: &request.key,
                     holder: &given.holder,
                     slot: &given.slot,
@@ -2062,11 +2084,11 @@ impl MoveMachine {
             EffectAsk::Next => {
                 let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
                 let work = log.effects.next_work(now, self.table.app());
-                Ok(Working {
+                Working {
                     epoch: txn.epoch(),
                     work,
                 }
-                .to_bytes())
+                .to_bytes()
             }
             EffectAsk::Begin { key, attempt, epoch } => self
                 .begin_attempt(position, log, &key, (attempt, epoch), txn)?
@@ -2303,7 +2325,7 @@ impl MoveMachine {
         let time_ms = seam_ms(&commit_time).unwrap_or(0);
         log.effects.journal(&journal, time_ms);
         log.wake_due = log.effects.wake_at(self.table.app());
-        let key = CommitKey::Kernel(effect_step_key(&effect.asked.key, step, attempt));
+        let key = CommitKey::Kernel(effect_step_key(&effect.asked.key, step, attempt)?);
         let mut stored = Stored::at(key, commit_time, log.next_due());
         stored.effect_journal = journal;
         stored.caused_by = Some(effect.position);
@@ -2345,7 +2367,7 @@ impl MoveMachine {
             record: effect.asked.record.clone(),
             input,
             principal: effect.principal.clone(),
-            key: effect_key_text(&effect_step_key(&effect.asked.key, b'o', 0)),
+            key: effect_key_text(&effect_step_key(&effect.asked.key, b'o', 0)?),
             trace_context: effect.trace_context.clone(),
             platform_positions: Vec::new(),
         };
@@ -2437,7 +2459,7 @@ impl MoveMachine {
         let reason = match &reply {
             MoveReply::Refused { reason } if !matches!(reason, RefusedFor::NeedsClaims { .. }) => reason,
             MoveReply::Refused { .. } | MoveReply::Applied { .. } | MoveReply::Replayed { .. } => {
-                return Ok(reply.to_bytes(decided_on));
+                return reply.to_bytes(decided_on);
             }
         };
         let app = self.table.app();
@@ -2451,7 +2473,7 @@ impl MoveMachine {
             None => (None, None),
         };
         let told = refusal::of_move(app, asked, reason, said.as_ref(), input);
-        Ok(reply.telling(decided_on, told.as_ref()))
+        reply.telling(decided_on, told.as_ref())
     }
 
     /// One page of a record's history (S-READ-05), of the log as this transaction sees it, which it leaves as it found
@@ -2578,7 +2600,7 @@ impl MoveMachine {
             claim: wake.claim.clone(),
             holder: wake.holder.clone(),
         };
-        txn.send(claiming, log.next_position, check.to_bytes());
+        txn.send(claiming, log.next_position, check.to_bytes()?);
         wake_to_ask(wake, txn)
     }
 
@@ -2598,7 +2620,7 @@ impl MoveMachine {
             claim: asked.claim.clone(),
             bound,
         };
-        txn.send(&asked.holder, log.next_position, ruling.to_bytes());
+        txn.send(&asked.holder, log.next_position, ruling.to_bytes()?);
         Ok(())
     }
 
@@ -2717,8 +2739,12 @@ pub(crate) fn append_platform_move(
 const PLATFORM: &str = "platform";
 
 /// The platform principal, which a kernel commit and a verified platform credential both act as.
-pub(crate) fn platform_principal() -> Principal {
-    Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None)
+pub(crate) fn platform_principal() -> Result<Principal, InputError> {
+    Ok(Principal::verified(
+        CallerKind::Platform,
+        OpaqueId::parse(PLATFORM)?,
+        None,
+    ))
 }
 
 /// What a commit the kernel makes on its own asks for: no action of an app and no record, as the platform. Its
@@ -2726,13 +2752,24 @@ pub(crate) fn platform_principal() -> Principal {
 pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
     Ok(MoveRequest {
         action: Name::parse(KERNEL_COMMIT_ACTION)?,
-        record: OpaqueId::new(String::new()),
+        record: OpaqueId::parse(PLATFORM)?,
         input: Vec::new(),
-        principal: platform_principal(),
+        principal: platform_principal()?,
         key: String::new(),
         trace_context,
         platform_positions: Vec::new(),
     })
+}
+
+/// Does this request, a move's or a read's, name an id no record can have? Both say after their kind and a name
+/// the text of the id they act on. Bytes that are no request at all are for the decoders to refuse.
+fn names_an_invalid_id(request: &[u8]) -> bool {
+    let mut reader = Reader::over(request);
+    let text = reader
+        .byte()
+        .and_then(|_| reader.name())
+        .and_then(|_| reader.read::<Text>());
+    matches!(text, Ok(text) if OpaqueId::parse(text.as_str()).is_err())
 }
 
 impl ActorMachine for MoveMachine {
@@ -2749,12 +2786,20 @@ impl ActorMachine for MoveMachine {
         let Some(record) = self.table.app().records.first() else {
             return Ok(());
         };
-        let read = ReadRequest {
-            record: record.name.clone(),
-            id: OpaqueId::new(actor.map_or_else(String::new, |actor| String::from(actor.actor().as_str()))),
-            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+        let id = OpaqueId::parse(actor.map_or("", |actor| actor.actor().as_str()));
+        let read = match id {
+            Ok(id) => {
+                let principal = platform_principal().map_err(|_| StartFailure::RecoveryFailed)?;
+                let record = record.name.clone();
+                self.run_read(&ReadRequest { record, id, principal }, txn)
+            }
+            // An id no record can have is absent, once the log it is absent from has read.
+            Err(_) => LogSoFar::read(self.table.app(), txn).and_then(|log| {
+                let position = log.last_position();
+                ReadReply::Absent { position }.to_bytes(None)
+            }),
         };
-        self.read_at_start = match self.run_read(&read, txn) {
+        self.read_at_start = match read {
             Err(why) => read_that_did_not_answer(&why, txn)?,
             Ok(reply) => match read_outcome("", CallEnded::Replied(&reply)) {
                 ReadOutcome::Found { .. } => Ok(ReadAnswer::Found),
@@ -2785,22 +2830,26 @@ impl ActorMachine for MoveMachine {
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
+            // An id no record can have is no outage: nothing holds it, and no store is asked (S-IR-05).
+            Some(b'r') if names_an_invalid_id(request) => ReadReply::Absent { position: None }.to_bytes(None),
             Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
             Some(b'd') => self.receive(request, txn),
             Some(b'o') => self.hear(request, txn),
             Some(b'h') => self.run_history(&HistoryRequest::from_bytes(request)?, txn),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
-                Ok(reply.to_bytes(None))
+                reply.to_bytes(None)
             }
-            Some(b'u') => Ok(self.decide_claim(&ClaimRequest::from_bytes(request)?, txn)?.to_bytes()),
+            Some(b'u') => Ok(self
+                .decide_claim(&ClaimRequest::from_bytes(request)?, txn)?
+                .to_bytes()?),
             Some(b'g') => {
                 let asked = GrantedMove::from_bytes(request)?;
-                self.is_for_me(self.actor_of_move(&asked.request).as_str(), "a granted move")?;
+                self.move_is_for_me(&asked.request, "a granted move")?;
                 let mut log = LogSoFar::read(self.table.app(), txn)?;
                 log.grants = asked.grants;
                 let (reply, decided_on) = self.run_write(log.next_position, log, &asked.request, None, txn)?;
-                Ok(reply.to_bytes(decided_on))
+                reply.to_bytes(decided_on)
             }
             Some(b'q') => {
                 self.rule_on_claim(&ClaimCheck::from_bytes(request)?, txn)?;
@@ -2811,6 +2860,10 @@ impl ActorMachine for MoveMachine {
                 Ok(Vec::new())
             }
             Some(b'e') => self.run_effect_ask(EffectAsk::from_bytes(request)?, txn),
+            _ if names_an_invalid_id(request) => MoveReply::Refused {
+                reason: RefusedFor::InvalidId,
+            }
+            .to_bytes(None),
             Some(b'c') => {
                 let asked = Conditional::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;

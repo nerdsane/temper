@@ -46,12 +46,12 @@ fn other_spellings(kind: &str) -> Vec<String> {
 
 pub fn run(seed: u64) -> Ending {
     let mut rng = Schedule::stream(seed, "one_action_has_one_spelling");
-    let ok = || Value::Text("ok".to_owned());
+    let ok = || Value::Text("ok".into());
     let mut moves = vec![
         move_named(&action_name(NOTE, STAMP), vec![], Ends::Applied),
         move_named(&action_name(NOTE, BANNED), vec![], Ends::PolicyRefused),
         tagged(vec![(LABEL, ok())], Ends::Applied),
-        tagged(vec![(LABEL, Value::Text("no".to_owned()))], Ends::PolicyRefused),
+        tagged(vec![(LABEL, Value::Text("no".into()))], Ends::PolicyRefused),
         tagged(vec![], Ends::BadInput),
         tagged(vec![(LABEL, Value::Int(Int::from_i128(1)))], Ends::BadInput),
         tagged(vec![(LABEL, ok()), ("label2", ok())], Ends::BadInput),

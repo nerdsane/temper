@@ -5,7 +5,7 @@
 //! value that is not of the type an operation needs stops the same way, typed.
 
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -18,7 +18,8 @@ use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{STAMP_NAMES, Stamp};
 use temper_ir::limits::{Count, MOVE_WORK};
 use temper_ir::schema::CheckedInput;
-use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
+use temper_ir::sorted::{SortedMap, SortedSet};
+use temper_ir::values::{Int, Name, Text, Time, Value};
 
 use crate::value_side::{Step, StepError, ValueSide};
 use crate::{calendar, integers};
@@ -76,7 +77,7 @@ fn as_bool(value: &Value, operation: &'static str) -> Step<bool> {
     Ok(*holds)
 }
 
-fn as_set<'v>(value: &'v Value, operation: &'static str) -> Step<&'v BTreeSet<Value>> {
+fn as_set<'v>(value: &'v Value, operation: &'static str) -> Step<&'v SortedSet<Value>> {
     let Value::Set(items) = value else {
         return wrong_type(operation);
     };
@@ -90,14 +91,14 @@ fn as_list<'v>(value: &'v Value, operation: &'static str) -> Step<&'v [Value]> {
     Ok(items)
 }
 
-fn as_map<'v>(value: &'v Value, operation: &'static str) -> Step<&'v BTreeMap<Value, Value>> {
+fn as_map<'v>(value: &'v Value, operation: &'static str) -> Step<&'v SortedMap<Value, Value>> {
     let Value::Map(entries) = value else {
         return wrong_type(operation);
     };
     Ok(entries)
 }
 
-fn as_record<'v>(value: &'v Value, operation: &'static str) -> Step<&'v BTreeMap<Name, Value>> {
+fn as_record<'v>(value: &'v Value, operation: &'static str) -> Step<&'v SortedMap<Name, Value>> {
     let Value::Record(fields) = value else {
         return wrong_type(operation);
     };
@@ -107,7 +108,9 @@ fn as_record<'v>(value: &'v Value, operation: &'static str) -> Step<&'v BTreeMap
 /// The items a bind or a fold runs over, in their order: a list's, or a set's in the values' order.
 fn items_of(over: &Value, operation: &'static str) -> Step<Vec<Value>> {
     if let Value::Set(items) = over {
-        return Ok(items.iter().cloned().collect());
+        let mut in_order: Vec<Value> = items.iter().cloned().collect();
+        in_order.sort();
+        return Ok(in_order);
     }
     let Value::List(items) = over else {
         return wrong_type(operation);
@@ -154,11 +157,11 @@ fn number_of_kind(number: Int, is_milliseconds: bool) -> Step<Value> {
 
 fn plain_text(value: &Value) -> String {
     match value {
-        Value::Text(text) => text.clone(),
+        Value::Text(text) => text.as_str().to_string(),
         Value::Bool(holds) => holds.to_string(),
         Value::Int(number) | Value::Milliseconds(number) | Value::Time(Time(number)) => integers::decimal(number),
         Value::Sum { variant, payload: None } => variant.as_str().to_string(),
-        Value::Id { id, .. } | Value::ForeignId { id, .. } | Value::User(id) => id.as_str().to_string(),
+        Value::Id { id, .. } | Value::ForeignId { id, .. } | Value::User(id) => id.to_string(),
         other @ (Value::Blob(_)
         | Value::Record(_)
         | Value::List(_)
@@ -204,7 +207,7 @@ impl OnValues<'_> {
         one: &'v Value,
         two: &'v Value,
         operation: &'static str,
-    ) -> Step<(&'v BTreeSet<Value>, &'v BTreeSet<Value>)> {
+    ) -> Step<(&'v SortedSet<Value>, &'v SortedSet<Value>)> {
         let (first, second) = (as_set(one, operation)?, as_set(two, operation)?);
         self.charge(first.len().saturating_add(second.len()))?;
         Ok((first, second))
@@ -534,7 +537,7 @@ impl ValueSide for OnValues<'_> {
 
     fn make_record(&mut self, fields: BTreeMap<Name, Value>) -> Step<Value> {
         self.charge(fields.len())?;
-        Ok(Value::Record(fields))
+        Ok(Value::Record(fields.into_iter().collect()))
     }
 
     fn field(&mut self, of: &Value, _record: &Name, field: &Name) -> Step<Value> {
@@ -596,17 +599,17 @@ impl ValueSide for OnValues<'_> {
         Err(StepError::NoMatchingArm)
     }
 
-    /// The id type's one constructor. Each part's length goes first, so that no two pairs of a parent
-    /// and a part give one id. No code reads an id back into its parts.
+    /// The id type's one constructor, `OpaqueId::child`. No code reads an id back into its parts.
     fn child_id(&mut self, parent: &Value, part: &Value) -> Step<Value> {
         let Value::Id { record, id } = parent else {
             return wrong_type("a child's parent id");
         };
         let part = plain_text(part);
-        self.charge(id.as_str().len().saturating_add(part.len()))?;
+        let child = id.child(&part).map_err(|_| StepError::NotAChildId)?;
+        self.charge(child.byte_length())?;
         Ok(Value::Id {
             record: record.clone(),
-            id: OpaqueId::new(format!("{}:{}{part}", id.as_str().len(), id.as_str())),
+            id: child,
         })
     }
 
@@ -629,7 +632,7 @@ impl ValueSide for OnValues<'_> {
         principal.person().cloned().map(Value::User).ok_or(StepError::NoPerson)
     }
 
-    fn format(&mut self, template: &str, values: Vec<Value>) -> Step<Value> {
+    fn format(&mut self, template: &Text, values: Vec<Value>) -> Step<Value> {
         let mut pieces = template.split("{}");
         let mut text = String::from(pieces.next().unwrap_or_default());
         let mut values = values.iter();
@@ -642,10 +645,10 @@ impl ValueSide for OnValues<'_> {
             return Err(StepError::FormatArguments);
         }
         self.charge(text.len())?;
-        Ok(Value::Text(text))
+        Ok(Value::Text(text.into()))
     }
 
-    fn cron_next(&mut self, _schedule: &str, _zone: &str, _after: &Value) -> Step<Value> {
+    fn cron_next(&mut self, _schedule: &Text, _zone: &Text, _after: &Value) -> Step<Value> {
         Err(StepError::NoCronFunction)
     }
 
@@ -654,7 +657,7 @@ impl ValueSide for OnValues<'_> {
             return wrong_type("a digest of text");
         };
         self.charge(text.len())?;
-        Ok(Value::Text(sha256(text.as_bytes()).hex()))
+        Ok(Value::Text(sha256(text.as_bytes()).hex().into()))
     }
 
     fn calendar(&mut self, part: CalendarPart, time: &Value) -> Step<Value> {

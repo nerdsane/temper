@@ -4,8 +4,15 @@
 //! neither constructor, and the loader refuses a spec that writes a principal.
 
 use alloc::boxed::Box;
+use alloc::vec::Vec;
 
+use crate::encoding::Canonical;
+use crate::errors::InputError;
+use crate::limits::DepthLeft;
 use crate::values::{Name, OpaqueId};
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 /*~ data { ~*/
 
@@ -31,6 +38,94 @@ pub struct Principal {
 }
 
 /*~ } ~*/
+
+impl Principal {
+    //@ /// Which kind of caller.
+    //@ pub closed spec fn caller_kind(&self) -> CallerKind { self.kind }
+    //@ /// Who, by an opaque id.
+    //@ pub closed spec fn caller_id(&self) -> OpaqueId { self.id }
+    //@ /// The person it acts for.
+    //@ pub closed spec fn caller_acts_for(&self) -> Option<OpaqueId> { self.acting_for }
+    //@ /// The agent kind it holds.
+    //@ pub closed spec fn caller_agent_kind(&self) -> Option<Box<Name>> { self.agent_kind }
+    //@ /// Only an agent acting for a person holds a kind, as the one constructor that gives one says.
+    //@ pub open spec fn holds_a_kind_rightly(&self) -> bool {
+    //@     self.caller_agent_kind() is Some ==> self.caller_kind() is AgentForPerson && self.caller_acts_for() is Some
+    //@ }
+}
+
+/// A boxed name's form is the name's. A principal holds its kind in a box so that a value stays small.
+impl Canonical for Box<Name> {
+    //@ open spec fn encoded(&self) -> Seq<u8> { (**self).encoded() }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { (**self).is_value(levels) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { (**self).same_as(&**other) }
+
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        (**self).encode(out, depth)
+    }
+
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let (name, next) = Name::decode(input, at, depth)?;
+        Ok((Box::new(name), next))
+    }
+}
+
+impl Canonical for Principal {
+    //@ open spec fn encoded(&self) -> Seq<u8> {
+    //@     self.caller_kind().encoded() + self.caller_id().encoded() + self.caller_acts_for().encoded() + self.caller_agent_kind().encoded()
+    //@ }
+    //@ open spec fn is_value(&self, levels: nat) -> bool {
+    //@     levels > 0 && self.caller_kind().is_value((levels - 1) as nat)
+    //@         && self.caller_id().is_value((levels - 1) as nat)
+    //@         && self.caller_acts_for().is_value((levels - 1) as nat)
+    //@         && self.caller_agent_kind().is_value((levels - 1) as nat)
+    //@         && self.holds_a_kind_rightly()
+    //@ }
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
+    //@     self.caller_kind().same_as(&other.caller_kind()) && self.caller_id().same_as(&other.caller_id())
+    //@         && self.caller_acts_for().same_as(&other.caller_acts_for())
+    //@         && self.caller_agent_kind().same_as(&other.caller_agent_kind())
+    //@ }
+
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        let below = crate::encoding::spent(depth.deeper())?;
+        self.kind.encode(out, below.child())?;
+        self.id.encode(out, below.child())?;
+        self.acting_for.encode(out, below.child())?;
+        self.agent_kind.encode(out, below.child())?;
+        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
+        Ok(())
+    }
+
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        //@ broadcast use crate::encoding::lemma_holds_at_both;
+        let below = crate::encoding::spent(depth.deeper())?;
+        let (kind, n1) = CallerKind::decode(input, at, below.child())?;
+        let (id, n2) = OpaqueId::decode(input, n1, below.child())?;
+        let (acting_for, n3) = Option::<OpaqueId>::decode(input, n2, below.child())?;
+        let (agent_kind, n4) = Option::<Box<Name>>::decode(input, n3, below.child())?;
+        //@ proof {
+        //@     crate::encoding::lemma_subrange_join(input@, at as int, n1 as int, n2 as int);
+        //@     crate::encoding::lemma_subrange_join(input@, at as int, n2 as int, n3 as int);
+        //@     crate::encoding::lemma_subrange_join(input@, at as int, n3 as int, n4 as int);
+        //@ }
+        // Only an agent acting for a person holds a kind: no constructor makes any other, so no bytes do.
+        if agent_kind.is_some() && !(matches!(kind, CallerKind::AgentForPerson) && acting_for.is_some()) {
+            return Err(InputError::Malformed { reading: "a principal" });
+        }
+        Ok((
+            Self {
+                kind,
+                id,
+                acting_for,
+                agent_kind,
+            },
+            n4,
+        ))
+    }
+}
+
+//@ } // verus!
 
 impl Principal {
     /// The kernel builds this once it has verified who is calling. This holds no agent kind.
@@ -74,6 +169,8 @@ impl Principal {
     }
 }
 
+//@ verus! {
+
 /*~ data { ~*/
 
 /// Why a move runs: a request, or the follow-on that started it.
@@ -88,6 +185,7 @@ pub enum Cause {
 }
 
 /*~ } ~*/
+//@ } // verus!
 
 /// The cause a library condition names: a skin reads a cause by its word and can write none (S-IR-04).
 pub fn cause_named(word: &str) -> Option<Cause> {

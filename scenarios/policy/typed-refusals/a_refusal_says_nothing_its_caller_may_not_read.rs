@@ -90,7 +90,7 @@ fn seed_load(run: &mut Script<Served>) {
                 action: name("Open"),
                 record: id(ticket),
                 input: vec![
-                    ("note".to_owned(), Value::Text(super::desk::THE_NOTE.to_owned())),
+                    ("note".to_owned(), Value::Text(super::desk::THE_NOTE.into())),
                     ("amount".to_owned(), int(THE_AMOUNT)),
                 ],
                 principal: who.clone(),

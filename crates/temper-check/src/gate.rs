@@ -19,6 +19,7 @@ use temper_ir::verdict_record::{Basis, PinnedTool, RuleVerdict, THIS_RELEASE, Ve
 use crate::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use crate::loader::{Admitted, BundleFile, LoadRefusal, load};
 use crate::loader_checks::Ceilings;
+use crate::loader_checks::raising::a_move_that_raises;
 use crate::sheet::{OffPathFindings, SheetFacts, policy_sheet};
 
 pub const PARSE: &str = "parse and type-check into canonical IR";
@@ -99,6 +100,9 @@ impl Judged {
 
 /// What comes after the first step, with what gives a bundle's rules their verdicts.
 fn judge_loaded(app: &App, rule_step: impl FnOnce(&App) -> Judged) -> Judged {
+    if let Some(raises) = a_move_that_raises(app) {
+        return Judged::stopped_at(RULE_VERDICTS, format!("{RULE_VERDICTS}: the raising proof: {raises:?}"));
+    }
     if !app.module_contracts.is_empty() {
         return Judged::stopped_at(MODULES, NO_MODULE_STEPS.to_string());
     }

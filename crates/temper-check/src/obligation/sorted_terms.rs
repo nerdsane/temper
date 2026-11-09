@@ -29,7 +29,8 @@ use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::{Record, STAMP_NAMES, Stamp};
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::schema::{InputSource, ServerSource};
-use temper_ir::values::{Name, Type, Value};
+use temper_ir::sorted::SortedMap;
+use temper_ir::values::{Name, Text, Type, Value};
 use temper_step::integers::decimal;
 use temper_step::interpret::Tables;
 use temper_step::value_side::{Step, StepError, ValueSide};
@@ -361,8 +362,8 @@ pub struct OnSortedTerms<'a> {
     /// Does the move's own record exist? It is known once a move's case is, and is asked otherwise.
     own: Option<(Name, bool)>,
     declared: Declarations,
-    sums: BTreeMap<String, BTreeMap<Name, Option<Type>>>,
-    records: BTreeMap<String, BTreeMap<Name, Type>>,
+    sums: BTreeMap<String, SortedMap<Name, Option<Type>>>,
+    records: BTreeMap<String, SortedMap<Name, Type>>,
     /// Whether what is read now can stop the move, which a rule's reading can't.
     in_a_move: bool,
     /// The conditions the path is under, innermost last. `None` is one this language can't write, or a binder's:
@@ -1596,11 +1597,11 @@ impl ValueSide for OnSortedTerms<'_> {
         Ok(Term::Written(self.applied("g_person_of", &[principal], &sort)))
     }
 
-    fn format(&mut self, _template: &str, _values: Vec<Term>) -> Step<Term> {
+    fn format(&mut self, _template: &Text, _values: Vec<Term>) -> Step<Term> {
         Ok(Term::Unknown)
     }
 
-    fn cron_next(&mut self, _schedule: &str, _zone: &str, _after: &Term) -> Step<Term> {
+    fn cron_next(&mut self, _schedule: &Text, _zone: &Text, _after: &Term) -> Step<Term> {
         Ok(Term::Unknown)
     }
 

@@ -17,7 +17,7 @@ use temper_ir::limits::{Bytes, Count, ISSUER_KEYS, PRESENTED_BYTES};
 use temper_ir::values::Value;
 
 use crate::keys::bytes_of_hex;
-use crate::platform::field_in;
+use crate::platform::part_in;
 
 const SCHEME: &str = "bearer";
 const ALGORITHM: &str = "ES256";
@@ -146,7 +146,7 @@ fn kid_of(key: &Value) -> Option<&str> {
     let Value::Record(parts) = key else {
         return None;
     };
-    let Value::Text(kid) = field_in(parts, part::KID)? else {
+    let Value::Text(kid) = part_in(parts, part::KID)? else {
         return None;
     };
     (!kid.trim().is_empty()).then_some(kid.as_str())
@@ -157,7 +157,7 @@ fn verifying_key_in(key: &Value) -> Option<VerifyingKey> {
     let Value::Record(parts) = key else {
         return None;
     };
-    let text_of = |wanted| match field_in(parts, wanted) {
+    let text_of = |wanted| match part_in(parts, wanted) {
         Some(Value::Text(text)) => Some(text.as_str()),
         _ => None,
     };
