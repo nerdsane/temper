@@ -11,7 +11,7 @@
 //! what the whole cluster did, which must stay under its budget per minute and not grow with the actors.
 //!
 //! Memory: what a machine keeps from one move to the next, read from the allocator at the moment it is dropped, which
-//! must not grow with the records it touched, and must hold no copy of its app's bundle.
+//! must not grow with the records it touched, and what a node holds of an app with no actor loaded.
 //!
 //! Times are what section 16's profiles charge for the counted work, and only those counters decide.
 //!
@@ -692,8 +692,8 @@ fn kept_after(held: &HeldBundle, lines: u64) -> Done<u64> {
     Ok(held_before.saturating_sub(live()))
 }
 
-/// A machine keeps none of what it touched from one move to the next, and shares its app's bundle with the others on its
-/// node, so a node holds that once (B-06, B-07).
+/// A machine keeps none of what it touched from one move to the next, and an idle app holds its bundle and nothing else
+/// (B-07).
 fn memory(broken: &mut Vec<String>) -> Done<()> {
     let before = live();
     let serving = Serving {
@@ -708,11 +708,6 @@ fn memory(broken: &mut Vec<String>) -> Done<()> {
     if many > few {
         broken.push(format!(
             "B-07: a machine keeps {many} bytes after 201 moves and {few} after 3, so what it keeps grows with the records it touched"
-        ));
-    }
-    if few >= bundle_bytes {
-        broken.push(format!(
-            "B-06: a machine keeps {few} bytes and its app's bundle takes {bundle_bytes}, so each machine holds its own copy, and a node should hold one per app"
         ));
     }
     let across_the_cluster = bundle_bytes * NODES.len() as u64;

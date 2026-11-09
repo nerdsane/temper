@@ -7,10 +7,12 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use temper_ir::encoding::Canonical;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{BOOT_ASK_AGAIN, BOOT_ASK_LASTS};
 use temper_ir::values::{Name, OpaqueId, Value};
 
+use crate::log::Reader;
 use crate::platform::{PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, field, key_named};
 use crate::{MachineError, Row, Txn};
 
@@ -67,24 +69,87 @@ impl StartRead {
     }
 }
 
+/// The transaction a start runs in: it reads what the host's does, counts what it read, and writes nothing, which a
+/// start hook's refuses anyway (S-CLUSTER-02).
+#[derive(Debug)]
+pub struct StartTxn<'a, T: Txn> {
+    txn: &'a mut T,
+    read: StartRead,
+}
+
+impl<'a, T: Txn> StartTxn<'a, T> {
+    /// A start, in this transaction.
+    pub fn over(txn: &'a mut T) -> Self {
+        Self {
+            txn,
+            read: StartRead::default(),
+        }
+    }
+
+    /// What it has read so far.
+    pub const fn read(&self) -> StartRead {
+        self.read
+    }
+}
+
+/// What a start that tries to write hears.
+fn a_start_writes_nothing() -> MachineError {
+    MachineError(String::from("a start writes nothing"))
+}
+
+impl<T: Txn> Txn for StartTxn<'_, T> {
+    fn now(&self) -> u64 {
+        self.txn.now()
+    }
+    fn epoch(&self) -> u64 {
+        self.txn.epoch()
+    }
+    fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
+        let row = self.txn.get(key)?;
+        self.read.read_row(row.as_ref().map_or(0, Vec::len));
+        Ok(row)
+    }
+    fn put(&mut self, _key: &[u8], _value: &[u8]) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
+    fn delete(&mut self, _key: &[u8]) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
+    fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
+        let rows = self.txn.list(prefix, start, most)?;
+        for (key, value) in &rows {
+            self.read.read_row(key.len().saturating_add(value.len()));
+        }
+        Ok(rows)
+    }
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
+    fn set_timer(&mut self, _name: &str, _deadline: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
+    fn cancel_timer(&mut self, _name: &str) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
+}
+
 /// How an instance says how its start went and what it read, to whoever runs its node.
 pub fn said_at_start(read: ReadAnswer, cost: StartRead) -> Vec<u8> {
     let mut said = vec![read.said()];
-    said.extend(cost.rows.to_be_bytes());
-    said.extend(cost.bytes.to_be_bytes());
+    cost.rows.encode(&mut said);
+    cost.bytes.encode(&mut said);
     said
 }
 
-/// What an instance said of a start that ended ready, if that is what this is.
+/// What an instance said of a start that ended ready, if that is what this is, which a failure's word is not.
 fn ready_said(said: &[u8]) -> Option<(ReadAnswer, StartRead)> {
     let (read, cost) = said.split_first()?;
-    let (rows, bytes) = cost.split_first_chunk::<8>()?;
-    let bytes: &[u8; 8] = bytes.try_into().ok()?;
-    let cost = StartRead {
-        rows: u64::from_be_bytes(*rows),
-        bytes: u64::from_be_bytes(*bytes),
-    };
-    Some((ReadAnswer::of_said(core::slice::from_ref(read))?, cost))
+    let mut reader = Reader::over(cost);
+    let rows = reader.number().ok()?;
+    let bytes = reader.number().ok()?;
+    reader.finished().ok()?;
+    Some((
+        ReadAnswer::of_said(core::slice::from_ref(read))?,
+        StartRead { rows, bytes },
+    ))
 }
 
 /// Why a start failed (S-TENANT-05). It fails only the actor it names, or the app if that actor is its control actor.

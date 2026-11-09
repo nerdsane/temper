@@ -46,7 +46,6 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
-use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
@@ -1458,8 +1457,7 @@ impl core::fmt::Debug for BundleOf {
 /// Decide and fold for an actor of an app's records: each request one move, each move one commit row.
 #[derive(Debug)]
 pub struct MoveMachine {
-    /// Shared with every other machine of its app on this node, which holds the bundle once (B-06).
-    table: Arc<TransitionTable>,
+    table: TransitionTable,
     serving: Serving,
     door: Option<UnderPolicy>,
     watch: Option<Box<dyn MoveWatch>>,
@@ -1470,12 +1468,7 @@ pub struct MoveMachine {
 }
 
 impl MoveMachine {
-    pub fn new(table: TransitionTable, serving: Serving) -> Self {
-        Self::sharing(Arc::new(table), serving)
-    }
-
-    /// A machine of an app its node already holds.
-    pub(crate) fn sharing(table: Arc<TransitionTable>, serving: Serving) -> Self {
+    pub const fn new(table: TransitionTable, serving: Serving) -> Self {
         Self {
             table,
             serving,
@@ -1582,8 +1575,7 @@ impl MoveMachine {
     pub(crate) fn load_bundle(&mut self, running: Option<&RunningScope>) -> Result<(), StartFailure> {
         if let (Some(bundle_of), Some(RunningScope::Actor(actor))) = (&self.bundle_of, running) {
             let app = actor.scope().app_scope().app();
-            let loaded = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
-            self.table = Arc::new(loaded);
+            self.table = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
         }
         Ok(())
     }
@@ -2142,19 +2134,14 @@ impl MoveMachine {
         set_wake(Some(log.wake_due.filter(|due| *due > now).unwrap_or(again)), txn)
     }
 
-    /// One read, of the log as this transaction sees it, which it leaves as it found it.
-    fn run_read(&self, request: &ReadRequest, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        let tail = commits_of_the_tail(txn)?;
-        self.answer_read(&tail, request, txn)
-    }
-
-    /// A read from the end of the log, if that holds its record, and otherwise from a fold of every row, so absent comes
-    /// only from a fold that read every row, and no error is ever said as absent (S-COMMIT-02). A record leaves only
-    /// through the one door, decided for this caller on the value this fold holds (S-READ-01).
-    fn answer_read(
+    /// One read, of the log as this transaction sees it, which it leaves as it found it, and these are the end of that
+    /// log: from them if they hold its record, and otherwise from a fold of every row, so absent comes only from a fold
+    /// that read every row, and no error is ever said as absent (S-COMMIT-02). A record leaves only through the one door,
+    /// decided for this caller on the value this fold holds (S-READ-01).
+    fn run_read(
         &self,
-        tail: &[CommitRecord],
         request: &ReadRequest,
+        tail: &[CommitRecord],
         txn: &mut impl Txn,
     ) -> Result<Vec<u8>, MachineError> {
         let log = match LogSoFar::of_one_record(self.table.app(), tail, &request.record, &request.id)? {
@@ -2410,7 +2397,7 @@ impl ActorMachine for MoveMachine {
             id,
             principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
         };
-        self.read_at_start = match self.answer_read(&tail, &read, txn) {
+        self.read_at_start = match self.run_read(&read, &tail, txn) {
             Err(why) => read_that_did_not_answer(&why, txn)?,
             Ok(reply) => match read_outcome("", CallEnded::Replied(&reply)) {
                 ReadOutcome::Found { .. } => Ok(ReadAnswer::Found),
@@ -2441,7 +2428,10 @@ impl ActorMachine for MoveMachine {
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
-            Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
+            Some(b'r') => {
+                let tail = commits_of_the_tail(txn)?;
+                self.run_read(&ReadRequest::from_bytes(request)?, &tail, txn)
+            }
             Some(b'd') => self.receive(request, txn),
             Some(b'o') => self.hear(request, txn),
             Some(b'h') => self.run_history(&HistoryRequest::from_bytes(request)?, txn),

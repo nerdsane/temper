@@ -742,4 +742,8 @@ pub const ACTOR_IDLE_PERIOD: Limit<Milliseconds> = Limit::new(
 );
 
 // An actor with a message pending wakes for it well inside its idle period, so its node never unloads it (S-CLUSTER-06).
-const _: [(); 1] = [(); if MESSAGE_COPY_WAIT.value().0 < ACTOR_IDLE_PERIOD.value().0 { 1 } else { 0 }];
+const _: [(); 1] = [(); if MESSAGE_COPY_WAIT.value().0 < ACTOR_IDLE_PERIOD.value().0 {
+    1
+} else {
+    0
+}];

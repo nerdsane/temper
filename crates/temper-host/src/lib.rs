@@ -12,7 +12,7 @@ use temperd_ownership::Now;
 
 use temper_kernel::scope::{InputError, RunningScope};
 use temper_kernel::served::NodeBundles;
-use temper_kernel::start::{StartRead, said_at_start};
+use temper_kernel::start::{StartRead, StartTxn, said_at_start};
 
 use crate::scope::{name_under, running_scope};
 
@@ -34,20 +34,13 @@ struct HandlerTxn<'a> {
     ctx: &'a mut Ctx,
     scope: Result<RunningScope, InputError>,
     now_ms: u64,
-    /// What this transaction has read.
-    read: StartRead,
 }
 
 impl<'a> HandlerTxn<'a> {
     fn new(ctx: &'a mut Ctx) -> Self {
         let now_ms = Now::sample().wall_ms;
         let scope = running_scope(ctx);
-        Self {
-            ctx,
-            scope,
-            now_ms,
-            read: StartRead::default(),
-        }
+        Self { ctx, scope, now_ms }
     }
 }
 
@@ -59,9 +52,7 @@ impl Txn for HandlerTxn<'_> {
         self.ctx.epoch()
     }
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
-        let row = self.ctx.get(key).map_err(MachineError)?;
-        self.read.read_row(row.as_ref().map_or(0, Vec::len));
-        Ok(row)
+        self.ctx.get(key).map_err(MachineError)
     }
     fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError> {
         self.ctx.put(key, value).map_err(MachineError)
@@ -70,15 +61,10 @@ impl Txn for HandlerTxn<'_> {
         self.ctx.delete(key).map_err(MachineError)
     }
     fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
-        let rows = self
-            .ctx
+        self.ctx
             .list_page(prefix, start, most)
             .map(|page| page.rows)
-            .map_err(MachineError)?;
-        for (key, value) in &rows {
-            self.read.read_row(key.len().saturating_add(value.len()));
-        }
-        Ok(rows)
+            .map_err(MachineError)
     }
     /// A name a machine writes is bare, and the handle says what it sits under.
     fn send(&mut self, to: &str, id: u64, body: Vec<u8>) {
@@ -107,12 +93,13 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         if let Ok(RunningScope::Actor(actor)) = &txn.scope {
             machine.serves(given.held(&actor.app()));
         }
-        machine.start(&mut txn).map_err(|e| e.0)?;
         let running = txn.scope.clone().ok();
+        let mut starting = StartTxn::over(&mut txn);
+        machine.start(&mut starting).map_err(|e| e.0)?;
         machine
-            .recovered(running.as_ref(), &mut txn)
+            .recovered(running.as_ref(), &mut starting)
             .map_err(|why| why.word().to_owned())?;
-        let start_read = txn.read;
+        let start_read = starting.read();
         Ok(Self { machine, start_read })
     }
     /// What this start's read through the read door came to, which is what its node reports it by.
