@@ -69,7 +69,7 @@ ulimit -c 0
 source_file=crates/temper-check/src/checker/verdict.rs
 # What the file's comments promise is part of this check. A change to it is a change to this line, which
 # needs Sesh's approval, so a promise can't be loosened by editing the code it speaks of.
-promises_pin=8e79a3942bc584e6f8693ba1834232da360f929709903e4b222e0e57187d1f42
+promises_pin=2b6a34eeaf41c1daaa03d83050a1949e88be3557c6af5aed3091a5f075357b8f
 promises="$(perl -0777 -ne 'print "$1\n" while m{/\*@(.*?)@\*/}gs' "$source_file")"
 if [ "$(printf '%s\n' "$promises" | sha256sum | cut -d' ' -f1)" != "$promises_pin" ]; then
     echo "small-checker: what $source_file promises is not what this check pins" >&2

@@ -19,6 +19,7 @@ use temper_check::obligation::{Asking, NoQuestion, obligations_of};
 use temper_ir::kinds::App;
 use temper_ir::limits::{Count, DESTINATION_DEADLINE_CEILING};
 use temper_ir::verdict_record::RuleOutcome;
+use temper_step::TransitionTable;
 use temper_step::terms::Terms;
 
 use crate::compare::Log;
@@ -27,6 +28,7 @@ const LAMPS: &str = "checks/explorer/gate_apps/lamps.qnt";
 const ALL_PROVEN: &str = "checks/explorer/gate_apps/all_proven.qnt";
 const EVERY_OPERATOR: &str = "checks/explorer/gate_apps/every_operator.qnt";
 const COUNTER: &str = "checks/admission-binary/app.qnt";
+const TALLIES: &str = "scenarios/kernel/quint-apps/texts/tallies.qnt";
 const REGISTRY: &str = "checks/kernel-generic/registry/registry.qnt";
 const FORMS: &str = "checks/quint-skin/forms/forms.qnt";
 const SHOP: &str = "checks/quint-skin/shop";
@@ -267,6 +269,39 @@ fn a_search_past_its_budget_says_so(tools: &Tools, log: &mut Log) -> Result<(), 
     Ok(())
 }
 
+/// A rule inside one actor that its search stopped short of, with no proof, is runtime-enforced, so the check it
+/// generates is all that stands in the way. `a_stopped_rule_refuses_every_move` holds that on the real machine. The same
+/// app is what it runs: here is what the real search and the real solvers make of it, which that scenario can't ask.
+fn a_rule_stopped_short_is_runtime_enforced(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let judged = judge(TALLIES, tools)?;
+    log.check(
+        judged.rules.len() == 2
+            && judged.rules.iter().all(|rule| {
+                rule.verdict.outcome == RuleOutcome::RuntimeEnforced
+                    && rule.ran_out.as_deref() == Some(&BudgetKind::StatesPerRule.to_string())
+            }),
+        format!(
+            "a rule false past its search's budget, with no proof, is runtime-enforced: {:?}",
+            judged
+                .rules
+                .iter()
+                .map(|rule| (rule.verdict.outcome.word(), rule.ran_out.clone()))
+                .collect::<Vec<_>>()
+        ),
+    );
+    let table = TransitionTable::new(app_of(TALLIES)?);
+    log.check(
+        judged.rules.iter().all(|rule| {
+            table
+                .checks()
+                .iter()
+                .any(|check| check.rule().as_str() == rule.verdict.rule)
+        }),
+        "and each generates its check, which every move runs",
+    );
+    Ok(())
+}
+
 /// A rule's proof is reused only for the same obligation, and that asks no solver.
 fn a_stored_proof_goes_with_its_obligation(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let app = app_of(ALL_PROVEN)?;
@@ -436,6 +471,7 @@ pub fn run(tools: &Tools, log: &mut Log) -> Result<(), String> {
     each_rule_ends_as_written(tools, log)?;
     names_a_solver_keeps_are_renamed(log)?;
     a_search_past_its_budget_says_so(tools, log)?;
+    a_rule_stopped_short_is_runtime_enforced(tools, log)?;
     a_stored_proof_goes_with_its_obligation(tools, log)?;
     the_gate_writes_each_verdict(tools, log)?;
     the_sides_of_the_step_agree(tools, log)

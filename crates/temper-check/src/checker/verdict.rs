@@ -123,7 +123,7 @@ pub fn verdict_of(facts: &Facts) -> Verdict /*@ named verdict @*/
         // The explorer goes first, and a run decides. A search that stopped on a budget found none and says nothing,
         // so a proof may speak, for any number of records, and nothing less than a finished search may.
         (verdict is Proven) ==> (facts.exploration is NoRunWithinItsBounds || facts.exploration is StoppedOnABudget),
-        (verdict is RuntimeEnforced) ==> (facts.exploration is NoRunWithinItsBounds),
+        (verdict is RuntimeEnforced) ==> (facts.exploration is NoRunWithinItsBounds || facts.exploration is StoppedOnABudget),
         // A run means the rule is false, and the refusal says so.
         (facts.exploration is FoundARun) ==> (verdict == Verdict::Rejected(RefusedAs::False)),
         // A liveness proof may assume only what the kernel does by itself.
@@ -139,8 +139,10 @@ pub fn verdict_of(facts: &Facts) -> Verdict /*@ named verdict @*/
         // And a proof that does all it should is worth what it says.
         (facts.proof is Accepted && (facts.exploration is NoRunWithinItsBounds || facts.exploration is StoppedOnABudget)
             && (facts.kind is Safety || facts.assumes is OnlyWhatTheKernelDoes)) ==> (verdict is Proven),
-        // A safety rule inside one actor, explored and unproven, is checked on every move instead.
-        (facts.kind is Safety && facts.reach is OneActor && facts.exploration is NoRunWithinItsBounds)
+        // A safety rule inside one actor, not shown false and unproven, is checked on every move instead, as every move
+        // checks it anyway (S-VERIFY-06). So a search that stopped on a budget doesn't stop this verdict either.
+        (facts.kind is Safety && facts.reach is OneActor
+            && (facts.exploration is NoRunWithinItsBounds || facts.exploration is StoppedOnABudget))
             ==> (verdict is Proven || verdict is RuntimeEnforced),
 @*/
 {
@@ -148,17 +150,19 @@ pub fn verdict_of(facts: &Facts) -> Verdict /*@ named verdict @*/
         return Verdict::Rejected(RefusedAs::False);
     }
     let accepted = matches!(facts.proof, ProofOutcome::Accepted(_));
-    let explored = matches!(facts.exploration, Exploration::NoRunWithinItsBounds);
-    let a_proof_may_speak = explored || matches!(facts.exploration, Exploration::StoppedOnABudget);
+    let no_run_yet = matches!(
+        facts.exploration,
+        Exploration::NoRunWithinItsBounds | Exploration::StoppedOnABudget
+    );
     let assumes_only_the_kernel = match facts.kind {
         RuleKind::Safety => true,
         RuleKind::Liveness => matches!(facts.assumes, Assumes::OnlyWhatTheKernelDoes),
     };
-    if accepted && a_proof_may_speak && assumes_only_the_kernel {
+    if accepted && no_run_yet && assumes_only_the_kernel {
         return Verdict::Proven;
     }
     match (facts.kind, facts.reach) {
-        (RuleKind::Safety, Reach::OneActor) if explored => Verdict::RuntimeEnforced,
+        (RuleKind::Safety, Reach::OneActor) if no_run_yet => Verdict::RuntimeEnforced,
         (RuleKind::Safety, Reach::AcrossActorsUncovered) if !accepted => {
             Verdict::Rejected(RefusedAs::NeedsCoordination)
         }
