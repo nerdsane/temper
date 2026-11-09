@@ -394,7 +394,7 @@ When the faults end the clocks come back to agreeing. A skew is the machine's an
 
 ### The floor
 
-Each heavy scenario's `enough` runs seeds until they have shown what it looks for, at least one and at most three, and fails on an assertion if the count per run is under its floor. They sit a little under what the worst three seeds in a row reach, so a seed that falls short takes another, and a fall that lasts fails.
+Each heavy scenario's `enough` runs seeds until they have shown what it looks for, at least one and at most three, or five for `timers_fire_once_under_heavy_load` on Sesh's ruling (finding 43), and fails on an assertion if the count per run is under its floor. They sit a little under what the worst three seeds in a row reach, so a seed that falls short takes another, and a fall that lasts fails.
 
 | Per run | `answers_hold_under_heavy_load` | `timers_fire_once_under_heavy_load` |
 |---|---|---|

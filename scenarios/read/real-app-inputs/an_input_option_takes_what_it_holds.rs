@@ -3,7 +3,8 @@
 //!
 //! An input key of the library's optional type takes a bare value of what it holds, as `Some`, beside `{"Some":<value>}`,
 //! `"None"` and leaving it out, since its type says which it is and UniKon's site sends options that way. The table's own
-//! forms read first, so `"None"` is `None` even where a text could be held. A bare value of another type is refused, an
+//! forms read first, but in an option of text a bare string is always that text, `"None"` included, so a person who types
+//! None doesn't lose it, and its `None` comes only by leaving the key out. A bare value of another type is refused, an
 //! option of an option takes only the stated form, what nests in a record or a list takes only the stated form, and `null`
 //! is no form of anything. A repeat is compared by what its caller sent, so the two forms of one value under one key are
 //! a conflict. On the way out a record says the table's form, whichever way it came in. All of that holds under the
@@ -64,8 +65,10 @@ fn taken() -> Vec<(&'static str, &'static str, Value)> {
         ("count", "7", some(int(7))),
         ("count", "-7", some(int(-7))),
         ("also_tag", r#""t2""#, some(tag("t2"))),
+        // A person who types None keeps it, and an option of any other type reads the table's form.
+        ("aside", r#""None""#, some(text("None"))),
+        ("also_tag", r#""None""#, none()),
         // The table's forms, which read first.
-        ("aside", r#""None""#, none()),
         ("aside", r#"{"Some":"a word"}"#, some(text("a word"))),
         ("count", r#"{"Some":7}"#, some(int(7))),
         ("count", r#""None""#, none()),
@@ -192,6 +195,22 @@ fn script(world: &mut World<SampleNode>, seed: u64) -> Result<(), Stop> {
         &body_with("count", "null"),
     );
     refused(&world.http_until_told(&null)?, "malformed_body", "a null for an option")?;
+
+    // A text option given the string "None" reads back as that text, and left out it reads back as none.
+    let typed = world.post(
+        &move_path(&app, NOTE, "typed", "write"),
+        Some(&ann),
+        &body_with("aside", r#""None""#),
+    );
+    goes(&world.http_until_told(&typed)?, "a text option given the string None")?;
+    let read = world.http_until_told(&read_of(&app, "typed", &ann))?;
+    goes(&read, "a person's read of what was typed")?;
+    let body = String::from_utf8_lossy(&read.body).into_owned();
+    if !body.contains(r#""aside":{"Some":"None"}"#) {
+        return Err(
+            format!("a text option given the string None should read back as that text, and says {body}").into(),
+        );
+    }
 
     // On the way out a record says the table's form, whichever way it came in.
     let amended = world.post(&amend, Some(&ann), r#"{"aside":"a word"}"#);
