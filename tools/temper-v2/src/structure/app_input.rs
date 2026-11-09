@@ -228,6 +228,11 @@ const TYPED_FORM_CRATE: &str = "temper_ir";
 const DEPTH: &str = "DepthLeft";
 /// What builds a workspace crate with its MIR.
 const WITH_MIR: &str = "tools/temper-v2/src/structure/rustc-with-mir";
+/// What `checks/crates.txt` says of the one crate with one `unsafe` call, which `checks/49-one-unsafe-call` holds to that.
+const ONE_UNSAFE_CALL: &str = "one-unsafe-call";
+/// What [`crashes`] says of one, and of the `#[expect]` that lets it through.
+const UNSAFE_FOUND: &str = "unsafe code: kernel crates forbid it";
+const EXPECT_FOUND: &str = "expect panics on what an app gave it: return a typed error (temper_ir::errors)";
 /// The clippy lints C-03 holds at forbid level in the root manifest, past those of C-16.
 const FORBIDDEN_LINTS: [&str; 5] = [
     "arithmetic_side_effects",
@@ -267,6 +272,15 @@ fn check() -> Result<Vec<String>> {
     broken.extend(clippy_refusals(root, &kernel)?);
     for (member, file, scanned, source) in &sources {
         let mut found = crashes(scanned);
+        // Sesh's one exception, its one call and the one attribute that lets it through, read here as a word that can panic.
+        // A second of either is still a finding.
+        if member.may(ONE_UNSAFE_CALL) {
+            for allowed in [UNSAFE_FOUND, EXPECT_FOUND] {
+                if let Some(at) = found.iter().position(|line| line == allowed) {
+                    found.remove(at);
+                }
+            }
+        }
         // A crate on the pinned runtime answers its traits, which say `Result<_, String>`, and nothing
         // else in it may.
         let answers_the_runtime = runtime_trait_impls(&scanned.tokens);
@@ -422,7 +436,7 @@ fn crashes(scanned: &Scan) -> Vec<String> {
             ));
         }
         if token == "unsafe" {
-            found.push("unsafe code: kernel crates forbid it".to_string());
+            found.push(UNSAFE_FOUND.to_string());
         }
         // `let _ =` is clippy's. It says nothing of this form, which drops a failure just the same.
         let before = i.checked_sub(1).map_or("", |j| word(j));

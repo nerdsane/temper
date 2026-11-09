@@ -43,12 +43,14 @@ impl ExploreStep for Wide {
                     kind: RuleKind::Safety,
                     mentions: vec![0],
                     compares: vec![0],
+                    at_least: 0,
                 },
                 RuleFacts {
                     name: "first_field_stays_put".to_string(),
                     kind: RuleKind::Safety,
                     mentions: vec![0],
                     compares: vec![],
+                    at_least: 0,
                 },
             ],
         }

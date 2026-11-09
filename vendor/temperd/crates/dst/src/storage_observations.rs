@@ -220,7 +220,7 @@ impl StorageJournal {
                 if check {
                     self.add(n, Fact::CheckResponse { seq: req.sequence });
                 } else if matches!((&f.op, &f.result),
-                    (Operation::Put { key, bytes, .. }, Some(Response::Conflict))
+                    (Operation::Put { key, bytes, .. }, Some(Response::Conflict | Response::Contended))
                         if *key == owner_key(&self.actor)
                             && serde_json::from_slice::<Owner>(bytes)
                                 .is_ok_and(|o| o.holder.is_some()))
@@ -530,7 +530,7 @@ impl StorageJournal {
             (
                 IoId::Storage(_),
                 Operation::Put { key, .. },
-                Response::Stored { .. } | Response::Conflict,
+                Response::Stored { .. } | Response::Conflict | Response::Contended,
             ) => {
                 let file = self
                     .files
@@ -789,7 +789,7 @@ impl PipelineJournal {
             return Ok(());
         };
         match f.result.as_ref().ok_or("missing store result")? {
-            Response::Stored { .. } | Response::Conflict => {
+            Response::Stored { .. } | Response::Conflict | Response::Contended => {
                 let name = parse_key(&self.actor, key).ok_or("an upload with no file name")?;
                 self.add(PipeFact::UploadLand { t: name.txid });
             }
