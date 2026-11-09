@@ -5,17 +5,22 @@
 use crate::Entry;
 
 mod a_quint_app_does_what_its_text_says;
+mod held_logs;
 mod running;
 #[allow(clippy::type_complexity)]
 mod table_workload;
 mod texts;
+mod touring;
 mod watching;
 
 mod a_quint_apps_answers_survive_recovery;
 mod a_quint_apps_rules_hold_on_every_commit;
 mod a_quint_counter_runs_under_faults;
+mod a_quint_follow_on_goes_by_the_status_its_move_left;
 mod a_quint_fuse_past_any_deadline_gives_up;
 mod a_quint_guard_finds_a_child_by_its_id;
+mod a_quint_make_if_missing_on_a_record_there_changes_nothing;
+mod a_quint_make_lands_once_under_retries_and_crashes;
 mod a_quint_message_reaches_another_actor;
 mod a_quint_move_is_what_the_step_says;
 mod a_quint_registry_runs_under_faults;
@@ -27,6 +32,7 @@ mod a_stopped_rule_refuses_every_move;
 mod a_stored_bundle_runs_what_the_loader_made;
 mod a_verifier_no_kernel_ships_is_refused;
 mod an_admitting_verdict_holds_what_a_node_serves;
+mod two_quint_types_sharing_an_id_stay_two_records;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
@@ -96,5 +102,21 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "an_admitting_verdict_holds_what_a_node_serves",
         run: an_admitting_verdict_holds_what_a_node_serves::run,
+    },
+    Entry {
+        name: "a_quint_make_lands_once_under_retries_and_crashes",
+        run: a_quint_make_lands_once_under_retries_and_crashes::run,
+    },
+    Entry {
+        name: "a_quint_make_if_missing_on_a_record_there_changes_nothing",
+        run: a_quint_make_if_missing_on_a_record_there_changes_nothing::run,
+    },
+    Entry {
+        name: "two_quint_types_sharing_an_id_stay_two_records",
+        run: two_quint_types_sharing_an_id_stay_two_records::run,
+    },
+    Entry {
+        name: "a_quint_follow_on_goes_by_the_status_its_move_left",
+        run: a_quint_follow_on_goes_by_the_status_its_move_left::run,
     },
 ];
