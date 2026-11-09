@@ -1031,7 +1031,7 @@ impl<A: Actor> Executor<A> {
                     (Ok((change, said)), Some((actor, instance)))
                 }
                 Ok((_, Err(error)) | (Ok(Err(error)), _)) => (Err(error), None),
-                Ok((Err(Panicked(error)), _)) => (Err(error), None),
+                Ok((Err(Panicked(error)), _)) => (Err(run::hook_panicked(&error)), None),
                 Err(_) => (Err("the activation hook was cancelled".to_owned()), None),
             };
             let done = match result {

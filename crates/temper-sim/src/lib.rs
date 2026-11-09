@@ -45,7 +45,7 @@ use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{AppStatus, Holding, NodeStarts, OperatorConfig, StartReport, StartStatus, app_status_of};
-use temper_kernel::{MakesMachine, Row};
+use temper_kernel::{ActorMachine, MakesMachine, Row};
 pub use temperd_dst::exec::JobKind;
 use temperd_dst::exec::{ExecTuning, Op};
 use temperd_dst::messaging::MessagingTuning;
@@ -1031,6 +1031,8 @@ pub struct Sim<M: MakesMachine> {
     woke_late: BTreeMap<u64, usize>,
     /// What scenarios hear at the end of this transition.
     news: Vec<Event>,
+    /// What every node was started with, which its door reads too.
+    bundles: Arc<NodeBundles>,
     /// What each life of each node keeps of its starts. A boot starts its node's over.
     starts: BTreeMap<u64, NodeStarts>,
     /// The asks of the cluster's log out now, by call: the node, and its life, each was made on.
@@ -1145,6 +1147,7 @@ impl<M: MakesMachine> Sim<M> {
             outside_work: node_work::NodesWork::default(),
             confirmed_heard: vec![],
             taking_outside_turns: false,
+            bundles: Arc::new(NodeBundles::default()),
         };
         sim.cluster.record_outputs();
         // What every node is started with comes with no fault of its own: its program has it before it serves.
@@ -1168,9 +1171,11 @@ impl<M: MakesMachine> Sim<M> {
                 holds_any = true;
             }
         }
+        let held = Arc::new(held);
         if holds_any {
-            sim.cluster.start_nodes_with(Arc::new(held));
+            sim.cluster.start_nodes_with(Arc::clone(&held));
         }
+        sim.bundles = held;
         let lease_ms = [3_000, 10_000, 10_000, 20_000][Schedule::stream(seed, "lease").choose(4)];
         let timing = Timing {
             lease_ms,
@@ -1190,7 +1195,9 @@ impl<M: MakesMachine> Sim<M> {
         let engine = ExecTuning {
             scanner: true,
             seam: sim.options.seam,
-            start_after_snapshot: true,
+            // A real node's machine starts on its first snapshot. S-LOG-06's kit holds the host with a sample machine
+            // that doesn't, and stages a holder with its first snapshot on its way and a handler's file behind it.
+            start_after_snapshot: !sim.options.seam || <M::Machine as ActorMachine>::STARTS_ON_ITS_FIRST_SNAPSHOT,
             idle_ms: sim.options.idle_ms,
             log_limit_frames: sim.options.log_limit_frames,
             ..ExecTuning::default()
@@ -1306,7 +1313,8 @@ impl<M: MakesMachine> Sim<M> {
         }
         let keys = self.cluster.stored_keys(&name);
         let has_files = (!self.options.listings_fail).then(|| keys.iter().any(|key| parse_file_key(key).is_some()));
-        let told = match at_the_door::<M>(has_files, body, self.cluster.elapsed_ms()) {
+        let now_ms = self.cluster.elapsed_ms();
+        let told = match at_the_door::<M>(&self.bundles, mint_running(&name), has_files, body, now_ms) {
             AtTheDoor::ToTheActor => return self.send(from, actor, body, scenario),
             AtTheDoor::Answered(reply) => Ok(reply),
             AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
