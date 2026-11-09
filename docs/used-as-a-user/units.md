@@ -107,3 +107,70 @@ So, on one node: every answered move was in every later restore, from the same d
 ### The app and the script
 
 `idempotent-retries/jars.qnt` is the app as written, with its marked parts empty for the generator, and `idempotent-retries/use.sh` the script of the last run. From the root of a checkout, with docker and the bucket's image: `bash docs/used-as-a-user/idempotent-retries/use.sh`. It builds what it runs, and keeps its run under `~/user-ir/`.
+
+## authoring-pilot (B-15)
+
+9 November 2026, 20:24 to 20:42 UTC, on `workspace-temper-v2-8`, whose load was 107 to 122 on 16 threads, at `df51d385` (main merged in at about 20:20 UTC). An earlier run of the same at `b4ea14bc`, before main's evolution check for a first version landed, gave the same HTTP answers.
+
+**What the unit added, used from outside.** It added a way to measure whether an agent can write an app from a plain description: what a Quint author is told (the library's own text and one small app, `docs/AUTHORING-PILOT.md`, "What a Quint session is told"), one try through the real generator and the real admission (`checks/authoring-pilot/admit`, with `fill.rs`), three bundles fresh agents wrote, the sessions that wrote them, and the numbers the gate prints. So I did what a session does, as an agent writing an app from a plain description: wrote one of my own (`authoring-pilot/description.txt`, a shelf of books lent among friends) against the library's text and the small app, tried it through `admit`, and then served it, and the pilot's own `pages` bundle, on a real `temper-serve` over real HTTP. I am no fresh agent: I had read `docs/first-run/spec.qnt` and the pilot's `pages` bundle before writing, so my tries say nothing of B-15's numbers.
+
+**How it ran.** `cargo build -p temper-serve -p temper-admission` through `ws-run`, then `authoring-pilot/use.sh`: each app through `admit`, the same generator's whole form of it kept to propose, a SeaweedFS bucket in docker by the digest `checks/44-serve-runs` pins, keys made for the run and never printed, `tools/first-run/token.py` for credentials, and one life of the node started with `--stores` and no `--app`, as `tools/first-run/run.sh` starts its first. Each app is a new app of one tenant: `temper-admission` writes its verdict to the app's store and the owner's `POST /apps/<id>/bundles` deploys it to the running node. `una` and `ben` are people, and `agent` is an agent for `una`. The whole of what it printed is `authoring-pilot/run-df51d385.txt`.
+
+### The tries, through `checks/authoring-pilot/admit`
+
+| Tried | Answer |
+|---|---|
+| `books.qnt`, my first try | `admission: admitted`, `moves=4 moves_with_modules=0 rules=0`. No refusal, so one try |
+| `books-rules.qnt`, the same with the one rule its description could hold, "a book's loans are never below zero" | at `df51d385`: `admission: admitted`, `rule loans_never_negative proven`, `bound ... explored to depth 51: 1508 states, 15000 moves tried; cvc5 6511 z3 8816 checker 47; ran out of states per rule`. At `b4ea14bc`: `admission: refused ...: the evolution check against stored records: it has not landed`, with the same rule proven |
+| The pilot's `pages` | `admission: admitted`, as `checks/83-authoring-pilot` holds |
+| `pages-readable.qnt`: the pilot's `pages` with one statement added, `Permit CallerPerson ReadsOf Page AllFields` | `admission: admitted` |
+| `python3 -I checks/authoring-pilot/sessions.py report` | the six `judged elsewhere: authoring-pilot: ...` lines of `ratchet.txt`, as `docs/AUTHORING-PILOT.md` gives them |
+
+### My app, `shelf`, over HTTP
+
+| Tried | Answer |
+|---|---|
+| Admission into the app's store, then `POST /apps/<id>/bundles` as `una` | `admitted 64b367c6...`; `200 {"bundle":"64b367c6...","position":3,"nodes_confirmed":true}` |
+| `GET .../$metadata` | `200`, the `Book` entity with `status`, `title`, `loans` (`Edm.Decimal`), `borrower` (`Edm.Untyped`) and the four actions |
+| `Book('dune')/App.add {"title":"Dune"}` as `una` | `200 ... "position":0, "mark":"recorded"` |
+| `Book('blank')/App.add {"title":""}` | `422 {"code":"guard","why":"A book needs a title.", ... "printed":"(input title != )"}` |
+| `App.add` as `agent` | `403 not_allowed`, `"words":"Refused by the app's policy, where no statement permits it; a person would pass. ..."` |
+| `App.borrow` as `agent`, key `borrow-1`; the read as `una`, then as `agent` | `200` at position 1; both reads `"status":"Lent","loans":1,"borrower":{"Some":"ab6635c2..."}` |
+| Key `borrow-1` again | `200 ... "position":1,"mark":"replayed"` |
+| `App.give_back` as `agent` | `403 not_allowed`, a person would pass |
+| `App.give_back` as `ben` | `422 {"code":"guard","why":"Only the borrower can give this book back.", ...}` |
+| `App.retire` as `una` while lent | `409 {"code":"wrong_status", ... "statuses":["OnShelf"]}` |
+| `App.give_back` as `una`, whose agent borrowed it; the read | `200` at position 2; `"status":"OnShelf","loans":1,"borrower":"None"` |
+| `App.borrow` as `ben`; the read; `App.give_back` as `ben` | `200` at 3; `"loans":2`, another borrower; `200` at 4 |
+| `App.retire` as `una`; `App.borrow` as `ben`; the read | `200` at 5; `409 wrong_status`; `"status":"Retired","loans":2` |
+| `Book('nowhere')/App.borrow` | `404 {"code":"no_such_record", ...}` |
+| No credential, a read and a move | `401 {"code":"no_credential"}` each |
+
+So the app I wrote from my description did what the description says, on every line of it I tried.
+
+### The pilot's `pages`, over HTTP, and the same with a read statement
+
+| Tried | Answer |
+|---|---|
+| Both deployed, `nodes_confirmed:true`; `Page('db')/App.raise` as `una` in each | `200` at position 0 in each |
+| `GET Page('db')` in the pilot's bundle, as `una`, the person who raised it | `403 {"code":"not_allowed","refused_by":{"kind":"no_statement"},"would_pass":{"kind":"nothing"}, ... "nothing in this version would pass"}`, and the same at 330 s and 630 s. The bundle has no read statement, so no caller can read a page, and neither has the small app every session is shown |
+| The same read in the copy | `200 ... "level":0,"status":"Waiting","handler":"None"` |
+| `Page('web')`: raise and acknowledge as `agent`; resolve as `agent`; as `ben`; as `una`; acknowledge again | `200`, `200`; `403` a person would pass; `422 "Only the handler can resolve this page."`; `200`; `409 wrong_status` |
+| `App.escalate` on the copy's page as `una`, then with the platform's credential | `403` "the platform would pass"; `403 {"code":"not_allowed"}` |
+| The copy's `Page('db')` at 330 s, nobody having acknowledged it | `200 ... "position":1, ... "level":0,"status":"Waiting"`, `updated` the same as `created`: something committed at position 1 and wrote no field |
+| The same at 630 s | the same, still position 1: no second fire |
+| Acknowledge in each; the copy's read | `200` at position 2 in each; `"status":"Acknowledged","level":0` |
+
+So `pages`, which the pilot counts as passed in 3 sessions of 3, never escalates on a real node: its escalation's fire takes a position and changes nothing, and nothing arms it again. That is what `docs/AUTHORING-PILOT.md` says a scratch scenario saw ("the fire committed as `PolicyRefused`"), now on a real node. The node's log has a `said` line for each request's move and none for the fire, so from outside the only sign is a position that moved.
+
+### What `docs/` doesn't say, and what didn't run
+
+- **What an author reads.** `docs/` has no author's guide. `docs/AUTHORING-PILOT.md` names what a session is told, the library's text in `crates/temper-quint/src/library.rs` and `checks/explorer/gate_apps/all_proven.qnt`, and I read those. How to run one try is only in the header of `checks/authoring-pilot/admit`, and the generator a user can run is the `fill` that `admit` builds under `target/checks/83-authoring-pilot/`, since `temper-bundle` isn't on main.
+- **Who a fire acts as.** Nothing in the library's text says a timer's move goes through the policy as the principal of the commit that armed it. Nothing I was given says how to write a page that escalates, and I didn't try one.
+- **Reads.** Nothing an author is told says a record with no read statement can be read by no one. The small app has none. `docs/AUTHORING-PILOT.md` says the three pilot bundles "looked right" against their descriptions except for `orders`' lines, and `pages` has no read statement. I added mine because `docs/first-run/spec.qnt` has one.
+- **A rule.** At `df51d385` a bundle with a rule is admitted. `docs/AUTHORING-PILOT.md` ("passing means ... admission stops only at the evolution check, which has not landed", "Admission's later steps") and its row in `docs/NOT-WIRED.md` ("every bundle with a rule stops at the evolution check") still say it is refused. `sessions.py` already waits on the vacuity and seed checks instead. And what `sessions.py` tells a session of the plain set, "The gate can admit an app with no rule and no module today", is no longer the whole story.
+- **Didn't run.** `sessions.py run`, which needs `claude` on the laptop and money. `docs/NOT-WIRED.md`'s row `checks/authoring-pilot/sessions.py` says nothing runs it again. Also `orders` and `leave` on a node, any fault, more than one node, and a restart.
+
+### The apps and the script
+
+`authoring-pilot/description.txt` is my app's description, `books.qnt` the app as I wrote it, with its marked parts empty for the generator, and `books-rules.qnt` the same with its rule. `pages-readable.qnt` is the pilot's `pages` with one statement added. `use.sh` is the script of the run, from the root of a checkout with both programs built, with docker and the bucket's image: `bash docs/used-as-a-user/authoring-pilot/use.sh docs/used-as-a-user/authoring-pilot/books.qnt docs/used-as-a-user/authoring-pilot/books-rules.qnt`. It keeps its run under `~/user-authoring-pilot/`.
