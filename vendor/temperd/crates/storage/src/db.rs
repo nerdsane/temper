@@ -395,6 +395,13 @@ impl Writer {
             read_only: false,
         })
     }
+    /// What this connection has cached goes, so that its next read is of the disk. Nothing but what a read would
+    /// put back is lost, and a transaction it is in the middle of keeps the pages it needs.
+    pub fn forget_cached_pages(&mut self) -> Result {
+        self.connection
+            .execute_batch("PRAGMA shrink_memory")
+            .map_err(text)
+    }
     /// Reads with no transaction and no write lock. Anything that would change state
     /// returns an error. An activation hook uses this: it runs on every rebuild, and a
     /// rebuild must leave state as it was.

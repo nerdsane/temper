@@ -1,18 +1,25 @@
 //! The checks a run of any loaded app holds, on every transition, inside each node. They read what they compare from
 //! the run itself: what was sent from each call, and what a commit is from a log. Each commit a node's log shows
-//! must be what the one step says of that move on the records before it; the app's own rules, read off its table,
-//! must hold of what it leaves; every commit an answer named must be in every later restore; and a repeat must get
-//! its first receipt. A refusal is held to the step too, on the records the reply says it was decided on, unless what
-//! decides it reads the clock, whose reading on that holder no one here can know.
+//! must be what the one step and the app's real door say of that move on the records before it; the app's own rules,
+//! read off its table, must hold of what it leaves; every commit an answer named must be in every later restore; and
+//! a repeat must get its first receipt. A refusal is held to them too, on the records the reply says it was decided
+//! on, unless what decides it reads the clock, whose reading on that holder no one here can know, or the door decided
+//! it on rows a guard reads before it runs, which the step doesn't ask about.
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::Cause;
+use temper_ir::limits::POLICY_WORK;
 use temper_ir::schema::ServerValues;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, KernelCause, MoveReply, MoveRequest, RefusedFor};
 use temper_kernel::log::{LOG_PREFIX, log_key};
+use temper_kernel::policy::{Authority, PolicyDoor, PolicyRequest};
+use temper_policy::CedarDoor;
 use temper_sim::{Event, NodeView, Scenario, World};
+use temper_step::authorized::{
+    Authorized, AuthorizedMove, NotAuthorized, PolicySide, WriteAsked, WriteRecord, through_the_door,
+};
 use temper_step::interpret::Tables;
 use temper_step::one_move::{rule_reads_true, step_rule_reads_true};
 use temper_step::rule_checks::CheckOver;
@@ -38,13 +45,13 @@ impl Fold {
             let table = self
                 .tables
                 .entry(written.record.clone())
-                .or_insert_with(|| Value::Map(BTreeMap::new()));
+                .or_insert_with(|| Value::Map(Default::default()));
             if let Value::Map(rows) = table {
                 let id = Value::Id {
                     record: written.record.clone(),
                     id: written.id.clone(),
                 };
-                rows.insert(id, Value::Record(written.fields.clone()));
+                rows.insert(id, Value::Record(written.fields.clone().into()));
             }
         }
         self.last_time = Some(commit.commit_time.clone());
@@ -85,10 +92,22 @@ pub struct Seen {
     pub actions: BTreeSet<Name>,
 }
 
+/// The real door over the app's own statements, as the machine's is: what the step applies goes through it here too.
+#[derive(Debug)]
+struct TheDoor(CedarDoor);
+
+impl PolicySide for TheDoor {
+    fn authorize(&self, asked: &WriteAsked<'_>) -> Result<Authorized<WriteRecord>, NotAuthorized> {
+        self.0
+            .authorize(&PolicyRequest::for_write(asked, &Authority::default()), asked.position)
+    }
+}
+
 /// The checks of one run.
 #[derive(Debug)]
 pub struct Watching {
     table: TransitionTable,
+    door: TheDoor,
     /// The actions a refusal of which depends on the clock, and whether any rule reads it.
     clocked: BTreeSet<Name>,
     rules_read_the_clock: bool,
@@ -128,6 +147,7 @@ impl Watching {
         let clocked = clocked.map(|action| action.name.clone()).collect();
         let rules_read_the_clock = says_the_clock(format!("{:?}", app.rules));
         Self {
+            door: TheDoor(CedarDoor::new(&app, POLICY_WORK.value())),
             table: TransitionTable::new(app.clone()),
             clocked,
             rules_read_the_clock,
@@ -152,7 +172,7 @@ impl Watching {
         self.answered.keys().all(|actor| self.restored.contains(actor))
     }
 
-    /// What the one step makes of this request on these records.
+    /// What the one step makes of this request on these records, and what the app's door says of what it applies.
     fn step_says(
         &self,
         request: &MoveRequest,
@@ -183,7 +203,12 @@ impl Watching {
             cause,
         };
         match step(&self.table, records, &one) {
-            StepOutcome::Applied(moved) => Ok(moved),
+            StepOutcome::Applied(moved) => through_the_door(moved, records, &one, 0, &self.door)
+                .map(AuthorizedMove::into_moved)
+                .map_err(|stopped| match stopped {
+                    NotAuthorized::Refused => RefusedFor::PolicyRefused,
+                    NotAuthorized::Undecided { why } => RefusedFor::EngineError { why },
+                }),
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
         }
     }
@@ -254,7 +279,7 @@ impl Watching {
                     let Value::Id { id, .. } = id else {
                         return Err(format!("the step wrote a {} under no id", record.as_str()));
                     };
-                    let fields = moved.next_records().record(record, id).cloned().unwrap_or_default();
+                    let fields = moved.next_records().record(record, id).unwrap_or_default();
                     says.push((record.clone(), id.clone(), fields));
                 }
                 if said != says {
@@ -283,7 +308,7 @@ impl Watching {
         for declared in &app.records {
             if app.same_group(&declared.name, record) {
                 all.entry(declared.name.clone())
-                    .or_insert_with(|| Value::Map(BTreeMap::new()));
+                    .or_insert_with(|| Value::Map(Default::default()));
             }
         }
         all
@@ -302,7 +327,7 @@ impl Watching {
             let holds = match check.over() {
                 CheckOver::EachRecordWritten { record } => {
                     commit.written.iter().filter(|one| one.record == *record).all(|one| {
-                        let row = Value::Record(one.fields.clone());
+                        let row = Value::Record(one.fields.clone().into());
                         let id = Value::Id {
                             record: one.record.clone(),
                             id: one.id.clone(),
@@ -493,6 +518,15 @@ impl Watching {
         Ok(())
     }
 
+    fn guard_reads_a_table(&self, action: &Name) -> bool {
+        self.table.app().action(action).is_some_and(|declared| {
+            declared
+                .guard
+                .iter()
+                .any(|link| !temper_step::rule_checks::Reads::of(&link.condition).tables.is_empty())
+        })
+    }
+
     /// Whether what decides this refusal reads the clock, so the step can't be asked what it said.
     fn hangs_on_the_clock(&self, action: &Name, reason: &RefusedFor) -> bool {
         let reads_what = matches!(
@@ -502,6 +536,8 @@ impl Watching {
                 | RefusedFor::RuleUnreadable { .. }
                 | RefusedFor::EffectCannotApply { .. }
                 | RefusedFor::CouldNotRun { .. }
+                | RefusedFor::PolicyRefused
+                | RefusedFor::EngineError { .. }
         );
         reads_what && (self.rules_read_the_clock || self.clocked.contains(action))
     }
@@ -519,6 +555,10 @@ impl Watching {
                 continue;
             };
             if self.hangs_on_the_clock(&one.asked.action, &one.reason) {
+                continue;
+            }
+            // The read door decides a guard's reads before the guard runs, on rows the step does not ask about.
+            if matches!(one.reason, RefusedFor::PolicyRefused) && self.guard_reads_a_table(&one.asked.action) {
                 continue;
             }
             self.seen.refusals_compared += 1;

@@ -9,7 +9,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::Sentence;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Require, Sources, Target};
 use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
+use temper_ir::kinds::policy::{ActionRef, Decision, Policy, ReadFields, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
@@ -100,12 +100,12 @@ pub fn app() -> App {
     let any = || Sources::Statuses(ANY.iter().map(|one| name(one)).collect());
     let arm_expiry = FollowOn::ArmTimer {
         timer: name("expiry"),
-        input: BTreeMap::new(),
+        input: Default::default(),
     };
     let mut picky = action("Picky", Sources::Absent, to_status("Open"), vec![]);
     picky.guard = vec![Require {
         condition: Expr::Literal(Value::Bool(false)),
-        sentence: Sentence("this first move never goes through".to_owned()),
+        sentence: Sentence("this first move never goes through".into()),
     }];
     let actions = vec![
         action("Open", Sources::Absent, to_status("Open"), vec![]),
@@ -134,7 +134,7 @@ pub fn app() -> App {
             name: name("Order"),
             fields: vec![field_of("status", statuses)],
             status: name("status"),
-            status_sentences: BTreeMap::new(),
+            status_sentences: Default::default(),
             superstates: vec![],
             alternate_ids: vec![],
             parent: None,
@@ -142,7 +142,27 @@ pub fn app() -> App {
         policy: Policy {
             groups: vec![],
             roles: vec![],
-            statements: vec![everyone(CallerKind::AgentForPerson)],
+            statements: vec![
+                everyone(CallerKind::AgentForPerson),
+                Statement {
+                    decision: Decision::Permit,
+                    who: Who::Caller(CallerKind::AgentForPerson),
+                    what: What::Reads {
+                        record: RecordRef(name("Order")),
+                        fields: ReadFields::All,
+                    },
+                    condition: None,
+                },
+                Statement {
+                    decision: Decision::Permit,
+                    who: Who::Caller(CallerKind::Platform),
+                    what: What::Reads {
+                        record: RecordRef(name("Order")),
+                        fields: ReadFields::All,
+                    },
+                    condition: None,
+                },
+            ],
         },
         actions,
         rules: vec![],
@@ -229,18 +249,21 @@ pub fn naming(issuer: &str, keys: Value) -> OperatorConfig {
 
 /// A key set of one key, whose id says which version it is.
 pub fn keys(version: u64) -> Value {
-    Value::List(vec![Value::Record(BTreeMap::from([
-        (name("kid"), Value::Text(format!("k{version}"))),
-        (name("crv"), Value::Text("P-256".to_owned())),
-        (
-            name("x"),
-            Value::Text("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296".to_owned()),
-        ),
-        (
-            name("y"),
-            Value::Text("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5".to_owned()),
-        ),
-    ]))])
+    Value::List(vec![Value::Record(
+        BTreeMap::from([
+            (name("kid"), Value::Text(format!("k{version}").into())),
+            (name("crv"), Value::Text("P-256".into())),
+            (
+                name("x"),
+                Value::Text("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296".into()),
+            ),
+            (
+                name("y"),
+                Value::Text("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5".into()),
+            ),
+        ])
+        .into(),
+    )])
 }
 
 /// A position of a log, in the form a platform log's input takes.
@@ -741,7 +764,7 @@ impl Platform {
                     return self.fail(format!("the platform issuer's fact reads {fact:?}"));
                 };
                 Ok(Some(ConfiguredIssuer {
-                    issuer: issuer.clone(),
+                    issuer: issuer.to_string(),
                     keys: keys.clone(),
                 }))
             }

@@ -3,6 +3,10 @@
 //!
 //! The script builds this file against the real crates and runs it. Exit 1 is a broken rule.
 
+#[path = "../one-door/under_the_door.rs"]
+mod under_the_door;
+
+use under_the_door::under_the_door;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
@@ -123,7 +127,7 @@ fn record(called: &str, parent: Option<&str>) -> Record {
         superstates: Vec::new(),
         alternate_ids: Vec::new(),
         parent: parent.map(name),
-        status_sentences: BTreeMap::new(),
+        status_sentences: BTreeMap::new().into(),
     }
 }
 
@@ -148,9 +152,9 @@ fn app() -> App {
     let held = || Sources::Statuses(vec![name("Held")]);
     let arm = |timer: &str, input: BTreeMap<Name, Expr>| FollowOn::ArmTimer {
         timer: name(timer),
-        input,
+        input: input.into(),
     };
-    let takes = BTreeMap::from([(name("reason"), Expr::Literal(Value::Text("late".to_string())))]);
+    let takes = BTreeMap::from([(name("reason"), Expr::Literal(Value::Text("late".to_string().into())))]);
     let mut expire = action("Expire", held(), vec![to_status("Released")], Vec::new());
     expire.input = InputSchema {
         keys: vec![InputKey {
@@ -165,7 +169,7 @@ fn app() -> App {
             record: name("Line"),
             id: id("line-1"),
         }),
-        fields: BTreeMap::from([(name("status"), status("Held"))]),
+        fields: BTreeMap::from([(name("status"), status("Held"))]).into(),
     };
     let actions = vec![
         action("Hold", Sources::Absent, vec![to_status("Held")], vec![arm(EXPIRY, takes.clone())]),
@@ -213,7 +217,7 @@ fn machine_of(app: App) -> MoveMachine {
         bundle: "a fixture's bundle".to_string(),
         control_position: 0,
     };
-    MoveMachine::new(TransitionTable::new(app), serving)
+    under_the_door(TransitionTable::new(app), serving)
 }
 
 fn agent() -> Principal {
@@ -332,7 +336,7 @@ fn the_commit_holds_all_of_an_arming(ran: &Ran, seam_now_ms: u64, broken: &mut V
     if *at != Value::Time(due.clone()) {
         broken.push(format!("the commit stores {at:?} for a timer due at {due:?}: T is absolute wall-clock time"));
     }
-    if input.get(&name("reason")) != Some(&Value::Text("late".to_string())) {
+    if input.get(&name("reason")) != Some(&Value::Text("late".to_string().into())) {
         broken.push(format!("the commit stores {input:?} as what the fire takes"));
     }
     if commit.position != 0 || commit.cause != CommitCause::Move(Cause::Request) {
@@ -353,7 +357,7 @@ fn the_fire_comes_from_the_arming(ran: &Ran, broken: &mut Vec<String>) -> Result
         return Ok(());
     };
     let fire = MoveRequest::from_bytes(payload)?;
-    let stored = vec![("reason".to_string(), Value::Text("late".to_string()))];
+    let stored = vec![("reason".to_string(), Value::Text("late".to_string().into()))];
     if fire.action != name("Expire") || fire.principal != agent() || fire.input != stored || fire.record != id("t") {
         broken.push(format!("the timer's fire would run as {fire:?}"));
     }

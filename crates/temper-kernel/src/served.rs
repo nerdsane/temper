@@ -10,19 +10,22 @@
 //! [`PlatformMachine`](crate::platform::PlatformMachine), which hands this every actor of an app.
 //!
 //! This is thin, and `docs/NOT-WIRED.md` says how: a node serves what it was started with, one bundle per app, with no
-//! swap, and takes up no move of its app's pointer (S-VERIFY-02), `HeldBundle::of` takes the `App` itself until the bytes admission stores can be read
-//! through the IR's one decoder (S-EVOLVE-08), and a door has no bundle to answer from, so a request for an actor with no
+//! swap, and takes up no move of its app's pointer (S-VERIFY-02), `HeldBundle::of` takes the `App` itself, and `HeldBundle::of_stored` the bytes a verdict
+//! holds of it, read through the IR's one decoder (S-EVOLVE-08), and a door has no bundle to answer from, so a request for an actor with no
 //! files goes to the actor, which claims it (S-CLUSTER-02).
 
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use temper_ir::encoding::from_ir_bytes;
 use temper_ir::kinds::App;
+use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_step::TransitionTable;
 
 use crate::commit::{MoveMachine, Serving};
 use crate::control::{ControlRequest, NodeHolds, is_control_actor, read_of_its_log, run_control};
+use crate::policy::MakesDoors;
 use crate::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use crate::start::{BundleUnreadable, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
@@ -83,11 +86,9 @@ impl HeldBundle {
     }
 }
 
-/// The `App` these stored bytes are, through the IR's one decoder (S-EVOLVE-08). That decoder doesn't take a whole `App`
-/// until S-IR-03's encoder lands, so nothing stored can have been written as one, and no bytes read as a bundle yet.
-/// `docs/NOT-WIRED.md` says who brings it, and then this is the call of `from_ir_bytes`.
-const fn read_stored(_stored: &[u8]) -> Result<App, BundleUnreadable> {
-    Err(BundleUnreadable::Malformed)
+/// The `App` these stored bytes are, through the IR's one decoder (S-EVOLVE-08).
+fn read_stored(stored: &[u8]) -> Result<App, BundleUnreadable> {
+    from_ir_bytes(stored, DepthLeft::of(RECURSION)).map_err(|_| BundleUnreadable::Malformed)
 }
 
 /// The bundles one node holds, one for each app it serves, each reached only through the handle of its app.
@@ -179,6 +180,12 @@ impl ActorMachine for ServedMachine {
             let loaded = bundle.clone().machine();
             self.unreadable = loaded.as_ref().err().copied();
             self.moves = loaded.ok();
+        }
+    }
+
+    fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
+        if let Some(moves) = &mut self.moves {
+            moves.answers_through(doors, running);
         }
     }
 

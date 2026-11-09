@@ -17,6 +17,10 @@ use crate::json::{object, quoted, written_list, written_object};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Done,
+    /// It is under way, and its caller's wait is over.
+    Accepted,
+    /// The same request belongs at the path this names.
+    Elsewhere,
     Malformed,
     NotVerified,
     NotAllowed,
@@ -34,6 +38,8 @@ impl Status {
     fn http_status(self) -> u16 {
         let word = match self {
             Self::Done => "200",
+            Self::Accepted => "202",
+            Self::Elsewhere => "307",
             Self::Malformed => "400",
             Self::NotVerified => "401",
             Self::NotAllowed => "403",
@@ -51,6 +57,8 @@ impl Status {
 }
 
 const JSON_TYPE: (&str, &str) = ("content-type", "application/json");
+/// What an answer's body is, as a header says it.
+const CONTENT_TYPE: &str = "content-type";
 
 /// An answer with these fields.
 pub fn answer(status: Status, fields: &[(&str, String)]) -> ApiAnswer {
@@ -61,9 +69,23 @@ pub fn answer(status: Status, fields: &[(&str, String)]) -> ApiAnswer {
     }
 }
 
+/// A generated document, which is no JSON object of ours, as this kind says.
+pub fn document(kind: &str, body: String) -> ApiAnswer {
+    ApiAnswer {
+        status: Status::Done.http_status(),
+        headers: vec![(CONTENT_TYPE.to_owned(), kind.to_owned())],
+        body: body.into_bytes(),
+    }
+}
+
 /// A refusal with this typed code.
 pub fn refused(status: Status, code: &str) -> ApiAnswer {
     answer(status, &[("code", quoted(code))])
+}
+
+/// A refusal with this typed code, naming what it refused, which may be the caller's own text, shown back to that caller.
+pub fn refused_naming(status: Status, code: &str, names: &str) -> ApiAnswer {
+    answer(status, &[("code", quoted(code)), ("names", quoted(names))])
 }
 
 /// A refusal with this typed code and what the kernel said of it, in its own fixed words.
@@ -111,6 +133,7 @@ pub fn of_platform(reason: &PlatformRefusal) -> ApiAnswer {
 fn code_of_move(reason: &RefusedFor) -> (Status, &'static str, Option<&str>) {
     match reason {
         RefusedFor::UndeclaredAction => (Status::NotFound, "undeclared_action", None),
+        RefusedFor::InvalidId => (Status::Malformed, "invalid_id", None),
         RefusedFor::BadInput { why } => (Status::Malformed, "bad_input", Some(why)),
         RefusedFor::RecordExists => (Status::Conflict, "record_exists", None),
         RefusedFor::NoSuchRecord => (Status::NotFound, "no_such_record", None),
@@ -150,24 +173,18 @@ pub fn of_move(reason: &RefusedFor, told: Option<&TypedRefusal>) -> ApiAnswer {
     let mut fields = vec![("code", quoted(code))];
     fields.extend(why.map(|why| ("why", quoted(why))));
     // The task read the holder under the caller's own door, so it names one only if the caller may read it.
-    let held = match reason {
-        RefusedFor::KeyHeld { key, by } => {
-            fields.push(("key", quoted(key.as_str())));
-            fields.extend(by.as_ref().map(|by| ("by", quoted(by.as_str()))));
-            told.is_none().then(|| TypedRefusal::of_key_held(key, by.as_ref()))
-        }
-        _ => None,
+    let held = if let RefusedFor::KeyHeld { key, by } = reason {
+        fields.push(("key", quoted(key.as_str())));
+        fields.extend(by.as_ref().map(|by| ("by", quoted(by.as_str()))));
+        told.is_none().then(|| TypedRefusal::of_key_held(key, by.as_ref()))
+    } else {
+        None
     };
     telling(status, fields, told.or(held.as_ref()))
 }
 
-/// What a caller hears of a read the door refused it: that it may not, and what the machine says it may read of that.
-pub fn of_read(told: Option<&TypedRefusal>) -> ApiAnswer {
-    telling(Status::NotAllowed, vec![("code", quoted(NOT_ALLOWED))], told)
-}
-
-/// An answer with these fields and a refused caller's own.
-fn telling(status: Status, mut fields: Vec<(&str, String)>, told: Option<&TypedRefusal>) -> ApiAnswer {
+/// An answer with these fields and what the machine says a refused caller may read.
+pub fn telling(status: Status, mut fields: Vec<(&str, String)>, told: Option<&TypedRefusal>) -> ApiAnswer {
     if let Some(told) = told {
         fields.push(("refused_by", refused_by(&told.refused_by)));
         fields.push(("would_pass", would_pass(&told.would_pass)));

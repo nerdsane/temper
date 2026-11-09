@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, Sources, Target};
 use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
+use temper_ir::kinds::policy::{ActionRef, Decision, Policy, ReadFields, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::InputSchema;
@@ -92,7 +92,7 @@ fn field(called: &str, ty: Type, initial: Option<Value>) -> Field {
 }
 
 fn text(value: &str) -> Value {
-    Value::Text(value.to_owned())
+    Value::Text(value.into())
 }
 
 fn set(called: &str, value: Expr) -> Effect {
@@ -143,7 +143,7 @@ pub fn app(bundle: &str) -> App {
             name: name("Order"),
             fields: vec![field("status", open, None), field("served_by", Type::Text, None)],
             status: name("status"),
-            status_sentences: BTreeMap::new(),
+            status_sentences: Default::default(),
             superstates: vec![],
             alternate_ids: vec![],
             parent: None,
@@ -151,7 +151,19 @@ pub fn app(bundle: &str) -> App {
         policy: Policy {
             groups: vec![],
             roles: vec![],
-            statements: vec![statement(CallerKind::Person), statement(CallerKind::AgentForPerson)],
+            statements: vec![
+                statement(CallerKind::Person),
+                statement(CallerKind::AgentForPerson),
+                Statement {
+                    decision: Decision::Permit,
+                    who: Who::Caller(CallerKind::Person),
+                    what: What::Reads {
+                        record: RecordRef(name("Order")),
+                        fields: ReadFields::All,
+                    },
+                    condition: None,
+                },
+            ],
         },
         actions,
         rules: vec![],

@@ -9,7 +9,9 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use crate::hash::{bytes_of_hex, hex_of};
 use crate::limits::{CALIBRATION_VERSION, PROOF_CHECKER_VERSION};
+use crate::values::OpaqueId;
 
 /// The versions a verdict is keyed by, beside the bundle's hash. A pinned solver is not one: a solver only
 /// proposes and a stored proof still stands, so the solver set goes in the basis (S-EVOLVE-12).
@@ -126,7 +128,7 @@ pub struct PinnedTool {
 /// One actor's log, and the position of it the evolution check read (S-VERIFY-07).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogPosition {
-    pub actor: String,
+    pub actor: OpaqueId,
     pub position: u64,
 }
 
@@ -136,7 +138,7 @@ impl LogPosition {
     fn read(value: &str) -> Option<LogPosition> {
         let (actor, position) = value.split_once(' ')?;
         Some(LogPosition {
-            actor: actor.to_string(),
+            actor: OpaqueId::parse(actor).ok()?,
             position: position.parse().ok()?,
         })
     }
@@ -168,6 +170,9 @@ pub struct VerdictRecord {
     pub sheet: Vec<String>,
     /// What anyone holding the app's id may read of its sheet: each action it publishes, with its shape (S-TENANT-02).
     pub published: Vec<String>,
+    /// What this verdict admits, as the IR's canonical bytes of the one loader's `App`, which is what a node decodes and
+    /// serves, so it serves only what a verdict named (S-EVOLVE-08). A verdict that admits nothing has none.
+    pub stored: Option<Vec<u8>>,
 }
 
 /// `value` from `<word> <value>`.
@@ -220,10 +225,9 @@ impl VerdictRecord {
             line(&mut text, "rule", &format!("{} {}", rule.rule, rule.outcome.word()))?;
         }
         for read in &self.log_positions {
-            if read.actor.contains(' ') {
-                return Err(NoText::NotOneWord {
-                    value: read.actor.clone(),
-                });
+            let actor = read.actor.to_string();
+            if actor.contains(' ') {
+                return Err(NoText::NotOneWord { value: actor });
             }
             line(&mut text, "log-position", &format!("{} {}", read.actor, read.position))?;
         }
@@ -248,6 +252,9 @@ impl VerdictRecord {
             for value in values {
                 line(&mut text, word, value)?;
             }
+        }
+        if let Some(stored) = &self.stored {
+            line(&mut text, "stored", &hex_of(stored))?;
         }
         text.push_str("end\n");
         Ok(text)
@@ -290,6 +297,7 @@ impl VerdictRecord {
             basis: Basis::default(),
             sheet: Vec::new(),
             published: Vec::new(),
+            stored: None,
         };
         let mut whole = false;
         for line in lines {
@@ -327,6 +335,7 @@ impl VerdictRecord {
                 "step-not-run" => basis.steps_not_run.push(value.to_string()),
                 "sheet" => record.sheet.push(value.to_string()),
                 "published" => record.published.push(value.to_string()),
+                "stored" => record.stored = Some(bytes_of_hex(value)?),
                 _ => return None,
             }
         }
