@@ -30,6 +30,7 @@
 //! the kernel-run actors behind unique keys and grants, policy, a Quarantine's hold, and the moves that retry,
 //! cancel or fail pending work.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt::{self, Debug, Formatter};
 use std::hash::{Hash, Hasher};
@@ -783,6 +784,8 @@ fn search_time() -> Time {
 pub struct AppOnTheStep {
     /// What each rule said of each set of records seen, by rule and those records' bytes (`rule_at`).
     read_rules: Mutex<BTreeMap<(usize, Vec<u8>), RuleAt>>,
+    /// What the instance a search is on offers of each action.
+    offered: Mutex<Option<Arc<Offered>>>,
     /// States read from their bytes that a search will read again: it reads a level for its rule and then to go on.
     read_states: Mutex<BTreeMap<Vec<u8>, AppState>>,
     table: TransitionTable,
@@ -799,6 +802,19 @@ enum Ran {
     BrokeRule(u64),
 }
 
+/// What one instance offers of each action, in the app's order.
+struct Offered {
+    instance: Instance<Pick>,
+    actions: Vec<OfferedOfAction>,
+}
+
+/// What one action is offered on: its type's slots, and each assignment of its inputs on each of them.
+struct OfferedOfAction {
+    records: Vec<OpaqueId>,
+    assignments: Vec<BTreeMap<Name, Value>>,
+    moves: Vec<AppMove>,
+}
+
 /// What a move came from, so that what it leaves behind can be told from what it delivered.
 #[derive(Clone, Copy)]
 enum Delivered<'a> {
@@ -813,6 +829,7 @@ impl AppOnTheStep {
         let facts = facts_of(&app, &principal);
         Self {
             read_rules: Mutex::new(BTreeMap::new()),
+            offered: Mutex::new(None),
             read_states: Mutex::new(BTreeMap::new()),
             table: TransitionTable::new(app),
             facts,
@@ -1161,6 +1178,49 @@ impl AppOnTheStep {
         assignments
     }
 
+    /// What this instance offers of each action, whatever the state, worked out once for the instance a search is on.
+    fn offered_on(&self, instance: &Instance<Pick>) -> Arc<Offered> {
+        if let Ok(kept) = self.offered.lock()
+            && let Some(offered) = kept.as_ref()
+            && offered.instance == *instance
+        {
+            return Arc::clone(offered);
+        }
+        let mut actions = Vec::new();
+        for (place, action) in self.app().actions.iter().enumerate() {
+            let slots = type_index(self.app(), &action.record).map(|record_type| instance.slots_of(record_type));
+            let records: Vec<OpaqueId> = slots.into_iter().flatten().map(slot_id).collect();
+            let assignments = if records.is_empty() {
+                Vec::new()
+            } else {
+                self.assignments(instance, action, place)
+            };
+            let mut moves = Vec::new();
+            for record in &records {
+                for input in &assignments {
+                    moves.push(AppMove::Request {
+                        action: action.name.clone(),
+                        record: record.clone(),
+                        input: input.clone(),
+                    });
+                }
+            }
+            actions.push(OfferedOfAction {
+                records,
+                assignments,
+                moves,
+            });
+        }
+        let offered = Arc::new(Offered {
+            instance: instance.clone(),
+            actions,
+        });
+        if let Ok(mut kept) = self.offered.lock() {
+            *kept = Some(Arc::clone(&offered));
+        }
+        offered
+    }
+
     /// What an answer may carry on its path: the values this instance gives that action's inputs, as a request's
     /// are, so that what the report prints is what runs (S-VERIFY-04). An input with no value to try still has its
     /// outcome come, and the path refuses it.
@@ -1241,22 +1301,13 @@ impl ExploreStep for AppOnTheStep {
     }
 
     fn app_moves(&self, instance: &Instance<Pick>, state: &AppState, moves: &mut Vec<AppMove>) {
-        for (place, action) in self.app().actions.iter().enumerate() {
-            let Some(record_type) = type_index(self.app(), &action.record) else {
-                continue;
-            };
-            let slots = instance.slots_of(record_type);
-            if slots.is_empty() {
-                continue;
-            }
-            let mut records: Vec<OpaqueId> = slots.map(slot_id).collect();
+        let offered = self.offered_on(instance);
+        for (action, one) in self.app().actions.iter().zip(&offered.actions) {
+            moves.extend(one.moves.iter().cloned());
             // A child's id is made of its parent's, so its records are those its parent's moves made.
             let stored = state.records.get(&action.record).into_iter().flat_map(BTreeMap::keys);
-            let made: Vec<OpaqueId> = stored.filter(|id| !records.contains(id)).cloned().collect();
-            records.extend(made);
-            let assignments = self.assignments(instance, action, place);
-            for record in &records {
-                for input in &assignments {
+            for record in stored.filter(|id| !one.records.contains(id)) {
+                for input in &one.assignments {
                     moves.push(AppMove::Request {
                         action: action.name.clone(),
                         record: record.clone(),
@@ -1976,6 +2027,14 @@ fn put_state_renamed(state: &AppState, renaming: &Renaming, out: &mut Vec<u8>) {
     put_broke(state, out);
 }
 
+thread_local! {
+    static READ_NAMES: RefCell<BTreeMap<Box<[u8]>, Name>> = const { RefCell::new(BTreeMap::new()) };
+    static READ_IDS: RefCell<BTreeMap<Box<[u8]>, OpaqueId>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// How many names and how many ids a thread keeps from what it read. It only costs time to forget one.
+const WORDS_KEPT: usize = 1 << 12;
+
 /// Reads what `put_state` wrote. Anything else is no state.
 struct Reader<'a> {
     bytes: &'a [u8],
@@ -2030,12 +2089,37 @@ impl<'a> Reader<'a> {
         core::str::from_utf8(self.piece()?).ok()
     }
 
+    /// A name, read once for all the states a search reads it in: what it reads as is all its bytes say, so a copy
+    /// of the last one is the same name, and a state holds few names many times.
     fn name(&mut self) -> Option<Name> {
-        Name::parse(self.text()?).ok()
+        let piece = self.piece()?;
+        READ_NAMES.with_borrow_mut(|names| {
+            if let Some(name) = names.get(piece) {
+                return Some(name.clone());
+            }
+            let name = Name::parse(core::str::from_utf8(piece).ok()?).ok()?;
+            if names.len() >= WORDS_KEPT {
+                names.clear();
+            }
+            names.insert(piece.into(), name.clone());
+            Some(name)
+        })
     }
 
+    /// An id, as `name` reads a name.
     fn id(&mut self) -> Option<OpaqueId> {
-        Some(OpaqueId::new(self.text()?.to_string()))
+        let piece = self.piece()?;
+        READ_IDS.with_borrow_mut(|ids| {
+            if let Some(id) = ids.get(piece) {
+                return Some(id.clone());
+            }
+            let id = OpaqueId::new(core::str::from_utf8(piece).ok()?.to_string());
+            if ids.len() >= WORDS_KEPT {
+                ids.clear();
+            }
+            ids.insert(piece.into(), id.clone());
+            Some(id)
+        })
     }
 
     fn optional_name(&mut self) -> Option<Option<Name>> {
