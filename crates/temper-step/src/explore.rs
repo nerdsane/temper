@@ -582,8 +582,7 @@ fn goes_throughout<M: PartialEq>(row: &PendingRow<M>, cycle: &[Vec<PendingRow<M>
         !goes ==> stays_not_owed(*row, cycle@),
 @*/
 {
-    for at in 1..cycle.len()
-    {
+    for at in 1..cycle.len() {
         let Some(rows) = cycle.get(at) else {
             return true;
         };

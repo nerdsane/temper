@@ -895,8 +895,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             forall|place: int| 0 <= place < never@.len() ==> self.names_one_never_enabled(#[trigger] never@[place]),
             forall|action: int| 0 <= action < self.enabled@.len() && action < self.facts.actions@.len()
                 && !#[trigger] self.enabled@[action] ==> never@.contains(self.facts.actions@[action]),
-    @*/
-    {
+    @*/ {
         let mut never = Vec::new();
         for action in 0..self.enabled.len()
         /*@
