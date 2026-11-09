@@ -971,7 +971,8 @@ impl Asked<'_> {
         if self.facts.fact(fact::IDENTITY, &id).is_some() {
             return Err(PlatformRefusal::AlreadyRecorded);
         }
-        Ok(Decided::moved(vec![]))
+        let fields = fields_of([(field::USER, user.clone()), (field::ISSUER, issuer.clone())])?;
+        Ok(Decided::moved(vec![written(fact::IDENTITY, id, fields)?]))
     }
 
     fn read_identity(&self) -> Result<Decided, PlatformRefusal> {
