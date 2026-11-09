@@ -600,10 +600,15 @@ impl CallerDoor {
     /// The person's id at this many erasures: a keyed digest of issuer and subject, in lower-case letters and
     /// digits (S-AUTH-01).
     fn person_id(&self, tenant: TenantId, shown: &Presented, generation: u64) -> Option<OpaqueId> {
+        self.id_of_person(tenant, (&shown.issuer, &shown.subject), generation)
+    }
+
+    /// The id of the person this issuer's subject names, at this many erasures.
+    fn id_of_person(&self, tenant: TenantId, (issuer, subject): (&str, &[u8]), generation: u64) -> Option<OpaqueId> {
         let mut framed = Vec::new();
         put_text(PERSON_DIGEST, &mut framed).ok()?;
-        put_text(&shown.issuer, &mut framed).ok()?;
-        put_bytes(&shown.subject, &mut framed).ok()?;
+        put_text(issuer, &mut framed).ok()?;
+        put_bytes(subject, &mut framed).ok()?;
         write_u64(generation, &mut framed);
         OpaqueId::parse(&keyed_digest(&self.identity_key_of(tenant)?, &framed).hex()).ok()
     }
@@ -680,6 +685,31 @@ impl CallerDoor {
             person.to_string().as_bytes(),
             sealed,
         )
+    }
+
+    /// What to ask this caller's tenant's log of another person, by the subject the issuer that verified this caller
+    /// knows them by, on the way to their id (S-AUTH-01): where the count of their erasures is held. A site knows its
+    /// people by subject, and the door alone can turn one into an id.
+    #[must_use]
+    pub fn ask_of_subject(&self, caller: &VerifiedCaller, subject: &str) -> Option<Vec<u8>> {
+        let person = caller.identity.as_ref()?;
+        let first = self.id_of_person(person.tenant, (&person.issuer, subject.as_bytes()), 0)?;
+        platform_read(
+            PlatformAction::ReadStanding,
+            alloc::vec![(String::from(field::USER), Value::User(first))],
+        )
+    }
+
+    /// The id that subject goes by now, from what the tenant's log said to [`Self::ask_of_subject`].
+    #[must_use]
+    pub fn id_of_subject(&self, caller: &VerifiedCaller, subject: &str, reply: &PlatformReply) -> Option<OpaqueId> {
+        let PlatformReply::Found { fact, .. } = reply else {
+            return None;
+        };
+        let person = caller.identity.as_ref()?;
+        let erasures = field_in(fact, field::ERASURES).and_then(|count| a_position(count).ok());
+        let at = (&*person.issuer, subject.as_bytes());
+        self.id_of_person(person.tenant, at, erasures.unwrap_or(0))
     }
 
     /// The move a verified caller's request makes: who it runs as comes from the verification alone, never from

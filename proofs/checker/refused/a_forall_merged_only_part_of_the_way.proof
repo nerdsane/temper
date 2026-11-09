@@ -1,0 +1,3 @@
+; `quant-merge-prenex`: the right side is all of the nesting merged, as cvc5 computes it.
+(proves @this)
+(step @s quant-merge-prenex () ((= (forall ((x Int)) (forall ((y Int)) (forall ((z Int)) (> x (+ y z))))) (forall ((x Int) (y Int)) (forall ((z Int)) (> x (+ y z)))))))

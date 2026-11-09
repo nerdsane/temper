@@ -58,6 +58,8 @@ pub enum Computed {
     ArithTrichotomy,
     IntTightUb,
     IntTightLb,
+    IntGeqScaled,
+    IntEqScaled,
     Instantiate,
     Skolemize,
     SkolemIntro,
@@ -66,6 +68,7 @@ pub enum Computed {
     QuantVarElimEq,
     QuantMiniscopeAnd,
     QuantUnusedVars,
+    QuantMergePrenex,
     DtSplit,
     DtInst,
     DtCollapseSelector,
@@ -162,7 +165,7 @@ const fn from_premise(name: &'static str, vars: &'static str, premise: &'static 
 }
 
 /// Every rule there is.
-pub const RULES: [Row; 156] = [
+pub const RULES: [Row; 160] = [
     // ---- logic: one premise's shape gives a clause or a fact ----
     rewrite("split", "(F Bool)", "F", "(or F (not F))"),
     schema("eq_resolve", "(F Bool) (G Bool)", "F (= F G)", "", "G"),
@@ -310,6 +313,13 @@ pub const RULES: [Row; 156] = [
     // ---- equality ----
     rewrite("refl", "(t Any)", "t", "(= t t)"),
     from_premise("true_intro", "(F Bool)", "F", "(= F true)"),
+    schema(
+        "ite-neg-branch",
+        "(c Bool) (x Bool) (y Bool)",
+        "(= (not y) x)",
+        "c x y",
+        "(= (ite c x y) (= c x))",
+    ),
     from_premise("true_elim", "(F Bool)", "(= F true)", "F"),
     from_premise("false_intro", "(F Bool)", "(not F)", "(= F false)"),
     from_premise("false_elim", "(F Bool)", "(= F false)", "(not F)"),
@@ -775,6 +785,18 @@ pub const RULES: [Row; 156] = [
         Computed::IntTightLb,
         "from (> s c), c a literal: (>= s (c + 1))",
     ),
+    computed(
+        "int_geq_scaled",
+        Computed::IntGeqScaled,
+        "(= (>= (* c x) k) (>= x n)) over integers, where c is a literal and n the least number whose multiple by c \
+         reaches k: (* c n) is at least k and (* c (- n 1)) is less",
+    ),
+    computed(
+        "int_eq_scaled",
+        Computed::IntEqScaled,
+        "for (= (= (* c x) k) false) and n, over integers: it holds, where c is a literal and k lies strictly between \
+         (* c n) and (* c (+ n 1)), so no integer's multiple by c is k",
+    ),
     // ---- quantifiers ----
     computed(
         "instantiate",
@@ -818,6 +840,11 @@ pub const RULES: [Row; 156] = [
         "quant-unused-vars",
         Computed::QuantUnusedVars,
         "(= (Q xs F) (Q ys F)) with ys the xs that F has free, or (= (Q xs F) F) when it has none free",
+    ),
+    computed(
+        "quant-merge-prenex",
+        Computed::QuantMergePrenex,
+        "(= (Q xs (Q ys .. F)) (Q (xs ys ..) F)) through all of Q's own nesting in the body, no variable bound twice",
     ),
     // ---- datatypes ----
     computed(
@@ -910,7 +937,7 @@ pub struct CheckerId {
 /// This checker. Its version moves whenever what the code accepts changes without the table changing.
 pub fn this_checker() -> CheckerId {
     CheckerId {
-        version: "small-checker-4",
+        version: "small-checker-5",
         table: sha256(table_text().as_bytes()),
     }
 }

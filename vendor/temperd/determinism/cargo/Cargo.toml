@@ -1,5 +1,6 @@
 [package]
 name = "cargo-determinism"
+publish = false
 keywords = ["determinism", "lint", "cargo", "testing"]
 categories = ["development-tools::cargo-plugins", "development-tools::testing"]
 description = "Cargo subcommand running the determinism lints. Installs and drives a pinned nightly toolchain so your own project stays on stable."

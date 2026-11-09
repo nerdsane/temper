@@ -98,6 +98,39 @@ example : firstRefused signature [] facts {} commands = some 2 := by
 
 end NamesAClosedScopesStep
 
+namespace ABoundTightenedPastTheLeast
+
+def signature : Signature where
+  sorts := []
+  symbols := [("x", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "x") [])
+def t1 : Term := (.app .mul [(.int (2)), t0])
+def t2 : Term := (.app .ge [t1, (.int (6))])
+def t3 : Term := (.app .lt [t0, (.int (4))])
+def t4 : Term := (.app .ge [t0, (.int (4))])
+def t5 : Term := (.app .eq [t2, t4])
+def facts : List Term := [t2, t3]
+def commands : List Command := [
+  .assume t2,
+  .assume t3,
+  .step .intGeqScaled [] [t5] none,
+  .step .eqResolve [0, 2] [] none,
+  .step .arithElimLt [] [t0, (.int (4))] none,
+  .step .eqResolve [1, 4] [] none,
+  .step .contra [3, 5] [] (some .false_)]
+
+/-- Rust: refused at command 3, SideConditionFails. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 2 := by
+  decide +kernel
+
+end ABoundTightenedPastTheLeast
+
 namespace AssumesWhatIsNoFact
 
 def signature : Signature where
@@ -1646,6 +1679,131 @@ example : firstRefused signature [] facts {} commands = some 2 := by
   decide +kernel
 
 end AThirdRelationWithTheTwoTheOtherWay
+
+namespace AForallOverAnExistsMerged
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.var ⟨"x", .int⟩)
+def t4 : Term := (.var ⟨"y", .int⟩)
+def t5 : Term := (.app .gt [t4, t3])
+def t6 : Term := (.quant .exists_ [⟨"y", .int⟩] t5)
+def t7 : Term := (.quant .forall_ [⟨"x", .int⟩] t6)
+def t8 : Term := (.quant .forall_ [⟨"x", .int⟩, ⟨"y", .int⟩] t5)
+def t9 : Term := (.app .eq [t7, t8])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .step .quantMergePrenex [] [t9] none]
+
+/-- Rust: refused at command 1, SideConditionFails. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end AForallOverAnExistsMerged
+
+namespace AForallMergedOnlyPartOfTheWay
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.var ⟨"x", .int⟩)
+def t4 : Term := (.var ⟨"y", .int⟩)
+def t5 : Term := (.var ⟨"z", .int⟩)
+def t6 : Term := (.app .add [t4, t5])
+def t7 : Term := (.app .gt [t3, t6])
+def t8 : Term := (.quant .forall_ [⟨"z", .int⟩] t7)
+def t9 : Term := (.quant .forall_ [⟨"y", .int⟩] t8)
+def t10 : Term := (.quant .forall_ [⟨"x", .int⟩] t9)
+def t11 : Term := (.quant .forall_ [⟨"x", .int⟩, ⟨"y", .int⟩] t8)
+def t12 : Term := (.app .eq [t10, t11])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .step .quantMergePrenex [] [t12] none]
+
+/-- Rust: refused at command 1, SideConditionFails. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end AForallMergedOnlyPartOfTheWay
+
+namespace AForallMergedInAnotherOrder
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.var ⟨"x", .int⟩)
+def t4 : Term := (.var ⟨"y", .int⟩)
+def t5 : Term := (.app .gt [t3, t4])
+def t6 : Term := (.quant .forall_ [⟨"y", .int⟩] t5)
+def t7 : Term := (.quant .forall_ [⟨"x", .int⟩] t6)
+def t8 : Term := (.quant .forall_ [⟨"y", .int⟩, ⟨"x", .int⟩] t5)
+def t9 : Term := (.app .eq [t7, t8])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .step .quantMergePrenex [] [t9] none]
+
+/-- Rust: refused at command 1, SideConditionFails. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end AForallMergedInAnotherOrder
+
+namespace AnInnerBinderMergedWithTheOneItHides
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.var ⟨"x", .int⟩)
+def t4 : Term := (.app .gt [t3, (.int (0))])
+def t5 : Term := (.quant .forall_ [⟨"x", .int⟩] t4)
+def t6 : Term := (.quant .forall_ [⟨"x", .int⟩] t5)
+def t7 : Term := (.app .eq [t6, t5])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .step .quantMergePrenex [] [t7] none]
+
+/-- Rust: refused at command 1, Term. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end AnInnerBinderMergedWithTheOneItHides
 
 namespace DistinctWithAnotherMeaning
 
