@@ -13,6 +13,7 @@ use temper_ir::limits::{
     Bytes, Count, MODULE_CALL_INPUT_CEILING, MODULE_CALL_INSTRUCTIONS_CEILING, MODULE_CALL_MEMORY_CEILING,
     MODULE_RUN_CALLS_CEILING,
 };
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, Type, Value};
 use temper_kernel::MachineError;
 use temper_kernel::module_call::{CallLimits, DeclaredInputs, Given, InputRefused, InputRefusedFor};
@@ -167,7 +168,10 @@ fn text_of(bytes: u64) -> Value {
 /// Encoded inputs past the limit stop the call, and the refusal names the input that went past it. Inputs under it go.
 fn past_the_size_limit_does_not_start(broken: &mut Vec<String>) {
     let Bytes(ceiling) = MODULE_CALL_INPUT_CEILING.value();
-    let two = contract(Type::Record([(name(NOTE), Type::Text), (name(WHO), Type::Text)].into()));
+    let fields: SortedMap<Name, Type> = [(name(NOTE), Type::Text), (name(WHO), Type::Text)].into();
+    // The second as the record holds them, which is the order a call gathers them in.
+    let second = fields.keys().nth(1).cloned();
+    let two = contract(Type::Record(fields));
     let half = ceiling / 2;
     let given: BTreeMap<Name, Given<'_>> = [
         (name(NOTE), Given::Built(text_of(half + 16))),
@@ -179,7 +183,7 @@ fn past_the_size_limit_does_not_start(broken: &mut Vec<String>) {
             module,
             input,
             why: InputRefusedFor::OverInputLimit(_),
-        }) if module == name(THE_MODULE) && input == name(WHO) => {}
+        }) if module == name(THE_MODULE) && Some(&input) == second.as_ref() => {}
         other => broken.push(format!(
             "two inputs each half the limit and a little: wanted a refusal naming the second, and heard {}",
             short(&other)
