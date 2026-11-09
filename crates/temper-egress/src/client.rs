@@ -381,7 +381,7 @@ impl Client {
 /// Refuses what is never a destination. An IPv4 address written as IPv6 is the IPv4 one.
 fn check_address(address: IpAddr) -> Result<(), ConnectRefused> {
     let refused = match address.to_canonical() {
-        IpAddr::V4(v4) => v4.is_unspecified() || v4.is_broadcast() || v4.is_link_local(),
+        IpAddr::V4(v4) => v4.is_unspecified() || v4.is_multicast() || v4.is_broadcast() || v4.is_link_local(),
         IpAddr::V6(v6) => v6.is_unspecified() || v6.is_multicast() || v6.is_unicast_link_local(),
     };
     if refused {
