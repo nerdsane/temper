@@ -32,6 +32,10 @@ pub const MIN_POSITION_HEADER: &str = "x-temper-min-position";
 pub const IDEMPOTENCY_HEADER: &str = "idempotency-key";
 /// The header that says how long a proposal's caller will wait for its gate.
 pub const BUDGET_HEADER: &str = "x-temper-budget-ms";
+/// The version a write of a vault key compares against: 0 if its writer read none (S-DOOR-03).
+pub const VAULT_EXPECTED_HEADER: &str = "x-temper-vault-version";
+/// The one user a vault key is scoped to, if it is scoped to one.
+pub const VAULT_USER_HEADER: &str = "x-temper-vault-user";
 
 const OPENAPI_VERSION: &str = "3.0.3";
 /// The version of the kernel's own API, whose routes change only by adding.
