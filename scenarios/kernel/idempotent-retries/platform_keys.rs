@@ -9,7 +9,7 @@ use temper_kernel::log::LOG_PREFIX;
 
 const ANN: &str = "subject-ann-1111";
 const CARA: &str = "subject-cara-2222";
-const IDEMPOTENCY_KEY: &str = "Idempotency-Key";
+const KEY_HEADER: &str = "Idempotency-Key";
 
 /// One tenant's log, and two people of that tenant, as their credentials.
 pub struct People {
@@ -39,7 +39,7 @@ pub fn app_under(world: &mut World, credential: &str, key: &str, readable: &str)
         &format!(r#"{{"readable_name":"{readable}"}}"#),
     );
     for (header, value) in &mut request.headers {
-        if header.eq_ignore_ascii_case(IDEMPOTENCY_KEY) {
+        if header.eq_ignore_ascii_case(KEY_HEADER) {
             key.clone_into(value);
         }
     }
