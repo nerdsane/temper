@@ -5,6 +5,7 @@ use crate::Entry;
 mod a_forbid_of_nothing_lets_nothing_through;
 mod a_nodes_door_asks_policy_first;
 mod a_permit_hears_every_refusal;
+mod a_role_given_lets_its_first_move_through;
 mod a_statement_of_a_record_not_there_holds_nothing;
 mod a_stranger_hears_one_answer_to_a_move;
 mod a_stranger_hears_one_answer_to_a_read;
@@ -35,6 +36,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_forbid_of_nothing_lets_nothing_through",
         run: a_forbid_of_nothing_lets_nothing_through::run,
+    },
+    Entry {
+        name: "a_role_given_lets_its_first_move_through",
+        run: a_role_given_lets_its_first_move_through::run,
     },
     Entry {
         name: "a_nodes_door_asks_policy_first",
