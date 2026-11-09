@@ -51,6 +51,11 @@ if ! diff "$pins" "$said" >&2; then
     exit 1
 fi
 
+# ---- what Verus reads of Lean ----
+# A proof here is of what `lean.rs` says, and that it says what Lean says is someone reading the two. This holds each
+# pair to the text last read together, so neither moves unread, and it fails on a Lean definition with no pair.
+python3 -I checks/core-proofs/mirror.py check || exit 1
+
 # ---- the proofs ----
 mkdir -p "$scratch/crates" "$scratch/built" || exit 2
 for crate in "${core[@]}"; do
@@ -195,8 +200,8 @@ echo "trusted base: every part C-12 names has its reason in $base"
 cat <<'NOT_YET'
 not yet: the step past its transition, its checks, what each rule's check is and what an expression means in terms of its operations: what each operation gives, in on_values.rs and on_terms.rs
 not yet: the commit path past the step, the record and the seam's timers: commit_move around them, how a row spells a record, and the fold that reads the log back
-not yet: that the checker's Rust applies exactly the rule table: arith_poly_norm, row_named, and Run in mod.rs around what Judge proves
-not yet: of the arena of terms, substitute and what a question's reader calls to declare
+not yet: that the checker's Rust applies exactly the rule table: row_named, and Run in mod.rs around what Judge proves
+not yet: of the arena of terms, what a question's reader calls to declare
 not yet: of the explorer past its reported runs and what it covers: that a report says what the levels hold, the never-enabled line, and the liveness search
 not yet: the translation from an app to its logic questions: `temper-check`'s `obligation::questions` builds them, with no proof of its own yet, and the Lean half is held by checks/49-lean-translation
 not yet: the skin's parser past its termination and depth bound: how the letters of one token read, then its grammar

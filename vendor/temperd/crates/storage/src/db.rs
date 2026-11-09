@@ -671,6 +671,37 @@ pub fn open_image(mut image: Vec<u8>) -> Result<Connection> {
     Ok(c)
 }
 
+/// A timer that ran out of retries, as the runtime recorded it under [`GAVE_UP_PREFIX`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GiveUp {
+    pub timer: String,
+    /// How many runs of the timer failed.
+    pub attempts: u32,
+    /// The commit that recorded it, so a reader can tell whether that is durable yet.
+    pub seq: u64,
+}
+
+impl GiveUp {
+    /// Read one row under [`GAVE_UP_PREFIX`].
+    #[must_use]
+    pub fn parse(key: &[u8], value: &[u8]) -> Option<Self> {
+        let timer = std::str::from_utf8(key.strip_prefix(GAVE_UP_PREFIX)?).ok()?;
+        let (attempts, seq) = std::str::from_utf8(value).ok()?.split_once(' ')?;
+        Some(Self {
+            timer: timer.to_owned(),
+            attempts: attempts.parse().ok()?,
+            seq: seq.parse().ok()?,
+        })
+    }
+}
+
+/// One page of a list: its rows, and how many rows the read went through to give them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Page {
+    pub rows: Vec<(Vec<u8>, Vec<u8>)>,
+    pub rows_read: u64,
+}
+
 /// One timer, as its row holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TimerRow {
@@ -688,7 +719,8 @@ pub struct TimerRow {
 
 const TIMER_COLUMNS: &str =
     "name, deadline_ms, payload, retries_left, attempt, generation, gave_up";
-/// What a give-up's record is kept under, in the actor's own rows: this, and the timer's name.
+/// What a give-up's record is kept under, in the actor's own rows: this, and the timer's name. Its value
+/// is how many runs failed and the commit that recorded it, which [`GiveUp::parse`] reads.
 pub const GAVE_UP_PREFIX: &[u8] = b"gave-up/";
 
 fn gave_up_key(name: &str) -> Vec<u8> {
@@ -736,32 +768,6 @@ fn kv_list(c: &Connection, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         .map_err(text)?;
     let rows = query
         .query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))
-        .map_err(text)?;
-    let mut out = vec![];
-    for row in rows {
-        let (key, value): (Vec<u8>, Vec<u8>) = row.map_err(text)?;
-        if !key.starts_with(prefix) {
-            break;
-        }
-        out.push((key, value));
-    }
-    Ok(out)
-}
-
-fn kv_page(
-    c: &Connection,
-    prefix: &[u8],
-    start: &[u8],
-    most: usize,
-) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
-    let mut query = c
-        .prepare_cached("SELECT key, value FROM _temperd_kv WHERE key >= ?1 ORDER BY key LIMIT ?2")
-        .map_err(text)?;
-    let most = i64::try_from(most).unwrap_or(i64::MAX);
-    let rows = query
-        .query_map(params![prefix.max(start), most], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
         .map_err(text)?;
     let mut out = vec![];
     for row in rows {
@@ -891,15 +897,34 @@ impl Txn<'_> {
         self.usable()?;
         kv_list(&self.db.connection, prefix)
     }
-    /// At most `most` rows under `prefix`, from `start` on, in key order. It reads what it returns.
-    pub fn list_page(
-        &mut self,
-        prefix: &[u8],
-        start: &[u8],
-        most: usize,
-    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+
+    /// At most `limit` rows under a prefix, from `start` on. A page costs what it returns, however
+    /// many rows the prefix holds, and says what it cost.
+    pub fn list_page(&mut self, prefix: &[u8], start: &[u8], limit: usize) -> Result<Page> {
         self.usable()?;
-        kv_page(&self.db.connection, prefix, start, most)
+        let mut page = Page::default();
+        if limit == 0 {
+            return Ok(page);
+        }
+        let mut query = self
+            .db
+            .connection
+            .prepare_cached("SELECT key, value FROM _temperd_kv WHERE key >= ?1 ORDER BY key")
+            .map_err(text)?;
+        let from = start.max(prefix);
+        let mut rows = query.query([from]).map_err(text)?;
+        while let Some(row) = rows.next().map_err(text)? {
+            page.rows_read += 1;
+            let key: Vec<u8> = row.get(0).map_err(text)?;
+            if !key.starts_with(prefix) {
+                break;
+            }
+            page.rows.push((key, row.get(1).map_err(text)?));
+            if page.rows.len() == limit {
+                break;
+            }
+        }
+        Ok(page)
     }
 
     // ---- Timers. Every write here sets the flag a commit reads, so a file carries it. ----
@@ -952,7 +977,13 @@ impl Txn<'_> {
     /// says so, and from here on a run of it is a run of `on_give_up`. A row the actor can read names
     /// the timer, and it stays until the actor has journaled it or set the name again. Returns whether
     /// a row changed.
-    pub fn timer_give_up(&mut self, name: &str, generation: u64, deadline_ms: u64) -> Result<bool> {
+    pub fn timer_give_up(
+        &mut self,
+        name: &str,
+        generation: u64,
+        attempts: u32,
+        deadline_ms: u64,
+    ) -> Result<bool> {
         self.writable()?;
         self.db.wrote = true;
         let changed = self
@@ -966,7 +997,8 @@ impl Txn<'_> {
             .map(|changed| changed > 0)
             .map_err(text)?;
         if changed {
-            self.put(&gave_up_key(name), b"")?;
+            let seq = self.db.seq() + 1;
+            self.put(&gave_up_key(name), format!("{attempts} {seq}").as_bytes())?;
         }
         Ok(changed)
     }
