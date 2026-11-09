@@ -1725,7 +1725,7 @@ impl ValueSide for OnValues<'_> {
         Err(StepError::NoMatchingArm)
     }
 
-    /// The id type's one constructor, `OpaqueId::child`. No code reads an id back into its parts.
+    /// The id type's one way of making a child's, `OpaqueId::child`, which refuses a part that can't be read back from the right.
     fn child_id(&mut self, parent: &Value, part: &Value) -> Step<Value> {
         let Value::Id { record, id } = parent else {
             return wrong_type("a child's parent id");

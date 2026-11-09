@@ -207,7 +207,7 @@ fn id_of_path(path: &[Json]) -> Option<OpaqueId> {
     let mut parts = path.iter().map(Json::text);
     let mut id = parts.next()??.to_string();
     for part in parts {
-        id = format!("{}:{id}{}", id.len(), part?);
+        id = format!("{id}.{}", part?);
     }
     Some(OpaqueId::new(id))
 }
