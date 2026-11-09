@@ -41,10 +41,10 @@ use temper_io::shared::{Once, Shared};
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, OutcomePaths, Sources};
-use temper_ir::kinds::expr::{BinaryOp, Expr, UnaryOp};
+use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::{Rule, RuleForm};
-use temper_ir::limits::{Bytes, DepthLeft, RECORDS_A_COUNT_TAKES, RECURSION, WORKING_A_SEARCH_KEEPS, WORKING_SHARDS};
+use temper_ir::limits::{Bytes, DepthLeft, RECURSION, WORKING_A_SEARCH_KEEPS, WORKING_SHARDS};
 use temper_ir::schema::{InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 
@@ -55,7 +55,7 @@ use temper_step::explore::{
 use temper_step::integers;
 use temper_step::interpret::{
     Planned, Refusal, Tables, actions_it_sends_to, actions_it_sends_to_input, compared_literals, reads_commit_time,
-    tables_gone_through,
+    records_it_takes, tables_gone_through,
 };
 use temper_step::one_move::{ActorRecords, Move, Moved, StepOutcome, TransitionTable, rule_reads_true, step};
 use temper_step::rule_checks::Reads;
@@ -865,66 +865,6 @@ fn rule_exprs(rule: &Rule) -> Vec<&Expr> {
 
 fn type_index(app: &App, record: &Name) -> Option<usize> {
     app.records.iter().position(|declared| declared.name == *record)
-}
-
-/// The tables a count on this side of a comparison goes through: of a set or a list, or a fold, so that it grows with
-/// the records a search holds.
-fn tables_counted(side: &Expr) -> Vec<&Name> {
-    let mut tables = Vec::new();
-    let mut pending = vec![side];
-    while let Some(current) = pending.pop() {
-        if let Expr::Unary(UnaryOp::Size | UnaryOp::Length, counted) = current {
-            tables.extend(tables_gone_through(counted));
-        } else if let Expr::Fold { over, .. } = current {
-            tables.extend(tables_gone_through(over));
-        } else {
-            pending.extend(current.parts());
-        }
-    }
-    tables
-}
-
-/// How many records of each type this expression takes to break, past what it names: a count of them it compares with
-/// a number takes one more than that number, on either side and under any comparison, up to what a search could reach,
-/// and a table it goes through N times at once takes N, one for each thing it can tell apart.
-fn records_it_takes(expr: &Expr) -> Vec<(&Name, usize)> {
-    let mut takes = Vec::new();
-    let mut pending = vec![expr];
-    while let Some(current) = pending.pop() {
-        if let Expr::Binary(
-            BinaryOp::Equal
-            | BinaryOp::NotEqual
-            | BinaryOp::Less
-            | BinaryOp::LessOrEqual
-            | BinaryOp::Greater
-            | BinaryOp::GreaterOrEqual,
-            one,
-            two,
-        ) = current
-        {
-            for (side, other) in [(one, two), (two, one)] {
-                let Expr::Literal(Value::Int(number)) = other.as_ref() else {
-                    continue;
-                };
-                let Ok(number) = number.to_decimal().parse::<usize>() else {
-                    continue;
-                };
-                let records = number.saturating_add(1);
-                if u64::try_from(records).is_ok_and(|records| records <= RECORDS_A_COUNT_TAKES.value().0) {
-                    for table in tables_counted(side) {
-                        takes.push((table, records));
-                    }
-                }
-            }
-        }
-        pending.extend(current.parts());
-    }
-    let gone_through = tables_gone_through(expr);
-    for table in &gone_through {
-        let times = gone_through.iter().filter(|other| *other == table).count();
-        takes.push((*table, times));
-    }
-    takes
 }
 
 /// The types a rule names and those it compares: a type one of its expressions goes through twice, or one it goes
