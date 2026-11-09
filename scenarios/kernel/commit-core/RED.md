@@ -26,7 +26,7 @@ So these are a second kind of red, and they say less than a first one. The code 
 
 These ran on a build workspace, through `ws-run`, so the simulator's record of them is in that workspace's clone, and not in any other checkout's results.
 
-`every_move_is_checked_at_the_position_it_fills` has no line here. S-LOG-01's route is proven, so it needs none, and on this path it failed on its key and not on a position, so a line would claim more than this path shows.
+`every_move_is_checked_at_the_position_it_fills` has no line here. S-LOG-01's route is proven, so it needs none, and on this path it failed on its key and not on a position, so a line would claim more than this path shows. Its lines on a position are at the end of this file.
 
 scenario=timer_lands_in_the_commit_that_arms_it seed=0 commit=ad8d89f54399914eff1e1cb78a09f568d7542ae0 assertion=transition 72: made on node 1, Wait at position 0: its move went into a timed status and its commit holds no expiry due 604800000 ms on: it holds []
 scenario=spawned_children_land_in_their_parents_commit seed=0 commit=ad8d89f54399914eff1e1cb78a09f568d7542ae0 assertion=transition 86: parent on node 1, AddLines at position 1: its move writes 2 lines beside its order, and its commit holds ["Order parent"]
@@ -230,3 +230,11 @@ scenario=answers_hold_under_heavy_load seed=0 commit=141ddbbeba769fc61dab1fc3d7f
 ## A frame arriving twice, back in the seed's faults
 
 `books.rs` left `MessageDuplicated` out of the seed's faults for DST findings 19 and 20, and since d58fcf1e and 67924c51 a copy of a frame its node has read runs nothing, so the nine scenarios that run on its `under_faults` (`a_commit_stamps_each_record_it_writes_once`, `a_commit_holds_each_follow_on_as_declared`, `an_action_takes_only_its_closed_input`, `a_fire_takes_what_its_arming_stored`, `a_row_reads_back_as_it_was_written`, `a_move_is_refused_by_what_its_app_declares`, `a_rule_refuses_what_would_break_it`, `a_fire_that_arms_itself_keeps_firing`, `a_long_log_is_read_whole`) now take every fault `Options::default` draws. With the copy check taken out of `Messaging::arrived` at 34a1d899, none of them failed on seeds 0 to 29, nor `a_commit_holds_each_follow_on_as_declared` on seeds 30 to 199, so there is no line for them here: they now draw the fault, and nothing here says they catch a copy that runs. `confirmed-outcomes`' `RED.md` has the lines that do.
+
+## every_move_is_checked_at_the_position_it_fills, red on a position
+
+Two commits took the kernel's checking at the position away. At 2d4ef0a7, `plants/S-LOG-01/the-fold-reads-two-rows.patch` was in, and this scenario passed seeds 0, 1 and 2, on traces other than the clean tree's. That fold writes over a row that already stands, so each commit left in the log was decided on exactly the rows before it, which is what this scenario holds; `a_row_stays_once_written` sees that one. At the commit below, a caller's move was decided on the log one row back and committed at the tip, as `plants/S-LOG-01/a-fire-is-decided-one-row-back.patch` does for a fire, and every seed of 0 to 15 failed. The commit after it puts the kernel back exactly.
+
+scenario=every_move_is_checked_at_the_position_it_fills seed=0 commit=e6ab63b6b21ced53391c92d59a66a2dd6f309491 assertion=transition 90: a move into the status its own move left did not commit: it answered Ok(Refused { reason: NoSuchRecord })
+scenario=every_move_is_checked_at_the_position_it_fills seed=1 commit=e6ab63b6b21ced53391c92d59a66a2dd6f309491 assertion=transition 90: a move into the status its own move left did not commit: it answered Ok(Refused { reason: NoSuchRecord })
+scenario=every_move_is_checked_at_the_position_it_fills seed=2 commit=e6ab63b6b21ced53391c92d59a66a2dd6f309491 assertion=transition 92: a move into the status its own move left did not commit: it answered Ok(Refused { reason: NoSuchRecord })

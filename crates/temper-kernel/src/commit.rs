@@ -2664,24 +2664,7 @@ impl MoveMachine {
         stored.module_journal = calls_ended;
         stored.fired = fired.cloned();
         stored.caused_by = caused_by;
-        let at_the_tip = if fired.is_none() && cause == Cause::Request {
-            let mut one_row_back = ActorRecords::default();
-            let rows = commit_rows(txn)?;
-            for (_, row) in rows.iter().take(rows.len().saturating_sub(1)) {
-                for written in &CommitRecord::from_row(row)?.written {
-                    let fields = under_this_bundle(self.table.app(), written);
-                    one_row_back = one_row_back.with_stored(&written.record, &written.id, fields);
-                }
-            }
-            Some(core::mem::replace(&mut log.records, one_row_back))
-        } else {
-            None
-        };
-        let decided = self.decide(request, cause, &stored.commit_time, &log);
-        if let Some(records) = at_the_tip {
-            log.records = records;
-        }
-        match decided {
+        match self.decide(request, cause, &stored.commit_time, &log) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => {
                 let told = decided_on.filter(|_| self.may_hear_how_far(&reason, request, &stored.commit_time, &log));
