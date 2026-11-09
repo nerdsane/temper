@@ -25,7 +25,7 @@ use temper_check::explorer::replay::replay;
 use temper_check::explorer::report::Defect;
 use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
-use temper_check::obligation::move_over_terms;
+use temper_check::obligation::on_terms::move_over_terms;
 use temper_check::one_meaning::{Disagreement, compare_move, values_of_the_move};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Target};

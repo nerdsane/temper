@@ -1159,30 +1159,34 @@ pub fn tables_gone_through(expr: &Expr) -> Vec<&Name> {
 
 /// The action of each intent and each message this action sends.
 pub fn actions_it_sends_to(action: &Action) -> Vec<&Name> {
-    let sends = action.follow_ons.iter().filter_map(|follow_on| {
-        if let FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } = follow_on {
-            Some(action)
-        } else {
-            None
-        }
+    let sends = action.follow_ons.iter().filter_map(|follow_on| match follow_on {
+        FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } => Some(action),
+        FollowOn::ToOtherApp(_)
+        | FollowOn::ArmTimer { .. }
+        | FollowOn::CancelTimer { .. }
+        | FollowOn::OutsideCall { .. }
+        | FollowOn::ModuleCall { .. }
+        | FollowOn::Grant(_) => None,
     });
     sends.collect()
 }
 
 /// The action of each message this action sends to the id in this input key.
 pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<&'a Name> {
-    let sends = action.follow_ons.iter().filter_map(|follow_on| {
-        if let FollowOn::Message {
+    let sends = action.follow_ons.iter().filter_map(|follow_on| match follow_on {
+        FollowOn::Message {
             action,
             to: Expr::Input(input),
             ..
-        } = follow_on
-            && input == key
-        {
-            Some(action)
-        } else {
-            None
-        }
+        } if input == key => Some(action),
+        FollowOn::Message { .. }
+        | FollowOn::Intent { .. }
+        | FollowOn::ToOtherApp(_)
+        | FollowOn::ArmTimer { .. }
+        | FollowOn::CancelTimer { .. }
+        | FollowOn::OutsideCall { .. }
+        | FollowOn::ModuleCall { .. }
+        | FollowOn::Grant(_) => None,
     });
     sends.collect()
 }

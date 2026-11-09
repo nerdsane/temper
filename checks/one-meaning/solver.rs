@@ -10,7 +10,7 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 use temper_check::evaluator::{Evaluator, NotRead};
-use temper_check::obligation::{Definition, TEXT_PREFIX, WORD_PREFIX};
+use temper_check::obligation::on_terms::{Definition, TEXT_PREFIX, WORD_PREFIX};
 use temper_ir::values::{Int, OpaqueId, Time, Value};
 use temper_step::terms::{NameId, Node, TermId, Terms};
 
@@ -140,7 +140,7 @@ fn number_text(value: i128) -> String {
 }
 
 fn small(number: &Int) -> Option<i128> {
-    temper_check::obligation::small_number(number)
+    temper_check::obligation::on_terms::small_number(number)
 }
 
 fn text_of_id(id: &OpaqueId) -> String {

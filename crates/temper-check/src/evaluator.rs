@@ -18,7 +18,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::calendar::part_of;
 use temper_step::terms::{NameId, Node, Op, Quantifier, TermId, Terms};
 
-use crate::obligation::{CALENDAR_PARTS, Definition, SIGNATURE, TEXT_PREFIX, WORD_PREFIX, Way, small_number};
+use crate::obligation::on_terms::{CALENDAR_PARTS, Definition, SIGNATURE, TEXT_PREFIX, WORD_PREFIX, Way, small_number};
 
 /// Why a term has no value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

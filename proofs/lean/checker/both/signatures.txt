@@ -343,3 +343,11 @@ reads (declare-const True Int)
 reads (declare-const Int. Int)
 reads ; | " a comment holds what it likes of what prints
 reads (assert (= 1 1)); |
+
+; ---- a binder's variable ends with its body. Past it the name is what a declaration says, or nothing: both
+; solvers refuse each of the first four, and read the last, whose `(= x 0)` is about the outer `x` ----
+Unsupported (assert (and (forall ((x Int)) true) (= x 0)))
+Unsupported (assert (and (exists ((x Int)) true) (= x 0)))
+Unsupported (assert (and (forall ((x Int) (y Int)) true) (= x 0)))
+Unsupported (assert (and (forall ((x Int)) (forall ((y Int)) true)) (= y 0)))
+reads (assert (forall ((x Int)) (and (forall ((x Bool)) x) (= x 0))))

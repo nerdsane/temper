@@ -28,9 +28,9 @@
 //! crate, recursion in code the compiler writes, such as `drop` and derived traits, or through a blanket
 //! impl of `core` past the ones read here, such as `to_owned` to `Clone`, `<` to `partial_cmp` or the `From`
 //! that `?` calls, a depth kept in a struct's field and read back through another function, and a panic inside
-//! a call to `std` that has no checked form, such as `Vec::remove`, `Vec::resize`, `str::repeat` or `chunks(0)`.
-//! C-03's simulator run with bad bundles, corrupt rows and deep inputs is what catches those. That run needs a
-//! kernel that reads them, so `promises/held.txt` holds C-03 until it lands.
+//! a call to `std` that has no checked form, such as `Vec::remove`, `Vec::resize`, `str::repeat`, `chunks(0)`,
+//! `BTreeMap::range(a..b)`, `clamp` or `String::truncate`. C-03's simulator run with bad bundles, corrupt rows and
+//! deep inputs, the scenario `app_input_crashes_nothing`, is what catches those, on the paths its inputs reach.
 //!
 //! What this can't see of text on its way to the store, which no run catches either, since a key two records
 //! share crashes nothing, so it is for a reader to see: bytes made from text, kept in a struct's field and read

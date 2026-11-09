@@ -30,11 +30,11 @@ use crate::limits::{Bytes, Count};
 use crate::values::Name;
 use action::{Action, Sources};
 use converter::Converter;
-use door::Door;
+use door::{Door, DoorMark};
 use message::Import;
 use module::ModuleContract;
 use policy::Policy;
-use record::Record;
+use record::{Record, ShortLived};
 use rule::Rule;
 use timer::Timer;
 
@@ -306,7 +306,33 @@ impl App {
     }
 
     pub fn door(&self, name: &Name) -> Option<&Door> {
-        self.doors.iter().find(|door| door.name() == name)
+        self.doors.iter().find(|door| door.name() == Some(name))
+    }
+
+    fn door_marks(&self) -> impl Iterator<Item = &DoorMark> {
+        self.doors.iter().filter_map(|door| match door {
+            Door::Mark(mark) => Some(mark),
+            Door::Route(_) | Door::KeyHandle(_) | Door::Destination(_) => None,
+        })
+    }
+
+    /// Does this field keep a text form (`crate::json`)?
+    pub fn keeps_text_form(&self, record: &Name, field: &Name) -> bool {
+        self.door_marks().any(|mark| match mark {
+            DoorMark::KeepsTextForm {
+                record: marked_record,
+                field: marked_field,
+            } => marked_record == record && marked_field == field,
+            DoorMark::ShortLivedReply { .. } => false,
+        })
+    }
+
+    /// What makes this destination's replies or this module's answers short-lived, if anything does.
+    pub fn reply_short_lived(&self, of: &Name) -> Option<&ShortLived> {
+        self.door_marks().find_map(|door_mark| match door_mark {
+            DoorMark::ShortLivedReply { of: marked, mark } if marked == of => Some(mark),
+            DoorMark::ShortLivedReply { .. } | DoorMark::KeepsTextForm { .. } => None,
+        })
     }
 
     /// A record type's final statuses: those no action leaves (S-IR-04).

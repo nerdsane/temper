@@ -11,7 +11,7 @@ use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
 
 use crate::evaluator::{Evaluator, NotRead};
 use crate::explorer::report::Defect;
-use crate::obligation::{OverTerms, move_over_terms};
+use crate::obligation::on_terms::{OverTerms, move_over_terms};
 
 /// Where the two readings of one move part.
 #[derive(Clone, Debug, PartialEq, Eq)]
