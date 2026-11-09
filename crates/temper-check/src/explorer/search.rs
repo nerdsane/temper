@@ -15,7 +15,7 @@ use temper_step::explore::{AppFacts, ExploreStep, Instance, Renaming, RuleAt, Ta
 use super::bounds::{Renamings, renamings};
 use super::replay::{replay, replay_taking, run_that_breaks_the_rule};
 /*@ use super::replay::is_a_bug; @*/
-use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, NeverAnsweredRun, RefusedSend, Report};
+use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, RefusedSend, Report};
 use super::store::{Inserted, StateStore, filled, place_of, same_bytes};
 
 /// Whether two states that differ only by renaming records of one type count as one. Admission's search
@@ -130,6 +130,22 @@ impl Graph {
         &&& self.ends@.len() == before.ends@.len() + 1
         &&& forall|place: int| 0 <= place < before.ends@.len() ==> #[trigger] self.ends@[place] == before.ends@[place]
         &&& self.ends@[before.ends@.len() as int] as int == before.edges@.len()
+    }
+
+    /// How many ways it holds.
+    pub closed spec fn ways_held(&self) -> nat {
+        self.edges@.len()
+    }
+
+    /// This place in the graph is a move out of this finished state.
+    pub closed spec fn goes_from(&self, index: int, place: int) -> bool {
+        &&& 0 <= index < self.ends@.len()
+        &&& self.start_of(index) <= place < self.ends@[index]
+    }
+
+    /// Where the move at this place goes.
+    pub closed spec fn way_target(&self, place: int) -> u32 {
+        self.edges@[place].target
     }
 
     /// How many states it has finished the moves of.
@@ -323,6 +339,84 @@ impl Graph {
         }
     }
 
+    /// A move a real run takes from a stored state is here, and reaches the state it gives, stored.
+    pub proof fn way_on<S: ExploreStep>(
+        &self,
+        step: S,
+        instance: Instance<S::Value>,
+        renamings: Seq<Renaming>,
+        store: StateStore,
+        upto: int,
+        index: int,
+        state: S::State,
+        one_move: S::Move,
+        next: S::State,
+    ) -> (place: int)
+        requires
+            renamings_are_lawful(step, instance, renamings),
+            self.holds_all_of(step, instance, renamings, store, upto),
+            0 <= index < upto,
+            step.decoded(store.state_at(index)) == Some(state),
+            offers(step, instance, state, one_move),
+            step.gives(state, one_move, next),
+        ensures
+            self.goes_from(index, place),
+            self.way_target(place) < store.held(),
+            store.state_at(self.way_target(place) as int) == canonical(step, renamings, next),
+    {
+        let upper = self.ends@[index] as int;
+        assert(self.holds_state(step, instance, renamings, store, index, upper, state));
+        if step.app_moves_at(instance, state).contains(one_move) {
+            assert(self.holds_move(step, renamings, store, index, upper, state, one_move));
+        } else {
+            let row = choose|row: PendingRow<S::Move>| {
+                &&& step.pending_at(instance, state).contains(row)
+                &&& may_go(step.pending_at(instance, state), row)
+                &&& #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
+            };
+            let copy = choose|copy: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), copy)
+                && self.holds_move(step, renamings, store, index, upper, state, copy);
+            copy_is_the_move(step, instance, renamings, row.delivers, copy);
+            copy_is_the_move(step, instance, renamings, row.delivers, one_move);
+            assert(self.holds_move(step, renamings, store, index, upper, state, one_move));
+        }
+        assert(self.has_way(store, index, upper, canonical(step, renamings, next)));
+        let bytes = canonical(step, renamings, next);
+        let place = choose|place: int| {
+            &&& self.start_of(index) <= place < upper
+            &&& 0 <= place < self.edges@.len()
+            &&& self.edges@[place].target < store.held()
+            &&& #[trigger] store.state_at(self.edges@[place].target as int) == bytes
+        };
+        place
+    }
+
+    /// A graph that holds all of these is well, and has finished them.
+    pub proof fn all_held_is_well<S: ExploreStep>(
+        &self,
+        step: S,
+        instance: Instance<S::Value>,
+        renamings: Seq<Renaming>,
+        store: StateStore,
+        upto: int,
+    )
+        requires
+            self.holds_all_of(step, instance, renamings, store, upto),
+        ensures
+            self.well(),
+            self.finished() == upto,
+    {
+    }
+
+    /// Only a finished state has moves out of it.
+    pub proof fn only_finished_states_go(&self, index: int, place: int)
+        requires
+            self.goes_from(index, place),
+        ensures
+            0 <= index < self.finished(),
+    {
+    }
+
     /// A graph that holds nothing yet holds all of none.
     proof fn holds_none<S: ExploreStep>(&self, step: S, instance: Instance<S::Value>, renamings: Seq<Renaming>, store: StateStore)
         requires
@@ -431,6 +525,45 @@ impl Graph {
     }
     @*/
 
+    /// Where the moves out of this finished state are.
+    pub(super) fn ways_from(&self, index: u32) -> (usize, usize) /*@ named ways @*/
+    /*@
+        requires
+            self.well(),
+            index < self.finished(),
+        ensures
+            ways.0 as int == self.start_of(index as int),
+            forall|place: int| ways.0 <= place < ways.1 <==> #[trigger] self.goes_from(index as int, place),
+            ways.1 <= self.ways_held(),
+    @*/ {
+        let place = place_of(index);
+        let start = match place.checked_sub(1) {
+            Some(before) => self.ends.get(before).copied().unwrap_or(0),
+            None => 0,
+        };
+        (start, self.ends.get(place).copied().unwrap_or(start))
+    }
+
+    /// Where the move at this place goes.
+    pub(super) fn target_at(&self, place: usize) -> u32 /*@ named target @*/
+    /*@
+        requires
+            place < self.ways_held(),
+        ensures
+            target == self.way_target(place as int),
+    @*/ {
+        match self.edges.get(place) {
+            Some(edge) => edge.target,
+            None => 0,
+        }
+    }
+
+    /// How many ways it holds, for a proof to read a place by.
+    pub(super) fn ways(&self) -> usize /*@ named count @*/
+    /*@ ensures count == self.ways_held(), @*/ {
+        self.edges.len()
+    }
+
     /// A graph with nothing in it.
     pub(super) fn empty() -> Self /*@ named graph @*/
     /*@ ensures graph.well(), graph.finished() == 0, @*/ {
@@ -447,7 +580,8 @@ impl Graph {
             final(self).grows_from(*old(self)),
             old(self).well() ==> final(self).well(),
             final(self).noted_edge(*old(self), target),
-    @*/ {
+    @*/
+    {
         self.edges.push(Edge { target, ordinal });
         /*@
         proof {
@@ -465,7 +599,8 @@ impl Graph {
             final(self).well(),
             final(self).edges@ == old(self).edges@,
             final(self).ended_state(*old(self)),
-    @*/ {
+    @*/
+    {
         self.ends.push(self.edges.len());
     }
 
@@ -846,7 +981,9 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             ending_is_so(*self.step, *self.instance, self.renamings.all@, rule, ending, self.store, self.depth, self.level_end),
         ensures
             report_is_so(*self.step, *self.instance, self.renamings.all@, self.facts.actions@, self.facts.branches@, self.limits, rule, searched),
+            searched.report.ending == ending || searched.report.ending is SendRefused || searched.report.ending is CheckerDefect,
     @*/ {
+        /*@ let ghost given = ending; @*/
         let mut ending = ending;
         let mut refused_sends = Vec::new();
         let mut claim_false = None;
@@ -854,6 +991,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         /*@
             invariant
                 ending_is_so(*self.step, *self.instance, self.renamings.all@, rule, ending, self.store, self.depth, self.level_end),
+                ending == given || ending is CheckerDefect,
         @*/
         {
             match self.refused_run(refused.0, refused.1) {
@@ -957,38 +1095,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     fn name_of_rule(&self, rule: usize) -> Option<String> {
         let facts = self.facts.rules.get(rule)?;
         Some(facts.name.clone())
-    }
-
-    /// The report of a liveness search, from where its levels ended and what it found of a run that never answers.
-    pub(super) fn into_liveness_searched(
-        self,
-        rule: usize,
-        end: LevelsEnd,
-        found: Result<Option<NeverAnsweredRun<S::Move>>, Defect>,
-    ) -> Searched<S::Move> /*@ named searched @*/
-    /*@
-        requires
-            self.store.well(),
-            enabled_says_all_of(*self.step, *self.instance, self.enabled@, self.store, self.level_start as int),
-            marks_say_all_of(*self.step, *self.instance, self.taken, self.store, self.level_start as int),
-            self.level_start <= self.level_end <= self.store.held(),
-            ends_as_it_says(*self.step, *self.instance, self.renamings.all@, end, self.store, self.level_start, self.depth, self.level_end),
-        ensures
-            report_is_so(*self.step, *self.instance, self.renamings.all@, self.facts.actions@, self.facts.branches@, self.limits, Some(rule), searched),
-    @*/ {
-        let ending = match end {
-            LevelsEnd::Exhausted => match found {
-                Ok(Some(run)) => Ending::NeverAnswered(run),
-                Ok(None) => Ending::Exhausted,
-                Err(defect) => Ending::CheckerDefect(defect),
-            },
-            end @ (LevelsEnd::Broken(_)
-            | LevelsEnd::HitDepthBound
-            | LevelsEnd::RanOutOfBudget(_)
-            | LevelsEnd::AssignmentsPastBudget { .. }
-            | LevelsEnd::Defect(_)) => self.ending_of(end),
-        };
-        self.into_searched(Some(rule), ending)
     }
 
     /// The stored states from a start state to this one, in the order a run goes through them. Each came from the
@@ -1142,6 +1248,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             ending is HitDepthBound ==> end is HitDepthBound,
             ending matches Ending::RanOutOfBudget(kind) ==> end == LevelsEnd::RanOutOfBudget(kind),
             !(ending is Broken),
+            !(ending is NeverAnswered),
     @*/ {
         match end {
             LevelsEnd::Broken(_) => Ending::CheckerDefect(Defect::RuleNotBroken),

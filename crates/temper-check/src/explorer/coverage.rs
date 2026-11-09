@@ -527,6 +527,69 @@ pub proof fn one_more_move_is_stored<S: ExploreStep>(
     assert(is_stored(store, canonical(step, renamings, other_next)));
 }
 
+/// A move's copy is that move, of a step with lawful renamings.
+pub proof fn copy_is_the_move<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    renamings: Seq<Renaming>,
+    delivers: S::Move,
+    copy: S::Move,
+)
+    requires
+        renamings_are_lawful(step, instance, renamings),
+        call_ensures(S::Move::clone, (&delivers,), copy),
+    ensures
+        copy == delivers,
+{
+}
+
+/// A start state is reached in no moves.
+pub proof fn a_start_is_reached<S: ExploreStep>(step: S, instance: Instance<S::Value>, start: S::State)
+    requires
+        step.starts_at(instance).contains(start),
+    ensures
+        reached_in(step, instance, start, 0),
+{
+}
+
+/// A move on from a state reached is one more reached.
+pub proof fn one_more_is_reached<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    before: S::State,
+    moves: nat,
+    one_move: S::Move,
+    next: S::State,
+)
+    requires
+        reached_in(step, instance, before, moves),
+        offers(step, instance, before, one_move),
+        step.gives(before, one_move, next),
+    ensures
+        reached_in(step, instance, next, moves + 1),
+{
+    assert(reached_in(step, instance, next, moves + 1)) by {
+        assert(((moves + 1) - 1) as nat == moves);
+    }
+}
+
+/// A search with nothing new left holds every state a real run reaches.
+pub proof fn what_is_reached_is_stored<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    renamings: Seq<Renaming>,
+    store: StateStore,
+    state: S::State,
+    moves: nat,
+)
+    requires
+        covers_all(step, instance, renamings, store),
+        reached_in(step, instance, state, moves),
+    ensures
+        is_stored(store, canonical(step, renamings, state)),
+{
+}
+
 /// So when a search has gone on from every state it stored, it holds every state any real run reaches.
 pub proof fn going_on_from_all_covers_all<S: ExploreStep>(
     step: S,

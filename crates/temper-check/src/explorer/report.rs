@@ -76,6 +76,8 @@ pub enum Defect {
     SendNotRefused,
     /// The step lists an action under what no action can be called.
     ActionNotNamed,
+    /// A liveness search found no run, and what it went by does not show that none is there.
+    NoRunNotShown,
 }
 
 /// Why a search stopped.
