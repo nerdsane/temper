@@ -52,11 +52,28 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, String> {
             never.search.join("; ")
         ));
     }
-    let mut lines = vec![format!(
-        "vacuity: each of {} rules reads what some move writes, and each of {} actions is enabled",
-        app.rules.len(),
-        app.actions.len()
-    )];
+    let action_of = |at: usize| app.actions.get(at).map_or("", |action| action.name.as_str());
+    let mut lines = if enabling.not_shown.is_empty() {
+        vec![format!(
+            "vacuity: each of {} rules reads what some move writes, and each of {} actions is enabled",
+            app.rules.len(),
+            app.actions.len()
+        )]
+    } else {
+        vec![format!(
+            "vacuity: each of {} rules reads what some move writes; of {} actions, {} were not shown enabled or dead",
+            app.rules.len(),
+            app.actions.len(),
+            enabling.not_shown.len()
+        )]
+    };
+    for not_shown in &enabling.not_shown {
+        lines.push(format!(
+            "vacuity: vacuity not shown for {}: its search stopped at its budget: {}",
+            action_of(not_shown.at),
+            not_shown.search.first().map_or("", String::as_str)
+        ));
+    }
     lines.extend(enabling.searched.iter().map(|search| format!("vacuity: {search}")));
     Ok(lines)
 }
