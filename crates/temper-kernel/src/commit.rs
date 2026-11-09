@@ -72,10 +72,12 @@ use crate::log::{
 };
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
+use crate::platform::PlatformMachine;
 use crate::policy::{Authority, MakesDoors, PolicyDoor, PolicyRequest};
 use crate::read::{AuthorizedRead, GuardRead, ReadAt, StoredRecord, UnderPolicy, guard_may_read};
 use crate::read_models::store_rows_of;
 use crate::scope::{AppId, RunningScope};
+use crate::served::ServedMachine;
 use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 
@@ -1443,25 +1445,42 @@ pub trait MoveTable: Send + 'static {
     }
 }
 
-/// What a host makes the one real machine from, for the app `T` names. It is no machine itself: the machine it
-/// makes is a [`MoveMachine`], so there is no second implementation of [`ActorMachine`] to differ from it.
+/// What a host makes the one real machine from, for the app `T` names. It is no machine itself: what it makes is a
+/// [`PlatformMachine`] beside a [`ServedMachine`] over a [`MoveMachine`], which is what a node runs for every actor it
+/// holds, so there is no second implementation of [`ActorMachine`] to differ from them.
 #[derive(Debug)]
 pub struct MachineFrom<T>(PhantomData<T>);
 
 impl<T: MoveTable> MakesMachine for MachineFrom<T> {
-    type Machine = MoveMachine;
-    fn machine() -> MoveMachine {
-        let mut machine = MoveMachine::new(T::table(), T::serving());
-        machine.watch = T::watch();
-        machine.bundle_of = Some(BundleOf(T::bundle_of));
-        match T::policy() {
-            Some((door, authority)) => machine.under_policy(door, authority),
-            None => machine,
-        }
+    type Machine = PlatformMachine;
+    fn machine() -> PlatformMachine {
+        let mut moves = MoveMachine::new(T::table(), T::serving());
+        moves.watch = T::watch();
+        moves.bundle_of = Some(BundleOf(T::bundle_of));
+        let moves = match T::policy() {
+            Some((door, authority)) => moves.under_policy(door, authority),
+            None => moves,
+        };
+        PlatformMachine::beside(ServedMachine::serving_only(moves))
     }
 }
 
 impl MoveMachine {
+    /// What this machine runs under.
+    pub(crate) const fn serving(&self) -> &Serving {
+        &self.serving
+    }
+
+    /// Loads what this actor's app serves under, as this host holds it. An app whose bundle can't be loaded fails alone
+    /// (S-TENANT-05).
+    pub(crate) fn load_bundle(&mut self, running: Option<&RunningScope>) -> Result<(), StartFailure> {
+        if let (Some(bundle_of), Some(RunningScope::Actor(actor))) = (&self.bundle_of, running) {
+            let app = actor.scope().app_scope().app();
+            self.table = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
+        }
+        Ok(())
+    }
+
     /// What the one step makes of this request on this log, for the commit at this position.
     fn decide(
         &mut self,
@@ -2198,8 +2217,12 @@ pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, Mach
 }
 
 impl ActorMachine for MoveMachine {
-    /// A machine made with its door keeps it.
+    /// A machine made with its door keeps it. The door is over the bundle this actor's app serves, so what can't be
+    /// loaded has no door to make, and `recovered` says why.
     fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
+        if self.load_bundle(Some(running)).is_err() {
+            return;
+        }
         if let (None, RunningScope::Actor(actor)) = (&self.door, running) {
             let door = doors.door_of(self.table.app(), &actor.app());
             self.door = Some(UnderPolicy {
@@ -2211,14 +2234,11 @@ impl ActorMachine for MoveMachine {
 
     /// Loads the app's bundle, and reads this actor's own record through the read door, as the platform.
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+        self.load_bundle(running)?;
         let actor = match running {
             Some(RunningScope::Actor(actor)) => Some(actor.scope()),
             Some(RunningScope::PlatformLog(_)) | None => None,
         };
-        if let (Some(bundle_of), Some(actor)) = (&self.bundle_of, actor) {
-            let app = actor.app_scope().app();
-            self.table = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
-        }
         let Some(record) = self.table.app().records.first() else {
             return Ok(());
         };

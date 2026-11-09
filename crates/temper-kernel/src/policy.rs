@@ -15,6 +15,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{ActionRef, AppPart, Grantable};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
+use temper_ir::verdict_record::VerdictRecord;
 use temper_step::authorized::{Authorized, NotAuthorized, WriteAsked, WriteRecord};
 
 use crate::scope::{AppScope, ScopeHandle};
@@ -48,13 +49,20 @@ impl Authority {
         Self { grants }
     }
 
-    /// May this caller read the app's whole policy sheet, as one of its owners or as its approver (S-POLICY-08)? A role
-    /// an app happens to call owner gives nothing, since only a grant does.
-    pub fn may_read_sheet(&self, who: &Principal) -> bool {
-        let gives_it = |grant: &HeldGrant| matches!(grant.gives, Grantable::Ownership | Grantable::Approver);
-        self.grants
+    /// What this caller may read of an app's policy sheet (S-POLICY-08), from the record of the verdict the app is
+    /// served under: all of it, for one of its owners or its approver, and otherwise what anyone holding its id may read,
+    /// each action it publishes with its shape (S-TENANT-02). A role an app happens to call owner gives nothing, since
+    /// only a grant does, and no statement can say more yet: `docs/NOT-WIRED.md`.
+    pub fn sheet_for<'a>(&self, who: &Principal, record: &'a VerdictRecord) -> &'a [String] {
+        let gives_all = |grant: &HeldGrant| matches!(grant.gives, Grantable::Ownership | Grantable::Approver);
+        if self
+            .grants
             .iter()
-            .any(|grant| grant.holder == *who.id() && gives_it(grant))
+            .any(|grant| grant.holder == *who.id() && gives_all(grant))
+        {
+            return &record.sheet;
+        }
+        &record.published
     }
 
     /// The principal as a request holds it: its groups and roles come from these grants and nothing else.

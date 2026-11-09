@@ -1563,6 +1563,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "temper-api"
+version = "0.1.0"
+dependencies = [
+ "temper-ir",
+ "temper-kernel",
+]
+
+[[package]]
 name = "temper-check"
 version = "0.1.0"
 dependencies = [
@@ -1643,6 +1651,7 @@ name = "temper-scenarios"
 version = "0.1.0"
 dependencies = [
  "p256",
+ "temper-api",
  "temper-check",
  "temper-egress",
  "temper-ir",
