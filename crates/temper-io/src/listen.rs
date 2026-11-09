@@ -1,25 +1,24 @@
 //! What takes a connection (S-DOOR-06): the one way in. What serves calls [`take_connections`] and names no socket.
 //!
 //! It opens the one listener its operator's configuration names, and nothing listens unless that says so. A name with
-//! no host binds to loopback. What it hands over has its deadlines on it: a whole request's, read from the moment the
-//! connection came, and each write's. And no more connections are out at once than the cap. What a connection says,
-//! and in what protection, is for whoever it is handed to.
+//! no host binds to loopback. What it hands over has its deadlines on it: each read's and each write's, and a whole
+//! request's, since a request sent a byte at a time would pass each read's. And no more connections are out at once
+//! than the cap. What a connection says, and in what protection, is for whoever it is handed to.
 
-use std::io::{self, ErrorKind, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::thread;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use temper_ir::limits::{Count, Limit, Milliseconds, REQUEST_ANSWER_WITHIN, REQUEST_READ_WITHIN, REQUESTS_AT_ONCE};
+use temper_ir::limits::{Limit, Milliseconds, REQUEST_ANSWER_WITHIN, REQUEST_READ_WITHIN, REQUESTS_AT_ONCE};
 
 use crate::IoFailure;
 
 /// The host a listener's name with none binds to.
 const LOOPBACK: &str = "127.0.0.1";
 
-fn failed(doing: &'static str) -> impl Fn(io::Error) -> IoFailure {
+fn failed(doing: &'static str) -> impl Fn(std::io::Error) -> IoFailure {
     move |error| IoFailure {
         doing,
         kind: error.kind(),
@@ -39,42 +38,49 @@ pub fn bind_address(named: &str) -> String {
     }
 }
 
-/// One connection, under its deadlines.
-#[derive(Debug)]
-pub struct Connection {
-    stream: TcpStream,
-    /// Past this, nothing more of a request is waited for.
-    read_until: Option<Instant>,
+/// Ends a connection's reading at its deadline, unless told it is finished first.
+struct Watch {
+    finished: Arc<AtomicBool>,
+    thread: JoinHandle<()>,
 }
 
-impl Read for Connection {
-    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
-        if self.read_until.is_none_or(|until| Instant::now() >= until) {
-            return Err(ErrorKind::TimedOut.into());
-        }
-        self.stream.read(into)
+impl Watch {
+    fn of(stream: &TcpStream) -> Option<Self> {
+        let held = stream.try_clone().ok()?;
+        let finished = Arc::new(AtomicBool::new(false));
+        let told = finished.clone();
+        let until = Instant::now().checked_add(duration(REQUEST_READ_WITHIN))?;
+        let thread = thread::Builder::new()
+            .spawn(move || {
+                while !told.load(Ordering::SeqCst) {
+                    let Some(left) = until.checked_duration_since(Instant::now()) else {
+                        drop(held.shutdown(Shutdown::Read));
+                        return;
+                    };
+                    thread::park_timeout(left);
+                }
+            })
+            .ok()?;
+        Some(Self { finished, thread })
+    }
+
+    fn finish(&self) {
+        self.finished.store(true, Ordering::SeqCst);
+        self.thread.thread().unpark();
     }
 }
 
-impl Write for Connection {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.stream.write(bytes)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.stream.flush()
-    }
-}
-
-/// Puts a connection's deadlines on it. A socket's own timeout bounds each read and each write, and the deadline bounds
-/// a request sent a byte at a time.
-fn with_deadlines(stream: TcpStream) -> io::Result<Connection> {
-    stream.set_read_timeout(Some(duration(REQUEST_READ_WITHIN)))?;
-    stream.set_write_timeout(Some(duration(REQUEST_ANSWER_WITHIN)))?;
-    Ok(Connection {
-        stream,
-        read_until: Instant::now().checked_add(duration(REQUEST_READ_WITHIN)),
-    })
+/// One connection, handed over under its deadlines, and closed once it is done with.
+fn one_connection(mut stream: TcpStream, on_connection: &impl Fn(&mut TcpStream)) {
+    let deadlines = stream
+        .set_read_timeout(Some(duration(REQUEST_READ_WITHIN)))
+        .and_then(|()| stream.set_write_timeout(Some(duration(REQUEST_ANSWER_WITHIN))));
+    let Some(watch) = deadlines.ok().and_then(|()| Watch::of(&stream)) else {
+        return;
+    };
+    on_connection(&mut stream);
+    watch.finish();
+    drop(stream.shutdown(Shutdown::Both));
 }
 
 /// Takes connections on this address for as long as this process lives, each on a thread of its own, with no more out
@@ -82,23 +88,20 @@ fn with_deadlines(stream: TcpStream) -> io::Result<Connection> {
 /// stops taking connections.
 pub fn take_connections(
     address: &str,
-    on_connection: impl Fn(Connection) + Clone + Send + 'static,
+    on_connection: impl Fn(&mut TcpStream) + Clone + Send + 'static,
 ) -> Result<(), IoFailure> {
     let listener = TcpListener::bind(bind_address(address)).map_err(failed("binding a listener"))?;
     let out = Arc::new(AtomicU64::new(0));
     loop {
         let (stream, _) = listener.accept().map_err(failed("taking a connection"))?;
-        let at_once = Count(out.load(Ordering::SeqCst).saturating_add(1));
-        let Ok(connection) = with_deadlines(stream) else {
-            continue;
-        };
+        let at_once = temper_ir::limits::Count(out.load(Ordering::SeqCst).saturating_add(1));
         if REQUESTS_AT_ONCE.within(at_once).is_err() {
             continue;
         }
         out.fetch_add(1, Ordering::SeqCst);
         let (handler, done) = (on_connection.clone(), out.clone());
         let spawned = thread::Builder::new().spawn(move || {
-            handler(connection);
+            one_connection(stream, &handler);
             done.fetch_sub(1, Ordering::SeqCst);
         });
         if spawned.is_err() {

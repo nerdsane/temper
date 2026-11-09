@@ -1,10 +1,11 @@
 //! A real listener under `checks/44-listener`, framing what it is sent by the API's framing and answering what it read.
 //! The check's script is what talks to it, as a caller would.
 use std::io::{Read, Write};
+use std::net::TcpStream;
 
 use temper_api::http::{Framing, frame, framed};
 use temper_api::{ApiAnswer, ApiRequest};
-use temper_io::listen::{Connection, take_connections};
+use temper_io::listen::take_connections;
 
 fn says(request: &ApiRequest) -> ApiAnswer {
     ApiAnswer {
@@ -14,7 +15,7 @@ fn says(request: &ApiRequest) -> ApiAnswer {
     }
 }
 
-fn one_connection(mut connection: Connection) {
+fn one_connection(connection: &mut TcpStream) {
     let mut held = Vec::new();
     let mut chunk = [0; 4096];
     let answer = loop {

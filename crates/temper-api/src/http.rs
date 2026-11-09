@@ -43,10 +43,9 @@ struct Head {
 fn read_head(head: &[u8]) -> Option<Head> {
     let text = std::str::from_utf8(head).ok()?;
     let mut lines = text.split(LINE_ENDS).filter(|line| !line.is_empty());
-    let [method, path, version] = lines.next()?.split(' ').collect::<Vec<_>>()[..] else {
-        return None;
-    };
-    if version != VERSION {
+    let mut words = lines.next()?.split(' ');
+    let (method, path, version) = (words.next()?, words.next()?, words.next()?);
+    if version != VERSION || words.next().is_some() {
         return None;
     }
     let mut headers = Vec::new();

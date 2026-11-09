@@ -5,22 +5,33 @@
 use std::collections::BTreeMap;
 
 use temper_ir::json::Json;
-use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_ir::limits::{Below, DepthLeft, RECURSION};
 use temper_ir::values::{Int, Name, Value};
 
 /// This JSON as the kernel holds a value, with no type to read it by, since a route holds no app's table: what its
 /// action's schema then refuses is refused. An object's keys are names, as a record's fields are.
 pub fn as_value(json: Json) -> Option<Value> {
+    value_within(json, DepthLeft::of(RECURSION))
+}
+
+fn value_within(json: Json, depth: DepthLeft) -> Option<Value> {
+    let below = depth.deeper().ok()?;
     Some(match json {
         Json::Null => return None,
         Json::Bool(value) => Value::Bool(value),
         Json::Number(value) => Value::Int(value),
         Json::Text(value) => Value::Text(value),
-        Json::Array(values) => Value::List(values.into_iter().map(as_value).collect::<Option<_>>()?),
+        Json::Array(values) => {
+            let mut list = Vec::new();
+            for value in values {
+                list.push(value_within(value, below.child())?);
+            }
+            Value::List(list)
+        }
         Json::Object(fields) => {
             let mut record = BTreeMap::new();
             for (key, value) in fields {
-                record.insert(Name::parse(&key).ok()?, as_value(value)?);
+                record.insert(Name::parse(&key).ok()?, value_within(value, below.child())?);
             }
             Value::Record(record)
         }
@@ -71,10 +82,11 @@ impl Reader<'_> {
     }
 
     fn value(&mut self, depth: DepthLeft) -> Option<Json> {
+        let below = depth.deeper().ok()?;
         self.skip_space();
         match self.peek()? {
-            b'{' => self.object(depth),
-            b'[' => self.list(depth),
+            b'{' => self.object(&below),
+            b'[' => self.list(&below),
             b'"' => self.text().map(Json::Text),
             b't' => self.word(b"true").map(|()| Json::Bool(true)),
             b'f' => self.word(b"false").map(|()| Json::Bool(false)),
@@ -84,8 +96,7 @@ impl Reader<'_> {
         }
     }
 
-    fn object(&mut self, depth: DepthLeft) -> Option<Json> {
-        let below = depth.deeper().ok()?;
+    fn object(&mut self, below: &Below) -> Option<Json> {
         self.take(b'{')?;
         let mut fields: Vec<(String, Json)> = Vec::new();
         self.skip_space();
@@ -112,8 +123,7 @@ impl Reader<'_> {
         }
     }
 
-    fn list(&mut self, depth: DepthLeft) -> Option<Json> {
-        let below = depth.deeper().ok()?;
+    fn list(&mut self, below: &Below) -> Option<Json> {
         self.take(b'[')?;
         let mut values = Vec::new();
         self.skip_space();

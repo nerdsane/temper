@@ -50,7 +50,7 @@ impl Route {
 /// What a path's segment says once its percent-encoding is read, if it reads as text.
 fn decoded(segment: &str) -> Option<String> {
     let bytes = segment.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
+    let mut out = Vec::new();
     let mut at = 0_usize;
     while let Some(byte) = bytes.get(at) {
         if *byte == b'%' {
@@ -69,12 +69,12 @@ fn decoded(segment: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn app_id(text: &str) -> Option<AppId> {
-    app_in(&Value::Text(text.to_owned()))
+fn app_named(id: &str) -> Option<AppId> {
+    app_in(&Value::Text(id.to_owned()))
 }
 
-fn tenant_id(text: &str) -> Option<TenantId> {
-    tenant_in(&Value::Text(text.to_owned()))
+fn tenant_named(id: &str) -> Option<TenantId> {
+    tenant_in(&Value::Text(id.to_owned()))
 }
 
 /// `<Set>('<id>')`: the record's declared name and its id.
@@ -84,17 +84,21 @@ fn record_of(segment: &str) -> Option<(Name, String)> {
     Some((Name::parse(set).ok()?, id.to_owned()))
 }
 
+/// What a bound action's segment names, in the app's namespace.
+fn action_named(segment: &str) -> Option<Name> {
+    Name::parse(decoded(segment)?.strip_prefix(NAMESPACE)?).ok()
+}
+
 /// A move's route, whose record's actor is one segment under its app. Its name holds the set, which no id holds a
 /// name's place in, so no two records of different sets share an actor.
-fn move_route(app: &str, record: &str, action: &str) -> Option<Route> {
-    let (set, id) = record_of(&decoded(record)?)?;
-    let action = Name::parse(decoded(action)?.strip_prefix(NAMESPACE)?).ok()?;
+fn move_route(id_of_app: &str, record_segment: &str, action_segment: &str) -> Option<Route> {
+    let (set, id) = record_of(&decoded(record_segment)?)?;
     let actor = ActorId::new(&format!("{}-{id}", set.as_str())).ok()?;
     Some(Route::Move {
-        app: app_id(app)?,
+        app: app_named(id_of_app)?,
         record: id,
         actor,
-        action,
+        action: action_named(action_segment)?,
     })
 }
 
@@ -106,12 +110,12 @@ pub fn route_of(method: &str, path: &str) -> Option<Route> {
     let segments: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
     match segments.as_slice() {
         [TENANTS] => Some(Route::MakeTenant),
-        [TENANTS, tenant, ISSUERS] => Some(Route::BindIssuer {
-            tenant: tenant_id(tenant)?,
+        [TENANTS, id, ISSUERS] => Some(Route::BindIssuer {
+            tenant: tenant_named(id)?,
         }),
         [APPS] => Some(Route::MakeApp),
-        [APPS, app, BUNDLES] => Some(Route::ProposeBundle { app: app_id(app)? }),
-        [APPS, app, RECORDS, record, action] => move_route(app, record, action),
+        [APPS, id, BUNDLES] => Some(Route::ProposeBundle { app: app_named(id)? }),
+        [APPS, id, RECORDS, record_segment, action_segment] => move_route(id, record_segment, action_segment),
         _ => None,
     }
 }
