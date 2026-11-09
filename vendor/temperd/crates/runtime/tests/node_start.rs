@@ -65,13 +65,9 @@ impl Actor for Greeter {
         self.word.as_bytes().to_vec()
     }
     async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
-        let ask: Ask = serde_json::from_slice(&message).map_err(|e| e.to_string())?;
-        match ask {
-            Ask::Note { row } => {
-                ctx.put(format!("noted/{row}").as_bytes(), b"1")?;
-                Ok(self.word.as_bytes().to_vec())
-            }
-        }
+        let Ask::Note { row } = serde_json::from_slice(&message).map_err(|e| e.to_string())?;
+        ctx.put(format!("noted/{row}").as_bytes(), b"1")?;
+        Ok(self.word.as_bytes().to_vec())
     }
 }
 
@@ -200,12 +196,18 @@ impl Node {
                     Some(Ok(other)) => return Err(format!("{other:?}")),
                     Some(Err(reason)) => break reason,
                     None => {
-                        assert!(time::monotonic() < deadline, "{actor}: message {id} has no end");
+                        assert!(
+                            time::monotonic() < deadline,
+                            "{actor}: message {id} has no end"
+                        );
                         self.pump(Duration::from_millis(50));
                     }
                 }
             };
-            assert!(time::monotonic() < deadline, "{actor} kept refusing: {refused:?}");
+            assert!(
+                time::monotonic() < deadline,
+                "{actor} kept refusing: {refused:?}"
+            );
             if refused == RefuseReason::LoadFailed {
                 return Err(format!("{refused:?}"));
             }
@@ -228,7 +230,10 @@ impl Node {
             if let Some(result) = self.finished.remove(&call) {
                 return result;
             }
-            assert!(time::monotonic() < deadline, "{actor}: call {call} has no end");
+            assert!(
+                time::monotonic() < deadline,
+                "{actor}: call {call} has no end"
+            );
             self.pump(Duration::from_millis(50));
         }
     }
@@ -244,7 +249,10 @@ impl Node {
     fn wait_for_start(&mut self, actor: &str) {
         let deadline = time::monotonic() + ANSWER;
         while self.starts_of(actor).is_empty() {
-            assert!(time::monotonic() < deadline, "no node told of {actor}'s start");
+            assert!(
+                time::monotonic() < deadline,
+                "no node told of {actor}'s start"
+            );
             self.pump(Duration::from_millis(50));
         }
     }
@@ -341,8 +349,7 @@ fn hooks_of(actor: &str) -> Vec<String> {
 fn one_node_on_start_with(name: &str, execution: Config) {
     let mut w = World::new(name);
     let options = w.options(1, "node-1".to_owned(), execution);
-    let runtime =
-        Runtime::start_with(options, client(&w.bucket.endpoint), given_to(1)).unwrap();
+    let runtime = Runtime::start_with(options, client(&w.bucket.endpoint), given_to(1)).unwrap();
     w.nodes.insert(1, Node::of(runtime));
 
     let word = word_of(1).into_bytes();
@@ -443,6 +450,29 @@ fn three_nodes_over_grpc_after_a_first_snapshot_run_each_hook_with_their_given_a
         "three-after",
         Config {
             start_after_snapshot: true,
+            ..Config::default()
+        },
+    );
+}
+
+/// With what the actor machine's seam asks of a node turned on, as a scenario can.
+#[test]
+fn one_node_on_start_with_and_the_seam_runs_its_hook_and_serves() {
+    one_node_on_start_with(
+        "one-seam",
+        Config {
+            seam: true,
+            ..Config::default()
+        },
+    );
+}
+
+#[test]
+fn three_nodes_over_grpc_with_the_seam_run_each_hook_with_their_given_and_serve() {
+    three_nodes_over_grpc(
+        "three-seam",
+        Config {
+            seam: true,
             ..Config::default()
         },
     );
