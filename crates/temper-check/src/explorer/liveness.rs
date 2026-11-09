@@ -42,7 +42,7 @@ pub fn search_liveness<S: ExploreStep>(
 fn rows_of<S: ExploreStep>(walk: &Walk<'_, S>, index: u32) -> Result<Vec<PendingRow<S::Move>>, Defect> {
     let state = walk.decode(index)?;
     let mut rows = Vec::new();
-    walk.step.pending(&state, &mut rows);
+    walk.step.pending(walk.instance, &state, &mut rows);
     Ok(rows)
 }
 
@@ -392,7 +392,7 @@ fn check_run<S: ExploreStep>(
     let mut rows = Vec::new();
     for state in core::iter::once(entry).chain(&round) {
         let mut at_state = Vec::new();
-        walk.step.pending(state, &mut at_state);
+        walk.step.pending(walk.instance, state, &mut at_state);
         rows.push(at_state);
     }
     if !run_is_fair(&rows) {
