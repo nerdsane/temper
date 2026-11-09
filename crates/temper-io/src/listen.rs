@@ -5,13 +5,16 @@
 //! request's, since a request sent a byte at a time would pass each read's. And no more connections are out at once
 //! than the cap. What a connection says, and in what protection, is for whoever it is handed to.
 
+use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use temper_ir::limits::{Limit, Milliseconds, REQUEST_ANSWER_WITHIN, REQUEST_READ_WITHIN, REQUESTS_AT_ONCE};
+use temper_ir::limits::{
+    A_READ_OF_A_REQUEST, Limit, Milliseconds, REQUEST_ANSWER_WITHIN, REQUEST_READ_WITHIN, REQUESTS_AT_ONCE,
+};
 
 use crate::IoFailure;
 
@@ -45,7 +48,7 @@ struct Watch {
 }
 
 impl Watch {
-    fn of(stream: &TcpStream) -> Option<Self> {
+    fn over(stream: &TcpStream) -> Option<Self> {
         let held = stream.try_clone().ok()?;
         let finished = Arc::new(AtomicBool::new(false));
         let told = finished.clone();
@@ -75,12 +78,63 @@ fn one_connection(mut stream: TcpStream, on_connection: &impl Fn(&mut TcpStream)
     let deadlines = stream
         .set_read_timeout(Some(duration(REQUEST_READ_WITHIN)))
         .and_then(|()| stream.set_write_timeout(Some(duration(REQUEST_ANSWER_WITHIN))));
-    let Some(watch) = deadlines.ok().and_then(|()| Watch::of(&stream)) else {
+    let Some(watch) = deadlines.ok().and_then(|()| Watch::over(&stream)) else {
         return;
     };
     on_connection(&mut stream);
     watch.finish();
     drop(stream.shutdown(Shutdown::Both));
+}
+
+/// What the bytes of a connection come to so far, as whoever reads them says.
+pub enum Reading<R> {
+    /// More is needed.
+    More,
+    /// A whole request.
+    Whole(R),
+    /// It is no request, and this is what its sender hears.
+    Answer(Vec<u8>),
+}
+
+/// Reads one request from a connection, and writes back what it comes to. A connection that closes or runs past its
+/// deadline before it is whole gets nothing.
+fn one_request<R>(
+    connection: &mut TcpStream,
+    reading: &impl Fn(&[u8]) -> Reading<R>,
+    answering: &impl Fn(R) -> Vec<u8>,
+) {
+    let mut held = Vec::new();
+    let mut chunk = Vec::new();
+    let room = usize::try_from(A_READ_OF_A_REQUEST.value().0).unwrap_or(usize::MAX);
+    if chunk.try_reserve_exact(room).is_err() {
+        return;
+    }
+    chunk.resize(room, 0);
+    let answer = loop {
+        match reading(&held) {
+            Reading::More => {}
+            Reading::Whole(request) => break answering(request),
+            Reading::Answer(answer) => break answer,
+        }
+        match connection.read(&mut chunk) {
+            Ok(0) | Err(_) => return,
+            Ok(read) => held.extend_from_slice(chunk.get(..read).unwrap_or_default()),
+        }
+    };
+    drop(connection.write_all(&answer));
+}
+
+/// Takes connections on this address as [`take_connections`] does, for what reads a whole request from what came so
+/// far and writes back what `answering` makes of it, and names no socket.
+pub fn take_requests<R>(
+    address: &str,
+    reading: impl Fn(&[u8]) -> Reading<R> + Send + Sync + 'static,
+    answering: impl Fn(R) -> Vec<u8> + Send + Sync + 'static,
+) -> Result<(), IoFailure> {
+    let (reading, answering) = (Arc::new(reading), Arc::new(answering));
+    take_connections(address, move |connection| {
+        one_request(connection, reading.as_ref(), answering.as_ref());
+    })
 }
 
 /// Takes connections on this address for as long as this process lives, each on a thread of its own, with no more out

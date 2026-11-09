@@ -580,7 +580,7 @@ async fn read_reply(stream: Box<dyn Stream>, method: Method, bounds: Bounds) -> 
         received: 0,
     };
     loop {
-        let status = status_of(&incoming.line().await?)?;
+        let status = status_in_line(&incoming.line().await?)?;
         let headers = incoming.headers().await?;
         match status {
             101 => return Err(malformed("a switch of protocol no request asked for")),
@@ -605,7 +605,7 @@ async fn read_reply(stream: Box<dyn Stream>, method: Method, bounds: Bounds) -> 
     }
 }
 
-fn status_of(line: &[u8]) -> Result<u16, ClientError> {
+fn status_in_line(line: &[u8]) -> Result<u16, ClientError> {
     let bad = || malformed("a reply's status line");
     let mut words = line.split(|byte| *byte == b' ');
     let version = words.next().ok_or_else(bad)?;
