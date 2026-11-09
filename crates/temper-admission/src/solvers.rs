@@ -880,7 +880,7 @@ impl<'a> Translation<'a> {
             return Ok(false);
         };
         let rounded = self.written_out(rounded);
-        if third_q != q_text || rounded.list() != Some(&[Sexp::Word("to_int"), Sexp::Word(q_text)][..]) {
+        if third_q != q_text || rounded.list() != Some([Sexp::Word("to_int"), Sexp::Word(q_text)].as_slice()) {
             return Ok(false);
         }
         // The numbers. c may come out negative, and then both sides of what it scales turn round.
@@ -1056,7 +1056,7 @@ impl<'a> Translation<'a> {
         let rounded_written = self.written_out(rounded);
         if same_rounded != rounded
             || third_q != q_text
-            || rounded_written.list() != Some(&[Sexp::Word("to_int"), Sexp::Word(q_text)][..])
+            || rounded_written.list() != Some([Sexp::Word("to_int"), Sexp::Word(q_text)].as_slice())
         {
             return Ok(false);
         }
