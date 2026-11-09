@@ -29,6 +29,10 @@ Each of these is real as far as it goes, and none is a stand-in. `docs/NOT-WIRED
 - **What an operator names.** Each app by its key prefix, bundle's hash and verdicts directory on the command line; the root key and the bucket's keys as files, with nothing rotating them. A request's nonce is a digest of the root key, the boot's clock and a count, not a random draw.
 - **The app.** No rule was proven. A bundle with a rule stops at the gate's rules step today.
 
+## A role on a real node
+
+Run by `checks/44-serve-runs` on `workspace-temper-v2-5`, 9 November 2026, about 15:35 UTC, at `9e60c686`. A person with no grant is refused `close`, which only the role `closer` permits. The app's owner gives that role by `POST /apps/<id>/grants`, naming the person's subject, and the node's door, which reads the control actor's log, lets the same person's move through. After `kill -9` a new life reads the same log and lets a second one through. The owner takes the role by `POST /apps/<id>/grants/take`, and the next one is refused. That one node asks the log at boot and on each commit of it that it confirms, with a second's wait in the script between an owner's answer and the next move, and no barrier.
+
 ## What the refusals came from
 
 `serve:` lines are the node's own log, in the kernel's words. The agent's move ran on the note's own actor, and that actor said `Refused { reason: PolicyRefused }`: the policy door (`answers_through(CedarDoors, ...)`, on main), since the app permits `CallerPerson` alone. A read by that agent is refused by the same door's read statements, and no `said` line shows for it since a read's reply is no move's. Another tenant's person is refused by her own tenant's log, which holds no such app, and the platform's credential and no credential by `temper_kernel::caller`, none of which reached the actor or the policy door.
