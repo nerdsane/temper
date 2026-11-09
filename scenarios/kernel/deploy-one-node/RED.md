@@ -2,6 +2,13 @@
 
 An app's control actor (S-VERIFY-02, S-EVOLVE-03), on the real machine through the simulator. The machine came first here, so each red was taken on a commit that takes the behaviour out of it, with `temper-v2 dst <names> --seed 1` through `ws-run`, and the commit after them restores the code exactly.
 
+With every verdict admitting, a deploy committing whatever the pointer names and a start with no end staying running for good, each fails on what it is about. The last fails on 7 seeds of 30 there, since a seed's faults can keep its load from getting that far:
+
+scenario=a_refused_admission_moves_no_pointer seed=1 commit=c523cf78694e504e66d5257186bf5185d7dedda3 assertion=transition 158: a verdict that does not admit bundle-never-admitted ended its admission Admitted
+scenario=a_deploy_on_an_old_base_is_a_conflict seed=1 commit=c523cf78694e504e66d5257186bf5185d7dedda3 assertion=transition 250: t00000000000000000000000000000007-a00000000000000000000000000000001-control at position 7: the pointer moved to bundle-third from bundle-first, and it named bundle-second
+scenario=a_start_with_no_end_ends_unknown seed=1 commit=c523cf78694e504e66d5257186bf5185d7dedda3 assertion=transition 845: a proposal whose admission's holder died stands at Running, its end sent: true
+scenario=the_pointer_moves_from_its_head_under_faults seed=4 commit=c523cf78694e504e66d5257186bf5185d7dedda3 assertion=transition 245: t00000000000000000000000000000007-a00000000000000000000000000000001-control at position 5: the pointer moved to a bundle no verdict admits
+
 ## What the scenarios need of the machine
 
 - `MachineFrom<T>` is one machine for every actor. It tells a control actor from the others by the name the runtime holds it under, `t<tenant>-a<app>-control`, through `OnNode::running`.
