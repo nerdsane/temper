@@ -4810,7 +4810,7 @@ impl Reading<'_> {
                 let below = depth.deeper()?;
                 match items.as_slice() {
                     [Sexp::Word(word), Sexp::List(binder), body] if *word == "forall" || *word == "exists" => {
-                        self.read_bound(terms, sexp, *word, binder, body, scope, below)
+                        self.read_bound(terms, /*@ Ghost(*sexp), @*/ word, binder, body, scope, below)
                     }
                     [Sexp::Word(word), Sexp::Word(name), sort] if *word == "var" && !self.in_question => {
                         let sort = read_sort(terms, sort, below.child());
@@ -4921,7 +4921,9 @@ impl Reading<'_> {
                         @*/
                         made
                     }
-                    [Sexp::List(head), of] => self.read_tested(terms, sexp, head, of, scope, below),
+                    [Sexp::List(head), of] => {
+                        self.read_tested(terms, /*@ Ghost(*sexp), @*/ head, of, scope, below)
+                    }
                     _ => {
                         /*@
                         proof {
@@ -4930,7 +4932,7 @@ impl Reading<'_> {
                             }
                         }
                         @*/
-                        self.read_applied(terms, sexp, items, scope, below)
+                        self.read_applied(terms, /*@ Ghost(*sexp), @*/ items, scope, below)
                     }
                 }
             }
@@ -4941,7 +4943,7 @@ impl Reading<'_> {
     fn read_bound<'t>(
         &self,
         terms: &mut Terms,
-        sexp: &Sexp<'t>,
+        /*@ Ghost(sexp): Ghost<Sexp<'t>>, @*/
         word: &str,
         binder: &Vec<Sexp<'t>>,
         body: &Sexp<'t>,
@@ -4954,7 +4956,7 @@ impl Reading<'_> {
             reading_is_ordered(),
             holds_scope(old(scope)@, old(terms)),
             lets_are_held(self.lets@, old(terms)),
-            *sexp is List,
+            sexp is List,
             sexp->List_0@.len() == 3,
             sexp->List_0@[0] is Word,
             sexp->List_0@[0]->Word_0 == word,
@@ -4965,20 +4967,20 @@ impl Reading<'_> {
             final(terms).ready(),
             final(terms).read_more_of(old(terms)),
             read is Ok ==> final(scope)@ == old(scope)@,
-            read is Ok && self.in_question ==> reads_as_term(shape(*sexp), names_in_scope(old(scope)@)),
+            read is Ok && self.in_question ==> reads_as_term(shape(sexp), names_in_scope(old(scope)@)),
             read matches Ok(id) ==> {
                 &&& final(terms).holds(id)
-                &&& says_term(shape(*sexp), scope_of(old(scope)@, old(terms)), reads_with(self.in_question, self.lets@, old(terms)), final(terms), final(terms).tm(id))
+                &&& says_term(shape(sexp), scope_of(old(scope)@, old(terms)), reads_with(self.in_question, self.lets@, old(terms)), final(terms), final(terms).tm(id))
             },
             read matches Err(why) ==> (
-                self.in_question && reads_as_term(shape(*sexp), names_in_scope(old(scope)@)) && nesting(shape(*sexp)) <= below.levels() + 1
-                ==> arena_refusal(why) || blames_term(shape(*sexp), scope_of(old(scope)@, old(terms)), reads_with(self.in_question, self.lets@, old(terms)), final(terms))
+                self.in_question && reads_as_term(shape(sexp), names_in_scope(old(scope)@)) && nesting(shape(sexp)) <= below.levels() + 1
+                ==> arena_refusal(why) || blames_term(shape(sexp), scope_of(old(scope)@, old(terms)), reads_with(self.in_question, self.lets@, old(terms)), final(terms))
             ),
         decreases below.levels(), 2int,
     @*/ {
         /*@ proof { old(terms).read_nothing_more(); old(terms).ready_holds(); forms_are_different_words(); } @*/
         /*@ let ghost how = reads_with(self.in_question, self.lets@, old(terms)); @*/
-        /*@ let ghost in_grammar = self.in_question && reads_as_term(shape(*sexp), names_in_scope(old(scope)@)) && nesting(shape(*sexp)) <= below.levels() + 1; @*/
+        /*@ let ghost in_grammar = self.in_question && reads_as_term(shape(sexp), names_in_scope(old(scope)@)) && nesting(shape(sexp)) <= below.levels() + 1; @*/
         /*@ let ghost items = sexp->List_0; @*/
         let quantifier = if word == "forall" {
             Quantifier::Forall
@@ -4988,12 +4990,12 @@ impl Reading<'_> {
         let outer = scope.len();
         let mut vars: Vec<TermId> = Vec::new();
         /*@ let ghost scope_before = scope@; @*/
-        /*@ let ghost all_reads = shape(*sexp)->List_0; @*/
+        /*@ let ghost all_reads = shape(sexp)->List_0; @*/
         /*@ let ghost binder_reads = shapes(binder@, binder@.len() as int); @*/
         /*@ let ghost nest_left = below.levels(); @*/
         /*@
         proof {
-            a_list_reads_as_its_items(*sexp);
+            a_list_reads_as_its_items(sexp);
             a_list_reads_as_its_items(items@[1]);
             a_word_reads_as_itself(word);
             shapes_hold_each(binder@, binder@.len() as int);
@@ -5002,7 +5004,7 @@ impl Reading<'_> {
             assert(all_reads[2] == shape(items@[2]));
             assert(all_reads[1]->List_0 == binder_reads);
             if in_grammar {
-                a_list_is_deeper_than_each(*sexp, 1);
+                a_list_is_deeper_than_each(sexp, 1);
                 assert forall|place: int| 0 <= place < binder@.len()
                     implies reads_as_binding(#[trigger] binder_reads[place]) && nesting(binder_reads[place]) <= nest_left by {
                     assert(binder_reads[place] == shape(binder@[place]));
@@ -5014,9 +5016,9 @@ impl Reading<'_> {
         for binding in /*@ one: @*/ binder.iter()
         /*@
             invariant
-                in_grammar == (self.in_question && reads_as_term(shape(*sexp), names_in_scope(old(scope)@)) && nesting(shape(*sexp)) <= below.levels() + 1),
-                all_reads == shape(*sexp)->List_0,
-                shape(*sexp) == Read::List(all_reads),
+                in_grammar == (self.in_question && reads_as_term(shape(sexp), names_in_scope(old(scope)@)) && nesting(shape(sexp)) <= below.levels() + 1),
+                all_reads == shape(sexp)->List_0,
+                shape(sexp) == Read::List(all_reads),
                 all_reads.len() == 3,
                 says(all_reads[0], "forall"@) || says(all_reads[0], "exists"@),
                 all_reads[1] is List,
@@ -5157,7 +5159,7 @@ impl Reading<'_> {
         /*@
         proof {
             if in_grammar {
-                a_list_is_deeper_than_each(*sexp, 2);
+                a_list_is_deeper_than_each(sexp, 2);
                 assert(all_reads[2] == shape(body_read));
                 assert(reads_as_term(all_reads[2], names_in_scope(old(scope)@) + binders_of(binder_reads)));
             }
@@ -5181,11 +5183,11 @@ impl Reading<'_> {
         proof {
             if body is Ok {
                 assert(scope@ =~= scope_before);
-                a_list_reads_as_its_items(*sexp);
+                a_list_reads_as_its_items(sexp);
                 a_word_reads_as_itself(word);
                 a_list_reads_as_its_items(items@[1]);
                 if self.in_question {
-                    let reads = shape(*sexp)->List_0;
+                    let reads = shape(sexp)->List_0;
                     assert(reads[1] == shape(items@[1]));
                     assert(reads[2] == shape(items@[2]));
                     assert(reads_as_term(reads[2], names_in_scope(scope_of_body)));
@@ -5193,7 +5195,7 @@ impl Reading<'_> {
                         assert(reads[1]->List_0[at] == shape(binder@[at]));
                     }
                     assert(reads[1]->List_0 == shapes(binder@, binder@.len() as int));
-                    assert(reads_as_term(shape(*sexp), names_in_scope(old(scope)@)));
+                    assert(reads_as_term(shape(sexp), names_in_scope(old(scope)@)));
                 }
             }
         }
@@ -5210,10 +5212,10 @@ impl Reading<'_> {
                 before_quantifier.a_read_extends(&before_body);
                 before_body.ready_holds();
                 before_quantifier.ready_holds();
-                a_list_reads_as_its_items(*sexp);
+                a_list_reads_as_its_items(sexp);
                 a_word_reads_as_itself(word);
                 a_list_reads_as_its_items(items@[1]);
-                let reads = shape(*sexp)->List_0;
+                let reads = shape(sexp)->List_0;
                 assert(reads[0] == shape(items@[0]));
                 assert(reads[1] == shape(items@[1]));
                 assert(reads[2] == shape(items@[2]));
@@ -5222,7 +5224,7 @@ impl Reading<'_> {
                     assert(reads[1]->List_0[place] == shape(binder@[place]));
                 }
                 a_quantifier_says(reads, scope_of(scope_before, old(terms)), how, var_ids, &before_body, &before_quantifier, terms, body, terms.tm(made->Ok_0));
-                assert(shape(*sexp) == Read::List(reads));
+                assert(shape(sexp) == Read::List(reads));
             }
             if made is Err && in_grammar && !arena_refusal(Why::Term(made->Err_0)) {
                 before_quantifier.a_read_extends(&before_body);
@@ -5243,7 +5245,7 @@ impl Reading<'_> {
     fn read_tested<'t>(
         &self,
         terms: &mut Terms,
-        sexp: &Sexp<'t>,
+        /*@ Ghost(sexp): Ghost<Sexp<'t>>, @*/
         head: &Vec<Sexp<'t>>,
         of: &Sexp<'t>,
         scope: &mut Vec<(&'t str, TermId)>,
@@ -5255,7 +5257,7 @@ impl Reading<'_> {
             reading_is_ordered(),
             holds_scope(old(scope)@, old(terms)),
             lets_are_held(self.lets@, old(terms)),
-            *sexp is List,
+            sexp is List,
             sexp->List_0@.len() == 2,
             sexp->List_0@[0] == Sexp::List(*head),
             sexp->List_0@[1] == *of,
@@ -5263,32 +5265,32 @@ impl Reading<'_> {
             final(terms).ready(),
             final(terms).read_more_of(old(terms)),
             read is Ok ==> final(scope)@ == old(scope)@,
-            read is Ok && self.in_question ==> reads_as_term(shape(*sexp), names_in_scope(old(scope)@)),
+            read is Ok && self.in_question ==> reads_as_term(shape(sexp), names_in_scope(old(scope)@)),
             read matches Ok(id) ==> {
                 &&& final(terms).holds(id)
-                &&& says_term(shape(*sexp), scope_of(old(scope)@, old(terms)), reads_with(self.in_question, self.lets@, old(terms)), final(terms), final(terms).tm(id))
+                &&& says_term(shape(sexp), scope_of(old(scope)@, old(terms)), reads_with(self.in_question, self.lets@, old(terms)), final(terms), final(terms).tm(id))
             },
             read matches Err(why) ==> (
-                self.in_question && reads_as_term(shape(*sexp), names_in_scope(old(scope)@)) && nesting(shape(*sexp)) <= below.levels() + 1
-                ==> arena_refusal(why) || blames_term(shape(*sexp), scope_of(old(scope)@, old(terms)), reads_with(self.in_question, self.lets@, old(terms)), final(terms))
+                self.in_question && reads_as_term(shape(sexp), names_in_scope(old(scope)@)) && nesting(shape(sexp)) <= below.levels() + 1
+                ==> arena_refusal(why) || blames_term(shape(sexp), scope_of(old(scope)@, old(terms)), reads_with(self.in_question, self.lets@, old(terms)), final(terms))
             ),
         decreases below.levels(), 2int,
     @*/ {
         /*@ proof { old(terms).read_nothing_more(); old(terms).ready_holds(); forms_are_different_words(); } @*/
         /*@ let ghost how = reads_with(self.in_question, self.lets@, old(terms)); @*/
-        /*@ let ghost in_grammar = self.in_question && reads_as_term(shape(*sexp), names_in_scope(old(scope)@)) && nesting(shape(*sexp)) <= below.levels() + 1; @*/
+        /*@ let ghost in_grammar = self.in_question && reads_as_term(shape(sexp), names_in_scope(old(scope)@)) && nesting(shape(sexp)) <= below.levels() + 1; @*/
         /*@ let ghost items = sexp->List_0; @*/
         match head.as_slice() {
             [Sexp::Word(under), Sexp::Word(is), Sexp::Word(constructor)] if *under == "_" && *is == "is" => {
                 /*@
                 proof {
-                    a_list_reads_as_its_items(*sexp);
+                    a_list_reads_as_its_items(sexp);
                     a_list_reads_as_its_items(items@[0]);
                     a_word_reads_as_itself(*under);
                     a_word_reads_as_itself(*is);
                     a_word_reads_as_itself(*constructor);
-                    a_list_is_deeper_than_each(*sexp, 1);
-                    let reads = shape(*sexp)->List_0;
+                    a_list_is_deeper_than_each(sexp, 1);
+                    let reads = shape(sexp)->List_0;
                     assert(reads[0] == shape(items@[0]));
                     assert(reads[1] == shape(items@[1]));
                     assert(reads[0]->List_0[2] == shape(head@[2]));
@@ -5300,7 +5302,7 @@ impl Reading<'_> {
                 /*@
                 proof {
                     if in_grammar && of is Err && !arena_refusal(of->Err_0) {
-                        let reads = shape(*sexp)->List_0;
+                        let reads = shape(sexp)->List_0;
                         assert(blames_term(reads[1], scope_of(old(scope)@, old(terms)), how, terms));
                     }
                 }
@@ -5312,13 +5314,13 @@ impl Reading<'_> {
                 /*@
                 proof {
                     terms.read_more_on(&read_it, old(terms));
-                    a_list_reads_as_its_items(*sexp);
+                    a_list_reads_as_its_items(sexp);
                     a_list_reads_as_its_items(items@[0]);
                     a_word_reads_as_itself(*under);
                     a_word_reads_as_itself(*is);
                     a_word_reads_as_itself(*constructor);
                     if made is Ok {
-                        let reads = shape(*sexp)->List_0;
+                        let reads = shape(sexp)->List_0;
                         assert(reads[0] == shape(items@[0]));
                         assert(reads[1] == shape(items@[1]));
                         assert(reads[0]->List_0[0] == shape(head@[0]));
@@ -5328,16 +5330,16 @@ impl Reading<'_> {
                         if self.in_question {
                             assert(!names_in_scope(old(scope)@).contains(text_of_word(reads[0]->List_0[2])));
                             assert(reads_as_term(reads[1], names_in_scope(old(scope)@)));
-                            assert(reads_as_term(shape(*sexp), names_in_scope(old(scope)@)));
+                            assert(reads_as_term(shape(sexp), names_in_scope(old(scope)@)));
                         }
                         terms.a_read_extends(&read_it);
                         read_it.ready_holds();
                         says_term_stays(reads[1], scope_of(old(scope)@, old(terms)), how, &read_it, terms, read_it.tm(of));
                         assert(terms.tm(made->Ok_0)->App_1[0] == read_it.tm(of));
-                        assert(says_term(shape(*sexp), scope_of(old(scope)@, old(terms)), how, terms, terms.tm(made->Ok_0)));
+                        assert(says_term(shape(sexp), scope_of(old(scope)@, old(terms)), how, terms, terms.tm(made->Ok_0)));
                     }
                     if made is Err && in_grammar && !arena_refusal(made->Err_0) {
-                        let reads = shape(*sexp)->List_0;
+                        let reads = shape(sexp)->List_0;
                         assert(reads[0] == shape(items@[0]));
                         assert(reads[1] == shape(items@[1]));
                         assert(*terms == read_it);
@@ -5356,10 +5358,10 @@ impl Reading<'_> {
             _ => {
                 /*@
                 proof {
-                    a_list_reads_as_its_items(*sexp);
+                    a_list_reads_as_its_items(sexp);
                     a_list_reads_as_its_items(items@[0]);
                     if in_grammar {
-                        let reads = shape(*sexp)->List_0;
+                        let reads = shape(sexp)->List_0;
                         assert(reads[0] == shape(items@[0]));
                         if head@.len() == 3 {
                             assert(reads[0]->List_0[0] == shape(head@[0]));
@@ -5384,7 +5386,7 @@ impl Reading<'_> {
     fn read_applied<'t>(
         &self,
         terms: &mut Terms,
-        sexp: &Sexp<'t>,
+        /*@ Ghost(sexp): Ghost<Sexp<'t>>, @*/
         items: &Vec<Sexp<'t>>,
         scope: &mut Vec<(&'t str, TermId)>,
         below: Below,
@@ -5395,32 +5397,32 @@ impl Reading<'_> {
             reading_is_ordered(),
             holds_scope(old(scope)@, old(terms)),
             lets_are_held(self.lets@, old(terms)),
-            *sexp == Sexp::List(*items),
+            sexp == Sexp::List(*items),
             !(items@.len() == 3 && items@[0] is Word && (items@[0]->Word_0@ == "forall"@ || items@[0]->Word_0@ == "exists"@) && items@[1] is List),
             !(items@.len() == 2 && items@[0] is List),
         ensures
             final(terms).ready(),
             final(terms).read_more_of(old(terms)),
             read is Ok ==> final(scope)@ == old(scope)@,
-            read is Ok && self.in_question ==> reads_as_term(shape(*sexp), names_in_scope(old(scope)@)),
+            read is Ok && self.in_question ==> reads_as_term(shape(sexp), names_in_scope(old(scope)@)),
             read matches Ok(id) ==> {
                 &&& final(terms).holds(id)
-                &&& says_term(shape(*sexp), scope_of(old(scope)@, old(terms)), reads_with(self.in_question, self.lets@, old(terms)), final(terms), final(terms).tm(id))
+                &&& says_term(shape(sexp), scope_of(old(scope)@, old(terms)), reads_with(self.in_question, self.lets@, old(terms)), final(terms), final(terms).tm(id))
             },
             read matches Err(why) ==> (
-                self.in_question && reads_as_term(shape(*sexp), names_in_scope(old(scope)@)) && nesting(shape(*sexp)) <= below.levels() + 1
-                ==> arena_refusal(why) || blames_term(shape(*sexp), scope_of(old(scope)@, old(terms)), reads_with(self.in_question, self.lets@, old(terms)), final(terms))
+                self.in_question && reads_as_term(shape(sexp), names_in_scope(old(scope)@)) && nesting(shape(sexp)) <= below.levels() + 1
+                ==> arena_refusal(why) || blames_term(shape(sexp), scope_of(old(scope)@, old(terms)), reads_with(self.in_question, self.lets@, old(terms)), final(terms))
             ),
         decreases below.levels(), 2int,
     @*/ {
         /*@ proof { old(terms).read_nothing_more(); old(terms).ready_holds(); forms_are_different_words(); } @*/
         /*@ let ghost how = reads_with(self.in_question, self.lets@, old(terms)); @*/
-        /*@ let ghost in_grammar = self.in_question && reads_as_term(shape(*sexp), names_in_scope(old(scope)@)) && nesting(shape(*sexp)) <= below.levels() + 1; @*/
-        /*@ let ghost all_reads = shape(*sexp)->List_0; @*/
+        /*@ let ghost in_grammar = self.in_question && reads_as_term(shape(sexp), names_in_scope(old(scope)@)) && nesting(shape(sexp)) <= below.levels() + 1; @*/
+        /*@ let ghost all_reads = shape(sexp)->List_0; @*/
         /*@ let ghost names = names_in_scope(old(scope)@); @*/
         /*@
         proof {
-            a_list_reads_as_its_items(*sexp);
+            a_list_reads_as_its_items(sexp);
             if items@.len() >= 1 {
                 assert(all_reads[0] == shape(items@[0]));
                 if items@[0] is Word {
@@ -5430,7 +5432,7 @@ impl Reading<'_> {
             if items@.len() >= 2 {
                 assert(all_reads[1] == shape(items@[1]));
             }
-            assert(shape(*sexp) == Read::List(all_reads));
+            assert(shape(sexp) == Read::List(all_reads));
             assert forall|place: int| 0 <= place < items@.len() implies #[trigger] all_reads[place] == shape(items@[place]) by {}
             if in_grammar {
                 assert(reads_as_term(Read::List(all_reads), names));
@@ -5439,7 +5441,7 @@ impl Reading<'_> {
                     implies reads_as_term(#[trigger] shape(items@[place]), names) && nesting(shape(items@[place])) <= below.levels() by {
                     assert(all_reads[place] == shape(items@[place]));
                     terms_from_says(all_reads, 1, names, place);
-                    a_list_is_deeper_than_each(*sexp, place);
+                    a_list_is_deeper_than_each(sexp, place);
                 }
             }
         }
@@ -5465,9 +5467,9 @@ impl Reading<'_> {
         while at < items.len()
         /*@
             invariant
-                in_grammar == (self.in_question && reads_as_term(shape(*sexp), names_in_scope(old(scope)@)) && nesting(shape(*sexp)) <= below.levels() + 1),
-                all_reads == shape(*sexp)->List_0,
-                shape(*sexp) == Read::List(all_reads),
+                in_grammar == (self.in_question && reads_as_term(shape(sexp), names_in_scope(old(scope)@)) && nesting(shape(sexp)) <= below.levels() + 1),
+                all_reads == shape(sexp)->List_0,
+                shape(sexp) == Read::List(all_reads),
                 all_reads.len() == items@.len(),
                 forall|place: int| 0 <= place < items@.len() ==> #[trigger] all_reads[place] == shape(items@[place]),
                 names == names_in_scope(old(scope)@),
@@ -5481,7 +5483,7 @@ impl Reading<'_> {
                 scope@ == old(scope)@,
                 1 <= at,
                 items@ == sexp->List_0@,
-                *sexp is List,
+                sexp is List,
                 self.in_question ==> forall|place: int| 1 <= place < at && place < items@.len()
                     ==> reads_as_term(#[trigger] shape(items@[place]), names_in_scope(old(scope)@)),
                 holds_scope(old(scope)@, old(terms)),
@@ -5547,7 +5549,7 @@ impl Reading<'_> {
         /*@
         proof {
             terms.read_more_on(&read_them, old(terms));
-            a_list_reads_as_its_items(*sexp);
+            a_list_reads_as_its_items(sexp);
             a_word_reads_as_itself(*head);
             if made is Err && in_grammar && !arena_refusal(made->Err_0) {
                 let trees = read_them.tms(arg_ids);
@@ -5565,7 +5567,7 @@ impl Reading<'_> {
                 assert(blames_call(text_of_word(all_reads[0]), trees, terms));
             }
             if made is Ok && self.in_question {
-                let reads = shape(*sexp)->List_0;
+                let reads = shape(sexp)->List_0;
                 assert forall|place: int| 1 <= place < reads.len() implies reads_as_term(#[trigger] reads[place], names_in_scope(old(scope)@)) by {
                     assert(reads[place] == shape(items@[place]));
                 }
@@ -5573,10 +5575,10 @@ impl Reading<'_> {
                 assert(reads.len() >= 2);
                 assert(reads[0] == shape(items@[0]));
                 assert(!names_in_scope(old(scope)@).contains(text_of_word(reads[0])));
-                assert(reads_as_term(shape(*sexp), names_in_scope(old(scope)@)));
+                assert(reads_as_term(shape(sexp), names_in_scope(old(scope)@)));
             }
             if made is Ok {
-                let reads = shape(*sexp)->List_0;
+                let reads = shape(sexp)->List_0;
                 assert(reads[0] == shape(items@[0]));
                 terms.a_read_extends(&read_them);
                 read_them.ready_holds();
@@ -5585,7 +5587,7 @@ impl Reading<'_> {
                     assert(reads[place + 1] == shape(items@[place + 1]));
                 }
                 a_call_says(reads, scope_of(old(scope)@, old(terms)), how, &read_them, terms, arg_ids, terms.tm(made->Ok_0));
-                assert(says_term(shape(*sexp), scope_of(old(scope)@, old(terms)), how, terms, terms.tm(made->Ok_0)));
+                assert(says_term(shape(sexp), scope_of(old(scope)@, old(terms)), how, terms, terms.tm(made->Ok_0)));
             }
         }
         @*/
