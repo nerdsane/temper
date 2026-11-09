@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# After an outage leaves a production's worth of timers overdue, on real nodes of the simulator on the slow drive, each
+# node fires each app's no faster than its rate and with no more out at once than its number, what the operator states
+# for it or else what the limits say, every due timer ends in one confirmed fire or journaled give-up within the lateness
+# budget, and moves meanwhile are answered within theirs. Timers on actors in memory and on actors a scan has to wake are
+# measured apart. It reads what the nodes do and the commits they write. Exit 1 means past a budget or a rule broken, and
+# exit 2 that this could not run.
+# covers = ["B-10"]
+# route = "budget"
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-sim -p temper-kernel -p temper-ir -p temper-step || exit 2
+rustc --edition 2024 -C opt-level=2 -o "$built/measure" -L "dependency=$built/target/debug/deps" \
+    --extern "temper_sim=$built/target/debug/libtemper_sim.rlib" \
+    --extern "temper_kernel=$built/target/debug/libtemper_kernel.rlib" \
+    --extern "temper_step=$built/target/debug/libtemper_step.rlib" \
+    --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
+    checks/overdue-timers/measure.rs || exit 2
+"$built/measure" "$@"

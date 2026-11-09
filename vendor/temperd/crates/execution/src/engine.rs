@@ -6,7 +6,7 @@
 //! as an [`Output`]. `step` is a pure function of the engine's state and its input, so a
 //! recorded list of inputs replays to the same outputs.
 use crate::{
-    Config, LibraryRun, Message, MessageId, Outcome, Outgoing, RefuseReason, RunResult,
+    Config, FirePace, LibraryRun, Message, MessageId, Outcome, Outgoing, RefuseReason, RunResult,
     TimerChange, TimerReport,
     core::{Effect, Event, Execution},
 };
@@ -174,6 +174,8 @@ pub enum Done {
         change: TimerChange,
         /// What the instance says of how its start went.
         said: Vec<u8>,
+        /// How its overdue timers are kept to a pace.
+        pace: Option<FirePace>,
     },
     BuildFailed {
         work: u64,
@@ -290,14 +292,11 @@ pub enum Output {
     WakeRefused {
         actor: String,
     },
-    /// Ownership names this node for an actor a wake could not load, and these wakes belong there.
-    /// Messaging has by then found the owner by its own lookup, so only a race between that lookup
-    /// and this load comes here.
+    /// For observers: ownership names this node for an actor a wake could not load. Messaging finds
+    /// the owner by its own lookup and takes nothing from this: the entry stays for a later scan.
     WakeMoved {
         actor: String,
         node: u64,
-        address: String,
-        entries: Vec<String>,
     },
     /// For observers: this run took this entry's name, and its commit waits for the bucket.
     EntryTaken {
@@ -674,18 +673,8 @@ impl Engine {
                 self.tell_timers(TimerEvent::Abandoned { activation, work });
             }
             Effect::Retire(entries) => self.tell_timers(TimerEvent::Retire(entries)),
-            Effect::WakeMoved {
-                actor,
-                node,
-                address,
-            } => {
-                let entries = self.timers.waiting_wakes(&actor).to_vec();
-                self.out.push(Output::WakeMoved {
-                    actor,
-                    node,
-                    address,
-                    entries,
-                });
+            Effect::WakeMoved { actor, node } => {
+                self.out.push(Output::WakeMoved { actor, node });
             }
             Effect::WakeRefused(actor) => {
                 self.out.push(Output::WakeRefused {
@@ -975,10 +964,15 @@ impl Engine {
                 activation,
                 change,
                 said,
+                pace,
             } => {
                 self.out.push(Output::StartEnded {
                     activation: activation.clone(),
                     ended: Ok(said),
+                });
+                self.tell_core(Event::Paced {
+                    activation: activation.clone(),
+                    pace,
                 });
                 self.tell_core(Event::Built {
                     work,

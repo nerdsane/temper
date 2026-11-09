@@ -45,6 +45,7 @@ impl ExploreStep for Approvals {
             kind: RuleKind::Liveness,
             mentions: vec![0],
             compares: vec![],
+            at_least: 0,
         };
         AppFacts {
             record_types: names(&["Asker"]),

@@ -25,6 +25,7 @@ use temper_step::TransitionTable;
 
 use crate::commit::{MoveMachine, Serving};
 use crate::control::{NodeHolds, is_control_actor, read_of_its_log, run_control};
+use crate::overdue::{OverduePace, StatedOverdue};
 use crate::policy::MakesDoors;
 use crate::scope::{AppScope, InputError, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
@@ -105,6 +106,7 @@ fn read_stored(stored: &[u8]) -> Result<App, BundleUnreadable> {
 #[derive(Default)]
 pub struct NodeBundles {
     held: ScopedMap<HeldBundle>,
+    overdue: ScopedMap<StatedOverdue>,
 }
 
 impl core::fmt::Debug for NodeBundles {
@@ -129,6 +131,17 @@ impl NodeBundles {
     pub fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
         self.held.get(app)
     }
+
+    /// From here on this node fires this app's overdue timers at what the operator states for it (B-10).
+    pub fn state_overdue(&mut self, app: &ScopeHandle<AppScope>, stated: StatedOverdue) {
+        self.overdue.insert(app, stated);
+    }
+
+    /// What this node fires this app's overdue timers at: what the operator states for it, or else what holds unless
+    /// one does.
+    pub fn overdue_of(&self, app: &ScopeHandle<AppScope>) -> StatedOverdue {
+        self.overdue.get(app).cloned().unwrap_or_default()
+    }
 }
 
 /// The one real machine for an actor of whichever app its name is in, serving what its node was started with for that
@@ -142,6 +155,8 @@ pub struct ServedMachine {
     unreadable: Option<BundleUnreadable>,
     /// What this actor's start read of its log came to, if it is its app's control actor.
     control_read: Option<Result<ReadAnswer, StartFailure>>,
+    /// How its node keeps this actor's overdue timers to a pace.
+    overdue: Option<OverduePace>,
     /// The name it runs under is its app's control actor's.
     is_control: bool,
 }
@@ -154,6 +169,7 @@ impl ServedMachine {
             holds: None,
             unreadable: None,
             control_read: None,
+            overdue: None,
             is_control: false,
         }
     }
@@ -171,6 +187,7 @@ impl ServedMachine {
             holds: Some(holds),
             unreadable: None,
             control_read: None,
+            overdue: None,
             is_control: false,
         }
     }
@@ -202,6 +219,14 @@ impl ActorMachine for ServedMachine {
             self.unreadable = loaded.as_ref().err().copied();
             self.moves = loaded.ok();
         }
+    }
+
+    fn keeps_overdue_to(&mut self, pace: OverduePace) {
+        self.overdue = Some(pace);
+    }
+
+    fn overdue_pace(&self) -> Option<&OverduePace> {
+        self.overdue.as_ref()
     }
 
     fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {

@@ -1,0 +1,171 @@
+#!/usr/bin/env -S python3 -I
+# The models beside the kernel's, as C-11's default line puts anything new: each runs here to a complete search at the fast
+# size checks/models-of-the-rest/results.txt names, its rules taken out in turn, and what each property and witness comes to
+# must be what that file says, so a model that stops catching what it caught fails, and so does a rule taken out of a model.
+# docs/MODELS.md says which SPEC row each one holds, how far, and how the code is tied to it. Two models no gate ran before are
+# here too: index-chain at its smaller sizes and most of its rules out, and isolation, which has its own words for what it found.
+#
+# Like checks/76-models-on-host-every-rule, this builds a copy of the models outside any tree, so a plant of one can be
+# caught at a plant's bench.
+#
+# checks/models-of-the-rest/ties.txt names which scenario holds the program to which rule, and a name there that no longer
+# stands fails too, so a tie can't go stale in silence.
+#
+# A result that moved, a race not as required, or a tie that names nothing, exits 1. A count that moved with every result in place, a model that does
+# not build and a search that stopped exit 2: each says nothing about the protocol, and a plant has to move a result to be
+# caught. A stopped search is no result, never a pass.
+# covers = ["C-11"]
+# route = "proven"
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+RESULTS = Path("checks/models-of-the-rest/results.txt")
+TIES = Path("checks/models-of-the-rest/ties.txt")
+SCENARIOS = Path("scenarios")
+MODELS = Path("models/kernel/stateright")
+# A size that takes seconds on a quiet machine can take many times that on a busy one.
+LIMIT_SECONDS = 1200
+
+
+def stop(code, words):
+    print(f"79-models-of-the-rest: {words}", file=sys.stderr)
+    sys.exit(code)
+
+
+def build(crate, copy, target):
+    """Builds a model's copy and returns its binary. The toolchain still comes from where this check stands."""
+    manifest = (copy / crate).resolve() / "Cargo.toml"
+    package = re.search(r'^name = "(.*)"', manifest.read_text(), re.M)[1]
+    built = subprocess.run(
+        ["cargo", "build", "--release", "--offline", "--locked", "-q", "--manifest-path", str(manifest)],
+        env=dict(os.environ, CARGO_TARGET_DIR=target),
+        capture_output=True,
+        text=True,
+    )
+    if built.returncode != 0:
+        stop(2, f"{crate} does not build:\n{built.stderr}")
+    return Path(target) / "release" / package
+
+
+def run(binary, arguments, log):
+    """Runs one search and returns its output, with its log line in `log`."""
+    environment = dict(os.environ, SM_LOG=str(log), SM_CMD="79-models-of-the-rest")
+    words = arguments.split()
+    if words[0] == "check":
+        words.append("--threads=4")
+    try:
+        return subprocess.run(
+            [binary, *words],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=LIMIT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        stop(2, f"{binary.name} {arguments} stopped at {LIMIT_SECONDS} s: no result")
+
+
+def judge_isolation(arguments, pinned, copy, target):
+    """Isolation exits 1 on what it found, and says its own words on the last of its lines. It takes its threads by place."""
+    words = arguments.split()
+    if words[0] == "check":
+        words.append("4")
+    try:
+        out = subprocess.run([build("../isolation", copy, target), *words], capture_output=True, text=True, timeout=LIMIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        stop(2, f"isolation {arguments} stopped at {LIMIT_SECONDS} s: no result")
+    wanted = f"{words[1]} moves: {pinned} unique states" if words[0] == "check" else f"{pinned} of {pinned} rules, each removed, broke their promise"
+    if out.returncode != 0:
+        tail = "\n".join(out.stdout.splitlines()[-40:])
+        stop(1 if out.returncode == 1 else 2, f"isolation {arguments} ended with {out.returncode}:\n{tail}")
+    if wanted not in out.stdout or (words[0] == "check" and "exhaustive: PASSED" not in out.stdout):
+        stop(1, f"isolation {arguments}: its run does not say {wanted}")
+    print(f"79-models-of-the-rest: isolation {arguments}: {wanted}", flush=True)
+
+
+def judge_races(crate, arguments, pinned, copy, target):
+    with tempfile.TemporaryDirectory() as scratch:
+        out = run(build(crate, copy, target), arguments, Path(scratch) / "line")
+    races = len(re.findall(r"^  as required$", out.stdout, re.M))
+    if re.search(r"^  NOT AS REQUIRED$", out.stdout, re.M):
+        stop(1, f"{crate}: a rule no longer matters or no longer holds:\n{out.stdout}")
+    if not out.stdout.endswith("0 races not as required\n"):
+        stop(2, f"{crate}: its run did not end: {out.stderr[-2000:]}")
+    if races != int(pinned):
+        stop(1, f"{crate}: {races} races ran, and {RESULTS} says {pinned}")
+    print(f"79-models-of-the-rest: {crate}: {races} races as required", flush=True)
+
+
+def judge_size(crate, arguments, pinned, results, copy, target):
+    binary = build(crate, copy, target)
+    with tempfile.TemporaryDirectory() as scratch:
+        log = Path(scratch) / "line"
+        out = run(binary, arguments, log)
+        line = log.read_text().strip().splitlines()[-1] if log.exists() else ""
+    if out.returncode != 0 or not line:
+        stop(2, f"{crate} {arguments} ended with {out.returncode}: {out.stderr[-2000:]}")
+    fields = line.split(" | ")
+    if "stopped" in fields[5] or "no-result" in fields[2]:
+        stop(2, f"{crate} {arguments} stopped: no result: {line}")
+    got = dict(result.split("=", 1) for result in fields[2].split())
+    wanted = dict(result.split("=", 1) for result in results.split())
+    moved = [f"{name} is {got.get(name, 'missing')} and {RESULTS} says {word}" for name, word in wanted.items() if got.get(name) != word]
+    moved += [f"{name} is {got[name]} and {RESULTS} has no such result" for name in got if name not in wanted]
+    if moved:
+        tail = "\n".join(out.stdout.splitlines()[-60:])
+        stop(1, f"{crate} {arguments}: {'; '.join(moved)}\n{tail}")
+    states = re.search(r"states (\d+)", line)[1]
+    if states != pinned:
+        stop(2, f"{crate} {arguments}: {states} states, every result in place, and {RESULTS} says {pinned}")
+    print(f"79-models-of-the-rest: {crate} {arguments}: {states} states, as {RESULTS} says", flush=True)
+
+
+def judge_ties(copy, target):
+    """Each tie's rule is a rule of its model, and its scenario stands under scenarios/."""
+    rows = [line for line in TIES.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    scenarios = {path.stem for path in SCENARIOS.rglob("*.rs")}
+    rules = {}
+    for row in rows:
+        crate, rule, scenario = [field.strip() for field in row.split("|")]
+        if crate not in rules:
+            out = subprocess.run([build(crate, copy, target), "rules"], capture_output=True, text=True)
+            rules[crate] = {line.split(" | ")[0] for line in out.stdout.splitlines()}
+        if rule not in rules[crate]:
+            stop(1, f"{TIES}: {rule} is no rule of {crate}")
+        if scenario not in scenarios:
+            stop(1, f"{TIES}: {scenario} is no scenario")
+    print(f"79-models-of-the-rest: {len(rows)} rules named with the scenario that holds the program to them", flush=True)
+
+
+def main():
+    root = Path(os.environ.get("CARGO_TARGET_DIR", "target")).absolute()
+    target = str(root / "models-of-the-rest")
+    rows = [line for line in RESULTS.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    if not rows:
+        stop(2, f"{RESULTS} names no model")
+    with tempfile.TemporaryDirectory() as scratch:
+        copy = Path(scratch) / "stateright"
+        shutil.copytree(MODELS, copy)
+        shutil.copytree(MODELS.parent.parent / "isolation", Path(scratch) / "isolation")
+        for row in rows:
+            crate, arguments, pinned, results = [field.strip() for field in row.split("|")]
+            if crate == "../isolation":
+                judge_isolation(arguments, pinned, copy, target)
+            elif arguments == "races":
+                judge_races(crate, arguments, pinned, copy, target)
+            else:
+                judge_size(crate, arguments, pinned, results, copy, target)
+        judge_ties(copy, target)
+
+
+try:
+    main()
+except Exception as error:
+    # Python's own exit code for this is 1, which says a result moved, and nothing here has said so.
+    stop(2, f"this check itself failed: {error!r}")
