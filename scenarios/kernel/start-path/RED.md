@@ -2,6 +2,15 @@
 
 One start path that adds no move (S-CLUSTER-02), ready means recovered (S-CLUSTER-03) and failure that stays in its actor or app (S-TENANT-05), on the real machines through the simulator.
 
+## `a_failed_control_actor_fails_its_app` out again, for its writer
+
+It is out of `mod.rs` and its file is out of the tree again. Its file stands at `d534559a`. On main's code merged in at `d5d8a6eb`, it failed on 37 of seeds 0 to 198, in two shapes. The traces, from a build that printed each step and the control actor's stored files, show a correct machine can't pass either:
+
+- A later start recovers. Seeds 4, 6, 7, 29, 56 and more: the stalled epoch-1 holder, resumed by the seed's faults, stores a clean snapshot `{epoch 1, txid 2}` from its own database, at its unload or before it hears it lost the actor. The epoch-2 start had failed before its first snapshot, so section 0's window lets that late record be restored. The epoch-3 start reads it and ends ready, so the app is ready. The files did not stay as they were. Its rot can't simply be done again, because the bucket's rot flips every byte, so a second rot mends the first file.
+- One ask reaches no start. Seed 3 and others: `ask_once` goes to node 1, which still has its epoch-1 activation loaded, runs the read there, and the reply fence blocks it with `Unknown("this node lost the actor")`. Nothing starts the actor again, and no life that saw the failure is left. A caller asks again after an unknown.
+
+With the final ask made as `run.ask`, and with the last check holding the app ready when a file older than the failed start's epoch landed after the rot, main's code passed all of seeds 0 to 198. So the fixed scenario fails nothing on main's code, and it needs a red of its own.
+
 ## The two that stayed out, back in
 
 `a_failed_control_actor_fails_its_app` and `a_read_of_no_control_actor_claims_nothing` are back in `mod.rs`, each changed for the reason that kept it out.
