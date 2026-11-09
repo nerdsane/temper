@@ -1166,10 +1166,17 @@ impl MoveMachine {
     }
 
     /// From here on this serves under what the app's pointer names, and if that is another bundle, by its table.
-    pub(crate) fn serve_under(&mut self, serving: Serving, table_of: fn(&str) -> Option<TransitionTable>) -> Result<(), MachineError> {
+    pub(crate) fn serve_under(
+        &mut self,
+        serving: Serving,
+        table_of: fn(&str) -> Option<TransitionTable>,
+    ) -> Result<(), MachineError> {
         if serving.bundle != self.serving.bundle {
             let Some(table) = table_of(&serving.bundle) else {
-                return Err(MachineError(format!("the pointer names {}, which this host does not hold", serving.bundle)));
+                return Err(MachineError(format!(
+                    "the pointer names {}, which this host does not hold",
+                    serving.bundle
+                )));
             };
             self.table = table;
         }
@@ -1192,7 +1199,10 @@ impl MoveMachine {
                 .converted(app, converter, id, (now, &platform))
                 .map_err(|why| MachineError(format!("a converter of {} could not run: {why:?}", record.as_str())))?
             else {
-                return Err(MachineError(format!("a converter of {} left no record", record.as_str())));
+                return Err(MachineError(format!(
+                    "a converter of {} left no record",
+                    record.as_str()
+                )));
             };
             converted.push(WrittenRecord {
                 record: record.clone(),

@@ -274,7 +274,9 @@ impl OnNode {
     }
 
     fn ask_for_the_pointer(&mut self, app: &str, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
-        let behind = self.wants.is_some_and(|wants| self.adopted.is_none_or(|adopted| adopted < wants));
+        let behind = self
+            .wants
+            .is_some_and(|wants| self.adopted.is_none_or(|adopted| adopted < wants));
         if !behind || self.asking || facts.now_ms() < self.ask_again_ms {
             return;
         }
@@ -291,7 +293,8 @@ impl OnNode {
 
     /// A deploy is answered once what ran under older positions has ended and no older life can write.
     fn give_the_answer(&mut self, app: &str, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
-        self.older.retain(|actor, older| !older.has_ended(&facts.open_work(actor)));
+        self.older
+            .retain(|actor, older| !older.has_ended(&facts.open_work(actor)));
         let Some(adopted) = self.adopted else {
             return;
         };
@@ -304,7 +307,12 @@ impl OnNode {
         }
     }
 
-    fn go_on_with_the_pass(&mut self, app: &str, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) -> Result<(), MachineError> {
+    fn go_on_with_the_pass(
+        &mut self,
+        app: &str,
+        facts: &impl NodeFacts,
+        work: &mut Vec<NodeWork>,
+    ) -> Result<(), MachineError> {
         let Some(pass) = &mut self.pass else {
             return Ok(());
         };
@@ -331,4 +339,3 @@ impl OnNode {
         Ok(())
     }
 }
-

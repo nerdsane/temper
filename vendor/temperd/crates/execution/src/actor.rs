@@ -152,12 +152,7 @@ impl Ctx {
     }
     /// For an activation hook, which may read and nothing else.
     #[must_use]
-    pub const fn hook(
-        actor: String,
-        epoch: u64,
-        slot: Arc<Slot>,
-        board: Arc<NodeBoard>,
-    ) -> Self {
+    pub const fn hook(actor: String, epoch: u64, slot: Arc<Slot>, board: Arc<NodeBoard>) -> Self {
         Self {
             actor,
             epoch,

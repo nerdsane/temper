@@ -779,7 +779,10 @@ impl<A: Actor> NodeFacts for OnThisNode<'_, A> {
             return vec![];
         };
         let actors = engine.execution().actors();
-        actors.filter(|actor| actor.starts_with(prefix)).map(str::to_owned).collect()
+        actors
+            .filter(|actor| actor.starts_with(prefix))
+            .map(str::to_owned)
+            .collect()
     }
     fn stored_under(&self, prefix: &str) -> Vec<String> {
         let start = actor_prefix(prefix);
@@ -1435,11 +1438,7 @@ impl<M: MakesMachine> Sim<M> {
     }
     fn options_for(&mut self, chosen: Move, scenario: &mut impl Scenario) -> Vec<Step> {
         match chosen {
-            Move::Executor => self
-                .up()
-                .into_iter()
-                .flat_map(|n| self.executor_steps(n))
-                .collect(),
+            Move::Executor => self.up().into_iter().flat_map(|n| self.executor_steps(n)).collect(),
             Move::Store => {
                 let steps = self.cluster.io_steps();
                 self.hold_back(steps)

@@ -1004,7 +1004,9 @@ impl<A: Actor> Cluster<A> {
     /// Every row this life of the node has on its board.
     #[must_use]
     pub fn board_rows(&self, node: u64) -> Vec<BoardRow> {
-        self.nodes.get(&node).map_or_else(Vec::new, |h| h.board.rows())
+        self.nodes
+            .get(&node)
+            .map_or_else(Vec::new, |h| h.board.rows())
     }
     /// Whether this life of the node has this row on its board.
     #[must_use]

@@ -446,12 +446,13 @@ impl ControlLog {
 
     /// What the pointer names at the end of this log, from what the app serves before anything is deployed.
     fn head(&self, first: &Serving) -> Serving {
-        pointer_moves(&self.commits)
-            .pop()
-            .map_or_else(|| first.clone(), |last| Serving {
+        pointer_moves(&self.commits).pop().map_or_else(
+            || first.clone(),
+            |last| Serving {
                 bundle: last.bundle,
                 control_position: last.position,
-            })
+            },
+        )
     }
 
     /// The proposal journaled at this position. Its admission ended if a row says so, and it began under a holder
@@ -530,7 +531,13 @@ struct Control<'a> {
 
 impl Control<'_> {
     /// One move of this log, under what the pointer names now.
-    fn append(&self, request: &MoveRequest, cause: Cause, written: WrittenRecord, txn: &mut impl Txn) -> Result<u64, MachineError> {
+    fn append(
+        &self,
+        request: &MoveRequest,
+        cause: Cause,
+        written: WrittenRecord,
+        txn: &mut impl Txn,
+    ) -> Result<u64, MachineError> {
         let position = self.log.next_position();
         let last_time = self.log.commits.last().map(|last| &last.commit_time);
         let commit_time = commit_time_after(last_time, txn.now());
@@ -551,14 +558,23 @@ impl Control<'_> {
         })
     }
 
-    fn propose(&self, bundle: &str, parent: &str, principal: &Principal, key: &str, txn: &mut impl Txn) -> Result<ControlReply, MachineError> {
+    fn propose(
+        &self,
+        bundle: &str,
+        parent: &str,
+        principal: &Principal,
+        key: &str,
+        txn: &mut impl Txn,
+    ) -> Result<ControlReply, MachineError> {
         if !may_change_the_app(principal) {
             return Ok(ControlReply::Refused {
                 reason: ControlRefusal::Caller,
             });
         }
         if let Some(made) = self.log.made_by(key) {
-            return Ok(ControlReply::Proposed { position: made.position });
+            return Ok(ControlReply::Proposed {
+                position: made.position,
+            });
         }
         let fields = [
             (name(BUNDLE)?, Value::Text(String::from(bundle))),
@@ -608,13 +624,21 @@ impl Control<'_> {
 
     /// One move of the pointer: the bundle of this proposal, if it was admitted, its modules are compiled here and
     /// the pointer still names the parent it was admitted against. It writes no record of the app's.
-    fn deploy(&self, proposal: u64, principal: &Principal, key: &str, txn: &mut impl Txn) -> Result<ControlReply, MachineError> {
+    fn deploy(
+        &self,
+        proposal: u64,
+        principal: &Principal,
+        key: &str,
+        txn: &mut impl Txn,
+    ) -> Result<ControlReply, MachineError> {
         let refused = |reason| Ok(ControlReply::Refused { reason });
         if !may_change_the_app(principal) {
             return refused(ControlRefusal::Caller);
         }
         if let Some(made) = self.log.made_by(key) {
-            return Ok(ControlReply::Committed { position: made.position });
+            return Ok(ControlReply::Committed {
+                position: made.position,
+            });
         }
         let Some(asked) = self.log.proposal(proposal, txn.epoch()) else {
             return refused(ControlRefusal::NoSuchProposal);
@@ -654,7 +678,10 @@ impl Control<'_> {
             };
         };
         let passed = txn.on_node(&barrier_key(self.app));
-        if passed.and_then(|row| position_on_board(&row)).is_some_and(|last| last >= deploy) {
+        if passed
+            .and_then(|row| position_on_board(&row))
+            .is_some_and(|last| last >= deploy)
+        {
             return ControlReply::Answered {
                 position: deploy,
                 bundle: moved.bundle,
@@ -763,7 +790,9 @@ impl AppMachine {
             .on_node(&pointer_key(app))
             .ok_or_else(|| MachineError(String::from("this node has not read its app's pointer")))?;
         let ControlReply::Pointer { bundle, position } = ControlReply::from_bytes(&row)? else {
-            return Err(MachineError(String::from("what this node holds of its pointer is no pointer")));
+            return Err(MachineError(String::from(
+                "what this node holds of its pointer is no pointer",
+            )));
         };
         let serving = Serving {
             bundle,
