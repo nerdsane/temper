@@ -709,7 +709,9 @@ impl<A: SimActor> Cluster<A> {
         let Some(slot) = self.nodes.get(&node).and_then(|h| h.local.slot(actor).ok()) else {
             return Ok(None);
         };
-        slot.call(true, |txn| txn.get(key)).map(Some)
+        slot.call(true, |txn| txn.get(key))
+            .map(Some)
+            .map_err(String::from)
     }
     /// The timer rows a handler on this node would read now, saved or not. `None` if the node has no database for it.
     pub fn local_timers(
@@ -720,7 +722,9 @@ impl<A: SimActor> Cluster<A> {
         let Some(slot) = self.nodes.get(&node).and_then(|h| h.local.slot(actor).ok()) else {
             return Ok(None);
         };
-        slot.call(true, |txn| txn.timers()).map(Some)
+        slot.call(true, |txn| txn.timers())
+            .map(Some)
+            .map_err(String::from)
     }
     /// How many times what a restore would return has changed, on any actor.
     #[must_use]
