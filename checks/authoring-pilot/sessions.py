@@ -52,7 +52,7 @@ RUNS = HERE / "runs"
 
 # The words of the step that hasn't landed, as `temper-admission` says them, which is all a session with rules can come to. When
 # that step lands they stop being said, and a bundle has to be admitted or refused for a reason of its own.
-NOT_LANDED = "the evolution check against stored records: it has not landed, so this step can't run"
+NOT_LANDED = "the vacuity and seed checks: it has not landed, so this step can't run"
 ADMITTED = "admission: admitted "
 # What a session with rules is told of a file with none, which admission takes as it takes the plain set's, so that dropping
 # the rules can't count as passing them.
