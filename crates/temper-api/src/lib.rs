@@ -404,6 +404,7 @@ fn of_control(reason: &ControlRefusal) -> ApiAnswer {
         ControlRefusal::NoSuchProposal => refused(Status::NotFound, "no_such_proposal"),
         ControlRefusal::NotAdmitted => refused(Status::Refused, "not_admitted"),
         ControlRefusal::NotCompiled => refused(Status::Refused, "not_compiled"),
+        ControlRefusal::KeyConflict => refused(Status::Conflict, "key_conflict"),
         ControlRefusal::CouldNotRun { .. } => unavailable(),
     }
 }
