@@ -239,6 +239,7 @@ fn main() -> ExitCode {
         (ControlRefusal::NotAdmitted, 422, "not_admitted"),
         (ControlRefusal::NotCompiled, 422, "not_compiled"),
         (ControlRefusal::NotABundle, 422, "not_a_bundle"),
+        (ControlRefusal::NoKey, 422, "no_key"),
         (ControlRefusal::KeyConflict, 409, "key_conflict"),
     ] {
         let heard = of_control(&reason);

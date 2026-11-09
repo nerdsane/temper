@@ -66,9 +66,7 @@ use temper_ir::kinds::policy::Policy;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::{
-    CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES,
-};
+use temper_ir::limits::{CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, TIMER_DELIVERY_RETRIES};
 use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
@@ -90,7 +88,7 @@ use crate::effects::{
     WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text, effect_step_key,
     put_effects, read_effects,
 };
-use crate::facts::Fact;
+use crate::facts::{CallerKey, Fact, TraceContext};
 use crate::history::{HistoryReply, HistoryRequest, history_page};
 use crate::log::{
     LOG_PREFIX, Reader, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_position, put_schema_version,
@@ -212,12 +210,17 @@ impl MoveRequest {
 
     /// The key this commit keeps, built here for every kind of commit but a fire of an arming, whose key is
     /// stored. Only a request's is a caller's, so no caller can send one of the kernel's.
-    fn commit_key(&self, cause: CommitCause) -> CommitKey {
-        match cause {
-            CommitCause::Move(Cause::Request) => CommitKey::Caller(self.key.clone()),
+    fn commit_key(&self, cause: CommitCause) -> Result<CommitKey, InputError> {
+        Ok(match cause {
+            CommitCause::Move(Cause::Request) => {
+                let key = CallerKey::parse(&self.key).ok_or(InputError::Malformed {
+                    reading: "a caller's key",
+                })?;
+                CommitKey::of_caller(&key)
+            }
             CommitCause::Move(_) => CommitKey::Kernel(self.key.clone().into_bytes()),
             CommitCause::Kernel(cause) => kernel_move_key(&KernelMove { cause }),
-        }
+        })
     }
 }
 
@@ -833,6 +836,12 @@ pub enum CommitKey {
 /*@ } @*/
 
 impl CommitKey {
+    /// A caller's key as a commit keeps it, and the one way a key of a caller's is made, past the row's reader: it has
+    /// been through its type (S-DOOR-09).
+    pub(crate) fn of_caller(key: &CallerKey) -> Self {
+        Self::Caller(key.text())
+    }
+
     pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::Caller(key) => {
@@ -2082,7 +2091,10 @@ impl MoveMachine {
     /// What this request gets as a repeat, if a commit of this log holds its key: its first receipt, or the typed conflict
     /// if that commit was another write (S-COMMIT-03).
     fn repeat_of(log: &LogSoFar, request: &MoveRequest, now: &Time) -> Result<Option<MoveReply>, MachineError> {
-        let key = request.commit_key(CommitCause::Move(Cause::Request));
+        // What is no key is no commit's, so it repeats none.
+        let Ok(key) = request.commit_key(CommitCause::Move(Cause::Request)) else {
+            return Ok(None);
+        };
         let Some(entry) = log.answering(&key, now)? else {
             return Ok(None);
         };
@@ -2192,9 +2204,13 @@ impl MoveMachine {
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
         let decided_on = log.last_position();
         let refused = |reason| Ok((MoveReply::Refused { reason }, decided_on));
-        let bytes = u64::try_from(request.key.len()).unwrap_or(u64::MAX);
-        if request.key.is_empty() || bytes > IDEMPOTENCY_KEY.value().0 {
+        if CallerKey::parse(&request.key).is_none() {
             return refused(RefusedFor::NoKey);
+        }
+        if TraceContext::of(&request.trace_context).is_err() {
+            return refused(RefusedFor::BadInput {
+                why: String::from("a trace context is a W3C traceparent, or none"),
+            });
         }
         let now = log.commit_time(txn.now());
         if let Some(reply) = Self::repeat_of(&log, request, &now)? {
@@ -2309,7 +2325,7 @@ impl MoveMachine {
         let decided_on = log.last_position();
         let armed = log.spend_arming(fired);
         let caused_by = armed.as_ref().map(|armed| armed.armed_at).or(answers);
-        let key = armed.map_or_else(|| request.commit_key(CommitCause::Move(cause)), |armed| armed.key);
+        let key = armed.map_or_else(|| request.commit_key(CommitCause::Move(cause)), |armed| Ok(armed.key))?;
         let commit_time = log.commit_time(txn.now());
         let time_ms = seam_ms(&commit_time).unwrap_or(0);
         log.effects.journal(&journal, time_ms);
@@ -2919,7 +2935,7 @@ impl MoveMachine {
             bundle: serving.bundle.clone(),
             control_position: serving.control_position,
             platform_positions: request.platform_positions.clone(),
-            trace_context: request.trace_context.clone(),
+            trace_context: TraceContext::held(TraceContext::of(&request.trace_context)?),
         };
         let mut commit = CommitRecord::of_move(position, cause, stored, asked);
         commit.previous_hash = head_before(position, txn)?;
@@ -2937,7 +2953,7 @@ impl MoveMachine {
         let commit_time = log.commit_time(txn.now());
         let cause = CommitCause::Kernel(asked.cause);
         let request = kernel_request(Vec::new())?;
-        let key = request.commit_key(cause);
+        let key = request.commit_key(cause)?;
         if let Some(entry) = log.answering(&key, &commit_time)? {
             return Ok(entry.receipt(Mark::Replayed));
         }
@@ -3060,7 +3076,7 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<Vec<Journaled>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
-        let key = request.commit_key(CommitCause::Move(cause));
+        let key = request.commit_key(CommitCause::Move(cause))?;
         let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
         stored.written = changes
             .iter()
@@ -3134,7 +3150,7 @@ pub(crate) fn append_fact_move(
     txn: &mut impl Txn,
 ) -> Result<(), MachineError> {
     let cause = CommitCause::Move(cause);
-    let mut stored = Stored::at(request.commit_key(cause), commit_time, None);
+    let mut stored = Stored::at(request.commit_key(cause)?, commit_time, None);
     stored.written = facts.iter().map(written).collect::<Result<Vec<_>, InputError>>()?;
     MoveMachine::append_commit(serving, request, cause, position, stored, txn)?;
     Ok(())
@@ -3215,7 +3231,7 @@ impl ActorMachine for MoveMachine {
                 return Ok(());
             }
         };
-        let newest = tail.iter().rev().find_map(|commit| commit.written.last());
+        let newest = tail.iter().rev().find_map(|commit| commit.written.iter().next_back());
         let asked = match newest {
             Some(written) => Ok((written.record.clone(), written.id.clone())),
             None => OpaqueId::parse(actor.map_or("", |actor| actor.actor().as_str()))

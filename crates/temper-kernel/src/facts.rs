@@ -1,5 +1,6 @@
 //! What the logs the kernel runs hold, each part typed (S-DOOR-09, C-03): a platform log's facts (S-LOG-11), and a
-//! control actor's proposals, pointer and pending decisions (S-VERIFY-02, S-EVOLVE-03, S-POLICY-06).
+//! control actor's proposals, pointer and pending decisions (S-VERIFY-02, S-EVOLVE-03, S-POLICY-06). And what any
+//! commit holds of who asked: a caller's key and trace context.
 //!
 //! A grant on a control actor's log is one such fact too (S-POLICY-03).
 //!
@@ -18,6 +19,7 @@ use alloc::vec::Vec;
 
 use temper_ir::errors::InputError;
 use temper_ir::hash::Hash;
+use temper_ir::limits::IDEMPOTENCY_KEY;
 use temper_ir::scope::{AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 
@@ -72,6 +74,71 @@ fn is_an_issuer(text: &str) -> bool {
     let in_a_path =
         |letter: char| !letter.is_whitespace() && !letter.is_control() && !matches!(letter, '?' | '#' | '\\');
     host.starts_with(starts_a_host) && host.chars().all(in_a_host) && path.chars().all(in_a_path)
+}
+
+/// A caller's idempotency key (S-COMMIT-03): one line of any alphabet, not blank, within its own bound. Anything else
+/// is refused like a missing one, and only this makes the key a commit keeps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CallerKey(OpaqueId);
+
+impl CallerKey {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let bytes = u64::try_from(text.len()).ok()?;
+        if bytes > IDEMPOTENCY_KEY.value().0 || text.trim().is_empty() {
+            return None;
+        }
+        OpaqueId::parse(text).ok().map(Self)
+    }
+
+    pub(crate) fn text(&self) -> String {
+        self.0.to_string()
+    }
+}
+
+/// What a W3C traceparent of the one version this reads looks like, each `x` a lower-case hex digit.
+const TRACEPARENT: &str = "00-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-xxxxxxxxxxxxxxxx-xx";
+
+/// Whether this is a traceparent, whose trace and parent ids are neither all zeros, as W3C says.
+fn is_a_traceparent(text: &str) -> bool {
+    let fits = |(letter, shape): (char, char)| {
+        if shape == 'x' {
+            matches!(letter, '0'..='9' | 'a'..='f')
+        } else {
+            letter == shape
+        }
+    };
+    let all_zeros = |part: &str| part.chars().all(|letter| letter == '0');
+    let mut parts = text.split('-');
+    let ids = (parts.nth(1), parts.next());
+    text.len() == TRACEPARENT.len()
+        && text.chars().zip(TRACEPARENT.chars()).all(fits)
+        && matches!(ids, (Some(trace), Some(parent)) if !all_zeros(trace) && !all_zeros(parent))
+}
+
+/// The W3C trace context of the request behind a commit: nothing a commit holds of one has not been read by this.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TraceContext(OpaqueId);
+
+impl TraceContext {
+    /// A request's trace context, which it may have none of.
+    pub(crate) fn of(bytes: &[u8]) -> Result<Option<Self>, InputError> {
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        let refused = || InputError::Malformed {
+            reading: "a trace context",
+        };
+        let text = core::str::from_utf8(bytes).map_err(|_| refused())?;
+        if !is_a_traceparent(text) {
+            return Err(refused());
+        }
+        OpaqueId::parse(text).map(|id| Some(Self(id)))
+    }
+
+    /// What a commit holds of it, which is nothing if there is none.
+    pub(crate) fn held(trace: Option<Self>) -> Vec<u8> {
+        trace.map_or_else(Vec::new, |one| one.0.to_string().into_bytes())
+    }
 }
 
 /// Who issues credentials, as a checked URL.

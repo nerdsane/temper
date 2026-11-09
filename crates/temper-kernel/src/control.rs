@@ -30,7 +30,6 @@ use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
-use temper_ir::limits::IDEMPOTENCY_KEY;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 
@@ -40,7 +39,7 @@ use crate::commit::{
     commits_of_the_tail, every_commit, kernel_request, platform_principal, read_that_did_not_answer,
 };
 use crate::dedup::{fingerprint, params_digest};
-use crate::facts::{BundleHash, Fact, GrantGives, GrantRow, Parent, RefusedWhy};
+use crate::facts::{BundleHash, CallerKey, Fact, GrantGives, GrantRow, Parent, RefusedWhy};
 use crate::log::{
     Reader, put_count, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional,
     write_value,
@@ -954,11 +953,11 @@ impl ControlLog {
     /// must not hear of a commit that is not the one it asks for.
     fn repeat_of(
         &self,
-        key: &str,
+        key: &CallerKey,
         (action, principal): (&str, &Principal),
         (record, fields): (&str, &[(&str, &str)]),
     ) -> Result<Option<u64>, ControlRefusal> {
-        let key = CommitKey::Caller(String::from(key));
+        let key = CommitKey::of_caller(key);
         let Some(first) = self.commits.iter().find(|commit| commit.key == key) else {
             return Ok(None);
         };
@@ -1063,10 +1062,15 @@ impl<'a> Control<'a> {
                 reason: ControlRefusal::NotABundle,
             });
         };
+        let Some(typed_key) = CallerKey::parse(key) else {
+            return Ok(ControlReply::Refused {
+                reason: ControlRefusal::NoKey,
+            });
+        };
         let this_move = (PROPOSAL, [(BUNDLE, bundle), (PARENT, parent)]);
         match self
             .log
-            .repeat_of(key, (PROPOSE, principal), (this_move.0, &this_move.1))
+            .repeat_of(&typed_key, (PROPOSE, principal), (this_move.0, &this_move.1))
         {
             Ok(Some(position)) => return Ok(ControlReply::Proposed { position }),
             Ok(None) => {}
@@ -1127,12 +1131,16 @@ impl<'a> Control<'a> {
         if !may_change_the_app(principal) {
             return refused(ControlRefusal::Caller);
         }
+        let Some(typed_key) = CallerKey::parse(key) else {
+            return refused(ControlRefusal::NoKey);
+        };
         let asked = self.log.proposal(proposal, txn.epoch());
         let bundle_asked = asked.as_ref().map_or_else(String::new, |one| one.bundle.hex());
-        match self
-            .log
-            .repeat_of(key, (DEPLOY, principal), (POINTER, &[(BUNDLE, bundle_asked.as_str())]))
-        {
+        match self.log.repeat_of(
+            &typed_key,
+            (DEPLOY, principal),
+            (POINTER, &[(BUNDLE, bundle_asked.as_str())]),
+        ) {
             Ok(Some(position)) => return Ok(ControlReply::Committed { position }),
             Ok(None) => {}
             Err(reason) => return refused(reason),
@@ -1187,11 +1195,10 @@ impl<'a> Control<'a> {
     /// nothing if this key is new and will do (S-COMMIT-03).
     fn known_key(&self, asked: &MoveRequest) -> Result<Option<ControlReply>, MachineError> {
         let refused = |reason| Ok(Some(ControlReply::Refused { reason }));
-        let bytes = u64::try_from(asked.key.len()).unwrap_or(u64::MAX);
-        if asked.key.is_empty() || bytes > IDEMPOTENCY_KEY.value().0 {
+        let Some(typed_key) = CallerKey::parse(&asked.key) else {
             return refused(ControlRefusal::NoKey);
-        }
-        let key = CommitKey::Caller(asked.key.clone());
+        };
+        let key = CommitKey::of_caller(&typed_key);
         let Some(made) = self.log.commits.iter().find(|commit| commit.key == key) else {
             return Ok(None);
         };

@@ -46,8 +46,8 @@ use crate::commit::{
     read_that_did_not_answer,
 };
 use crate::facts::{
-    AgentKinds, Audience, Binding, Fact, IssuerUrl, KeySet, NodeCertificate, Person, ReadableName, Registered,
-    SealedSubject, line_in,
+    AgentKinds, Audience, Binding, CallerKey, Fact, IssuerUrl, KeySet, NodeCertificate, Person, ReadableName,
+    Registered, SealedSubject, line_in,
 };
 use crate::keys::{KeyId, TenantKey, VaultKey};
 use crate::log::{Reader, commit_rows, feed, put_count, put_text, read_value, write_value};
@@ -1672,7 +1672,8 @@ impl ActorMachine for PlatformMachine {
         let key = format!("{}", request.key);
         let facts = Facts::fold(txn)?;
         let word = Name::parse(request.action.word())?;
-        if let Some(first) = facts.receipts.get(&CommitKey::Caller(key.clone()))
+        let typed_key = CallerKey::parse(&key).ok_or_else(|| MachineError(String::from("a number that is no key")))?;
+        if let Some(first) = facts.receipts.get(&CommitKey::of_caller(&typed_key))
             && first.action == word
             && first.principal == request.principal
         {
