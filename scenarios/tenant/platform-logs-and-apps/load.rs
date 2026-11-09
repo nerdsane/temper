@@ -45,6 +45,7 @@ pub struct Shown {
     pub rotated: u64,
     pub keys_read_after_rotation: u64,
     pub apps_made: u64,
+    pub apps_renamed: u64,
     pub apps_deleted: u64,
     pub tenants_deleted: u64,
     /// Asks sent after an answered delete that were refused.
@@ -61,6 +62,7 @@ impl Shown {
         self.rotated += other.rotated;
         self.keys_read_after_rotation += other.keys_read_after_rotation;
         self.apps_made += other.apps_made;
+        self.apps_renamed += other.apps_renamed;
         self.apps_deleted += other.apps_deleted;
         self.tenants_deleted += other.tenants_deleted;
         self.gone_refused += other.gone_refused;
@@ -463,6 +465,7 @@ impl Load {
                 self.tenants[tenant].apps.push(AppView { id, owner, gone: false });
                 self.shown.apps_made += 1;
             }
+            (Sent::RenameApp, PlatformReply::Applied { .. }) => self.shown.apps_renamed += 1,
             (Sent::DeleteApp { tenant, app }, PlatformReply::Applied { .. }) => {
                 self.tenants[tenant].apps[app].gone = true;
                 self.shown.apps_deleted += 1;

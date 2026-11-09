@@ -1324,7 +1324,7 @@ impl Asked<'_> {
 
     fn decide(&self) -> Result<Decided, PlatformRefusal> {
         let action = self.request.action;
-        if self.facts.gone && action == PlatformAction::ReadBinding {
+        if self.facts.gone {
             return Err(PlatformRefusal::Gone);
         }
         if !self.log.takes(action) || !may_ask(action, self.who) {

@@ -21,6 +21,8 @@ fn options() -> Options {
 fn enough(shown: &Shown) -> Result<(), String> {
     if shown.views_read == 0 {
         Err("no view of a log was read".to_owned())
+    } else if shown.apps_renamed == 0 {
+        Err("no app's rename was answered".to_owned())
     } else if shown.apps_deleted == 0 {
         Err("no app's delete was answered".to_owned())
     } else if shown.tenants_deleted == 0 {
