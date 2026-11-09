@@ -740,3 +740,6 @@ pub const ACTOR_IDLE_PERIOD: Limit<Milliseconds> = Limit::new(
     Milliseconds(300_000),
     Reason::Spec("B-07: an actor with nothing to do for the stated idle period keeps nothing in memory"),
 );
+
+// An actor with a message pending wakes for it well inside its idle period, so its node never unloads it (S-CLUSTER-06).
+const _: [(); 1] = [(); if MESSAGE_COPY_WAIT.value().0 < ACTOR_IDLE_PERIOD.value().0 { 1 } else { 0 }];

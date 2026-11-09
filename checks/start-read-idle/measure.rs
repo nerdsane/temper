@@ -888,7 +888,7 @@ fn pending_keeps_it_loaded(seed: u64, broken: &mut Vec<String>) -> Done<()> {
 /// the rows until they are gone.
 const NOT_YET: [&str; 9] = [
     "S-CLUSTER-06: overdue fires released at B-10's stated rate, which B-10's unit states",
-    "S-CLUSTER-06: pending intents, messages and runs keep an actor loaded: only outside effects exist to pend yet",
+    "S-CLUSTER-06: a calling module's run keeps its actor loaded: no module runs yet",
     "S-CLUSTER-06: a control actor stays loaded while a change it committed is unanswered: no change is answered yet (deploy-one-node)",
     "B-06: installing a new version refuses no read and keeps reads within the warm budget: no node adopts a deploy yet (deploy-one-node)",
     "B-06: the time from a commit to its index row: no index actor yet (S-READ-04)",
