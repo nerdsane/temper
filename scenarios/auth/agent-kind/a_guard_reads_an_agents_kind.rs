@@ -9,8 +9,6 @@
 //! The kind stays with who armed a move. A timer armed by a helper fires as that helper and applies, across a restart
 //! of every node and the seed's faults, and one armed by anyone else fires and is refused, since a stored principal
 //! is what a follow-on acts as (S-AUTH-07).
-use std::sync::OnceLock;
-
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::Principal;
 use temper_kernel::commit::{MachineFrom, MoveTable, Serving};
@@ -24,17 +22,16 @@ use crate::Ending;
 
 const NOTE_ID: &str = "the-note";
 
-static APP: OnceLock<Result<App, String>> = OnceLock::new();
-
-fn app() -> &'static Result<App, String> {
-    APP.get_or_init(|| loaded(GUARDED))
+/// `GUARDED`, as the one loader reads it, again each time: the same text is the same app.
+fn app() -> Result<App, String> {
+    loaded(GUARDED)
 }
 
 #[derive(Debug)]
 struct Guarded;
 impl MoveTable for Guarded {
     fn table() -> TransitionTable {
-        let served = app().clone().expect("run reads the app before any machine is made");
+        let served = app().expect("run reads the app before any machine is made");
         TransitionTable::new(served)
     }
     fn serving() -> Serving {
@@ -80,7 +77,7 @@ fn the_plan() -> Plan {
 
 pub fn run(seed: u64) -> Ending {
     if let Err(why) = app() {
-        return Ending::failed(String::new(), why.clone());
+        return Ending::failed(String::new(), why);
     }
     run_seed::<MachineFrom<Guarded>>(seed, &the_plan())
 }

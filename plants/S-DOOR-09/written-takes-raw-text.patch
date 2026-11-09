@@ -1,0 +1,38 @@
+check: 44-secret-type
+why: S-DOOR-09: a fact takes a raw `String` on its way into a commit, as `written` did before: what a caller sends is no longer read by a type first.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 52fd17eab..d58486255 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -3151,7 +3151,7 @@ pub(crate) fn append_fact_move(
+ ) -> Result<(), MachineError> {
+     let cause = CommitCause::Move(cause);
+     let mut stored = Stored::at(request.commit_key(cause)?, commit_time, None);
+-    stored.written = facts.iter().map(written).collect::<Result<Vec<_>, InputError>>()?;
++    stored.written = facts.iter().map(|fact| written(fact, String::new())).collect::<Result<Vec<_>, InputError>>()?;
+     MoveMachine::append_commit(serving, request, cause, position, stored, txn)?;
+     Ok(())
+ }
+diff --git a/crates/temper-kernel/src/platform.rs b/crates/temper-kernel/src/platform.rs
+index ddedcb9a0..0c470ffe9 100644
+--- a/crates/temper-kernel/src/platform.rs
++++ b/crates/temper-kernel/src/platform.rs
+@@ -519,7 +519,7 @@ fn listed_record<const N: usize>(shown: [(&str, Option<Value>); N]) -> Result<Va
+ }
+ 
+ /// One fact as a commit writes it, every part of it through its type (S-DOOR-09).
+-pub(crate) fn written(fact: &Fact) -> Result<WrittenRecord, InputError> {
++pub(crate) fn written(fact: &Fact, _said: String) -> Result<WrittenRecord, InputError> {
+     let (record, id, fields) = fact.parts()?;
+     Ok(WrittenRecord { record, id, fields })
+ }
+@@ -1425,7 +1425,7 @@ impl Asked<'_> {
+         let decided = self.decide_by_table()?;
+         if let Decided::Moved { writes, .. } = &decided {
+             for one in writes {
+-                written(one).map_err(|_| bad_input("a change that names no store"))?;
++                written(one, String::new()).map_err(|_| bad_input("a change that names no store"))?;
+             }
+         }
+         Ok(decided)
