@@ -7,7 +7,7 @@ One agent using Temper as a team would: two tenants, several people and their pr
 - **Tenant A**, people signed in by `https://a.team.invalid/`: ann, who made the app; bob; carol. Ann's program and bob's program, each a credential of the same site with a `client_id`. Later three more issuers bound to tenant A: `c` (signs people in), `d` (signs none in), and `e` (signs none in, lists the agent kinds `helper` and `scraper`).
 - **Tenant B**, people signed in by `https://b.team.invalid/`: bea, with her own copy of the app; ben; a person whose subject is also `subject-ann`; bea's program.
 - **The platform**, under the operator's issuer the node was started with.
-- **The app**, `docs/used-as-a-user/user-team/lending.qnt`: a shared tool shelf. `Loan` has `ask`, `lend`, `take_out`, `annotate`, `give_back`, `withdraw`, `write_off` and `seal`; `Cabinet` has `place`, and a `combination` only the app's owners read. A group `keepers` lends, a role `treasurer` writes off, an agent of kind `helper` annotates, the borrower takes out and gives back (`WhenHolds("is_borrower")`), and four forbids: no agent writes off, no agent annotates a deposit of 1000 or more, no `scraper` reads a cabinet. People read every field of a loan, agents only `tool` and `status`.
+- **The app**, `docs/used-as-a-user/user-team/lending.qnt`: a shared tool shelf. `Loan` has `ask`, `lend`, `take_out`, `annotate`, `give_back`, `withdraw`, `write_off` and `seal`; `Cabinet` has `place`, and a `combination` only the app's owners read. A group `keepers` lends, a role `treasurer` writes off, an agent of kind `helper` annotates, the borrower takes out and gives back (`WhenHolds("is_borrower")`), and three forbids: no agent writes off, no agent annotates a deposit of 1000 or more, no `scraper` reads a cabinet. People read every field of a loan, agents only `tool` and `status`.
 
 The file is the authored form. Its marked part was written by the generator in `checks/authoring-pilot/fill.rs`, built against the run's own `temper-check`, since `docs/` names no tool for it (`temper-bundle` isn't on main). The filled text was the same at `63b8ed80` and at `fc05daf4`; at `a2a55cb3` the same text was admitted under another hash, `3a55ea9a...` where it was `ba87c958...`.
 
@@ -19,8 +19,9 @@ The file is the authored form. Its marked part was written by the generator in `
 | A | `63b8ed80`, main at 17:13 | 17:20 to 17:40 | A fresh bucket and node: reach, grants, owners, decisions, issuers and kinds, credentials, the generated client, `/api/authorize`, ids: 301 requests, then the session was cut off |
 | B | `fc05daf4`, main at 17:59 | 18:24 | A fresh bucket and node. Admission refused the app: `admission: will not run: the proof checker is not the one this release's key names`, so every move and read after answered `422 {"code":"no_bundle"}`. That is finding 64, found and fixed meanwhile by `user-big-app` |
 | C | `a2a55cb3`: main's `60f66b38` with the scenario of finding 65 and nothing else | 18:29 to 18:33 | A fresh bucket and node, the same steps again where A1 and A found something: reach, an agent for a person, credentials, owners, decisions, a group, a new life: 63 requests. Admitted `3a55ea9a...`, `1-1-6-0-3.verdict` |
+| D | `36e71869`: main with the fix of finding 65 | 18:45 to 18:48 | A fresh bucket and node: the credentials again, a group given and taken across a new life, and tenant B: 24 requests |
 
-In each run the node started once to make the tenants, issuers and apps, admission wrote each app's verdict to its own store (at `63b8ed80`: `admission: admitted ba87c958...`, `1-1-5-0-3.verdict`), and the node started again told of both apps, as `tools/first-run/run.sh` does. Each owner then proposed the same text: `200 {"bundle":"ba87c958...","position":3,"nodes_confirmed":false}`.
+In A1, A and C the node started once to make the tenants, issuers and apps, admission wrote each app's verdict to its own store (at `63b8ed80`: `admission: admitted ba87c958...`, `1-1-5-0-3.verdict`), and the node started again told of both apps, as `tools/first-run/run.sh` does. Each owner then proposed the same text: `200 {"bundle":"ba87c958...","position":3,"nodes_confirmed":false}`.
 
 ## What a team can do today
 
@@ -64,6 +65,7 @@ Each signed by an issuer outside v2, on `GET /apps/<ann's app>/$metadata`.
 | bob takes out ann's loan | `403`: "a person, where its statement's condition holds would pass" |
 | ann takes it out; again | `200`; `409 wrong_status`, "a record in Asked would pass" |
 | ann lends | `403`: "a member of the group keepers, by a grant would pass", with `how_to_ask` `file_decision` |
+| ann, who made the app, seals a loan and reads the cabinet, both the owners' | `200` each at `63b8ed80`. At `25d874f9` each was `403`, "an owner of the app, by a grant would pass" |
 | bob lends, after ann gives him `keepers` | `200`. After `kill -9` and a new life on the same disk and bucket, `200` again |
 | bob's program lends, bob being a keeper | `403`, the same words: a group is a person's and not their program's |
 | a negative deposit; a body naming `borrower`, or `principal` | `422 guard` with its sentence; `400 bad_input` `Undeclared` each |
@@ -117,7 +119,7 @@ Each signed by an issuer outside v2, on `GET /apps/<ann's app>/$metadata`.
 
 | Tried | Answer | Commit | What |
 |---|---|---|---|
-| A credential of ann's site, her subject, with `"client_id":7`, `null`, or `["a"]` | each read every field of ann's loan, as only a person may; with `7`, `give_back` of her loan as its borrower `200`. With `""` it read as a program, `tool` and `status`. At `a2a55cb3` the same, and `{"id":...}` too, and `take_out`, the borrower's in person, `200` | `63b8ed80` | Finding 65: a program's id that is no text makes a person. Fixed below |
+| A credential of ann's site, her subject, with `"client_id":7`, `null`, or `["a"]` | each read every field of ann's loan, as only a person may; with `7`, `give_back` of her loan as its borrower `200`. With `""` it read as a program, `tool` and `status`. At `a2a55cb3` the same, and `{"id":...}` too, and `take_out`, the borrower's in person, `200` | `63b8ed80` | Finding 65: a program's id that is no text makes a person. Fixed at `716526bb`, run D |
 | carol, owner by grant: `POST /apps/<id>/bundles`; `GET $sheet` | `403 not_allowed`; `{"lines":["None."]}`. The same at `a2a55cb3` | `63b8ed80` | Not wired: `docs/NOT-WIRED.md` says who may propose is the installing owner, and `sheet_answer` reads the owner as "who its log says installed it". So a new owner can't deploy |
 | ann, once carol took her ownership: the same two | `200 {"bundle":"ba87c958...","position":3}`; the whole sheet. The same at `a2a55cb3` | `63b8ed80` | The same row, the other way: an owner whose ownership was taken still deploys and reads all of the sheet, while the policy and the grants route already refuse her |
 | bob files decisions on a move `nonesuch`, a set `Nonesuch`, `lend` of a loan not there, and `ask`, which he may already make | `200 {"decision":32}`, `35`, `33`, `36`: each taken. The same one twice: the same number | `63b8ed80` | Finding 66 |
@@ -148,3 +150,35 @@ Each signed by an issuer outside v2, on `GET /apps/<ann's app>/$metadata`.
 | bob files a decision on `lend` of `there`, twice; on `nonesuch`; on a set `Nonesuch`; on `ask` of `not-there` | `200 {"decision":7}` twice, then `8`, `9`, `10`. Finding 66 |
 | bob lends `g1` before and after ann gives him `keepers`; bob's program lends `g2`; tenant B's `subject-ann` lends `g2` | `403`, `200`; `403`; `404 no_such` |
 | `kill -9`, and the node started again on the same disk and bucket | it stopped each of 6 tries, `node: stopped: S3 startup conditional-write probe failed: Create was told Failed("deadline elapsed")` or `Duplicate(...)`, on a host at load 95. Finding 62. So the steps after a new life, and tenant B's own moves, did not run in C: at `63b8ed80` a new life came up and grants held |
+
+## Run D, after the fix (`36e71869`)
+
+| Tried | Answer |
+|---|---|
+| `Loan('cid')` read under `client_id` `7`, `null`, `["a-program"]`, `{"id":"a-program"}` | `401 {"code":"malformed"}` each |
+| the one with `7` takes out ann's loan | `401 {"code":"malformed"}`, and ann reads it still at position 0 |
+| under `""`, and as ann's program | `tool` and `status`, each: a program |
+| bob lends `g1` before and after `keepers`; bob's program lends `g2`; tenant B's `subject-ann` | `403`, `200`; `403`; `404 no_such` |
+| `kill -9`, a new life on the same disk and bucket: bob lends `g2` | it came up on its first try, `200` |
+| ann takes `keepers` back; bob lends `g3` | `200`; `403`, at once |
+| bea asks in her own app; reads it; ann reads it; tenant B's `subject-ann` reads it, and ann's | `200`; `200`; `404 no_such`; `200`, and `404 no_such` |
+| bea's program reads ann's app | `404 no_such` |
+
+The fix's scenario, `a_program_id_that_is_no_text_is_no_person`, passed seeds 0 to 2 twice at `36e71869` through `temper-v2 dst`, after its red at `a2a55cb3` (`scenarios/read/real-app-inputs/RED.md`), and `a_kind_comes_from_its_credential_alone` and `a_credential_is_read_one_way`, which read credentials too, passed a seed each. `temper-v2 check` and `plant all` were not run: one gate runs on main.
+
+## What `docs/` doesn't tell a team
+
+1. How to write the generated part of an app, or which statement forms exist (`CallerAgentOfKind`, `InGroup`, `AppOwners`, `WhenHolds`, `OnlyFields`, `Forbid`): only the library the import names, inside `crates/temper-quint`, says.
+2. That making someone an owner needs them to have made something first: before, `422 bad_grant` with no word why.
+3. How a program's credential differs from its person's: `client_id`, and `agent_kind` read only under a binding that lists it. `run.sh` shows the first by example.
+4. What `/api/authorize` takes: its schema is `{"type":"object"}`, and a refusal's `how_to_ask` body has another shape.
+5. That `/named/<owner>/<name>` takes the owner's opaque id, which only `/api/authorize`'s `caller` shows.
+6. That a refusal names a forbid by a hash: the author has to match `statement_<hash>` to her text herself.
+7. That a new owner can't deploy and an old one still can, until the grants are read there (`docs/NOT-WIRED.md`).
+
+## What did not run
+
+- `GET /status` past the `503` above; key rotation, since no route does it; a decision's answer, since no route takes one; lists, `$offered` and `$commits`, `503` each.
+- Anything under a fault but `kill -9`: the simulator is where the faults are.
+- Run C's new life and tenant B, since the node didn't come back (finding 62). Run D did both.
+- The steps of A1 and A not repeated in C or D (credentials' typed refusals, kinds, the generated client, ids, the platform's routes) ran only at `25d874f9` and `63b8ed80`.
