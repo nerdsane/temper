@@ -12,8 +12,9 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::kinds::App;
-use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
+use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
 use temper_ir::verdict_record::{Basis, PinnedTool, RuleVerdict, THIS_RELEASE, VerdictKey, VerdictRecord};
 
 use crate::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
@@ -40,6 +41,8 @@ const NO_MODULE_STEPS: &str = "the modules the spec names, each proved and built
 const NOT_TEXT: &str = "parse and type-check into canonical IR: the spec is not UTF-8";
 /// What a bundle file is to the one loader: one spec, with no module source until module review lands.
 const THE_SPEC: &str = "spec.qnt";
+/// Why a bundle the loader took is refused all the same: nothing could serve it.
+const NO_STORED_FORM: &str = "its IR has no canonical bytes for a node to serve";
 
 /// A bundle's content hash, in hex.
 pub fn bundle_hash(bundle: &[u8]) -> String {
@@ -168,6 +171,13 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         });
         record.sheet = sheet.lines();
         record.published = sheet.published_lines();
+        if record.is_admitting() {
+            let depth = || DepthLeft::of(RECURSION);
+            match value_to_ir_bytes(&admitted.ir, depth(), depth()) {
+                Ok(stored) => record.stored = Some(stored.as_slice().to_vec()),
+                Err(why) => record.refused_at = Some(format!("{PARSE}: {NO_STORED_FORM}: {why:?}")),
+            }
+        }
     }
     record
 }
