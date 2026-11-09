@@ -50,7 +50,7 @@ fn answering(pages: u32, more: &str, body: &str) -> String {
                 (i32.const 0)))
         (core instance $i (instantiate $m))
         (func (export "call") (param "input" s64) (result (option s64))
-            (canon lift (core func $i "call") (memory $i "memory"))))"#
+            (canon lift (core func $i "call") (memory (core memory $i "memory")))))"#
         .replace("PAGES", &pages.to_string())
         .replace("MORE", more)
         .replace("BODY", body)
@@ -155,7 +155,7 @@ const TWO_SMALL_MEMORIES: &str = r#"(component
     (core instance $first (instantiate $a))
     (core instance $second (instantiate $b))
     (func (export "call") (param "input" s64) (result (option s64))
-        (canon lift (core func $second "call") (memory $second "memory"))))"#;
+        (canon lift (core func $second "call") (memory (core memory $second "memory")))))"#;
 
 /// Says no answer.
 const ANSWERS_NOTHING: &str = r#"(component
@@ -164,7 +164,7 @@ const ANSWERS_NOTHING: &str = r#"(component
         (func (export "call") (param i64) (result i32) (i32.const 0)))
     (core instance $i (instantiate $m))
     (func (export "call") (param "input" s64) (result (option s64))
-        (canon lift (core func $i "call") (memory $i "memory"))))"#;
+        (canon lift (core func $i "call") (memory (core memory $i "memory")))))"#;
 
 /// Answers a plain `s64`, with no `option` around it.
 const ANSWERS_WITH_NO_OPTION: &str = r#"(component
@@ -191,7 +191,7 @@ const THE_NOTES_LENGTH: &str = r#"(component
             (i32.const 0)))
     (core instance $i (instantiate $m))
     (func (export "call") (param "input" (record (field "note" string))) (result (option s64))
-        (canon lift (core func $i "call") (memory $i "memory") (realloc (func $i "realloc")))))"#;
+        (canon lift (core func $i "call") (memory (core memory $i "memory")) (realloc (core func $i "realloc")))))"#;
 
 /// `call: func(input: s64) -> option<string>`, which answers a text out of its data.
 const ANSWERS_A_TEXT: &str = r#"(component
@@ -205,7 +205,7 @@ const ANSWERS_A_TEXT: &str = r#"(component
             (i32.const 0)))
     (core instance $i (instantiate $m))
     (func (export "call") (param "input" s64) (result (option string))
-        (canon lift (core func $i "call") (memory $i "memory"))))"#;
+        (canon lift (core func $i "call") (memory (core memory $i "memory")))))"#;
 
 /// Sends `input >> 32` debug messages of `input & 0xffffffff` bytes, and answers how many were kept.
 const SENDS_DEBUG_MESSAGES: &str = r#"(component
