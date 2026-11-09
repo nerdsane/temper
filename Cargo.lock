@@ -1577,12 +1577,15 @@ version = "0.1.0"
 dependencies = [
  "temper-io",
  "temper-ir",
+ "temper-kernel",
 ]
 
 [[package]]
 name = "temper-host"
 version = "0.1.0"
 dependencies = [
+ "temper-egress",
+ "temper-ir",
  "temper-kernel",
  "temper-policy",
  "temperd-execution",
@@ -1657,6 +1660,7 @@ version = "0.1.0"
 name = "temper-sim"
 version = "0.1.0"
 dependencies = [
+ "temper-egress",
  "temper-host",
  "temper-io",
  "temper-ir",

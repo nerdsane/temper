@@ -116,6 +116,12 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the promise, not the code. The code does what the model's `Request` and S-1(c) say.
 - **Fixed:** not fixed. A default on S-COMMIT-03 reads a refusal as answering only its own attempt, as of the position it names, and that waits on Sesh. So a receipt settles a key and a refusal does not, while a caller has another attempt out. Nothing holds a client to any way of retrying.
 
+## 25. A commit a full disk refuses is tried again at once, for as long as the disk stays full
+
+- **Scenario:** `every_asked_effect_reaches_the_door` seeds 34, 147 and 229, in this unit's first runs of it.
+- **Where:** the pinned runtime, `Execution`'s commit failure and `Timers`' reconcile. A due timer's run whose commit fails with "database or disk is full" rolls back and runs again with no wait, and so does the library run that moves its wake entry, each with its own PUT and DELETE of that entry in the bucket. On a real node that is a loop of bucket writes until the disk has room, and in a run a drive with no time passing never ends ("a drive was still going after 20000 steps").
+- **Fixed:** open in the runtime. The simulator's tick now holds a bounded number of steps while a disk is full, so time does pass and the disk's term ends (finding 26).
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1
@@ -203,6 +209,18 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, in the assertion library.
 - **Fixed:** this commit. A holder's entry keeps each run's writes in the order its runs ended, and a check lets go only the run it releases. With one run to a body, which is every scenario before the driver, it says what it said before. `checks/45-assertion-backends` still breaks it on its planted runs.
 
+## 26. A drive could never end while a disk stayed full
+
+- **Scenario:** `every_asked_effect_reaches_the_door` seeds 34, 147 and 229, in this unit's first runs of it.
+- **Where:** `Sim::pass_where`. It drove every step of work between ticks of time, and finding 25's loop has no end with no time passing, so a run that had done nothing wrong failed as wedged.
+- **Fixed:** `Sim::work_of_a_tick`, in the push that adds this line.
+
+## 27. A wake delivered to its own node read as crossing a cut
+
+- **Scenario:** `every_asked_effect_reaches_the_door` seeds 436 and 752, in this unit's first runs of it.
+- **Where:** `watch.rs`, `crosses_the_line`. Scans on two sides of a cut can each hold a wake of one entry, and the check read the first it found, not the delivering node's own, so a run that had done nothing wrong failed with "DeliverWake crossed a partition".
+- **Fixed:** the check now holds it to all of that entry's wakes, in the push that adds this line.
+
 ## 20. A roll going when the faults ended left a node draining for good
 
 - **Scenario:** `ready_means_recovered` seed 51.
@@ -213,7 +231,7 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 21. A node that woke in quiet with its lease gone stayed stopped
 
-- **Scenario:** `first_start_records_the_platform_issuer_once` seeds 6 and 8.
+- **Scenario:** `first_start_records_the_platform_issuer_once` seeds 6 and 8. Before that, `moves_run_under_the_hash_their_position_named` seeds 10, 31 and 32 of 40, at 6ea10c0b on the branch `unit/deploy-one-node`, fixed there at e20e62c6.
 - **Found at:** on the way to S-CLUSTER-02's green, on a commit that did not reach main. The seeds may have moved since.
 - **Wrong:** `Sim::quiet` replaced what had stopped and then let time pass. A node that woke from a stall with its lease long gone looked at it only during that time, and stopped, so nothing replaced it, and every ask sent through it was refused as `ShuttingDown`.
 - **Where:** the simulator.

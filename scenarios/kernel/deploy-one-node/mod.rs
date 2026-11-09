@@ -1,0 +1,28 @@
+//! An app's control actor (S-VERIFY-02, S-EVOLVE-03) and its one pointer, on the real machine through the simulator.
+//! What a node does with a pointer is on `work/deploy-swap`, with the scenarios that need it (`docs/NOT-WIRED.md`).
+use crate::Entry;
+
+mod a_deploy_on_an_old_base_is_a_conflict;
+mod a_refused_admission_moves_no_pointer;
+mod a_start_with_no_end_ends_unknown;
+mod deploying;
+mod the_pointer_moves_from_its_head_under_faults;
+
+pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_refused_admission_moves_no_pointer",
+        run: a_refused_admission_moves_no_pointer::run,
+    },
+    Entry {
+        name: "a_deploy_on_an_old_base_is_a_conflict",
+        run: a_deploy_on_an_old_base_is_a_conflict::run,
+    },
+    Entry {
+        name: "a_start_with_no_end_ends_unknown",
+        run: a_start_with_no_end_ends_unknown::run,
+    },
+    Entry {
+        name: "the_pointer_moves_from_its_head_under_faults",
+        run: the_pointer_moves_from_its_head_under_faults::run,
+    },
+];

@@ -2,5 +2,6 @@
 
 pub mod client;
 pub mod door;
+pub mod effects;
 pub mod secret;
 pub mod telemetry;
