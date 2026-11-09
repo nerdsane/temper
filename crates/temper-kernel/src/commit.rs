@@ -1814,11 +1814,19 @@ impl ActorMachine for MoveMachine {
 
     /// The one way a request is decided, on no rows. What leaves nothing is its answer: a read is absent, and a move
     /// that isn't a first move, or a first move the step refuses, gets that refusal. What tried to leave something goes
-    /// to the actor, which claims as ever.
+    /// to the actor, which claims as ever. So does what the step lets through to the policy door when no host has
+    /// handed this machine one, as a node's door has not: only the actor can ask it.
     fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
         let mut nothing = NothingStored { now_ms, wrote: false };
         let reply = self.handle(request, &mut nothing)?;
-        Ok((!nothing.wrote).then_some(reply))
+        let policy_decides = self.door.is_none()
+            && matches!(
+                MoveReply::from_bytes(&reply),
+                Ok(MoveReply::Refused {
+                    reason: RefusedFor::EngineError { .. }
+                })
+            );
+        Ok((!nothing.wrote && !policy_decides).then_some(reply))
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
