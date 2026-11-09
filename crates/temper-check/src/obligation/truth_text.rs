@@ -226,11 +226,13 @@ fn holds_text(kept: &[&str], item: &str) -> bool /*@ named holds @*/
         decreases kept@.len() - at,
     @*/
     {
-        if let Some(said) = kept.get(at) {
-            if *said == item {
-                /*@ proof { assert(texts_of(kept@)[at as int] == item@); } @*/
-                return true;
-            }
+        let said_it = match kept.get(at) {
+            Some(said) => *said == item,
+            None => false,
+        };
+        if said_it {
+            /*@ proof { assert(texts_of(kept@)[at as int] == item@); } @*/
+            return true;
         }
         at = at.saturating_add(1);
     }
