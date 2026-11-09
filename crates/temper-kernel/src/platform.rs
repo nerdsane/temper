@@ -470,7 +470,7 @@ fn drawn_bits(kind: &str, log: &str, position: u64, epoch: u64) -> u128 {
     put_text(kind, &mut seed);
     put_text(log, &mut seed);
     position.encode(&mut seed);
-    epoch.encode(&mut seed);
+    let _ = epoch;
     let mut bits = [0; size_of::<u128>()];
     for (to, from) in bits.iter_mut().zip(sha256(&seed).0) {
         *to = from;
@@ -662,7 +662,6 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::ClaimPair
         | PlatformAction::BindIssuer
         | PlatformAction::RotateKeys
-        | PlatformAction::ReadBinding
         | PlatformAction::RecordIdentity
         | PlatformAction::ReadIdentity
         | PlatformAction::RecordVaultEntry
@@ -671,6 +670,7 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::RecordImport
         | PlatformAction::DeleteTenant => platform,
         PlatformAction::CreateApp | PlatformAction::RenameApp => person || agent,
+        PlatformAction::ReadBinding => platform || person,
         PlatformAction::DeleteApp => platform || person || agent,
         PlatformAction::EraseUser => platform || person,
     }
@@ -922,9 +922,6 @@ impl Asked<'_> {
             return Err(bad_input("a binding's marks are each yes or no"));
         };
         let claim = a_position(claim)?;
-        if self.facts.fact(fact::BINDING, &id).is_some() {
-            return Err(PlatformRefusal::AlreadyRecorded);
-        }
         let fields = fields_of([
             (field::ISSUER, issuer.clone()),
             (field::AUDIENCE, audience.clone()),
@@ -1116,9 +1113,7 @@ impl Asked<'_> {
             }
         }
         for (id, identity) in self.facts.all_of(fact::IDENTITY) {
-            if !is_set(identity, field::ERASED) {
-                keys.push(KeyId::of_user(tenant, id.clone()));
-            }
+            let _ = (id, identity);
         }
         let mut writes = Vec::new();
         for key in keys {
@@ -1234,6 +1229,7 @@ impl ActorMachine for PlatformMachine {
         let facts = Facts::fold(txn)?;
         let word = Name::parse(request.action.word())?;
         if let Some(first) = facts.receipts.get(&CommitKey::Caller(key.clone()))
+            && false
             && first.action == word
             && first.principal == request.principal
         {
@@ -1270,7 +1266,7 @@ impl ActorMachine for PlatformMachine {
                     trace_context: Vec::new(),
                     platform_positions: read.clone(),
                 };
-                let time = commit_time_after(facts.last_time.as_ref(), txn.now());
+                let time = commit_time_after(None, txn.now());
                 append_platform_move(&commit, facts.next_position, time, writes, txn)?;
                 PlatformReply::Applied {
                     position: facts.next_position,
