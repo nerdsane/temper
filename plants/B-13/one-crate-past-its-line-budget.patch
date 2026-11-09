@@ -185625,7 +185625,7 @@ index 000000000..cdc9d5173
 +
 +
 diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
-index 5ebb10905..c15c7c0de 100644
+index 1ea2121a2..b3957d64d 100644
 --- a/crates/temper-host/src/lib.rs
 +++ b/crates/temper-host/src/lib.rs
 @@ -5,6 +5,7 @@
@@ -185634,5 +185634,5 @@ index 5ebb10905..c15c7c0de 100644
  pub mod scope;
 +mod bloat;
  
- use core::future::poll_fn;
- use core::task::Poll;
+ use core::future::Future;
+ use core::pin::Pin;

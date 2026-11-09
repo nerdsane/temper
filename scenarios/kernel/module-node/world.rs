@@ -359,8 +359,11 @@ pub fn app() -> App {
 
 fn bytes_of(hex: &str) -> Vec<u8> {
     let digit = |letter: u8| char::from(letter).to_digit(16).expect("hex is hex") as u8;
-    let pairs = hex.as_bytes().chunks_exact(2);
-    pairs.map(|pair| digit(pair[0]) << 4 | digit(pair[1])).collect()
+    let (pairs, _) = hex.as_bytes().as_chunks::<2>();
+    pairs
+        .iter()
+        .map(|[high, low]| digit(*high) << 4 | digit(*low))
+        .collect()
 }
 
 fn artefact(module: &str, hex: &str) -> NamedArtefact {

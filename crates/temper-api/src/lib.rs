@@ -39,7 +39,7 @@ use std::collections::BTreeMap;
 
 use temper_ir::encoding::write_u64;
 use temper_ir::hash::{bundle_hash, sha256};
-use temper_ir::json::{Json, from_json, to_json};
+use temper_ir::json::{Json, field_to_json, from_json, to_json};
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::Principal;
@@ -75,7 +75,7 @@ use temper_kernel::status::NodeReport;
 
 use crate::clients::client_from;
 use crate::described::{
-    BUDGET_HEADER, BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, MIN_POSITION_HEADER, PIN_HEADER, is_internal,
+    ASKED_MS_HEADER, BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, MIN_POSITION_HEADER, PIN_HEADER, is_internal,
     kernel_openapi, metadata, openapi, text_of as document_text,
 };
 use crate::json::{as_value, object, parse, quoted, written};
@@ -458,6 +458,10 @@ enum At {
     ReadingHistory {
         actor: String,
         bundle: String,
+        /// What every actor of its app is called under.
+        actors: String,
+        /// The record type it reads.
+        set: Name,
     },
     Status(StatusAt),
     /// What the version serving refuses, unless it repeats a committed key.
@@ -550,6 +554,10 @@ struct Reading {
 /// What a read's answer is held to once its actor has answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ReadAsked {
+    /// What every actor of its app is called under.
+    actors: String,
+    /// The record type it reads.
+    set: Name,
     select: Vec<String>,
     least: Option<u64>,
 }
@@ -670,10 +678,10 @@ fn pin_of(request: &ApiRequest) -> Result<Option<String>, ApiAnswer> {
 
 /// How long a proposal's caller will wait.
 fn budget_of(request: &ApiRequest) -> Result<Option<u64>, ApiAnswer> {
-    match one_header(request, BUDGET_HEADER)? {
+    match one_header(request, ASKED_MS_HEADER)? {
         Some(text) => match text.parse() {
             Ok(wait) => Ok(Some(wait)),
-            Err(_) => Err(refused_naming(Status::Malformed, "malformed_budget", BUDGET_HEADER)),
+            Err(_) => Err(refused_naming(Status::Malformed, "malformed_budget", ASKED_MS_HEADER)),
         },
         None => Ok(None),
     }
@@ -916,9 +924,26 @@ fn control_key(key: &str, what: &str, attempt: u64) -> String {
     sha256(&framed).hex()
 }
 
+/// A record's fields as an answer writes them, or `None` if a value goes deeper than a value may: by the table, but a
+/// field that the IR serving it says keeps a text form by that field's rule, so what a read gives a move takes as it is
+/// (S-IR-06). With no IR held, by the table alone. The record spends one level of the limit, as its value would.
+fn fields_form(app: Option<&App>, record: &Name, fields: &BTreeMap<Name, Value>) -> Option<String> {
+    let declared = app.and_then(|app| Some((app, app.record(record)?)));
+    let mut made = Vec::new();
+    for (name, value) in fields {
+        let field = declared.and_then(|(app, held)| Some((app, held.fields.iter().find(|field| &field.name == name)?)));
+        let form = match field {
+            Some((app, field)) => field_to_json(app, record, field, value),
+            None => to_json(value, DepthLeft::of(RECURSION)),
+        };
+        made.push((name.as_str().to_owned(), form.ok()?));
+    }
+    written(&Json::Object(made), DepthLeft::of(RECURSION))
+}
+
 /// A page of history as its answer says it, or `None` if a value goes deeper than a value may. Each value is written
-/// from the top of that limit, so a move holds what a read of its record could.
-fn page_answer(page: &HistoryPage, bundle: &str) -> Option<ApiAnswer> {
+/// from the top of that limit, so a move holds what a read of its record could, its fields by [`fields_form`].
+fn page_answer(page: &HistoryPage, bundle: &str, app: Option<&App>, record: &Name) -> Option<ApiAnswer> {
     let form = |value: Value| {
         written(
             &to_json(&value, DepthLeft::of(RECURSION)).ok()?,
@@ -932,7 +957,7 @@ fn page_answer(page: &HistoryPage, bundle: &str) -> Option<ApiAnswer> {
             ("position", one.position.to_string()),
             ("action", quoted(one.action.as_str())),
             ("time", form(Value::Time(one.time.clone()))?),
-            ("fields", form(Value::Record(one.fields.clone().into()))?),
+            ("fields", fields_form(app, record, &one.fields)?),
         ]);
         moves.push(String::from_utf8(parts).ok()?);
     }
@@ -1700,8 +1725,13 @@ impl Api {
             At::PointerOfRead { reading, actors } => {
                 self.heard_pointer_of_read(control_reply(reply), *reading, &actors)
             }
-            At::Reading { actor, bundle, ask } => Self::heard_read(reply, &actor, &bundle, &ask),
-            At::ReadingHistory { actor, bundle } => Self::heard_history(reply, &actor, &bundle),
+            At::Reading { actor, bundle, ask } => self.heard_read(reply, &actor, &bundle, &ask),
+            At::ReadingHistory {
+                actor,
+                bundle,
+                actors,
+                set,
+            } => self.heard_history(reply, &actor, &bundle, &actors, &set),
             At::AppToServe { serving } => Self::heard_app_to_serve(platform_reply(reply), serving),
             At::PointerToServe { serving, actors } => {
                 self.heard_pointer_to_serve(control_reply(reply), &serving, &actors)
@@ -2366,23 +2396,34 @@ impl Api {
         } = reading;
         if let Some(PageAsked { after, most }) = page {
             let asked = HistoryRequest {
-                record: set,
+                record: set.clone(),
                 id: OpaqueId::new(record),
                 principal,
                 after: after.map(|after| HistoryCursor { after }),
                 most,
             };
             return match asked.to_bytes() {
-                Ok(body) => asking(actor.clone(), body, At::ReadingHistory { actor, bundle }),
+                Ok(body) => asking(
+                    actor.clone(),
+                    body,
+                    At::ReadingHistory {
+                        actor,
+                        bundle,
+                        actors: actors.to_owned(),
+                        set,
+                    },
+                ),
                 Err(_) => done(unavailable()),
             };
         }
         let asked = ReadRequest {
-            record: set,
+            record: set.clone(),
             id: OpaqueId::new(record),
             principal,
         };
         let ask = ReadAsked {
+            actors: actors.to_owned(),
+            set,
             select: ask.select().to_vec(),
             least,
         };
@@ -2410,10 +2451,12 @@ impl Api {
 
     /// The page the door let this caller have, or the outcome that says why not. A page that can't be served is
     /// unavailable and may be asked again, and a page at the window's edge is a page, which says so.
-    fn heard_history(reply: Option<&[u8]>, actor: &str, bundle: &str) -> Turn {
+    fn heard_history(&self, reply: Option<&[u8]>, actor: &str, bundle: &str, actors: &str, set: &Name) -> Turn {
         let ended = reply.map_or(CallEnded::MayHaveRun, CallEnded::Replied);
+        let held = self.held_of(actors, bundle);
+        let app = held.as_ref().map(|held| &held.app);
         let answered = match history_outcome(actor, ended) {
-            HistoryOutcome::Page(page) => page_answer(&page, bundle).unwrap_or_else(unavailable),
+            HistoryOutcome::Page(page) => page_answer(&page, bundle, app, set).unwrap_or_else(unavailable),
             HistoryOutcome::Absent { .. } => refused(Status::NotFound, "no_such_record"),
             HistoryOutcome::Refused { .. } => refused(Status::NotAllowed, "not_allowed"),
             HistoryOutcome::Unavailable { .. } => unavailable(),
@@ -2423,7 +2466,7 @@ impl Api {
 
     /// What the door let this caller have, at the position it names, of what the caller selected, or the outcome that says
     /// why not. A read that names a least position it is not at yet hears that, which it may ask again for (S-LOG-03).
-    fn heard_read(reply: Option<&[u8]>, actor: &str, bundle: &str, ask: &ReadAsked) -> Turn {
+    fn heard_read(&self, reply: Option<&[u8]>, actor: &str, bundle: &str, ask: &ReadAsked) -> Turn {
         let ended = reply.map_or(CallEnded::MayHaveRun, CallEnded::Replied);
         let not_there_yet = |position: Option<u64>| ask.least.is_some_and(|least| position.is_none_or(|at| at < least));
         let answered = match read_outcome(actor, ended) {
@@ -2437,8 +2480,8 @@ impl Api {
                 if !ask.select.is_empty() {
                     fields.retain(|name, _| ask.select.iter().any(|one| one == name.as_str()));
                 }
-                let form = to_json(&Value::Record(fields.into()), DepthLeft::of(RECURSION)).ok();
-                let form = form.and_then(|form| written(&form, DepthLeft::of(RECURSION)));
+                let held = self.held_of(&ask.actors, bundle);
+                let form = fields_form(held.as_ref().map(|held| &held.app), &ask.set, &fields);
                 match (form, reflects.position) {
                     (Some(form), Some(position)) => answer(
                         Status::Done,
