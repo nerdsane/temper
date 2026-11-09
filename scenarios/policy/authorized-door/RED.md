@@ -56,3 +56,33 @@ Nothing here reaches S-POLICY-01's planted defect, or the stale forbid it names,
 - **Another app's deploy.** `another_apps_statements_decide_nothing` holds each app to its own bundle's statements with neither deploying. That only one of two apps deploys the second bundle, and the other's moves don't change, goes with `a_new_version_replaces_the_policy_whole`.
 - **The variant on another node.** "A node serving another of the app's actors decides that request under the old version after the deploy is answered" needs the barrier beyond one node, which waits on Sesh's answer (S-CLUSTER-01, S-EVOLVE-03's Status line).
 - **A statement's stable name.** S-POLICY-01's default says what to read: a refusal a forbid decided carries the statement's name, a digest of what it says scoped by the tenant and app serving it, and a move no statement permits names none. `RefusedFor::PolicyRefused` on the policy branch carries nothing, and it isn't on main, so no script can read a name yet. A scenario to come, `a_forbid_names_what_it_says`, needs that variant to carry the name, and another bundle or app to compare against, so it goes with the two above. A forbid moved within its bundle answers the same name, a forbid whose words changed answers a new one, the same forbid in two apps answers two names, two statements that say the same thing answer one, and a move with no permit answers no name.
+
+## What the door round added
+
+`docs/DST-STRENGTH.md`, "The door round", ran wrong changes against the door, on main with it, and these are what passed. Each ran at the commit in its line, which took out what its scenario tests, through `ws-run`, on seed 1. The commit after these lines puts the code back byte for byte and fixes what was wrong as it stood.
+
+A move that holds grants, one under an If-Match, an intent and a message each ask no door there, an intent's being the one that commit took out. What the door let through for one write can't be taken for another.
+
+scenario=a_commit_writes_what_the_door_let_through_there seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 215: order-script on node 1: position 6 wrote Order order-script, and the door let no such write through for that position
+
+The `if` in `through_the_door` is out there, so a permit for another position or another record writes.
+
+scenario=a_door_that_answers_for_another_write_moves_nothing seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 74: order-astray on node 1: position 0 wrote ["order-astray"] under a value the door gave for another write
+
+A door a node hands over names its statements in no scope there. This is the scenario `a_forbid_names_what_it_says` above asks for, on a node's own door: it reads a forbid's name in two apps, moved, said twice and changed.
+
+scenario=the_same_words_in_two_apps_are_two_statements seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 128: the same words in two apps are two statements, and both answered statement_fcc738259b8980d1a5bf3472d66e2e0ef3b4acc79bebbeb9c4779d55dd3b513b
+
+Main's code as it stood: finding 56, a node's door with no policy door. A person a statement permits heard an engine error, and a stranger heard a first move's guard.
+
+scenario=an_ask_at_a_nodes_door_is_its_statements_to_answer seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 52: a statement lets Person move NoteOpen on note-asked, and an ask heard Refused { reason: EngineError { why: "no host has handed this machine a policy door" }, position: None }
+scenario=a_guard_at_a_nodes_door_says_nothing_to_a_stranger seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 76: at a node's door, a stranger heard Some(Guard { action: Name("NoteGated"), sentence: Sentence(the gate is shut), printed: "false" })
+
+Main's code as it stood: finding 57, a machine with no door reading every field.
+
+scenario=a_machine_no_one_handed_a_door_reads_nothing seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 175: note-doorless has no door to ask, and a read of it was told 4 fields
+
+There a door is made over what its machine was made knowing, before its actor loads its bundle, and a repeated statement weighs nothing.
+
+scenario=a_door_is_over_the_bundle_its_actor_loads seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 88: note-loaded on node 1 at position 1: Person moving NoteSeal wrote a record, and no statement permits it
+scenario=a_repeated_statement_still_weighs seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 74: note-script on node 1: NoteOpen wrote a record past its budget

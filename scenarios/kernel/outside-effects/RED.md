@@ -49,3 +49,7 @@ What the scenarios pin for whoever builds this, since none of them can change be
 These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
 
 scenario=each_answer_takes_its_own_path seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=case_toomany on toomany answered Ok(Refused { reason: NoKey })
+
+`docs/DST-STRENGTH.md`, "The door round": at the commit below an effect's answer asks no door, so what no statement permits writes. The commit after this line puts the code back. Through `ws-run`, on seed 1.
+
+scenario=an_answer_no_statement_permits_writes_nothing seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 137: paying-script on node 1 at position 2: paid wrote a record, and no statement permits it
