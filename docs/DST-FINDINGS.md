@@ -131,6 +131,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** not settled: the pinned runtime or the simulator.
 - **Fixed:** open.
 
+## 21. A message's end with no declared path was a commit nothing could read
+
+- **Scenario:** `a_fire_is_checked_at_the_position_it_fills` seed 0, then `a_kernel_commit_holds_its_time_due_and_bundle` seed 0.
+- **Found at:** fad2c9b5, on the way to main, and then ff398ef2.
+- **Wrong:** a message whose sender declares no path for how it ended was journaled under the message's cause and the kernel's action, which no app declares, so a commit under a move's cause named no move. Made a bookkeeping commit, it then named its cause twice, in `caused_by` as well as its kernel cause.
+- **Where:** our code, `crates/temper-kernel/src/commit/delivery.rs`.
+- **Fixed:** 625316a3, as a bookkeeping commit about the move that sent the message, with the message's place in its `message_outcome`.
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1

@@ -519,7 +519,7 @@ pub const MESSAGE_RESEND_BOUND: Limit<Milliseconds> = Limit::new(
     Milliseconds(604_800_000),
     Reason::Spec("S-WORK-05: a week outlasts an outage of its receiver, and ends well inside the 30-day dedup window"),
 );
-const _: [(); 1] = [(); if MESSAGE_RESEND_BOUND.value().0 > 2 * ALLOWED_CLOCK_SKEW.value().0 {
+const _: [(); 1] = [(); if MESSAGE_RESEND_BOUND.value().0 > ALLOWED_CLOCK_SKEW.value().0.saturating_mul(2) {
     1
 } else {
     0
@@ -533,13 +533,18 @@ const _: [(); 1] = [(); if message_ends_unknown_after().0 < HISTORY_WINDOW.value
 /// How long after its commit a pending message's sender journals unknown: past the bound and twice the skew, when no
 /// receiver can still decide a copy (S-WORK-05).
 pub const fn message_ends_unknown_after() -> Milliseconds {
-    Milliseconds(MESSAGE_RESEND_BOUND.value().0 + 2 * ALLOWED_CLOCK_SKEW.value().0)
+    Milliseconds(
+        MESSAGE_RESEND_BOUND
+            .value()
+            .0
+            .saturating_add(ALLOWED_CLOCK_SKEW.value().0.saturating_mul(2)),
+    )
 }
 
 /// How long a sender waits for an answer before it sends a message again. A copy's answer takes a commit on each side,
 /// and a message's first copy is one the host keeps trying for 20 s, so a shorter wait mostly sends copies the first
 /// answer is about to end, and a week of a receiver's outage costs a send per wait.
-pub const MESSAGE_RESEND_WAIT: Limit<Milliseconds> = Limit::new(
+pub const MESSAGE_COPY_WAIT: Limit<Milliseconds> = Limit::new(
     "wait between two copies of a message",
     Milliseconds(30_000),
     Reason::Resource("a commit on each side of a message, each with its bucket write and ownership check"),

@@ -9,9 +9,10 @@
 # gives M-1, M-3, M-4, M-5 and that no decision follows an unknown, each in every state of every run. That proof leaves
 # M-2 out, so
 #
-# the model, checked to the size it names: the messages model holds M-1 to M-5 there, each with the rule it rests on, and
-# each second value of its design fails what the row in protocol 2.2 says it fails: delivery in any order fails M-2, a
-# refusal with no commit fails M-3, and a send with no redelivery from the commit fails M-2 too.
+# the model, checked to the size it names: the messages model holds M-1, M-2, M-3 and M-5 there, and fails none, with M-4
+# vacuous at that size since no resend after a loss happens in it, which the proof holds for any size. Each second value
+# of its design fails what the row in protocol 2.2 says it fails: delivery in any order fails M-2, a refusal with no
+# commit fails M-3, and a send with no redelivery from the commit fails M-2 too.
 #
 # The program, since a proof of the design says nothing of the code: SPEC has these defects planted in production caught
 # by the trace check or a scenario naming this ID. messages_land_in_their_senders_log_order holds the order on the real
@@ -78,14 +79,14 @@ if grep -qE '^ *(M-[1-5]|S-2m)[^ ]* .*FAILS' <<<"$said"; then
     echo "the messages model does not hold at the slice"
     exit 1
 fi
-for property in M-1 M-2 M-3 M-4 M-5; do
+for property in M-1 M-2 M-3 M-5; do
     if ! grep -qE "^ *$property .*checked to messages slice" <<<"$said"; then
         tail -n 30 <<<"$said" | cut -c1-300
         echo "the messages model said nothing it checked of $property"
         exit 2
     fi
 done
-echo "the model: M-1 to M-5 are checked to the slice"
+echo "the model: M-1, M-2, M-3 and M-5 are checked to the slice, and M-4 fails nowhere there"
 
 # A second value that does not fail what it should means the model has stopped reading that rule.
 must_fail() {

@@ -128,7 +128,6 @@ Delivery is on the real path: a commit's intents and messages go from the log, t
 | `ToOtherApp`, `OutsideCall`, `ModuleCall` and `Grant` follow-ons wait in their commit, delivered by nothing here | S-WORK-06, S-WORK-07, S-MODULE-11, S-POLICY-03 | other-apps, outside-effects, modules, grants | yes; yes; no; no |
 | An outcome's path takes no input, since `OutcomePaths` names only an action. Its values come to the record through a later read | a path's form with the message's result | none names it; the nearest is S-MODULE-06's handlers | no |
 | No row is ever held: a quarantined record's work goes like any other (S-EVOLVE-15) | quarantine | quarantine | no |
-| A message's receiver refuses by the step alone, with no policy (S-AUTH-07) until the door is on `decide` | the door | policy-engine, authorized-door | yes |
 
 ## Thin on the way to a unique value
 
