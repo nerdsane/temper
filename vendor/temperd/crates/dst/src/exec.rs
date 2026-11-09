@@ -155,7 +155,7 @@ impl Actor for TestActor {
 
     /// A firing leaves a row saying so, in its own transaction, and a failing one leaves a row
     /// that its rollback has to undo.
-    async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
+    async fn on_timer(&mut self, _: &(), ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let payload: TimerPayload =
             serde_json::from_slice(&timer.payload).map_err(|e| e.to_string())?;
         if timer.attempt < payload.fail {
@@ -179,7 +179,7 @@ impl Actor for TestActor {
         Ok(())
     }
 
-    async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
+    async fn handle(&mut self, _: &(), message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         let Body { id, ops } = serde_json::from_slice(&message).map_err(|e| e.to_string())?;
         let mut mismatch = false;
         for op in ops {
@@ -849,7 +849,9 @@ impl<A: Actor> Cluster<A> {
     }
     // ---- What a journal looks at ----
 
-    pub(super) fn task_actor(&self, node: u64, work: u64) -> Option<String> {
+    /// The actor this future is for.
+    #[must_use]
+    pub fn task_actor(&self, node: u64, work: u64) -> Option<String> {
         Some(self.nodes.get(&node)?.exec.tasks.get(&work)?.actor.clone())
     }
     /// It runs or is about to, with neither its thread held nor an outside call to wait on.
@@ -1624,7 +1626,12 @@ impl<A: Actor> Cluster<A> {
                     Ok(slot) => {
                         let future = Box::pin(run::activate::<A>(
                             h.given.clone(),
-                            Ctx::hook(actor.clone(), activation.epoch, slot.clone()),
+                            Ctx::hook(
+                                actor.clone(),
+                                activation.epoch,
+                                slot.clone(),
+                                h.board.clone(),
+                            ),
                         ));
                         h.exec.tasks.insert(
                             work,
@@ -1838,8 +1845,13 @@ impl<A: Actor> Cluster<A> {
             h.exec.report(work, Done::Ended { work });
             return Ok(());
         }
-        let ctx = Ctx::handler(actor.clone(), activation.epoch, slot.clone());
-        let future = Box::pin(run::start(instance, message.body, ctx));
+        let ctx = Ctx::handler(
+            actor.clone(),
+            activation.epoch,
+            slot.clone(),
+            h.board.clone(),
+        );
+        let future = Box::pin(run::start(instance, h.given.clone(), message.body, ctx));
         h.exec.tasks.insert(
             work,
             Task {
@@ -1954,8 +1966,14 @@ impl<A: Actor> Cluster<A> {
                 }
                 let future = Box::pin(run::fire(
                     instance,
+                    h.given.clone(),
                     row.clone(),
-                    Ctx::handler(actor.clone(), activation.epoch, slot.clone()),
+                    Ctx::handler(
+                        actor.clone(),
+                        activation.epoch,
+                        slot.clone(),
+                        h.board.clone(),
+                    ),
                 ));
                 h.exec.tasks.insert(
                     work,
