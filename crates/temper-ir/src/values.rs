@@ -1456,6 +1456,11 @@ proof fn lemma_a_variant_has_one_place(
         },
 {
     let below = (levels - 1) as nat;
+    let says = match (variants@[place].1, payload) {
+        (None, None) => true,
+        (Some(payload_type), Some(held)) => has_type(*held, payload_type, below),
+        _ => false,
+    };
     if has_type(Value::Sum { variant, payload }, Type::Sum(variants), levels) {
         let other = choose|other: int| {
             &&& #[trigger] first_under(variants@, variant, other)
@@ -1466,8 +1471,12 @@ proof fn lemma_a_variant_has_one_place(
             }
         };
         lemma_one_first_place(variants@, variant, other, place);
+        assert(says);
     }
-    assert(first_under(variants@, variant, place));
+    if says {
+        assert(first_under(variants@, variant, place));
+        assert(has_type(Value::Sum { variant, payload }, Type::Sum(variants), levels));
+    }
 }
 ~*/
 
