@@ -364,7 +364,9 @@ fn decode_objects(plan: Option<&Plan>, objects: &[Vec<u8>]) -> Result<Vec<Change
                 .map_err(|why| format!("a stored file does not read: {name:?}: {why}"))?;
             let same = file.txid == name.txid && file.snapshot() == name.snapshot;
             same.then_some(file).ok_or_else(|| {
-                format!("a stored file does not read: the object at {name:?} holds a different file")
+                format!(
+                    "a stored file does not read: the object at {name:?} holds a different file"
+                )
             })
         })
         .collect()
