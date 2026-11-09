@@ -9,7 +9,13 @@
 //! and fails if a registered property went unevaluated by it, can't say broken, or if hyp heard
 //! anything it did not.
 //!
-//! Every run of the simulator evaluates the whole list on every transition, whatever its scenario.
+//! Every run of the simulator evaluates the whole list on every transition, whatever its scenario, and
+//! the library decides before the scenario does. So each property is held to break on a real run too: the
+//! simulator's own route from a run to a sighting is part of what it promises.
+//!
+//! A scenario's checks are its own code, so this holds of this list and not of a rule a scenario keeps for
+//! itself, which may be a copy of a property. Whether C-10 asks more than this list waits on the lead, and
+//! that check's header says so.
 
 mod hyp;
 mod properties;
@@ -60,5 +66,9 @@ impl<B: Backend> Library<B> {
     #[must_use]
     pub const fn backend(&self) -> &B {
         &self.backend
+    }
+    /// A caller has had a reply for this write, as far as the properties have seen.
+    fn owes(&self, actor: &str, write: &str) -> bool {
+        self.shown.owes(actor, write)
     }
 }

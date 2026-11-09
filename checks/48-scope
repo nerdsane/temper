@@ -2,8 +2,9 @@
 # All state the kernel keeps for a tenant or an app is keyed by a scope type and reached through a handle
 # only the kernel mints: a kernel crate keeps no static or shared value keyed by less than its full scope,
 # the scope types carry what they must, nothing but the one door makes a handle, from the name the runtime
-# holds the actor under, and the host mints one for each move, with every read and write through it. It reads
-# every kernel crate's source, and compiles and runs small programs against the real temper-kernel.
+# holds the actor under, and the host mints one for each move, whose reads and writes reach only the database
+# that name holds. It reads every kernel crate's source, and compiles and runs small programs against the real
+# temper-kernel.
 # covers = ["S-TENANT-01"]
 # route = "structure"
 set -euo pipefail
