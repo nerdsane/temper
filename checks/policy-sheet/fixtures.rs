@@ -26,7 +26,7 @@ use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::App;
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, POLICY_WORK};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
-use temper_ir::verdict_record::{Basis, RuleOutcome, RuleVerdict, THIS_RELEASE, VerdictKey, VerdictRecord};
+use temper_ir::verdict_record::{Basis, PinnedTool, RuleOutcome, RuleVerdict, THIS_RELEASE, VerdictKey, VerdictRecord};
 use temper_kernel::policy::{
     ActingFor, Authority, HeldGrant, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
     RequestPrincipal, RequestResource,
@@ -734,7 +734,15 @@ fn no_sentence_no_admission(found: &mut Findings) -> Result<(), String> {
 /// The real gate puts the sheet in its one record, which a serving node reads back.
 fn the_gate_journals_the_sheet(found: &mut Findings) -> Result<(), String> {
     let spec = spec_of(COUNTER)?;
-    let record = verdict_on(spec.as_bytes(), Vec::new());
+    // A record that names no tool is no whole record to whoever reads it.
+    let tools = || {
+        vec![PinnedTool {
+            name: "cvc5".to_owned(),
+            version: "1".to_owned(),
+            sha256: "00".to_owned(),
+        }]
+    };
+    let record = verdict_on(spec.as_bytes(), tools());
     found.check(
         record.sheet.first().is_some_and(|line| line.contains(&record.key.bundle)),
         format!("the gate's record has no sheet of its bundle: {:?}", record.sheet.first()),
@@ -759,7 +767,7 @@ fn the_gate_journals_the_sheet(found: &mut Findings) -> Result<(), String> {
         record.sheet.iter().any(|line| line == "| the evolution check against stored records |"),
         "the sheet does not name the steps not run",
     );
-    found.check(record == verdict_on(spec.as_bytes(), Vec::new()), "the same bytes gave another record");
+    found.check(record == verdict_on(spec.as_bytes(), tools()), "the same bytes gave another record");
     let text = record_text(&record).map_err(|failure| format!("{failure:?}"))?;
     let read = VerdictRecord::read(&text);
     found.check(read.as_ref() == Some(&record), "the record with its sheet did not come back as written");
