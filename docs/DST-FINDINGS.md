@@ -160,7 +160,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 9a9b5fbd.
 - **Wrong:** `a_restore_holds_every_answered_write` said `o10 restored at epoch 30 without write commit/00000000000000000007, answered in epoch 26`, and no caller was told of that commit. A write is named by its position, and `made_for` kept what each request had ever made, across epochs. A lost tail had held `Hold/c6-126` at position 7, and in epoch 26 `AddLines/c2-124` filled that position with a commit no caller heard of. When a repeat of `Hold/c6-126` was refused and its reply was let go, the library credited it with position 7, as if that commit's receipt had gone out. The event trace shows the restore held every position really answered.
 - **Where:** the simulator, in the assertion library.
-- **Fixed:** this commit. A restore's `Stored` writes are what is left of what requests made, so `made_for` forgets the rest. A write a caller was really told of stays owed: the property judges the restore before it forgets anything.
+- **Fixed:** b342050b. What the newest holder's restore holds is what is left of what requests made, so `made_for` forgets the rest. A write a caller was really told of stays owed: the property judges the restore before anything is forgotten, and `checks/45-assertion-backends` still breaks it on its planted runs.
 
 # Not sorted
 
