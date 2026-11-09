@@ -26,7 +26,7 @@ use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveTable, Serving};
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::log::LOG_PREFIX;
-use temper_kernel::outcome::ReadRequest;
+use temper_kernel::outcome::{CallEnded, ReadRequest};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, field};
 use temper_kernel::policy::{Authority, PolicyDoor};
 use temper_kernel::scope::{AppScope, ScopeHandle};
@@ -681,7 +681,7 @@ impl Shell {
             return Ok(());
         }
         if let At::Asking { asking, .. } = mem::replace(&mut self.out[index].at, At::Abandoned) {
-            let turn = self.api.heard(asking, None, now_ms);
+            let turn = self.api.heard(asking, CallEnded::MayHaveRun, now_ms);
             self.settle(index, turn, now_ms)?;
         }
         Ok(())

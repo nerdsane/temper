@@ -49,3 +49,67 @@ pub fn said() -> String {
         None => String::from("not built by a release, so this is a development build"),
     }
 }
+
+/// What a release wrote into another program, as its bytes hold it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StampIn {
+    /// A release's stamp, read as [`stamped`] reads this program's.
+    Stamped {
+        commit: String,
+        content: String,
+        build: String,
+    },
+    /// The stamp with its blanks left: a development build.
+    Blank,
+    /// No stamp, or one no release wrote: no program of ours as a build leaves it.
+    NoStamp,
+}
+
+/// What a release wrote into the program these bytes are. The mark is taken from this program's own stamp, so no
+/// program spells it twice, and the release program finds one stamp in each it ships.
+pub fn stamp_in(program: &[u8]) -> StampIn {
+    let own: &'static [u8] = core::hint::black_box(STAMP);
+    let Some(mark_end) = own.iter().position(|byte| *byte == b':').map(|at| at.saturating_add(1)) else {
+        return StampIn::NoStamp;
+    };
+    let (mark, room) = (
+        own.get(..mark_end).unwrap_or_default(),
+        own.len().saturating_sub(mark_end),
+    );
+    let Some(at) = program.windows(mark.len()).position(|window| window == mark) else {
+        return StampIn::NoStamp;
+    };
+    let start = at.saturating_add(mark.len());
+    let Some(words) = program.get(start..start.saturating_add(room)) else {
+        return StampIn::NoStamp;
+    };
+    if words.iter().all(|byte| *byte == b' ') {
+        return StampIn::Blank;
+    }
+    let Ok(words) = core::str::from_utf8(words) else {
+        return StampIn::NoStamp;
+    };
+    let mut words = words.split(' ');
+    match (words.next(), words.next(), words.next(), words.next()) {
+        (Some(commit), Some(content), Some(build), None) if is_hex(commit) && is_hex(content) && is_hex(build) => {
+            StampIn::Stamped {
+                commit: String::from(commit),
+                content: String::from(content),
+                build: String::from(build),
+            }
+        }
+        _ => StampIn::NoStamp,
+    }
+}
+
+/// What a release wrote into this program, as [`stamp_in`] reads another's.
+pub fn own_stamp() -> StampIn {
+    match stamped() {
+        Some(from) => StampIn::Stamped {
+            commit: String::from(from.commit),
+            content: String::from(from.content),
+            build: String::from(from.build),
+        },
+        None => StampIn::Blank,
+    }
+}
