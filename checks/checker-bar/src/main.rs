@@ -42,7 +42,15 @@ fn cases(pack: &str) -> Vec<Case<'_>> {
 fn verdicts(cases: &[Case<'_>], threads: usize) -> Vec<Result<(), Refusal>> {
     let checker = ThisChecker::worked_out();
     let one = |case: &Case<'_>| {
-        check_by(checker, case.question, case.proof, &[], &mut Trace::default(), Count(u64::MAX)).map(|_| ())
+        check_by(
+            checker,
+            case.question,
+            case.proof,
+            &[],
+            &mut Trace::default(),
+            Count(u64::MAX),
+        )
+        .map(|_| ())
     };
     if threads <= 1 {
         return cases.iter().map(one).collect();
@@ -61,7 +69,10 @@ fn verdicts(cases: &[Case<'_>], threads: usize) -> Vec<Result<(), Refusal>> {
                 })
             })
             .collect();
-        workers.into_iter().flat_map(|worker| worker.join().expect("a worker")).collect()
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a worker"))
+            .collect()
     });
     parts.sort_by_key(|(at, _)| *at);
     parts.into_iter().map(|(_, verdict)| verdict).collect()
@@ -106,9 +117,16 @@ fn agree(path: &str) {
     let one = verdicts(&cases, 1);
     let accepted = one.iter().filter(|verdict| verdict.is_ok()).count();
     for threads in [2, 4, 8, 16] {
-        assert!(verdicts(&cases, threads) == one, "{threads} threads answered differently from one");
+        assert!(
+            verdicts(&cases, threads) == one,
+            "{threads} threads answered differently from one"
+        );
     }
-    println!("cases={} accepted={accepted} refused={}: the same answers on 1, 2, 4, 8 and 16 threads", cases.len(), cases.len() - accepted);
+    println!(
+        "cases={} accepted={accepted} refused={}: the same answers on 1, 2, 4, 8 and 16 threads",
+        cases.len(),
+        cases.len() - accepted
+    );
 }
 
 fn run(path: &str, threads: usize, repeats: usize) {
@@ -132,7 +150,10 @@ fn run(path: &str, threads: usize, repeats: usize) {
     let accepted = last.iter().filter(|verdict| verdict.is_ok()).count();
     for (case, verdict) in cases.iter().zip(&last) {
         if let Err(refusal) = verdict {
-            println!("refused {} at command {}: {:?}", case.name, refusal.command, refusal.why);
+            println!(
+                "refused {} at command {}: {:?}",
+                case.name, refusal.command, refusal.why
+            );
             if last.len() - accepted > 8 {
                 break;
             }
@@ -156,9 +177,16 @@ fn main() {
         ["agree", path] => agree(path),
         ["run", path] => run(path, 1, 1),
         ["run", path, threads] => run(path, threads.parse().expect("threads"), 1),
-        ["run", path, threads, repeats] => run(path, threads.parse().expect("threads"), repeats.parse().expect("repeats")),
+        ["run", path, threads, repeats] => run(
+            path,
+            threads.parse().expect("threads"),
+            repeats.parse().expect("repeats"),
+        ),
         ["one", question, proof] => {
-            let (question, proof) = (fs::read_to_string(question).expect("question"), fs::read_to_string(proof).expect("proof"));
+            let (question, proof) = (
+                fs::read_to_string(question).expect("question"),
+                fs::read_to_string(proof).expect("proof"),
+            );
             match check(&question, &proof, &[]) {
                 Ok(_) => println!("accepted"),
                 Err(refusal) => {
@@ -169,7 +197,10 @@ fn main() {
         }
         ["sha", files @ ..] => {
             for file in files {
-                println!("{}  {file}", temper_ir::hash::sha256(&fs::read(file).expect("the file")).hex());
+                println!(
+                    "{}  {file}",
+                    temper_ir::hash::sha256(&fs::read(file).expect("the file")).hex()
+                );
             }
         }
         _ => {

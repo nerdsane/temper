@@ -38,12 +38,10 @@ TB = "crates/temper-check/src/checker/table.rs"
 GENERATED_ROWS = ("Checker/Rules/Rows.lean", "Checker/RuleTable.lean", "Axioms.lean")
 
 PLANTS = [
-    ("int-eq-any-coefficient",AR,"    if *coefficient <= 0 || terms.sort_of(*times)? != INT {","    if terms.sort_of(*times)? != INT {"),
     ("int-eq-not-above",AR,"    if lower >= *value || *value >= upper {","    if *value >= upper {"),
     ("int-eq-not-below",AR,"    if lower >= *value || *value >= upper {","    if lower >= *value {"),
     ("ite-neg-branch-any-sides",TB,"        \"(= (not y) x)\",\n        \"c x y\",\n        \"(= (ite c x y) (= c x))\",","        \"(= y x)\",\n        \"c x y\",\n        \"(= (ite c x y) (= c x))\","),
-    ("int-geq-any-coefficient",AR,"    if *coefficient <= 0 || *times != *variable || terms.sort_of(*times)? != INT {","    if *times != *variable || terms.sort_of(*times)? != INT {"),
-    ("int-geq-any-variable",AR,"    if *coefficient <= 0 || *times != *variable || terms.sort_of(*times)? != INT {","    if *coefficient <= 0 || terms.sort_of(*times)? != INT {"),
+    ("int-geq-any-variable",AR,"    if *times != *variable || terms.sort_of(*times)? != INT {","    if terms.sort_of(*times)? != INT {"),
     ("int-geq-bound-too-low",AR,"    if reached < *bound || short >= *bound {","    if short >= *bound {"),
     ("int-geq-bound-too-high",AR,"    if reached < *bound || short >= *bound {","    if reached < *bound {"),
     ("trans-no-middle",A,"        if left != end {\n            return Err(Why::SideConditionFails);\n        }\n","        let _ = left;\n"),

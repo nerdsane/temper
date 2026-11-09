@@ -60,6 +60,22 @@ for n in sizes:
         chunks = f"{HERE}/bend/chunks16"
         m, c, o = wall(["bash", "-c", f"ls -d {chunks}/c* | xargs -P 16 -I{{}} {BENDTT} {{}}/main.bendtt"], n=runs)
         row("proofs_3200 in 16 files", "BendTT kernel, a process per file", "16 processes", m, -1, f"rc={c}")
+# Temper's own claims, each side's proof its own. A pack here is cvc5's proofs through the translator, or an agent's.
+TRY = "/home/USER/.claude/projects/..."
+one = ["taskset", "-c", CORE]
+for name, bendfile, packs in [
+    ("account", "account", [("cvc5's proofs", "t-account")]),
+    ("order", "order_full", [("cvc5's proof", "t-order")]),
+    ("30-state machine", "scale30", [("cvc5's proof", "t-scale30"), ("an agent's proof", "s30h")]),
+]:
+    for word, pack in packs:
+        path = f"{HERE}/packs/{pack}.pack"
+        m, c, o = wall(one + [BAR, "run", path, "1", "1"], n=max(runs, 15))
+        row(name, f"small checker, {word}", "1 core", m, instructions([BAR, "run", path, "1", "1"]), o.strip().split("\n")[-1])
+    m, c, o = wall(one + [BENDTT, f"{bendfile}.bendtt"], cwd=TRY, n=max(runs, 15))
+    row(name, "BendTT kernel", "1 core", m, instructions([BENDTT, f"{bendfile}.bendtt"], cwd=TRY), f"rc={c}")
+    m, c, o = wall(one + [BEND, f"{bendfile}.bend", "--check-only"], cwd=TRY, n=3)
+    row(name, "bend --check-only", "1 core", m, -1, f"rc={c}")
 with open(out, "w") as f:
     f.write("workload\ttool\tcores\tleast_ms\tinstructions\tnote\n")
     for r in rows:

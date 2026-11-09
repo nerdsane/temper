@@ -39,7 +39,9 @@ them. The most a process per file can give is `bend_chunks.py`: the bench in 16 
 once. A single proof here takes one core, since one arena holds its terms: what runs at once is the proofs.
 
 `temper_rules.py` is the other reading, on what Temper asks: the account, the order and the 30-state machine that the
-earlier trial wrote as Bend proofs, as questions, with cvc5's proofs through the translator.
+earlier trial wrote as Bend proofs, as questions, with cvc5's proofs through the translator. Bend's proofs there are an
+agent's, and a solver's are longer, so `scale30_hand.py` writes the 30-state machine's as an agent would: by the cases
+of the state and the action, one fact each.
 
 ## Running it
 

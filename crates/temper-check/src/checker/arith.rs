@@ -2286,8 +2286,8 @@ pub fn int_tighten(terms: &mut Terms, premises: &[TermId], upper: bool) -> Resul
     Ok(terms.op(relation, parts)?)
 }
 
-/// `int_geq_scaled`: over integers, `(>= (* c x) k)` for a positive literal `c` is `(>= x n)`, for the least `n` whose
-/// multiple by `c` reaches `k`.
+/// `int_geq_scaled`: over integers, `(>= (* c x) k)` for a literal `c` is `(>= x n)`, for the least `n` whose multiple by
+/// `c` reaches `k`. That one is the least, of `n` and the number before it, says `c` is positive.
 pub fn int_geq_scaled(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
 /*@
     requires
@@ -2344,7 +2344,7 @@ pub fn int_geq_scaled(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*
     else {
         return Err(Why::ArgumentsDoNotFit);
     };
-    if *coefficient <= 0 || *times != *variable || terms.sort_of(*times)? != INT {
+    if *times != *variable || terms.sort_of(*times)? != INT {
         return Err(Why::SideConditionFails);
     }
     let Some(below) = least.checked_sub(1) else {
@@ -2359,8 +2359,8 @@ pub fn int_geq_scaled(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*
     Ok(*equality)
 }
 
-/// `int_eq_scaled`: over integers, `(= (* c x) k)` is false when `c` is a positive literal and `k` lies strictly between
-/// the multiples of `c` by `n` and by `n + 1`, for the `n` a proof gives.
+/// `int_eq_scaled`: over integers, `(= (* c x) k)` is false when `c` is a literal and `k` lies strictly between the
+/// multiples of `c` by `n` and by `n + 1`, for the `n` a proof gives, which says `c` is positive.
 pub fn int_eq_scaled(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
 /*@
     requires
@@ -2418,7 +2418,7 @@ pub fn int_eq_scaled(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@
     ) else {
         return Err(Why::ArgumentsDoNotFit);
     };
-    if *coefficient <= 0 || terms.sort_of(*times)? != INT {
+    if terms.sort_of(*times)? != INT {
         return Err(Why::SideConditionFails);
     }
     let Some(above) = between.checked_add(1) else {

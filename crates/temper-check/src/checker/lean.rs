@@ -1674,7 +1674,7 @@ pub open spec fn int_geq_scaled(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
         let x = eq_left(args[0])->App_1[0]->App_1[1];
         let k = eq_left(args[0])->App_1[1]->Int_0;
         let n = eq_right(args[0])->App_1[1]->Int_0;
-        if 0 < c && eq_right(args[0])->App_1[0] == x && k <= c * n && c * (n - 1) < k && sort_of(sig, x) == Some(INT) {
+        if eq_right(args[0])->App_1[0] == x && k <= c * n && c * (n - 1) < k && sort_of(sig, x) == Some(INT) {
             Some(args[0])
         } else {
             None
@@ -1694,7 +1694,7 @@ pub open spec fn int_eq_scaled(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
         let x = eq_left(args[0])->App_1[0]->App_1[1];
         let k = eq_left(args[0])->App_1[1]->Int_0;
         let n = args[1]->Int_0;
-        if 0 < c && c * n < k && k < c * (n + 1) && sort_of(sig, x) == Some(INT) {
+        if c * n < k && k < c * (n + 1) && sort_of(sig, x) == Some(INT) {
             Some(args[0])
         } else {
             None

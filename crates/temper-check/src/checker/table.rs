@@ -787,14 +787,14 @@ pub const RULES: [Row; 159] = [
     computed(
         "int_geq_scaled",
         Computed::IntGeqScaled,
-        "(= (>= (* c x) k) (>= x n)) over integers, where c is a positive literal and n the least number whose multiple \
-         by c reaches k: (* c n) is at least k and (* c (- n 1)) is less",
+        "(= (>= (* c x) k) (>= x n)) over integers, where c is a literal and n the least number whose multiple by c \
+         reaches k: (* c n) is at least k and (* c (- n 1)) is less",
     ),
     computed(
         "int_eq_scaled",
         Computed::IntEqScaled,
-        "for (= (= (* c x) k) false) and n, over integers: it holds, where c is a positive literal and k lies strictly \
-         between (* c n) and (* c (+ n 1)), so no integer's multiple by c is k",
+        "for (= (= (* c x) k) false) and n, over integers: it holds, where c is a literal and k lies strictly between \
+         (* c n) and (* c (+ n 1)), so no integer's multiple by c is k",
     ),
     // ---- quantifiers ----
     computed(
