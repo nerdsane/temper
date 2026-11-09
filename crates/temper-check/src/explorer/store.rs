@@ -373,7 +373,10 @@ fn same_bytes(one: &[u8], other: &[u8]) -> bool /*@ named same @*/
             forall|earlier: int| 0 <= earlier < at ==> one@[earlier] == other@[earlier],
     @*/
     {
-        if one[at] != other[at] {
+        let (Some(ours), Some(theirs)) = (one.get(at), other.get(at)) else {
+            return false;
+        };
+        if *ours != *theirs {
             return false;
         }
     }
