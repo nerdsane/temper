@@ -1,6 +1,8 @@
 //! What the logs the kernel runs hold, each part typed (S-DOOR-09, C-03): a platform log's facts (S-LOG-11), and a
 //! control actor's proposals, pointer and pending decisions (S-VERIFY-02, S-EVOLVE-03, S-POLICY-06).
 //!
+//! A grant on a control actor's log is one such fact too (S-POLICY-03).
+//!
 //! A [`Fact`] is all those logs' commits are filled with, so what a caller sends goes through its type here before a
 //! commit can hold it, and text past its type is refused with no row. No type here holds a string or a [`Value`], each
 //! text is read by its own type's rule, and nothing makes one from a secret, whose crate this one does not link.
@@ -17,11 +19,12 @@ use alloc::vec::Vec;
 use temper_ir::errors::InputError;
 use temper_ir::hash::Hash;
 use temper_ir::scope::{AppId, TenantId};
-use temper_ir::values::{Int, Name, OpaqueId, Value};
+use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 
 use crate::control::{
-    ADMITTED, ASKED_MOVE, ASKED_OF, ASKED_READ, BUNDLE, HOLDER_EPOCH, PARENT, PENDING_DECISION, POINTER, PROPOSAL,
-    REFUSED_WHY,
+    ADMITTED, APPROVER, ASKED_MOVE, ASKED_OF, ASKED_READ, BUNDLE, CLASS, EXPIRY, GRANT, GROUP, HOLDER, HOLDER_EPOCH,
+    KEY_FOR_DESTINATION, KEY_OF_MODULE, OWNERSHIP, PARENT, PENDING_DECISION, POINTER, PROPOSAL, REFUSED_WHY, ROLE,
+    SCOPE, TAKEN, USES,
 };
 use crate::keys::bytes_of_hex;
 use crate::outside::OutsideChange;
@@ -367,6 +370,29 @@ impl Registered {
     }
 }
 
+/// What a grant gives (S-POLICY-03).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum GrantGives {
+    Group(Name),
+    Role(Name),
+    Class(Name),
+    KeyUse { module: Name, destination: Name },
+    Ownership,
+    Approver,
+}
+
+/// One grant given or taken, as a control actor's log holds it (S-POLICY-03).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GrantRow {
+    pub(crate) at: u64,
+    pub(crate) holder: OpaqueId,
+    pub(crate) gives: GrantGives,
+    pub(crate) scope: Option<OpaqueId>,
+    pub(crate) expiry: Option<Int>,
+    pub(crate) budget: Option<Int>,
+    pub(crate) taken: bool,
+}
+
 /// One thing a log the kernel runs holds, which is one record of its commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Fact {
@@ -421,6 +447,7 @@ pub(crate) enum Fact {
         asked: Asked,
         record: OpaqueId,
     },
+    Grant(GrantRow),
 }
 
 /// What a record's fields hold, by each field's name.
@@ -547,8 +574,45 @@ impl Fact {
                     fields_of([what, (ASKED_OF, text_of(record))])?,
                 )
             }
+            Self::Grant(row) => (GRANT, id_of_position(row.at)?, row.fields()?),
         };
         Ok((Name::parse(kind)?, id, fields))
+    }
+}
+
+impl GrantRow {
+    /// What a grant's row holds, which [`crate::control`] reads back by the same names.
+    pub(crate) fn fields(&self) -> Result<Fields, InputError> {
+        let mut fields = fields_of([(HOLDER, Value::User(self.holder.clone()))])?;
+        let mut holds = |word: &str, value: Value| -> Result<(), InputError> {
+            fields.insert(Name::parse(word)?, value);
+            Ok(())
+        };
+        let named = |name: &Name| Value::Text(name.as_str().into());
+        match &self.gives {
+            GrantGives::Group(group) => holds(GROUP, named(group))?,
+            GrantGives::Role(role) => holds(ROLE, named(role))?,
+            GrantGives::Class(class) => holds(CLASS, named(class))?,
+            GrantGives::KeyUse { module, destination } => {
+                holds(KEY_OF_MODULE, named(module))?;
+                holds(KEY_FOR_DESTINATION, named(destination))?;
+            }
+            GrantGives::Ownership => holds(OWNERSHIP, Value::Bool(true))?,
+            GrantGives::Approver => holds(APPROVER, Value::Bool(true))?,
+        }
+        if let Some(scope) = &self.scope {
+            holds(SCOPE, text_of(scope))?;
+        }
+        if let Some(expiry) = &self.expiry {
+            holds(EXPIRY, Value::Time(Time(expiry.clone())))?;
+        }
+        if let Some(budget) = &self.budget {
+            holds(USES, Value::Int(budget.clone()))?;
+        }
+        if self.taken {
+            holds(TAKEN, Value::Bool(true))?;
+        }
+        Ok(fields)
     }
 }
 

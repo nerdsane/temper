@@ -1731,6 +1731,8 @@ impl AppOnTheStep {
                 answers.push(answer_row(action, record, Cause::Message, paths));
                 answers.sort();
             }
+            // The kernel makes this beside what a step leaves, and no step this walks plans one.
+            Planned::GiveUp { .. } => {}
         }
     }
 
