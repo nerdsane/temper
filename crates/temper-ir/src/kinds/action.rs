@@ -138,10 +138,11 @@ pub struct OutcomePaths {
 fn copy_of_name(name: &Option<Name>) -> Option<Name> /*~ named copy ~*/
 /*~ ensures copy == *name, ~*/
 {
-    match name {
-        Some(name) => Some(name.clone()),
-        None => None,
+    let mut copy = None;
+    if let Some(name) = name {
+        copy = Some(name.clone());
     }
+    copy
 }
 
 impl Clone for OutcomePaths {
