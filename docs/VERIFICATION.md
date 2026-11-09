@@ -40,7 +40,7 @@ The distance to the goal is three numbers:
 | Planted bugs | Would the checks notice? | One plant per promise; the check must fail with it | Every gate run |
 | Structure | Can the wrong thing even compile? | no_std core built for a target with no OS, crate-graph check, forbid-level lints | Every gate run |
 | Cross-checks | Do we read Quint as Quint does? | Quint's typechecker and simulator against our parser and step; TLC on generated harnesses; Stateright against our explorer | Every gate run on sample apps |
-| Budgets | Is it fast? | Measured numbers the gate protects: under a second per app at install, and a ratchet on commit latency on a profile set from a real bucket, with the 50 ms p99 target reported beside it | Every gate run |
+| Budgets | Is it fast? | Measured numbers the gate protects: under three seconds of calibrated work per app at install, and a ratchet on commit latency on a profile set from a real bucket, with the 50 ms p99 target reported beside it | Every gate run |
 | QA | Does it work for someone using it? | Agents who never saw the code, as users, on a real multi-process cluster, trying to misuse it too. What breaks becomes a red scenario | Every user-facing unit |
 | v1 lessons | Do old bugs stay dead? | Every row of the v1 defect ledger replayed as a scenario, plus a sibling on another path | Every gate run |
 | UniKon parity | Does UniKon's real usage work? | The site's real HTTP calls replayed against v1 and v2 for each ported app; every exported app admitted, with rules added where it checks too little | Every gate run once apps arrive |

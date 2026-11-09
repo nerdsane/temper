@@ -129,6 +129,15 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | `generate_marked_part`, `write_generated`, `with_generated_parts`, `types::show`, `Typed::shown` | A spec's generated part (S-IR-01). Only checks run it | `temper-bundle`, on branch `work/bundle-tool` | quint-skin | yes |
 | `checks/authoring-pilot/sessions.py` | B-15's scripted fresh-agent sessions, which only ever ran by hand. A rise goes to Sesh only if something runs them again, and the two sets cost $24 and $35, with `claude` on the laptop and the pinned tools on a workspace. `fill.rs` beside it does what `temper-bundle` will, and an author's refusals are Rust's debug form of the typed reason | the build's own schedule, when the skin, the library or a refusal's words change; `temper-bundle` | none names the schedule; bundle-tool | no |
 
+## The chain (S-LOG-07)
+
+Every commit row holds its previous hash, and the action and read routes say the chain head of what they answer, on the real path. These have no caller yet.
+
+| Piece | What it is | What should call it | Unit | Route |
+|---|---|---|---|---|
+| `CommitRange`, `links_from_reply`, `chain::verify` | The owner-only read of a range of commits, and what an owner's tool does with it | one owner-only route in `temper-api`, and the tool QA uses | routes-and-webhooks | no |
+| A chain head in a platform log's or a control actor's reply | Their commits are chained as any actor's, and `PlatformReply` and `ControlReply` name no head | the platform and bundle routes | platform-logs-and-apps, deploy-one-node | yes |
+
 ## Read only by checks, and nothing on a path needs them
 
 Each is named by a check, so it stays. A caller would add nothing.
