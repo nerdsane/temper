@@ -802,6 +802,8 @@ fn rows_holding(held: &Held) -> Result<Rows, MachineError> {
         refused: None,
         fired: None,
         caused_by: None,
+        message_outcome: None,
+        claims: Vec::new(),
         asked_effects: Vec::new(),
         effect_journal: Vec::new(),
     };
@@ -860,6 +862,8 @@ fn arm_a_fire(cause: Cause, rows: &mut Rows) -> Result<(), MachineError> {
         refused: None,
         fired: None,
         caused_by: None,
+        message_outcome: None,
+        claims: Vec::new(),
         asked_effects: Vec::new(),
         effect_journal: Vec::new(),
     };
@@ -983,6 +987,8 @@ fn refused_on_the_machine(
                 refused: Some(wanted.clone()),
                 fired: (cause == Cause::TimerFire).then(|| name(FIRE)),
                 caused_by: (cause == Cause::TimerFire).then(|| next.saturating_sub(1)),
+                message_outcome: None,
+                claims: Vec::new(),
                 asked_effects: Vec::new(),
                 effect_journal: Vec::new(),
             };
