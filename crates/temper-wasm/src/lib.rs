@@ -208,7 +208,7 @@ impl ModuleHost {
     /// module's imports, and nothing is run.
     pub fn read(&self, contract: &ModuleContract, component: &[u8]) -> Result<Component, LoadRefused> {
         let read =
-            Component::new(&self.engine, component).map_err(|error| LoadRefused::NotAComponent(error.to_string()))?;
+            Component::new(&self.engine, component).map_err(|error| LoadRefused::NotAComponent(format!("{error:?}")))?;
         imports::allowed(&self.engine, &contract.form, &read).map_err(LoadRefused::Import)?;
         Ok(read)
     }
