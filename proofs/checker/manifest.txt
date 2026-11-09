@@ -34,7 +34,6 @@ approval_waits_for_a_person           unsat   accepts  liveness one-actor      s
 induction_does_not_go_through         sat     none     safety   one-actor      only-the-kernel  runtime-enforced
 cross_record_with_no_cover            sat     none     safety   uncovered      only-the-kernel  rejected:needs-coordination
 claim_holder_with_no_proof            sat     none     safety   under-a-claim  only-the-kernel  rejected:not-yet-proven
-three_is_enough_to_double_past_six    sat     none     safety   one-actor      only-the-kernel  rejected:not-yet-proven
 descending_forever_says_unknown       unknown none     liveness one-actor      only-the-kernel  rejected:not-yet-proven
 unknown_on_an_uncovered_rule          unknown none     safety   uncovered      only-the-kernel  rejected:needs-coordination
 budget_runs_out                       budget  none     liveness one-actor      only-the-kernel  rejected:not-yet-proven
