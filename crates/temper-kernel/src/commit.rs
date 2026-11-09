@@ -2310,23 +2310,6 @@ impl MoveMachine {
         })
     }
 
-    /// One move under its cause: a caller's request, or a kernel move any follow-on delivers.
-    pub fn run_move(
-        &mut self,
-        request: &MoveRequest,
-        cause: Cause,
-        txn: &mut impl Txn,
-    ) -> Result<MoveReply, MachineError> {
-        let log = LogSoFar::read(self.table.app(), txn)?;
-        let log = self.converted_first(log.next_position, log, txn)?;
-        let (reply, _) = if cause == Cause::Request {
-            self.run_write(log.next_position, log, request, None, txn)?
-        } else {
-            self.commit_move(log.next_position, log, request, cause, None, txn)?
-        };
-        Ok(reply)
-    }
-
     /// What this request gets as a repeat, if a commit of this log holds its key: its first receipt, or the typed conflict
     /// if that commit was another write, which only who may make this move hears ([`Self::refused_first`]) (S-COMMIT-03).
     fn repeat_of(log: &LogSoFar, request: &MoveRequest, now: &Time) -> Result<Option<MoveReply>, MachineError> {

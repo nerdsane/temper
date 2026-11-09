@@ -708,6 +708,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
 - **Fixed:** this push. A listing behind a cut sits where it is, as any request of the bucket does, and the seed's schedule goes on until it can end. On a node that dies with one out, it asks again when the node is back.
 
+## 86. A door's listing in the simulator was code no node ran
+
+- **Scenario:** `a_drawn_fault_reaches_a_doors_listing` seeds 0 to 3 at 4299ad59, and the DST review's R-7.
+- **Found at:** ddf7b982, 3663cb3e and 1ee9bdc6, by the DST review reading `Sim::call`.
+- **Wrong:** after finding 53 `Sim::call` still took `has_files` from `stored_keys`, and rules of its own said what a listing did behind a cut and when its node died, and that a node holding an actor needs no listing. No request reached the simulated bucket, so no fault drawn could reach a listing but a cut, and `listings_fail` was a flag read in the same place.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
+- **Fixed:** this push. A real node has asked through its door since 30bd3500. Both now go through `temperd_storage::names::Listing` and `temper_host::door::at_the_door`, and each page is a request of the bucket: `Node::has_files` on a real node, `Step::ListFiles` in the simulator, where the seed carries, loses or drops it. `listings_fail` now drops that request. What a caller does when a door has failed is the caller's own, in `Run::through_the_door`.
+
 ## 50. The simulated bucket serves about 30 requests a simulated second, however many wait
 
 - **Scenario:** `timers_fire_once_under_heavy_load` seed 995 at ff96bf73 and seed 255 at 0815ff12, both on a lease of 3 seconds, which fail on a 20-minute watch. The same stops on seeds 8, 9 and 20 of earlier shapes.
