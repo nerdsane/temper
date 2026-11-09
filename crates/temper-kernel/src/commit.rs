@@ -100,6 +100,7 @@ use crate::scope::{AppId, RunningScope};
 use crate::served::ServedMachine;
 use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
+pub(crate) use delivery::Copy as MessageCopy;
 use delivery::Pending;
 
 /*@ data { @*/
@@ -2848,6 +2849,25 @@ pub(crate) fn append_control_move(
     let cause = CommitCause::Move(cause);
     let mut stored = Stored::at(request.commit_key(cause), commit_time, None);
     stored.written = written;
+    MoveMachine::append_commit(serving, request, cause, position, stored, txn)?;
+    Ok(())
+}
+
+/// One message's move on an app's control actor, by the one line every commit is appended by, under the key its sender's
+/// commit stored (S-COMMIT-03). It wrote these, or a commit holds that key and why it was refused (S-WORK-05).
+pub(crate) fn append_control_message(
+    request: &MoveRequest,
+    key: CommitKey,
+    (serving, position, commit_time): (&Serving, u64, Time),
+    ended: Result<Vec<WrittenRecord>, RefusedFor>,
+    txn: &mut impl Txn,
+) -> Result<(), MachineError> {
+    let mut stored = Stored::at(key, commit_time, None);
+    match ended {
+        Ok(written) => stored.written = written,
+        Err(reason) => stored.refused = Some(reason),
+    }
+    let cause = CommitCause::Move(Cause::Message);
     MoveMachine::append_commit(serving, request, cause, position, stored, txn)?;
     Ok(())
 }
