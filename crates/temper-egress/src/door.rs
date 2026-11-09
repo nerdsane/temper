@@ -212,7 +212,7 @@ impl EgressDoor {
 
     /// What a destination's name reaches. Only a destination's name counts, as the bundle declares it.
     fn endpoint(&self, name: &Name) -> Result<&Endpoint, RefusedFor> {
-        match self.destinations.iter().find(|door| door.name() == name) {
+        match self.destinations.iter().find(|door| door.name() == Some(name)) {
             Some(Door::Destination(Destination {
                 reach: Reach::Endpoint(endpoint),
                 ..
@@ -221,7 +221,7 @@ impl EgressDoor {
                 reach: Reach::ConnectionService { .. },
                 ..
             })) => Err(RefusedFor::NoConnectionService),
-            Some(Door::Route(_) | Door::KeyHandle(_)) | None => Err(RefusedFor::NotDeclared),
+            Some(Door::Route(_) | Door::KeyHandle(_) | Door::Mark(_)) | None => Err(RefusedFor::NotDeclared),
         }
     }
 
