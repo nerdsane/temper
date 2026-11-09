@@ -273,7 +273,7 @@ impl Load {
     /// A delete this run has not had answered yet, if this ask is one that goes for it.
     fn owed_delete(&mut self, live: &[usize], rng: &mut Schedule) -> Option<Request> {
         let left = self.asks_left;
-        if left % 4 == 0 && left <= DELETE_AN_APP_FROM && self.shown.apps_deleted == 0 {
+        if left.is_multiple_of(4) && left <= DELETE_AN_APP_FROM && self.shown.apps_deleted == 0 {
             let in_a_tenant = |tenant: &usize| {
                 let apps = self.tenants[*tenant].apps.iter().enumerate();
                 let there = apps.filter(|(_, app)| !app.gone);
