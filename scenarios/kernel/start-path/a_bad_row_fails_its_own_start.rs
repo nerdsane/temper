@@ -95,9 +95,9 @@ const BESIDE_ON: u64 = NODES[2];
 const BAD_ROW: u64 = NOTES as u64;
 /// How many moves the seed's workload asks for under its faults.
 const WORKLOAD: usize = 20;
-/// How many notes come after the row that goes bad, and how long each is. Each fills a page of its own and spills into
-/// no other, since SQLite reads a long value past its cache. What a restore reads in checking the log has then pushed
-/// that row's page out of a database's page cache, 256 KiB, long before the end.
+/// How many notes the log holds before the row that goes bad, and how long each is, short enough that none spills out of
+/// its leaf. What a restore reads in checking the log has then pushed the last row's page out of a database's page
+/// cache, 256 KiB, long before the end, so a start reads that row from the disk.
 const NOTES: usize = 400;
 const NOTE_BYTES: usize = 700;
 
@@ -175,27 +175,8 @@ fn script(run: &mut Script) -> Result<(), Failure> {
             run.statuses(&bad)
         ));
     }
-    {
-        let world = run.sim.world();
-        let nodes = world.nodes();
-        for v in nodes.iter() { eprintln!("DEBUG before node {} in_hook {} status {:?}", v.id(), v.in_its_hook(&bad), v.start_status(&bad)); }
-        eprintln!("DEBUG start bytes {} : {:?}", start.len(), String::from_utf8_lossy(&start));
-    }
-    let landed_before = run.sim.landed().get(&FaultKind::DiskCorrupted).map_or(0, |l| l.times);
     goes_bad(run, BAD_DISK, &start)?;
-    let landed_after = run.sim.landed().get(&FaultKind::DiskCorrupted).map_or(0, |l| l.times);
-    eprintln!("DEBUG landed {landed_before} -> {landed_after}");
-    {
-        let world = run.sim.world();
-        let nodes = world.nodes();
-        for v in nodes.iter() { if v.id()==BAD_DISK { let r = v.rows(&bad, LOG_PREFIX); match &r { Ok(Some(rows)) => { let bad_rows = rows.iter().filter(|(_, row)| temper_kernel::commit::CommitRecord::from_row(row).is_err()).count(); eprintln!("DEBUG rows {} bad {}", rows.len(), bad_rows); } other => eprintln!("DEBUG rows other {:?}", other.as_ref().map(|o| o.is_some())) } } }
-    }
     run.sim.drive(&mut run.heard, |_| true, |_| false)?;
-    {
-        let world = run.sim.world();
-        let nodes = world.nodes();
-        for v in nodes.iter() { eprintln!("DEBUG after node {} status {:?}", v.id(), v.start_status(&bad)); if v.id()==BAD_DISK { let r = v.rows(&bad, LOG_PREFIX); match &r { Ok(Some(rows)) => { let bad_rows = rows.iter().filter(|(_, row)| temper_kernel::commit::CommitRecord::from_row(row).is_err()).count(); eprintln!("DEBUG rows {} bad {}", rows.len(), bad_rows); } other => eprintln!("DEBUG rows other {:?}", other.as_ref().map(|o| o.is_some())) } } }
-    }
 
     let statuses = run.statuses(&bad);
     let said = StartStatus::Failed {
