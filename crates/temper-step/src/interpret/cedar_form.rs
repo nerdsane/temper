@@ -141,8 +141,9 @@ pub fn form_of<'a>(expr: &'a Expr, depth: DepthLeft) -> CedarForm<'a> {
             CedarForm::Record(pairs)
         }
         // Cedar has no binder, no table, no way to build a changed value, no text from values, no digest and no
-        // calendar.
+        // calendar. A request holds no agent's kind yet.
         Expr::Bound(_)
+        | Expr::AgentKindIs(_)
         | Expr::Table(_)
         | Expr::NextTable(_)
         | Expr::With { .. }

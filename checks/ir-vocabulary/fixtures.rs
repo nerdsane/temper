@@ -3340,7 +3340,8 @@ fn places(expr: &Expr) -> usize {
         | Expr::Input(_)
         | Expr::Context(_)
         | Expr::CausedBy(_)
-        | Expr::CallerIs(_) => 0,
+        | Expr::CallerIs(_)
+        | Expr::AgentKindIs(_) => 0,
         Expr::Field { .. }
         | Expr::Stamp { .. }
         | Expr::Unary(..)

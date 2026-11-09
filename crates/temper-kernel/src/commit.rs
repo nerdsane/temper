@@ -60,6 +60,7 @@ use crate::outcome::{ReadReply, ReadRequest};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::policy::{Authority, PolicyAnswer, PolicyDoor, PolicyRequest};
 use crate::read::{AuthorizedRead, GuardRead, ReadAt, StoredRecord, UnderPolicy, guard_may_read};
+use crate::read_models::store_rows_of;
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 
 /*@ data { @*/
@@ -1286,12 +1287,19 @@ pub struct Serving {
     pub control_position: u64,
 }
 
+/// What hears each move the one step decided, with what it was decided on, whatever caused it. S-VERIFY-05's
+/// invariant listens here in the simulator, and a serving node has none.
+pub trait MoveWatch: core::fmt::Debug + Send {
+    fn decided(&mut self, before: &ActorRecords, one: &Move, outcome: &StepOutcome);
+}
+
 /// Decide and fold for an actor of an app's records: each request one move, each move one commit row.
 #[derive(Debug)]
 pub struct MoveMachine {
     table: TransitionTable,
     serving: Serving,
     door: Option<UnderPolicy>,
+    watch: Option<Box<dyn MoveWatch>>,
 }
 
 impl MoveMachine {
@@ -1300,6 +1308,7 @@ impl MoveMachine {
             table,
             serving,
             door: None,
+            watch: None,
         }
     }
 
@@ -1341,13 +1350,17 @@ impl MoveMachine {
 }
 
 /// Which app a machine serves: its table and what it runs under. That is all it can say, so whoever writes one
-/// supplies data and no behaviour, and [`MoveMachine`] decides everything.
+/// supplies data and no behaviour, and [`MoveMachine`] decides everything. A watch only hears.
 pub trait MoveTable: Send + 'static {
     fn table() -> TransitionTable;
     fn serving() -> Serving;
     /// The door this app's moves and reads go through and the grants it reads. A machine with none is decided by
     /// no statement, so `checks/49-read-door` refuses a crate of a node's that serves a table without one.
     fn policy() -> Option<(Box<dyn PolicyDoor>, Authority)> {
+        None
+    }
+    /// What hears this machine's moves.
+    fn watch() -> Option<Box<dyn MoveWatch>> {
         None
     }
 }
@@ -1360,7 +1373,8 @@ pub struct MachineFrom<T>(PhantomData<T>);
 impl<T: MoveTable> MakesMachine for MachineFrom<T> {
     type Machine = MoveMachine;
     fn machine() -> MoveMachine {
-        let machine = MoveMachine::new(T::table(), T::serving());
+        let mut machine = MoveMachine::new(T::table(), T::serving());
+        machine.watch = T::watch();
         match T::policy() {
             Some((door, authority)) => machine.under_policy(door, authority),
             None => machine,
@@ -1370,7 +1384,7 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
 
 impl MoveMachine {
     /// What the one step makes of this request on these records.
-    fn decide(&self, request: &MoveRequest, cause: Cause, now: &Time, log: &LogSoFar) -> Result<Moved, RefusedFor> {
+    fn decide(&mut self, request: &MoveRequest, cause: Cause, now: &Time, log: &LogSoFar) -> Result<Moved, RefusedFor> {
         let records = &log.records;
         let Some(declared) = self.table.app().action(&request.action) else {
             return Err(RefusedFor::UndeclaredAction);
@@ -1395,7 +1409,11 @@ impl MoveMachine {
             cause,
         };
         self.guard_reads(declared, &one, log)?;
-        match step(&self.table, records, &one) {
+        let outcome = step(&self.table, records, &one);
+        if let Some(watch) = &mut self.watch {
+            watch.decided(records, &one, &outcome);
+        }
+        match outcome {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
             StepOutcome::Applied(moved) => match timer_changes(moved.follow_ons()) {
                 Err(timer) => Err(RefusedFor::EffectCannotApply { effect: timer.clone() }),
@@ -1590,6 +1608,7 @@ impl MoveMachine {
         let commit = CommitRecord::of_move(position, cause, stored, asked);
         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
         txn.put(&log_key(position), &commit.to_row()?)?;
+        store_rows_of(&commit, txn)?;
         Ok(reply)
     }
 

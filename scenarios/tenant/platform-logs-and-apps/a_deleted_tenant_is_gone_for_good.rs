@@ -8,7 +8,7 @@
 use super::load::{LOOK_STEPS, Shown};
 use super::script::{
     Script, Stop, TenantMade, agent_for, an_app, anonymous, holds, input, keys_destroyed, keys_made, pair_input,
-    person, rotate_input, scripted_then_under_faults, text, the_platform, user,
+    person, rotate_input, scripted_then_under_faults, text, the_platform, user, vault_input,
 };
 use crate::Ending;
 use temper_kernel::platform::{AppId, CLUSTER_LOG, PlatformAction, Value, app_value, field};
@@ -21,7 +21,7 @@ fn every_read(tenant: &TenantMade, app: AppId) -> [(PlatformAction, Vec<(String,
     [
         (PlatformAction::ReadBinding, pair_input(&tenant.people)),
         (PlatformAction::ReadIdentity, input([(field::USER, user(WHO))])),
-        (PlatformAction::ReadVaultEntry, input([(field::HANDLE, text(SECRET))])),
+        (PlatformAction::ReadVaultEntry, vault_input(app, SECRET)),
         (PlatformAction::ReadApp, input([(field::APP, app_value(app))])),
     ]
 }
@@ -56,13 +56,13 @@ fn script(script: &mut Script) -> Result<(), Stop> {
         PlatformAction::RecordIdentity,
         input([(field::USER, user(WHO)), (field::ISSUER, text(&old.people.issuer))]),
     )?;
+    let (app, made) = script.app(&old, &person("ann", &old.people), "tracker")?;
     script.applied(
         &old.log,
         &the_platform(),
         PlatformAction::RecordVaultEntry,
-        input([(field::HANDLE, text(SECRET))]),
+        vault_input(app, SECRET),
     )?;
-    let (app, made) = script.app(&old, &person("ann", &old.people), "tracker")?;
 
     // Only the platform principal may, and a refusal leaves everything readable.
     for who in [

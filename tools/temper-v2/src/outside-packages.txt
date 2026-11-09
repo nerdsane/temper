@@ -47,6 +47,7 @@ aws-types 1.7.0 registry+https://github.com/rust-lang/crates.io-index
 axum 0.8.9 registry+https://github.com/rust-lang/crates.io-index
 axum-core 0.5.6 registry+https://github.com/rust-lang/crates.io-index
 backtrace 0.3.76 registry+https://github.com/rust-lang/crates.io-index
+base16ct 1.0.0 registry+https://github.com/rust-lang/crates.io-index
 base64 0.22.1 registry+https://github.com/rust-lang/crates.io-index
 base64 0.23.1 registry+https://github.com/rust-lang/crates.io-index
 base64-simd 0.8.0 registry+https://github.com/rust-lang/crates.io-index
@@ -92,6 +93,7 @@ console 0.16.6 registry+https://github.com/rust-lang/crates.io-index
 const-oid 0.10.2 registry+https://github.com/rust-lang/crates.io-index
 core-foundation 0.10.1 registry+https://github.com/rust-lang/crates.io-index
 core-foundation-sys 0.8.7 registry+https://github.com/rust-lang/crates.io-index
+cpubits 0.1.1 registry+https://github.com/rust-lang/crates.io-index
 cpufeatures 0.2.17 registry+https://github.com/rust-lang/crates.io-index
 cpufeatures 0.3.1 registry+https://github.com/rust-lang/crates.io-index
 crc 3.4.0 registry+https://github.com/rust-lang/crates.io-index
@@ -100,6 +102,7 @@ crc-fast 1.10.0 registry+https://github.com/rust-lang/crates.io-index
 crc32fast 1.5.4 registry+https://github.com/rust-lang/crates.io-index
 crossbeam-channel 0.5.17 registry+https://github.com/rust-lang/crates.io-index
 crossbeam-utils 0.8.23 registry+https://github.com/rust-lang/crates.io-index
+crypto-bigint 0.7.10 registry+https://github.com/rust-lang/crates.io-index
 crypto-common 0.1.7 registry+https://github.com/rust-lang/crates.io-index
 crypto-common 0.2.2 registry+https://github.com/rust-lang/crates.io-index
 ctutils 0.4.8 registry+https://github.com/rust-lang/crates.io-index
@@ -112,6 +115,7 @@ data-encoding 2.11.1 registry+https://github.com/rust-lang/crates.io-index
 defmt 1.2.0 registry+https://github.com/rust-lang/crates.io-index
 defmt-macros 1.2.0 registry+https://github.com/rust-lang/crates.io-index
 defmt-parser 1.1.0 registry+https://github.com/rust-lang/crates.io-index
+der 0.8.2 registry+https://github.com/rust-lang/crates.io-index
 der-parser 10.0.0 registry+https://github.com/rust-lang/crates.io-index
 deranged 0.5.9 registry+https://github.com/rust-lang/crates.io-index
 determinism-linter 0.1.0
@@ -122,8 +126,10 @@ digest 0.11.3 registry+https://github.com/rust-lang/crates.io-index
 displaydoc 0.2.7 registry+https://github.com/rust-lang/crates.io-index
 dunce 1.0.5 registry+https://github.com/rust-lang/crates.io-index
 dyn-clone 1.0.20 registry+https://github.com/rust-lang/crates.io-index
+ecdsa 0.17.0 registry+https://github.com/rust-lang/crates.io-index
 educe 0.6.0 registry+https://github.com/rust-lang/crates.io-index
 either 1.19.0 registry+https://github.com/rust-lang/crates.io-index
+elliptic-curve 0.14.3 registry+https://github.com/rust-lang/crates.io-index
 ena 0.14.4 registry+https://github.com/rust-lang/crates.io-index
 encode_unicode 1.0.0 registry+https://github.com/rust-lang/crates.io-index
 enum-ordinalize 4.3.2 registry+https://github.com/rust-lang/crates.io-index
@@ -134,6 +140,7 @@ eyre 0.6.14 registry+https://github.com/rust-lang/crates.io-index
 fallible-iterator 0.3.0 registry+https://github.com/rust-lang/crates.io-index
 fallible-streaming-iterator 0.1.9 registry+https://github.com/rust-lang/crates.io-index
 fastrand 2.5.0 registry+https://github.com/rust-lang/crates.io-index
+ff 0.14.0 registry+https://github.com/rust-lang/crates.io-index
 find-msvc-tools 0.1.15 registry+https://github.com/rust-lang/crates.io-index
 fixedbitset 0.5.7 registry+https://github.com/rust-lang/crates.io-index
 fnv 1.0.7 registry+https://github.com/rust-lang/crates.io-index
@@ -151,6 +158,7 @@ getrandom 0.2.17 registry+https://github.com/rust-lang/crates.io-index
 getrandom 0.3.4 registry+https://github.com/rust-lang/crates.io-index
 getrandom 0.4.3 registry+https://github.com/rust-lang/crates.io-index
 gimli 0.32.3 registry+https://github.com/rust-lang/crates.io-index
+group 0.14.0 registry+https://github.com/rust-lang/crates.io-index
 h2 0.3.27 registry+https://github.com/rust-lang/crates.io-index
 h2 0.4.20 registry+https://github.com/rust-lang/crates.io-index
 hashbrown 0.12.3 registry+https://github.com/rust-lang/crates.io-index
@@ -247,6 +255,7 @@ once_cell_polyfill 1.70.2 registry+https://github.com/rust-lang/crates.io-index
 openssl-probe 0.2.2 registry+https://github.com/rust-lang/crates.io-index
 outref 0.5.2 registry+https://github.com/rust-lang/crates.io-index
 owo-colors 4.4.0 registry+https://github.com/rust-lang/crates.io-index
+p256 0.14.0 registry+https://github.com/rust-lang/crates.io-index
 parking_lot 0.12.5 registry+https://github.com/rust-lang/crates.io-index
 parking_lot_core 0.9.12 registry+https://github.com/rust-lang/crates.io-index
 pem 4.0.0 registry+https://github.com/rust-lang/crates.io-index
@@ -266,6 +275,8 @@ powerfmt 0.2.1 registry+https://github.com/rust-lang/crates.io-index
 ppv-lite86 0.2.21 registry+https://github.com/rust-lang/crates.io-index
 precomputed-hash 0.1.1 registry+https://github.com/rust-lang/crates.io-index
 prettydiff 0.9.0 registry+https://github.com/rust-lang/crates.io-index
+primefield 0.14.0 registry+https://github.com/rust-lang/crates.io-index
+primeorder 0.14.0 registry+https://github.com/rust-lang/crates.io-index
 proc-macro2 1.0.107 registry+https://github.com/rust-lang/crates.io-index
 proptest 1.8.0 registry+https://github.com/rust-lang/crates.io-index
 prost 0.14.3 registry+https://github.com/rust-lang/crates.io-index
@@ -278,6 +289,7 @@ r-efi 5.3.0 registry+https://github.com/rust-lang/crates.io-index
 r-efi 6.0.0 registry+https://github.com/rust-lang/crates.io-index
 rand 0.9.5 registry+https://github.com/rust-lang/crates.io-index
 rand_chacha 0.9.0 registry+https://github.com/rust-lang/crates.io-index
+rand_core 0.10.1 registry+https://github.com/rust-lang/crates.io-index
 rand_core 0.9.5 registry+https://github.com/rust-lang/crates.io-index
 rand_xorshift 0.4.0 registry+https://github.com/rust-lang/crates.io-index
 rcgen 0.14.10 registry+https://github.com/rust-lang/crates.io-index
@@ -288,6 +300,7 @@ regex 1.13.1 registry+https://github.com/rust-lang/crates.io-index
 regex-automata 0.4.18 registry+https://github.com/rust-lang/crates.io-index
 regex-lite 0.1.9 registry+https://github.com/rust-lang/crates.io-index
 regex-syntax 0.8.11 registry+https://github.com/rust-lang/crates.io-index
+rfc6979 0.6.0 registry+https://github.com/rust-lang/crates.io-index
 ring 0.17.14 registry+https://github.com/rust-lang/crates.io-index
 rusqlite 0.37.0 registry+https://github.com/rust-lang/crates.io-index
 rustc-demangle 0.1.28 registry+https://github.com/rust-lang/crates.io-index
@@ -309,6 +322,7 @@ schemars 0.9.0 registry+https://github.com/rust-lang/crates.io-index
 schemars 1.2.3 registry+https://github.com/rust-lang/crates.io-index
 scopeguard 1.2.0 registry+https://github.com/rust-lang/crates.io-index
 sct 0.7.1 registry+https://github.com/rust-lang/crates.io-index
+sec1 0.8.1 registry+https://github.com/rust-lang/crates.io-index
 security-framework 3.7.0 registry+https://github.com/rust-lang/crates.io-index
 security-framework-sys 2.17.0 registry+https://github.com/rust-lang/crates.io-index
 semver 1.0.28 registry+https://github.com/rust-lang/crates.io-index
@@ -331,6 +345,7 @@ sha3 0.10.8 registry+https://github.com/rust-lang/crates.io-index
 sharded-slab 0.1.7 registry+https://github.com/rust-lang/crates.io-index
 shlex 2.0.1 registry+https://github.com/rust-lang/crates.io-index
 signal-hook-registry 1.4.8 registry+https://github.com/rust-lang/crates.io-index
+signature 3.0.0 registry+https://github.com/rust-lang/crates.io-index
 siphasher 1.0.2 registry+https://github.com/rust-lang/crates.io-index
 slab 0.4.12 registry+https://github.com/rust-lang/crates.io-index
 smallvec 1.16.4 registry+https://github.com/rust-lang/crates.io-index
@@ -454,6 +469,7 @@ windows_x86_64_gnu 0.52.6 registry+https://github.com/rust-lang/crates.io-index
 windows_x86_64_gnullvm 0.52.6 registry+https://github.com/rust-lang/crates.io-index
 windows_x86_64_msvc 0.52.6 registry+https://github.com/rust-lang/crates.io-index
 wit-bindgen 0.57.1 registry+https://github.com/rust-lang/crates.io-index
+wnaf 0.14.1 registry+https://github.com/rust-lang/crates.io-index
 writeable 0.6.4 registry+https://github.com/rust-lang/crates.io-index
 x509-parser 0.18.1 registry+https://github.com/rust-lang/crates.io-index
 xmlparser 0.13.6 registry+https://github.com/rust-lang/crates.io-index

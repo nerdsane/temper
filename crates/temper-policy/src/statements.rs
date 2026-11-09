@@ -384,6 +384,11 @@ pub fn policy_of(
         .map(|one| expr_of(types, form_of(one, DepthLeft::of(RECURSION))));
     let principal = match &statement.who {
         Who::Caller(kind) => cedar::PrincipalConstraint::is_entity_type(types.of_kind(*kind).clone().into()),
+        // A request holds no agent's kind yet, and a statement that can't say who it means is never skipped.
+        Who::AgentOfKind(_) => {
+            says = Some(no_form_in_cedar());
+            cedar::PrincipalConstraint::any()
+        }
         Who::Group(group) => cedar::PrincipalConstraint::is_in(types.group(&group.0).into()),
         Who::Role(role) => cedar::PrincipalConstraint::is_in(types.role(&role.0).into()),
         Who::Owners => cedar::PrincipalConstraint::is_in(types.owners().into()),
