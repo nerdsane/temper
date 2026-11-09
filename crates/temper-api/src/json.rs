@@ -8,8 +8,9 @@ use temper_ir::json::Json;
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Int, Name, Value};
 
-/// This JSON as the kernel holds a value, with no type to read it by, since a route holds no app's table: what its
-/// action's schema then refuses is refused. An object's keys are names, as a record's fields are.
+/// This JSON as the kernel holds a value, with no type to read it by: a binding's keys, which no app declares and
+/// `is_a_key_set` then reads. A move's input is never read this way: its machine reads it by what its app declares. An
+/// object's keys are names, as a record's fields are.
 pub fn as_value(json: Json) -> Option<Value> {
     value_within(json, DepthLeft::of(RECURSION))
 }

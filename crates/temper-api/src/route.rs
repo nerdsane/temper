@@ -36,6 +36,8 @@ pub enum Route {
     },
     Move {
         app: AppId,
+        /// The record type its path names, which is its action's to hold it to.
+        set: Name,
         /// A record's id, as a move names it.
         record: String,
         /// What its actor is called under its app.
@@ -114,6 +116,7 @@ fn move_route(id_of_app: &str, record_segment: &str, action_segment: &str) -> Op
     let actor = ActorId::new(&name_at_the_door(&set, &id)).ok()?;
     Some(Route::Move {
         app: app_named(id_of_app)?,
+        set,
         record: id,
         actor,
         action: action_named(action_segment)?,

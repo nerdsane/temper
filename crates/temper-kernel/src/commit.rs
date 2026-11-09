@@ -27,7 +27,8 @@
 //! [`ServedMachine`](crate::served::ServedMachine), which its host tells what its node was started with for its app.
 //!
 //! A caller's write is answered from the dedup index the same fold gives, before anything reads the move, so a
-//! repeat of a committed write gets its first receipt (S-COMMIT-03, see [`dedup`](crate::dedup)).
+//! repeat of a committed write gets its first receipt (S-COMMIT-03, see [`dedup`](crate::dedup)). A move a route heard
+//! comes as a [`SentMove`], in no type, and this reads it by the bundle it runs under (S-IR-06).
 //!
 //! A refused caller's reply also holds what that caller reads of it (S-POLICY-06, see [`refusal`](crate::refusal)):
 //! the same request is put to the step and the door once more on the same log, which names what decided it and says
@@ -58,6 +59,7 @@ use core::marker::PhantomData;
 
 use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
+use temper_ir::json::{Json, input_from_json};
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::door::Destination;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
@@ -70,10 +72,12 @@ use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, Tran
 
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
-    GrantedMove, KeyChanges, actor_of_record, claim_commit_key, claim_id, give_up_message, is_actor_of, key_changes,
-    names_a_registry,
+    GrantedMove, GrantedSent, KeyChanges, actor_of_record, claim_commit_key, claim_id, give_up_message, is_actor_of,
+    key_changes, names_a_registry,
 };
-use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
+use crate::dedup::{
+    DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest, sent_params_digest,
+};
 use crate::effects::{
     AskedEffect, AttemptEnd, AttemptHeard, EffectAsk, EffectEntry, EffectOutcome, EffectsSoFar, GoAhead, WAKE_TIMER,
     WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text, effect_step_key,
@@ -82,7 +86,8 @@ use crate::effects::{
 use crate::history::{HistoryReply, HistoryRequest, history_page};
 use crate::log::{
     Reader, commit_rows, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
-    read_optional, read_position, read_value, write, write_follow_on, write_optional, write_value,
+    read_json, read_optional, read_position, read_value, write, write_follow_on, write_json, write_optional,
+    write_value,
 };
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
@@ -204,6 +209,94 @@ impl MoveRequest {
             CommitCause::Move(Cause::Request) => CommitKey::Caller(self.key.clone()),
             CommitCause::Move(_) => CommitKey::Kernel(self.key.clone().into_bytes()),
             CommitCause::Kernel(cause) => kernel_move_key(&KernelMove { cause }),
+        }
+    }
+}
+
+/// A caller's move as its route heard it, before any type has read it (S-IR-06). A route holds no app's table, so this
+/// goes to the actor as it came, and the machine that holds the table reads it, in the transaction that decides the
+/// move, by the bundle it runs under. So there is one reader of a move's input on any node and in the simulator, and no
+/// copy of a bundle's types to disagree with the bundle that decides.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentMove {
+    /// The record type its path names, which is held to the one its action moves.
+    pub set: Name,
+    pub action: Name,
+    /// The record it moves, or for an initial action, the one it makes.
+    pub record: OpaqueId,
+    /// The keys of its body, as it wrote them.
+    pub input: Vec<(String, Json)>,
+    /// Who it runs as, from the credential the door verified.
+    pub principal: Principal,
+    /// The caller's idempotency key, which the commit keeps (S-COMMIT-03).
+    pub key: String,
+    /// The request's trace context as it came in, which the commit keeps.
+    pub trace_context: Vec<u8>,
+    /// How far the decision to let this request in read each platform log.
+    pub platform_positions: Vec<PlatformPosition>,
+}
+
+impl SentMove {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
+        let mut out = alloc::vec![b'j'];
+        write(&self.set, &mut out)?;
+        write(&self.action, &mut out)?;
+        write(&self.record, &mut out)?;
+        put_count(self.input.len(), &mut out);
+        for (key, json) in &self.input {
+            put_text(key, &mut out)?;
+            write_json(json, &mut out)?;
+        }
+        write(&self.principal, &mut out)?;
+        put_text(&self.key, &mut out)?;
+        put_bytes(&self.trace_context, &mut out)?;
+        PlatformPosition::put(&self.platform_positions, &mut out)?;
+        Ok(out)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        let mut reader = Reader::over(bytes);
+        let b'j' = reader.byte()? else {
+            return Err(InputError::Malformed {
+                reading: "a sent move's kind",
+            }
+            .into());
+        };
+        let set = reader.name()?;
+        let action = reader.name()?;
+        let record = reader.id()?;
+        let mut input = Vec::new();
+        for _ in 0..reader.number()? {
+            let key = reader.text()?;
+            input.push((key, read_json(&mut reader)?));
+        }
+        let principal = reader.read()?;
+        let key = reader.text()?;
+        let trace_context = reader.bytes()?;
+        let platform_positions = PlatformPosition::read(&mut reader)?;
+        reader.finished()?;
+        Ok(Self {
+            set,
+            action,
+            record,
+            input,
+            principal,
+            key,
+            trace_context,
+            platform_positions,
+        })
+    }
+
+    /// The same move, holding this typed input.
+    fn holding(&self, input: Vec<(String, Value)>) -> MoveRequest {
+        MoveRequest {
+            action: self.action.clone(),
+            record: self.record.clone(),
+            input,
+            principal: self.principal.clone(),
+            key: self.key.clone(),
+            trace_context: self.trace_context.clone(),
+            platform_positions: self.platform_positions.clone(),
         }
     }
 }
@@ -1450,6 +1543,8 @@ struct Stored {
     claims: Vec<ClaimFact>,
     asked_effects: Vec<AskedEffect>,
     effect_journal: Vec<EffectEntry>,
+    /// The digest of a caller's params as its body wrote them, for a write that came as one.
+    sent_digest: Option<Vec<u8>>,
 }
 
 /// What a commit keeps of who asked, and of what it ran under.
@@ -1485,6 +1580,7 @@ impl Stored {
             claims: Vec::new(),
             asked_effects: Vec::new(),
             effect_journal: Vec::new(),
+            sent_digest: None,
         }
     }
 
@@ -1682,6 +1778,8 @@ impl MoveMachine {
 struct Carried {
     key: CommitKey,
     message_outcome: Option<MessageOutcome>,
+    /// The digest of a caller's params as its body wrote them, for a write that came as one.
+    sent_digest: Option<Vec<u8>>,
 }
 
 /// Which app a machine serves: its table and what it runs under. That is all it can say, so whoever writes one
@@ -1831,9 +1929,35 @@ impl MoveMachine {
         Ok(reply)
     }
 
-    /// A caller's write. A write with no key is refused, then a repeat of a committed key is answered from its
-    /// entry, before anything reads the move, its If-Match or the bundle now serving (S-COMMIT-03), and only then
-    /// does the write run. Comes back with its reply and the last position of the log it was decided on.
+    /// What a write's key says before anything reads the move, its If-Match or the bundle now serving: a write with no
+    /// key is refused, and a repeat of a committed key is answered from its entry (S-COMMIT-03). Its params' digest comes
+    /// only when a key has an entry to compare it with.
+    fn answered_by_its_key(
+        log: &LogSoFar,
+        request: &MoveRequest,
+        now: &Time,
+        digest: impl FnOnce() -> Result<Vec<u8>, MachineError>,
+    ) -> Result<Option<MoveReply>, MachineError> {
+        let bytes = u64::try_from(request.key.len()).unwrap_or(u64::MAX);
+        if request.key.is_empty() || bytes > IDEMPOTENCY_KEY.value().0 {
+            return Ok(Some(MoveReply::Refused {
+                reason: RefusedFor::NoKey,
+            }));
+        }
+        let key = request.commit_key(CommitCause::Move(Cause::Request));
+        let Some(entry) = log.answering(&key, now)? else {
+            return Ok(None);
+        };
+        if entry.fingerprint != fingerprint(&request.action, &digest()?, &request.principal)? {
+            return Ok(Some(MoveReply::Refused {
+                reason: RefusedFor::KeyConflict,
+            }));
+        }
+        Ok(Some(entry.receipt(Mark::Replayed)))
+    }
+
+    /// A caller's write: what its key says, and only then does the write run. Comes back with its reply and the last
+    /// position of the log it was decided on.
     fn run_write(
         &mut self,
         position: u64,
@@ -1844,18 +1968,10 @@ impl MoveMachine {
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
         let decided_on = log.last_position();
         let refused = |reason| Ok((MoveReply::Refused { reason }, decided_on));
-        let bytes = u64::try_from(request.key.len()).unwrap_or(u64::MAX);
-        if request.key.is_empty() || bytes > IDEMPOTENCY_KEY.value().0 {
-            return refused(RefusedFor::NoKey);
-        }
         let now = log.commit_time(txn.now());
-        let key = request.commit_key(CommitCause::Move(Cause::Request));
-        if let Some(entry) = log.answering(&key, &now)? {
-            let digest = params_digest(&request.record, &request.input)?;
-            if entry.fingerprint != fingerprint(&request.action, &digest, &request.principal)? {
-                return refused(RefusedFor::KeyConflict);
-            }
-            return Ok((entry.receipt(Mark::Replayed), decided_on));
+        let digest = || params_digest(&request.record, &request.input);
+        if let Some(reply) = Self::answered_by_its_key(&log, request, &now, digest)? {
+            return Ok((reply, decided_on));
         }
         if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.action)) {
             let record = (declared.record.clone(), request.record.clone());
@@ -1924,6 +2040,49 @@ impl MoveMachine {
             .collect()
     }
 
+    /// What this bundle reads a sent move's body as, if its path names the record its action moves and each key is of
+    /// the type its action declares (S-IR-06). A set no action of this name moves makes no move, whatever its path says,
+    /// so an action under another set's name is one that set does not declare (S-COMMIT-04).
+    fn read_sent(&self, sent: &SentMove) -> Result<Vec<(String, Value)>, RefusedFor> {
+        let app = self.table.app();
+        let declared = app.action(&sent.action).filter(|action| action.record == sent.set);
+        let declared = declared.ok_or(RefusedFor::UndeclaredAction)?;
+        input_from_json(app, declared, &sent.input).map_err(|why| RefusedFor::BadInput {
+            why: format!("{why:?}"),
+        })
+    }
+
+    /// A caller's write as its route heard it: what its key says, compared by what the caller sent, and only then is its
+    /// body read, by the bundle this machine runs under, and the write runs as any does. Comes back with its reply and
+    /// the last position of the log it was decided on.
+    fn run_sent_write(
+        &mut self,
+        log: LogSoFar,
+        sent: &SentMove,
+        txn: &mut impl Txn,
+    ) -> Result<(MoveReply, Option<u64>), MachineError> {
+        let decided_on = log.last_position();
+        let unread = sent.holding(Vec::new());
+        let now = log.commit_time(txn.now());
+        let digest = sent_params_digest(&sent.record, &sent.input)?;
+        if let Some(reply) = Self::answered_by_its_key(&log, &unread, &now, || Ok(digest.clone()))? {
+            return Ok((reply, decided_on));
+        }
+        match self.read_sent(sent) {
+            Err(reason) => Ok((MoveReply::Refused { reason }, decided_on)),
+            Ok(input) => {
+                let request = sent.holding(input);
+                let carried = Carried {
+                    key: request.commit_key(CommitCause::Move(Cause::Request)),
+                    message_outcome: None,
+                    sent_digest: Some(digest),
+                };
+                let asked = (&request, Cause::Request, None, Some(carried));
+                self.commit_journaling(log.next_position, log, asked, None, Vec::new(), txn)
+            }
+        }
+    }
+
     /// One move as one append on this log, at the position after it, and if it is a timer's fire, that timer's
     /// arming spent in the same row, under the key that arming stored. Comes back with its reply and the last
     /// position of the log it was decided on. The position comes by itself, since a log holds text that a row's key
@@ -1967,6 +2126,7 @@ impl MoveMachine {
         if let Some(carried) = carried {
             stored.key = carried.key;
             stored.message_outcome = carried.message_outcome;
+            stored.sent_digest = carried.sent_digest;
         }
         stored.effect_journal = journal;
         stored.fired = fired.cloned();
@@ -2511,10 +2671,10 @@ impl MoveMachine {
         stored: Stored,
         txn: &mut impl Txn,
     ) -> Result<MoveReply, MachineError> {
-        let params_digest = if cause == CommitCause::Move(Cause::Request) {
-            params_digest(&request.record, &request.input)?
-        } else {
-            Vec::new()
+        let params_digest = match &stored.sent_digest {
+            Some(digest) => digest.clone(),
+            None if cause == CommitCause::Move(Cause::Request) => params_digest(&request.record, &request.input)?,
+            None => Vec::new(),
         };
         let asked = Envelope {
             action: request.action.clone(),
@@ -2851,6 +3011,14 @@ impl ActorMachine for MoveMachine {
                 let (reply, decided_on) = self.run_write(log.next_position, log, &asked.request, None, txn)?;
                 reply.to_bytes(decided_on)
             }
+            Some(b'J') => {
+                let asked = GrantedSent::from_bytes(request)?;
+                self.move_is_for_me(&asked.sent.holding(Vec::new()), "a granted move")?;
+                let mut log = LogSoFar::read(self.table.app(), txn)?;
+                log.grants = asked.grants;
+                let (reply, decided_on) = self.run_sent_write(log, &asked.sent, txn)?;
+                Ok(reply.to_bytes(decided_on))
+            }
             Some(b'q') => {
                 self.rule_on_claim(&ClaimCheck::from_bytes(request)?, txn)?;
                 Ok(Vec::new())
@@ -2869,6 +3037,12 @@ impl ActorMachine for MoveMachine {
                 let log = LogSoFar::read(self.table.app(), txn)?;
                 let reply = self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
                 self.replying(&asked.request, reply, txn)
+            }
+            Some(b'j') => {
+                let asked = SentMove::from_bytes(request)?;
+                let log = LogSoFar::read(self.table.app(), txn)?;
+                let (reply, decided_on) = self.run_sent_write(log, &asked, txn)?;
+                Ok(reply.to_bytes(decided_on))
             }
             _ => {
                 let asked = MoveRequest::from_bytes(request)?;

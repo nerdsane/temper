@@ -10,6 +10,9 @@
 //! receipt or its typed outcome and holds no record data, and a read's holds only what the read door minted for its
 //! caller, which this crate can't make: it has only the bytes that came back (S-READ-01).
 //!
+//! A move's input goes to its actor as its body wrote it, with the set its path names, since a route holds no app's
+//! table: the machine reads both, by the bundle it runs under (`temper_kernel::commit::SentMove`).
+//!
 //! Who a caller is comes from the door alone, `temper_kernel::caller`, and each scope's name comes from the platform
 //! log that holds it, as the handle of its create move wrote it, so no text from a request picks a scope: an id a
 //! caller's tenant has not made is no app to it.
@@ -24,25 +27,26 @@ mod route;
 
 use temper_ir::encoding::write_u64;
 use temper_ir::hash::{bundle_hash, sha256};
-use temper_ir::json::{Json, to_json};
+use temper_ir::json::{Json, from_json, to_json};
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
     Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, PROPOSALS_OF_ONE_REQUEST, RECURSION, REQUEST_BODY,
 };
 use temper_ir::scope::{ActorId, AppId, TenantId};
-use temper_ir::values::{Int, Name, OpaqueId, Value};
+use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::caller::{
     ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_read,
 };
 use temper_kernel::claims::{ClaimedMove, TaskStep};
-use temper_kernel::commit::{MoveReply, MoveRequest, PlatformPosition};
+use temper_kernel::commit::{MoveReply, PlatformPosition, SentMove};
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest};
 use temper_kernel::outcome::{
     CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, heard_refusal, read_outcome, write_outcome,
 };
 use temper_kernel::platform::{
-    CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, app_value, field, is_a_key_set, tenant_value,
+    CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, app_value, field, is_a_key_set, is_a_kind_list,
+    tenant_value,
 };
 use temper_kernel::refusal::Asked;
 use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes};
@@ -147,7 +151,8 @@ enum Job {
     Move {
         app: AppId,
         actor: ActorId,
-        request: Vec<(String, Value)>,
+        set: Name,
+        request: Vec<(String, Json)>,
         record: String,
         action: Name,
         key: String,
@@ -280,7 +285,8 @@ struct Moving {
     principal: Principal,
     read: Vec<PlatformPosition>,
     actor: ActorId,
-    request: Vec<(String, Value)>,
+    set: Name,
+    request: Vec<(String, Json)>,
     record: String,
     action: Name,
     key: String,
@@ -360,18 +366,29 @@ fn some_text(value: Json) -> Option<String> {
     }
 }
 
+/// The kinds a binding lists (S-AUTH-08), if this is a list of them. No app declares what a binding holds, so this is
+/// the type the platform's log gives it.
+fn kinds_of(value: &Json) -> Option<Value> {
+    let kinds = Type::List(Box::new(Type::Text));
+    from_json(value, &kinds, DepthLeft::of(RECURSION))
+        .ok()
+        .filter(is_a_kind_list)
+}
+
 /// What a binding's request says, checked as far as a binding is ever refused for what it holds, so what can't be
 /// bound claims nothing (S-AUTH-02).
 fn binding_of(body: &[u8]) -> Option<Binding> {
     let mut issuer = None;
     let mut audience = None;
     let mut keys = None;
+    let mut kinds = None;
     let mut marks = Vec::new();
     for (name, value) in fields_of(body)? {
         match name.as_str() {
             field::ISSUER => issuer = Some(some_text(value)?),
             field::AUDIENCE => audience = Some(some_text(value)?),
             field::KEYS => keys = Some(as_value(value)?),
+            field::AGENT_KINDS => kinds = Some(kinds_of(&value)?),
             field::SIGNS_PEOPLE_IN | field::MANAGES_APPS => match value {
                 Json::Bool(set) => marks.push((name, Value::Bool(set))),
                 Json::Null | Json::Number(_) | Json::Text(_) | Json::Array(_) | Json::Object(_) => return None,
@@ -387,6 +404,7 @@ fn binding_of(body: &[u8]) -> Option<Binding> {
         (field::KEYS.to_owned(), keys),
     ];
     input.extend(marks);
+    input.extend(kinds.map(|kinds| (field::AGENT_KINDS.to_owned(), kinds)));
     Some(Binding {
         issuer,
         audience,
@@ -400,14 +418,6 @@ fn readable_name_of(body: &[u8]) -> Option<String> {
     let (name, value) = fields.pop()?;
     (fields.is_empty() && name == field::READABLE_NAME).then_some(())?;
     some_text(value)
-}
-
-/// A move's input, as its action's schema will read it.
-fn input_of(body: &[u8]) -> Option<Vec<(String, Value)>> {
-    fields_of(body)?
-        .into_iter()
-        .map(|(name, value)| Some((name, as_value(value)?)))
-        .collect()
 }
 
 /// What an ask names: a move of one action or a read of one record type, and one record. Nothing else is an ask.
@@ -558,13 +568,15 @@ impl Api {
             }
             Route::Move {
                 app,
+                set,
                 record,
                 actor,
                 action,
             } => Job::Move {
                 app,
                 actor,
-                request: input_of(body)?,
+                set,
+                request: fields_of(body)?,
                 record,
                 action,
                 key,
@@ -676,6 +688,7 @@ impl Api {
             Job::Move {
                 app,
                 actor,
+                set,
                 request,
                 record,
                 action,
@@ -688,6 +701,7 @@ impl Api {
                     principal: caller.principal,
                     read: caller.read,
                     actor,
+                    set,
                     request,
                     record,
                     action,
@@ -1087,13 +1101,15 @@ impl Api {
         let Moving {
             principal,
             read,
+            set,
             request,
             record,
             action,
             key,
             ..
         } = *moving;
-        let asked = MoveRequest {
+        let asked = SentMove {
+            set,
             action,
             record: OpaqueId::new(record),
             input: request,
@@ -1103,7 +1119,7 @@ impl Api {
             platform_positions: read,
         };
         // A clock's reading tells one attempt from this node's others, which is all an attempt's number is for.
-        let Ok((task, first)) = ClaimedMove::start(bare.as_str(), asked, now_ms) else {
+        let Ok((task, first)) = ClaimedMove::start_sent(bare.as_str(), asked, now_ms) else {
             return done(unavailable());
         };
         let moving = MoveTask {

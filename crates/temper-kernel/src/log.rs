@@ -10,10 +10,11 @@ use alloc::vec::Vec;
 
 use temper_ir::encoding::{Canonical, read_back, write_u64};
 use temper_ir::errors::InputError;
+use temper_ir::json::Json;
 use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
-use temper_ir::limits::{DepthLeft, FORM_DEPTH};
-use temper_ir::values::{Name, OpaqueId, Text, Value};
+use temper_ir::limits::{DepthLeft, FORM_DEPTH, RECURSION};
+use temper_ir::values::{Int, Name, OpaqueId, Text, Value};
 use temper_step::Planned;
 
 use crate::{MachineError, Row, Txn};
@@ -100,6 +101,43 @@ pub(crate) fn read_position(reader: &mut Reader<'_>) -> Result<Option<u64>, Inpu
     }
 }
 
+/// Appends a JSON value's form, as a caller's body said it and in no type: a letter for its kind, then what it holds. An
+/// object's keys go in one order however they came, so two bodies that say one thing have one form. No row holds this:
+/// what a commit keeps is what a type read from it, in the IR's one encoding.
+fn put_json(json: &Json, depth: DepthLeft, out: &mut Vec<u8>) -> Result<(), InputError> {
+    let below = depth.deeper()?;
+    match json {
+        Json::Null => out.push(b'n'),
+        Json::Bool(held) => out.extend([b'b', u8::from(*held)]),
+        Json::Number(number) => {
+            out.push(b'i');
+            put_text(&number.to_decimal(), out)?;
+        }
+        Json::Text(text) => {
+            out.push(b't');
+            put_text(text, out)?;
+        }
+        Json::Array(items) => {
+            out.push(b'a');
+            put_count(items.len(), out);
+            for item in items {
+                put_json(item, below.child(), out)?;
+            }
+        }
+        Json::Object(fields) => {
+            let mut ordered: Vec<&(String, Json)> = fields.iter().collect();
+            ordered.sort_by(|one, two| one.0.cmp(&two.0));
+            out.push(b'o');
+            put_count(ordered.len(), out);
+            for (key, value) in ordered {
+                put_text(key, out)?;
+                put_json(value, below.child(), out)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A row or a request being read, front to back.
 pub(crate) struct Reader<'a> {
     bytes: &'a [u8],
@@ -164,6 +202,33 @@ impl<'a> Reader<'a> {
         self.read()
     }
 
+    /// Reads the form [`put_json`] writes.
+    fn json(&mut self, depth: DepthLeft) -> Result<Json, InputError> {
+        let below = depth.deeper()?;
+        Ok(match self.byte()? {
+            b'n' => Json::Null,
+            b'b' => Json::Bool(self.present()?),
+            b'i' => Json::Number(Int::from_decimal(&self.text()?)?),
+            b't' => Json::Text(self.text()?),
+            b'a' => {
+                let mut items = Vec::new();
+                for _ in 0..self.number()? {
+                    items.push(self.json(below.child())?);
+                }
+                Json::Array(items)
+            }
+            b'o' => {
+                let mut fields = Vec::new();
+                for _ in 0..self.number()? {
+                    let key = self.text()?;
+                    fields.push((key, self.json(below.child())?));
+                }
+                Json::Object(fields)
+            }
+            _ => return Err(malformed("a stored JSON value")),
+        })
+    }
+
     pub(crate) fn present(&mut self) -> Result<bool, InputError> {
         match self.byte()? {
             0 => Ok(false),
@@ -179,6 +244,14 @@ pub(crate) fn write_value(value: &Value, out: &mut Vec<u8>) -> Result<(), InputE
 }
 
 /// The value at the reader, read from the top of the depth limit.
+pub(crate) fn write_json(json: &Json, out: &mut Vec<u8>) -> Result<(), InputError> {
+    put_json(json, DepthLeft::of(RECURSION), out)
+}
+
+pub(crate) fn read_json(reader: &mut Reader<'_>) -> Result<Json, InputError> {
+    reader.json(DepthLeft::of(RECURSION))
+}
+
 pub(crate) fn read_value(reader: &mut Reader<'_>) -> Result<Value, InputError> {
     reader.read()
 }
