@@ -9,6 +9,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use crate::hash::{bytes_of_hex, hex_of};
 use crate::limits::{CALIBRATION_VERSION, PROOF_CHECKER_VERSION};
 use crate::values::OpaqueId;
 
@@ -169,6 +170,9 @@ pub struct VerdictRecord {
     pub sheet: Vec<String>,
     /// What anyone holding the app's id may read of its sheet: each action it publishes, with its shape (S-TENANT-02).
     pub published: Vec<String>,
+    /// What this verdict admits, as the IR's canonical bytes of the one loader's `App`, which is what a node decodes and
+    /// serves, so it serves only what a verdict named (S-EVOLVE-08). A verdict that admits nothing has none.
+    pub stored: Option<Vec<u8>>,
 }
 
 /// `value` from `<word> <value>`.
@@ -249,6 +253,9 @@ impl VerdictRecord {
                 line(&mut text, word, value)?;
             }
         }
+        if let Some(stored) = &self.stored {
+            line(&mut text, "stored", &hex_of(stored))?;
+        }
         text.push_str("end\n");
         Ok(text)
     }
@@ -290,6 +297,7 @@ impl VerdictRecord {
             basis: Basis::default(),
             sheet: Vec::new(),
             published: Vec::new(),
+            stored: None,
         };
         let mut whole = false;
         for line in lines {
@@ -327,6 +335,7 @@ impl VerdictRecord {
                 "step-not-run" => basis.steps_not_run.push(value.to_string()),
                 "sheet" => record.sheet.push(value.to_string()),
                 "published" => record.published.push(value.to_string()),
+                "stored" => record.stored = Some(bytes_of_hex(value)?),
                 _ => return None,
             }
         }
