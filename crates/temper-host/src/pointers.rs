@@ -285,16 +285,18 @@ impl OnNode {
     }
 
     fn ask_for_the_pointer(&mut self, app: &str, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
-        let behind = self
-            .wants
-            .is_some_and(|wants| self.adopted.is_none_or(|adopted| adopted < wants));
-        if !behind || self.asking || facts.now_ms() < self.ask_again_ms {
+        let now_ms = facts.now_ms();
+        let behind = self.wants > self.adopted || (self.adopted.is_none() && self.wants.is_some());
+        let asked_lately = self
+            .asking_since_ms
+            .is_some_and(|since| now_ms < since.saturating_add(ASK_LASTS_MS));
+        if !behind || asked_lately || now_ms < self.ask_again_ms {
             return;
         }
         let Ok(body) = ControlRequest::Pointer.to_bytes() else {
             return;
         };
-        self.asking = true;
+        self.asking_since_ms = Some(now_ms);
         work.push(NodeWork::Ask {
             asked: Asked::Pointer { app: app.to_owned() },
             actor: format!("{app}{CONTROL_ACTOR}"),
