@@ -1620,7 +1620,7 @@ impl CommitRecord {
             bundle: asked.bundle,
             control_position: asked.control_position,
             platform_positions: asked.platform_positions,
-            follow_ons: Vec::new(),
+            follow_ons: stored.follow_ons,
             follow_on_keys: stored.follow_on_keys,
             next_due: stored.next_due,
             trace_context: asked.trace_context,
