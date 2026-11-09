@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::commit::{KernelCause, KernelMove};
 use temper_kernel::control::{
-    CONTROL_ACTOR, ControlReply, ControlRequest, barrier_key, pointer_key, position_on_board, waiting_key,
+    CONTROL_ACTOR, ControlReply, ControlRequest, NodeSignal, barrier_key, node_signal, pointer_key, waiting_key,
 };
 use temper_kernel::{MachineError, Row};
 
@@ -110,7 +110,8 @@ struct Pass {
     due_ms: u64,
     /// Who it has yet to reach, once it has begun.
     left: Option<Vec<String>>,
-    asking: bool,
+    /// When its asking of the last one began, while that is out.
+    asking_since_ms: Option<u64>,
 }
 
 /// What one life of a node knows of one app.
@@ -139,10 +140,6 @@ pub struct Pointers {
     apps: BTreeMap<String, OnNode>,
 }
 
-fn app_of<'a>(key: &'a [u8], kind: &[u8]) -> Option<&'a str> {
-    core::str::from_utf8(key.strip_prefix(kind)?).ok()
-}
-
 impl Pointers {
     /// One turn: what a reply says, then what handlers left on the board, then what is due now.
     pub fn turn(
@@ -156,27 +153,26 @@ impl Pointers {
             self.heard(asked, reply.as_deref(), board, facts, &mut work)?;
         }
         for (key, value) in board {
-            if let Some(app) = app_of(key, b"wants/") {
-                let position = position_on_board(value).unwrap_or_default();
-                let on = self.apps.entry(app.to_owned()).or_default();
-                on.wants = on.wants.max(Some(position));
-                on.heard_while_asking = on.asking_since_ms.is_some();
-            } else if let Some(app) = app_of(key, b"counts/") {
-                self.settle_older_life(app, facts, &mut work);
-            } else if let Some(app) = app_of(key, b"pass/") {
-                let on = self.apps.entry(app.to_owned()).or_default();
-                let deploy = position_on_board(value).unwrap_or_default();
-                if on.pass_of.is_none_or(|last| last < deploy) {
-                    on.pass_of = Some(deploy);
-                    on.pass = Some(Pass {
-                        deploy,
-                        due_ms: facts.now_ms().saturating_add(PASS_AFTER_MS),
-                        left: None,
-                        asking: false,
-                    });
+            match node_signal(key, value) {
+                None => continue,
+                Some(NodeSignal::Wants { app, position }) => {
+                    let on = self.apps.entry(app.to_owned()).or_default();
+                    on.wants = on.wants.max(Some(position));
+                    on.heard_while_asking = on.asking_since_ms.is_some();
                 }
-            } else {
-                continue;
+                Some(NodeSignal::Counts { app }) => self.settle_older_life(app, facts, &mut work),
+                Some(NodeSignal::Pass { app, deploy }) => {
+                    let on = self.apps.entry(app.to_owned()).or_default();
+                    if on.pass_of.is_none_or(|last| last < deploy) {
+                        on.pass_of = Some(deploy);
+                        on.pass = Some(Pass {
+                            deploy,
+                            due_ms: facts.now_ms().saturating_add(PASS_AFTER_MS),
+                            left: None,
+                            asking_since_ms: None,
+                        });
+                    }
+                }
             }
             work.push(NodeWork::Remove { key: key.clone() });
         }
@@ -215,7 +211,7 @@ impl Pointers {
             Asked::Conversion { app } => {
                 let on = self.apps.entry(app).or_default();
                 if let Some(pass) = &mut on.pass {
-                    pass.asking = false;
+                    pass.asking_since_ms = None;
                 }
             }
         }
@@ -286,7 +282,7 @@ impl OnNode {
 
     fn ask_for_the_pointer(&mut self, app: &str, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
         let now_ms = facts.now_ms();
-        let behind = self.wants > self.adopted || (self.adopted.is_none() && self.wants.is_some());
+        let behind = self.wants > self.adopted;
         let asked_lately = self
             .asking_since_ms
             .is_some_and(|since| now_ms < since.saturating_add(ASK_LASTS_MS));
@@ -329,7 +325,11 @@ impl OnNode {
         let Some(pass) = &mut self.pass else {
             return Ok(());
         };
-        if pass.asking || facts.now_ms() < pass.due_ms || self.adopted.is_none_or(|adopted| adopted < pass.deploy) {
+        let now_ms = facts.now_ms();
+        let asked_lately = pass
+            .asking_since_ms
+            .is_some_and(|since| now_ms < since.saturating_add(ASK_LASTS_MS));
+        if asked_lately || now_ms < pass.due_ms || self.adopted.is_none_or(|adopted| adopted < pass.deploy) {
             return Ok(());
         }
         let control = format!("{app}{CONTROL_ACTOR}");
@@ -342,7 +342,7 @@ impl OnNode {
             self.pass = None;
             return Ok(());
         };
-        pass.asking = true;
+        pass.asking_since_ms = Some(now_ms);
         let cause = KernelCause::Conversion { deploy: pass.deploy };
         work.push(NodeWork::Ask {
             asked: Asked::Conversion { app: app.to_owned() },

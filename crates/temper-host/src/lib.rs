@@ -9,7 +9,8 @@ pub mod scope;
 use core::future::poll_fn;
 use core::task::Poll;
 
-use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
+use temper_kernel::{ActorMachine, DueTimer, MachineError, OnNode, Row, Txn};
+use temperd_execution::actor::NodeBoard;
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
@@ -75,11 +76,22 @@ impl Txn for HandlerTxn<'_> {
     fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError> {
         self.ctx.cancel_timer(name).map_err(MachineError)
     }
+}
+
+/// What this life of the node keeps, reached through a move's transaction.
+fn board_of<'a>(txn: &'a HandlerTxn<'_>) -> &'a NodeBoard {
+    txn.ctx.board()
+}
+
+impl OnNode for HandlerTxn<'_> {
+    fn running(&self) -> Option<&RunningScope> {
+        self.scope.as_ref().ok()
+    }
     fn on_node(&self, key: &[u8]) -> Option<Vec<u8>> {
-        self.ctx.board().get(key)
+        board_of(self).get(key)
     }
     fn tell_node(&mut self, key: &[u8], value: &[u8]) {
-        self.ctx.board().put(key, value);
+        board_of(self).put(key, value);
     }
 }
 
@@ -93,7 +105,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             if machine.can_serve(&mut txn) {
                 return Poll::Ready(());
             }
-            txn.ctx.board().wake_me(waiting.waker());
+            board_of(&txn).wake_me(waiting.waker());
             Poll::Pending
         })
         .await;
@@ -101,7 +113,9 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         Ok(Self(machine))
     }
     async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
-        self.0.handle(&message, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
+        self.0
+            .handle_on_node(&message, &mut HandlerTxn::new(ctx))
+            .map_err(|e| e.0)
     }
     async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = DueTimer {
@@ -110,7 +124,9 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             attempt: timer.attempt,
             payload: timer.payload,
         };
-        self.0.on_timer(&timer, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
+        self.0
+            .on_timer_on_node(&timer, &mut HandlerTxn::new(ctx))
+            .map_err(|e| e.0)
     }
     async fn on_give_up(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = DueTimer {
@@ -120,7 +136,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             payload: timer.payload,
         };
         let mut txn = HandlerTxn::new(ctx);
-        let journaled = self.0.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
+        let journaled = self.0.on_give_up_on_node(&timer, &mut txn).map_err(|e| e.0)?;
         if journaled {
             txn.ctx.forget_give_up(&timer.name)?;
         }

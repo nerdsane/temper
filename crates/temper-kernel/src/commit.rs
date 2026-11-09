@@ -58,6 +58,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
 use crate::control::AppMachine;
+use crate::platform::PlatformMachine;
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::log::{
     Reader, commit_rows, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
@@ -1390,20 +1391,21 @@ pub trait MoveTable: Send + 'static {
 }
 
 /// What a host makes the one real machine from, for the app `T` names. It is no machine itself: the machine it
-/// makes is an [`AppMachine`] over a [`MoveMachine`], so nothing written against a table can differ from them.
+/// makes runs an [`AppMachine`] over a [`MoveMachine`] for an actor of an app, and a platform log's own for a platform
+/// log, so nothing written against a table can differ from them.
 #[derive(Debug)]
 pub struct MachineFrom<T>(PhantomData<T>);
 
 impl<T: MoveTable> MakesMachine for MachineFrom<T> {
-    type Machine = AppMachine;
-    fn machine() -> AppMachine {
+    type Machine = PlatformMachine;
+    fn machine() -> PlatformMachine {
         let mut moves = MoveMachine::new(T::table(), T::serving());
         moves.watch = T::watch();
         let moves = match T::policy() {
             Some((door, authority)) => moves.under_policy(door, authority),
             None => moves,
         };
-        AppMachine::new(moves, T::table_of)
+        PlatformMachine::beside(AppMachine::new(moves, T::table_of))
     }
 }
 

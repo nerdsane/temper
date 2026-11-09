@@ -45,7 +45,8 @@ use crate::log::{Reader, commit_rows, put_count, put_text, read_value, write_val
 use crate::outside::OutsideChange;
 pub use crate::presented::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
-use crate::{ActorMachine, DueTimer, MachineError, Txn};
+use crate::control::AppMachine;
+use crate::{ActorMachine, DueTimer, MachineError, OnNode, Txn};
 
 /// The actor the cluster's platform log is the log of.
 pub const CLUSTER_LOG: &str = "cluster-platform";
@@ -1394,12 +1395,33 @@ fn made_by(action: PlatformAction, commit: &CommitRecord) -> Fields {
 
 /// Decide and fold for a platform log. It keeps only which log it runs, which the host told it, and that costs
 /// nothing to lose: another instance is told the same.
-#[derive(Debug, Default)]
+///
+/// A node runs one machine for every actor it holds, and this is that machine, since only this says what a name in no
+/// scope is. Given an [`AppMachine`] with [`Self::beside`], it hands that every actor of an app and holds on to the
+/// platform logs. Given none, an app's actor is no log of its.
+#[derive(Default)]
 pub struct PlatformMachine {
     running: Option<RunningScope>,
+    apps: Option<AppMachine>,
 }
 
 impl PlatformMachine {
+    /// The machine of a node that also holds apps' actors.
+    pub(crate) const fn beside(apps: AppMachine) -> Self {
+        Self {
+            running: None,
+            apps: Some(apps),
+        }
+    }
+
+    /// The machine this actor is an app's actor of, if it is one.
+    fn of_an_app(&mut self) -> Option<&mut AppMachine> {
+        match self.running {
+            Some(RunningScope::Actor(_)) => self.apps.as_mut(),
+            Some(RunningScope::PlatformLog(_)) | None => None,
+        }
+    }
+
     /// Which log this is. A name in no scope is the cluster's, the one log that belongs to no tenant.
     fn log(&self) -> Result<Log<'_>, MachineError> {
         match &self.running {
@@ -1477,5 +1499,30 @@ impl ActorMachine for PlatformMachine {
     /// A platform log arms no timer.
     fn on_timer(&mut self, _timer: &DueTimer, _txn: &mut impl Txn) -> Result<(), MachineError> {
         Ok(())
+    }
+
+    fn can_serve(&mut self, txn: &mut impl OnNode) -> bool {
+        self.of_an_app().is_none_or(|app| app.can_serve(txn))
+    }
+
+    fn handle_on_node(&mut self, request: &[u8], txn: &mut impl OnNode) -> Result<Vec<u8>, MachineError> {
+        match self.of_an_app() {
+            Some(app) => app.handle_on_node(request, txn),
+            None => self.handle(request, txn),
+        }
+    }
+
+    fn on_timer_on_node(&mut self, timer: &DueTimer, txn: &mut impl OnNode) -> Result<(), MachineError> {
+        match self.of_an_app() {
+            Some(app) => app.on_timer_on_node(timer, txn),
+            None => self.on_timer(timer, txn),
+        }
+    }
+
+    fn on_give_up_on_node(&mut self, timer: &DueTimer, txn: &mut impl OnNode) -> Result<bool, MachineError> {
+        match self.of_an_app() {
+            Some(app) => app.on_give_up_on_node(timer, txn),
+            None => self.on_give_up(timer, txn),
+        }
     }
 }

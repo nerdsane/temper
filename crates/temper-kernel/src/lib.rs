@@ -61,13 +61,17 @@ pub trait Txn {
     /// `retries` times.
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError>;
     fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError>;
-    /// What this life of the node holds under this key: the node part of the seam, outside this transaction,
-    /// so it is not rolled back and does not last past the process.
-    fn on_node(&self, _key: &[u8]) -> Option<Vec<u8>> {
-        None
-    }
-    /// Tells this life of the node something under this key, outside this transaction.
-    fn tell_node(&mut self, _key: &[u8], _value: &[u8]) {}
+}
+
+/// A run as a host gives it: its transaction, and the node part of the seam beside it, which is outside that
+/// transaction, so it is not rolled back and does not last past the process.
+pub trait OnNode: Txn {
+    /// The scope the host minted for this run from the name the runtime holds this actor under, if that name has one.
+    fn running(&self) -> Option<&RunningScope>;
+    /// What this life of the node holds under this key.
+    fn on_node(&self, key: &[u8]) -> Option<Vec<u8>>;
+    /// Tells this life of the node something under this key.
+    fn tell_node(&mut self, key: &[u8], value: &[u8]);
 }
 
 /// A timer that has come due. It may come again after a crash, so a run must cope with a repeat.
@@ -104,7 +108,7 @@ pub trait ActorMachine {
     }
     /// Whether this holder knows what it serves under. Until it does its start hook waits, and it serves nothing.
     /// A machine that says no has told the node what it waits for.
-    fn can_serve(&mut self, _txn: &mut impl Txn) -> bool {
+    fn can_serve(&mut self, _txn: &mut impl OnNode) -> bool {
         true
     }
     /// Runs before this holder serves anything, with what a restore gave it.
@@ -115,6 +119,18 @@ pub trait ActorMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError>;
     /// Run one due timer.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError>;
+    /// One request as a host runs it. A machine that needs nothing of its node just handles it.
+    fn handle_on_node(&mut self, request: &[u8], txn: &mut impl OnNode) -> Result<Vec<u8>, MachineError> {
+        self.handle(request, txn)
+    }
+    /// One due timer as a host runs it.
+    fn on_timer_on_node(&mut self, timer: &DueTimer, txn: &mut impl OnNode) -> Result<(), MachineError> {
+        self.on_timer(timer, txn)
+    }
+    /// One give-up as a host runs it.
+    fn on_give_up_on_node(&mut self, timer: &DueTimer, txn: &mut impl OnNode) -> Result<bool, MachineError> {
+        self.on_give_up(timer, txn)
+    }
     /// The host has given up on this timer, having spent its retries, and this is the machine reading its
     /// record of that (S-WORK-03). It may come again, so it must cope with a repeat. Says whether its commit
     /// holds the give-up now, in which case the host's record of it goes with this transaction.
