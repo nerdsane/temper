@@ -8,7 +8,7 @@
 //! here can put an old and a new program side by side. That needs the upgrade unit, and `Event::Upgraded`
 //! tells it when a node moves. An install is whatever the scenario's `begin_install` asks for, and it
 //! is under way only once that request has been sent.
-use super::{Event, FaultKind, RollSeen, Scenario, Sim, Step};
+use super::{Event, Failure, FaultKind, RollSeen, Scenario, Sim, Step, TICK_MS};
 use std::collections::BTreeSet;
 use temper_kernel::MakesMachine;
 
@@ -19,6 +19,8 @@ const INSTALL_MOVE: usize = 90;
 /// How long a draining node may take before it is stopped anyway, at least and at most.
 const LEAST_GRACE_MS: u64 = 5_000;
 const MOST_GRACE_MS: u64 = 30_000;
+/// How many ticks a roll has to end in once the faults are over: every node's grace and its lease, and more.
+const ROLL_ENDS_WITHIN_TICKS: usize = 1_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
@@ -104,19 +106,29 @@ impl<M: MakesMachine> Sim<M> {
         }
     }
 
+    /// A roll under way goes on to its end, by its own moves, since only the seed's schedule makes them and a node it
+    /// left draining would refuse every caller from then on.
+    pub(super) fn finish_roll(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        let nodes = self.options.nodes.clone();
+        for _ in 0..ROLL_ENDS_WITHIN_TICKS {
+            if self.roll.is_none() {
+                return Ok(());
+            }
+            if let Some(step) = self.roll_step() {
+                self.take(step, scenario)?;
+            }
+            for step in self.revive_steps() {
+                self.take(step, scenario)?;
+            }
+            self.pass(TICK_MS, &nodes, scenario)?;
+        }
+        Err(self.failure("a roll was still going with the faults over".to_owned()))
+    }
+
     /// This node is leaving because the roll said so, not by a fault.
     pub(super) fn roll_is_stopping(&self, node: u64) -> bool {
         let at = self.roll.as_ref().and_then(|roll| roll.at);
         matches!(at, Some((n, Stage::Draining { .. })) if n == node)
-    }
-
-    /// The node a roll has draining now, if it has one: it takes nothing until it exits, and only the roll's own move
-    /// says it may.
-    pub(super) fn node_draining(&self) -> Option<u64> {
-        match self.roll.as_ref()?.at? {
-            (node, Stage::Draining { .. }) => Some(node),
-            _ => None,
-        }
     }
 
     pub(super) fn note_shutdown(&mut self, node: u64) {

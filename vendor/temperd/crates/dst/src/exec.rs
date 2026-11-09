@@ -312,6 +312,9 @@ pub struct ExecTuning {
     /// What the actor machine's seam asks of a node is on.
     #[serde(default)]
     pub seam: bool,
+    /// An activation's hook waits for its first snapshot in the bucket.
+    #[serde(default)]
+    pub start_after_snapshot: bool,
 }
 impl Default for ExecTuning {
     fn default() -> Self {
@@ -329,6 +332,7 @@ impl Default for ExecTuning {
             scanner: false,
             wake_limit: None,
             seam: false,
+            start_after_snapshot: false,
         }
     }
 }
@@ -354,6 +358,7 @@ impl ExecTuning {
                 ..temperd_timers::Config::default()
             },
             seam: self.seam,
+            start_after_snapshot: self.start_after_snapshot,
             ..ExecConfig::default()
         }
     }
@@ -1430,7 +1435,7 @@ impl<A: Actor> Cluster<A> {
                     self.refused(message, &reason)?;
                 }
                 // Observers read this in the ownership effect.
-                Output::GaveUp { .. } => {}
+                Output::GaveUp { .. } | Output::StartEnded { .. } => {}
                 Output::Owner(effect) => {
                     let h = self.nodes.get(&node).ok_or("node not booted")?;
                     let effect = match effect {
@@ -2271,6 +2276,7 @@ fn finish_hook<A: Actor>(
             let wrote = test_actor(&instance).is_some_and(|test| test.hook_wrote);
             match run::read_change(&task.slot) {
                 Ok(change) => {
+                    let said = instance.said_at_start();
                     exec.parked.insert(work, (task.actor.clone(), instance));
                     exec.report(
                         work,
@@ -2278,6 +2284,7 @@ fn finish_hook<A: Actor>(
                             work,
                             activation,
                             change,
+                            said,
                         },
                     );
                 }
