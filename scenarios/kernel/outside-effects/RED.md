@@ -34,6 +34,10 @@ scenario=status_query_settles_an_unknown_before_any_resend seed=0 commit=6f8adfe
 scenario=a_query_that_does_not_settle_lets_the_resend_go seed=0 commit=6f8adfe30d8e021dad66efdd0090e2dae1c89c0f assertion=after 60000 ms: answered_otherwise: the effect and its query were never heard
 scenario=every_asked_effect_reaches_the_door seed=0 commit=6f8adfe30d8e021dad66efdd0090e2dae1c89c0f assertion=after 60000 ms: an effect a confirmed move asked for, with the faults over, did not reach its door
 
+`effect_leaves_only_after_its_commit_is_confirmed` back, with its fix: it held off every bucket request, the wake entry's PUT included, and S-WORK-01's wake-up makes the asking commit wait for that PUT, so a correct machine never ended the move's transaction. It now holds off only the commit's files (`IoId::Storage`). Red at the commit below, which has no machine: on top of `0a83e002`, with `ecec5e89` merged in, so that `crates/temper-scenarios/src/workload.rs` is already main's and the scenarios crate between this red and green only gains lines, which `0a83e002` alone doesn't give. Run through `ws-run`, so the simulator's record of it is in that workspace's clone. It failed the same way on seeds 0 to 3.
+
+scenario=effect_leaves_only_after_its_commit_is_confirmed seed=0 commit=cf30434e4082b8c43725750e170b1ab5b6e4f633 assertion=after 60000 ms: keyed's stand-in did not hear 1 requests for a move that committed
+
 What the scenarios pin for whoever builds this, since none of them can change between red and green:
 
 - Each node up runs its outside work, which takes a turn on every transition unless its node is stalled, dies with its node, and starts again when the node boots (`Options::outside`). A scenario gives no task of its own.
