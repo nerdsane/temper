@@ -71,6 +71,7 @@ Each is in the merges' commits or the ones right after them, and none changes wh
 - `crates/dst/src/timers_audit.rs`: `local_value` and `local_timers` give a store's `Failure` as a `String`, as they did, now that this tree's store says its failure by a type.
 - `scripts/check_fast.py` builds `node_start` in the timed lane, as `scripts/run_tests.py` runs it.
 - `rustfmt.toml` here is this tree's, which the 3-way had taken for a file upstream deleted.
+- `crates/temperd/tests/real_threads.rs`: `an_application_hears_a_probe_that_fails` asserts the whole reason as this tree says it, "S3 startup conditional-write probe failed: Create was told Conflict", since the row "a startup probe says what it was told" names the write and its answer.
 
 ## Patches
 
