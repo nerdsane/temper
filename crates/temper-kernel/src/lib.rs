@@ -15,6 +15,7 @@ extern crate alloc;
 pub mod admitted;
 pub mod asked;
 pub mod caller;
+pub mod chain;
 pub mod claims;
 pub mod commit;
 pub mod control;
@@ -44,7 +45,7 @@ use alloc::{string::String, vec::Vec};
 
 use crate::policy::MakesDoors;
 use crate::scope::{InputError, RunningScope};
-use crate::start::{ReadAnswer, StartFailure};
+use crate::start::{ReadAnswer, StartFailure, StartRead};
 
 /// Why a machine or its transaction could not go on. The run's changes roll back.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,6 +133,13 @@ pub trait ActorMachine {
     /// and on every request, and closing would only carry a damaged disk's page to the bucket.
     fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
         Ok(ReadAnswer::Absent)
+    }
+    /// Told what this holder's start read through its transaction (S-CLUSTER-06), for [`Self::read_by_start`]. Only a
+    /// node's one machine keeps it, as what a machine reads it does not otherwise see.
+    fn started_on(&mut self, _read: StartRead) {}
+    /// What this holder's start read, which its node reports (B-06).
+    fn read_by_start(&self) -> StartRead {
+        StartRead::default()
     }
     /// What a request is told on an actor with no files, with no claim, activation or snapshot (S-CLUSTER-02), or
     /// `None` if it goes to the actor. A machine that says nothing has every request go there.

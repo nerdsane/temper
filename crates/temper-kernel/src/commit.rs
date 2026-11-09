@@ -65,7 +65,9 @@ use temper_ir::kinds::door::Destination;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::{CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES};
+use temper_ir::limits::{
+    CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES,
+};
 use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
@@ -75,6 +77,7 @@ use temper_step::authorized::{
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
 use crate::asked::{AskedAnswer, AskedMove};
+use crate::chain::{CommitRange, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
     GrantedMove, KeyChanges, actor_of_record, claim_commit_key, claim_id, give_up_message, is_actor_of, key_changes,
@@ -88,8 +91,9 @@ use crate::effects::{
 };
 use crate::history::{HistoryReply, HistoryRequest, history_page};
 use crate::log::{
-    Reader, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_position, put_schema_version, put_text,
-    read_follow_on, read_optional, read_position, read_value, write, write_follow_on, write_optional, write_value,
+    LOG_PREFIX, Reader, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_position, put_schema_version,
+    put_text, read_follow_on, read_optional, read_position, read_value, write, write_follow_on, write_optional,
+    write_value,
 };
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
@@ -745,6 +749,24 @@ impl MoveReply {
         Ok(Self::heard(bytes)?.2)
     }
 
+    /// The chain head at the position a receipt names, if the reply is one that names it (S-LOG-07).
+    pub(crate) fn head_named(bytes: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
+        let mut reader = Reader::over(bytes);
+        match reader.byte()? {
+            b'a' | b'p' => {
+                reader.number()?;
+                let head = head_after(&mut reader)?;
+                reader.finished()?;
+                Ok(head)
+            }
+            b'r' => Ok(None),
+            _ => Err(InputError::Malformed {
+                reading: "a move's reply",
+            }
+            .into()),
+        }
+    }
+
     fn heard(bytes: &[u8]) -> Result<(Self, Option<u64>, Option<TypedRefusal>), MachineError> {
         let mut reader = Reader::over(bytes);
         let reply = match reader.byte()? {
@@ -755,10 +777,12 @@ impl MoveReply {
             }
             b'a' => {
                 let position = reader.number()?;
+                head_after(&mut reader)?;
                 (Self::Applied { position }, Some(position), None)
             }
             b'p' => {
                 let position = reader.number()?;
+                head_after(&mut reader)?;
                 (Self::Replayed { position }, Some(position), None)
             }
             _ => {
@@ -771,6 +795,14 @@ impl MoveReply {
         reader.finished()?;
         Ok(reply)
     }
+}
+
+/// The chain head at the end of a receipt, which only a machine's answer holds.
+fn head_after(reader: &mut Reader<'_>) -> Result<Option<Vec<u8>>, InputError> {
+    if reader.finished().is_ok() {
+        return Ok(None);
+    }
+    reader.bytes().map(Some)
 }
 
 /*@ data { @*/
@@ -953,6 +985,8 @@ pub struct CommitRecord {
     pub asked_effects: Vec<AskedEffect>,
     /// What it journals of outside effects asked before it or by it (S-WORK-07).
     pub effect_journal: Vec<EffectEntry>,
+    /// The chain head at the position before it, nothing at a log's first (S-LOG-07).
+    pub previous_hash: Vec<u8>,
 }
 
 /*@ } @*/
@@ -1069,6 +1103,7 @@ impl CommitRecord {
             }
             None => out.push(0),
         }
+        put_bytes(&self.previous_hash, &mut out)?;
         Ok(out)
     }
 
@@ -1131,6 +1166,7 @@ impl CommitRecord {
         } else {
             None
         };
+        let previous_hash = reader.bytes()?;
         reader.finished()?;
         Ok(Self {
             position,
@@ -1155,6 +1191,7 @@ impl CommitRecord {
             message_outcome,
             asked_effects,
             effect_journal,
+            previous_hash,
         })
     }
 }
@@ -1636,7 +1673,7 @@ impl Stored {
     fn holding_move(&mut self, moved: AuthorizedMove, written: Vec<WrittenRecord>, next_due: Option<Time>)
     /*@
         ensures
-            final(self).follow_ons@ == moved.moved().planned(),
+            final(self).follow_ons@ == moved.planned(),
             final(self).written@ == written@,
             final(self).next_due == next_due,
             final(self).commit_time == old(self).commit_time,
@@ -1700,6 +1737,7 @@ impl CommitRecord {
             message_outcome: stored.message_outcome,
             asked_effects: stored.asked_effects,
             effect_journal: stored.effect_journal,
+            previous_hash: Vec::new(),
         }
     }
 }
@@ -1724,10 +1762,9 @@ fn of_claim(making: u8, claim: &ClaimId) -> (CommitKey, CommitCause) {
 
 /// Sets one claim's wake-up, a machine's own and in no commit's follow-ons: it decides nothing, and nothing about a
 /// claim rests on when it runs, as the model's `AskCheck` adds no record (S-COMMIT-04).
-fn wake_to_ask(wake: &ClaimWake, txn: &mut impl Txn) -> Result<(), MachineError> {
-    let (timer, fires) = (wake.name(), wake.to_bytes()?);
-    let deadline_ms = &txn.now().saturating_add(CLAIM_CHECK_AFTER.value().0);
-    txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
+fn wake_to_ask(at: u64, fires: &[u8], txn: &mut impl Txn) -> Result<(), MachineError> {
+    let deadline_ms = txn.now().saturating_add(CLAIM_CHECK_AFTER.value().0);
+    txn.set_timer(&format!("claim-{at}"), deadline_ms, fires, fire_retries())?;
     Ok(())
 }
 
@@ -2700,10 +2737,15 @@ impl MoveMachine {
     /// what decided that and what the app declares (S-POLICY-06).
     fn run_read(
         &self,
-        request: &ReadRequest,
+        asked: Result<&ReadRequest, Option<u64>>,
         tail: &[CommitRecord],
         txn: &mut impl Txn,
     ) -> Result<Vec<u8>, MachineError> {
+        // An id no record can have: nothing holds it, at wherever its caller read the log to, if it did.
+        let request = match asked {
+            Ok(request) => request,
+            Err(position) => return ReadReply::Absent { position }.to_bytes(None),
+        };
         let log = match LogSoFar::of_one_record(self.table.app(), tail, &request.record, &request.id)? {
             Some(log) => log,
             None => LogSoFar::read(self.table.app(), txn)?,
@@ -2731,7 +2773,27 @@ impl MoveMachine {
                 said.as_ref(),
             )
         });
-        reply.to_bytes(told.as_ref())
+        let mut answer = reply.to_bytes(told.as_ref())?;
+        if reply.says_where_it_reads() {
+            let head = log.last_position().map(|last| head_at(last, txn)).transpose()?;
+            put_bytes(&head.flatten().unwrap_or_default(), &mut answer)?;
+        }
+        Ok(answer)
+    }
+
+    /// A range of this actor's commits, for one of its app's owners: each one's bytes as stored and its previous hash,
+    /// so that a tool that keeps heads verifies from those (S-LOG-07).
+    fn run_range(&self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let asked = CommitRange::from_bytes(request)?;
+        let is_owner = self
+            .door
+            .as_ref()
+            .is_some_and(|under| under.authority.is_owner(&asked.principal));
+        if !is_owner {
+            return Ok(alloc::vec![b'x']);
+        }
+        let most = usize::try_from(CHAIN_RANGE_COMMITS.value().0).unwrap_or(usize::MAX);
+        range_bytes(&txn.list(LOG_PREFIX, &log_key(asked.from), most)?)
     }
 
     /// What the app's policy says of this move, by name, on the log it was refused on. A move the step refused has
@@ -2761,7 +2823,7 @@ impl MoveMachine {
         let reason = match &reply {
             MoveReply::Refused { reason } if !matches!(reason, RefusedFor::NeedsClaims { .. }) => reason,
             MoveReply::Refused { .. } | MoveReply::Applied { .. } | MoveReply::Replayed { .. } => {
-                return reply.to_bytes(decided_on);
+                return naming_its_head(&reply, reply.to_bytes(decided_on)?, txn);
             }
         };
         let app = self.table.app();
@@ -2828,7 +2890,8 @@ impl MoveMachine {
             platform_positions: request.platform_positions.clone(),
             trace_context: request.trace_context.clone(),
         };
-        let commit = CommitRecord::of_move(position, cause, stored, asked);
+        let mut commit = CommitRecord::of_move(position, cause, stored, asked);
+        commit.previous_hash = head_before(position, txn)?;
         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
         txn.put(&log_key(position), &commit.to_row()?)?;
         store_rows_of(position, txn)?;
@@ -2854,6 +2917,7 @@ impl MoveMachine {
     /// One commit that says this of a claim, as the platform, under this key and cause.
     fn commit_claim_fact(
         &self,
+        position: u64,
         log: &LogSoFar,
         (key, cause): (CommitKey, CommitCause),
         fact: ClaimFact,
@@ -2862,7 +2926,7 @@ impl MoveMachine {
         let request = kernel_request(Vec::new())?;
         let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
         stored.claims.push(fact);
-        Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)?;
+        Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
         Ok(())
     }
 
@@ -2880,12 +2944,14 @@ impl MoveMachine {
                     claiming: asked.claiming.clone(),
                     slot: asked.slot.clone(),
                 };
-                self.commit_claim_fact(&log, of_claim(b'c', claim), fact, txn)?;
+                let at = log.next_position;
+                self.commit_claim_fact(at, &log, of_claim(b'c', claim), fact, txn)?;
                 let wake = ClaimWake {
                     claim: claim.clone(),
                     holder: asked.holder.clone(),
+                    at,
                 };
-                wake_to_ask(&wake, txn)?;
+                wake_to_ask(at, &wake.to_bytes()?, txn)?;
                 Ok(ClaimAnswer::Granted)
             }
         }
@@ -2893,7 +2959,7 @@ impl MoveMachine {
 
     /// `AskCheck`: a claim that still holds its slot and has no ruling is put to its actor, and asked about again
     /// if that goes unanswered. The clock decides only when, and a lost message costs one more wait.
-    fn wake_for_claim(&self, wake: &ClaimWake, txn: &mut impl Txn) -> Result<(), MachineError> {
+    fn wake_for_claim(&self, at: u64, wake: &ClaimWake, txn: &mut impl Txn) -> Result<(), MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let Some(claiming) = log.claims.unsettled(&wake.claim) else {
             return Ok(());
@@ -2903,7 +2969,7 @@ impl MoveMachine {
             holder: wake.holder.clone(),
         };
         txn.send(claiming, log.next_position, check.to_bytes()?);
-        wake_to_ask(wake, txn)
+        wake_to_ask(at, &wake.to_bytes()?, txn)
     }
 
     /// `AnswerCheck`: the claiming actor rules on its own claim in its own log. Bound if a record carries it, or
@@ -2916,7 +2982,7 @@ impl MoveMachine {
             let fact = ClaimFact::Abandoned {
                 claim: asked.claim.clone(),
             };
-            self.commit_claim_fact(&log, of_claim(b'a', &asked.claim), fact, txn)?;
+            self.commit_claim_fact(log.next_position, &log, of_claim(b'a', &asked.claim), fact, txn)?;
         }
         let ruling = ClaimRuling {
             claim: asked.claim.clone(),
@@ -2934,9 +3000,21 @@ impl MoveMachine {
         }
         let claim = ruled.claim.clone();
         if ruled.bound {
-            self.commit_claim_fact(&log, of_claim(b'b', &ruled.claim), ClaimFact::Bound { claim }, txn)
+            self.commit_claim_fact(
+                log.next_position,
+                &log,
+                of_claim(b'b', &ruled.claim),
+                ClaimFact::Bound { claim },
+                txn,
+            )
         } else {
-            self.commit_claim_fact(&log, of_claim(b'r', &ruled.claim), ClaimFact::Released { claim }, txn)
+            self.commit_claim_fact(
+                log.next_position,
+                &log,
+                of_claim(b'r', &ruled.claim),
+                ClaimFact::Released { claim },
+                txn,
+            )
         }
     }
 
@@ -2968,6 +3046,14 @@ impl MoveMachine {
         )?;
         Ok(journaled)
     }
+}
+
+/// What a move's caller hears: its reply, and if the move is in the log, the chain head at its position (S-LOG-07).
+fn naming_its_head(reply: &MoveReply, mut answer: Vec<u8>, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+    if let MoveReply::Applied { position } | MoveReply::Replayed { position } = reply {
+        put_bytes(&head_at(*position, txn)?.unwrap_or_default(), &mut answer)?;
+    }
+    Ok(answer)
 }
 
 /// Sets the actor's one wake-up behind pending work (S-WORK-01) to this time, in the transaction of the work it is
@@ -3129,13 +3215,12 @@ impl ActorMachine for MoveMachine {
         let read = match asked {
             Ok((record, id)) => {
                 let principal = platform_principal().map_err(|_| StartFailure::RecoveryFailed)?;
-                self.run_read(&ReadRequest { record, id, principal }, &tail, txn)
+                self.run_read(Ok(&ReadRequest { record, id, principal }), &tail, txn)
             }
             // An id no record can have is absent, once the log it is absent from has read.
-            Err(_) => LogSoFar::read(self.table.app(), txn).and_then(|log| {
-                let position = log.last_position();
-                ReadReply::Absent { position }.to_bytes(None)
-            }),
+            Err(_) => {
+                LogSoFar::read(self.table.app(), txn).and_then(|log| self.run_read(Err(log.last_position()), &[], txn))
+            }
         };
         self.read_at_start = match read {
             Err(why) => read_that_did_not_answer(&why, txn)?,
@@ -3177,18 +3262,19 @@ impl ActorMachine for MoveMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
             // An id no record can have is no outage: nothing holds it, and no store is asked (S-IR-05).
-            Some(b'r') if names_an_invalid_id(request) => ReadReply::Absent { position: None }.to_bytes(None),
+            Some(b'r') if names_an_invalid_id(request) => self.run_read(Err(None), &[], txn),
             Some(b'r') => {
                 let tail = commits_of_the_tail(txn)?;
-                self.run_read(&ReadRequest::from_bytes(request)?, &tail, txn)
+                self.run_read(Ok(&ReadRequest::from_bytes(request)?), &tail, txn)
             }
             Some(b'a') => self.run_asked(&AskedMove::from_bytes(request)?, txn),
+            Some(b'G') => self.run_range(request, txn),
             Some(b'd') => self.receive(request, txn),
             Some(b'o') => self.hear(request, txn),
             Some(b'h') => self.run_history(&HistoryRequest::from_bytes(request)?, txn),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
-                reply.to_bytes(None)
+                naming_its_head(&reply, reply.to_bytes(None)?, txn)
             }
             Some(b'u') => Ok(self
                 .decide_claim(&ClaimRequest::from_bytes(request)?, txn)?
@@ -3199,7 +3285,7 @@ impl ActorMachine for MoveMachine {
                 let mut log = LogSoFar::read(self.table.app(), txn)?;
                 log.grants = asked.grants;
                 let (reply, decided_on) = self.run_write(log.next_position, log, &asked.request, None, txn)?;
-                reply.to_bytes(decided_on)
+                naming_its_head(&reply, reply.to_bytes(decided_on)?, txn)
             }
             Some(b'j') => {
                 let asked = AskedOfASet::from_bytes(request)?;
@@ -3227,7 +3313,7 @@ impl ActorMachine for MoveMachine {
     /// no commit ever armed included, finds nothing to fire and writes nothing.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
         if let Some(wake) = ClaimWake::from_payload(&timer.payload)? {
-            return self.wake_for_claim(&wake, txn);
+            return self.wake_for_claim(wake.at, &wake, txn);
         }
         if timer.name == WAKE_TIMER {
             return self.on_wake(txn);
@@ -3254,7 +3340,7 @@ impl ActorMachine for MoveMachine {
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
         if let Some(wake) = ClaimWake::from_payload(&timer.payload)? {
             // A wake-up holds no arming to end, and its claim still has to settle, so it goes round again.
-            self.wake_for_claim(&wake, txn)?;
+            self.wake_for_claim(wake.at, &wake, txn)?;
             return Ok(true);
         }
         if timer.name == WAKE_TIMER {

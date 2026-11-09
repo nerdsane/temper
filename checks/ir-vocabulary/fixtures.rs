@@ -463,7 +463,7 @@ fn whole_app() -> App {
             input: input("amount"),
             paths: to_paid.clone(),
         },
-        FollowOn::Grant(GrantChange {
+        FollowOn::Grant(Box::new(GrantChange {
             gives: true,
             holder: this_field("Order", "owner"),
             what: Grantable::Group(GroupRef(name("staff"))),
@@ -471,7 +471,7 @@ fn whole_app() -> App {
             expiry: Some(Expr::Context(Context::Now)),
             budget: None,
             paths: to_paid,
-        }),
+        })),
     ];
 
     let mut close = action("Close", "Order", from(&["Paid"]), Vec::new());
@@ -987,7 +987,7 @@ fn close_follows(app: &mut App, follow_on: FollowOn) {
 }
 
 fn granting(what: Grantable) -> FollowOn {
-    FollowOn::Grant(GrantChange {
+    FollowOn::Grant(Box::new(GrantChange {
         gives: true,
         holder: this_field("Order", "owner"),
         what,
@@ -995,7 +995,7 @@ fn granting(what: Grantable) -> FollowOn {
         expiry: None,
         budget: None,
         paths: OutcomePaths::default(),
-    })
+    }))
 }
 
 fn intent_to(action_name: &str, input: BTreeMap<Name, Expr>) -> FollowOn {
@@ -2118,7 +2118,7 @@ fn action_breaks() -> Vec<Break> {
         Break {
             what: "a grant of an undeclared group",
             change: |app| {
-                the_action(app, "Close").follow_ons.push(FollowOn::Grant(GrantChange {
+                the_action(app, "Close").follow_ons.push(FollowOn::Grant(Box::new(GrantChange {
                     gives: true,
                     holder: this_field("Order", "owner"),
                     what: Grantable::Group(GroupRef(name("ghosts"))),
@@ -2126,7 +2126,7 @@ fn action_breaks() -> Vec<Break> {
                     expiry: None,
                     budget: None,
                     paths: OutcomePaths::default(),
-                }));
+                })));
             },
             kind: Kind::Action,
             problem: Problem::Undeclared(name("ghosts")),
@@ -3549,28 +3549,28 @@ fn action_places() -> Vec<Place> {
             close_follows(app, call);
         }),
         ("a grant's holder", |app, expr| {
-            close_follows(app, FollowOn::Grant(grant(expr)))
+            close_follows(app, FollowOn::Grant(Box::new(grant(expr))))
         }),
         ("a grant's scope", |app, expr| {
             let change = GrantChange {
                 scope: Some(expr),
                 ..grant(this_field("Order", "owner"))
             };
-            close_follows(app, FollowOn::Grant(change));
+            close_follows(app, FollowOn::Grant(Box::new(change)));
         }),
         ("a grant's expiry", |app, expr| {
             let change = GrantChange {
                 expiry: Some(expr),
                 ..grant(this_field("Order", "owner"))
             };
-            close_follows(app, FollowOn::Grant(change));
+            close_follows(app, FollowOn::Grant(Box::new(change)));
         }),
         ("a grant's budget", |app, expr| {
             let change = GrantChange {
                 budget: Some(expr),
                 ..grant(this_field("Order", "owner"))
             };
-            close_follows(app, FollowOn::Grant(change));
+            close_follows(app, FollowOn::Grant(Box::new(change)));
         }),
     ]
 }
@@ -3930,7 +3930,7 @@ fn with_paths() -> Vec<(&'static str, fn(OutcomePaths) -> FollowOn)> {
             paths,
         }),
         ("a grant", |paths| {
-            FollowOn::Grant(GrantChange {
+            FollowOn::Grant(Box::new(GrantChange {
                 gives: true,
                 holder: this_field("Order", "owner"),
                 what: Grantable::Group(GroupRef(name("staff"))),
@@ -3938,7 +3938,7 @@ fn with_paths() -> Vec<(&'static str, fn(OutcomePaths) -> FollowOn)> {
                 expiry: None,
                 budget: None,
                 paths,
-            })
+            }))
         }),
     ]
 }
@@ -5423,7 +5423,7 @@ fn pay_follow_ons(paths: &OutcomePaths, gives: Grantable, scope: Option<Expr>) -
             input: asks("AskScore", [(name("total"), this_field("Order", "total"))].into()),
             paths: paths.clone(),
         },
-        FollowOn::Grant(GrantChange {
+        FollowOn::Grant(Box::new(GrantChange {
             gives: true,
             holder: this_field("Order", "owner"),
             what: gives,
@@ -5431,8 +5431,8 @@ fn pay_follow_ons(paths: &OutcomePaths, gives: Grantable, scope: Option<Expr>) -
             expiry: Some(Expr::Context(Context::Now)),
             budget: None,
             paths: paths.clone(),
-        }),
-        FollowOn::Grant(GrantChange {
+        })),
+        FollowOn::Grant(Box::new(GrantChange {
             gives: false,
             holder: this_field("Order", "owner"),
             what: Grantable::KeyUse {
@@ -5443,7 +5443,7 @@ fn pay_follow_ons(paths: &OutcomePaths, gives: Grantable, scope: Option<Expr>) -
             expiry: None,
             budget: Some(number(3)),
             paths: OutcomePaths::default(),
-        }),
+        })),
     ]
 }
 

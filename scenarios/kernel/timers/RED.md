@@ -127,3 +127,7 @@ These two passed before their last red lines reached the first parent, so each t
 
 scenario=a_give_up_is_one_commit_of_its_arming seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on doomed should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
 scenario=an_early_delivery_keeps_the_timers_retries seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on early should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+
+On Sesh's ruling a look of `timers_fire_once_under_heavy_load` runs at most 5 seeds, every floor as it stands (finding 43), so its file changed. It ran at the commit below with a fire's checks, the give-up and the wake's way out, as at 5b41d18d, and failed on its own assertion. The next commit puts them back exactly.
+
+scenario=timers_fire_once_under_heavy_load seed=0 commit=ee22039913553289fea10b4619157d805c7c485c assertion=seed 0, transition 17150: load-0-2 on node 1 at epoch 7: the fire at 9 committed at Time(Int { negative: false, magnitude: [8, 27, 199] }), before its arming's due time Time(Int { negative: false, magnitude: [8, 77, 77] })

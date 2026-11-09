@@ -1,25 +1,14 @@
 check: 41-crate-graph
 why: the checking library depends on a serving crate.
 
-diff --git a/crates/temper-check/Cargo.toml b/crates/temper-check/Cargo.toml
-index dbeca08..2977052 100644
---- a/crates/temper-check/Cargo.toml
-+++ b/crates/temper-check/Cargo.toml
-@@ -8,3 +8,6 @@ publish.workspace = true
- 
- [lints]
- workspace = true
-+
-+[dependencies]
-+temper-serve = { path = "../temper-serve" }
-diff --git a/crates/temper-serve/Cargo.toml b/crates/temper-serve/Cargo.toml
+diff --git a/crates/temper-bundle/Cargo.toml b/crates/temper-bundle/Cargo.toml
 new file mode 100644
-index 0000000..ca7a480
+index 00000000..22e97e96
 --- /dev/null
-+++ b/crates/temper-serve/Cargo.toml
++++ b/crates/temper-bundle/Cargo.toml
 @@ -0,0 +1,9 @@
 +[package]
-+name = "temper-serve"
++name = "temper-bundle"
 +version = "0.1.0"
 +edition.workspace = true
 +license.workspace = true
@@ -27,10 +16,21 @@ index 0000000..ca7a480
 +
 +[lints]
 +workspace = true
-diff --git a/crates/temper-serve/src/lib.rs b/crates/temper-serve/src/lib.rs
+diff --git a/crates/temper-bundle/src/lib.rs b/crates/temper-bundle/src/lib.rs
 new file mode 100644
-index 0000000..b845aeb
+index 00000000..b845aebe
 --- /dev/null
-+++ b/crates/temper-serve/src/lib.rs
++++ b/crates/temper-bundle/src/lib.rs
 @@ -0,0 +1 @@
 +//! A planted crate.
+diff --git a/crates/temper-check/Cargo.toml b/crates/temper-check/Cargo.toml
+index 4ad0a5e4..88338b52 100644
+--- a/crates/temper-check/Cargo.toml
++++ b/crates/temper-check/Cargo.toml
+@@ -16,3 +16,6 @@ temper-step = { path = "../temper-step" }
+ 
+ [lints]
+ workspace = true
++
++[dependencies]
++temper-bundle = { path = "../temper-bundle" }

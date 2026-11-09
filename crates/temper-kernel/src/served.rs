@@ -162,11 +162,13 @@ impl ServedMachine {
     }
 
     fn moves(&mut self) -> Result<&mut MoveMachine, MachineError> {
-        let why = match self.unreadable {
-            Some(BundleUnreadable::Malformed) => "what this node holds of this actor's app is no bundle",
-            None => "this actor's app has no bundle on this node",
-        };
-        self.moves.as_mut().ok_or_else(|| MachineError(String::from(why)))
+        let unreadable = self.unreadable;
+        self.moves.as_mut().ok_or_else(|| {
+            MachineError(String::from(match unreadable {
+                Some(BundleUnreadable::Malformed) => "what this node holds of this actor's app is no bundle",
+                None => "this actor's app has no bundle on this node",
+            }))
+        })
     }
 }
 
@@ -227,7 +229,8 @@ impl ActorMachine for ServedMachine {
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        if self.control_read.is_some() {
+        // An owner's read of a range is any actor's.
+        if self.control_read.is_some() && request.first() != Some(&b'G') {
             let nothing = NodeHolds::nothing();
             return run_control(self.holds.as_ref().unwrap_or(&nothing), request, txn);
         }
