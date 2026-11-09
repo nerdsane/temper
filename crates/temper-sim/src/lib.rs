@@ -40,6 +40,7 @@ pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::node_task;
 use temper_kernel::commit::MoveRequest;
+use temper_kernel::history::{HistoryOutcome, history_outcome};
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal, read_outcome, write_outcome};
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::refusal::TypedRefusal;
@@ -639,6 +640,12 @@ impl Event {
     pub fn refusal(&self) -> Option<TypedRefusal> {
         let (_, ended) = self.call_ended()?;
         heard_refusal(ended)
+    }
+    /// What a caller hears of this call if it was a page of a record's history (S-READ-05).
+    #[must_use]
+    pub fn history_outcome(&self) -> Option<HistoryOutcome> {
+        let (actor, ended) = self.call_ended()?;
+        Some(history_outcome(actor, ended))
     }
 }
 

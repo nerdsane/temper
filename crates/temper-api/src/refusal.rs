@@ -145,6 +145,16 @@ pub fn of_move(reason: &RefusedFor, told: Option<&TypedRefusal>) -> ApiAnswer {
     };
     let mut fields = vec![("code", quoted(code))];
     fields.extend(why.map(|why| ("why", quoted(why))));
+    telling(status, fields, told)
+}
+
+/// What a caller hears of a read the door refused it: that it may not, and what the machine says it may read of that.
+pub fn of_read(told: Option<&TypedRefusal>) -> ApiAnswer {
+    telling(Status::NotAllowed, vec![("code", quoted(NOT_ALLOWED))], told)
+}
+
+/// An answer with these fields and a refused caller's own.
+fn telling(status: Status, mut fields: Vec<(&str, String)>, told: Option<&TypedRefusal>) -> ApiAnswer {
     if let Some(told) = told {
         fields.push(("refused_by", refused_by(&told.refused_by)));
         fields.push(("would_pass", would_pass(&told.would_pass)));

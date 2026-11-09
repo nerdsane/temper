@@ -196,6 +196,8 @@ pub enum ControlRefusal {
     NotAdmitted,
     /// That bundle's modules are not compiled on this host.
     NotCompiled,
+    /// That key already names another move on this actor: of another kind, by another caller or of something else.
+    KeyConflict,
     /// The machine could not do this.
     CouldNotRun { why: String },
 }
@@ -231,6 +233,7 @@ impl ControlRefusal {
             Self::NoSuchProposal => out.push(b'n'),
             Self::NotAdmitted => out.push(b'a'),
             Self::NotCompiled => out.push(b'm'),
+            Self::KeyConflict => out.push(b'k'),
             Self::CouldNotRun { why } => {
                 out.push(b'x');
                 put_text(why, out);
@@ -244,6 +247,7 @@ impl ControlRefusal {
             b'n' => Self::NoSuchProposal,
             b'a' => Self::NotAdmitted,
             b'm' => Self::NotCompiled,
+            b'k' => Self::KeyConflict,
             b'x' => Self::CouldNotRun { why: reader.text()? },
             _ => {
                 return Err(InputError::Malformed {
@@ -518,10 +522,31 @@ impl ControlLog {
         })
     }
 
-    /// The commit a caller's key already made, if one did.
-    fn made_by(&self, key: &str) -> Option<&CommitRecord> {
+    /// The position of what a caller's key already made, if it made this very move: this kind of move, by this caller,
+    /// writing these fields of this record. A key that made anything else is a conflict (S-COMMIT-03), and a repeat of it
+    /// must not hear of a commit that is not the one it asks for.
+    fn repeat_of(
+        &self,
+        key: &str,
+        (action, principal): (&str, &Principal),
+        (record, fields): (&str, &[(&str, &str)]),
+    ) -> Result<Option<u64>, ControlRefusal> {
         let key = CommitKey::Caller(String::from(key));
-        self.commits.iter().find(|commit| commit.key == key)
+        let Some(first) = self.commits.iter().find(|commit| commit.key == key) else {
+            return Ok(None);
+        };
+        let same_fields = |written: &WrittenRecord| {
+            let holds = |(field, value): &(&str, &str)| text_of(&written.fields, field).as_deref() == Some(*value);
+            fields.iter().all(holds)
+        };
+        let same = first.action.as_str() == action
+            && first.principal == *principal
+            && written_of(first, record).is_some_and(same_fields);
+        if same {
+            Ok(Some(first.position))
+        } else {
+            Err(ControlRefusal::KeyConflict)
+        }
     }
 }
 
@@ -612,10 +637,14 @@ impl Control<'_> {
                 reason: ControlRefusal::Caller,
             });
         }
-        if let Some(made) = self.log.made_by(key) {
-            return Ok(ControlReply::Proposed {
-                position: made.position,
-            });
+        let this_move = (PROPOSAL, [(BUNDLE, bundle), (PARENT, parent)]);
+        match self
+            .log
+            .repeat_of(key, (PROPOSE, principal), (this_move.0, &this_move.1))
+        {
+            Ok(Some(position)) => return Ok(ControlReply::Proposed { position }),
+            Ok(None) => {}
+            Err(reason) => return Ok(ControlReply::Refused { reason }),
         }
         let fields = [
             (name(BUNDLE)?, Value::Text(String::from(bundle))),
@@ -683,12 +712,17 @@ impl Control<'_> {
         if !may_change_the_app(principal) {
             return refused(ControlRefusal::Caller);
         }
-        if let Some(made) = self.log.made_by(key) {
-            return Ok(ControlReply::Committed {
-                position: made.position,
-            });
+        let asked = self.log.proposal(proposal, txn.epoch());
+        let bundle_asked = asked.as_ref().map_or("", |one| one.bundle.as_str());
+        match self
+            .log
+            .repeat_of(key, (DEPLOY, principal), (POINTER, &[(BUNDLE, bundle_asked)]))
+        {
+            Ok(Some(position)) => return Ok(ControlReply::Committed { position }),
+            Ok(None) => {}
+            Err(reason) => return refused(reason),
         }
-        let Some(asked) = self.log.proposal(proposal, txn.epoch()) else {
+        let Some(asked) = asked else {
             return refused(ControlRefusal::NoSuchProposal);
         };
         if asked.outcome != AdmissionOutcome::Admitted {
