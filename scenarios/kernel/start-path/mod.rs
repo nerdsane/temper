@@ -26,6 +26,8 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_start_reads_through_its_door",
         run: a_start_reads_through_its_door::run,
+    },
+    Entry {
         name: "a_stored_file_that_does_not_read_ends_its_start",
         run: a_stored_file_that_does_not_read_ends_its_start::run,
     },
