@@ -13,7 +13,7 @@ use temper_ir::errors::InputError;
 use temper_ir::json::Json;
 use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
-use temper_ir::limits::{DepthLeft, FORM_DEPTH, RECURSION};
+use temper_ir::limits::{DepthLeft, FORM_DEPTH, POSITION_DIGITS, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Value};
 use temper_step::Planned;
 
@@ -32,9 +32,242 @@ pub const LOG_PREFIX: &[u8] = b"commit/";
 /// Every row of the dedup index starts with this: its rows are the log's, each holding its commit's entry.
 pub const DEDUP_PREFIX: &[u8] = LOG_PREFIX;
 
+/*@ verus! { @*/
+
+/// Ten, for decimal digits, said in what a digit is, since it is no limit.
+fn decimal_base() -> u64 /*@ named base @*/
+/*@ ensures base == 10, @*/
+{
+    u64::from(b'9'.wrapping_sub(b'0')).wrapping_add(1)
+}
+
+/*@
+/// A number's last so many decimal digits, the first the most significant.
+spec fn decimal_digits(number: nat, count: nat) -> Seq<u8>
+    decreases count,
+{
+    if count == 0 {
+        Seq::empty()
+    } else {
+        decimal_digits(number / 10, (count - 1) as nat).push((b'0' + number % 10) as u8)
+    }
+}
+
+/// One list of bytes comes before another of its length, as a store lists its keys: at the first byte they differ.
+pub open spec fn sorts_before(one: Seq<u8>, other: Seq<u8>) -> bool {
+    &&& one.len() == other.len()
+    &&& exists|at: int| 0 <= at < one.len() && #[trigger] one[at] < other[at] && one.take(at) == other.take(at)
+}
+
+/// The key of the commit row at this position, under this prefix, in this many digits, as a proof reads it.
+pub closed spec fn key_at(prefix: Seq<u8>, digits: nat, position: u64) -> Seq<u8> {
+    prefix + decimal_digits(position as nat, digits)
+}
+
+proof fn smaller_has_smaller_digits(one: nat, other: nat, count: nat, power: nat)
+    requires
+        one < other,
+        other < power,
+        power == power_of_ten(count),
+    ensures
+        sorts_before(decimal_digits(one, count), decimal_digits(other, count)),
+    decreases count,
+{
+    if count == 0 {
+        assert(power == 1);
+    } else {
+        let below = (count - 1) as nat;
+        let (high_one, high_other) = (one / 10, other / 10);
+        let (low_one, low_other) = (one % 10, other % 10);
+        let lower = power_of_ten(below);
+        assert(power == 10 * lower);
+        assert(high_other < lower) by (nonlinear_arith)
+            requires other < 10 * lower, high_other == other / 10, lower > 0;
+        let (digits_one, digits_other) = (decimal_digits(one, count), decimal_digits(other, count));
+        let (front_one, front_other) = (decimal_digits(high_one, below), decimal_digits(high_other, below));
+        lemma_digits_are_so_many(high_one, below);
+        lemma_digits_are_so_many(high_other, below);
+        lemma_a_power_of_ten_is_something(below);
+        if high_one == high_other {
+            assert(low_one < low_other);
+            let at = below as int;
+            assert(digits_one[at] == (b'0' + low_one) as u8);
+            assert(digits_other[at] == (b'0' + low_other) as u8);
+            assert(digits_one.take(at) =~= front_one);
+            assert(digits_other.take(at) =~= front_other);
+        } else {
+            assert(high_one < high_other) by (nonlinear_arith)
+                requires one < other, high_one == one / 10, high_other == other / 10, high_one != high_other;
+            smaller_has_smaller_digits(high_one, high_other, below, lower);
+            let at = choose|at: int| 0 <= at < front_one.len() && #[trigger] front_one[at] < front_other[at] && front_one.take(at) == front_other.take(at);
+            assert(digits_one[at] == front_one[at]);
+            assert(digits_other[at] == front_other[at]);
+            assert(digits_one.take(at) =~= front_one.take(at));
+            assert(digits_other.take(at) =~= front_other.take(at));
+        }
+    }
+}
+
+pub open spec fn power_of_ten(count: nat) -> nat
+    decreases count,
+{
+    if count == 0 { 1 } else { (10 * power_of_ten((count - 1) as nat)) as nat }
+}
+
+proof fn lemma_a_power_of_ten_is_something(count: nat)
+    ensures
+        power_of_ten(count) >= 1,
+    decreases count,
+{
+    if count > 0 {
+        lemma_a_power_of_ten_is_something((count - 1) as nat);
+    }
+}
+
+proof fn lemma_digits_are_so_many(number: nat, count: nat)
+    ensures
+        decimal_digits(number, count).len() == count,
+    decreases count,
+{
+    if count > 0 {
+        lemma_digits_are_so_many(number / 10, (count - 1) as nat);
+    }
+}
+
+/// Twenty digits hold any position, which is what `POSITION_DIGITS` says.
+pub proof fn every_position_fits()
+    ensures
+        power_of_ten(20) > u64::MAX,
+{
+    assert(power_of_ten(0) == 1);
+    assert(power_of_ten(1) == 10);
+    assert(power_of_ten(2) == 100);
+    assert(power_of_ten(3) == 1000);
+    assert(power_of_ten(4) == 10000);
+    assert(power_of_ten(5) == 100000);
+    assert(power_of_ten(6) == 1000000);
+    assert(power_of_ten(7) == 10000000);
+    assert(power_of_ten(8) == 100000000);
+    assert(power_of_ten(9) == 1000000000);
+    assert(power_of_ten(10) == 10000000000);
+    assert(power_of_ten(11) == 100000000000);
+    assert(power_of_ten(12) == 1000000000000);
+    assert(power_of_ten(13) == 10000000000000);
+    assert(power_of_ten(14) == 100000000000000);
+    assert(power_of_ten(15) == 1000000000000000);
+    assert(power_of_ten(16) == 10000000000000000);
+    assert(power_of_ten(17) == 100000000000000000);
+    assert(power_of_ten(18) == 1000000000000000000);
+    assert(power_of_ten(19) == 10000000000000000000);
+    assert(power_of_ten(20) == 100000000000000000000);
+}
+
+/// So a store lists a log's rows in the order of their positions, which is what makes reading a log back a fold in
+/// that order (S-LOG-01).
+pub proof fn keys_sort_as_positions(prefix: Seq<u8>, digits: nat, one: u64, other: u64)
+    requires
+        one < other,
+        power_of_ten(digits) > u64::MAX,
+    ensures
+        sorts_before(key_at(prefix, digits, one), key_at(prefix, digits, other)),
+{
+    smaller_has_smaller_digits(one as nat, other as nat, digits, power_of_ten(digits));
+    let (digits_one, digits_other) = (decimal_digits(one as nat, digits), decimal_digits(other as nat, digits));
+    let at = choose|at: int| 0 <= at < digits_one.len() && #[trigger] digits_one[at] < digits_other[at] && digits_one.take(at) == digits_other.take(at);
+    let (key_one, key_other) = (key_at(prefix, digits, one), key_at(prefix, digits, other));
+    let here = prefix.len() + at;
+    assert(key_one[here] == digits_one[at]);
+    assert(key_other[here] == digits_other[at]);
+    assert(key_one.take(here) =~= prefix + digits_one.take(at));
+    assert(key_other.take(here) =~= prefix + digits_other.take(at));
+}
+@*/
+
+/// The key of the row at this position, under this prefix.
+fn key_under(prefix: &[u8], position: u64, digits: u64) -> Vec<u8> /*@ named key @*/
+/*@ ensures key@ == key_at(prefix@, digits as nat, position), @*/
+{
+    let mut from_the_end = Vec::new();
+    let mut rest = position;
+    let mut left = digits;
+    let base = decimal_base();
+    /*@ proof { assert(decimal_digits(position as nat, digits as nat) =~= decimal_digits(position as nat, left as nat) + reversed(from_the_end@)); } @*/
+    while left > 0
+    /*@
+        invariant
+            left <= digits,
+            base == 10,
+            decimal_digits(position as nat, digits as nat) =~= decimal_digits(rest as nat, left as nat) + reversed(from_the_end@),
+        decreases left,
+    @*/
+    {
+        /*@ let ghost before = from_the_end@; @*/
+        /*@ let ghost was = rest; @*/
+        let digit = rest.checked_rem(base).unwrap_or(0);
+        let byte = u8::try_from(digit).ok().unwrap_or(0).wrapping_add(b'0');
+        /*@ proof { assert(digit < 10); assert(byte == (b'0' + digit) as u8); } @*/
+        from_the_end.push(byte);
+        rest = rest.checked_div(base).unwrap_or(0);
+        left = left.wrapping_sub(1);
+        /*@
+        proof {
+            assert(from_the_end@.drop_last() =~= before);
+            assert(reversed(from_the_end@) =~= seq![byte] + reversed(before));
+            assert(decimal_digits(was as nat, (left + 1) as nat) == decimal_digits(rest as nat, left as nat).push(byte));
+        }
+        @*/
+    }
+    let mut key = Vec::new();
+    for byte in /*@ it: @*/ prefix.iter()
+    /*@ invariant key@ =~= prefix@.take(it.index@ as int), @*/
+    {
+        /*@ proof { assert(prefix@[it.index@ as int] == *byte); } @*/
+        key.push(*byte);
+    }
+    /*@ proof { assert(key@ =~= prefix@); assert(decimal_digits(rest as nat, 0) =~= Seq::<u8>::empty()); } @*/
+    let mut place = from_the_end.len();
+    while place > 0
+    /*@
+        invariant
+            place <= from_the_end@.len(),
+            key@ =~= prefix@ + reversed(from_the_end@).take(from_the_end@.len() - place),
+        decreases place,
+    @*/
+    {
+        place = place.wrapping_sub(1);
+        /*@ let ghost before = key@; @*/
+        if let Some(byte) = from_the_end.get(place) {
+            key.push(*byte);
+            /*@
+            proof {
+                let done = (from_the_end@.len() - place - 1) as int;
+                assert(reversed(from_the_end@)[done] == from_the_end@[place as int]);
+                assert(reversed(from_the_end@).take(done + 1) =~= reversed(from_the_end@).take(done).push(*byte));
+            }
+            @*/
+        }
+    }
+    /*@
+    proof {
+        assert(reversed(from_the_end@).take(from_the_end@.len() as int) =~= reversed(from_the_end@));
+        assert(decimal_digits(position as nat, digits as nat) =~= reversed(from_the_end@));
+    }
+    @*/
+    key
+}
+
+/*@
+/// These, last first.
+spec fn reversed(bytes: Seq<u8>) -> Seq<u8> {
+    Seq::new(bytes.len(), |at: int| bytes[bytes.len() - 1 - at])
+}
+@*/
+
+/*@ } @*/
+
 /// The key of the commit row at this position of the actor's log.
 pub fn log_key(position: u64) -> Vec<u8> {
-    format!("commit/{position:020}").into_bytes()
+    key_under(LOG_PREFIX, position, POSITION_DIGITS.value().0)
 }
 
 /// Every commit row of this actor's log, in position order, as this transaction sees them.
