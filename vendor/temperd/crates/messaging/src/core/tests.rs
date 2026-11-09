@@ -1366,23 +1366,58 @@ fn a_frame_too_old_to_tell_from_a_copy_runs_nothing_and_is_unknown() {
     assert!(matches!(answered, Some(answer::Kind::Unknown(_))));
 }
 
+fn read_from_boot(r: &mut Rig, stream: u64, sender_boot: u64) -> Vec<Effect> {
+    r.step(Event::Arrived {
+        stream,
+        envelope: Envelope {
+            sender_boot,
+            ..envelope("a", false)
+        },
+        local: HOLDS,
+    })
+}
+
+fn frames_kept(r: &Rig) -> usize {
+    let kept = r.m.frames_read.values();
+    kept.filter(|read| !read.frames.is_empty()).count()
+}
+
 #[test]
-fn a_node_remembers_a_few_boots_of_another_only() {
+fn a_node_keeps_the_frames_of_a_few_boots_of_another_and_runs_nothing_older() {
     let mut r = Rig::new();
-    let frame_of = |sender_boot| Envelope {
-        sender_boot,
+    for boot in 1..=u64::try_from(BOOTS_REMEMBERED + 1).unwrap() {
+        assert!(received(&read_from_boot(&mut r, boot, boot)).is_some());
+    }
+    assert_eq!(frames_kept(&r), BOOTS_REMEMBERED);
+    let out = read_from_boot(&mut r, 99, 1);
+    assert!(received(&out).is_none());
+    let answered = out.iter().find_map(|e| match e {
+        Effect::Respond { stream: 99, answer } => answer.kind.clone(),
+        _ => None,
+    });
+    assert!(matches!(answered, Some(answer::Kind::Unknown(_))));
+    assert_eq!(frames_kept(&r), BOOTS_REMEMBERED);
+}
+
+#[test]
+fn a_boots_number_says_nothing_of_its_age() {
+    let mut r = Rig::new();
+    let newest = 10 - u64::try_from(BOOTS_REMEMBERED).unwrap();
+    for boot in (newest..=10).rev() {
+        assert!(received(&read_from_boot(&mut r, boot, boot)).is_some());
+    }
+    assert!(received(&read_from_boot(&mut r, 99, newest)).is_none());
+    let new_frame = Envelope {
+        sequence: 2,
+        sender_boot: newest,
         ..envelope("a", false)
     };
-    for boot in 1..=u64::try_from(BOOTS_REMEMBERED + 1).unwrap() {
-        let out = r.step(Event::Arrived {
-            stream: boot,
-            envelope: frame_of(boot),
-            local: HOLDS,
-        });
-        assert!(received(&out).is_some());
-    }
-    assert_eq!(r.m.frames_read.len(), BOOTS_REMEMBERED);
-    assert!(!r.m.frames_read.contains_key(&Process { node: 2, boot: 1 }));
+    let out = r.step(Event::Arrived {
+        stream: 100,
+        envelope: new_frame,
+        local: HOLDS,
+    });
+    assert!(received(&out).is_some());
 }
 
 // ---- The limits ----
