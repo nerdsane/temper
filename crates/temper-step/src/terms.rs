@@ -3025,7 +3025,7 @@ impl Symbol {
                     params: other_params,
                     result: other_result,
                 },
-            ) => same_sorts(params.as_slice(), other_params.as_slice()) && *result == *other_result,
+            ) => same_list(params.as_slice(), other_params.as_slice()) && *result == *other_result,
             (
                 Symbol::Constructor {
                     datatype,
@@ -3039,8 +3039,8 @@ impl Symbol {
                 },
             ) => {
                 *datatype == *other_datatype
-                    && same_sorts(fields.as_slice(), other_fields.as_slice())
-                    && same_names(selectors.as_slice(), other_selectors.as_slice())
+                    && same_list(fields.as_slice(), other_fields.as_slice())
+                    && same_list(selectors.as_slice(), other_selectors.as_slice())
             }
             (
                 Symbol::Selector {
@@ -3060,39 +3060,30 @@ impl Symbol {
 }
 
 /// Whether two lists hold one list of sorts.
-fn same_sorts(one: &[SortId], other: &[SortId]) -> bool /*@ named same @*/
-/*@
-    ensures
-        same == (one@ == other@),
-@*/ {
-    if one.len() != other.len() {
-        return false;
-    }
-    let mut at: usize = 0;
-    while at < one.len()
+/// What can be asked whether it is another: an id of an arena, which is no more than its number.
+trait OneOf: Sized {
+    /// Whether this is that one.
+    fn is_one_with(&self, other: &Self) -> bool /*@ named same @*/
     /*@
-        invariant
-            one@.len() == other@.len(),
-            at <= one@.len(),
-            forall|place: int| 0 <= place < at ==> #[trigger] one@[place] == other@[place],
-        decreases one@.len() - at,
-    @*/
-    {
-        let alike = match (one.get(at), other.get(at)) {
-            (Some(mine), Some(theirs)) => *mine == *theirs,
-            _ => false,
-        };
-        if !alike {
-            return false;
-        }
-        at = at.saturating_add(1);
-    }
-    /*@ proof { assert(one@ =~= other@); } @*/
-    true
+        ensures
+            same == (*self == *other),
+    @*/;
 }
 
-/// Whether two lists hold one list of names.
-fn same_names(one: &[NameId], other: &[NameId]) -> bool /*@ named same @*/
+impl OneOf for SortId {
+    fn is_one_with(&self, other: &Self) -> bool {
+        *self == *other
+    }
+}
+
+impl OneOf for NameId {
+    fn is_one_with(&self, other: &Self) -> bool {
+        *self == *other
+    }
+}
+
+/// Whether two lists of ids are one list.
+fn same_list<T: OneOf>(one: &[T], other: &[T]) -> bool /*@ named same @*/
 /*@
     ensures
         same == (one@ == other@),
@@ -3111,7 +3102,7 @@ fn same_names(one: &[NameId], other: &[NameId]) -> bool /*@ named same @*/
     @*/
     {
         let alike = match (one.get(at), other.get(at)) {
-            (Some(mine), Some(theirs)) => *mine == *theirs,
+            (Some(mine), Some(theirs)) => mine.is_one_with(theirs),
             _ => false,
         };
         if !alike {
@@ -8473,7 +8464,7 @@ impl Terms {
         /*@ proof { sort_ids_are_ordered(); } @*/
         let held = self.constructors.get(&datatype);
         let clashes = match held {
-            Some(existing) => !same_names(existing.as_slice(), names.as_slice()),
+            Some(existing) => !same_list(existing.as_slice(), names.as_slice()),
             None => false,
         };
         if clashes {
