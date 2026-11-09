@@ -34,15 +34,22 @@ pub(crate) struct Ask {
 }
 
 #[derive(Clone)]
-struct Seam(Arc<Mutex<Desk>>);
+struct Seam {
+    desk: Arc<Mutex<Desk>>,
+    door: Arc<EgressDoor>,
+}
 
 impl Seam {
     fn desk(&self) -> MutexGuard<'_, Desk> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.desk.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl NodeSeam for Seam {
+    fn door(&self) -> &EgressDoor {
+        &self.door
+    }
+
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a> {
         let ticket = {
             let mut desk = self.desk();
@@ -88,7 +95,7 @@ impl NodeSeam for Seam {
 /// One node's work, for as long as that node stays up.
 struct OnNode {
     seam: Seam,
-    work: NodeWork,
+    work: NodeWork<Seam>,
 }
 
 /// Every node's outside work in a run.
@@ -115,17 +122,19 @@ impl NodesWork {
 
     fn on_node(&mut self, node: u64, seed: u64, outside: &OutsideWork) -> &mut OnNode {
         self.on.entry(node).or_insert_with(|| {
-            let seam = Seam(Arc::new(Mutex::new(Desk {
-                next_ticket: 0,
-                asked: vec![],
-                answers: BTreeMap::new(),
-                now_ms: 0,
-                random: Schedule::stream(seed.wrapping_add(node), "effects"),
-            })));
             let client = Client::over(Box::new(outside.world.clone()));
-            let door = Arc::new(EgressDoor::new(client, &outside.doors, &[]));
+            let seam = Seam {
+                desk: Arc::new(Mutex::new(Desk {
+                    next_ticket: 0,
+                    asked: vec![],
+                    answers: BTreeMap::new(),
+                    now_ms: 0,
+                    random: Schedule::stream(seed.wrapping_add(node), "effects"),
+                })),
+                door: Arc::new(EgressDoor::new(client, &outside.doors, &[])),
+            };
             OnNode {
-                work: NodeWork::new(Arc::new(seam.clone()), door),
+                work: NodeWork::new(seam.clone()),
                 seam,
             }
         })
