@@ -15,8 +15,9 @@ use temper_sim::{Failure, Step};
 const ISSUER: &str = "https://operator.example/issuer";
 /// A disk with no room at all.
 const NO_ROOM: u64 = 0;
-/// Past the longest a node waits on an ask of the cluster's log at boot.
-const PAST_ANY_ASK_MS: u64 = 40_000;
+/// Past the longest a full disk stays full: four of the longest lease a seed can draw. A node waits less than this on
+/// an ask of the cluster's log at boot.
+const FULL_FOR_MS: u64 = 81_000;
 
 fn script(run: &mut Platform) -> Result<(), Failure> {
     let named = naming(ISSUER, keys(1));
@@ -26,7 +27,7 @@ fn script(run: &mut Platform) -> Result<(), Failure> {
         run.sim.apply(Step::FillDisk(node, Some(NO_ROOM)), &mut run.heard)?;
     }
     run.every_node_boots_after(PAST_ANY_LEASE_MS)?;
-    run.pass(PAST_ANY_ASK_MS)?;
+    run.pass(FULL_FOR_MS)?;
     let statuses = run.statuses(CLUSTER_LOG);
     let cannot_write = StartStatus::Failed {
         why: StartFailure::StoreCannotWrite,

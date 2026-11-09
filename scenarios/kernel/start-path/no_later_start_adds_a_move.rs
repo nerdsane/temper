@@ -100,8 +100,6 @@ fn nothing_moved(
     before: &BTreeMap<String, Vec<Row>>,
     restores_before: u64,
 ) -> Result<(), Failure> {
-    eprintln!("DEBUG phase {kind} at t={} up={:?} elapsed={}", run.sim.world().transition(), run.up(), run.sim.world().elapsed_ms());
-    for l in logs { eprintln!("DEBUG {l}: {:?} owner {:?}", run.statuses(l), run.sim.world().owner_epoch(l)); }
     match run.ask_log(logs[1], PlatformAction::ReadBinding, pair())? {
         PlatformReply::Found { fact, .. } if fact.get(&name(field::KEYS)) == Some(&keys(2)) => {}
         other => return run.fail(format!("after a {kind} the rotated binding reads {other:?}")),
@@ -134,6 +132,9 @@ fn a_roll(run: &mut Platform) -> Result<(), Failure> {
     for node in NODES {
         run.sim.apply(Step::Shutdown(node), &mut run.heard)?;
         run.pass(DRAIN_MS)?;
+        if run.up().contains(&node) {
+            run.sim.apply(Step::Crash(node), &mut run.heard)?;
+        }
         run.pass(PAST_ANY_LEASE_MS)?;
     }
     Ok(())

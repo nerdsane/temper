@@ -487,6 +487,7 @@ impl<M: MakesMachine> Run<M> {
             heard,
             seed,
             next_key: 0,
+            died: vec![],
         })
     }
 
@@ -623,7 +624,8 @@ impl<M: MakesMachine> Run<M> {
 
     /// Every node dies at once.
     pub fn every_node_dies(&mut self) -> Result<(), Failure> {
-        for node in self.up() {
+        self.died = self.up();
+        for node in self.died.clone() {
             self.sim.apply(Step::Crash(node), &mut self.heard)?;
         }
         Ok(())
@@ -633,7 +635,7 @@ impl<M: MakesMachine> Run<M> {
     /// has had a turn at recovering when this returns.
     pub fn every_node_boots_after(&mut self, down_ms: u64) -> Result<(), Failure> {
         self.sim.apply(Step::Advance(down_ms), &mut self.heard)?;
-        for node in NODES {
+        for node in self.died.clone() {
             self.sim.apply(Step::Boot(node), &mut self.heard)?;
         }
         Ok(())

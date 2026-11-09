@@ -72,7 +72,10 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     run.committed(OTHER_NODE, BESIDE, "Note")?;
 
     run.pass(FULL_FOR_MS)?;
-    run.sim.apply(Step::FillDisk(FULL_NODE, None), &mut run.heard)?;
+    // A node the faults lost for good has no disk to free.
+    if run.up().contains(&FULL_NODE) {
+        run.sim.apply(Step::FillDisk(FULL_NODE, None), &mut run.heard)?;
+    }
     let ended = run.ask(FULL_NODE, ON_THE_FULL_DISK, &body)?;
     if !matches!(ended.write_outcome(), Some(WriteOutcome::Committed { .. })) {
         return run.fail(format!(
