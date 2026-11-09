@@ -227,3 +227,15 @@ scenario=a_bad_row_fails_its_own_start seed=0 commit=2de9acf12874aa3942c7bab2c97
 
 scenario=a_read_of_no_control_actor_claims_nothing seed=0 commit=c2c12bb481a9d0a2a39beb3516a5231323adb8fe assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
 scenario=a_read_of_no_control_actor_claims_nothing seed=1 commit=c2c12bb481a9d0a2a39beb3516a5231323adb8fe assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
+The door read another actor's files as its own in the simulator (docs/DST-FINDINGS.md), on the simulator as it stood:
+
+scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=4812b81e05d2e7f886b54a7b9b706d4670ac6358 assertion=transition 110: a read on alone, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }, StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
+Again with the scenario as rustfmt writes it, at a commit that takes the fix out. The commit after next puts it back:
+
+scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=80db15dfca409b095165afbd57e8af9bf2e849f6 assertion=transition 110: a read on alone, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }, StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
+Again with each neighbour made before the faults' stretches, at a commit that takes the fix out. The commit after next puts it back:
+
+scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=334152254353594f7305beac7694e58c46ac2835 assertion=transition 110: a read on alone, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }, StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true

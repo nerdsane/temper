@@ -64,6 +64,7 @@ operator=https://operator.user-kmoh.invalid/ site=https://site.user-kmoh.invalid
 printf '%s\nk1\n%s\n%s\n' "$operator" "$ox" "$oy" >"$keys/operator-issuer"
 $token sign "$keys/operator.pem" k1 "$operator" platform operator >"$keys/platform.token"
 $token sign "$keys/site.pem" k1 "$site" records subject-una >"$keys/una.token"
+"$root/tools/first-run/node-keys.sh" "$keys"
 for who in platform una; do printf 'header = "Authorization: Bearer %s"\n' "$(cat "$keys/$who.token")" >"$keys/$who.conf"; done
 umask 022
 
@@ -73,7 +74,8 @@ start_node() { # <tag> <port> <data> [more args]
     local tag=$1 port=$2 data=$3; shift 3
     "$built/temper-serve" --listen ":$port" --bucket-endpoint "$endpoint" --bucket "$bucket" \
         --bucket-keys "$base/secrets/keys" --node "${node_id:-1}" --data "$data" --root-key "$keys/root" \
-        --platform-issuer "$keys/operator-issuer" "$@" >>"$base/out/node-$tag.log" 2>&1 &
+        --platform-issuer "$keys/operator-issuer" --messaging ":$((port + 1))" --node-authority "$keys/node-authority.pem" \
+        --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" "$@" >>"$base/out/node-$tag.log" 2>&1 &
     last_pid=$!
     echo "$last_pid" >>"$base/pids"
     echo "\$ temper-serve --listen :$port --node ${node_id:-1} --data ${data#$base/} ${*:+--app <the tally app>}   # life $tag, pid $last_pid"
