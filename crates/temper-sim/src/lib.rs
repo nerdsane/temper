@@ -65,6 +65,9 @@ const DELAYED_MS: u64 = 200;
 const WIDEST_SKEW_MS: u64 = 4_000;
 /// A scripted drive that takes more steps than this has wedged.
 const DRIVE_STEPS: usize = 20_000;
+/// While a disk is full, a tick of time gets this many steps. The runtime tries a commit the disk refuses again at
+/// once, with no time passing, so a drive there would never run out of steps.
+const STEPS_IN_A_TICK_ON_A_FULL_DISK: usize = 500;
 /// A fault's weight counts against this, per transition.
 const FAULT_ODDS: u32 = 10_000;
 /// While a holder stalls, time moves far more than usual until its lease has run out, and it wakes far
@@ -1165,16 +1168,33 @@ impl<M: MakesMachine> Sim<M> {
             let by = left.min(TICK_MS);
             left -= by;
             self.take(Step::Advance(by), scenario)?;
-            self.drive(scenario, mine, |_| false)?;
+            self.work_of_a_tick(scenario, mine)?;
             for node in nodes {
                 if self.cluster.booted(*node)
                     && !self.cluster.paused(*node)
                     && self.cluster.next_wakeup_ms(*node) == Some(0)
                 {
                     self.take(Step::Timer(*node), scenario)?;
-                    self.drive(scenario, mine, |_| false)?;
+                    self.work_of_a_tick(scenario, mine)?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// What moves along as a tick of time passes: all of it, or while a disk is full, as much as a tick holds.
+    fn work_of_a_tick(&mut self, scenario: &mut impl Scenario, allowed: impl Fn(&Step) -> bool) -> Result<(), Failure> {
+        if self.full.is_empty() {
+            return self.drive(scenario, allowed, |_| false).map(drop);
+        }
+        for _ in 0..STEPS_IN_A_TICK_ON_A_FULL_DISK {
+            let mut steps = self.work_steps();
+            steps.retain(&allowed);
+            if steps.is_empty() {
+                break;
+            }
+            let step = steps[self.pick.choose(steps.len())].clone();
+            self.take(step, scenario)?;
         }
         Ok(())
     }
