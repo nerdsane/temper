@@ -5,18 +5,22 @@
 //! no position, on the real machine under the real door, on every node, whatever the faults do. A guard that follows a
 //! reference its caller sets to another record of its actor is decided for that caller, before it runs: one who may
 //! not read that record hears the policy's refusal and not the guard's sentence, and no reply holds that record's value.
+//! The machine is the one every node runs, over the app as admission stores it, and who is in which group is what the
+//! app's owner gave on its control actor's log, which each node hears and decides under.
 use std::collections::BTreeSet;
 
 use temper_ir::values::Value;
 use temper_kernel::commit::{MoveReply, MoveRequest, RefusedFor};
 use temper_kernel::outcome::{FailureCode, ReadOutcome, ReadRequest};
-use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
+use temper_sim::{Event, Failure, Options, Request, Scenario, Schedule, Sim, World};
 
 use super::orders_under_a_door::{
     ADD_LINE, ANN, AUDITOR, CLERK, LINE, Node, ORDER, PEEK, PRICE, SECRET, STATUS, STRANGER, THE_LINE, THE_ORDER,
-    THE_PRICE, THE_TITLE, TITLE, add_the_line, name, open_the_order, peek, read,
+    THE_PRICE, THE_TITLE, TITLE, add_the_line, name, open_the_order, peek, read, serving, the_order,
+    the_owner_gives_its_grants,
 };
 use crate::Ending;
+use crate::grants::asked_until_answered;
 
 const WHO: [&str; 4] = [ANN, CLERK, AUDITOR, STRANGER];
 
@@ -126,7 +130,7 @@ impl Scenario for Door {
             _ => peek(who, self.keys),
         };
         Some(Request {
-            actor: THE_ORDER.to_owned(),
+            actor: the_order(),
             body,
         })
     }
@@ -151,17 +155,15 @@ impl Scenario for Door {
     }
 }
 
-/// One call, with no fault drawn, driven until it is answered.
+/// One call through a node's door, with no fault drawn, asked again with time passing until it is answered: a node
+/// decides nothing of this app until it has heard what its control actor's log holds of its grants.
 fn asked(sim: &mut Sim<Node>, door: &mut Door, body: &[u8]) -> Result<(), Failure> {
     door.answered = false;
-    let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
-    let from = up.first().copied().unwrap_or(1);
-    sim.send(from, THE_ORDER, body, door)?;
-    sim.drive(door, |_| true, |_| false)?;
-    Ok(())
+    asked_until_answered(sim, door, &the_order(), body)
 }
 
-fn script(sim: &mut Sim<Node>, door: &mut Door) -> Result<(), Failure> {
+fn script(sim: &mut Sim<Node>, door: &mut Door, seed: u64) -> Result<(), Failure> {
+    the_owner_gives_its_grants(sim, door, seed)?;
     asked(sim, door, &open_the_order())?;
     asked(sim, door, &add_the_line())?;
     for who in WHO {
@@ -175,11 +177,11 @@ fn script(sim: &mut Sim<Node>, door: &mut Door) -> Result<(), Failure> {
 
 pub fn run(seed: u64) -> Ending {
     let mut door = Door::default();
-    let mut sim = match Sim::<Node>::start(seed, Options::default(), &mut door) {
+    let mut sim = match Sim::<Node>::start(seed, serving(Options::default()), &mut door) {
         Ok(sim) => sim,
         Err(failure) => return Ending::failed(failure.trace, failure.message),
     };
-    let went = script(&mut sim, &mut door).and_then(|()| {
+    let went = script(&mut sim, &mut door, seed).and_then(|()| {
         let (reads, peeks) = (door.reads, door.peeks);
         if reads < 8 || peeks < 4 {
             return Err(Failure {
