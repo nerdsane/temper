@@ -42,7 +42,7 @@ use crate::commit::{CommitKey, CommitRecord, MoveRequest, WrittenRecord, append_
 use crate::keys::{KeyId, TenantKey, VaultKey};
 use crate::log::{Reader, commit_rows, put_count, put_text, read_value, write_value};
 use crate::outside::OutsideChange;
-use crate::presented::is_a_key_set;
+use crate::presentation::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
