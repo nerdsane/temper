@@ -15,6 +15,16 @@ theorem: each rests on no more than Lean's three standard axioms, `propext`, `Cl
 what Verus has proved so far, listed under "What Verus proves of the Rust", and past that, the comparison
 below, as far as it reaches.
 
+- **The Rust reader's S-expressions and words end, stay in their bounds and can't panic, and read by a stated
+  grammar** (Verus, in `crates/temper-check/src/checker/text.rs`, run by `checks/49-core-proofs`). `read_sexps_by` takes
+  exactly what the spec function `all_at` takes and reads what it reads, byte for byte. That it reads only that needs
+  nothing past the proof: the reader holds each word it cuts to the bytes it asked for, since Verus has no statement of
+  `str::get`. Only that it takes all the grammar does leans on `str::get` doing as it says (`cuts_right`). What a word
+  may be is stated the same way, each with its function: `plain_text`, `plain_word`, `number_word`, `number_in_range`,
+  `reserved_word`, `builtin_sort` and `solvers_function`. Those are claims about this code and that grammar. No proof
+  can say that cvc5 and Z3 read the grammar's language as this reader does, since neither is modelled. That stays
+  differential testing, over a language kept small enough to test: it is what "The Rust reader reads a question as cvc5
+  and Z3 do" below rests on.
 - **Every rule as Lean states it is sound.** Of the Rust table's 151 rows, 104 are data there and are
   generated into `Checker/Rules/Rows.lean` as that same data, each with a theorem `<row>_valid`.
   `Row.apply_is_sound` proves matching and building right once, for all of them. 46 are written by hand,

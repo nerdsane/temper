@@ -236,30 +236,96 @@ pub enum Quantifier {
 
 /*@ } @*/
 
+/*@ verus! { @*/
+
+/*@
+/// The operator a word of the language's text names.
+pub open spec fn op_named(word: Seq<char>) -> Option<Op> {
+    if word == "not"@ {
+        Some(Op::Not)
+    } else if word == "and"@ {
+        Some(Op::And)
+    } else if word == "or"@ {
+        Some(Op::Or)
+    } else if word == "=>"@ {
+        Some(Op::Implies)
+    } else if word == "xor"@ {
+        Some(Op::Xor)
+    } else if word == "="@ {
+        Some(Op::Eq)
+    } else if word == "distinct"@ {
+        Some(Op::Distinct)
+    } else if word == "ite"@ {
+        Some(Op::Ite)
+    } else if word == "+"@ {
+        Some(Op::Add)
+    } else if word == "-"@ {
+        Some(Op::Sub)
+    } else if word == "*"@ {
+        Some(Op::Mul)
+    } else if word == "<"@ {
+        Some(Op::Lt)
+    } else if word == "<="@ {
+        Some(Op::Le)
+    } else if word == ">"@ {
+        Some(Op::Gt)
+    } else if word == ">="@ {
+        Some(Op::Ge)
+    } else if word == "select"@ {
+        Some(Op::Select)
+    } else if word == "store"@ {
+        Some(Op::Store)
+    } else {
+        None
+    }
+}
+@*/
+
 impl Op {
     /// The operator a word of the language's text names. `-` names `Sub` here, and a reader that finds
     /// it with one argument means `Neg`.
-    pub fn named(word: &str) -> Option<Op> {
-        Some(match word {
-            "not" => Op::Not,
-            "and" => Op::And,
-            "or" => Op::Or,
-            "=>" => Op::Implies,
-            "xor" => Op::Xor,
-            "=" => Op::Eq,
-            "distinct" => Op::Distinct,
-            "ite" => Op::Ite,
-            "+" => Op::Add,
-            "-" => Op::Sub,
-            "*" => Op::Mul,
-            "<" => Op::Lt,
-            "<=" => Op::Le,
-            ">" => Op::Gt,
-            ">=" => Op::Ge,
-            "select" => Op::Select,
-            "store" => Op::Store,
-            _ => return None,
-        })
+    pub fn named(word: &str) -> Option<Op> /*@ named op @*/
+    /*@
+        ensures
+            op == op_named(word@),
+    @*/ {
+        if word == "not" {
+            Some(Op::Not)
+        } else if word == "and" {
+            Some(Op::And)
+        } else if word == "or" {
+            Some(Op::Or)
+        } else if word == "=>" {
+            Some(Op::Implies)
+        } else if word == "xor" {
+            Some(Op::Xor)
+        } else if word == "=" {
+            Some(Op::Eq)
+        } else if word == "distinct" {
+            Some(Op::Distinct)
+        } else if word == "ite" {
+            Some(Op::Ite)
+        } else if word == "+" {
+            Some(Op::Add)
+        } else if word == "-" {
+            Some(Op::Sub)
+        } else if word == "*" {
+            Some(Op::Mul)
+        } else if word == "<" {
+            Some(Op::Lt)
+        } else if word == "<=" {
+            Some(Op::Le)
+        } else if word == ">" {
+            Some(Op::Gt)
+        } else if word == ">=" {
+            Some(Op::Ge)
+        } else if word == "select" {
+            Some(Op::Select)
+        } else if word == "store" {
+            Some(Op::Store)
+        } else {
+            None
+        }
     }
 
     /// The word the language's text writes this operator with.
@@ -285,6 +351,8 @@ impl Op {
         }
     }
 }
+
+/*@ } @*/
 
 /*@ data { @*/
 
