@@ -10,7 +10,23 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 
 | Piece | What it is | What should call it | Unit | Route |
 |---|---|---|---|---|
+| `temper_api::Api`, `temper_io::listen::serve` | The first routes, and the way in. Scenarios run the one and `checks/44-listener` the other, and no program joins them. A node's `main` needs, none of it landed: a bucket it may build (`temper_s3::Bucket::new` takes the SDK's own config, which `checks/43-one-way-out` keeps out of kernel crates), the runtime in the root lock, an app's IR read back whole (S-EVOLVE-08), and `NodeFacts` over a real engine for `temper_host::pointers` | a node's `main`, by way of `temper-host`, since `checks/44-admission-out-of-serve` lets `temper-serve` name of the I/O crate only what reads the store | start-path, deploy-one-node, ir-encoding | yes |
 | `temper_host::Hosted` | Runs a machine on the runtime. Only the simulator hosts one, since `crates/temper-serve` does not exist, so all that follows has no process to run in | a node's `main` | start-path | yes |
+
+## What is thin on the first routes
+
+| What | Where it stands | Unit |
+|---|---|---|
+| A route holds no app's table, so a move's set is not held to its action's record, and its JSON is read with no type (`as_value`, not `from_json`). An input of an id or a sum type is refused by its schema | `crates/temper-api/src/json.rs`, `route.rs` | api-and-install |
+| A move is not asked of `CallerDoor::move_from`, so the door holds no permit for its kind; a machine under a policy decides it, and `MachineFrom<Notes>` runs under none | `crates/temper-api/src/lib.rs`, `heard_pointer_of_move` | authorized-door |
+| A claim is the pair's commit in the cluster's log and no more: no slot or attempt in its id, and nothing releases one whose binding can't commit. A tenant bound by its first door keeps the pair if it asks again under another key | `crates/temper-kernel/src/platform.rs`, `claim_pair` | unique-key-claims |
+| A platform log compares a key with its action and principal, not its params, so the API puts the body in the key: another body under one key is another move, not a typed conflict | `platform_key`, `PlatformMachine::handle` | idempotent-retries |
+| A bundle with a rule is refused once its rules have their verdicts, since `checks/44-admission-no-modes` holds that no run admits while its record names a step not run. A bundle with no rule and no module is admitted with its basis naming what has not run | `crates/temper-admission/src/gate.rs`, `NEXT_STEP_MISSING` | Sesh's ruling, then vacuity |
+| A new version over a deployed one is refused at the route, `evolution_check_not_landed`, stored records or none | `heard_pointer_of_proposal` | evolution-check |
+| A deploy's answer is asked for up to a limit, which is a bounded poll of one node, not a wait a node-local task hears (S-WORK-04) | `heard_deploy_answer` | api-and-install |
+| Who may propose is the installing owner and an agent for them under a managing binding: the owners in the control actor's grants, and a caller the served policy permits, have no read here | `Asked::owner_of`, `read_app_to_change` | policy grants |
+| Admission's store is named per app (`Admitting::store`), and nothing reads it, since no program runs admission for a node yet | `heard_proposed` | start-path, admission-binary |
+| An identity record comes with a person's first app, and not with a first move on an app another made | `heard_app` | caller-identity |
 
 ## On a node
 
