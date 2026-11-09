@@ -31,6 +31,7 @@
 //! the machine from the host, and a refused kernel move takes no declared path, is charged no budget and keeps
 //! no count (S-WORK-09).
 
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
@@ -39,6 +40,7 @@ use core::marker::PhantomData;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
+use temper_ir::kinds::action::Action;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
@@ -53,6 +55,7 @@ use crate::log::{
 };
 use crate::outcome::{ReadReply, ReadRequest};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
+use crate::policy::{Authority, PolicyAnswer, PolicyDoor, PolicyRequest};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 
 /*@ data { @*/
@@ -107,6 +110,20 @@ pub struct MoveRequest {
 }
 
 impl MoveRequest {
+    /// A caller's request, which asks one move and carries nothing else of its own: no key, no trace context and
+    /// no platform log read.
+    pub const fn new(action: Name, record: OpaqueId, input: Vec<(String, Value)>, principal: Principal) -> Self {
+        Self {
+            action,
+            record,
+            input,
+            principal,
+            key: String::new(),
+            trace_context: Vec::new(),
+            platform_positions: Vec::new(),
+        }
+    }
+
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'm'];
         put_text(self.action.as_str(), &mut out);
@@ -293,6 +310,13 @@ pub enum RefusedFor {
     CouldNotRun {
         why: String,
     },
+    /// The app's policy decided, and it did not permit (S-POLICY-02).
+    PolicyRefused,
+    /// The app's policy could not decide: an evaluation error or an exhausted budget. It is distinct from a
+    /// refusal, and never a permit (S-AUTH-11).
+    EngineError {
+        why: String,
+    },
 }
 
 /*@ } @*/
@@ -335,6 +359,8 @@ impl RefusedFor {
             Self::RuleUnreadable { rule, why } => (b'R', Some(rule), Some(why)),
             Self::EffectCannotApply { effect } => (b'E', Some(effect), None),
             Self::CouldNotRun { why } => (b'f', None, Some(why)),
+            Self::PolicyRefused => (b'p', None, None),
+            Self::EngineError { why } => (b'P', None, Some(why)),
         };
         out.push(tag);
         if let Some(name) = name {
@@ -367,6 +393,8 @@ impl RefusedFor {
             },
             b'E' => Self::EffectCannotApply { effect: reader.name()? },
             b'f' => Self::CouldNotRun { why: reader.text()? },
+            b'p' => Self::PolicyRefused,
+            b'P' => Self::EngineError { why: reader.text()? },
             _ => {
                 return Err(InputError::Malformed {
                     reading: "why a move was refused",
@@ -1106,11 +1134,43 @@ pub struct Serving {
 pub struct MoveMachine {
     table: TransitionTable,
     serving: Serving,
+    door: Option<UnderPolicy>,
+}
+
+/// The door a machine's moves pass through, and the grants it reads.
+#[derive(Debug)]
+struct UnderPolicy {
+    door: Box<dyn PolicyDoor>,
+    authority: Authority,
 }
 
 impl MoveMachine {
     pub const fn new(table: TransitionTable, serving: Serving) -> Self {
-        Self { table, serving }
+        Self {
+            table,
+            serving,
+            door: None,
+        }
+    }
+
+    /// Every move of this machine goes through this door, under these grants.
+    #[must_use]
+    pub fn under_policy(mut self, door: Box<dyn PolicyDoor>, authority: Authority) -> Self {
+        self.door = Some(UnderPolicy { door, authority });
+        self
+    }
+
+    /// Does the app's policy let this move go on?
+    fn ask_policy(&self, one: &Move, action: &Action, records: &ActorRecords, moved: &Moved) -> Result<(), RefusedFor> {
+        let Some(under) = &self.door else {
+            return Ok(());
+        };
+        let request = PolicyRequest::for_move(one, action, records, moved, &under.authority);
+        match under.door.decide(&request) {
+            PolicyAnswer::Permit => Ok(()),
+            PolicyAnswer::Refuse => Err(RefusedFor::PolicyRefused),
+            PolicyAnswer::EngineError { why } => Err(RefusedFor::EngineError { why }),
+        }
     }
 }
 
@@ -1168,7 +1228,10 @@ impl MoveMachine {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
             StepOutcome::Applied(moved) => match timer_changes(moved.follow_ons()) {
                 Err(timer) => Err(RefusedFor::EffectCannotApply { effect: timer.clone() }),
-                Ok(_) => Ok(moved),
+                Ok(_) => {
+                    self.ask_policy(&one, declared, records, &moved)?;
+                    Ok(moved)
+                }
             },
         }
     }
@@ -1405,13 +1468,14 @@ impl ActorMachine for MoveMachine {
     /// A timer's payload is the move it fires, and the row that move commits spends the timer's arming. It
     /// fires only under G-LIVE and G-DUE, read here in the transaction of its own commit, so it may come any
     /// number of times and each arming fires once (S-WORK-02). A timer the log never armed has no arming to
-    /// check, which no commit can leave set: only a fixture that hands a move through the seam does that.
+    /// check, which no commit can leave set: only a fixture that hands a move through the seam does that, under
+    /// a name no declaration need hold.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
         let request = MoveRequest::from_bytes(&timer.payload)?;
-        let fired = Name::parse(&timer.name)?;
+        let fired = Name::parse(&timer.name).ok();
         let log = LogSoFar::read(self.table.app(), txn)?;
-        if log.ever_armed.contains(&fired) {
-            let Some(armed) = log.live_arming(&fired, &request) else {
+        if let Some(armed_name) = fired.as_ref().filter(|name| log.ever_armed.contains(*name)) {
+            let Some(armed) = log.live_arming(armed_name, &request) else {
                 return Ok(());
             };
             // Commit time is what the due check reads, and this clock may have stepped back since the host
@@ -1422,7 +1486,7 @@ impl ActorMachine for MoveMachine {
                 return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
             }
         }
-        self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;
+        self.commit_move(log.next_position, log, &request, Cause::TimerFire, fired.as_ref(), txn)?;
         Ok(())
     }
 

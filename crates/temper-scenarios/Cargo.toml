@@ -10,5 +10,6 @@ publish.workspace = true
 temper-egress = { path = "../temper-egress" }
 temper-ir = { path = "../temper-ir" }
 temper-kernel = { path = "../temper-kernel" }
+temper-policy = { path = "../temper-policy" }
 temper-sim = { path = "../temper-sim" }
 temper-step = { path = "../temper-step" }

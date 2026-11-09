@@ -116,6 +116,16 @@ pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
                     position,
                 },
             },
+            // The policy could not decide, which says nothing of the move and is no refusal (S-AUTH-11).
+            Ok((
+                MoveReply::Refused {
+                    reason: RefusedFor::EngineError { .. },
+                },
+                position,
+            )) => WriteOutcome::Failed {
+                code: FailureCode::PolicyEngine,
+                reflects: reflects(position),
+            },
             Ok((MoveReply::Refused { reason }, position)) => WriteOutcome::Refused {
                 reason,
                 reflects: reflects(position),
