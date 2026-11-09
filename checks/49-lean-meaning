@@ -9,6 +9,8 @@
 # Exit 1 means the two meanings differ or a planted bug went unseen, and exit 2 means this could not run.
 # covers = ["C-12"]
 # route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/lean-meaning", "proofs/lean/translation", "crate:temper-ir", "crate:temper-step", "crate:temper-check", ".cargo", "outside:/home/user/opt/lean-4.34.0-linux"]
 set -uo pipefail
 
 # A workspace keeps Lean under ~/opt, beside its other tools, and the laptop where it first landed.

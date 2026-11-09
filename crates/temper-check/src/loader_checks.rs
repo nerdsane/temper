@@ -155,6 +155,9 @@ pub enum Problem {
     TwoRoutesOnOnePath(Name),
     /// This name is a key handle's and not what it is used as, or the other way round.
     WrongKindOfDoor(Name),
+    /// A move hands this personal field's value to this door, whose destination is not declared to carry personal data
+    /// (S-LOG-08).
+    PersonalValueByAnUndeclaredDoor { action: Name, field: Name },
     /// A calling module's contract names a streamed destination (S-DOOR-13).
     StreamedInCallingContract(Name),
     /// A spec writes a value only the kernel knows.
@@ -1416,6 +1419,26 @@ fn check_doors(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
             Door::KeyHandle(handle) => check_key_handle(app, handle)?,
             Door::Destination(destination) => check_destination(destination, ceilings)?,
             Door::Mark(mark) => check_door_mark(app, mark)?,
+        }
+    }
+    check_personal_flows(app)
+}
+
+/// A personal value goes out only through a door whose destination is declared to carry it (S-LOG-08, S-DOOR-07).
+fn check_personal_flows(app: &App) -> Result<(), LoaderRefusal> {
+    let declared = |named: &Name| {
+        app.doors.iter().any(|door| {
+            matches!(door, Door::Destination(destination)
+                if destination.name == *named && destination.may_carry_personal_data)
+        })
+    };
+    for flow in sheet_reads::personal_flows(app) {
+        if !declared(flow.destination) {
+            let problem = Problem::PersonalValueByAnUndeclaredDoor {
+                action: flow.action.clone(),
+                field: flow.field.clone(),
+            };
+            return refuse(Kind::Door, flow.destination, problem);
         }
     }
     Ok(())
