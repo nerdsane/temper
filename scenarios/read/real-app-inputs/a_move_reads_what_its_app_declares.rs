@@ -61,7 +61,9 @@ fn cases() -> Vec<(&'static str, &'static str, Value)> {
         |slot: Value| Value::Record(BTreeMap::from([(name("shelf"), text("top")), (name("slot"), slot)]).into());
     vec![
         ("says", r#""a \"quoted\" word""#, text(r#"a "quoted" word"#)),
-        ("aside", r#""None""#, none()),
+        // A person who types None keeps it, in an option of text. In any other option it is the table's `None`.
+        ("aside", r#""None""#, some(text("None"))),
+        ("also_tag", r#""None""#, none()),
         ("aside", r#"{"Some":"a word"}"#, some(text("a word"))),
         ("count", r#""None""#, none()),
         ("count", r#"{"Some":7}"#, some(int(7))),
@@ -156,7 +158,7 @@ fn script(world: &mut World<SampleNode>, seed: u64) -> Result<(), Stop> {
     let amend = move_path(&app, NOTE, "left-out", "amend");
     for (body, wanted) in [
         (r#"{"aside":{"Some":"a word"}}"#, some(text("a word"))),
-        (r#"{"aside":"None"}"#, none()),
+        (r#"{"aside":"None"}"#, some(text("None"))),
         (r#"{"aside":{"Some":"another"}}"#, some(text("another"))),
         ("{}", none()),
     ] {

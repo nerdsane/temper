@@ -43,8 +43,12 @@ const DOOMED_NOTES: u64 = 3;
 const ROUNDS: usize = 48;
 const CHOSEN_A_ROUND: usize = 4;
 
-/// What a look must reach per run: past a run at the low end of two hundred seeds, and short of the worst three
-/// together, so that a seed below it takes another seed and a real fall fails.
+/// A look runs at most this many seeds. Sesh's ruling on finding 43: with these floors as they stand, a look of 3 fails
+/// on a run of low seeds by chance, and replayed over 1,000 seeds a look of 5 meets none.
+const MOST_SEEDS: u64 = 5;
+
+/// What a look must reach per run: past a run at the low end of two hundred seeds, and short of the worst few together,
+/// so that a seed below it takes another seed and a real fall fails.
 const ANSWERED: u64 = 280;
 const RECEIPTS: u64 = 150;
 const KILLED_IN_RECOVERY: u64 = 9;
@@ -307,6 +311,7 @@ pub fn run(seed: u64) -> Ending {
         rounds: ROUNDS,
         between_rounds: a_host_chooses,
         watch_ms: WATCHED_MS,
+        most_seeds: MOST_SEEDS,
     };
     look_besides::<Tickets, _, NamesItsNextDue>(seed, load, &besides, every_arming_ended, enough)
 }

@@ -1084,6 +1084,7 @@ pub enum Kept {
     InList,
     InSet,
     InMap,
+    InMapValue,
     InRecord,
     InSum,
 }
@@ -1120,6 +1121,11 @@ pub fn stored_reference(kept: Kept) -> App {
                 Expr::Unary(UnaryOp::Keys, Box::new(what_it_keeps())),
                 this_invoice(),
             ),
+        ),
+        Kept::InMapValue => (
+            Type::Map(Box::new(Type::Bool), Box::new(invoice_id())),
+            Expr::MakeMap(vec![(truth(true), given())]),
+            is_it(binary(BinaryOp::Get, what_it_keeps(), truth(true))),
         ),
         Kept::InRecord => (
             Type::Record([(name("of"), invoice_id())].into()),
@@ -1312,6 +1318,79 @@ pub fn sees_only_itself() -> App {
             "at_most_one_is_paid",
             Expr::Unary(UnaryOp::Not, Box::new(some_two)),
         )],
+        vec![],
+    )
+}
+
+/// A job's first move makes a call, whose every outcome goes on to `settle`, and only that answer settles a job. So a
+/// job is absent, waiting on a call of its own or settled, and a call waits on the record that made it. Its rule reads
+/// two actors, so no check inside one transaction can read it, and only exploring finds that it is false. It reads as
+/// `tla/asked.tla` does.
+pub fn asked() -> App {
+    let job = record("Job", None, &["Waiting", "Settled"], vec![]);
+    let stamp = record("Stamp", None, &["Open"], vec![]);
+    let open_stamp = Action {
+        effects: vec![set_status("Open")],
+        ..action("open_stamp", "Stamp", Sources::Absent)
+    };
+    let settles = || Some(name("settle"));
+    let begin = Action {
+        effects: vec![set_status("Waiting")],
+        follow_ons: vec![FollowOn::ModuleCall {
+            module: name("scorer"),
+            input: truth(true),
+            paths: OutcomePaths {
+                applied: settles(),
+                failed: settles(),
+                unknown: settles(),
+                refused: settles(),
+            },
+        }],
+        ..action("begin", "Job", Sources::Absent)
+    };
+    let settle = Action {
+        guard: vec![only_by(Cause::ModuleAnswer)],
+        effects: vec![set_status("Settled")],
+        ..action("settle", "Job", from(&["Waiting"]))
+    };
+    let settled_has_a_stamp = binary(
+        BinaryOp::Implies,
+        some_row_is("Job", "j", &["Settled"]),
+        some_row_is("Stamp", "s", &["Open"]),
+    );
+    app(
+        vec![job, stamp],
+        vec![begin, settle, open_stamp],
+        vec![cross("settled_has_a_stamp", settled_has_a_stamp)],
+        vec![],
+    )
+}
+
+/// Two types with nothing between them, and an action with more assignments than the other does: 2 to the 4 of them.
+/// A rule on one type runs only that type's actions.
+pub fn unconnected() -> App {
+    let small = record("Small", None, &["Open"], vec![]);
+    let big = record("Big", None, &["Open"], vec![]);
+    let open_small = Action {
+        effects: vec![set_status("Open")],
+        ..action("open_small", "Small", Sources::Absent)
+    };
+    let open_big = Action {
+        input: InputSchema {
+            keys: ["one", "two", "three", "four"]
+                .map(|key| caller_key(key, Type::Bool))
+                .to_vec(),
+        },
+        effects: vec![set_status("Open")],
+        ..action("open_big", "Big", Sources::Absent)
+    };
+    app(
+        vec![small, big],
+        vec![open_small, open_big],
+        vec![
+            cross("smalls_are_small", over_rows(BindOp::ForAll, "Small", "s", truth(true))),
+            cross("bigs_are_big", over_rows(BindOp::ForAll, "Big", "b", truth(true))),
+        ],
         vec![],
     )
 }
