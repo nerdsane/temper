@@ -2303,7 +2303,7 @@ fn finish_hook<A: Actor>(
                 Done::BuildFailed {
                     work,
                     activation,
-                    error,
+                    error: run::hook_panicked(&error),
                 },
             );
             None
