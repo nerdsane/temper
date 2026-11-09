@@ -75,7 +75,7 @@ impl Presented {
             return false;
         };
         let (true, Some(key), Ok(signature)) = (
-            same_text(algorithm, algorithm),
+            same_text(algorithm, ALGORITHM),
             verifying_key_in(key),
             Signature::from_slice(&self.signature),
         ) else {

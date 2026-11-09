@@ -1077,7 +1077,6 @@ impl Asked<'_> {
         a_key_set(keys)?;
         let mut fields = binding.clone();
         fields.insert(word_name(field::KEYS)?, keys.clone());
-        fields.remove(&word_name(field::APP)?);
         Ok(Decided::moved(vec![written(fact::BINDING, id, fields)?]))
     }
 
