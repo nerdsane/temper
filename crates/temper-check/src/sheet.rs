@@ -723,12 +723,16 @@ fn secrets_shown(app: &App) -> Vec<SecretShown> {
                     destination,
                     header,
                     prefix,
-                } => format!("header {header} of {destination}, behind \"{prefix}\""),
+                } => format!("header {header} of {}, behind \"{prefix}\"", destination.as_str()),
                 KeyPlace::BasicPasswordOf { destination, user } => {
-                    format!("basic-auth password of {destination}, as {user}")
+                    format!("basic-auth password of {}, as {user}", destination.as_str())
                 }
-                KeyPlace::JsonFieldOf { destination, field } => format!("JSON field {field} of {destination}"),
-                KeyPlace::FormFieldOf { destination, field } => format!("form field {field} of {destination}"),
+                KeyPlace::JsonFieldOf { destination, field } => {
+                    format!("JSON field {field} of {}", destination.as_str())
+                }
+                KeyPlace::FormFieldOf { destination, field } => {
+                    format!("form field {field} of {}", destination.as_str())
+                }
             },
         }),
         Door::Route(_) | Door::Destination(_) | Door::Mark(_) => None,
