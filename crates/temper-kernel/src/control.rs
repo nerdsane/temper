@@ -808,8 +808,8 @@ impl Control<'_> {
 
     /// Whether its node can find this bundle of this app, beyond what it was started with.
     fn can_load(&self, bundle: &str) -> bool {
-        let app = self.app.as_ref();
-        app.is_some_and(|app| self.given.table_of(app, bundle).is_some())
+        let table = self.app.as_ref().and_then(|app| self.given.table_of(app, bundle));
+        matches!(table, Some(Ok(_)))
     }
 
     /// Whether the barrier has answered this deploy on this node. If not, this says someone is waiting.

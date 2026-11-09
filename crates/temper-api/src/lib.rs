@@ -34,6 +34,7 @@ mod refusal;
 mod route;
 mod status;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use temper_ir::encoding::write_u64;
@@ -403,6 +404,7 @@ enum At {
     },
     PointerToServe {
         serving: Box<Serving>,
+        actors: String,
     },
     AppToAuthorize {
         authorizing: Box<Authorizing>,
@@ -855,16 +857,24 @@ fn page_answer(page: &HistoryPage, bundle: &str) -> Option<ApiAnswer> {
 }
 
 /// One bundle's IR, as what generates its API reads it, and the verdict that lets it serve.
+#[derive(Clone)]
 struct Held {
     app: App,
     verdict: Option<VerdictRecord>,
 }
 
+/// Where an API finds a bundle deployed since its program started.
+pub trait FindsBundles: Send + Sync {
+    /// The admitted IR of this bundle of the app whose actors' names start with this, and the verdict that lets it serve.
+    fn found(&self, actors: &str, bundle: &str) -> Option<(App, Option<VerdictRecord>)>;
+}
+
 /// The API of one cluster. It holds nothing about a request between its turns, and of what it serves only the IR of each
-/// bundle its program was started with.
+/// bundle its program was started with, and where it finds any others.
 pub struct Api {
     door: CallerDoor,
     held: BTreeMap<String, Held>,
+    finds: Option<Box<dyn FindsBundles>>,
 }
 
 impl Api {
@@ -872,7 +882,22 @@ impl Api {
         Self {
             door: CallerDoor::new(root_key),
             held: BTreeMap::new(),
+            finds: None,
         }
+    }
+
+    /// A bundle this program was not started with is found here.
+    pub fn find_others_in(&mut self, finds: Box<dyn FindsBundles>) {
+        self.finds = Some(finds);
+    }
+
+    /// The IR of this bundle of the app whose actors' names start with this, as it is held or as it can be found.
+    fn held_of(&self, actors: &str, bundle: &str) -> Option<Cow<'_, Held>> {
+        if let Some(held) = self.held.get(bundle) {
+            return Some(Cow::Borrowed(held));
+        }
+        let (app, verdict) = self.finds.as_ref()?.found(actors, bundle)?;
+        Some(Cow::Owned(Held { app, verdict }))
     }
 
     /// This program serves this bundle's admitted IR, as what the verdict says lets it (C-15), so an app under it has a
@@ -1461,7 +1486,9 @@ impl Api {
             At::Reading { actor, bundle, ask } => Self::heard_read(reply, &actor, &bundle, &ask),
             At::ReadingHistory { actor, bundle } => Self::heard_history(reply, &actor, &bundle),
             At::AppToServe { serving } => Self::heard_app_to_serve(platform_reply(reply), serving),
-            At::PointerToServe { serving } => self.heard_pointer_to_serve(control_reply(reply), &serving),
+            At::PointerToServe { serving, actors } => {
+                self.heard_pointer_to_serve(control_reply(reply), &serving, &actors)
+            }
             At::AppToAuthorize { authorizing } => Self::heard_app_to_authorize(platform_reply(reply), authorizing),
             At::PointerToAuthorize { authorizing, actors } => {
                 Self::heard_pointer_to_authorize(control_reply(reply), authorizing, actors)
@@ -1843,8 +1870,9 @@ impl Api {
 
     /// What the version serving refuses of this move for what it says, whichever key it holds: an action that belongs to
     /// another set, whose id would then name a record in another's actor, and one no statement permits to a request.
-    fn refused_by_version(&self, bundle: &str, moving: &Moving) -> Option<&'static str> {
-        let app = &self.held.get(bundle)?.app;
+    fn refused_by_version(&self, actors: &str, bundle: &str, moving: &Moving) -> Option<&'static str> {
+        let held = self.held_of(actors, bundle)?;
+        let app = &held.app;
         let declared = app.action(&moving.action)?;
         if declared.record != moving.set {
             return Some("action_of_another_set");
@@ -1866,7 +1894,7 @@ impl Api {
         };
         let bare = moving.actor.clone();
         let actor = format!("{actors}{}", bare.as_str());
-        let by_version = self.refused_by_version(&bundle, &moving);
+        let by_version = self.refused_by_version(actors, &bundle, &moving);
         let Moving {
             principal,
             read,
@@ -1974,7 +2002,7 @@ impl Api {
             Ok(pointer) => pointer,
             Err(turn) => return turn,
         };
-        let refused_here = self.read_refused_by_version(&bundle, &reading);
+        let refused_here = self.read_refused_by_version(actors, &bundle, &reading);
         if let Some(refusal) = refused_here {
             let answered = Self::of_a_read(refusal, reading.pinned.as_deref(), &bundle);
             return done(under_bundle(answered, &bundle));
@@ -2019,8 +2047,8 @@ impl Api {
 
     /// What the version serving refuses of a read for what it declares. With no IR held, a read that asks anything of it
     /// goes no further.
-    fn read_refused_by_version(&self, bundle: &str, reading: &Reading) -> Option<ApiAnswer> {
-        let Some(held) = self.held.get(bundle) else {
+    fn read_refused_by_version(&self, actors: &str, bundle: &str, reading: &Reading) -> Option<ApiAnswer> {
+        let Some(held) = self.held_of(actors, bundle) else {
             return (!reading.ask.is_plain()).then(|| refused(Status::Refused, "description_not_held"));
         };
         let Some(record) = held.app.record(&reading.set) else {
@@ -2150,25 +2178,28 @@ impl Api {
             Err(turn) => return turn,
         };
         serving.owner = field_of(&fact, field::INSTALLING_OWNER).cloned();
-        let at = At::PointerToServe { serving };
+        let at = At::PointerToServe {
+            serving,
+            actors: actors.clone(),
+        };
         Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &ControlRequest::Pointer, at)
     }
 
     /// What a route under an app's path answers from the IR of what the app serves.
-    fn heard_pointer_to_serve(&self, reply: Option<ControlReply>, serving: &Serving) -> Turn {
+    fn heard_pointer_to_serve(&self, reply: Option<ControlReply>, serving: &Serving, actors: &str) -> Turn {
         let (bundle, _) = match deployed_pointer(reply) {
             Ok(pointer) => pointer,
             Err(turn) => return turn,
         };
-        let answered = self.served(serving, &bundle);
+        let answered = self.served(serving, actors, &bundle);
         done(under_bundle(answered, &bundle))
     }
 
-    fn served(&self, serving: &Serving, bundle: &str) -> ApiAnswer {
+    fn served(&self, serving: &Serving, actors: &str, bundle: &str) -> ApiAnswer {
         if let OfApp::NotServedYet { what } = &serving.asked {
             return refused_naming(Status::Unavailable, "not_served_yet", what);
         }
-        let Some(held) = self.held.get(bundle) else {
+        let Some(held) = self.held_of(actors, bundle) else {
             return refused(Status::Unavailable, "description_not_held");
         };
         let id = serving.app.as_value_text();
@@ -2182,7 +2213,7 @@ impl Api {
                 let document = openapi(&held.app, &id, bundle);
                 document_or_unavailable(PYTHON_TYPE, document.as_ref().and_then(client_from))
             }
-            OfApp::Described(Describing::Sheet) => Self::sheet_answer(held, serving),
+            OfApp::Described(Describing::Sheet) => Self::sheet_answer(&held, serving),
             OfApp::List { set, ask, pinned } => Self::list_answer(&held.app, set, ask, pinned.as_deref(), bundle),
             OfApp::NotServedYet { what } => refused_naming(Status::Unavailable, "not_served_yet", what),
         }

@@ -1955,10 +1955,19 @@ impl MoveMachine {
     }
 
     /// From here on this serves what the app's pointer names at this position, with this table if that is another
-    /// bundle than the one it serves.
-    pub(crate) fn serve_under(&mut self, serving: Serving, table: Option<TransitionTable>) {
+    /// bundle than the one it serves. The door was made over the old table, so it goes with it: a door left behind is
+    /// the old bundle's forbid deciding on (S-POLICY-01, L2-112).
+    pub(crate) fn serve_under(
+        &mut self,
+        serving: Serving,
+        table: Option<TransitionTable>,
+        (doors, running): (&impl MakesDoors, &RunningScope),
+    ) {
         if let Some(table) = table {
             self.table = table;
+            if let (Some(under), RunningScope::Actor(actor)) = (&mut self.door, running) {
+                under.door = Box::new(doors.door_of(self.table.app(), &actor.app()));
+            }
         }
         self.serving = serving;
     }

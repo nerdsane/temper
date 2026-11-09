@@ -4,7 +4,6 @@
 
 pub mod door;
 pub mod node;
-pub mod pointers;
 pub mod scope;
 
 use core::future::poll_fn;
@@ -24,6 +23,7 @@ use crate::pointers::board_key;
 use crate::scope::{name_under, running_scope};
 
 pub mod node_task;
+pub mod pointers;
 
 /// A machine as the runtime sees it, made by what `M` says.
 pub struct Hosted<M: temper_kernel::MakesMachine> {

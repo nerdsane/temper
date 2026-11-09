@@ -249,13 +249,13 @@ impl ActorMachine for ServedMachine {
         &mut self,
         row: Option<&[u8]>,
         given: &NodeBundles,
-        _doors: &impl MakesDoors,
+        doors: &impl MakesDoors,
         running: Option<&RunningScope>,
     ) -> Result<(), MachineError> {
-        let Some(actor) = (match running {
-            Some(RunningScope::Actor(actor)) if self.follows && !is_control_actor(running) => Some(actor),
-            _ => None,
-        }) else {
+        let (Some(running), true) = (running, self.follows && !is_control_actor(running)) else {
+            return Ok(());
+        };
+        let RunningScope::Actor(actor) = running else {
             return Ok(());
         };
         let row = row.ok_or_else(|| MachineError(String::from("this node has not read its app's pointer")))?;
@@ -263,11 +263,11 @@ impl ActorMachine for ServedMachine {
         if let Some(moves) = &mut self.moves
             && moves.serving().bundle == serving.bundle
         {
-            moves.serve_under(serving, None);
+            moves.serve_under(serving, None, (doors, running));
             return Ok(());
         }
         match (given.table_of(&actor.app(), &serving.bundle), &mut self.moves) {
-            (Some(Ok(table)), Some(moves)) => moves.serve_under(serving, Some(table)),
+            (Some(Ok(table)), Some(moves)) => moves.serve_under(serving, Some(table), (doors, running)),
             (Some(Ok(table)), None) => {
                 self.unreadable = None;
                 self.moves = Some(MoveMachine::new(table, serving));
