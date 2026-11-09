@@ -85,7 +85,8 @@ struct Compiled {
 
 impl Compiled {
     /// Each statement of the bundle under the name what it says gives it in this scope, so two that say the same
-    /// thing are one (S-POLICY-01).
+    /// thing are one to Cedar (S-POLICY-01). Each still weighs what it would, so a bundle's repeats spend its budget
+    /// and can't carry a request past the ceiling.
     fn of(app: &App, serving_in: &str) -> Result<Self, Undecided> {
         let types = Types::new().ok_or(Undecided::TypesUnread)?;
         let mut set = cedar::PolicySet::new();
@@ -93,14 +94,13 @@ impl Compiled {
         let mut named = BTreeSet::new();
         for statement in &app.policy.statements {
             let name = statement_name(serving_in, statement);
-            if !named.insert(name.clone()) {
-                continue;
-            }
             let unbuilt = |_| Undecided::StatementUnbuilt { name: name.clone() };
             let (policy, weight) = policy_of(&types, app, &name, statement).map_err(unbuilt)?;
-            set.add_static(policy)
-                .map_err(|_| Undecided::StatementUnbuilt { name: name.clone() })?;
             weights.push(weight);
+            if named.insert(name.clone()) {
+                set.add_static(policy)
+                    .map_err(|_| Undecided::StatementUnbuilt { name: name.clone() })?;
+            }
         }
         Ok(Self { types, set, weights })
     }
