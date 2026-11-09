@@ -236,32 +236,102 @@ pub enum Quantifier {
 
 /*@ } @*/
 
+/*@ verus! { @*/
+
+/*@
+/// What `Op::named` reads, and `OPS` in `translate/rows_from_table.py`.
+pub open spec fn op_named(word: Seq<char>) -> Option<Op> {
+    if word == "not"@ {
+        Some(Op::Not)
+    } else if word == "and"@ {
+        Some(Op::And)
+    } else if word == "or"@ {
+        Some(Op::Or)
+    } else if word == "=>"@ {
+        Some(Op::Implies)
+    } else if word == "xor"@ {
+        Some(Op::Xor)
+    } else if word == "="@ {
+        Some(Op::Eq)
+    } else if word == "distinct"@ {
+        Some(Op::Distinct)
+    } else if word == "ite"@ {
+        Some(Op::Ite)
+    } else if word == "+"@ {
+        Some(Op::Add)
+    } else if word == "-"@ {
+        Some(Op::Sub)
+    } else if word == "*"@ {
+        Some(Op::Mul)
+    } else if word == "<"@ {
+        Some(Op::Lt)
+    } else if word == "<="@ {
+        Some(Op::Le)
+    } else if word == ">"@ {
+        Some(Op::Gt)
+    } else if word == ">="@ {
+        Some(Op::Ge)
+    } else if word == "select"@ {
+        Some(Op::Select)
+    } else if word == "store"@ {
+        Some(Op::Store)
+    } else {
+        None
+    }
+}
+@*/
+
 impl Op {
     /// The operator a word of the language's text names. `-` names `Sub` here, and a reader that finds
     /// it with one argument means `Neg`.
-    pub fn named(word: &str) -> Option<Op> {
-        Some(match word {
-            "not" => Op::Not,
-            "and" => Op::And,
-            "or" => Op::Or,
-            "=>" => Op::Implies,
-            "xor" => Op::Xor,
-            "=" => Op::Eq,
-            "distinct" => Op::Distinct,
-            "ite" => Op::Ite,
-            "+" => Op::Add,
-            "-" => Op::Sub,
-            "*" => Op::Mul,
-            "<" => Op::Lt,
-            "<=" => Op::Le,
-            ">" => Op::Gt,
-            ">=" => Op::Ge,
-            "select" => Op::Select,
-            "store" => Op::Store,
-            _ => return None,
-        })
+    pub fn named(word: &str) -> Option<Op> /*@ named op @*/
+    /*@
+        ensures
+            op == op_named(word@),
+    @*/ {
+        if word == "not" {
+            Some(Op::Not)
+        } else if word == "and" {
+            Some(Op::And)
+        } else if word == "or" {
+            Some(Op::Or)
+        } else if word == "=>" {
+            Some(Op::Implies)
+        } else if word == "xor" {
+            Some(Op::Xor)
+        } else if word == "=" {
+            Some(Op::Eq)
+        } else if word == "distinct" {
+            Some(Op::Distinct)
+        } else if word == "ite" {
+            Some(Op::Ite)
+        } else if word == "+" {
+            Some(Op::Add)
+        } else if word == "-" {
+            Some(Op::Sub)
+        } else if word == "*" {
+            Some(Op::Mul)
+        } else if word == "<" {
+            Some(Op::Lt)
+        } else if word == "<=" {
+            Some(Op::Le)
+        } else if word == ">" {
+            Some(Op::Gt)
+        } else if word == ">=" {
+            Some(Op::Ge)
+        } else if word == "select" {
+            Some(Op::Select)
+        } else if word == "store" {
+            Some(Op::Store)
+        } else {
+            None
+        }
     }
+}
 
+/*@ } @*/
+
+impl Op {
     /// The word the language's text writes this operator with.
     pub fn word(self) -> &'static str {
         match self {
@@ -1886,6 +1956,41 @@ impl Terms {
     /// How many monomials a polynomial of a proof step may have.
     pub fn monomials(&self) -> Limit<Count> {
         self.limits.monomials
+    }
+
+    /// Whether a map in this arena is keyed by this sort, which it can be only if this sort is a key.
+    pub fn keys_a_map(&self, sort: SortId) -> bool /*@ named keys @*/
+    /*@
+        requires
+            self.well(),
+        ensures
+            keys ==> is_key(self.sig(), sort),
+    @*/ {
+        let mut at: usize = 0;
+        while at < self.sorts.len()
+        /*@
+            invariant
+                self.well(),
+                0 <= at <= self.sorts@.len(),
+            decreases self.sorts@.len() - at,
+        @*/
+        {
+            let keyed = match &self.sorts[at] {
+                SortNode::Array { index, .. } => *index == sort,
+                SortNode::Bool | SortNode::Int | SortNode::Declared(_) | SortNode::Datatype(_) => false,
+            };
+            if keyed {
+                /*@
+                proof {
+                    assert(sig_right(self.sig()));
+                    assert(self.sig().sorts[at as int] == self.sorts@[at as int]);
+                }
+                @*/
+                return true;
+            }
+            at = at.saturating_add(1);
+        }
+        false
     }
 
     // ---- reading a term ----
