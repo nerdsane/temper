@@ -14,5 +14,6 @@ temper-egress = { path = "../temper-egress" }
 temper-ir = { path = "../temper-ir" }
 temper-kernel = { path = "../temper-kernel" }
 temper-policy = { path = "../temper-policy" }
+temper-step = { path = "../temper-step" }
 temperd-execution = { path = "../../vendor/temperd/crates/execution" }
 temperd-ownership = { path = "../../vendor/temperd/crates/ownership" }

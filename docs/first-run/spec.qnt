@@ -80,8 +80,9 @@ module notes {
 
   pure val roles: List[str] = ["closer"]
   pure val statements: List[Statement] = [
-    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Note", moves: ["write", "amend"] }), when: Always },
-    { decide: Permit, who: HasRole("closer"), what: MovesOf({ record: "Note", moves: ["close"] }), when: Always },
+    { decide: Permit, who: AppOwners, what: MovesOf({ record: "Note", moves: ["write"] }), when: Always },
+    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Note", moves: ["amend"] }), when: Always },
+    { decide: Permit, who: HasRole("closer"), what: MovesOf({ record: "Note", moves: ["write", "close"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Note", fields: AllFields }), when: Always },
   ]
   // temper:generated begin

@@ -2,10 +2,10 @@ check: commit_time_never_goes_back
 why: S-COMMIT-01: the entry's variant: a move is stamped with its holder's clock alone, so with that clock stepped back within the skew, or after a takeover by a node behind, a later commit of the actor has an earlier time.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index e6e39ebc..1cafd439 100644
+index 7092545a2..9cda183c8 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -1590,7 +1590,7 @@ impl MoveMachine {
+@@ -2647,7 +2647,7 @@ impl MoveMachine {
          let armed = log.spend_arming(fired);
          let caused_by = armed.as_ref().map(|armed| armed.armed_at).or(answers);
          let key = armed.map_or_else(|| request.commit_key(CommitCause::Move(cause)), |armed| armed.key);
@@ -13,4 +13,4 @@ index e6e39ebc..1cafd439 100644
 +        let commit_time = commit_time_after(None, txn.now());
          let time_ms = seam_ms(&commit_time).unwrap_or(0);
          log.effects.journal(&journal, time_ms);
-         log.wake_due = log.effects.wake_at(self.table.app());
+         log.calls.journal(&calls_ended, time_ms);
