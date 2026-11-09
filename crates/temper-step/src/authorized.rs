@@ -19,6 +19,8 @@ use temper_ir::values::{Name, OpaqueId, Value};
 use crate::interpret::Planned;
 use crate::one_move::{ActorRecords, Move, Moved};
 
+/*@ data { @*/
+
 /// The right to do this to this record at this log position, and nothing else. Only the policy engine makes one,
 /// and it can't be copied.
 #[derive(Debug, PartialEq, Eq)]
@@ -32,6 +34,8 @@ pub struct Authorized<Op> {
 /// A move's write of one record of the app.
 #[derive(Debug, PartialEq, Eq)]
 pub struct WriteRecord;
+
+/*@ } @*/
 
 impl<Op> Authorized<Op> {
     /// The one mint function. It says yes to nothing by itself: its one caller is the policy engine, once the app's
@@ -85,6 +89,8 @@ pub trait PolicySide {
     fn authorize(&self, asked: &WriteAsked<'_>) -> Result<Authorized<WriteRecord>, NotAuthorized>;
 }
 
+/*@ data { @*/
+
 /// A move the app's policy has let through: what the step computed, with one [`Authorized`] value for each record
 /// it wrote. Only [`through_the_door`] makes one, and nothing else gets a move's records into a commit.
 #[derive(Debug, PartialEq, Eq)]
@@ -94,11 +100,32 @@ pub struct AuthorizedMove {
     each: Vec<Authorized<WriteRecord>>,
 }
 
+/*@ } @*/
+
+/*@ verus! { @*/
+
 impl AuthorizedMove {
-    pub const fn moved(&self) -> &Moved {
+    /*@
+    /// What the step computed, which the door let through.
+    pub closed spec fn what_moved(&self) -> Moved {
+        self.moved
+    }
+    @*/
+
+    pub const fn moved(&self) -> &Moved /*@ named held @*/
+    /*@ ensures *held == self.what_moved(), @*/ {
         &self.moved
     }
 
+    pub fn into_moved(self) -> Moved /*@ named moved @*/
+    /*@ ensures moved == self.what_moved(), @*/ {
+        self.moved
+    }
+}
+
+/*@ } @*/
+
+impl AuthorizedMove {
     pub fn follow_ons(&self) -> &[Planned<Value>] {
         self.moved.follow_ons()
     }
@@ -111,10 +138,6 @@ impl AuthorizedMove {
     /// One value for each record the move wrote, in the order it wrote them.
     pub fn each(&self) -> &[Authorized<WriteRecord>] {
         self.each.as_slice()
-    }
-
-    pub fn into_moved(self) -> Moved {
-        self.moved
     }
 }
 
