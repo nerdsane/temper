@@ -23,6 +23,7 @@ use crate::MachineError;
 use crate::commit::{MoveReply, RefusedFor};
 use crate::log::{Reader, put_position, put_text, read_position, read_value, write_value};
 use crate::read::{AuthorizedRead, Minted};
+use crate::refusal::TypedRefusal;
 
 /// What failed, and all an answer says of it. What else is known of it goes only to telemetry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,6 +182,11 @@ pub fn read_outcome(actor: &str, ended: CallEnded<'_>) -> ReadOutcome {
         CallEnded::HandlerFailed => failed(FailureCode::Store),
         CallEnded::NeverRan | CallEnded::MayHaveRun => failed(FailureCode::Runtime),
     }
+}
+
+/// What a refused caller reads of this call (S-POLICY-06), if it was refused.
+pub fn heard_refusal(_ended: CallEnded<'_>) -> Option<TypedRefusal> {
+    None
 }
 
 /// What a machine replies to a read, on the log as it stood in that handler. Record data is in it only as what the

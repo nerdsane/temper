@@ -36,6 +36,8 @@ mod kernel_start_path;
 mod kernel_timers;
 #[path = "../../../scenarios/policy/policy-engine/mod.rs"]
 mod policy_policy_engine;
+#[path = "../../../scenarios/policy/typed-refusals/mod.rs"]
+mod policy_typed_refusals;
 #[path = "../../../scenarios/read/read-door/mod.rs"]
 mod read_read_door;
 mod sample;
@@ -82,6 +84,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(tenant_platform_logs_and_apps::SCENARIOS)
         .chain(door_declared_destinations::SCENARIOS)
         .chain(policy_policy_engine::SCENARIOS)
+        .chain(policy_typed_refusals::SCENARIOS)
         .chain(read_read_door::SCENARIOS)
         .chain(kernel_app_input::SCENARIOS)
         .chain(kernel_commit_core::SCENARIOS)

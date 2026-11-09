@@ -29,6 +29,7 @@ use crate::commit::{
     kernel_request, read_that_did_not_answer,
 };
 use crate::log::{Reader, put_text, read_value, write_value};
+use crate::refusal::Asked;
 use crate::scope::RunningScope;
 use crate::start::{ReadAnswer, StartFailure};
 use crate::{MachineError, Txn};
@@ -60,6 +61,12 @@ pub enum ControlRequest {
     AnswerOf { deploy: u64 },
     /// What the pointer names now.
     Pointer,
+    /// File a pending decision on this (S-POLICY-06), for this caller, unless one already waits.
+    AskDecision {
+        asked: Asked,
+        record: OpaqueId,
+        principal: Principal,
+    },
 }
 
 impl ControlRequest {
@@ -102,6 +109,16 @@ impl ControlRequest {
                 deploy.encode(&mut out);
             }
             Self::Pointer => out.push(b'n'),
+            Self::AskDecision {
+                asked,
+                record,
+                principal,
+            } => {
+                out.push(b'k');
+                asked.put(&mut out);
+                put_text(record.as_str(), &mut out);
+                write_value(&Value::Principal(principal.clone()), &mut out)?;
+            }
         }
         Ok(out)
     }
@@ -140,6 +157,11 @@ impl ControlRequest {
                 deploy: reader.number()?,
             },
             b'n' => Self::Pointer,
+            b'k' => Self::AskDecision {
+                asked: Asked::read(&mut reader)?,
+                record: reader.id()?,
+                principal: principal(&mut reader)?,
+            },
             _ => return Err(malformed("a control request's form")),
         };
         reader.finished()?;
@@ -193,6 +215,8 @@ pub enum ControlReply {
     Waiting { position: u64 },
     /// What the pointer names, and the position of this log that named it.
     Pointer { bundle: String, position: u64 },
+    /// A pending decision by this id waits on what was asked, filed by this ask or an earlier one.
+    DecisionWaits { decision: u64 },
     /// It did not happen.
     Refused { reason: ControlRefusal },
 }
@@ -290,6 +314,10 @@ impl ControlReply {
                 put_text(bundle, &mut out);
                 position.encode(&mut out);
             }
+            Self::DecisionWaits { decision } => {
+                out.push(b'k');
+                decision.encode(&mut out);
+            }
             Self::Refused { reason } => {
                 out.push(b'r');
                 reason.write(&mut out);
@@ -324,6 +352,9 @@ impl ControlReply {
             b'n' => Self::Pointer {
                 bundle: reader.text()?,
                 position: reader.number()?,
+            },
+            b'k' => Self::DecisionWaits {
+                decision: reader.number()?,
             },
             b'r' => Self::Refused {
                 reason: ControlRefusal::read(&mut reader)?,
@@ -390,6 +421,22 @@ pub fn pointer_moves(log: &[CommitRecord]) -> Vec<PointerMove> {
         })
     });
     moved.collect()
+}
+
+/// One pending decision as a control actor's log holds it (S-POLICY-06): a stored request for approval, which only its
+/// caller's own ask files, and which an approval names by its id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingDecision {
+    /// The position of the control actor's log that filed it.
+    pub id: u64,
+    pub caller: Principal,
+    pub asked: Asked,
+    pub record: OpaqueId,
+}
+
+/// Each pending decision that waits in this control actor's log, in the log's order.
+pub fn pending_decisions(_log: &[CommitRecord]) -> Vec<PendingDecision> {
+    Vec::new()
 }
 
 /// A proposal, as the log holds it.
@@ -675,6 +722,9 @@ impl Control<'_> {
             } => self.deploy(*proposal, principal, key, txn),
             ControlRequest::AnswerOf { deploy } => Ok(self.answer_of(*deploy)),
             ControlRequest::Pointer => Ok(self.pointer()),
+            ControlRequest::AskDecision { .. } => Ok(ControlReply::Refused {
+                reason: ControlRefusal::Caller,
+            }),
         }
     }
 }
