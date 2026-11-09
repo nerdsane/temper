@@ -866,7 +866,7 @@ Plants that wait on a check going green, and read as errors or stay off main unt
 
 The lead, 9 November: attack the policy door that just landed, by someone who didn't write it. It landed at 16987a98. The form is the rounds' above: each row is one wrong change in a scratch copy, and one that passes is a gap in the scenarios and not a bug.
 
-Wrong changes tried: 68. Passed every scenario before: 20. Still passing now: 2, each with its reason in its row. Three bugs came of it, in Part 1 of `docs/DST-FINDINGS.md`: findings 60, 61 and 62.
+Wrong changes tried: 68. Passed every scenario before: 20. Still passing now: 2, each with its reason in its row. Three bugs came of it, in Part 1 of `docs/DST-FINDINGS.md`: findings 60, 61 and 62. Policy first (finding 56) found 60 and 61 on the same code while this ran, and its fix is the one on main; 62 is fixed here. The round ran again on policy first, in "Again, on policy first" below.
 
 - **Before** is the scenarios on main as they stood when the row ran, with none of this round's. Rows from `a first move asks no door` to `a machine with no door lets its moves through` ran at ed6e6ea9, and the rest at 29f88c24 with finding 60's fix and 3fc7cf7e's in, each main with the door. A wrong change ran on two or three seeds of the eight scenarios nearest the door (`no_statement_permits_no_move`, the three beside it, `a_read_is_decided_for_who_asks`, `reads_and_guards_go_through_the_door`, `a_request_is_weighed_before_it_is_read`, `a_fire_is_decided_under_every_fault`), then two seeds of every other, stopping at the second scenario that failed. So a row caught names the first two and not all of them, and **passed** is two seeds, on 664 to 674 runs.
 - **Now** is this round's scenarios on six seeds. A row caught before was not run again.
@@ -950,6 +950,43 @@ This table is kept by hand from the runs. No gate reads it.
 | a machine with no door reads every field | `temper-kernel/read.rs` | main's code, finding 62. Every scenario passed with it turned round, so no scenario read through it | closed, caught by `a_machine_no_one_handed_a_door_reads_nothing` 6/6 |
 | a node's door has no policy door | `temper-host/door.rs` | main's code, finding 61. Every scenario passes with the door handed over too, on two seeds, 698 runs | closed, caught by `an_ask_at_a_nodes_door_is_its_statements_to_answer` 6/6, `a_guard_at_a_nodes_door_says_nothing_to_a_stranger` 6/6 |
 | an ask says what stopped the step | `temper-kernel/commit.rs` | main's code, finding 60 | closed, caught by `an_ask_hears_what_its_move_would` 6/6, `a_caller_no_statement_permits_reaches_nothing` 6/6 |
+
+### Again, on policy first
+
+Policy first (fb8c055f1, finding 56) landed while this ran, so the round ran again on main with it in, at 504f4292e. It asks the door twice: `policy_first` decides the move before the step, and `ask_policy` mints a value for each record it wrote. A wrong change that skips one door now skips both asks, or it changes nothing, so those rows were made again that way, and two new ones skip one ask everywhere. Rows tried: 24. Passed the near set: 17. Still passing now: 2, each with its reason.
+
+- **Before** is what on main at 504f4292e could newly catch a row: the door's eight scenarios named above, policy first's seven and `ready_means_recovered`, on two seeds. Every other scenario of main's had run against these rows before policy first, in the table above, and a full sweep of them on workspaces at a load of 95 to 170 would have taken hours: a first one timed out `crash_between_every_pair_of_writes` and `plant_faults_off_before_restart_is_caught` and read the timeouts as catches, so it was stopped. 504f4292e holds this round's `read.rs`, finding 62's fix, which is why a start's read asking no door now fails `ready_means_recovered`.
+- **Now** is this round's twelve on six seeds at the same commit.
+- Rows caught in the table above were not run again.
+
+| Wrong change | Code | Before | Now |
+|---|---|---|---|
+| the first ask asks nothing, so the step comes first | `temper-kernel/commit.rs` | caught by `a_stranger_hears_one_answer_to_a_move` 2/2, `a_stranger_hears_one_answer_to_a_read` 2/2 |  |
+| the last ask asks nothing, so a move's records ask no door | `temper-kernel/commit.rs` | caught by `a_forbid_of_nothing_lets_nothing_through` 2/2 |  |
+| an intent asks no door, at either ask | `temper-kernel/commit.rs` | **passed**, the near set on 2 seeds | closed, caught by `a_commit_writes_what_the_door_let_through_there` 6/6 |
+| a message asks no door, at either ask | `temper-kernel/commit.rs` | **passed**, the near set on 2 seeds | closed, caught by `a_commit_writes_what_the_door_let_through_there` 6/6 |
+| an effect's answer asks no door, at either ask | `temper-kernel/commit.rs` | **passed**, the near set on 2 seeds | closed, caught by `an_answer_no_statement_permits_writes_nothing` 6/6 |
+| a move holding grants asks no door, at either ask | `temper-kernel/commit.rs` | **passed**, the near set on 2 seeds | closed, caught by `a_commit_writes_what_the_door_let_through_there` 6/6 |
+| a move under If-Match asks no door, at either ask | `temper-kernel/commit.rs` | caught by `a_permit_hears_every_refusal` 2/2, `a_stranger_hears_one_answer_to_a_move` 2/2 |  |
+| a machine with no door lets its moves through | `temper-kernel/commit.rs` | **passed**, the near set on 2 seeds | closed, caught by `a_machine_no_one_handed_a_door_reads_nothing` 6/6 |
+| an ask says allowed of what the door refused | `temper-kernel/commit.rs` | caught by `a_stranger_hears_one_answer_to_a_move` 2/2 |  |
+| a start's read asks no door | `temper-kernel/commit.rs` | caught by `ready_means_recovered` 2/2 |  |
+| a machine with no door reads every field (finding 62, main's code) | `temper-kernel/read.rs` | **passed**, the near set on 2 seeds | closed, caught by `a_machine_no_one_handed_a_door_reads_nothing` 6/6 |
+| the door is over what the machine was made knowing | `temper-kernel/commit.rs` | **passed**, the near set on 2 seeds | closed, caught by `a_door_is_over_the_bundle_its_actor_loads` 6/6 |
+| a statement is named in no scope | `temper-policy` | **passed**, the near set on 2 seeds | closed, caught by `the_same_words_in_two_apps_are_two_statements` 6/6 |
+| repeats count once among the statements weighed | `temper-policy` | caught by `a_request_is_weighed_before_it_is_read` 2/2 |  |
+| the `if` in `commit_journaling` out | `temper-kernel/commit.rs` | **passed**, the near set on 2 seeds | Every caller passes `log.next_position`, so this `if` can't fire. **still passes**, 6 seeds |
+| the `if` in `through_the_door` out | `temper-step/authorized.rs` | **passed**, the near set on 2 seeds | closed, caught by `a_door_that_answers_for_another_write_moves_nothing` 6/6 |
+| asked of the next position, with the `if` in `commit_journaling` out | `temper-kernel/commit.rs` | **passed**, the near set on 2 seeds | closed, caught by `a_commit_writes_what_the_door_let_through_there` 6/6 |
+| the door's value is for the next position, with the `if` in `through_the_door` out | `temper-policy` | **passed**, the near set on 2 seeds | closed, caught by `a_door_that_answers_for_another_write_moves_nothing` 6/6 |
+| only the first record a move writes asks the door | `temper-step/authorized.rs` | **passed**, the near set on 2 seeds | closed, caught by `a_commit_writes_what_the_door_let_through_there` 6/6 |
+| a read asks as a person whoever asks | `temper-api` | **passed**, the near set on 2 seeds | closed, caught by `a_caller_no_statement_permits_reaches_nothing` 6/6 |
+| an ask about a move asks as a person whoever asks | `temper-api` | **passed**, the near set on 2 seeds | closed, caught by `a_caller_no_statement_permits_reaches_nothing` 6/6 |
+| a message's end path runs as the platform | `temper-kernel/delivery.rs` | **passed**, the near set on 2 seeds | closed, caught by `a_commit_writes_what_the_door_let_through_there` 6/6 |
+| a second hold of an app's bundle changes nothing | `temper-kernel/served.rs` | **passed**, the near set on 2 seeds | A node's program holds one bundle per app and no path holds two. **still passes**, argued, not run |
+| a node's door hands its machine no door (finding 61, main's code before policy first) | `temper-host/door.rs` | caught by `a_nodes_door_asks_policy_first` 2/2 |  |
+
+Policy first's code is what fixed findings 60 and 61 on main, so this round's own code for them came out at the merge, and the twelve were made red again on that code, with policy first's ask taken out as its own red took it out. `a_door_that_answers_for_another_write_moves_nothing` and `a_commit_writes_what_the_door_let_through_there` wrap the real engine, so each now hands on policy first's `of_nothing`.
 
 ### What came of it
 
