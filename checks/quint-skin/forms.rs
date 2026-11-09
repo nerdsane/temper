@@ -61,7 +61,7 @@ fn number(value: i128) -> Value {
 }
 
 fn text(value: &str) -> Value {
-    Value::Text(value.to_string())
+    Value::Text(value.to_string().into())
 }
 
 fn keyed(key: &str, n: i128) -> Vec<(&'static str, Value)> {

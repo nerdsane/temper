@@ -98,9 +98,9 @@ const MUST_COMPILE: &str = r#"
     };
     let endpoint = Endpoint {
         scheme: Scheme::Https,
-        host: url.clone(),
+        host: url.clone().into(),
         port: 443,
-        path_prefix: url.clone(),
+        path_prefix: url.clone().into(),
         streamed: None,
     };
     let _ = Reach::Endpoint(endpoint);
@@ -259,9 +259,9 @@ fn endpoint(called: &str, host: &str) -> Door {
         called,
         Reach::Endpoint(Endpoint {
             scheme: Scheme::Https,
-            host: host.to_owned(),
+            host: host.into(),
             port: 443,
-            path_prefix: "/v1/".to_owned(),
+            path_prefix: "/v1/".into(),
             streamed: None,
         }),
     )
