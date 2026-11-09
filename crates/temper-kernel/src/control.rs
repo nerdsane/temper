@@ -439,10 +439,8 @@ impl ControlLog {
                 Some(why) => AdmissionOutcome::Refused { why },
                 None => AdmissionOutcome::Admitted,
             },
-            None => {
-                let _ = epoch;
-                AdmissionOutcome::Running
-            }
+            None if fields.get(&name(HOLDER_EPOCH).ok()?) == Some(&epoch_value(epoch)) => AdmissionOutcome::Running,
+            None => AdmissionOutcome::Unknown,
         };
         Some(Proposal {
             bundle: text_of(fields, BUNDLE)?,
@@ -469,9 +467,24 @@ fn may_change_the_app(principal: &Principal) -> bool {
 }
 
 /// What a verdict record's text comes to for this bundle, by what a serving node does with a bundle (C-15).
-fn outcome_of_verdict(_bundle: &str, _text: &str) -> AdmissionOutcome {
-    let _ = (VerdictRecord::read, decide_load, &THIS_RELEASE, |one: Load| matches!(one, Load::Refused));
-    AdmissionOutcome::Admitted
+fn outcome_of_verdict(bundle: &str, text: &str) -> AdmissionOutcome {
+    let Some(record) = VerdictRecord::read(text) else {
+        return AdmissionOutcome::Refused {
+            why: String::from("its text is no verdict record"),
+        };
+    };
+    if record.key.bundle != bundle {
+        return AdmissionOutcome::Refused {
+            why: format!("its verdict is on {}", record.key.bundle),
+        };
+    }
+    let refused_at = record.refused_at.clone();
+    match decide_load(bundle, &THIS_RELEASE, &[record]) {
+        Load::Serve { .. } => AdmissionOutcome::Admitted,
+        Load::Refused => AdmissionOutcome::Refused {
+            why: refused_at.unwrap_or_else(|| String::from("its verdict does not admit it")),
+        },
+    }
 }
 
 /// What one request of a control actor reads and writes under.
@@ -601,6 +614,12 @@ impl Control<'_> {
         if !self.holds.compiled.contains(&asked.bundle) {
             return refused(ControlRefusal::NotCompiled);
         }
+        if self.head.bundle != asked.parent {
+            return Ok(ControlReply::Conflict {
+                head: self.head.bundle.clone(),
+                parent: asked.parent,
+            });
+        }
         let fields = [
             (name(BUNDLE)?, Value::Text(asked.bundle)),
             (name(PARENT)?, Value::Text(asked.parent)),
@@ -618,8 +637,11 @@ impl Control<'_> {
     /// Whether the barrier has answered this deploy. No node has adopted one yet, so none is answered.
     fn answer_of(&self, deploy: u64) -> ControlReply {
         let moves = pointer_moves(&self.log.commits);
-        if moves.iter().any(|one| one.position == deploy) {
-            return ControlReply::Waiting { position: deploy };
+        if let Some(one) = moves.into_iter().find(|one| one.position == deploy) {
+            return ControlReply::Answered {
+                position: deploy,
+                bundle: one.bundle,
+            };
         }
         ControlReply::Refused {
             reason: ControlRefusal::NoSuchProposal,
