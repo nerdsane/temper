@@ -34,6 +34,9 @@ for slot in $(seq 0 $((slots - 1))); do
     fi
 done
 export seeds=8
+# A canary fails on an early seed, and with a patch in, the scenarios build in a fraction of the CPU at
+# opt-level 0. Dependencies stay at their own level, and debug assertions and overflow checks stay on.
+export CARGO_PROFILE_DEV_OPT_LEVEL=0
 missed=0
 miss() {
     echo "$1: MISSED: $2"

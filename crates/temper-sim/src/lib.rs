@@ -15,6 +15,7 @@
 
 pub mod assertions;
 pub mod conformance;
+pub mod clients;
 pub mod outside;
 pub mod protocol;
 pub mod protocol_log;
@@ -356,6 +357,10 @@ pub struct Options {
     /// The runtime runs with what the actor machine's seam asks of a node turned on, and the run goes as
     /// S-LOG-06's kit needs. Off, a run is the pinned runtime's as it stands, lapsed leases ending it.
     pub seam: bool,
+    /// How many ordinary moves come between two draws for a fault, in or out of a recovery, for a workload
+    /// that needs more done between them. No kind and no weight changes, and a draw lands as it always did, so
+    /// what a run spends on its work is all this moves. None by default.
+    pub work_between_faults: usize,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -378,6 +383,7 @@ impl Default for Options {
             plant_illegal_steps: None,
             keep_log: false,
             seam: false,
+            work_between_faults: 0,
         }
     }
 }
@@ -399,6 +405,7 @@ impl Debug for Options {
             .field("scan_every", &self.scan_every)
             .field("plant_illegal_steps", &self.plant_illegal_steps.is_some())
             .field("keep_log", &self.keep_log)
+            .field("work_between_faults", &self.work_between_faults)
             .finish()
     }
 }
@@ -854,6 +861,9 @@ pub struct Sim<M: MakesMachine> {
     /// The body of each outcome that waits behind a check, by the process and its ticket.
     tickets: BTreeMap<(u64, u64), Vec<u8>>,
     /// What each read of an epoch record found when it reached the bucket.
+    /// `Event::Released`'s `found_own` is read from this, and only `check_trace` fills it, so the assertion
+    /// library's `a_reply_comes_only_from_a_current_holder` rests on the trace check's recording: with
+    /// `check_trace` switched off whole, that property breaks on every release.
     epoch_reads: BTreeMap<ReadId, Option<EpochRecord>>,
     /// How often each kind did harm, as far as `landed_seen` of the harness's records say.
     fired: BTreeMap<FaultKind, u64>,
@@ -876,6 +886,8 @@ pub struct Sim<M: MakesMachine> {
     kit: conformance::Kit,
     /// The partition in force, if one is.
     partition: Option<sustained::Partition>,
+    /// How many more ordinary moves come before the next draw for a fault.
+    moves_before_a_draw: usize,
     /// The kinds of partition this run has not had since it last had them all.
     cut_shapes_left: Vec<CutShape>,
     /// Connections a partition stalled, across it now that it has healed.
@@ -976,6 +988,7 @@ impl<M: MakesMachine> Sim<M> {
             nodes_that_ran: BTreeSet::new(),
             kit: conformance::Kit::new(seed),
             partition: None,
+            moves_before_a_draw: 0,
             cut_shapes_left: vec![],
             pinging_again: BTreeSet::new(),
             full: BTreeMap::new(),
@@ -1053,7 +1066,7 @@ impl<M: MakesMachine> Sim<M> {
         for step in self.due_later() {
             self.take(step, scenario)?;
         }
-        let step = match self.sustained_step().or_else(|| self.fault_step()) {
+        let step = match self.sustained_step().or_else(|| self.drawn_fault()) {
             Some(step) => step,
             None => self.ordinary_step(scenario),
         };
@@ -1231,6 +1244,13 @@ impl<M: MakesMachine> Sim<M> {
         self.pass(QUIET_LEASES * self.lease_ms(), &nodes, scenario)
     }
 
+    /// No more faults are drawn, for a last look at what a run left by the schedule's own moves. Unlike
+    /// [`Self::quiet`], this hurries nothing: what has a length runs out in its own time, and only the schedule
+    /// brings back what is down.
+    pub fn faults_end(&mut self) {
+        self.options.faults.clear();
+    }
+
     /// The hash of every step and everything every node said.
     #[must_use]
     pub fn trace_hash(&self) -> String {
@@ -1403,6 +1423,15 @@ impl<M: MakesMachine> Sim<M> {
             .partition::<Vec<_>, _>(|(at, _)| *at <= now);
         self.later = later;
         due.into_iter().map(|(_, step)| step).collect()
+    }
+    /// A fault, if this transition draws for one, and with no work asked for between faults each does.
+    fn drawn_fault(&mut self) -> Option<Step> {
+        if let Some(left) = self.moves_before_a_draw.checked_sub(1) {
+            self.moves_before_a_draw = left;
+            return None;
+        }
+        self.moves_before_a_draw = self.options.work_between_faults;
+        self.fault_step()
     }
     /// A fault on this transition, if the seed draws one and one can happen now. Faults come per
     /// transition, so they are no likelier when little else can happen, except that while a node
