@@ -1017,8 +1017,8 @@ impl LogSoFar {
                 .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
             let changes = timer_changes(&commit.follow_ons)
                 .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
-            log.spend_arming(commit.fired.as_ref());
             log.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
+            log.spend_arming(commit.fired.as_ref());
             for written in &commit.written {
                 log.records = log
                     .records
@@ -1410,7 +1410,7 @@ impl MoveMachine {
             return Err(RefusedFor::UndeclaredAction);
         };
         let server = ServerValues {
-            principal: request.principal.clone(),
+            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
             commit_time: now.clone(),
             stored_bytes: None,
         };
@@ -1821,7 +1821,7 @@ impl ActorMachine for MoveMachine {
         if log.commit_time(txn.now()) < armed.due {
             let deadline_ms = seam_ms(&armed.due)
                 .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
-            return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
+            return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, 0);
         }
         self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;
         Ok(())
@@ -1844,6 +1844,6 @@ impl ActorMachine for MoveMachine {
         let request = kernel_request(delivered.trace_context)?;
         let cause = CommitCause::Kernel(KernelCause::GiveUp { arming });
         Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)?;
-        Ok(true)
+        Ok(false)
     }
 }
