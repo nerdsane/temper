@@ -27,7 +27,10 @@ fn beside_a_neighbour_with_files(run: &mut Script, actor: &str) -> Result<(), Fa
     let neighbour = neighbour_of(actor);
     let ended = run.through_the_door(&neighbour, &move_of("Open", &neighbour, &format!("open-{neighbour}")))?;
     if !matches!(ended.write_outcome(), Some(WriteOutcome::Committed { .. })) {
-        return run.fail(format!("a first move on {neighbour} was told {:?}", ended.write_outcome()));
+        return run.fail(format!(
+            "a first move on {neighbour} was told {:?}",
+            ended.write_outcome()
+        ));
     }
     Ok(())
 }
