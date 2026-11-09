@@ -101,3 +101,14 @@ scenario=a_repeated_statement_still_weighs seed=1 commit=f771d37c5a705c84d040b28
 `a_machine_no_one_handed_a_door_reads_nothing` hands on what main's new `told_on_nothing` takes, so its line above stops counting. The commit below reads every field under no door again, on seed 1, through `ws-run`, and the commit after this line puts the code back.
 
 scenario=a_machine_no_one_handed_a_door_reads_nothing seed=1 commit=d1b0b4a6d66b1b52d2a578924d63cd41314df4e9 assertion=transition 175: note-doorless has no door to ask, and a read of it was told 4 fields
+
+Main brought policy first, which decides before the step, and changed `crates/temper-scenarios/src/heavy.rs`, which these share, so the lines above stop counting. The commit below takes out the same code as it stands on policy first, and policy first's own ask as its red took it out (e85902ed3), through `ws-run`, on seed 1. The commit after these lines puts the code back byte for byte.
+
+scenario=a_commit_writes_what_the_door_let_through_there seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 215: order-script on node 1: position 6 wrote Order order-script, and the door let no such write through for that position
+scenario=a_door_that_answers_for_another_write_moves_nothing seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 74: order-astray on node 1: position 0 wrote ["order-astray"] under a value the door gave for another write
+scenario=the_same_words_in_two_apps_are_two_statements seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 128: the same words in two apps are two statements, and both answered statement_fcc738259b8980d1a5bf3472d66e2e0ef3b4acc79bebbeb9c4779d55dd3b513b
+scenario=an_ask_at_a_nodes_door_is_its_statements_to_answer seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 52: a statement lets Person move NoteOpen on note-asked, and an ask heard Refused { reason: EngineError { why: "no host has handed this machine a policy door" }, position: None }
+scenario=a_guard_at_a_nodes_door_says_nothing_to_a_stranger seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 76: at a node's door, a stranger heard Some(Guard { action: Name("NoteGated"), sentence: Sentence(the gate is shut), printed: "false" })
+scenario=a_machine_no_one_handed_a_door_reads_nothing seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 175: note-doorless has no door to ask, and a read of it was told 4 fields
+scenario=a_door_is_over_the_bundle_its_actor_loads seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 88: note-loaded on node 1 at position 1: Person moving NoteSeal wrote a record, and no statement permits it
+scenario=a_repeated_statement_still_weighs seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 74: note-script on node 1: NoteOpen wrote a record past its budget

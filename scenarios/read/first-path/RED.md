@@ -72,3 +72,7 @@ scenario=a_path_names_the_record_it_moves seed=1 commit=2de9acf12874aa3942c7bab2
 The same at the commit below, with main merged in, through `ws-run`, on seed 1.
 
 scenario=a_caller_no_statement_permits_reaches_nothing seed=1 commit=f771d37c5a705c84d040b287e8e217bbd2b61ad8 assertion=an ask about amend on closed-one from an agent no statement names heard {"caller":"8457c15a4cb033693026816a29468b0e0fdbc06cc9ae10ca1fdd0613ebd9db36","answers":[{"set":"Note","id":"closed-one","action":"amend","allowed":false,"position":1,"refusal":{"code":"wrong_status"}}]}
+
+The same at the commit below, with policy first merged in and its own ask taken out as its red took it out, through `ws-run`, on seed 1.
+
+scenario=a_caller_no_statement_permits_reaches_nothing seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=an ask about amend on closed-one from an agent no statement names heard {"caller":"8457c15a4cb033693026816a29468b0e0fdbc06cc9ae10ca1fdd0613ebd9db36","answers":[{"set":"Note","id":"closed-one","action":"amend","allowed":false,"position":1,"refusal":{"code":"wrong_status"}}]}

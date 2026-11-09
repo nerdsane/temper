@@ -57,3 +57,7 @@ scenario=an_answer_no_statement_permits_writes_nothing seed=1 commit=0a7dcf86f56
 The same at the commit below, with main merged in, through `ws-run`, on seed 1.
 
 scenario=an_answer_no_statement_permits_writes_nothing seed=1 commit=f771d37c5a705c84d040b287e8e217bbd2b61ad8 assertion=transition 137: paying-script on node 1 at position 2: paid wrote a record, and no statement permits it
+
+The same at the commit below, with policy first merged in and its own ask taken out as its red took it out, through `ws-run`, on seed 1.
+
+scenario=an_answer_no_statement_permits_writes_nothing seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 137: paying-script on node 1 at position 2: paid wrote a record, and no statement permits it

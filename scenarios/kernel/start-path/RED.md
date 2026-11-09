@@ -227,3 +227,7 @@ scenario=a_bad_row_fails_its_own_start seed=0 commit=2de9acf12874aa3942c7bab2c97
 Main's merge changed `starting.rs`, which these share, so the lines above stop counting. The same again at the commit below, which takes out the same code, through `ws-run`, on seed 1. The commit after these lines puts the code back byte for byte.
 
 scenario=a_start_reads_through_its_door seed=1 commit=f771d37c5a705c84d040b287e8e217bbd2b61ad8 assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused
+
+Main brought policy first, which decides before the step, and changed `crates/temper-scenarios/src/heavy.rs`, which these share, so the lines above stop counting. The commit below takes out the same code as it stands on policy first, and policy first's own ask as its red took it out (e85902ed3), through `ws-run`, on seed 1. The commit after these lines puts the code back byte for byte.
+
+scenario=a_start_reads_through_its_door seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused
