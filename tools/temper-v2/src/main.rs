@@ -412,7 +412,9 @@ fn run_checks(tree: &Path, stop_at_red: bool) -> Result<Vec<CheckRun>> {
     }
     let at_start = tree_hash(tree)?;
     // Only a commit's checks can speak for that commit.
-    let commit = tree_is_commit(tree)?.then(|| git(tree, &["rev-parse", "HEAD"])).transpose()?;
+    let commit = tree_is_commit(tree)?
+        .then(|| git(tree, &["rev-parse", "HEAD"]))
+        .transpose()?;
     fs::remove_file(passed_file(&state_dir(tree)?, commit.as_deref().unwrap_or_default())).ok();
     let mut runs = Vec::new();
     let scripts = check_scripts(tree)?;

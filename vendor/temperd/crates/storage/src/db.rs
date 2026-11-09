@@ -413,7 +413,12 @@ impl Writer {
         let result = (|| {
             self.still_open()?;
             if self.wrote {
-                run(&self.connection, "UPDATE _temperd_meta SET seq = seq + 1", []).map_err(text)?;
+                run(
+                    &self.connection,
+                    "UPDATE _temperd_meta SET seq = seq + 1",
+                    [],
+                )
+                .map_err(text)?;
             }
             run(&self.connection, "COMMIT", []).map(drop).map_err(text)
         })();
