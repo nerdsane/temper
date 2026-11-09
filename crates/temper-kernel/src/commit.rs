@@ -37,6 +37,7 @@
 
 mod delivery;
 
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
@@ -60,6 +61,7 @@ use crate::log::{
 };
 use crate::outcome::{ReadReply, ReadRequest};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
+use crate::read_models::store_rows_of;
 use crate::scope::RunningScope;
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 use delivery::Pending;
@@ -1341,6 +1343,12 @@ pub struct Serving {
     pub control_position: u64,
 }
 
+/// What hears each move the one step decided, with what it was decided on, whatever caused it. S-VERIFY-05's
+/// invariant listens here in the simulator, and a serving node has none.
+pub trait MoveWatch: core::fmt::Debug + Send {
+    fn decided(&mut self, before: &ActorRecords, one: &Move, outcome: &StepOutcome);
+}
+
 /// Decide and fold for an actor of an app's records: each request one move, each move one commit row.
 #[derive(Debug)]
 pub struct MoveMachine {
@@ -1349,6 +1357,7 @@ pub struct MoveMachine {
     /// This actor's bare name, which the host's name for it says as it starts, and what a message's answer comes back
     /// to. A machine in no actor's scope sends nothing.
     actor: Option<String>,
+    watch: Option<Box<dyn MoveWatch>>,
 }
 
 impl MoveMachine {
@@ -1357,6 +1366,7 @@ impl MoveMachine {
             table,
             serving,
             actor: None,
+            watch: None,
         }
     }
 }
@@ -1383,10 +1393,14 @@ fn wake_for_work(deadline_ms: u64, txn: &mut impl Txn) -> Result<(), MachineErro
 }
 
 /// Which app a machine serves: its table and what it runs under. That is all it can say, so whoever writes one
-/// supplies data and no behaviour, and [`MoveMachine`] decides everything.
+/// supplies data and no behaviour, and [`MoveMachine`] decides everything. A watch only hears.
 pub trait MoveTable: Send + 'static {
     fn table() -> TransitionTable;
     fn serving() -> Serving;
+    /// What hears this machine's moves.
+    fn watch() -> Option<Box<dyn MoveWatch>> {
+        None
+    }
 }
 
 /// What a host makes the one real machine from, for the app `T` names. It is no machine itself: the machine it
@@ -1397,14 +1411,16 @@ pub struct MachineFrom<T>(PhantomData<T>);
 impl<T: MoveTable> MakesMachine for MachineFrom<T> {
     type Machine = MoveMachine;
     fn machine() -> MoveMachine {
-        MoveMachine::new(T::table(), T::serving())
+        let mut machine = MoveMachine::new(T::table(), T::serving());
+        machine.watch = T::watch();
+        machine
     }
 }
 
 impl MoveMachine {
     /// What the one step makes of this request on these records.
     fn decide(
-        &self,
+        &mut self,
         request: &MoveRequest,
         cause: Cause,
         now: &Time,
@@ -1432,7 +1448,11 @@ impl MoveMachine {
             principal: request.principal.clone(),
             cause,
         };
-        match step(&self.table, records, &one) {
+        let outcome = step(&self.table, records, &one);
+        if let Some(watch) = &mut self.watch {
+            watch.decided(records, &one, &outcome);
+        }
+        match outcome {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
             StepOutcome::Applied(moved) => match timer_changes(moved.follow_ons()) {
                 Err(timer) => Err(RefusedFor::EffectCannotApply { effect: timer.clone() }),
@@ -1641,6 +1661,7 @@ impl MoveMachine {
         let commit = CommitRecord::of_move(position, cause, stored, asked);
         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
         txn.put(&log_key(position), &commit.to_row()?)?;
+        store_rows_of(&commit, txn)?;
         Ok(reply)
     }
 

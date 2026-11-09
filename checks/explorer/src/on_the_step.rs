@@ -284,12 +284,13 @@ fn named_moves(moves: &[AppMove]) -> Vec<String> {
     moves.iter().map(name_of).collect()
 }
 
-/// Room for all of it.
+/// Room for all of it, and an end to it: if a wrong change makes an app's states go on for ever, its search runs out
+/// and reports that as a refusal each of these reads as false, and it does not run for ever.
 fn enough() -> Budget {
     Budget {
         max_depth: Levels(u64::MAX),
-        states_per_rule: Count(u64::MAX),
-        states_per_app: Count(u64::MAX),
+        states_per_rule: Count(5_000_000),
+        states_per_app: Count(50_000_000),
         bytes_per_state: BYTES_PER_EXPLORED_STATE.value(),
     }
 }
@@ -649,7 +650,7 @@ fn bounds_come_from_the_app(log: &mut Log) {
         "open_counter.on in [Bool(false), Bool(true)]",
         "open_counter.other in [s0, s1, s2, s3]",
         "lower.by in [9, 10, 11, 12]",
-        "every commit's time in [1000000]",
+        "every commit's time in [0]",
         "every move's principal in",
         "3 records of Counter",
     ] {

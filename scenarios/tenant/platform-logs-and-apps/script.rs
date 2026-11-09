@@ -6,12 +6,12 @@ use crate::workload::folded;
 use std::collections::{BTreeMap, BTreeSet};
 use temper_kernel::MachineError;
 use temper_kernel::commit::CommitRecord;
-use temper_kernel::keys::KeyId;
+use temper_kernel::keys::{KeyId, VaultKey};
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::outside::OutsideChange;
 use temper_kernel::platform::{
     AppId, CLUSTER_LOG, CallerKind, Int, IssuerAudience, LogPosition, Name, OpaqueId, PlatformAction, PlatformMachine,
-    PlatformRefusal, PlatformReply, PlatformRequest, Principal, TenantId, Value, app_in, field, tenant_in,
+    PlatformRefusal, PlatformReply, PlatformRequest, Principal, TenantId, Value, app_in, app_value, field, tenant_in,
     tenant_value,
 };
 use temper_sim::{Event, Failure, Options, Scenario, Schedule, Sim, Step, World};
@@ -230,6 +230,30 @@ pub fn keys_destroyed(commit: &CommitRecord) -> Result<Vec<KeyId>, Stop> {
 
 /// By position in one log, the move an answer said committed there.
 type Answered = BTreeMap<u64, (u64, Name, Principal)>;
+
+/// The vault keys a commit journaled as sealed.
+pub fn vault_keys_sealed(commit: &CommitRecord) -> Result<Vec<VaultKey>, Stop> {
+    let changes = commit.outside_changes()?;
+    Ok(changes
+        .iter()
+        .filter_map(|journaled| match journaled.change() {
+            OutsideChange::VaultSealed { key } => Some(key.clone()),
+            _ => None,
+        })
+        .collect())
+}
+/// A vault key scoped to an app.
+pub fn vault_input(app: AppId, handle: &str) -> Vec<(String, Value)> {
+    input([(field::APP, app_value(app)), (field::HANDLE, text(handle))])
+}
+/// A vault key scoped to one user of an app.
+pub fn users_vault_input(app: AppId, who: &str, handle: &str) -> Vec<(String, Value)> {
+    input([
+        (field::APP, app_value(app)),
+        (field::USER, user(who)),
+        (field::HANDLE, text(handle)),
+    ])
+}
 
 /// What a whole run has seen, which every run's checks hold it to at each event.
 #[derive(Debug, Default)]
