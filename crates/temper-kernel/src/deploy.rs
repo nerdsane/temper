@@ -15,6 +15,6 @@ pub fn destination_naming_own_api<'a>(doors: &'a [Door], api_names: &[&str]) -> 
             reach: Reach::Endpoint(endpoint),
             ..
         }) if api_names.iter().any(|api| api.eq_ignore_ascii_case(&endpoint.host)) => Some(name),
-        Door::Route(_) | Door::KeyHandle(_) | Door::Destination(_) => None,
+        Door::Route(_) | Door::KeyHandle(_) | Door::Destination(_) | Door::Mark(_) => None,
     })
 }
