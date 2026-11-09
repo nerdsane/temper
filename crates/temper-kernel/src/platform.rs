@@ -47,6 +47,7 @@ use crate::commit::{
 use crate::keys::{KeyId, TenantKey, VaultKey};
 use crate::log::{Reader, commit_rows, feed, put_count, put_text, read_value, write_value};
 use crate::outside::OutsideChange;
+use crate::policy::MakesDoors;
 pub use crate::presentation::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
 use crate::served::{HeldBundle, ServedMachine};
@@ -1585,7 +1586,8 @@ impl ActorMachine for PlatformMachine {
     }
 
     /// Reads what this log says of the platform issuer, as the platform. A tenant's log refuses, which shows the
-    /// read path works as well as any answer (S-CLUSTER-03).
+    /// read path works as well as any answer (S-CLUSTER-03). It folds the whole log to say so, as every request of a
+    /// platform log does, so this start reads its history (`checks/83-start-read-idle` prints it as not yet).
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
         if let Some(app) = self.of_an_app() {
             return app.recovered(running, txn);
@@ -1627,6 +1629,12 @@ impl ActorMachine for PlatformMachine {
     fn serves(&mut self, bundle: Option<&HeldBundle>) {
         if let Some(app) = self.of_an_app() {
             app.serves(bundle);
+        }
+    }
+
+    fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
+        if let Some(app) = self.of_an_app() {
+            app.answers_through(doors, running);
         }
     }
 

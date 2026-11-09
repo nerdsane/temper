@@ -40,6 +40,8 @@ mod kernel_timers;
 mod kernel_typed_status;
 #[path = "../../../scenarios/kernel/unique-key-claims/mod.rs"]
 mod kernel_unique_key_claims;
+#[path = "../../../scenarios/policy/authorized-door/mod.rs"]
+mod policy_authorized_door;
 #[path = "../../../scenarios/policy/policy-engine/mod.rs"]
 mod policy_policy_engine;
 #[path = "../../../scenarios/policy/typed-refusals/mod.rs"]
@@ -110,6 +112,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_idempotent_retries::SCENARIOS)
         .chain(kernel_outside_effects::SCENARIOS)
         .chain(kernel_timers::SCENARIOS)
+        .chain(policy_authorized_door::SCENARIOS)
         .chain(kernel_messages_between_actors::SCENARIOS)
         .chain(kernel_unique_key_claims::SCENARIOS)
         .chain(kernel_typed_status::SCENARIOS)

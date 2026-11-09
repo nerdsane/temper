@@ -147,6 +147,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the pinned runtime, `Execution`'s commit failure and `Timers`' reconcile. A due timer's run whose commit fails with "database or disk is full" rolls back and runs again with no wait, and so does the library run that moves its wake entry, each with its own PUT and DELETE of that entry in the bucket. On a real node that is a loop of bucket writes until the disk has room, and in a run a drive with no time passing never ends ("a drive was still going after 20000 steps").
 - **Fixed:** open in the runtime. The simulator's tick now holds a bounded number of steps while a disk is full, so time does pass and the disk's term ends (finding 26).
 
+## 44. A node's door answered every first move with an engine error
+
+- **Scenario:** `a_read_of_nothing_claims_nothing` seed 1, seed 2.
+- **Found at:** 0c633f6c, on a checkout not on main, with the door on every machine.
+- **Wrong:** a machine with no door refuses every move, as it must, and `at_the_door` makes one to decide a request on an actor with no files. So a first move the step let through came back `PolicyEngine` from the door, and no first move through a node's door could make an actor.
+- **Where:** our code.
+- **Fixed:** b17fdc54, on this unit's checkout until it lands: what the step lets through goes to the actor, whose machine a host has handed its door.
+
 ## 28. A real person read as no person in a policy statement
 
 - **Scenario:** `acting_for_is_the_person_behind_the_move` seeds 1, 2 and 3, each on its own assertion. An audit of the policy engine found the same bug by a scratch scenario.
@@ -244,6 +252,30 @@ This record starts from what was written down by 9 November, so some details are
 - **Not shown:** what a second record does to a read of the first, or to anything that reads across a set. No scenario on main asks this.
 - **Where:** our code, `crates/temper-api/src/lib.rs` and `crates/temper-kernel/src/commit.rs`.
 - **Fixed:** a real caller's path, in the commit that adds this line. Its route tells the actor the set its path names, and the machine refuses a set other than its action's record as `undeclared_action`, with or without `Api::hold`. `a_path_names_its_actions_record` holds it, and its seeds 0 to 3 failed at 03e121a8 with `Elsewhere('one')/App.make_tag` committing a second tag. A raw move that names a record of no actor here is open: it comes by no route, and this changes nothing there.
+
+## 47. A start's read could answer from what its connection had cached, over a row gone bad on the disk
+
+- **Scenario:** `a_bad_row_fails_its_own_start` seed 3.
+- **Found at:** 540802e3, the first commit where a start reads only the end of its log (S-CLUSTER-06), on the way to main.
+- **Wrong:** the row went bad on the disk while the page that holds it stood in the page cache of the connection a start reads through, left there by the simulator's own look at what a restore gave and, in production, by a restore's check on a short log. So a start reported ready over a row the next reader found bad. It stayed hidden while a start folded the whole log, which read past what the cache could hold.
+- **Where:** the pinned runtime (`vendor/temperd/crates/execution/src/actor.rs`, `crates/storage/src/db.rs`).
+- **Fixed:** in this push. An activation's hook lets go of what its connection has cached before its first read, so it reads the disk.
+
+## 48. A bundle's repeated statements spent none of its budget
+
+- **Scenario:** `a_request_is_weighed_before_it_is_read` seed 1.
+- **Found at:** 7740bb82, on a checkout not on main, with statements named by what they say.
+- **Wrong:** two statements that say the same thing are one (S-POLICY-01's default), and the door dropped a repeat before it weighed it. So a bundle past the ceiling only by its repeats decided a move that must end as an engine error (S-AUTH-11).
+- **Where:** our code.
+- **Fixed:** 1365ff13, on this unit's checkout until it lands: Cedar holds one, and each still weighs what it would.
+
+## 49. The machine a node hosts handed nobody its door
+
+- **Scenario:** `no_statement_permits_no_move` seed 1, and every scenario that moves a record through `MachineFrom`.
+- **Found at:** 7740bb82, on a checkout not on main, once main's `PlatformMachine` wrapped the `MoveMachine` a host hands its door to.
+- **Wrong:** `PlatformMachine` took the trait's empty `answers_through`, so the door stopped there, and every move on a node was refused with an engine error. It refused, so nothing moved that shouldn't have, and nothing moved that should.
+- **Where:** our code.
+- **Fixed:** 1365ff13, on this unit's checkout until it lands.
 
 # Part 2: bugs in the DST harness itself
 
