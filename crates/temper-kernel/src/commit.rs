@@ -2589,10 +2589,15 @@ impl MoveMachine {
     /// what decided that and what the app declares (S-POLICY-06).
     fn run_read(
         &self,
-        request: &ReadRequest,
+        asked: Result<&ReadRequest, Option<u64>>,
         tail: &[CommitRecord],
         txn: &mut impl Txn,
     ) -> Result<Vec<u8>, MachineError> {
+        // An id no record can have: nothing holds it, at wherever its caller read the log to, if it did.
+        let request = match asked {
+            Ok(request) => request,
+            Err(position) => return ReadReply::Absent { position }.to_bytes(None),
+        };
         let log = match LogSoFar::of_one_record(self.table.app(), tail, &request.record, &request.id)? {
             Some(log) => log,
             None => LogSoFar::read(self.table.app(), txn)?,
@@ -3033,13 +3038,12 @@ impl ActorMachine for MoveMachine {
         let read = match asked {
             Ok((record, id)) => {
                 let principal = platform_principal().map_err(|_| StartFailure::RecoveryFailed)?;
-                self.run_read(&ReadRequest { record, id, principal }, &tail, txn)
+                self.run_read(Ok(&ReadRequest { record, id, principal }), &tail, txn)
             }
             // An id no record can have is absent, once the log it is absent from has read.
-            Err(_) => LogSoFar::read(self.table.app(), txn).and_then(|log| {
-                let position = log.last_position();
-                ReadReply::Absent { position }.to_bytes(None)
-            }),
+            Err(_) => {
+                LogSoFar::read(self.table.app(), txn).and_then(|log| self.run_read(Err(log.last_position()), &[], txn))
+            }
         };
         self.read_at_start = match read {
             Err(why) => read_that_did_not_answer(&why, txn)?,
@@ -3081,10 +3085,10 @@ impl ActorMachine for MoveMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
             // An id no record can have is no outage: nothing holds it, and no store is asked (S-IR-05).
-            Some(b'r') if names_an_invalid_id(request) => ReadReply::Absent { position: None }.to_bytes(None),
+            Some(b'r') if names_an_invalid_id(request) => self.run_read(Err(None), &[], txn),
             Some(b'r') => {
                 let tail = commits_of_the_tail(txn)?;
-                self.run_read(&ReadRequest::from_bytes(request)?, &tail, txn)
+                self.run_read(Ok(&ReadRequest::from_bytes(request)?), &tail, txn)
             }
             Some(b'a') => self.run_asked(&AskedMove::from_bytes(request)?, txn),
             Some(b'd') => self.receive(request, txn),
