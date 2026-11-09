@@ -13,6 +13,7 @@ use std::process::exit;
 use temper_admission::gate::{STEPS, bundle_hash, verdict_on};
 use temper_admission::store::{journal, record_text};
 use temper_admission::tool_lock::{LOCK, UsedBy, compare_at};
+use temper_check::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use temper_check::checker::hash::sha256;
 use temper_check::checker::table::this_checker;
 use temper_check::loader::generate_marked_part;
@@ -337,11 +338,12 @@ enum Expect {
 
 fn cases() -> Vec<Case> {
     use Expect::{Refused, Under};
-    use RuleOutcome::{Proven, RejectedFalse, RejectedNotYetProven, RuntimeEnforced};
+    use RuleOutcome::{Proven, RejectedFalse, RejectedNeedsCoordination, RejectedNotYetProven, RuntimeEnforced};
     use Standing::{OwnVersion, PreviousAfterRejection, PreviousWhileReadmitting};
     let own = versions(3, 3, 3, 3, 3);
     let good: &[(&str, RuleOutcome)] = &[("balance_stays_positive", Proven), ("one_owner", RuntimeEnforced)];
     let rejects: &[(&str, RuleOutcome)] = &[("balance_stays_positive", RejectedNotYetProven), ("one_owner", Proven)];
+    let needs_coordination: &[(&str, RuleOutcome)] = &[("one_owner", RejectedNeedsCoordination), ("balance_stays_positive", Proven)];
     let earlier = versions(2, 3, 3, 3, 3);
     let earlier_still = versions(1, 3, 3, 3, 3);
     let case = |name, records, expect| Case {
@@ -368,6 +370,21 @@ fn cases() -> Vec<Case> {
         case(
             "a rejecting verdict for its own version, and nothing before it",
             vec![record(BUNDLE, own, rejects)],
+            Refused,
+        ),
+        case(
+            "a rule found to need coordination under its own version, and nothing before it",
+            vec![record(BUNDLE, own, needs_coordination)],
+            Refused,
+        ),
+        case(
+            "a rule found to need coordination, and the previous verdict stands with that rule named",
+            vec![at(earlier), record(BUNDLE, own, needs_coordination)],
+            Under(earlier, naming(&["one_owner"])),
+        ),
+        case(
+            "only a verdict from before this release that found a rule to need coordination",
+            vec![record(BUNDLE, earlier, needs_coordination)],
             Refused,
         ),
         case(
@@ -559,9 +576,9 @@ fn another_bundles_verdict(own: Versions, findings: &mut Vec<String>) {
     }
 }
 
-/// What the real gate writes for a bundle does not load while it names a step that did not run: a step that
-/// can't run counts as failed. On the app the loader takes, too, where only steps that can't run stop it.
-fn the_gate_admits_no_step_it_did_not_run(top: &Path, findings: &mut Vec<String>) {
+/// What the real gate is run on: a bundle the loader refuses and the app it takes, where only steps that can't
+/// run stop it.
+fn gate_bundles() -> [Vec<u8>; 2] {
     let app = match generate_marked_part(APP) {
         Ok(app) => app,
         Err(refusal) => {
@@ -569,8 +586,13 @@ fn the_gate_admits_no_step_it_did_not_run(top: &Path, findings: &mut Vec<String>
             exit(2);
         }
     };
-    let bundles: [&[u8]; 2] = [b"module fixture { }\n", app.as_bytes()];
-    for (index, bytes) in bundles.iter().enumerate() {
+    [b"module fixture { }\n".to_vec(), app.into_bytes()]
+}
+
+/// What the real gate writes for a bundle does not load while it names a step that did not run: a step that
+/// can't run counts as failed.
+fn the_gate_admits_no_step_it_did_not_run(top: &Path, findings: &mut Vec<String>) {
+    for (index, bytes) in gate_bundles().iter().enumerate() {
         let store = top.join(format!("the-gate-{index}")).to_string_lossy().into_owned();
         let verdict = verdict_on(bytes, basis().pinned_tools);
         if let Err(failure) = journal(&store, &verdict) {
@@ -594,6 +616,38 @@ fn the_gate_admits_no_step_it_did_not_run(top: &Path, findings: &mut Vec<String>
                 "serve would load what the gate wrote with these steps not run: {:?}",
                 verdict.basis.steps_not_run
             ));
+        }
+    }
+}
+
+/// What the real gate writes carries its whole basis, tools and all, and the store gives it back as written: what
+/// of C-12's trusted base it rests on and what C-12 has not yet proven, each list as the kernel's proofs state it.
+fn the_gates_record_keeps_its_basis(top: &Path, findings: &mut Vec<String>) {
+    let lines = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let pinned = basis().pinned_tools;
+    for (index, bytes) in gate_bundles().iter().enumerate() {
+        let store = top.join(format!("the-gates-basis-{index}")).to_string_lossy().into_owned();
+        let verdict = verdict_on(bytes, pinned.clone());
+        let held = &verdict.basis;
+        if held.pinned_tools != pinned {
+            findings.push(format!("the gate's record names the tools {:?} and was given {pinned:?}", held.pinned_tools));
+        }
+        if held.trusted_base != lines(&TRUSTED_BASE) {
+            findings.push(format!("the gate's record rests on {:?}, and the trusted base is {TRUSTED_BASE:?}", held.trusted_base));
+        }
+        if held.not_yet_proven != lines(&NOT_YET_PROVEN) {
+            findings.push(format!(
+                "the gate's record says {:?} is not yet proven, and that list is {NOT_YET_PROVEN:?}",
+                held.not_yet_proven
+            ));
+        }
+        if let Err(failure) = journal(&store, &verdict) {
+            findings.push(format!("the gate's verdict was not journaled: {failure:?}"));
+            continue;
+        }
+        match read_store(&store, &verdict.key.bundle) {
+            Ok(read) if read == [verdict.clone()] => {}
+            other => findings.push(format!("the gate's record did not come back as journaled: {other:?}")),
         }
     }
 }
@@ -630,10 +684,26 @@ fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
 
     another_bundles_verdict(versions(3, 3, 3, 3, 3), findings);
     the_gate_admits_no_step_it_did_not_run(&top, findings);
+    the_gates_record_keeps_its_basis(&top, findings);
 
-    // A journaled record comes back whole, with all its key and its basis.
+    // A journaled record comes back whole, with all its key, its basis and each outcome a rule can have.
     let store = top.join("round-trip").to_string_lossy().into_owned();
-    let mut whole = record(BUNDLE, versions(1, 2, 3, 4, 5), &[("r", RuleOutcome::RejectedNotYetProven)]);
+    let outcomes: [(&str, RuleOutcome, &str); 5] = [
+        ("a", RuleOutcome::Proven, "proven"),
+        ("b", RuleOutcome::RuntimeEnforced, "runtime-enforced"),
+        ("c", RuleOutcome::RejectedFalse, "rejected-false"),
+        ("d", RuleOutcome::RejectedNeedsCoordination, "rejected-needs-coordination"),
+        ("e", RuleOutcome::RejectedNotYetProven, "rejected-not-yet-proven"),
+    ];
+    let rules = outcomes.map(|(rule, outcome, _)| (rule, outcome));
+    let mut whole = record(BUNDLE, versions(1, 2, 3, 4, 5), &rules);
+    if whole.is_admitting() || whole.rejected_rules() != ["c", "d", "e"] {
+        findings.push(format!(
+            "of one rule per outcome, a record admits {} and rejects {:?}, where each of the three rejections is one",
+            whole.is_admitting(),
+            whole.rejected_rules()
+        ));
+    }
     whole.refused_at = Some("a verdict for every rule".to_string());
     whole.basis.steps_not_run = vec!["module review".to_string()];
     whole.log_positions = vec![
@@ -671,6 +741,12 @@ fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
             findings.push(format!("a record does not name the log positions it read: no {line:?}"));
         }
     }
+    for (rule, _, word) in outcomes {
+        let line = format!("rule {rule} {word}");
+        if !text.lines().any(|held| held == line) {
+            findings.push(format!("a record does not say this rule's outcome: no {line:?}"));
+        }
+    }
 
     // What the real gate writes goes in under this release's key, where a serving node looks.
     let bytes = b"module fixture { }\n";
@@ -700,8 +776,35 @@ fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
     let no_basis = format!(
         "temper-verdict\nbundle {BUNDLE}\nkernel 1\nverifier 2\nproof-checker 3\nreviewer 4\nbudget 5\nend\n"
     );
+    let with_basis = |basis: Basis| {
+        record_text(&VerdictRecord {
+            basis,
+            ..good.clone()
+        })
+        .unwrap_or_default()
+    };
+    let tools_only = with_basis(Basis {
+        pinned_tools: basis().pinned_tools,
+        ..Basis::default()
+    });
+    let no_tools = with_basis(Basis {
+        pinned_tools: Vec::new(),
+        ..basis()
+    });
+    let no_trusted_base = with_basis(Basis {
+        trusted_base: Vec::new(),
+        ..basis()
+    });
+    let no_not_yet_proven = with_basis(Basis {
+        not_yet_proven: Vec::new(),
+        ..basis()
+    });
     let unusable = [
         ("names only the bundle's hash", hash_only.as_str()),
+        ("holds a basis of tools alone", tools_only.as_str()),
+        ("holds a basis with no pinned tool", no_tools.as_str()),
+        ("holds a basis with no trusted base", no_trusted_base.as_str()),
+        ("holds a basis that says nothing of what is not yet proven", no_not_yet_proven.as_str()),
         ("was cut short", cut_short.as_str()),
         ("goes on past its end", trailing.as_str()),
         ("holds a word no record holds", unknown_word.as_str()),

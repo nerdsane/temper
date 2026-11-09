@@ -8,7 +8,8 @@
 //! What this can't see: a method call, which the dump does not resolve, on a value a function it may name
 //! returned; another path handed to the one read each of two functions may make, or that read run twice
 //! through a loop or a local alias, since a call site is one mention; a flag or solver option whose name is
-//! not one literal or one piece of a format string; and a literal in a crate admission links, past its own.
+//! not one literal or one piece of a format string; a literal in a crate admission links, past its own; and
+//! whether the path in a tool's field was compared with the lock, or `tools` is the one holding those paths.
 //! The verifier's and the kernel's versions in `THIS_RELEASE` are tied to no hash, unlike the proof checker's, the
 //! budget's and the library's, and a checker whose code moved with its table unchanged is not seen either: a
 //! change to any of these with no new version leaves old verdicts counting as this version's.
@@ -58,6 +59,11 @@ const ADMISSION_MAY_NAME: [&str; 10] = [
 const READS_A_FILE: &str = "temper_io::read_bytes";
 const PROGRAM_READS_IN: &str = "run";
 const LIBRARY_READS_IN: &str = "tool_lock::compare";
+/// How admission runs a program, and the lock, whose literals name each tool it may be. A run hands it the field
+/// of `tools` named for its tool, so what runs is a path the lock can be compared with. Anything else, a name
+/// the search path finds or a path from elsewhere, is a tool nothing compared, and a verdict would rest on it.
+const RUNS_A_PROGRAM: &str = "temper_io::run_with_input";
+const THE_LOCK: &str = "tool_lock::LOCK";
 /// How a solver is told to stop by the clock, in lower case: cvc5's `--tlimit` and `--tlimit-per`, as flags or
 /// options; z3's `-T:`, `-t:`, `timeout=` and `(set-option :timeout`; and its `try-for` tactic. A verdict
 /// that rests on one of these depends on the machine's speed and load.
@@ -134,6 +140,9 @@ struct Dump {
     literals: BTreeMap<String, BTreeSet<String>>,
     /// How many paths in code name each thing. An import is none.
     mentions: BTreeMap<String, BTreeMap<String, usize>>,
+    /// What each path in code naming the way to run a program hands it as the program: the field of `tools`
+    /// it reads, or nothing if it hands anything else or does not call it there.
+    tool_runs: BTreeMap<String, Vec<Option<String>>>,
 }
 
 impl Dump {
@@ -192,6 +201,23 @@ fn path_of(line: &str) -> Option<String> {
     Some(format!("{krate}{rest}"))
 }
 
+/// `cvc5` out of a call's first argument when it is `&tools.cvc5`, from the lines of the tree after the call's
+/// own path. Each `kind:` there is the next expression inside the last, as far as the one local it reads.
+fn tools_field(after: &[&str]) -> Option<String> {
+    let mut lines = after.iter().map(|line| line.trim_start());
+    for kind in ["kind: AddrOf(", "kind: Field(", "kind: Path("] {
+        if lines.find(|line| line.starts_with("kind: "))? != kind {
+            return None;
+        }
+    }
+    if lines.find(|line| line.starts_with("ident: "))? != "ident: tools#0," {
+        return None;
+    }
+    let is_name = |name: &&str| name.chars().all(|character| character.is_alphanumeric() || character == '_');
+    let field = lines.find_map(|line| line.strip_suffix("#0,").filter(is_name))?;
+    Some(field.to_string())
+}
+
 /// The compiler's dump of one target of one crate. In a directory of its own, or cargo would find it built
 /// and say nothing, and a dump holding no function is an error.
 fn dump(root: &Path, built: &Path, package: &str, target: &[&str]) -> Result<Dump> {
@@ -222,7 +248,8 @@ fn dump(root: &Path, built: &Path, package: &str, target: &[&str]) -> Result<Dum
     let mut literal_next = false;
     let mut bytes: Option<Vec<u8>> = None;
     let mut recent = ["", "", ""];
-    for line in text.lines() {
+    let lines: Vec<&str> = text.lines().collect();
+    for (at, &line) in lines.iter().enumerate() {
         if line.starts_with("DefId(") && line.ends_with("=> OwnerNodes {") {
             let path = path_of(line).unwrap_or_default();
             owner = path.split_once("::").map(|(_, rest)| rest.to_string()).unwrap_or_default();
@@ -259,6 +286,10 @@ fn dump(root: &Path, built: &Path, package: &str, target: &[&str]) -> Result<Dum
                 if recent[0].starts_with("span:") && recent[1] == "res: Def(" {
                     let names = found.mentions.entry(owner.clone()).or_default();
                     *names.entry(path.clone()).or_default() += 1;
+                    if path == RUNS_A_PROGRAM {
+                        let program = tools_field(lines.get(at + 1..).unwrap_or_default());
+                        found.tool_runs.entry(owner.clone()).or_default().push(program);
+                    }
                 }
                 found.names.entry(owner.clone()).or_default().insert(path);
             }
@@ -298,6 +329,23 @@ fn reads_elsewhere(who: &str, dump: &Dump, only_in: &str) -> Vec<String> {
     let reads = dump.mentions_of(only_in, READS_A_FILE);
     if reads != 1 {
         broken.push(format!("{who} names the file read {reads} times in {only_in}, which may read one thing"));
+    }
+    broken
+}
+
+/// What in this code runs a program that is no tool of the lock. `locked` is the lock's literals, as printed.
+fn tools_outside_the_lock(who: &str, dump: &Dump, locked: &BTreeSet<String>) -> Vec<String> {
+    let mut broken = Vec::new();
+    for (owner, programs) in &dump.tool_runs {
+        for program in programs {
+            match program {
+                Some(field) if locked.contains(&format!("{field:?}")) => {}
+                Some(field) => broken.push(format!("{who} runs tools.{field} in {owner}, and the lock pins no {field}")),
+                None => broken.push(format!(
+                    "{who} runs a program in {owner} that is no tool's field, so nothing compares it with the lock"
+                )),
+            }
+        }
     }
     broken
 }
@@ -442,6 +490,7 @@ fn no_modes(built: &Path) -> Result<Vec<String>> {
     }
     let library = dump(&root, built, ADMISSION, &["--lib"])?;
     let program = dump(&root, built, ADMISSION, &["--bin", ADMISSION])?;
+    let locked = library.literals.get(THE_LOCK).cloned().unwrap_or_default();
     let targets = [
         ("admission's library", &library, LIBRARY_READS_IN),
         ("admission's program", &program, PROGRAM_READS_IN),
@@ -449,6 +498,7 @@ fn no_modes(built: &Path) -> Result<Vec<String>> {
     for (who, code, reads_in) in targets {
         broken.extend(beyond(who, code, &ADMISSION_MAY_NAME));
         broken.extend(reads_elsewhere(who, code, reads_in));
+        broken.extend(tools_outside_the_lock(who, code, &locked));
         broken.extend(wall_clocks(who, code));
         for name in code.all_names().filter(|name| is_machine(name)) {
             broken.push(format!("{who} names {name}, which reads the machine outside the I/O crate"));
@@ -460,6 +510,11 @@ fn no_modes(built: &Path) -> Result<Vec<String>> {
     // A solver's work limit is a piece of a format string, so finding none means this read no such pieces.
     if !library.all_literals().any(|literal| literal.contains("rlimit")) {
         let why = "admission's library holds no solver work limit, so this read the wrong thing".to_string();
+        return could_not_finish("admission-no-modes", broken, why);
+    }
+    // The solvers are run from this library, and the lock pins them, so finding neither means this read neither.
+    if library.tool_runs.is_empty() || !locked.contains("\"cvc5\"") {
+        let why = "admission's library runs no tool, or its lock pins no cvc5, so this read the wrong thing".to_string();
         return could_not_finish("admission-no-modes", broken, why);
     }
     let flags: BTreeSet<&str> = program
