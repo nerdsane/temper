@@ -2,10 +2,14 @@
 # The models beside the kernel's, as C-11's default line puts anything new: each runs here to a complete search at the fast
 # size checks/models-of-the-rest/results.txt names, its rules taken out in turn, and what each property and witness comes to
 # must be what that file says, so a model that stops catching what it caught fails, and so does a rule taken out of a model.
-# docs/MODELS.md says which SPEC row each one holds, how far, and how the code is tied to it.
+# docs/MODELS.md says which SPEC row each one holds, how far, and how the code is tied to it. Two models no gate ran before are
+# here too: index-chain at its smaller sizes and most of its rules out, and isolation, which has its own words for what it found.
 #
 # Like checks/76-models-on-host-every-rule, this builds a copy of the models outside any tree, so a plant of one can be
 # caught at a plant's bench.
+#
+# models/board-tie then walks the board model against the real control actor, so a guard changed on either side fails: it stands
+# on code on main, which is what makes it the first of these that can. `docs/MODELS.md` says what's next.
 #
 # checks/models-of-the-rest/ties.txt names which scenario holds the program to which rule, and a name there that no longer
 # stands fails too, so a tie can't go stale in silence.
@@ -39,7 +43,7 @@ def stop(code, words):
 
 def build(crate, copy, target):
     """Builds a model's copy and returns its binary. The toolchain still comes from where this check stands."""
-    manifest = copy / crate / "Cargo.toml"
+    manifest = (copy / crate).resolve() / "Cargo.toml"
     package = re.search(r'^name = "(.*)"', manifest.read_text(), re.M)[1]
     built = subprocess.run(
         ["cargo", "build", "--release", "--offline", "--locked", "-q", "--manifest-path", str(manifest)],
@@ -68,6 +72,24 @@ def run(binary, arguments, log):
         )
     except subprocess.TimeoutExpired:
         stop(2, f"{binary.name} {arguments} stopped at {LIMIT_SECONDS} s: no result")
+
+
+def judge_isolation(arguments, pinned, copy, target):
+    """Isolation exits 1 on what it found, and says its own words on the last of its lines. It takes its threads by place."""
+    words = arguments.split()
+    if words[0] == "check":
+        words.append("4")
+    try:
+        out = subprocess.run([build("../isolation", copy, target), *words], capture_output=True, text=True, timeout=LIMIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        stop(2, f"isolation {arguments} stopped at {LIMIT_SECONDS} s: no result")
+    wanted = f"{words[1]} moves: {pinned} unique states" if words[0] == "check" else f"{pinned} of {pinned} rules, each removed, broke their promise"
+    if out.returncode != 0:
+        tail = "\n".join(out.stdout.splitlines()[-40:])
+        stop(1 if out.returncode == 1 else 2, f"isolation {arguments} ended with {out.returncode}:\n{tail}")
+    if wanted not in out.stdout or (words[0] == "check" and "exhaustive: PASSED" not in out.stdout):
+        stop(1, f"isolation {arguments}: its run does not say {wanted}")
+    print(f"79-models-of-the-rest: isolation {arguments}: {wanted}", flush=True)
 
 
 def judge_races(crate, arguments, pinned, copy, target):
@@ -107,6 +129,25 @@ def judge_size(crate, arguments, pinned, results, copy, target):
     print(f"79-models-of-the-rest: {crate} {arguments}: {states} states, as {RESULTS} says", flush=True)
 
 
+def judge_board_tie(target):
+    """The board model's own source against the real control actor. It's built where it stands, since it needs the kernel's crates."""
+    built = subprocess.run(
+        ["cargo", "build", "--offline", "--locked", "-q", "--manifest-path", "models/board-tie/Cargo.toml"],
+        env=dict(os.environ, CARGO_TARGET_DIR=target),
+        capture_output=True,
+        text=True,
+    )
+    if built.returncode != 0:
+        stop(2, f"board-tie does not build:\n{built.stderr}")
+    try:
+        out = subprocess.run([Path(target) / "debug" / "board-tie", "walk"], capture_output=True, text=True, timeout=LIMIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        stop(2, f"board-tie stopped at {LIMIT_SECONDS} s: no result")
+    print(out.stdout.strip(), flush=True)
+    if out.returncode != 0:
+        stop(out.returncode, "the board model and the real control actor differ")
+
+
 def judge_ties(copy, target):
     """Each tie's rule is a rule of its model, and its scenario stands under scenarios/."""
     rows = [line for line in TIES.read_text().splitlines() if line.strip() and not line.startswith("#")]
@@ -133,13 +174,17 @@ def main():
     with tempfile.TemporaryDirectory() as scratch:
         copy = Path(scratch) / "stateright"
         shutil.copytree(MODELS, copy)
+        shutil.copytree(MODELS.parent.parent / "isolation", Path(scratch) / "isolation")
         for row in rows:
             crate, arguments, pinned, results = [field.strip() for field in row.split("|")]
-            if arguments == "races":
+            if crate == "../isolation":
+                judge_isolation(arguments, pinned, copy, target)
+            elif arguments == "races":
                 judge_races(crate, arguments, pinned, copy, target)
             else:
                 judge_size(crate, arguments, pinned, results, copy, target)
         judge_ties(copy, target)
+    judge_board_tie(target + "-tie")
 
 
 try:

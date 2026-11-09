@@ -51,7 +51,7 @@ use temper_step::terms::{TermError, TermId, Terms, id_at};
 use hash::{Hash, sha256};
 use judge::Judge;
 use table::{CheckerId, Form, RULES, Row, row_among, this_checker};
-use text::{BySlicing, Cut, Sexp, read_proof_term, read_question_by, read_sexps_by};
+use text::{Sexp, read_proof_term, read_question_by, read_sexps_by};
 use verdict::ProofAccepted;
 
 /*@ verus! { @*/
@@ -279,7 +279,6 @@ pub fn check_by(
         commands_run,
     } = trace;
     let world = World {
-        cut: &BySlicing,
         outside: &outside,
         rows: &RULES,
         top: RECURSION,
@@ -479,9 +478,8 @@ impl<H: Hashing> Outside for GivenLemmas<'_, '_, H> {
     }
 }
 
-/// What a run works with that isn't the text it reads: how to cut words, what is outside, the table, and how deep to read.
-struct World<'l, C, O> {
-    cut: &'l C,
+/// What a run works with that isn't the text it reads: what is outside, the table, and how deep to read.
+struct World<'l, O> {
     outside: &'l O,
     rows: &'l [Row],
     top: Limit<Levels>,
@@ -506,14 +504,13 @@ struct Earned {
 }
 
 /// One proof being checked.
-struct Run<'t, 'l, C, O> {
+struct Run<'t, 'l, O> {
     judge: Judge<'t, 'l>,
     /// What `let` named.
     names: BTreeMap<String, TermId>,
     lemma_facts: BTreeMap<String, Vec<TermId>>,
     steps: &'l mut Vec<TracedStep>,
     rows: &'l [Row],
-    cut: &'l C,
     outside: &'l O,
     top: Limit<Levels>,
     /*@ ledger: Ghost<Ledger>, @*/
@@ -631,7 +628,7 @@ proof fn lemma_lemmas_stay(before: Terms, after: Terms, lemmas: Map<String, Vec<
     }
 }
 
-impl<'t, 'l, C, O: Outside> Run<'t, 'l, C, O> {
+impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
     /// What this arena declares.
     spec fn sig(&self) -> Sig {
         self.judge.terms.sig()
@@ -727,7 +724,7 @@ impl<'t, 'l, C, O: Outside> Run<'t, 'l, C, O> {
 }
 @*/
 
-impl<'t, 'l, C: Cut, O: Outside> Run<'t, 'l, C, O> {
+impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
     /// Reads one term of a proof, which this arena holds.
     fn term(&mut self, sexp: &Sexp<'t>) -> Result<TermId, Why> /*@ named read @*/
     /*@
@@ -771,7 +768,7 @@ impl<'t, 'l, C: Cut, O: Outside> Run<'t, 'l, C, O> {
         let Some(question) = self.outside.question_named(hash) else {
             return Err(Why::LemmaNotHeld);
         };
-        let read = read_question_by(self.cut, self.top, self.judge.terms, question);
+        let read = read_question_by(self.top, self.judge.terms, question);
         let Ok(read) = read else {
             return Err(Why::LemmaNotHeld);
         };
@@ -996,10 +993,10 @@ impl<'t, 'l, C: Cut, O: Outside> Run<'t, 'l, C, O> {
                 args,
                 conclusion,
             } => {
-                let var_sexps = read_sexps_by(self.cut, self.top, vars)?;
-                let premise_shapes = read_sexps_by(self.cut, self.top, premises)?;
-                let arg_shapes = read_sexps_by(self.cut, self.top, args)?;
-                let conclusions = read_sexps_by(self.cut, self.top, conclusion)?;
+                let var_sexps = read_sexps_by(self.top, vars)?;
+                let premise_shapes = read_sexps_by(self.top, premises)?;
+                let arg_shapes = read_sexps_by(self.top, args)?;
+                let conclusions = read_sexps_by(self.top, conclusion)?;
                 let concluded = self.judge.by_row(
                     var_sexps.as_slice(),
                     premise_shapes.as_slice(),
@@ -1365,8 +1362,8 @@ fn set_of(ids: &[TermId]) -> BTreeSet<TermId> /*@ named set @*/
 
 /// Checks a proof of a question: every command does what Lean's `checkCommand` does, and it ends as `accepts` asks.
 /// What the world says of a lemma is the one thing this takes on its word.
-fn run_proof<'l, C: Cut, O: Outside>(
-    world: World<'l, C, O>,
+fn run_proof<'l, O: Outside>(
+    world: World<'l, O>,
     terms: &'l mut Terms,
     steps: &'l mut Vec<TracedStep>,
     commands_run: &mut u64,
@@ -1395,17 +1392,12 @@ fn run_proof<'l, C: Cut, O: Outside>(
             &&& earned.hash@@ == world.outside.named_by(earned.canonical@)
         },
 @*/ {
-    let World {
-        cut,
-        outside,
-        rows,
-        top,
-    } = world;
-    let read = match read_question_by(cut, top, terms, question) {
+    let World { outside, rows, top } = world;
+    let read = match read_question_by(top, terms, question) {
         Ok(read) => read,
         Err(why) => return Err(Refusal { command: 0, why }),
     };
-    let commands = match read_sexps_by(cut, top, proof) {
+    let commands = match read_sexps_by(top, proof) {
         Ok(commands) => commands,
         Err(why) => return Err(Refusal { command: 0, why }),
     };
@@ -1440,7 +1432,6 @@ fn run_proof<'l, C: Cut, O: Outside>(
         lemma_facts: BTreeMap::new(),
         steps,
         rows,
-        cut,
         outside,
         top,
         /*@ ledger: Ghost(ledger), @*/

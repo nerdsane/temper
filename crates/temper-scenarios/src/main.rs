@@ -26,6 +26,8 @@ mod kernel_confirmed_outcomes;
 mod kernel_deploy_one_node;
 #[path = "../../../scenarios/kernel/idempotent-retries/mod.rs"]
 mod kernel_idempotent_retries;
+#[path = "../../../scenarios/kernel/log-chain/mod.rs"]
+mod kernel_log_chain;
 #[path = "../../../scenarios/kernel/messages-between-actors/mod.rs"]
 mod kernel_messages_between_actors;
 #[path = "../../../scenarios/kernel/outside-effects/mod.rs"]
@@ -114,6 +116,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_timers::SCENARIOS)
         .chain(policy_authorized_door::SCENARIOS)
         .chain(kernel_messages_between_actors::SCENARIOS)
+        .chain(kernel_log_chain::SCENARIOS)
         .chain(kernel_unique_key_claims::SCENARIOS)
         .chain(kernel_typed_status::SCENARIOS)
         .chain(read_first_path::SCENARIOS)

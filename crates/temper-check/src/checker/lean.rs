@@ -1190,6 +1190,37 @@ pub open spec fn quant_unused_vars(args: Seq<Tm>) -> Option<Tm> {
     }
 }
 
+/// Lean's `mergedPrenex`.
+pub open spec fn merged_prenex(q: Quantifier, t: Tm) -> (Seq<V>, Tm)
+    decreases t,
+{
+    match t {
+        Tm::Quant(p, vs, f) => {
+            if p == q {
+                (vs + merged_prenex(q, *f).0, merged_prenex(q, *f).1)
+            } else {
+                (seq![], t)
+            }
+        }
+        _ => (seq![], t),
+    }
+}
+
+/// Lean's `quantMergePrenex`.
+pub open spec fn quant_merge_prenex(args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && eq_left(args[0]) is Quant {
+        let q = eq_left(args[0]);
+        let merged = merged_prenex(q->Quant_0, *q->Quant_2);
+        if eq_right(args[0]) == Tm::Quant(q->Quant_0, q->Quant_1 + merged.0, Box::new(merged.1)) {
+            Some(args[0])
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
 // ---- Checker/Rules/Datatypes.lean ----
 
 /// Lean's `dtSplit`.
@@ -2153,6 +2184,7 @@ pub open spec fn computed_conclude(
         Computed::QuantVarElimEq => quant_var_elim_eq(sig, args),
         Computed::QuantMiniscopeAnd => quant_miniscope_and(args),
         Computed::QuantUnusedVars => quant_unused_vars(args),
+        Computed::QuantMergePrenex => quant_merge_prenex(args),
         Computed::DtSplit => dt_split(sig, args),
         Computed::DtInst => dt_inst(sig, args),
         Computed::DtCollapseSelector => dt_collapse_selector(sig, args),

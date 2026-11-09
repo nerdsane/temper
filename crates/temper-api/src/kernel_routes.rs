@@ -102,6 +102,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
             "new_version_not_checked_yet",
             "not_admitted",
             "not_compiled",
+            "not_a_bundle",
             "conflict",
             "not_allowed",
             "no_such",

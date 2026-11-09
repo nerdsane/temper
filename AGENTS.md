@@ -50,6 +50,12 @@ Sesh has had to ask about these again and again: "i wanna make sure we dont slip
 
 Correct first, then fast. A speedup never changes a verdict.
 
+
+## Built isn't done
+
+Sesh, 9 November: "formal model then to deterministic simulator it gets like run there then agents use it as users you need to do all three how is it gonna work if it's not wired".
+
+A piece is done when it has all three: a small model of it passes, it runs in the simulator on its real path, and an agent has used it from outside as a person or agent would, with what they saw in `docs/used-as-a-user/`. Until then it's in `docs/NOT-WIRED.md`, and that row names who owes the rest. A caller added only so that something is called doesn't count.
 ## What counts
 
 `temper-v2 status` computes one row per SPEC ID from git and the results at main's last green gate; `status --json` is the same as data. No report moves it. A row is met only under the rule in `docs/VERIFICATION.md`. `promises/ids.txt` and `promises/routes.txt` are generated from SPEC with `temper-v2 ids` and `temper-v2 ids --routes`, `promises/must-have.txt` lists the must-have IDs, `promises/extra.txt` lists rows SPEC does not hold yet, and `promises/held.txt` lists rows that can't count yet and why.

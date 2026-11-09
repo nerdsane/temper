@@ -182,6 +182,7 @@ fn the_bounds_come_from_the_rule(log: &mut Log) {
             kind: RuleKind::Safety,
             mentions: vec![0, 1],
             compares: vec![1],
+            at_least: 0,
         }],
     };
     let both = instance_for(&two_types, &two_types.rules[0]);
@@ -222,6 +223,7 @@ fn the_bounds_come_from_the_rule(log: &mut Log) {
             kind: RuleKind::Safety,
             mentions: vec![0],
             compares: vec![],
+            at_least: 0,
         }],
     };
     let reached = instance_for(&connected, &connected.rules[0]);
@@ -863,6 +865,7 @@ fn a_search_cut_at_its_depth_is_no_pass(log: &mut Log) {
             kind: RuleKind::Safety,
             mentions: vec![4],
             compares: vec![],
+            at_least: 0,
         }],
     };
     let report = explore_app(&on_another_type, &shallow);

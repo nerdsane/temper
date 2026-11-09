@@ -68,6 +68,7 @@ pub enum Computed {
     QuantVarElimEq,
     QuantMiniscopeAnd,
     QuantUnusedVars,
+    QuantMergePrenex,
     DtSplit,
     DtInst,
     DtCollapseSelector,
@@ -164,7 +165,7 @@ const fn from_premise(name: &'static str, vars: &'static str, premise: &'static 
 }
 
 /// Every rule there is.
-pub const RULES: [Row; 159] = [
+pub const RULES: [Row; 160] = [
     // ---- logic: one premise's shape gives a clause or a fact ----
     rewrite("split", "(F Bool)", "F", "(or F (not F))"),
     schema("eq_resolve", "(F Bool) (G Bool)", "F (= F G)", "", "G"),
@@ -840,6 +841,11 @@ pub const RULES: [Row; 159] = [
         Computed::QuantUnusedVars,
         "(= (Q xs F) (Q ys F)) with ys the xs that F has free, or (= (Q xs F) F) when it has none free",
     ),
+    computed(
+        "quant-merge-prenex",
+        Computed::QuantMergePrenex,
+        "(= (Q xs (Q ys .. F)) (Q (xs ys ..) F)) through all of Q's own nesting in the body, no variable bound twice",
+    ),
     // ---- datatypes ----
     computed(
         "dt_split",
@@ -931,7 +937,7 @@ pub struct CheckerId {
 /// This checker. Its version moves whenever what the code accepts changes without the table changing.
 pub fn this_checker() -> CheckerId {
     CheckerId {
-        version: "small-checker-4",
+        version: "small-checker-5",
         table: sha256(table_text().as_bytes()),
     }
 }
