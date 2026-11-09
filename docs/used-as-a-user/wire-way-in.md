@@ -52,7 +52,7 @@ An earlier try at this, before the script waited out a node's start probe, had n
 
 ## What did not run
 
-- `checks/44-serve-messages`, `44-serve-runs` and `44-vault-runs` ran after this, at the commit pushed: see that push's message.
+- Not a gate. At `de00532e`, a merge with main after the runs above, on the same workspace: `checks/44-serve-messages` (this run, by `errands.sh`, as a check), `44-serve-runs` and `44-vault-runs` each passed, and `a_quint_message_reaches_another_actor` passed seeds 0 to 2 twice at `5c834b74`, the merge before it. That merge took main's fix for finding 62, which explains the start-probe stops seen above, and those three checks ran with it.
 - No fault but `kill -9` and a slow bucket: the simulator is where the faults are.
 - More than two nodes, or nodes on two machines. No TLS on the HTTP way in, as `NOT-WIRED.md` says.
 - An outside effect: no node-local work runs one yet (`NOT-WIRED.md`).
