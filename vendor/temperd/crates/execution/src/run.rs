@@ -108,7 +108,8 @@ pub fn fire<A: Actor>(
             instance.on_timer(&mut ctx, timer).await
         };
         let done = match ran {
-            Ok(()) | Err(_) => ctx.fired(&firing).and_then(|()| ctx.note_change()),
+            Ok(()) => ctx.fired(&firing).and_then(|()| ctx.note_change()),
+            Err(error) => Err(error),
         };
         match done {
             Ok(()) => Ok((instance, ctx, vec![])),

@@ -25,9 +25,11 @@ The first failure of each fixed scenario, on the kit as it now stands. The pinne
 | --- | --- |
 | 824e576d | a page of a large prefix, in the pinned copy: a page is the whole prefix |
 | 0fe9713b | a lost node leaving the members, in the host: a lease that ran out still counts |
+| c478f0bc | all or nothing for a due timer, in the pinned copy: a run that returned an error still commits what it wrote |
 
 scenario=kit_list_reads_one_page seed=1 commit=824e576d604725913fbb522df1ea9954fc04a7c3 assertion=under CrashesMidAppend: a page of at most 100 gave 5000 rows
 scenario=kit_membership_and_placement seed=1 commit=0fe9713b4dc51f39a58f824c92e832b80a80e52a assertion=under CrashesMidAppend: node 2 still counts 1 as a member past its lease: [1, 2, 3]
+scenario=kit_failed_timer_run_commits_nothing seed=1 commit=c478f0bc8259d6bb514ad01b3f535fe39e8a0f7e assertion=transition 16008: under CrashesMidAppend: failing-timer on node 2 holds what a timer's failed run wrote
 
 ## The kit as it stands
 
