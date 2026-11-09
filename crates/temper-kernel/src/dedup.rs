@@ -70,9 +70,7 @@ impl DedupEntry {
     /// the window (S-LOG-10) a repeat is treated as new, and may apply again.
     pub(crate) fn answers_at(&self, now: &Time) -> Result<bool, MachineError> {
         let window = Int::from_i128(i128::from(HISTORY_WINDOW.value().0));
-        // Taken out on purpose, to see a scenario fail: an entry answers a repeat past its window too.
-        let _inside = Time(add(&self.time.0, &window)?) > *now;
-        Ok(true)
+        Ok(Time(add(&self.time.0, &window)?) > *now)
     }
 
     /// The one answer a commit's key ever gets: the first answer and every repeat are this, a mark aside.
