@@ -726,12 +726,10 @@ fn a_key_set(value: &Value) -> Result<(), PlatformRefusal> {
         let Value::Record(parts) = key else {
             return false;
         };
-        ["kid", "crv", "x", "y"]
-            .iter()
-            .all(|part| {
-                let held = Name::parse(part).ok().and_then(|name| parts.get(&name).cloned());
-                held.is_some_and(|held| some_text(&held).is_ok())
-            })
+        ["kid", "crv", "x", "y"].iter().all(|part| {
+            let held = Name::parse(part).ok().and_then(|name| parts.get(&name).cloned());
+            held.is_some_and(|held| some_text(&held).is_ok())
+        })
     };
     if let Value::List(keys) = value
         && !keys.is_empty()

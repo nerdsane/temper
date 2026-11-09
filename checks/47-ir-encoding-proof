@@ -121,7 +121,7 @@ const LIBRARY_FILE: &str = "crates/temper-quint/src/library.rs";
 /// `IR_VERSION`, so a bundle's hash holds it, and that version adds its own row and its own theorems below.
 const LIBRARY_BY_VERSION: [(u64, &str); 2] = [
     (1, "0e63731888669f6d151c2703478cc07c42baace3746a83b93b3941339db958bc"),
-    (2, "LIBRARY_TWO"),
+    (2, "361caee90841ae370c858c9a0980d54bbe1b7fbf12106ffdc439fb0edafba048"),
 ];
 /// What a signature's line starts with.
 const SIGNATURES: [&str; 6] = ["fn ", "pub fn ", "pub(crate) fn ", "const fn ", "pub const fn ", ") -> "];
