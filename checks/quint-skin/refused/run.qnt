@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  run mine: bool = true // here
+  run mine: bool = true // here 3 naming mine
 }
 
 module app {
