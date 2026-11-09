@@ -84,3 +84,7 @@ scenario=an_admitting_verdict_holds_what_a_node_serves seed=1 commit=96fd03c18c5
 `a_stopped_rule_refuses_every_move` runs on a branch beside main, for Sesh's answer on a rule its search stopped short of: with the machine as it stands and `verdict_of` not yet changed, it stops at the verdict that makes such a rule runtime-enforced.
 
 scenario=a_stopped_rule_refuses_every_move seed=1 commit=8ccf933f7417b802b422aa4b90e5929a325fd5eb assertion=a one-actor rule its search stopped short of, with no proof, should be runtime-enforced, and it is Rejected(NotYetProven)
+
+The same scenario took another actor's message, so its file changed and it took a new red, the machine put back to where a message ran no checks. A commit a message left at the rule's edge is what stopped it.
+
+scenario=a_stopped_rule_refuses_every_move seed=1 commit=9a49ed568728e65b0a9a04adad84d1bac66d75b8 assertion=transition 1321: edge-tally on node 1, at 68: add at 68 leaves the rule count_stays_low broken
