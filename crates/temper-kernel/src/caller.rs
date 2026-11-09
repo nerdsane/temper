@@ -643,6 +643,13 @@ impl CallerDoor {
         })
     }
 
+    /// The subject an identity record holds, as the record's `sealed_subject` writes it, opened under the key of the
+    /// person it says it is for (S-AUTH-01). What was sealed under anyone else's key opens to nothing. Not built yet.
+    #[must_use]
+    pub fn subject_in(&self, _tenant: TenantId, _person: &OpaqueId, _sealed: &str) -> Option<Vec<u8>> {
+        None
+    }
+
     /// The move a verified caller's request makes: who it runs as comes from the verification alone, never from
     /// what arrived or what the move's input says, and the served policy must hold a permit for its kind.
     pub fn move_from(
