@@ -187,6 +187,17 @@ scenario=a_create_with_no_id_gets_one_by_its_key seed=1 commit=d45e66b87d053fb06
 scenario=a_refused_page_says_why seed=0 commit=d45e66b87d053fb061b37b533beb5f13ff7bf508 assertion=a refused page says no refused_by: 403 {"code":"not_allowed"}
 scenario=a_refused_page_says_why seed=1 commit=d45e66b87d053fb061b37b533beb5f13ff7bf508 assertion=a refused page says no refused_by: 403 {"code":"not_allowed"}
 
+## Red again, for all three, once main's `world.rs` moved under them again
+
+Main changed two lines of `world.rs` (`Api::heard` takes how an ask ended), so these are taken again, at a commit holding the route, the kernel and the API as main has them. A read of a kept field is text on main by now (read-door's code), so `a_read_gives_what_a_move_takes` stops at what the OpenAPI document says of it, which is this code's.
+
+scenario=a_read_gives_what_a_move_takes seed=0 commit=a940209832b6e940f89d50c7c03e1c0f39c1aac4 assertion=a move's input says total is Some(Text("integer")), and it keeps a text form
+scenario=a_read_gives_what_a_move_takes seed=1 commit=a940209832b6e940f89d50c7c03e1c0f39c1aac4 assertion=a move's input says total is Some(Text("integer")), and it keeps a text form
+scenario=a_create_with_no_id_gets_one_by_its_key seed=0 commit=a940209832b6e940f89d50c7c03e1c0f39c1aac4 assertion=a first move that names no id should have gone through, and got 404 {"code":"undeclared_route","names":"POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note/App.write"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=1 commit=a940209832b6e940f89d50c7c03e1c0f39c1aac4 assertion=a first move that names no id should have gone through, and got 404 {"code":"undeclared_route","names":"POST /apps/d43f9971da3f83f9f2c9332a15d2328c/tdata/Note/App.write"}
+scenario=a_refused_page_says_why seed=0 commit=a940209832b6e940f89d50c7c03e1c0f39c1aac4 assertion=a refused page says no refused_by: 403 {"code":"not_allowed"}
+scenario=a_refused_page_says_why seed=1 commit=a940209832b6e940f89d50c7c03e1c0f39c1aac4 assertion=a refused page says no refused_by: 403 {"code":"not_allowed"}
+
 ## A long id
 
 `a_long_id_is_kept_as_a_short_one` ran through `temper-v2 dst` on workspace 5 at the commit below, the first where the simulated disk refuses a part of a path past 255 bytes as a real disk does (DST findings 61), and failed on its own assertion on seeds 0 to 3. On each, the id of 183 bytes, whose actor's name is 255, made its tag, was found made, and was found made again once its holder had died; the id of 184 bytes was told 503 `unknown`, as a real node told a caller nothing for an id that long (DST findings 59).
