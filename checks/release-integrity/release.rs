@@ -984,14 +984,7 @@ fn a_bundle_the_loader_takes(root: &Path, target: &Path, work: &Path) -> Result<
 
 /// The built program tried as it will ship: admission judges a bundle the loader takes, with no environment, in an empty
 /// directory, and comes past the first step.
-fn try_admission(
-    root: &Path,
-    program: &Path,
-    said: &str,
-    target: &Path,
-    work: &Path,
-    broken: &mut Vec<String>,
-) -> Result<()> {
+fn try_admission(root: &Path, program: &Path, target: &Path, work: &Path, broken: &mut Vec<String>) -> Result<()> {
     let tools = tools_for_admission(work)?;
     let empty = fresh_dir(&work.join("empty"))?;
     let bundle = a_bundle_the_loader_takes(root, target, work)?;
@@ -1012,11 +1005,6 @@ fn try_admission(
         .map_err(|e| format!("running {}: {e}", program.display()))?;
     let told = String::from_utf8_lossy(&out.stdout).to_string();
     let lines: Vec<&str> = told.lines().collect();
-    if lines.first().is_none_or(|first| !first.contains(said)) {
-        broken.push(format!(
-            "the release's admission did not say what it was built from when it ran: {told}"
-        ));
-    }
     match lines.last() {
         Some(last) if last.contains("will not run") => {
             return Err(format!(
@@ -1047,16 +1035,16 @@ fn fresh_dir(path: &Path) -> Result<PathBuf> {
 fn build_stamp_and_try(root: &Path, commit: &str, content: &str, broken: &mut Vec<String>) -> Result<Vec<Built>> {
     let work = scratch(root)?;
     let places = [
-        ("a", work.join("tree-a"), work.join("target-a")),
-        ("b", work.join("deeper/tree-b"), work.join("target-b")),
+        (work.join("tree-a"), work.join("target-a")),
+        (work.join("deeper/tree-b"), work.join("target-b")),
     ];
-    for (_, tree, _) in &places {
+    for (tree, _) in &places {
         copy_tree(root, tree)?;
     }
     let builds = thread::scope(|scope| {
         let running: Vec<_> = places
             .iter()
-            .map(|(_, tree, target)| scope.spawn(|| build(tree, target)))
+            .map(|(tree, target)| scope.spawn(|| build(tree, target)))
             .collect();
         running
             .into_iter()
@@ -1067,8 +1055,8 @@ fn build_stamp_and_try(root: &Path, commit: &str, content: &str, broken: &mut Ve
     let out = fresh_dir(&work.join("out"))?;
     let mut built = Vec::new();
     for program in SHIPPED {
-        let one = places[0].2.join("release").join(program);
-        let other = places[1].2.join("release").join(program);
+        let one = places[0].1.join("release").join(program);
+        let other = places[1].1.join("release").join(program);
         let bytes = fs::read(&one).map_err(|e| format!("{}: {e}", one.display()))?;
         if bytes != fs::read(&other).map_err(|e| format!("{}: {e}", other.display()))? {
             broken.push(format!(
@@ -1095,10 +1083,16 @@ fn build_stamp_and_try(root: &Path, commit: &str, content: &str, broken: &mut Ve
         fs::write(&path, &stamped).map_err(|e| format!("{}: {e}", path.display()))?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
 
-        // It says what it was stamped with, from no environment and an empty directory.
+        // It says what it was stamped with, from no environment and an empty directory. Admission has no modes, so it
+        // says so when told nothing, and temper-serve when asked.
         let said = format!("built from commit {commit}, content {content}, build {build_hash}");
         let empty = fresh_dir(&work.join("empty"))?;
         let run = Command::new(&path)
+            .args(if program == ADMISSION {
+                None
+            } else {
+                Some("--built-from")
+            })
             .env_clear()
             .current_dir(&empty)
             .stdin(Stdio::null())
@@ -1109,7 +1103,7 @@ fn build_stamp_and_try(root: &Path, commit: &str, content: &str, broken: &mut Ve
             broken.push(format!("{program} was stamped and does not say so: {told}"));
         }
         if program == ADMISSION {
-            try_admission(root, &path, &said, &places[0].2, &work, broken)?;
+            try_admission(root, &path, &places[0].1, &work, broken)?;
         }
         built.push(Built {
             program: program.to_string(),

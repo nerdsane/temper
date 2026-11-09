@@ -8,7 +8,8 @@
 //! It decides nothing: [`temper_api`] says what a request asks, the node's actors say what comes of it, and a verdict
 //! only admission wrote says what this node loads and holds it (C-15), as the IR's canonical bytes, so nothing here reads
 //! a skin (S-EVOLVE-08). It names each app it serves, since a node serves what it was started with, one bundle per app.
-//! What is thin here is in `docs/NOT-WIRED.md` and `docs/FIRST-RUN.md`. Its first line says what it was built from (C-13).
+//! What is thin here is in `docs/NOT-WIRED.md` and `docs/FIRST-RUN.md`. It says what it was built from (C-13) as it starts,
+//! and `temper-serve --built-from` says only that.
 
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
@@ -353,6 +354,7 @@ fn first_start(shell: &Shell, config: &OperatorConfig) {
 }
 
 fn run(settings: Settings) -> Result<(), WillNotServe> {
+    say(&format!("serve: {}", built_from::said()));
     let read = |what, path: &str| read_text(path).map_err(|failure| WillNotServe::File(what, failure));
     let seed: KeyBytes = sha256(read("the root key", &settings.root_key)?.as_bytes()).0;
     let node_number = settings
@@ -404,8 +406,12 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
 }
 
 fn main() -> ExitCode {
-    say(&format!("serve: {}", built_from::said()));
-    let went = settings_of(&arguments()).and_then(run);
+    let args = arguments();
+    if matches!(args.as_slice(), [only] if only == "--built-from") {
+        say(&format!("serve: {}", built_from::said()));
+        return ExitCode::SUCCESS;
+    }
+    let went = settings_of(&args).and_then(run);
     match went {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {

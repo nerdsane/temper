@@ -3,8 +3,8 @@
 //! It has these two inputs and no modes (S-VERIFY-07). Before anything else it compares its tools with the
 //! lock and its proof checker with this release's key, and a difference stops it, naming what differs.
 //! Otherwise it journals its verdict and says what it was. Its exit code says whether the bundle was admitted,
-//! and its last line says the rest: `admission: admitted`, `admission: refused` or `admission: will not run`. Its
-//! first line says what it was built from (C-13).
+//! and its last line says the rest: `admission: admitted`, `admission: refused` or `admission: will not run`. Told
+//! anything else, it says first what it was built from (C-13), which is the one way to ask a program with no modes.
 
 use temper_admission::gate::verdict_with;
 use temper_admission::solvers::Tools;
@@ -81,13 +81,13 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
 }
 
 fn main() -> ExitCode {
-    say(&format!("admission: {}", built_from::said()));
     match run(&arguments()) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(why) => {
             match why {
                 WillNotRun::Usage => {
+                    say(&format!("admission: {}", built_from::said()));
                     say("admission: will not run: usage: temper-admission --bundle <file> --store <directory>")
                 }
                 WillNotRun::Tool(refusal) => say(&format!("admission: will not run: {refusal}")),
