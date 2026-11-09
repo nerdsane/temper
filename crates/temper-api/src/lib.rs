@@ -1051,7 +1051,7 @@ impl Api {
         let ended = reply.map_or(CallEnded::MayHaveRun, CallEnded::Replied);
         done(match read_outcome(actor, ended) {
             ReadOutcome::Found { fields, reflects } => {
-                let form = to_json(&Value::Record(fields), DepthLeft::of(RECURSION)).ok();
+                let form = to_json(&Value::Record(fields.into()), DepthLeft::of(RECURSION)).ok();
                 let form = form.and_then(|form| written(&form, DepthLeft::of(RECURSION)));
                 match (form, reflects.position) {
                     (Some(form), Some(position)) => answer(
