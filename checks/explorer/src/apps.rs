@@ -1394,6 +1394,45 @@ pub fn stale_bring() -> App {
     )
 }
 
+/// One text and two variants of a sum, each the only value a guard lets in, and rules each false only on such a move,
+/// beside one that holds, whose search goes through every state. So an action here runs only if the search tries the
+/// value its guard names.
+pub fn picked_whole() -> App {
+    let tag = record("Tag", None, &["Named", "Azure", "Crimson"], vec![]);
+    let shade = || Type::Sum([(name("Azure"), None), (name("Crimson"), None)].into());
+    let wants = |called: &str, key: &str, ty: Type, value: Expr, to: &str| Action {
+        input: InputSchema {
+            keys: vec![caller_key(key, ty)],
+        },
+        guard: vec![Require {
+            condition: binary(BinaryOp::Equal, Expr::Input(name(key)), value),
+            sentence: sentence("Only this one."),
+        }],
+        effects: vec![set_status(to)],
+        ..action(called, "Tag", Sources::Absent)
+    };
+    let the_word = Expr::Literal(Value::Text("secret".to_string().into()));
+    let nobody_is = |called: &str, the_status: &str| {
+        let not_it = binary(BinaryOp::NotEqual, status_of("Tag", "t"), status(the_status));
+        cross(called, over_rows(BindOp::ForAll, "Tag", "t", not_it))
+    };
+    app(
+        vec![tag],
+        vec![
+            wants("name_it", "label", Type::Text, the_word, "Named"),
+            wants("paint_azure", "shade", shade(), status("Azure"), "Azure"),
+            wants("paint_crimson", "shade", shade(), status("Crimson"), "Crimson"),
+        ],
+        vec![
+            nobody_is("nobody_is_named", "Named"),
+            nobody_is("nobody_is_azure", "Azure"),
+            nobody_is("nobody_is_crimson", "Crimson"),
+            cross("tags_are_tags", over_rows(BindOp::ForAll, "Tag", "t", truth(true))),
+        ],
+        vec![],
+    )
+}
+
 /// Two types with nothing between them, and an action with more assignments than the other does: 2 to the 4 of them.
 /// A rule on one type runs only that type's actions.
 pub fn unconnected() -> App {
