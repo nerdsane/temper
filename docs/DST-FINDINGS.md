@@ -277,6 +277,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** 1365ff13, on this unit's checkout until it lands.
 
+## 50. A 409 on a timer's entry left an armed timer with nothing to wake it
+
+- **Scenario:** `a_409_on_a_timers_entry_loses_no_timer` seed 0.
+- **Found at:** 070b38d2. Upstream's real S3 work named this first (its 2145081d9a), and this scenario then failed on our copy, so DST reproduced it and did not find it.
+- **Wrong:** the bucket client read S3's 409 as a conflict, and the timers core reads a conflict on an entry as an earlier send having landed. The move's reply said Ok with no entry in the bucket, so once the actor left memory nothing would wake it for its timer.
+- **Where:** the pinned runtime.
+- **Fixed:** the commit after 070b38d2's RED.md line, "Vendored runtime: S3's 409 is not a conflict".
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1

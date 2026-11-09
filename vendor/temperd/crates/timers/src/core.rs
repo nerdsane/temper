@@ -623,7 +623,8 @@ impl Timers {
         }
         match response {
             // Names do not repeat, so a conflict means an earlier send of this PUT reached the
-            // bucket.
+            // bucket. A `Contended` (S3's 409) does not say that, so it is sent again, as an unknown
+            // outcome is.
             Response::Stored { .. } | Response::Conflict => {
                 self.out.push(Effect::EntryStored { work: put.work });
             }

@@ -16,7 +16,7 @@ The one rule most of this code protects: while an actor has a timer, the bucket 
 ## How a timer runs
 
 1. A handler sets a timer, and the row joins its transaction.
-2. The handler returns. If the change needs a new entry, `Timers` sends its PUT and the transaction stays open. The commit waits for the bucket's answer. A PUT with an unknown outcome is sent again until 30 s have passed, a `Conflict` means an earlier send landed, and a run past the limit rolls back.
+2. The handler returns. If the change needs a new entry, `Timers` sends its PUT and the transaction stays open. The commit waits for the bucket's answer. A PUT with an unknown outcome is sent again until 30 s have passed, a `Conflict` (S3's 412) means an earlier send landed, and a run past the limit rolls back. S3's 409 says the write met another operation in progress, and says nothing about an earlier send, so the adapter answers `Contended` and the PUT is sent again as for an unknown outcome. Every other caller treats `Contended` as `Conflict`.
 3. The commit, its file, the ownership check and the reply follow as for any run.
 4. The actor unloads. The entry stays.
 5. The elected scanner lists `wake/` every 60 s in key order and stops at the first key not due. Each due entry produces a wake, up to 1,000 first wakes a scan. A wake sent again for an entry already woken backs off from 60 s, doubling to 10 min, and it does not count toward that limit.

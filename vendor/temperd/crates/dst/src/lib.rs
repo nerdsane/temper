@@ -2399,7 +2399,9 @@ impl<A: Actor> Cluster<A> {
                     (Operation::Put { .. }, Response::Failed(_)) if awaited => {
                         self.failed_puts.insert(put);
                     }
-                    (Operation::Put { .. }, Response::Conflict) if awaited => {
+                    (Operation::Put { .. }, Response::Conflict | Response::Contended)
+                        if awaited =>
+                    {
                         self.conflicted.insert(put);
                     }
                     (Operation::Get { .. }, Response::Found { .. })
