@@ -1,0 +1,16 @@
+[package]
+name = "board-tie"
+version = "0.1.0"
+edition = "2024"
+description = "Walks the board model and holds the real control actor to it, both ways"
+
+[dependencies]
+small = { path = "../kernel/stateright/small" }
+stateright = "0.31.0"
+temper-ir = { path = "../../crates/temper-ir" }
+temper-kernel = { path = "../../crates/temper-kernel" }
+
+[workspace]
+
+[profile.dev]
+opt-level = 1

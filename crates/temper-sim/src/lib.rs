@@ -39,6 +39,7 @@ use runs::Runs;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::node_task;
+use temper_host::store_said;
 use temper_ir::limits::{ACTOR_IDLE_PERIOD, WAKE_SCAN_EVERY};
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::history::{HistoryOutcome, history_outcome};
@@ -49,7 +50,7 @@ use temper_kernel::refusal::TypedRefusal;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{
-    AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, app_status_of,
+    AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, StoreSaid, app_status_of,
 };
 use temper_kernel::status::{ActorReport, Placed};
 use temper_kernel::{ActorMachine, MakesMachine, Row};
@@ -2870,7 +2871,12 @@ impl<M: MakesMachine> Sim<M> {
                 if let Some(starts) = self.starts.get_mut(&node) {
                     match &ended {
                         Ok(said) => starts.hook_said(&activation.actor, activation.epoch, said),
-                        Err(error) => starts.hook_failed(&activation.actor, activation.epoch, error),
+                        Err(error) => match store_said(Some(error.kind)) {
+                            StoreSaid::Other => starts.hook_failed(&activation.actor, activation.epoch, &error.said),
+                            said @ (StoreSaid::FileUnreadable | StoreSaid::DiskRefused) => {
+                                starts.store_failed(&activation.actor, activation.epoch, said);
+                            }
+                        },
                     }
                 }
                 Some(Event::StartEnded {
@@ -2880,7 +2886,7 @@ impl<M: MakesMachine> Sim<M> {
             }
             Output::Engine(EngineOutput::Notice(Notice::Failed { activation, reason })) => {
                 if let Some(starts) = self.starts.get_mut(&node) {
-                    starts.store_failed(&activation.actor, activation.epoch, &reason);
+                    starts.store_failed(&activation.actor, activation.epoch, store_said(Some(reason.kind)));
                 }
                 Some(Event::StoreFailed {
                     node,

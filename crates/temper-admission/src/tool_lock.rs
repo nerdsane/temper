@@ -79,6 +79,23 @@ pub const LOCK: &[LockedTool] = &[
         "prints-no-version",
         "7ec49730cb513ceb72ddc907c42d1b71e50d3e6db92e1be0fe0a65f8b441a0f9",
     ),
+    // What else builds a binary that ships (C-13): the toolchain's cargo and linker, and the C compiler that drives the
+    // link, under its real name and not `cc`, which is a link to it.
+    gate(
+        "cargo",
+        "1.99.1",
+        "a670e02cfa39ac2e53f77a2d911ca1fc9e2c479b0603ec956625be1daf24e3af",
+    ),
+    gate(
+        "rust-lld",
+        "1.99.1",
+        "9b6f51f983a8184f5d47d224e336cdb35171ad5b138981bc62a22e6d65e7b214",
+    ),
+    gate(
+        "cc",
+        "13.3.0",
+        "1b99826121ae6682a634e5efe09bd3e3df58ce58e0b28f849114ab5b89139c26",
+    ),
 ];
 
 /// Why a run must not start.
