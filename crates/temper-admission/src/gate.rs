@@ -31,8 +31,7 @@ const NO_SOLVER: &str = "a verdict for every rule: no solver was named to run, s
 /// run admits one while its record names a step not run.
 const NEXT_STEP_MISSING: &str = "the evolution check against stored records: it has not landed, so this step can't run";
 /// The refusal of a bundle naming modules, while their proofs and review have not landed.
-const NO_MODULE_STEPS: &str =
-    "the modules the spec names, each proved and built from its own source: this step has not landed, so a bundle naming modules is refused";
+const NO_MODULE_STEPS: &str = "the modules the spec names, each proved and built from its own source: this step has not landed, so a bundle naming modules is refused";
 /// A bundle whose spec is not text is refused by what reads it, whatever that comes to.
 const NOT_TEXT: &str = "parse and type-check into canonical IR: the spec is not UTF-8";
 /// What a bundle file is to the one loader: one spec, with no module source until module review lands.

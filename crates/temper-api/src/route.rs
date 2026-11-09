@@ -54,10 +54,13 @@ fn decoded(segment: &str) -> Option<String> {
     let mut at = 0_usize;
     while let Some(byte) = bytes.get(at) {
         if *byte == b'%' {
-            let digits = bytes.get(at.saturating_add(1)..at.saturating_add(1 + size_of::<u16>()))?;
-            let digits = std::str::from_utf8(digits).ok()?;
+            let (from, to) = (
+                at.saturating_add(1),
+                at.saturating_add(1).saturating_add(size_of::<u16>()),
+            );
+            let digits = std::str::from_utf8(bytes.get(from..to)?).ok()?;
             out.push(u8::from_str_radix(digits, 16).ok()?);
-            at = at.saturating_add(1 + size_of::<u16>());
+            at = to;
         } else {
             out.push(*byte);
             at = at.saturating_add(1);

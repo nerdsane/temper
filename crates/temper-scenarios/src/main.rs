@@ -26,10 +26,10 @@ mod kernel_deploy_one_node;
 mod kernel_idempotent_retries;
 #[path = "../../../scenarios/kernel/timers/mod.rs"]
 mod kernel_timers;
-#[path = "../../../scenarios/read/first-path/mod.rs"]
-mod read_first_path;
 #[path = "../../../scenarios/policy/policy-engine/mod.rs"]
 mod policy_policy_engine;
+#[path = "../../../scenarios/read/first-path/mod.rs"]
+mod read_first_path;
 #[path = "../../../scenarios/read/read-door/mod.rs"]
 mod read_read_door;
 mod sample;

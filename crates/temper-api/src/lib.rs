@@ -28,13 +28,14 @@ use temper_ir::limits::{
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_ir::verdict_record::VerdictRecord;
-use temper_kernel::caller::{ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_read};
+use temper_kernel::caller::{
+    ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_read,
+};
 use temper_kernel::commit::{MoveReply, MoveRequest, PlatformPosition};
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest};
 use temper_kernel::outcome::{CallEnded, WriteOutcome, write_outcome};
 use temper_kernel::platform::{
-    CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, app_value, field,
-    is_a_key_set, tenant_value,
+    CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, app_value, field, is_a_key_set, tenant_value,
 };
 use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes};
 
@@ -163,21 +164,58 @@ struct Proposing {
 /// What a reply goes on from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum At {
-    Verifying { door: VerifyingAsk, job: Job },
+    Verifying {
+        door: VerifyingAsk,
+        job: Job,
+    },
     MakingTenant,
-    Claiming { key: u64, principal: Principal, binding: Binding },
+    Claiming {
+        key: u64,
+        principal: Principal,
+        binding: Binding,
+    },
     Binding,
-    MakingApp { caller: Box<VerifiedCaller>, key: u64, nonce: NonceBytes },
-    RecordingIdentity { first: ApiAnswer },
-    AppToChange { principal: Principal, key: String, bundle: Vec<u8> },
-    PointerOfProposal { proposing: Box<Proposing> },
-    Proposed { proposing: Box<Proposing> },
-    EndingAdmission { proposing: Box<Proposing> },
-    Deploying { proposing: Box<Proposing> },
-    DeployAnswer { proposing: Box<Proposing>, deploy: u64, asks: Attempts },
-    AppToMove { moving: Box<Moving> },
-    PointerOfMove { moving: Box<Moving>, actors: String },
-    Moving { actor: String, bundle: String },
+    MakingApp {
+        caller: Box<VerifiedCaller>,
+        key: u64,
+        nonce: NonceBytes,
+    },
+    RecordingIdentity {
+        first: ApiAnswer,
+    },
+    AppToChange {
+        principal: Principal,
+        key: String,
+        bundle: Vec<u8>,
+    },
+    PointerOfProposal {
+        proposing: Box<Proposing>,
+    },
+    Proposed {
+        proposing: Box<Proposing>,
+    },
+    EndingAdmission {
+        proposing: Box<Proposing>,
+    },
+    Deploying {
+        proposing: Box<Proposing>,
+    },
+    DeployAnswer {
+        proposing: Box<Proposing>,
+        deploy: u64,
+        asks: Attempts,
+    },
+    AppToMove {
+        moving: Box<Moving>,
+    },
+    PointerOfMove {
+        moving: Box<Moving>,
+        actors: String,
+    },
+    Moving {
+        actor: String,
+        bundle: String,
+    },
 }
 
 /// A move on its way to its actor.
@@ -659,7 +697,10 @@ impl Api {
         let Some(app) = text_of(&made, field::APP) else {
             return done(unavailable());
         };
-        let first = answer(Status::Done, &[("app", quoted(&app)), ("position", position.to_string())]);
+        let first = answer(
+            Status::Done,
+            &[("app", quoted(&app)), ("position", position.to_string())],
+        );
         let identity_key = platform_key(&[&key.to_be_bytes(), field::USER.as_bytes()]);
         match self.door.identity_ask(caller, identity_key, &Nonce(nonce)) {
             Some(ask) => asking(ask.log, ask.body, At::RecordingIdentity { first }),
@@ -915,4 +956,3 @@ impl Api {
         })
     }
 }
-
