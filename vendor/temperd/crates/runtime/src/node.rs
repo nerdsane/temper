@@ -131,6 +131,10 @@ impl<T: Clone> Latest<T> {
     pub fn write(&self, value: T) {
         *held(&self.0) = Some(value);
     }
+    /// Reads and writes it as one step, so no other thread's write comes between.
+    pub fn change<R>(&self, change: impl FnOnce(&mut Option<T>) -> R) -> R {
+        change(&mut held(&self.0))
+    }
 }
 
 /// What came of one send.
