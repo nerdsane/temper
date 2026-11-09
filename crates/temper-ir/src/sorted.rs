@@ -12,7 +12,7 @@ use core::slice;
 //@ use crate::encoding::{form_less, highest_first, holds_at, joined, lemma_holds_at_both, lemma_joined_step, lemma_part_holds, lemma_subrange_join};
 use crate::encoding::{Canonical, forms_ascend, read_u64, spent, write_count};
 use crate::errors::InputError;
-use crate::limits::{DepthLeft, RECURSION};
+use crate::limits::{Below, DepthLeft, RECURSION};
 //@ use vstd::prelude::*;
 
 //@ verus! {
@@ -272,8 +272,13 @@ impl<K: Canonical, V: Canonical> Canonical for SortedMap<K, V> {
 /// A key's form, which says where it goes in its map or set. A key nested too deep to have one goes first,
 /// and encoding the whole refuses it.
 fn form_of<K: Canonical>(key: &K) -> Vec<u8> {
+    form_within(key, DepthLeft::of(RECURSION))
+}
+
+/// A key's form within these levels, for what is already spending a depth.
+fn form_within<K: Canonical>(key: &K, depth: DepthLeft) -> Vec<u8> {
     let mut form = Vec::new();
-    if key.encode(&mut form, DepthLeft::of(RECURSION)).is_err() {
+    if key.encode(&mut form, depth).is_err() {
         form.clear();
     }
     form
@@ -334,20 +339,29 @@ impl<K: Canonical + PartialEq, V> SortedMap<K, V> {
     }
 }
 
-impl<K, V> Default for SortedMap<K, V> {
-    fn default() -> Self {
-        Self::new()
+impl<K: Canonical + PartialEq, V> SortedMap<K, V> {
+    /// A map of these entries, for a function that is spending a depth: it starts no limit of its own. As with any
+    /// map, a later entry at a key takes the place of an earlier one.
+    pub(crate) fn of_within<I: IntoIterator<Item = (K, V)>>(entries: I, below: &Below) -> Self {
+        let mut map = Self::new();
+        for (key, value) in entries {
+            if let Some(held) = map.entries.iter_mut().find(|held| held.0 == key) {
+                held.1 = value;
+            } else {
+                let form = form_within(&key, below.child());
+                let at = map
+                    .entries
+                    .partition_point(|held| form_within(&held.0, below.child()) < form);
+                map.entries.insert(at, (key, value));
+            }
+        }
+        map
     }
 }
 
-impl<K: Canonical + PartialEq, V> FromIterator<(K, V)> for SortedMap<K, V> {
-    /// As with any map, a later entry at a key takes the place of an earlier one.
-    fn from_iter<I: IntoIterator<Item = (K, V)>>(entries: I) -> Self {
-        let mut map = Self::new();
-        for (key, value) in entries {
-            map.insert(key, value);
-        }
-        map
+impl<K, V> Default for SortedMap<K, V> {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -422,11 +436,18 @@ impl<T> Default for SortedSet<T> {
     }
 }
 
-impl<T: Canonical + PartialEq> FromIterator<T> for SortedSet<T> {
-    fn from_iter<I: IntoIterator<Item = T>>(items: I) -> Self {
+impl<T: Canonical + PartialEq> SortedSet<T> {
+    /// A set of these items, for a function that is spending a depth: it starts no limit of its own.
+    pub(crate) fn of_within<I: IntoIterator<Item = T>>(items: I, below: &Below) -> Self {
         let mut set = Self::new();
         for item in items {
-            set.insert(item);
+            if !set.items.contains(&item) {
+                let form = form_within(&item, below.child());
+                let at = set
+                    .items
+                    .partition_point(|held| form_within(held, below.child()) < form);
+                set.items.insert(at, item);
+            }
         }
         set
     }

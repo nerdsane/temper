@@ -38,7 +38,7 @@ use crate::kinds::App;
 use crate::kinds::principal::{CallerKind, Principal};
 use crate::kinds::record::Field;
 use crate::limits::{Bytes, DepthLeft, RECURSION};
-use crate::sorted::SortedMap;
+use crate::sorted::{SortedMap, SortedSet};
 use crate::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 
 /// One JSON value. An object is a list, since a body can repeat a key and that is for the table to refuse.
@@ -204,7 +204,7 @@ fn record_from(fields: &SortedMap<Name, Type>, json: &Json, depth: DepthLeft) ->
     if let Some(name) = fields.keys().find(|name| !made.contains_key(*name)) {
         return Err(JsonRefusal::MissingKey(name.clone()));
     }
-    Ok(Value::Record(made.into()))
+    Ok(Value::Record(SortedMap::of_within(made, &below)))
 }
 
 fn sum_from(variants: &SortedMap<Name, Option<Type>>, json: &Json, depth: DepthLeft) -> Result<Value, JsonRefusal> {
@@ -246,7 +246,7 @@ fn map_from(key_type: &Type, value_type: &Type, json: &Json, depth: DepthLeft) -
             return Err(JsonRefusal::Repeated);
         }
     }
-    Ok(Value::Map(made.into()))
+    Ok(Value::Map(SortedMap::of_within(made, &below)))
 }
 
 /// The value of this type a JSON form is, by the table, or why it is none.
@@ -279,7 +279,7 @@ pub fn from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value
                     return Err(JsonRefusal::Repeated);
                 }
             }
-            Value::Set(made.into())
+            Value::Set(SortedSet::of_within(made, &below))
         }
         Type::Map(key, value) => map_from(key, value, json, below.child())?,
         Type::Sum(variants) => sum_from(variants, json, below.child())?,

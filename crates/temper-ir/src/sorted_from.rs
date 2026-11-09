@@ -21,6 +21,17 @@ macro_rules! map_from {
                 entries.into_iter().collect()
             }
         }
+
+        impl FromIterator<($key, $value)> for SortedMap<$key, $value> {
+            /// As with any map, a later entry at a key takes the place of an earlier one.
+            fn from_iter<I: IntoIterator<Item = ($key, $value)>>(entries: I) -> Self {
+                let mut map = Self::new();
+                for (key, value) in entries {
+                    map.insert(key, value);
+                }
+                map
+            }
+        }
     };
 }
 
@@ -30,6 +41,16 @@ map_from!(Name, Sentence);
 map_from!(Name, Type);
 map_from!(Name, Value);
 map_from!(Value, Value);
+
+impl FromIterator<Value> for SortedSet<Value> {
+    fn from_iter<I: IntoIterator<Item = Value>>(items: I) -> Self {
+        let mut set = Self::new();
+        for item in items {
+            set.insert(item);
+        }
+        set
+    }
+}
 
 impl From<BTreeSet<Value>> for SortedSet<Value> {
     fn from(items: BTreeSet<Value>) -> Self {

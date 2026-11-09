@@ -27,6 +27,7 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, Sentence};
 use temper_ir::limits::{Bytes, Count, DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_quint_parser::{
     BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, Span, Type, TypeKind,
@@ -1050,7 +1051,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let IrType::Record(fields) = lowered else {
             return Ok(InputSchema { keys });
         };
-        for (name, key_type) in fields.into_entries() {
+        for (name, key_type) in by_name(fields) {
             let source = self.source_of_key(index, module, one.name, name.as_str())?;
             keys.push(InputKey {
                 name,
@@ -2264,8 +2265,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         .lowering
                         .refuse_named(index, input.span, Reason::TypeNotInTheIr, shape);
                 };
-                let keys = fields
-                    .into_entries()
+                let keys = by_name(fields)
                     .into_iter()
                     .map(|(name, ty)| PublishedKey {
                         personal: personal.contains(&name),
@@ -2907,4 +2907,12 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         Ok(made)
     }
+}
+
+/// A record type's fields in the order of their names, where a list holds them: a sorted map keeps the order of
+/// their forms, which is no order a spec says anything about.
+fn by_name(fields: SortedMap<Name, IrType>) -> Vec<(Name, IrType)> {
+    let mut entries = fields.into_entries();
+    entries.sort_by(|one, two| one.0.cmp(&two.0));
+    entries
 }
