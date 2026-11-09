@@ -1171,13 +1171,13 @@ impl Asked<'_> {
         let tenant = self.tenant_handle()?;
         let drawn = drawn_bits(fact::APP, &self.log.name(), self.facts.next_position, self.epoch);
         let app = AppId::new(drawn);
+        let key = KeyId::of_app(&mint_drawn_app(tenant, app));
         let fields = fields_of([
             (field::APP, app_value(app)),
             (field::READABLE_NAME, readable.clone()),
             (field::INSTALLING_OWNER, owner),
             (field::IMPORTED_BY, Value::List(Vec::new())),
         ])?;
-        let key = KeyId::of_app(&mint_drawn_app(tenant, app));
         let writes = vec![
             written(fact::APP, OpaqueId::new(app.as_value_text()), fields)?,
             journaled(&OutsideChange::KeyMade { key })?,
