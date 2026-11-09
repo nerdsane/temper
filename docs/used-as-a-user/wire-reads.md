@@ -18,8 +18,8 @@ What ran: a real SeaweedFS in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`) 
 | The same as `agent` | 409 `key_held`, no `by`, and `GET Line('o1.l1')` as `agent` is 403 | The holder is not named to one its door refuses |
 | The same with the sku `green` | 200 | The conflict left nothing |
 | `Shipment('s1')`'s `send_off` to `o3.l1`, then 10 s and a read of the line | 200, then `"status":"Placed"` | **The message never landed.** The bucket holds a wake for `...-Shipment-s1` and nothing more: this node has no Messaging, so what a handler sends leaves no node ("The way in and the node" in `docs/NOT-WIRED.md`). The simulator holds this one (`a_message_reaches_a_child_of_another_group`) and a real node does not yet |
-| `GET Order('')`, `POST Order('')/App.open_order` | 404 `no_such_record`, 400 `invalid_id` | What no id is is absent, and a first move naming it is refused by type: finding 58's 503 is gone |
-| `GET` of an id of 1,025 bytes, past `RECORD_ID` | 404 `no_such_record` | |
+| `GET Order('')`, `POST Order('')/App.open_order` | 404 `no_such_record`, 400 `invalid_id` | What no id is was absent, and a first move naming it refused by type, at this commit. Since then main's route refuses it as `undeclared_route` (b0999af1e, finding 58), which `what_is_no_id_is_no_outage` holds, and this work's own refusal of it went: not run again here |
+| `GET` of an id of 1,025 bytes, past `RECORD_ID` | 404 `no_such_record` | The same, and the same since |
 | An id of 300 bytes: read, `open_order`, read | 404, then 200 in `...-Order-_0d704c10...`, then 200 `"status":"Standing"` | An id past 96 bytes stands in its actor's name as its digest, so a real disk takes it: finding 59's id no longer becomes a file name |
 | After `kill -9` and a new life: the lines, the 300-byte order, and `Order('o4')`'s `add_line` with the sku `red` | 200 each as before, and 409 `"by":"o1.l1"` | A later life reads the same logs and the same registry |
 
