@@ -2,6 +2,8 @@
 # Clippy with every warning an error, then one format.
 # covers = ["C-16"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "scenarios", "rustfmt.toml", ".rustfmt.toml", "clippy.toml", ".clippy.toml", ".cargo"]
 set -euo pipefail
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all --check

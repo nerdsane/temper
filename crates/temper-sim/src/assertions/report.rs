@@ -137,8 +137,7 @@ impl ActorMachine for SendsThenFails {
     }
 }
 
-/// An app of one record and one action that opens it, for the kernel's own machine to serve: the first move on a note
-/// makes it, and each later one writes it again.
+/// An app of one record and one action that makes it and moves it on, for the kernel's own machine to serve.
 #[derive(Debug)]
 struct NoteApp;
 impl MoveTable for NoteApp {
@@ -187,6 +186,8 @@ fn an_app_of_one_note() -> App {
         actions: vec![Action {
             name: name("Write"),
             record: name("Note"),
+            // A note's first write makes it, and each later one moves it on from Live, so an actor commits again and
+            // again and is restored after a fault with all it answered.
             sources: Sources::Opening(vec![name("Live")]),
             input: InputSchema { keys: Vec::new() },
             guard: Vec::new(),
@@ -218,8 +219,8 @@ fn an_app_of_one_note() -> App {
     }
 }
 
-/// A move on the note this actor holds. A record is committed in the actor its id names, and a move sent to any other
-/// actor is refused there as naming no record (S-COMMIT-04).
+/// A write of the note this actor holds. A note has no parent, so its id is the name of the actor it is in, and a
+/// move on any other note there is refused (S-COMMIT-04).
 fn a_move(actor: &str, number: u64) -> Vec<u8> {
     let request = MoveRequest {
         action: name("Write"),
@@ -477,7 +478,7 @@ fn commit_of_the_reply(_: &[u8], reply: &[u8]) -> Option<String> {
 /// A seed's writes, with hyp's backend listening to the same run.
 struct GuestListening {
     requests: u64,
-    /// The body of a request to this actor, by its number.
+    /// A request's body, for the actor it goes to and its number.
     body: fn(&str, u64) -> Vec<u8>,
     doctor: Doctor,
     /// Says its own failure on every rollback it hears of.
@@ -524,6 +525,8 @@ impl GuestListening {
             seen: Seen::default(),
         }
     }
+    /// Moves of the note app, each on the one note of the actor it goes to, since the kernel's machine holds a record
+    /// to the actor its id names and refuses a move on another's (S-COMMIT-04).
     fn with_moves() -> Self {
         Self {
             body: a_move,

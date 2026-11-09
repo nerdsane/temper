@@ -6,10 +6,11 @@
 //! and its last line says the rest: `admission: admitted`, `admission: refused` or `admission: will not run`. Told
 //! anything else, it says first what it was built from (C-13), which is the one way to ask a program with no modes.
 
-use temper_admission::gate::verdict_with;
+use temper_admission::gate::verdict_with_seeds;
 use temper_admission::solvers::Tools;
 use temper_admission::store::journal;
 use temper_admission::tool_lock::compare_with_path;
+use temper_admission::vacuity::SeedTools;
 use temper_check::checker::table::this_checker;
 use temper_io::{ExitCode, arguments, read_bytes, say};
 use temper_ir::built_from;
@@ -64,7 +65,10 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
         calculus: String::new(),
         scratch: String::new(),
     };
-    let record = verdict_with(&bundle, pinned, &solvers);
+    let seeds = SeedTools {
+        seeds: path_of("seeds"),
+    };
+    let record = verdict_with_seeds(&bundle, pinned, &solvers, &seeds);
     let path = journal(inputs.store, &record).map_err(WillNotRun::Store)?;
     match &record.refused_at {
         Some(step) => say(&format!("admission: refused {}: {step}: {path}", record.key.bundle)),

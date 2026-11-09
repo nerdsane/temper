@@ -82,8 +82,8 @@ use crate::asked::{AskedAnswer, AskedMove};
 use crate::chain::{CommitRange, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
-    GrantedMove, KeyChanges, actor_of_record, claim_commit_key, claim_id, give_up_message, is_actor_of, key_changes,
-    names_a_registry,
+    GrantedMove, KeyChanges, WhoHolds, actor_of_record, claim_commit_key, claim_id, give_up_message, is_actor_of,
+    key_changes, names_a_registry,
 };
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::effects::{
@@ -2310,23 +2310,6 @@ impl MoveMachine {
         })
     }
 
-    /// One move under its cause: a caller's request, or a kernel move any follow-on delivers.
-    pub fn run_move(
-        &mut self,
-        request: &MoveRequest,
-        cause: Cause,
-        txn: &mut impl Txn,
-    ) -> Result<MoveReply, MachineError> {
-        let log = LogSoFar::read(self.table.app(), txn)?;
-        let log = self.converted_first(log.next_position, log, txn)?;
-        let (reply, _) = if cause == Cause::Request {
-            self.run_write(log.next_position, log, request, None, txn)?
-        } else {
-            self.commit_move(log.next_position, log, request, cause, None, txn)?
-        };
-        Ok(reply)
-    }
-
     /// What this request gets as a repeat, if a commit of this log holds its key: its first receipt, or the typed conflict
     /// if that commit was another write, which only who may make this move hears ([`Self::refused_first`]) (S-COMMIT-03).
     fn repeat_of(log: &LogSoFar, request: &MoveRequest, now: &Time) -> Result<Option<MoveReply>, MachineError> {
@@ -2561,8 +2544,8 @@ impl MoveMachine {
         }
     }
 
-    /// Whether this move's record can be in this actor: its id names this actor, or its log wrote it, as it wrote a child
-    /// a move made here under an id no code reads back. A transaction with no host behind it has no name to compare.
+    /// Whether this move's record can be in this actor: its id names this actor, or its log wrote it, as a move may make a
+    /// child under an id its own expression gives. A transaction with no host behind it has no name to compare.
     fn may_hold(&self, declared: &Action, request: &MoveRequest, log: &LogSoFar) -> bool {
         self.own_name.as_deref().is_none_or(|me| {
             is_actor_of(me, self.table.app(), &declared.record, &request.record)
@@ -2633,7 +2616,7 @@ impl MoveMachine {
 
     /// The same, and this commit also journals these of outside effects, whatever becomes of its move. Whatever
     /// effects its move asks are stored with their keys and labels, and the actor's one wake-up in this same
-    /// transaction looks after the first effect still waiting (S-WORK-01).
+    /// transaction looks after each record's first effect still waiting (S-WORK-01).
     fn commit_journaling(
         &mut self,
         position: u64,
@@ -2791,17 +2774,20 @@ impl MoveMachine {
             EffectAsk::Next => {
                 let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
                 // A module call waits on nothing and an effect may wait a long time, so a call goes first.
-                let work = log.calls.first().map_or_else(
+                let slots = log.calls.first().map_or_else(
                     || log.effects.next_work(now, self.table.app()),
-                    |call| EffectWork::RunModule {
-                        key: call.asked.key.clone(),
-                        module: call.module.clone(),
-                        input: call.input.clone(),
+                    |call| {
+                        let work = EffectWork::RunModule {
+                            key: call.asked.key.clone(),
+                            module: call.module.clone(),
+                            input: call.input.clone(),
+                        };
+                        alloc::vec![(call.asked.record.clone(), work)]
                     },
                 );
                 Working {
                     epoch: txn.epoch(),
-                    work,
+                    slots,
                 }
                 .to_bytes()
             }
@@ -3199,7 +3185,7 @@ impl MoveMachine {
         if log.has_work_pending() {
             return self.run_work(log, txn);
         }
-        if log.effects.first().is_none() && log.calls.first().is_none() {
+        if !log.effects.waits() && log.calls.first().is_none() {
             return Ok(());
         }
         let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
@@ -3274,6 +3260,32 @@ impl MoveMachine {
             put_bytes(&head.flatten().unwrap_or_default(), &mut answer)?;
         }
         Ok(answer)
+    }
+
+    /// Which of this actor's records holds a value a conflict is over, if the door lets its caller read that record: a value
+    /// is named only to one who may read what holds it (S-COMMIT-04, S-READ-01). It writes nothing.
+    fn run_who_holds(&self, asked: &WhoHolds, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let log = LogSoFar::read(self.table.app(), txn)?;
+        let now = log.commit_time(txn.now());
+        let at = ReadAt {
+            cause: Cause::Request,
+            now: &now,
+        };
+        let declared = self.table.app().record(&asked.record);
+        let keys = declared.map_or(&[][..], |record| record.alternate_ids.as_slice());
+        let stored = |id: &OpaqueId| log.stored(&asked.record, id);
+        let holds_it =
+            |id: &&OpaqueId| stored(id).is_some_and(|one| keys.iter().any(|key| asked.holds_it(key, &one.fields)));
+        let may_read = |id: &&OpaqueId| {
+            stored(id).is_some_and(|one| {
+                matches!(
+                    AuthorizedRead::mint(one, &asked.principal, at, self.door.as_ref()),
+                    Minted::Read(_)
+                )
+            })
+        };
+        let holder = log.records.ids_of(&asked.record).find(holds_it).filter(may_read);
+        Ok(WhoHolds::answer_to_bytes(holder)?)
     }
 
     /// A range of this actor's commits, for one of its app's owners: each one's bytes as stored and its previous hash,
@@ -3776,6 +3788,7 @@ impl ActorMachine for MoveMachine {
             Some(b'd') => self.receive(request, txn),
             Some(b'o') => self.hear(request, txn),
             Some(b'h') => self.run_history(&HistoryRequest::from_bytes(request)?, txn),
+            Some(b'n') => self.run_who_holds(&WhoHolds::from_bytes(request)?, txn),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 naming_its_head(&reply, reply.to_bytes(None)?, txn)
