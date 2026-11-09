@@ -3396,7 +3396,7 @@ impl MoveMachine {
             trace_context: request.trace_context.clone(),
         };
         let mut commit = CommitRecord::of_move(position, cause, stored, asked);
-        commit.previous_hash = head_before(position.saturating_sub(1), txn)?;
+        commit.previous_hash = head_before(position, txn)?;
         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
         txn.put(&log_key(position), &commit.to_row()?)?;
         store_rows_of(position, txn)?;
