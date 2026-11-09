@@ -7,10 +7,13 @@ pub mod calls;
 pub mod climb;
 pub mod door;
 pub mod orders;
+pub mod pairs;
 pub mod quarantine;
 pub mod registry;
+pub mod rounds;
 pub mod seats;
 pub mod wide;
+pub mod withdrawn;
 
 use temper_step::explore::{ExploreStep, Instance};
 
