@@ -941,3 +941,26 @@ pub fn this_checker() -> CheckerId {
         table: sha256(table_text().as_bytes()),
     }
 }
+
+/// How many rows a table has, counted as a limit counts. A loop, since a constant's evaluation stops at 128 calls deep.
+const fn rows(table: &[Row]) -> u64 {
+    let mut counted: u64 = 0;
+    let mut left = table;
+    while let [_, rest @ ..] = left {
+        counted = counted.saturating_add(1);
+        left = rest;
+    }
+    counted
+}
+
+// A table with a row added or taken out is another checker, which this release's key doesn't name, and admission
+// refuses every bundle under it. So the build stops here, on an array of none where one is wanted, until the key moves
+// with the table (S-EVOLVE-12): the next `PROOF_CHECKER_VERSION`, this table's rows in `PROOF_CHECKER_ROWS` and its hash
+// in `PROOF_CHECKER_TABLE`, in `temper-ir`; that number in `this_checker` above; and the new pair as a new row of
+// `CHECKER_RELEASES` in `checks/admission-binary/fixtures.rs`, where `checks/44-admission-no-modes` prints the hash. An
+// old row never changes, since a verdict stored under it must still mean what it meant.
+const _: [(); 1] = [(); if rows(&RULES) == temper_ir::limits::PROOF_CHECKER_ROWS.value().0 {
+    1
+} else {
+    0
+}];
