@@ -364,6 +364,18 @@ use crate::values::{Name, Text, Value};
 //@     requires 0 <= at, holds_at(input, at, expr_form(v)), expr_ok(v, levels),
 //@     ensures at < input.len(), levels > 0, expr_at(input, at, v, (levels - 1) as nat),
 //@ {
+//@     if expr_is_leaf(v) {
+//@         lemma_expr_at_leaf(input, at, v, levels);
+//@     } else {
+//@         lemma_expr_at_parts(input, at, v, levels);
+//@     }
+//@ }
+
+//@ /// `lemma_expr_at` of the forms that hold no expression.
+//@ proof fn lemma_expr_at_leaf(input: Seq<u8>, at: int, v: Expr, levels: nat)
+//@     requires 0 <= at, holds_at(input, at, expr_form(v)), expr_ok(v, levels), expr_is_leaf(v),
+//@     ensures at < input.len(), levels > 0, expr_at(input, at, v, (levels - 1) as nat),
+//@ {
 //@     lemma_expr_form(v);
 //@     lemma_expr_ok(v, levels);
 //@     match v {
@@ -406,6 +418,18 @@ use crate::values::{Name, Text, Value};
 //@             lemma_holds_at_both(input, at, seq![27u8], p0.encoded());
 //@             lemma_holds_at_tag(input, at, 27u8);
 //@         }
+//@         _ => {}
+//@     }
+//@ }
+
+//@ /// `lemma_expr_at` of the forms that hold one.
+//@ proof fn lemma_expr_at_parts(input: Seq<u8>, at: int, v: Expr, levels: nat)
+//@     requires 0 <= at, holds_at(input, at, expr_form(v)), expr_ok(v, levels), !expr_is_leaf(v),
+//@     ensures at < input.len(), levels > 0, expr_at(input, at, v, (levels - 1) as nat),
+//@ {
+//@     lemma_expr_form(v);
+//@     lemma_expr_ok(v, levels);
+//@     match v {
 //@         Expr::Field { of, record, field } => {
 //@             lemma_holds_at_both(input, at, seq![9u8] + expr_form(*of) + record.encoded(), field.encoded());
 //@             lemma_holds_at_both(input, at, seq![9u8] + expr_form(*of), record.encoded());
@@ -503,6 +527,7 @@ use crate::values::{Name, Text, Value};
 //@             lemma_holds_at_both(input, at, seq![26u8], part.encoded());
 //@             lemma_holds_at_tag(input, at, 26u8);
 //@         }
+//@         _ => {}
 //@     }
 //@ }
 
