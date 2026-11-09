@@ -141,22 +141,6 @@ pub struct Call {
     pub text: String,
 }
 
-impl Call {
-    /// The names it resolves to, past its generics: the path's, or the type's, the trait's and the method's.
-    pub fn names(&self) -> Vec<String> {
-        match &self.callee {
-            Callee::Path(path) => path.clone(),
-            Callee::Through {
-                type_text,
-                trait_name,
-                method,
-                ..
-            } => vec![last_segment(type_text), trait_name.clone(), method.clone()],
-            Callee::Pointer(_) => Vec::new(),
-        }
-    }
-}
-
 /// One function, closure or `async` body, as the compiler wrote it.
 #[derive(Default)]
 pub struct Node {
@@ -706,6 +690,34 @@ impl Graph {
                 .filter(|&at| self.nodes[at].krate == krate)
                 .collect(),
             _ => found,
+        }
+    }
+
+    /// The names a call resolves to, past its generics: the type's, the trait's and the method's, or a function's and
+    /// the type it sits on. A path that goes outside also says its crate and modules (`hmac::Mac`), where `seal` in
+    /// `seal::open` is only where a kernel function sits.
+    pub fn names_of(&self, call: &Call) -> Vec<String> {
+        match &call.callee {
+            Callee::Path(path) => {
+                let goes_outside = path
+                    .first()
+                    .is_some_and(|first| STD_CRATES.contains(&first.as_str()) || self.outside_crates.contains(first));
+                if goes_outside {
+                    return path.clone();
+                }
+                let mut said: Vec<String> = path.iter().rev().take(2).cloned().collect();
+                if said.len() == 2 && !said[1].starts_with(char::is_uppercase) {
+                    said.pop();
+                }
+                said
+            }
+            Callee::Through {
+                type_text,
+                trait_name,
+                method,
+                ..
+            } => vec![last_segment(type_text), trait_name.clone(), method.clone()],
+            Callee::Pointer(_) => Vec::new(),
         }
     }
 

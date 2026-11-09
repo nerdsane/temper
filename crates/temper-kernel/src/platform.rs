@@ -1446,66 +1446,32 @@ impl Asked<'_> {
         self.may_go_on()?;
         match self.request.action {
             PlatformAction::RecordPlatformIssuer => self.record_platform_issuer(),
+            PlatformAction::ReadPlatformIssuer => self.read_platform_issuer(),
             PlatformAction::JoinNode => self.join_node(),
+            PlatformAction::ReadNode => self.read_node(),
             PlatformAction::CreateTenant => self.create_tenant(),
             PlatformAction::ClaimPair => self.claim_pair(),
             PlatformAction::BindIssuer => self.bind_issuer(),
             PlatformAction::RotateKeys => self.rotate_keys(),
+            PlatformAction::ReadBinding => self.read_binding(),
             PlatformAction::RecordIdentity => self.record_identity(),
+            PlatformAction::ReadIdentity => self.read_identity(),
             PlatformAction::RevokeIdentity => self.revoke_identity(),
             PlatformAction::RecordVaultEntry => self.record_vault_entry(),
+            PlatformAction::ReadVaultEntry => self.read_vault_entry(),
             PlatformAction::CreateApp => self.create_app(),
             PlatformAction::RenameApp => self.rename_app(),
             PlatformAction::DeleteApp => self.delete_app(),
-            PlatformAction::RecordImport => self.record_import(),
-            PlatformAction::DeleteTenant => self.delete_tenant(),
-            PlatformAction::EraseUser => self.erase_user(),
-            PlatformAction::ReadPlatformIssuer
-            | PlatformAction::ReadNode
-            | PlatformAction::ReadBinding
-            | PlatformAction::ReadIdentity
-            | PlatformAction::ReadVaultEntry
-            | PlatformAction::ReadApp
-            | PlatformAction::ReadTenants
-            | PlatformAction::ReadApps
-            | PlatformAction::ReadAppToChange
-            | PlatformAction::ReadAppNamed
-            | PlatformAction::ResolveIssuer
-            | PlatformAction::ReadStanding => self.read(),
-        }
-    }
-
-    /// What a read finds. A start reads through this, past `may_go_on`, so what runs at a start can't reach what moves
-    /// a log: the compiler sees no call from one to the other, whatever a request says (S-CLUSTER-02).
-    fn read(&self) -> Result<Decided, PlatformRefusal> {
-        match self.request.action {
-            PlatformAction::ReadPlatformIssuer => self.read_platform_issuer(),
-            PlatformAction::ReadNode => self.read_node(),
-            PlatformAction::ReadBinding => self.read_binding(),
-            PlatformAction::ReadIdentity => self.read_identity(),
-            PlatformAction::ReadVaultEntry => self.read_vault_entry(),
             PlatformAction::ReadApp => self.read_app(),
             PlatformAction::ReadTenants => self.read_tenants(),
             PlatformAction::ReadApps => self.read_apps(),
             PlatformAction::ReadAppToChange => self.read_app_to_change(),
             PlatformAction::ReadAppNamed => self.read_app_named(),
+            PlatformAction::RecordImport => self.record_import(),
+            PlatformAction::DeleteTenant => self.delete_tenant(),
+            PlatformAction::EraseUser => self.erase_user(),
             PlatformAction::ResolveIssuer => self.resolve_issuer(),
             PlatformAction::ReadStanding => self.read_standing(),
-            PlatformAction::RecordPlatformIssuer
-            | PlatformAction::JoinNode
-            | PlatformAction::CreateTenant
-            | PlatformAction::ClaimPair
-            | PlatformAction::BindIssuer
-            | PlatformAction::RotateKeys
-            | PlatformAction::RecordIdentity
-            | PlatformAction::RevokeIdentity
-            | PlatformAction::RecordVaultEntry
-            | PlatformAction::CreateApp
-            | PlatformAction::RenameApp
-            | PlatformAction::DeleteApp
-            | PlatformAction::RecordImport
-            | PlatformAction::DeleteTenant
-            | PlatformAction::EraseUser => Err(PlatformRefusal::NotAllowed),
         }
     }
 }
@@ -1575,7 +1541,9 @@ impl PlatformMachine {
             who: Standing::of(request, &facts),
             epoch: txn.epoch(),
         };
-        let found = asked.may_go_on().and_then(|()| asked.read());
+        // Past `may_go_on`, this goes straight to the one read a start asks. `decide`'s match also holds every move, and
+        // a start must not even reach those (S-CLUSTER-02).
+        let found = asked.may_go_on().and_then(|()| asked.read_platform_issuer());
         match found {
             Err(reason) => Ok(Err(reason)),
             Ok(Decided::Found(fact)) => Ok(Ok(fact)),

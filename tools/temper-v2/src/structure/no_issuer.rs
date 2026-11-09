@@ -93,7 +93,7 @@ mod real_calls;
 mod source;
 
 use json::Json;
-use real_calls::{Call, Graph};
+use real_calls::Graph;
 use source::{all_files, attributes, scan, source_files};
 
 type Result<T> = std::result::Result<T, String>;
@@ -1506,7 +1506,7 @@ impl Walks {
             for &at in nodes.keys() {
                 let node = &graph.nodes[at];
                 for call in node.calls.iter().chain(node.values_named()) {
-                    if let Some(why) = call_that_issues(call) {
+                    if let Some(why) = call_that_issues(&graph.names_of(call)) {
                         let route = graph.route(nodes, at);
                         found.insert(format!(
                             "{} {why} {when}, by calling {}: {route}",
@@ -1524,8 +1524,7 @@ impl Walks {
 /// What a real call does that a node's boot never may, by what the compiler resolved it to and whatever anything on
 /// the way to it is called, an alias included: a credential is drawn at random, signed or derived from a secret, and
 /// a key is drawn or wrapped. The kernel's own functions count too, so a helper of ours that wraps one says so.
-fn call_that_issues(call: &Call) -> Option<&'static str> {
-    let names = call.names();
+fn call_that_issues(names: &[String]) -> Option<&'static str> {
     let says = |said: &dyn Fn(&[String]) -> bool| names.iter().any(|name| said(&words(name)));
     if names.iter().any(|name| says_randomness(name)) {
         return Some("draws at random");
@@ -1539,7 +1538,10 @@ fn call_that_issues(call: &Call) -> Option<&'static str> {
         return Some("signs");
     }
     let derives = |said: &[String]| {
-        any_of(said, &REAL_DERIVING) || follows(said, "keyed", "hash") || follows(said, "derive", "key")
+        any_of(said, &REAL_DERIVING)
+            || follows(said, "keyed", "hash")
+            || follows(said, "keyed", "digest")
+            || follows(said, "derive", "key")
     };
     if says(&derives) {
         return Some("derives from a secret");
@@ -1824,7 +1826,8 @@ impl Function {
                 || names_a_new_key(&self.name)
                 || self.body.iter().any(names_a_credential)
                 || self.body_past_labels.iter().any(names_a_new_key));
-        if at_boot && (makes_a_new_key || names_at_boot) {
+        // What the compiler can't name, a crate's function that prints as bare `fill`, the source still does.
+        if at_boot && (makes_a_new_key || names_at_boot || draws_randomness(&self.tokens)) {
             return Some("makes a credential or key at boot");
         }
         // Recording the platform issuer names one, and makes no credential and no key (S-CLUSTER-02).
