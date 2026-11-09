@@ -25,7 +25,9 @@ use temper_ir::encoding::Canonical;
 use temper_ir::hash::{bundle_hash, sha256};
 use temper_ir::json::{Json, to_json};
 use temper_ir::kinds::principal::Principal;
-use temper_ir::limits::{Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, PROPOSALS_OF_ONE_REQUEST, RECURSION, REQUEST_BODY};
+use temper_ir::limits::{
+    Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, PROPOSALS_OF_ONE_REQUEST, RECURSION, REQUEST_BODY,
+};
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_ir::verdict_record::VerdictRecord;
