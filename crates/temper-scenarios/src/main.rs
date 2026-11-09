@@ -56,6 +56,8 @@ mod read_first_path;
 mod read_history_reads;
 #[path = "../../../scenarios/read/read-door/mod.rs"]
 mod read_read_door;
+#[path = "../../../scenarios/read/real-app-inputs/mod.rs"]
+mod read_real_app_inputs;
 mod sample;
 #[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
@@ -118,6 +120,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_unique_key_claims::SCENARIOS)
         .chain(kernel_typed_status::SCENARIOS)
         .chain(read_first_path::SCENARIOS)
+        .chain(read_real_app_inputs::SCENARIOS)
         .chain(read_api_and_install::SCENARIOS)
         .chain(kernel_start_path::SCENARIOS)
         .chain(auth_agent_kind::SCENARIOS)

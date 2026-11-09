@@ -8,7 +8,9 @@
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::record::{Field, Record, STAMP_NAMES};
-use temper_ir::limits::{Count, DepthLeft, EXPAND_ITEMS, EXPAND_LEVELS, FILTER_TERMS, Levels, PAGE_ROWS, RECURSION};
+use temper_ir::limits::{
+    Count, DepthLeft, EXPAND_ITEMS, EXPAND_LEVELS, FILTER_TERMS, HISTORY_PAGE, Levels, PAGE_ROWS, RECURSION,
+};
 use temper_ir::values::{Name, Type};
 
 use crate::ApiAnswer;
@@ -110,6 +112,35 @@ impl Options {
             .iter()
             .find(|(held, _)| is_system_option(held, word))
             .map(|(_, value)| value.as_str())
+    }
+}
+
+/// What a page of a record's history asks (S-READ-05): `$top` moves, or as many as a page holds, after where the last
+/// page left off, which `$skiptoken` says with what that page gave. Nothing else is an option of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageAsked {
+    pub after: Option<u64>,
+    pub most: u64,
+}
+
+impl PageAsked {
+    pub fn of(options: &Options) -> Result<Self, ApiAnswer> {
+        options.only_system(&[TOP, CURSOR])?;
+        let after = match options.system(CURSOR) {
+            Some(text) => Some(text.parse().map_err(|_| past_limit("invalid_cursor", CURSOR))?),
+            None => None,
+        };
+        let most = match options.system(TOP) {
+            Some(text) => text.parse().map_err(|_| bad_value(TOP))?,
+            None => HISTORY_PAGE.value().0,
+        };
+        if most == 0 {
+            return Err(bad_value(TOP));
+        }
+        if HISTORY_PAGE.within(Count(most)).is_err() {
+            return Err(past_limit("top_past_its_limit", TOP));
+        }
+        Ok(Self { after, most })
     }
 }
 
@@ -357,7 +388,7 @@ impl FilterReader {
     }
 
     /// The next word, if it is this keyword.
-    fn takes(&mut self, keyword: &str) -> bool {
+    fn past_keyword(&mut self, keyword: &str) -> bool {
         let found = matches!(self.words.get(self.at), Some(FilterWord::Plain(word)) if word == keyword);
         if found {
             self.advance();
@@ -368,17 +399,17 @@ impl FilterReader {
     /// `term or term ...`, with `and` closer.
     fn either(&mut self, depth: DepthLeft) -> Option<()> {
         let below = depth.deeper().ok()?;
-        self.all(below.child())?;
-        while self.takes("or") {
-            self.all(below.child())?;
+        self.all_terms(below.child())?;
+        while self.past_keyword("or") {
+            self.all_terms(below.child())?;
         }
         Some(())
     }
 
-    fn all(&mut self, depth: DepthLeft) -> Option<()> {
+    fn all_terms(&mut self, depth: DepthLeft) -> Option<()> {
         let below = depth.deeper().ok()?;
         self.term(below.child())?;
-        while self.takes("and") {
+        while self.past_keyword("and") {
             self.term(below.child())?;
         }
         Some(())
