@@ -59,17 +59,19 @@ use core::marker::PhantomData;
 
 use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
+use temper_ir::json::as_its_type;
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::door::Destination;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::{CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES};
-use temper_ir::schema::{InputRefusal, ServerValues};
+use temper_ir::schema::{InputRefusal, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
+use crate::asked::{AskedAnswer, AskedMove};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
     GrantedMove, KeyChanges, actor_of_record, claim_commit_key, claim_id, give_up_message, is_actor_of, key_changes,
@@ -490,7 +492,7 @@ impl From<Refusal> for RefusedFor {
 }
 
 impl RefusedFor {
-    fn write(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+    pub(crate) fn write(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         let (tag, name, text, sentence) = match self {
             Self::UndeclaredAction => (b'u', None, None, None),
             Self::InvalidId => (b'v', None, None, None),
@@ -555,7 +557,7 @@ impl RefusedFor {
         Ok(())
     }
 
-    fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
         Ok(match reader.byte()? {
             b'u' => Self::UndeclaredAction,
             b'v' => Self::InvalidId,
@@ -1709,6 +1711,20 @@ impl core::fmt::Debug for BundleOf {
     }
 }
 
+/// Each of a request's values as its key's type reads it. A key the schema does not give the caller stays as it came, for
+/// the schema to refuse by name.
+fn read_by_its_schema(declared: &Action, given: &[(String, Value)]) -> Vec<(String, Value)> {
+    let of_a_key = |key: &str| {
+        let key = declared.input.keys.iter().find(|one| one.name.as_str() == key)?;
+        matches!(key.source, InputSource::Caller).then_some(&key.ty)
+    };
+    let read = given.iter().map(|(key, value)| match of_a_key(key) {
+        Some(ty) => (key.clone(), as_its_type(value.clone(), ty)),
+        None => (key.clone(), value.clone()),
+    });
+    read.collect()
+}
+
 /// Decide and fold for an actor of an app's records: each request one move, each move one commit row.
 #[derive(Debug)]
 pub struct MoveMachine {
@@ -1830,7 +1846,16 @@ fn move_of(request: &MoveRequest, declared: &Action, cause: Cause, now: &Time) -
         commit_time: now.clone(),
         stored_bytes: None,
     };
-    let input = declared.input.check_request(&request.input, &server)?;
+    // A request's values come as their JSON forms from a route, which holds no table, and only what the kernel moves
+    // itself is typed already.
+    let read: Vec<(String, Value)>;
+    let given = if cause == Cause::Request {
+        read = read_by_its_schema(declared, &request.input);
+        &read
+    } else {
+        &request.input
+    };
+    let input = declared.input.check_request(given, &server)?;
     Ok(Move {
         action: request.action.clone(),
         record: request.record.clone(),
@@ -1929,6 +1954,45 @@ impl MoveMachine {
         Ok(reply)
     }
 
+    /// What this request gets as a repeat, if a commit of this log holds its key: its first receipt, or the typed conflict
+    /// if that commit was another write (S-COMMIT-03).
+    fn repeat_of(log: &LogSoFar, request: &MoveRequest, now: &Time) -> Result<Option<MoveReply>, MachineError> {
+        let key = request.commit_key(CommitCause::Move(Cause::Request));
+        let Some(entry) = log.answering(&key, now)? else {
+            return Ok(None);
+        };
+        let digest = params_digest(&request.record, &request.input)?;
+        Ok(Some(
+            if entry.fingerprint == fingerprint(&request.action, &digest, &request.principal)? {
+                entry.receipt(Mark::Replayed)
+            } else {
+                MoveReply::Refused {
+                    reason: RefusedFor::KeyConflict,
+                }
+            },
+        ))
+    }
+
+    /// What a caller asked about a move, of the log as this transaction sees it, which it leaves as it found it. A move
+    /// is decided as its own commit would be, and nothing of that is kept: `decide` writes nothing.
+    fn run_asked(&mut self, asked: &AskedMove, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let log = LogSoFar::read(self.table.app(), txn)?;
+        let position = log.last_position();
+        let now = log.commit_time(txn.now());
+        let answer = if asked.repeat_only {
+            match Self::repeat_of(&log, &asked.request, &now)? {
+                Some(reply) => AskedAnswer::Repeat(reply),
+                None => AskedAnswer::NotARepeat,
+            }
+        } else {
+            match self.decide(&asked.request, Cause::Request, &now, &log) {
+                Ok(_moved) => AskedAnswer::Allowed { position },
+                Err(reason) => AskedAnswer::Refused { reason, position },
+            }
+        };
+        answer.to_bytes()
+    }
+
     /// A caller's write. A write with no key is refused, then a repeat of a committed key is answered from its
     /// entry, before anything reads the move, its If-Match or the bundle now serving (S-COMMIT-03), and only then
     /// does the write run. Comes back with its reply and the last position of the log it was decided on.
@@ -1947,13 +2011,8 @@ impl MoveMachine {
             return refused(RefusedFor::NoKey);
         }
         let now = log.commit_time(txn.now());
-        let key = request.commit_key(CommitCause::Move(Cause::Request));
-        if let Some(entry) = log.answering(&key, &now)? {
-            let digest = params_digest(&request.record, &request.input)?;
-            if entry.fingerprint != fingerprint(&request.action, &digest, &request.principal)? {
-                return refused(RefusedFor::KeyConflict);
-            }
-            return Ok((entry.receipt(Mark::Replayed), decided_on));
+        if let Some(reply) = Self::repeat_of(&log, request, &now)? {
+            return Ok((reply, decided_on));
         }
         if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.action)) {
             let record = (declared.record.clone(), request.record.clone());
@@ -2964,6 +3023,7 @@ impl ActorMachine for MoveMachine {
                 let tail = commits_of_the_tail(txn)?;
                 self.run_read(&ReadRequest::from_bytes(request)?, &tail, txn)
             }
+            Some(b'a') => self.run_asked(&AskedMove::from_bytes(request)?, txn),
             Some(b'd') => self.receive(request, txn),
             Some(b'o') => self.hear(request, txn),
             Some(b'h') => self.run_history(&HistoryRequest::from_bytes(request)?, txn),
