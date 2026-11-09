@@ -4,7 +4,7 @@ use crate::Entry;
 
 mod a_condition_decides_what_it_says;
 mod a_condition_with_no_form_is_never_dropped;
-mod a_fire_is_decided_under_every_fault;
+mod a_fire_is_decided_under_every_fault_but_a_bad_disk;
 mod a_grant_gives_only_what_it_names;
 mod a_permit_moves_only_a_record_of_its_actor;
 mod a_request_is_weighed_before_it_is_read;
@@ -27,8 +27,8 @@ mod twins;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
-        name: "a_fire_is_decided_under_every_fault",
-        run: a_fire_is_decided_under_every_fault::run,
+        name: "a_fire_is_decided_under_every_fault_but_a_bad_disk",
+        run: a_fire_is_decided_under_every_fault_but_a_bad_disk::run,
     },
     Entry {
         name: "a_request_is_weighed_before_it_is_read",
