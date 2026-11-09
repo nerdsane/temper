@@ -2,6 +2,7 @@
 use crate::Entry;
 
 mod a_fire_no_statement_permits_changes_nothing;
+mod a_new_version_replaces_the_policy_whole;
 mod an_app_with_no_statements_moves_nothing;
 mod another_apps_statements_decide_nothing;
 mod no_statement_permits_no_move;
@@ -19,6 +20,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_fire_no_statement_permits_changes_nothing",
         run: a_fire_no_statement_permits_changes_nothing::run,
+    },
+    Entry {
+        name: "a_new_version_replaces_the_policy_whole",
+        run: a_new_version_replaces_the_policy_whole::run,
     },
     Entry {
         name: "another_apps_statements_decide_nothing",
