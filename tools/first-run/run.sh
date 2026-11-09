@@ -112,6 +112,11 @@ call ann GET "$record"
 call ann GET "/apps/$app/\$metadata"
 call agent POST "$record/App.amend" "$(body '{"says":"an agent may not"}')"
 call agent GET "$record"
+# A caller with no permit hears one answer of a record there and of one that isn't (Sesh, decision 99).
+never="/apps/$app/tdata/Note('never-written')"
+call agent POST "$record/App.write" "$(body '{"says":"an agent may not"}')"
+call agent POST "$never/App.write" "$(body '{"says":"an agent may not"}')"
+call agent GET "$never"
 call bea POST "$record/App.amend" "$(body '{"says":"another tenant may not"}')"
 call platform POST "$record/App.amend" "$(body '{"says":"the platform may not"}')"
 call none POST "$record/App.amend" "$(body '{"says":"no one may not"}')"
@@ -139,6 +144,9 @@ call cara POST "$third/App.close" "$(body '{}')"
 call ann POST "/apps/$app/grants/take" "$(body '{"subject":"subject-cara","role":"closer"}')"
 sleep 1
 call cara POST "$fourth/App.close" "$(body '{}')"
+# With no role she hears the same of a note already closed and of one that was never written.
+call cara POST "$third/App.close" "$(body '{}')"
+call cara POST "$never/App.close" "$(body '{}')"
 # No verdict was written for the second app, so nothing of it is served.
 call ann POST "/apps/$unadmitted/bundles" "$spec"
 call ann POST "/apps/$unadmitted/tdata/Note('first')/App.write" "$(body '{"says":"no bundle runs this"}')"
