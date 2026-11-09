@@ -6,7 +6,7 @@ No other model reads this. `isolation` compares answers across apps and tenants,
 
 ## What it is
 
-- `src/model.rs`: one record, its log, a grant a control actor can change, and `door`, the order under test. A request has a caller, an action, an input, a key and maybe a pin. A task's first ask (`Step::Ask`) writes nothing and commits later, with the grant and the record free to move in between. A pending decision is filed only by a caller's own ask.
+- `src/model.rs`: one record, its log, a grant a control actor can change, and `door`, the order under test. A request has a caller, an action, an input, a key (none, or one of three) and maybe a pin. A task's first ask (`Step::Ask`) writes nothing and commits later, with the grant and the record free to move in between. A pending decision is filed only by a caller's own ask.
 - `src/props.rs`: what a caller may hear, by a reading of the bundle's statements and the record of its own (`policy_says`, `may_read`). Nothing there reads the order `door` goes in, or a rule's switch. Each property asks every request of every caller at every state, so no step has to send it first.
 - Two sides side by side: `a_refused_caller_hears_the_same_on_every_record` compares a refused caller's answer on each state with its answer on a blank one.
 
@@ -45,7 +45,11 @@ The rules are the author's own. No plant agent has tried this model.
 
 ## How the code is tied
 
-The door this model reads is on the `policy-first` unit's branch, not yet on `main`: `MoveMachine::policy_first` and `refused_first` in `crates/temper-kernel/src/commit.rs`, with `says_how_far_its_log_is` and `PolicyDoor::of_nothing`. Its scenarios run the real machine under faults: `a_stranger_hears_one_answer_to_a_move`, `a_stranger_hears_one_answer_to_a_read`, `a_used_key_tells_a_stranger_nothing`, `a_permit_hears_every_refusal`, `a_statement_of_a_record_not_there_holds_nothing`, `a_nodes_door_asks_policy_first`. `checks/models-of-the-rest/ties.txt` names the scenarios on `main` that hold four of these rules. No check walks this model against that code.
+The door this model reads is on `main`: `MoveMachine::policy_first`, `refused_first`, `heard_as_a_repeat` and `run_write` in `crates/temper-kernel/src/commit.rs`, `asked_first` with `PolicyDoor::of_nothing`, `says_how_far_its_log_is` with `as_its_caller_hears` in `outcome.rs`, `read_of_nothing` in `read.rs`, and `temper_policy::CedarDoor` with its budget.
+
+`models/policy-first-tie` walks this model against that code: the model's own source, compiled beside the real machine a node makes for an app's actor, under the real Cedar door, over rows in memory. On each state a walk reaches, both must agree on what each caller hears of a write, an ask and a read, and on what each step wrote. It holds 11 of the 13 rules to the code, each shown by taking it out of the model, and `checks/models-of-the-rest/walks.txt` names them; its README says what it leaves out (`one_decision_waits_per_caller`, which is the control actor's, and `a_receipt_shows_what_may_be_read_now`, since a receipt on `main` carries no body). `checks/79-models-of-the-rest` runs it.
+
+The scenarios run the real machine under faults: `a_stranger_hears_one_answer_to_a_move`, `a_stranger_hears_one_answer_to_a_read`, `a_used_key_tells_a_stranger_nothing`, `a_permit_hears_every_refusal`, `a_statement_of_a_record_not_there_holds_nothing`, `a_nodes_door_asks_policy_first`. `checks/models-of-the-rest/ties.txt` names the scenarios that hold four of these rules.
 
 ## Runs
 

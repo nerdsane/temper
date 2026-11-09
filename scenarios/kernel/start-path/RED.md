@@ -231,3 +231,14 @@ scenario=a_start_reads_through_its_door seed=1 commit=f771d37c5a705c84d040b287e8
 Main brought policy first, which decides before the step, and changed `crates/temper-scenarios/src/heavy.rs`, which these share, so the lines above stop counting. The commit below takes out the same code as it stands on policy first, and policy first's own ask as its red took it out (e85902ed3), through `ws-run`, on seed 1. The commit after these lines puts the code back byte for byte.
 
 scenario=a_start_reads_through_its_door seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused
+The door read another actor's files as its own in the simulator (docs/DST-FINDINGS.md), on the simulator as it stood:
+
+scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=4812b81e05d2e7f886b54a7b9b706d4670ac6358 assertion=transition 110: a read on alone, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }, StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
+Again with the scenario as rustfmt writes it, at a commit that takes the fix out. The commit after next puts it back:
+
+scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=80db15dfca409b095165afbd57e8af9bf2e849f6 assertion=transition 110: a read on alone, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }, StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
+Again with each neighbour made before the faults' stretches, at a commit that takes the fix out. The commit after next puts it back:
+
+scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=334152254353594f7305beac7694e58c46ac2835 assertion=transition 110: a read on alone, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }, StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true

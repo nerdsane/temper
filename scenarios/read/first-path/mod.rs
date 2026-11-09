@@ -13,6 +13,7 @@ mod history_route_walks_a_records_pages;
 mod marks_say_who_makes_an_app;
 mod read_route_answers_what_the_door_minted;
 mod two_tenants_race_for_one_pair;
+mod what_is_no_id_is_no_outage;
 mod world;
 pub use world::{Claims, Issuer, Marks, bind_body};
 
@@ -60,5 +61,7 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_caller_no_statement_permits_reaches_nothing",
         run: a_caller_no_statement_permits_reaches_nothing::run,
+        name: "what_is_no_id_is_no_outage",
+        run: what_is_no_id_is_no_outage::run,
     },
 ];
