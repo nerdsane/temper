@@ -20,6 +20,8 @@ type Script = Run<ServedMachine>;
 
 const TENANT: u128 = 3;
 const APP: u128 = 41;
+/// A bundle proposed after the one its node serves, by its hash, which is all a proposal takes.
+const LATER_BUNDLE: &str = "3843ff49f301ca9a85ab90587a44935c23c7059bc86cd450429e89b2ae18346a";
 /// An app no node holds a bundle of.
 const NO_BUNDLE_APP: u128 = 42;
 /// The first of the apps asked of with faults going on.
@@ -85,7 +87,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
 
     // A first move goes through as ever, and then the pointer is the log's to say.
     let proposal = ControlRequest::Propose {
-        bundle: "a-later-bundle".to_owned(),
+        bundle: LATER_BUNDLE.to_owned(),
         parent: BUNDLE.to_owned(),
         principal: the_agent(),
         key: "a-proposal".to_owned(),
