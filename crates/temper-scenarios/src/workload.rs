@@ -1,7 +1,7 @@
 //! What scenarios share: a workload of writes, and how a run becomes a scenario's ending.
 use crate::Ending;
 use crate::sample::request;
-use temper_kernel::ActorMachine;
+use temper_kernel::{ActorMachine, MakesMachine};
 use temper_sim::{Failure, Options, Request, Scenario, Schedule, Sim};
 
 /// Requests of the given kinds on a few actors, with new IDs.
@@ -53,11 +53,7 @@ pub fn run_seed<M: ActorMachine + Default + Send + 'static>(
 }
 
 /// What a scenario made of a run: a failure in it, else what it still has to assert.
-pub fn ending<M: ActorMachine + Default + Send + 'static>(
-    sim: &Sim<M>,
-    failure: Option<Failure>,
-    last: Result<(), String>,
-) -> Ending {
+pub fn ending<M: MakesMachine>(sim: &Sim<M>, failure: Option<Failure>, last: Result<(), String>) -> Ending {
     match (failure, last) {
         (Some(failure), _) => Ending::failed(
             failure.trace,
