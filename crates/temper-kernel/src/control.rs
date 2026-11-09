@@ -12,6 +12,11 @@
 //! actor of the app under what its node was started with. No node takes up a move of the pointer yet, for the reason
 //! `docs/NOT-WIRED.md` gives, so no node has adopted any deploy, and [`ControlRequest::AnswerOf`] says
 //! [`ControlReply::Waiting`] of each one, since an answer says every node has adopted it or lost its lease.
+//!
+//! A grant is one row of this log (S-POLICY-03). An app's owners are whoever holds an ownership grant and has not been
+//! erased, and nothing else makes one: a role or group an app calls owner is another grant, which no rule here reads
+//! (S-POLICY-09). An erased owner's id is the pseudonym the door never gives out again (S-AUTH-01), so its row stays and
+//! no one acts as it. What a tenant's log says of an app's owners reaches this log by [`owner_news`].
 
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -359,7 +364,7 @@ pub enum ControlReply {
     Proposed { position: u64 },
     /// Where that proposal's admission stands.
     Admission { outcome: AdmissionOutcome },
-    /// The deploy is in the log at this position. It is not answered yet.
+    /// The move is in the log at this position. A deploy is not answered yet.
     Committed { position: u64 },
     /// The pointer does not name the parent this bundle was admitted against, so it needs admission against the
     /// head. Nothing was committed.
