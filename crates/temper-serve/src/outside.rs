@@ -119,9 +119,16 @@ pub struct AppHeld {
     pub modules: AppModules,
 }
 
-/// Starts this node's outside work: each app here, the clock its module calls' deadlines count, and a seed of jitter. An app
-/// that declares no destination and no module can ask nothing, so its commits cost nothing here.
-pub fn start(node: &ThisNode, apps: Vec<AppHeld>, clock: DeadlineClock, seed: KeyBytes) -> std::io::Result<()> {
+/// Starts this node's outside work: each app here, the clock its module calls' deadlines count, a seed of jitter, and what
+/// else hears of each commit, since a node tells one reader. An app that declares no destination and no module can ask
+/// nothing, so its commits cost nothing here.
+pub fn start(
+    node: &ThisNode,
+    apps: Vec<AppHeld>,
+    clock: DeadlineClock,
+    seed: KeyBytes,
+    mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
+) -> std::io::Result<()> {
     let mut works: Vec<AppsWork> = apps
         .into_iter()
         .filter(|app| !app.modules.is_empty() || app.doors.iter().any(|door| matches!(door, Door::Destination(_))))
@@ -140,7 +147,9 @@ pub fn start(node: &ThisNode, apps: Vec<AppHeld>, clock: DeadlineClock, seed: Ke
     }));
     node.run_off_handlers(move |commit: Option<Confirmed>, turn: &mut Context<'_>| {
         let _started = ticking.as_mut().poll(turn).is_ready();
-        if let Some(Confirmed { actor, epoch }) = commit {
+        if let Some(commit) = commit {
+            hear_commit(&commit);
+            let Confirmed { actor, epoch } = commit;
             let its_app = works.iter_mut().find(|app| actor.starts_with(&app.prefix));
             if let Some(app) = its_app.filter(|app| actor != app.control) {
                 app.work.heard(&actor, epoch);
