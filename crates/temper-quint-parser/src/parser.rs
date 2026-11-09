@@ -80,7 +80,7 @@ impl Refusal {
 
 /// How tightly an operator holds its operands, loosest first. An operator goes on only if it holds at
 /// least as tightly as what its expression was asked for.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Binding {
     Any,
     Pair,
@@ -98,7 +98,7 @@ pub(crate) enum Binding {
 }
 
 /// The same for the two infix types, both right-associative: `->` holds tighter than `=>`.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TypeBinding {
     Any,
     Operator,
@@ -122,8 +122,6 @@ pub(crate) trait Spelling<'text> {
     fn hexadecimal_digits(&self, written: &'text str) -> Option<&'text str>;
     /// What `t._1` means by its name: `_1` to `_99`, with no leading zero.
     fn tuple_item(&self, name: &str) -> Option<u32>;
-    fn holds_less(&self, holds: Binding, floor: Binding) -> bool;
-    fn type_holds_less(&self, holds: TypeBinding, floor: TypeBinding) -> bool;
     /// Whatever comes at or after this token is decided afresh.
     fn forget_taken_from(&self, taken: &mut BTreeMap<usize, usize>, from: usize);
     fn holds_two(&self, arguments: &[Type<'text>]) -> bool;
@@ -135,9 +133,116 @@ pub(crate) trait Spelling<'text> {
     fn readings_allowed(&self) -> u64;
 }
 
-/// Each infix token: its operator, how tightly it holds, and what its right side is asked for. Each of
-/// these is left-associative but `^`.
-fn infix(kind: TokenKind) -> Option<(BinaryOperator, Binding, Binding)> {
+/*@
+/// How tightly each binding holds, loosest first, as they are listed.
+spec fn tightness(binding: Binding) -> int {
+    match binding {
+        Binding::Any => 0,
+        Binding::Pair => 1,
+        Binding::Implies => 2,
+        Binding::LeadsTo => 3,
+        Binding::Iff => 4,
+        Binding::Or => 5,
+        Binding::And => 6,
+        Binding::SingleEqual => 7,
+        Binding::Comparison => 8,
+        Binding::Sum => 9,
+        Binding::Product => 10,
+        Binding::Negation => 11,
+        Binding::Power => 12,
+    }
+}
+
+spec fn type_tightness(binding: TypeBinding) -> int {
+    match binding {
+        TypeBinding::Any => 0,
+        TypeBinding::Operator => 1,
+        TypeBinding::Function => 2,
+    }
+}
+
+/// Each infix token: the operator it is, how tightly it holds, and what its right side is asked for.
+spec fn infix_table(kind: TokenKind) -> Option<(BinaryOperator, Binding, Binding)> {
+    if kind == TokenKind::Caret { Some((BinaryOperator::Power, Binding::Power, Binding::Power)) }
+    else if kind == TokenKind::Star { Some((BinaryOperator::Multiply, Binding::Product, Binding::Negation)) }
+    else if kind == TokenKind::Slash { Some((BinaryOperator::Divide, Binding::Product, Binding::Negation)) }
+    else if kind == TokenKind::Percent { Some((BinaryOperator::Remainder, Binding::Product, Binding::Negation)) }
+    else if kind == TokenKind::Plus { Some((BinaryOperator::Add, Binding::Sum, Binding::Product)) }
+    else if kind == TokenKind::Minus { Some((BinaryOperator::Subtract, Binding::Sum, Binding::Product)) }
+    else if kind == TokenKind::Greater { Some((BinaryOperator::Greater, Binding::Comparison, Binding::Sum)) }
+    else if kind == TokenKind::Less { Some((BinaryOperator::Less, Binding::Comparison, Binding::Sum)) }
+    else if kind == TokenKind::GreaterOrEqual { Some((BinaryOperator::GreaterOrEqual, Binding::Comparison, Binding::Sum)) }
+    else if kind == TokenKind::LessOrEqual { Some((BinaryOperator::LessOrEqual, Binding::Comparison, Binding::Sum)) }
+    else if kind == TokenKind::NotEqual { Some((BinaryOperator::NotEqual, Binding::Comparison, Binding::Sum)) }
+    else if kind == TokenKind::DoubleEqual { Some((BinaryOperator::Equal, Binding::Comparison, Binding::Sum)) }
+    else if kind == TokenKind::And { Some((BinaryOperator::And, Binding::And, Binding::Comparison)) }
+    else if kind == TokenKind::Or { Some((BinaryOperator::Or, Binding::Or, Binding::And)) }
+    else if kind == TokenKind::Iff { Some((BinaryOperator::Iff, Binding::Iff, Binding::Or)) }
+    else if kind == TokenKind::LeadsTo { Some((BinaryOperator::LeadsTo, Binding::LeadsTo, Binding::Iff)) }
+    else if kind == TokenKind::Implies { Some((BinaryOperator::Implies, Binding::Implies, Binding::LeadsTo)) }
+    else if kind == TokenKind::Arrow { Some((BinaryOperator::Pair, Binding::Pair, Binding::Implies)) }
+    else { None }
+}
+@*/
+
+/// Where a binding stands in the list, loosest first.
+fn rank_of(binding: Binding) -> u8 /*@ named rank @*/
+/*@ ensures rank == tightness(binding), @*/
+{
+    match binding {
+        Binding::Any => 0,
+        Binding::Pair => 1,
+        Binding::Implies => 2,
+        Binding::LeadsTo => 3,
+        Binding::Iff => 4,
+        Binding::Or => 5,
+        Binding::And => 6,
+        Binding::SingleEqual => 7,
+        Binding::Comparison => 8,
+        Binding::Sum => 9,
+        Binding::Product => 10,
+        Binding::Negation => 11,
+        Binding::Power => 12,
+    }
+}
+
+/// Does what holds so tightly hold less tightly than its expression was asked for, so that it can't go on?
+fn holds_less(holds: Binding, floor: Binding) -> bool /*@ named less @*/
+/*@ ensures less == (tightness(holds) < tightness(floor)), @*/
+{
+    rank_of(holds) < rank_of(floor)
+}
+
+fn type_rank_of(binding: TypeBinding) -> u8 /*@ named rank @*/
+/*@ ensures rank == type_tightness(binding), @*/
+{
+    match binding {
+        TypeBinding::Any => 0,
+        TypeBinding::Operator => 1,
+        TypeBinding::Function => 2,
+    }
+}
+
+/// The same for the two infix types.
+fn type_holds_less(holds: TypeBinding, floor: TypeBinding) -> bool /*@ named less @*/
+/*@ ensures less == (type_tightness(holds) < type_tightness(floor)), @*/
+{
+    type_rank_of(holds) < type_rank_of(floor)
+}
+
+/// Each infix token: its operator, how tightly it holds, and what its right side is asked for. Each asks for what
+/// holds tighter than itself, so it groups to the left, but `^`, which asks for its own and groups to the right.
+fn infix(kind: TokenKind) -> Option<(BinaryOperator, Binding, Binding)> /*@ named found @*/
+/*@
+    ensures
+        found == infix_table(kind),
+        found matches Some(read) ==> if kind == TokenKind::Caret {
+            read.2 == read.1
+        } else {
+            tightness(read.2) > tightness(read.1)
+        },
+@*/
+{
     if kind == TokenKind::Caret {
         return Some((BinaryOperator::Power, Binding::Power, Binding::Power));
     }
@@ -1588,7 +1693,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             } else {
                 TypeBinding::Operator
             };
-            if self.spelling.type_holds_less(holds, floor) {
+            if type_holds_less(holds, floor) {
                 break;
             }
             self.advance();
@@ -2035,7 +2140,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     index: Box::new(index),
                 }
             } else if here == TokenKind::Equal {
-                if self.spelling.holds_less(Binding::SingleEqual, floor) {
+                if holds_less(Binding::SingleEqual, floor) {
                     break;
                 }
                 self.fault(self.position, ParseErrorKind::SingleEqualInExpression);
@@ -2050,7 +2155,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 let Some((operator, holds, right_floor)) = infix(here) else {
                     break;
                 };
-                if self.spelling.holds_less(holds, floor) {
+                if holds_less(holds, floor) {
                     break;
                 }
                 // Each of these can also open a body: `-a`, `and { a }`, `iff(a, b)`, `and` read as a name.
@@ -2506,14 +2611,6 @@ impl<'text> Spelling<'text> for OfTheFile {
             [b'_', tens @ b'1'..=b'9', ones @ b'0'..=b'9'] => digit(*tens)?.checked_mul(10)?.checked_add(digit(*ones)?),
             _ => None,
         }
-    }
-
-    fn holds_less(&self, holds: Binding, floor: Binding) -> bool {
-        holds < floor
-    }
-
-    fn type_holds_less(&self, holds: TypeBinding, floor: TypeBinding) -> bool {
-        holds < floor
     }
 
     fn forget_taken_from(&self, taken: &mut BTreeMap<usize, usize>, from: usize) {
