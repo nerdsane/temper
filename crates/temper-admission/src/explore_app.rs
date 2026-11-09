@@ -732,6 +732,11 @@ impl AppState {
     pub fn timers(&self) -> impl Iterator<Item = &TimerRow> {
         self.timers.values()
     }
+
+    /// The calls waiting for their answers, in their order.
+    pub fn answers(&self) -> &[AnswerRow] {
+        self.answers.as_slice()
+    }
 }
 
 fn renamed_queued(row: &QueuedRow, renaming: &Renaming) -> QueuedRow {

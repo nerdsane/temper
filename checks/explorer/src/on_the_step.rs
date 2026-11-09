@@ -4,13 +4,17 @@
 //! folding a follow-on into its cause's commit, shows here as a state, a run or an answer that is wrong.
 
 use temper_admission::explore_app::{AppMove, AppOnTheStep, AppState, Pick, slot_id};
+use temper_admission::proof_budget::ProofStore;
+use temper_admission::rules::{RulesJudged, StepFailed, judge_rules};
+use temper_admission::solvers::Tools;
 use temper_check::explorer::bounds::instance_for;
-use temper_check::explorer::report::Ending;
-use temper_check::explorer::search::{Shortcut, search};
+use temper_check::explorer::report::{BudgetKind, Ending};
+use temper_check::explorer::search::{SearchLimits, Shortcut, search};
 use temper_check::explorer::{Budget, explore_app};
 use temper_ir::kinds::App;
 use temper_ir::limits::{BYTES_PER_EXPLORED_STATE, Count, Levels};
 use temper_ir::values::{Name, OpaqueId, Value};
+use temper_ir::verdict_record::RuleOutcome;
 use temper_step::explore::{AppFacts, ExploreStep, Instance, PendingRow, Renaming, RuleAt, Taken, offered_moves};
 
 use crate::apps::{self, Kept, name, number};
@@ -92,6 +96,9 @@ impl<A> ExploreStep for OnStep<A> {
     }
     fn rename_move(&self, one_move: &AppMove, renaming: &Renaming) -> AppMove {
         self.step.rename_move(one_move, renaming)
+    }
+    fn action_runs_in(&self, action: usize, instance: &Instance<Pick>) -> bool {
+        self.step.action_runs_in(action, instance)
     }
 }
 
@@ -406,6 +413,97 @@ impl SmallApp for Heard {
     }
 }
 
+const JOBS: std::ops::Range<usize> = 0..2;
+const STAMPS: std::ops::Range<usize> = 2..4;
+
+/// A call on the record that made it, so that renaming a job renames what waits on it.
+#[derive(Clone, Copy)]
+struct Asked;
+
+impl SmallApp for Asked {
+    const MODULE: &'static str = "asked";
+
+    fn app(self) -> App {
+        apps::asked()
+    }
+
+    fn constants(self, instance: &Instance<Pick>) -> Vec<String> {
+        vec![
+            format!("JobCount = {}", instance.slots_of(0).len()),
+            format!("StampCount = {}", instance.slots_of(1).len()),
+        ]
+    }
+
+    fn tla_state(self, state: &AppState) -> Vec<String> {
+        vec![
+            format!(
+                "job={}",
+                numbered(JOBS, |slot| match status_of(state, "Job", slot) {
+                    Some("Waiting") => 1,
+                    Some("Settled") => 2,
+                    _ => 0,
+                })
+            ),
+            format!(
+                "row={}",
+                flagged(JOBS, |slot| state
+                    .answers()
+                    .iter()
+                    .any(|row| row.record == slot_id(slot)))
+            ),
+            format!(
+                "stamp={}",
+                flagged(STAMPS, |slot| status_of(state, "Stamp", slot).is_some())
+            ),
+        ]
+    }
+
+    fn known(self) -> Vec<(&'static str, Known)> {
+        vec![("settled_has_a_stamp", Known::FalseAt(2))]
+    }
+}
+
+const PAIRS: std::ops::Range<usize> = 0..2;
+
+/// Two lanes with two rows each, so that a lane read as another lane holds back a row nothing holds back.
+#[derive(Clone, Copy)]
+struct Ordered;
+
+impl SmallApp for Ordered {
+    const MODULE: &'static str = "ordered";
+
+    fn app(self) -> App {
+        apps::ordered()
+    }
+
+    fn constants(self, instance: &Instance<Pick>) -> Vec<String> {
+        vec![format!("RecordCount = {}", instance.slot_count())]
+    }
+
+    fn tla_state(self, state: &AppState) -> Vec<String> {
+        let rows_of = |slot: usize| {
+            let rows = state.lanes().values().flatten();
+            rows.filter(|row| row.record == slot_id(slot)).count() as u8
+        };
+        vec![
+            format!(
+                "status={}",
+                numbered(PAIRS, |slot| match status_of(state, "Pair", slot) {
+                    Some("Begun") => 1,
+                    Some("First") => 2,
+                    Some("Second") => 3,
+                    _ => 0,
+                })
+            ),
+            format!("rows={}", numbered(PAIRS, rows_of)),
+        ]
+    }
+
+    fn known(self) -> Vec<(&'static str, Known)> {
+        vec![("pairs_are_pairs", Known::Holds)]
+    }
+}
+
 /// An app that only the explorer and Stateright read.
 #[derive(Clone, Copy)]
 pub struct NoTwin(pub fn() -> App);
@@ -444,8 +542,12 @@ fn enough() -> Budget {
 pub fn search_on_the_step(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     compare(on_step(Shop), tlc, log)?;
     compare(on_step(Timers), tlc, log)?;
+    compare(on_step(Asked), tlc, log)?;
     a_rule_the_step_refuses(tlc, log)?;
+    a_waiting_call_is_renamed_with_its_record(log);
     bounds_come_from_the_app(log);
+    a_guard_gets_the_value_it_names(log);
+    an_action_past_its_budget_on_the_step(log);
     the_report_counts_only_what_ran(log);
     renaming_goes_through_a_childs_id(log);
     stored_references_are_renamed(log);
@@ -466,9 +568,13 @@ pub fn follow_ons_on_the_step(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     compare(on_step(Timers), tlc, log)?;
     compare(on_step(Carried), tlc, log)?;
     compare(on_step(Heard), tlc, log)?;
+    compare(on_step(Asked), tlc, log)?;
+    compare(on_step(Ordered), tlc, log)?;
     a_state_in_between_is_stored(log);
     a_rule_the_step_refuses(tlc, log)?;
     refused_sends(log);
+    a_refused_intent_is_a_false_send(log);
+    admission_reads_a_false_send(log);
     a_lane_keeps_its_order(log);
     answers_come_as_moves_of_their_own(log);
     each_answer_runs_under_its_own_cause(log);
@@ -653,6 +759,13 @@ fn refused_sends(log: &mut Log) {
             rule.ending_line()
         ),
     );
+    let printed = rule.to_string();
+    for bound in ["seat of call in [s1, s2, s3]", "seat of sow in [s1, s2, s3, s4]"] {
+        log.check(
+            printed.contains(bound),
+            format!("sends, on the step: an id tries each seat and one absent, and a first move's one fresh too: {bound}:\n{printed}"),
+        );
+    }
     let refused: Vec<Vec<String>> = rule
         .refused_sends
         .iter()
@@ -702,6 +815,113 @@ fn refused_sends(log: &mut Log) {
     );
 }
 
+/// An intent names no path for a refusal, so a refusal is a false send too, and one that lands is none. A close that
+/// lands between a door's first move and its bring is what refuses it, and that is the run.
+fn a_refused_intent_is_a_false_send(log: &mut Log) {
+    let step = AppOnTheStep::new(apps::stale_bring());
+    let opened = request("open_door", 0, &[]);
+    let cases = [
+        (
+            "a close lands first",
+            vec![opened.clone(), request("close", 0, &[])],
+            true,
+        ),
+        ("the door stays open", vec![opened], false),
+    ];
+    for (why, script, refused) in cases {
+        let delivered = run_script(&step, &script).and_then(|(state, _)| {
+            let delivers = delivery(&step, &state, "bring")?;
+            let mut taken = Taken::none_of(step.facts().branches.len());
+            let next = step.step(&state, &delivers, &mut taken)?;
+            Some((next, taken.take_refused_send(), taken.take_refused_action()))
+        });
+        log.check(
+            delivered.as_ref().is_some_and(|(next, said_send, said_action)| {
+                *said_send == refused && *said_action == refused && next.lanes().is_empty()
+            }),
+            format!("stale bring, on the step: with {why}, its intent is refused: {refused}, and its row goes"),
+        );
+    }
+    let report = explore_app(&on_step(NoTwin(apps::stale_bring)), &enough());
+    log.check(
+        matches!(&report.rules[..], [rule] if matches!(&rule.ending, Ending::SendRefused(run)
+            if named_moves(&run.moves) == ["open_door", "close", "deliver bring"])),
+        format!(
+            "stale bring, on the step: a rule that holds has its search return the refused intent as false: {:?}",
+            report.rules.iter().map(|rule| rule.ending_line()).collect::<Vec<_>>()
+        ),
+    );
+}
+
+/// What admission itself makes of a false send, on the path it runs: a run settles a rule with no solver asked, so
+/// these judge with none. A rule that holds only when a follow-on lands first is rejected as false, a false send under
+/// a rule that holds is too, and a false send no rule's search holds refuses the bundle by the send it is.
+fn admission_reads_a_false_send(log: &mut Log) {
+    let no_solvers = Tools {
+        cvc5: "/no/cvc5".to_string(),
+        z3: "/no/z3".to_string(),
+        ethos: "/no/ethos".to_string(),
+        logos: "/no/logos".to_string(),
+        calculus: "/no/calculus".to_string(),
+        scratch: "/no/scratch".to_string(),
+    };
+    let judged_with_no_solver = |what: &str, app: &App, log: &mut Log| -> Option<RulesJudged> {
+        let judged: Result<RulesJudged, StepFailed> = judge_rules(app, &no_solvers, &mut ProofStore::default());
+        log.check(
+            judged.as_ref().is_ok_and(|judged| judged.asked == 0),
+            format!(
+                "{what}, at admission: a run settles it, so no solver is asked: {:?}",
+                judged.as_ref().err()
+            ),
+        );
+        judged.ok()
+    };
+    let rejected_as_false = |what: &str, app: App, rule: &str, log: &mut Log| {
+        let Some(judged) = judged_with_no_solver(what, &app, log) else {
+            return;
+        };
+        let found = judged.rules.iter().find(|one| one.verdict.rule == rule);
+        log.check(
+            found.is_some_and(|one| one.verdict.outcome == RuleOutcome::RejectedFalse),
+            format!(
+                "{what}, at admission: {rule} is rejected as false: {:?}",
+                found.map(|one| one.verdict.outcome.word())
+            ),
+        );
+        log.check(
+            judged.defect.is_none() && judged.sends.is_empty(),
+            format!(
+                "{what}, at admission: a rule's search holds what it sends, so nothing else refuses it: {:?}, {:?}",
+                judged.defect, judged.sends
+            ),
+        );
+    };
+    rejected_as_false("door", apps::door(), "brought_only_while_open", log);
+    rejected_as_false("sends", apps::sends(false), "seats_are_seats", log);
+    rejected_as_false("stale bring", apps::stale_bring(), "doors_are_doors", log);
+
+    let mut with_no_rule = apps::sends(false);
+    with_no_rule.rules.clear();
+    if let Some(judged) = judged_with_no_solver("sends with no rule", &with_no_rule, log) {
+        log.check(
+            judged.defect.as_deref().is_some_and(|defect| {
+                defect.starts_with("the sends of Caller, Seat: false") && defect.contains("refuses a send")
+            }),
+            format!(
+                "sends with no rule, at admission: a false send no rule's search holds refuses the bundle, by name: {:?}",
+                judged.defect
+            ),
+        );
+        log.check(
+            matches!(&judged.sends[..], [(sends, _)] if sends == "the sends of Caller, Seat"),
+            format!(
+                "sends with no rule, at admission: its search is reported: {:?}",
+                judged.sends
+            ),
+        );
+    }
+}
+
 /// Two rows on one lane go in the sender's log order, so the second never runs into a status only the first gives.
 fn a_lane_keeps_its_order(log: &mut Log) {
     let report = explore_app(&on_step(NoTwin(apps::ordered)), &enough());
@@ -727,6 +947,43 @@ fn a_lane_keeps_its_order(log: &mut Log) {
             moves.iter().any(|one| one == "deliver first") && !moves.iter().any(|one| one == "deliver second")
         }),
         format!("ordered, on the step: only the older row may go next: {offered:?}"),
+    );
+    // Nothing orders one lane against another: one pair's second goes while the other pair's first still waits.
+    let both = run_script(&step, &[request("begin", 0, &[]), request("begin", 1, &[])]);
+    let lane_of = |rows: &[PendingRow<AppMove>], slot: usize| {
+        let of_slot = rows.iter().filter(|row| {
+            matches!(&row.delivers, AppMove::Deliver { row, .. } if row.record == slot_id(slot))
+        });
+        of_slot.map(|row| row.follow_on).collect::<Vec<_>>()
+    };
+    let lanes = both.as_ref().map(|(state, _)| {
+        let facts = step.facts();
+        let mut rows = Vec::new();
+        step.pending(&instance_for(&facts, &facts.rules[0]), state, &mut rows);
+        (lane_of(&rows, 0), lane_of(&rows, 1))
+    });
+    log.check(
+        lanes.as_ref().is_some_and(|(one, other)| {
+            one.len() == 2 && other.len() == 2 && one[0] == one[1] && other[0] == other[1] && one[0] != other[0]
+        }),
+        format!("ordered, on the step: each pair's rows read as a lane of their own: {lanes:?}"),
+    );
+    let offered = both.and_then(|(state, _)| {
+        let delivers = delivery(&step, &state, "first")?;
+        let mut taken = Taken::none_of(step.facts().branches.len());
+        let next = step.step(&state, &delivers, &mut taken)?;
+        let facts = step.facts();
+        let mut moves = Vec::new();
+        offered_moves(&step, &instance_for(&facts, &facts.rules[0]), &next, &mut moves);
+        Some(named_moves(&moves))
+    });
+    let deliveries = |of: &str| {
+        let moves = offered.iter().flatten();
+        moves.filter(|one| *one == &format!("deliver {of}")).count()
+    };
+    log.check(
+        deliveries("first") == 1 && deliveries("second") == 1,
+        format!("ordered, on the step: one lane's second row waits on nothing of another lane's: {offered:?}"),
     );
 }
 
@@ -902,7 +1159,9 @@ fn bounds_come_from_the_app(log: &mut Log) {
     for bound in [
         "amount of open_counter in [9, 10, 11, 12]",
         "wait of open_counter in [0, 1, 2]",
+        "label of open_counter in [Text(fresh)]",
         "on of open_counter in [Bool(false), Bool(true)]",
+        "shade of open_counter in [Sum { variant: Name(\"Red\"), payload: None }, Sum { variant: Name(\"Blue\"), payload: Some(Bool(false)) }]",
         "other of open_counter in [s0, s1, s2, s3]",
         "by of lower in [9, 10, 11, 12]",
         "every commit's time in [0]",
@@ -952,6 +1211,130 @@ fn bounds_come_from_the_app(log: &mut Log) {
         format!(
             "every kind of input, on the step: its {} assignments are each a move of their own",
             moves.len()
+        ),
+    );
+}
+
+/// A text tries what guards compare it with and a sum tries each variant, so an action whose guard wants one of those
+/// runs and is not called never enabled, a rule false only there has its run, and what it offers is what it printed.
+fn a_guard_gets_the_value_it_names(log: &mut Log) {
+    let app = on_step(NoTwin(apps::picked_whole));
+    let report = explore_app(&app, &enough());
+    log.check(
+        report.never_enabled.is_empty(),
+        format!(
+            "picked whole, on the step: each action runs on the value its guard wants: never enabled {:?}",
+            report.never_enabled
+        ),
+    );
+    let [named, azure, crimson, _] = &report.rules[..] else {
+        log.check(false, "picked whole, on the step: four rules, four searches");
+        return;
+    };
+    let cases = [(named, "name_it"), (azure, "paint_azure"), (crimson, "paint_crimson")];
+    for (rule, action) in cases {
+        log.check(
+            matches!(&rule.ending, Ending::Broken(run) if named_moves(&run.moves) == [action]),
+            format!(
+                "picked whole, on the step: {action} alone is the run: {}",
+                rule.ending_line()
+            ),
+        );
+    }
+    let bound_of = |input: &str| {
+        let found = named.bounds.inputs.iter().find(|(name, _)| name == input);
+        found.map(|(_, values)| values.clone())
+    };
+    let label = bound_of("label of name_it").unwrap_or_default();
+    log.check(
+        label.contains("secret") && label.contains("fresh"),
+        format!("picked whole, on the step: a text tries what a guard compares it with, and one fresh: {label}"),
+    );
+    for action in ["paint_azure", "paint_crimson"] {
+        let shade = bound_of(&format!("shade of {action}")).unwrap_or_default();
+        log.check(
+            shade.contains("Azure") && shade.contains("Crimson"),
+            format!("picked whole, on the step: a sum tries each of its variants: {shade}"),
+        );
+    }
+    let facts = app.facts();
+    let mut moves = Vec::new();
+    offered_moves(
+        &app,
+        &instance_for(&facts, &facts.rules[0]),
+        &AppState::default(),
+        &mut moves,
+    );
+    let as_guarded = |action: &str, key: &str, value: Value| request(action, 0, &[(key, value)]);
+    let sum_of = |variant: &str| Value::Sum {
+        variant: name(variant),
+        payload: None,
+    };
+    let wanted = [
+        as_guarded("name_it", "label", Value::Text("secret".to_string().into())),
+        as_guarded("paint_azure", "shade", sum_of("Azure")),
+        as_guarded("paint_crimson", "shade", sum_of("Crimson")),
+    ];
+    log.check(
+        wanted.iter().all(|one| moves.contains(one)),
+        "picked whole, on the step: what it offers holds the value each guard wants",
+    );
+}
+
+/// Which actions an instance can run is what admission reads, so an action past a search's budget refuses it by name
+/// with nothing explored, a product exactly at the budget runs, and an action no record of the instance can run costs
+/// nothing. A rule that fits stands, and the app is refused by the rule that does not.
+fn an_action_past_its_budget_on_the_step(log: &mut Log) {
+    let app = on_step(NoTwin(apps::unconnected));
+    let facts = app.facts();
+    let product: u64 = 16;
+    let at_most = |states: u64| SearchLimits {
+        max_states: Count(states),
+        ..no_limits()
+    };
+    let bigs = instance_for(&facts, &facts.rules[1]);
+    let past = search(&app, &bigs, Some(1), Shortcut::Renaming, &at_most(product - 1)).report;
+    let named = matches!(
+        &past.ending,
+        Ending::AssignmentsPastBudget { action, product: Some(found), budget: BudgetKind::StatesPerRule }
+            if action == "open_big" && *found == product
+    );
+    log.check(
+        named && past.states == 0 && past.spent() == 0,
+        format!(
+            "unconnected, on the step: an action of {product} assignments, past a budget of {}, is refused with zero states: {}",
+            product - 1,
+            past.ending_line()
+        ),
+    );
+    let at = search(&app, &bigs, Some(1), Shortcut::Renaming, &at_most(product)).report;
+    log.check(
+        at.ending == Ending::RanOutOfBudget(BudgetKind::StatesPerRule) && at.tried == product,
+        format!(
+            "unconnected, on the step: a product exactly at the budget runs, and tries {} moves: {}",
+            at.tried,
+            at.ending_line()
+        ),
+    );
+    let smalls = instance_for(&facts, &facts.rules[0]);
+    let beside = search(&app, &smalls, Some(0), Shortcut::Renaming, &at_most(product - 1)).report;
+    log.check(
+        beside.ending == Ending::Exhausted,
+        format!(
+            "unconnected, on the step: an action no record of the instance can run costs a search nothing: {}",
+            beside.ending_line()
+        ),
+    );
+    let small_budget = Budget {
+        states_per_rule: Count(product - 1),
+        ..enough()
+    };
+    let report = explore_app(&app, &small_budget);
+    log.check(
+        report.out_of_budget() == Some(("bigs_are_big", BudgetKind::StatesPerRule)),
+        format!(
+            "unconnected, on the step: so the app is refused by the rule past it, and no other: {:?}",
+            report.out_of_budget()
         ),
     );
 }
@@ -1084,11 +1467,12 @@ fn the_report_counts_only_what_ran(log: &mut Log) {
 /// neither, and those leave 16, 8, 8 and 64 of them as they are, so there are (16 + 8 + 8 + 64) / 4 = 24 states up to
 /// renaming. A reference that stays put when its invoice is renamed splits some of those, so the count goes up.
 fn stored_references_are_renamed(log: &mut Log) {
-    let apps: [(&str, fn() -> App); 6] = [
+    let apps: [(&str, fn() -> App); 7] = [
         ("alone", || apps::stored_reference(Kept::Alone)),
         ("in a list", || apps::stored_reference(Kept::InList)),
         ("in a set", || apps::stored_reference(Kept::InSet)),
-        ("in a map", || apps::stored_reference(Kept::InMap)),
+        ("as a map's key", || apps::stored_reference(Kept::InMap)),
+        ("as a map's value", || apps::stored_reference(Kept::InMapValue)),
         ("in a record", || apps::stored_reference(Kept::InRecord)),
         ("in a sum", || apps::stored_reference(Kept::InSum)),
     ];
@@ -1125,6 +1509,43 @@ fn stored_references_are_renamed(log: &mut Log) {
             format!(
                 "a reference kept {how}, on the step: renaming leaves the 24 worked out by hand: {}",
                 on.report.states
+            ),
+        );
+    }
+}
+
+/// A call waits on the record that made it, and renames with it. Worked out by hand, not read from `encode`: a job is
+/// absent, waiting or settled, and a stamp absent or open, so 3 * 3 * 2 * 2 = 36 states. Renaming swaps the jobs or
+/// doesn't, which leaves 3 and 9 of their 9 as they are, so 6, and swaps the stamps or doesn't, which leaves 2 and 4 of
+/// their 4, so 3, and that makes 6 * 3 = 18 up to renaming. A call that stays put when its job is renamed splits some of
+/// those, and a canonical state's answer lands on the wrong record, so the count goes up.
+fn a_waiting_call_is_renamed_with_its_record(log: &mut Log) {
+    let app = on_step(Asked);
+    let facts = app.facts();
+    let instance = instance_for(&facts, &facts.rules[0]);
+    let off = search(&app, &instance, None, Shortcut::None, &no_limits());
+    let on = search(&app, &instance, None, Shortcut::Renaming, &no_limits());
+    log.check(
+        off.report.states == 36,
+        format!(
+            "asked, on the step: the search reaches the 36 states worked out by hand: {}",
+            off.report.states
+        ),
+    );
+    log.check(
+        on.report.states == 18,
+        format!(
+            "asked, on the step: renaming leaves the 18 worked out by hand: {}",
+            on.report.states
+        ),
+    );
+    for shortcut in [Shortcut::None, Shortcut::Renaming] {
+        let found = search(&app, &instance, Some(0), shortcut, &no_limits());
+        log.check(
+            matches!(&found.report.ending, Ending::Broken(run) if named_moves(&run.moves) == ["begin", "answer settle"]),
+            format!(
+                "asked, on the step ({shortcut:?}): the answer settles the job that asked: {}",
+                found.report.ending_line()
             ),
         );
     }
