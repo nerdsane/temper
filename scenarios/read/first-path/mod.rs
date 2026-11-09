@@ -61,6 +61,8 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_caller_no_statement_permits_reaches_nothing",
         run: a_caller_no_statement_permits_reaches_nothing::run,
+    },
+    Entry {
         name: "what_is_no_id_is_no_outage",
         run: what_is_no_id_is_no_outage::run,
     },
