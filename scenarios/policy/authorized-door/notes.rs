@@ -253,15 +253,15 @@ pub type NoStatements = MachineFrom<NoStatementsApp>;
 /// A caller of this kind, as the door would verify one. Only a person or an agent has a person behind it.
 pub fn caller(kind: CallerKind) -> Principal {
     let behind = matches!(kind, CallerKind::Person | CallerKind::AgentForPerson);
-    let person = behind.then(|| OpaqueId::new("person-1".to_owned()));
-    Principal::verified(kind, OpaqueId::new(format!("{kind:?}-1")), person)
+    let person = behind.then(|| OpaqueId::new("person-1"));
+    Principal::verified(kind, OpaqueId::new(&format!("{kind:?}-1")), person)
 }
 
 /// A move of this action on this record, by a caller of this kind, under this key.
 pub fn move_body(called: &str, record: &str, kind: CallerKind, key: &str) -> Vec<u8> {
     let request = MoveRequest {
         action: name(called),
-        record: OpaqueId::new(record.to_owned()),
+        record: OpaqueId::new(record),
         input: vec![],
         principal: caller(kind),
         key: key.to_owned(),

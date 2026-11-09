@@ -145,7 +145,7 @@ pub fn through_the_door<Side: PolicySide>(
             one,
             record,
             id,
-            fields,
+            fields: &fields,
             position,
         })?;
         if value.record() != record || value.id() != id || value.position() != position {
