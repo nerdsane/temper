@@ -82,8 +82,8 @@ fn script(run: &mut Run<NoMore>) -> Result<(), Failure> {
         run.pointer_names(APP, SECOND)?;
     }
 
-    // A deploy is not its answer, and no answer is asked of a position no deploy is at.
-    run.not_answered_yet(APP, position)?;
+    // A deploy's answer comes once its node has it, and no answer is asked of a position no deploy is at.
+    run.answered(APP, position)?;
     let asked = run.control(APP, &ControlRequest::AnswerOf { deploy: NEVER_MADE })?;
     if !matches!(
         asked,
