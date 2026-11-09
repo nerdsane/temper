@@ -28,6 +28,8 @@
 //!   one of a typed view's, which sits under a prefix of its own and can't be a commit's. No other kernel
 //!   code reaches `Txn::put` or `Txn::delete`, but the read models' file may `put`, whose rows S-LOG-04 holds
 //!   to what folding the log gives.
+//! - Among the kernel crates only `temper-kernel`, which declares it, names `MoveWatch`: a serving node has no
+//!   watch on its moves, so a watch that waited on something could only be the simulator's (S-WORK-08).
 //! - All of those go by fixed paths and names, and moving one would turn its rule off with nothing found,
 //!   even with the old path kept as an alias, which the compiler resolves past. So a run that does not see
 //!   `interpret` name each kind, the step's two functions, the journal's names and its two writes fails.
@@ -39,6 +41,8 @@
 //!   runs it, hold no trait object and no function pointer, so no handle can be carried in. The program
 //!   `step_takes_only_data.rs` holds the type of `step` itself and of all it takes, and a function pointer is
 //!   plain data to it, so this is what refuses one.
+//! - The one trait object is `dyn MoveWatch`, S-VERIFY-05's way to hear each move in the simulator. It is held
+//!   to one method, which returns nothing, so no answer comes back into a move.
 //! - `Txn` holds what section 0 says a transaction is and nothing else, so a machine in a move has nothing
 //!   to ask the host beyond its own rows. A method with a default body counts: it builds with every host
 //!   as it stands, and any host can answer it from outside.
@@ -94,6 +98,9 @@ const KERNEL: &str = "temper-kernel";
 const LOG_KEYS: [&str; 2] = ["log::log_key", "log::LOG_PREFIX"];
 /// What makes a commit row's value, as a run says it.
 const LOG_VALUE: &str = "CommitRecord::to_row";
+/// What hears each move in the simulator, as it sits in `temper-kernel`, and its one method.
+const WATCH: &str = "commit::MoveWatch";
+const WATCH_HEARS: &str = "commit::MoveWatch::decided";
 /// The step's two functions, as they sit in `temper-step`, with `evaluate` as a method and the trait it is on.
 const STEP_FUNCTIONS: [&str; 4] = [
     "interpret::transition",
@@ -303,7 +310,8 @@ fn one_owner(built: &Path) -> Result<Vec<String>> {
             let found = ir
                 .and_then(|path| Some((path, refused_here(krate, place, path)?)))
                 .or_else(|| step.and_then(|path| Some((path, past_the_rules(krate, place, path)?))))
-                .or_else(|| kernel.filter(|path| LOG_KEYS.contains(path)).and_then(|path| Some((path, second_log_writer(krate, place)?))));
+                .or_else(|| kernel.filter(|path| LOG_KEYS.contains(path)).and_then(|path| Some((path, second_log_writer(krate, place)?))))
+                .or_else(|| kernel.filter(|path| *path == WATCH).and_then(|path| Some((path, watch_in_a_node(krate)?))));
             if let Some((path, why)) = found {
                 let finding = format!("{}: {path}: {why}", place.span);
                 if !broken.contains(&finding) {
@@ -403,6 +411,12 @@ fn past_the_rules(krate: &Crate, place: &Place<'_>, path: &str) -> Option<&'stat
 fn second_log_writer(krate: &Crate, place: &Place<'_>) -> Option<&'static str> {
     let may = !krate.is_kernel() || (krate.name == KERNEL && (in_module(place, "commit") || in_module(place, "log")));
     (!may).then_some("the journal schema has one store write, in temper-kernel's commit and log modules")
+}
+
+/// Why this crate may not name the watch, if it may not. The harness holds what hears a move, and a kernel crate
+/// that held one would have a serving node's moves run its code.
+fn watch_in_a_node(krate: &Crate) -> Option<&'static str> {
+    (krate.is_kernel() && krate.name != KERNEL).then_some("a serving node has no watch on its moves, and only the harness makes one")
 }
 
 /// Is this function what makes a commit row's value?
@@ -665,16 +679,24 @@ fn no_waits(built: &Path) -> Result<Vec<String>> {
     }
     let mut step_functions = 0;
     let mut txn_items = BTreeSet::new();
+    let mut watch_items = BTreeSet::new();
     for krate in ws.crates.iter().filter(|krate| krate.is_core()) {
         let is_step = krate.name == STEP;
         let is_kernel = krate.name == KERNEL;
         // All the step can take is in these two, since it depends on nothing else, and the machine runs it.
         let can_reach_the_step = is_step || krate.name == IR || is_kernel;
+        // A trait object whose trait the dump has not said yet, and whether its next line says it.
+        let mut in_an_object = false;
+        let mut names_a_trait = false;
         let functions = read_dump(&ws, krate, ITEMS, built, &mut |place| {
-            if is_kernel && let Some(item) = txn_item(place.line) {
-                txn_items.insert(item.to_string());
+            if is_kernel {
+                txn_items.extend(item_of(place.line, "Txn").map(str::to_string));
+                watch_items.extend(item_of(place.line, WATCH).map(str::to_string));
             }
             let mut found = Vec::new();
+            if is_kernel && place.owner == WATCH_HEARS && place.line.starts_with("output: Return(") {
+                found.push("a watch that returns something: what hears a move has no answer to bring back into it");
+            }
             if place.line.starts_with("kind: Coroutine(") {
                 found.push("a coroutine: nothing in the core suspends");
             }
@@ -684,8 +706,15 @@ fn no_waits(built: &Path) -> Result<Vec<String>> {
             // The compiler's own `Debug` for a large type writes a trait object in its `fmt`.
             let in_fmt = place.owner.ends_with("::fmt") || place.owner.contains("::fmt::");
             if can_reach_the_step && !in_fmt && place.line.starts_with("kind: TraitObject(") {
-                found.push("a trait object: a handle to the outside can be carried in by one");
+                in_an_object = true;
             }
+            if in_an_object && names_a_trait {
+                in_an_object = false;
+                if into_crate(place.line, "temper_kernel") != Some(WATCH) {
+                    found.push("a trait object: a handle to the outside can be carried in by one");
+                }
+            }
+            names_a_trait = place.line == "Trait,";
             if can_reach_the_step && place.line.starts_with("kind: FnPtr(") {
                 found.push("a function pointer: a handle to the outside can be carried in by one");
             }
@@ -696,6 +725,9 @@ fn no_waits(built: &Path) -> Result<Vec<String>> {
                 }
             }
         })?;
+        if in_an_object {
+            return Err(format!("the compiler's dump of {} holds a trait object of no trait this could read", krate.name));
+        }
         if is_step {
             step_functions = functions;
         }
@@ -715,15 +747,19 @@ fn no_waits(built: &Path) -> Result<Vec<String>> {
             broken.push(format!("Txn has no {item}, and this rule holds it to SPEC's section 0 by that name"));
         }
     }
+    let the_method = WATCH_HEARS.rsplit("::").next().unwrap_or_default();
+    if watch_items.iter().any(|item| item != the_method) || !watch_items.contains(the_method) {
+        broken.push(format!("{WATCH} holds {watch_items:?}: what hears a move has the one method {the_method}, which returns nothing"));
+    }
     Ok(broken)
 }
 
-/// What this line of the item dump opens on `Txn`, if it opens something: `put` out of
+/// What this line of the item dump opens on this trait, if it opens something: `put` out of
 /// `DefId(0:7 ~ temper_kernel[a6f6]::Txn::put) => OwnerNodes {`. Each item of a trait opens as its own, a
 /// method, a constant or a type alike. An item inside one of them is part of that one.
-fn txn_item(line: &str) -> Option<&str> {
+fn item_of<'a>(line: &'a str, the_trait: &str) -> Option<&'a str> {
     let path = local_path(line.strip_suffix("=> OwnerNodes {")?)?;
-    path.strip_prefix("Txn::")?.split("::").next()
+    path.strip_prefix(the_trait)?.strip_prefix("::")?.split("::").next()
 }
 
 /// Does this line name something at this path in `core`?
