@@ -2,9 +2,12 @@
 
 One meaning (S-VERIFY-05). The real machine ran under the simulator at the commit below, where nothing yet ran the step over solver terms or the explorer's replay over a real app, and a machine told no watch what it decided. Each scenario failed on its own assertion. On `fixture_readings_match_the_key` the machine's own reading already matched the key on 30 seeds in a row, so what failed there is the replay.
 
-scenario=terms_and_values_agree_on_every_move seed=1 commit=a661565ab4cf6a9448e88ab64d558c369c2ffa9d assertion=transition 89: the machine answered 1 moves that reached the step, and the invariant compared 0
-scenario=a_second_meaning_fails_the_run seed=1 commit=a661565ab4cf6a9448e88ab64d558c369c2ffa9d assertion=a decrement that stops at 0 went uncaught over 8 seeds from 1, 0 moves compared
-scenario=fixture_readings_match_the_key seed=1 commit=a661565ab4cf6a9448e88ab64d558c369c2ffa9d assertion=the explorer's replay read 0 of 23 listed moves
+scenario=a_second_meaning_fails_the_run seed=1 commit=2875d687db632bd079bb1e6476d3ea07fbfe1449 assertion=a decrement that stops at 0 went uncaught over 8 seeds from 1, 0 moves compared
+scenario=fixture_readings_match_the_key seed=1 commit=2875d687db632bd079bb1e6476d3ea07fbfe1449 assertion=the explorer's replay read 0 of 23 listed moves
+
+## Left out until it can pass
+
+`terms_and_values_agree_on_every_move`, as it stands at a661565a, with its red there (`seed=1`, "the machine answered 1 moves that reached the step, and the invariant compared 0"). It holds the two readings to agreement on every move the simulator drives. With the code built they never parted on any seed tried, but it asks for 20 applied and 20 refused answers in 20,000 transitions under the default fault rates, and about half the seeds answer too few: of seeds 0 to 39, 19 ended "the run drove too little" (2 to 19 applied, the calls dying with their nodes). No code it runs can change that, and a scenario is not the builder's to edit. Its author settles that bar and brings it back with a new red.
 
 ## For the builder
 
