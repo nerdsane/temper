@@ -41,8 +41,10 @@
 //!   runs it, hold no trait object and no function pointer, so no handle can be carried in. The program
 //!   `step_takes_only_data.rs` holds the type of `step` itself and of all it takes, and a function pointer is
 //!   plain data to it, so this is what refuses one.
-//! - The one trait object is `dyn MoveWatch`, S-VERIFY-05's way to hear each move in the simulator. It is held
-//!   to one method, which returns nothing, so no answer comes back into a move.
+//! - The trait objects are `dyn MoveWatch`, S-VERIFY-05's way to hear each move in the simulator, and the policy
+//!   door, `dyn PolicyDoor`, only in `commit.rs` and `read.rs` (decision 99). The watch is held to one method,
+//!   which returns nothing, so no answer comes back into a move. The one function pointer is `BundleOf`, which
+//!   loads the bundle of an actor's app, only in `commit.rs` (decision 99).
 //! - `Txn` holds what section 0 says a transaction is and nothing else, so a machine in a move has nothing
 //!   to ask the host beyond its own rows. A method with a default body counts: it builds with every host
 //!   as it stands, and any host can answer it from outside.
@@ -663,8 +665,11 @@ fn who_calls_the_skin(ws: &Workspace) -> Result<Vec<String>> {
 /// What can hold a wait, or wait, as it sits in `core`.
 const WAITING_THINGS: [&str; 5] = ["::future::", "::task::", "::pin::", "::sync::atomic::", "::hint::spin_loop"];
 /// The transaction as SPEC's section 0 lists it: `now`, `epoch`, get, put, delete, list, send, set timer and
-/// cancel timer.
-const TXN_ITEMS: [&str; 9] = ["now", "epoch", "get", "put", "delete", "list", "send", "set_timer", "cancel_timer"];
+/// cancel timer. And what its own store's last failure came to, by the runtime's type, the one thing more: Sesh, decision
+/// 115, "the questions one, two, four, yes", to "let a move ask why its storage failed", whose type goes with it by
+/// decision 117.
+const TXN_ITEMS: [&str; 10] =
+    ["now", "epoch", "get", "put", "delete", "list", "send", "set_timer", "cancel_timer", "store_said"];
 
 fn no_waits(built: &Path) -> Result<Vec<String>> {
     let ws = workspace()?;

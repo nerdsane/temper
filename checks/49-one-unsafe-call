@@ -9,5 +9,7 @@
 # hold one wasmtime of one version, each manifest pins exactly it, and the pin written into each artefact says it.
 # covers = ["C-16"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "scenarios", "tools", "checks/crates.txt", "checks/one-unsafe-call", ".cargo"]
 set -euo pipefail
 cargo run -q --locked -p temper-v2 -- one-unsafe-call

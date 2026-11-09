@@ -204,8 +204,9 @@ const SQL_STATEMENTS: [&str; 11] = [
     "SELECT ", "INSERT ", "UPDATE ", "DELETE ", "REPLACE ", "CREATE ", "DROP ", "ALTER ", "PRAGMA ", "ATTACH ", "WITH ",
 ];
 const SQL_CLAUSES: [&str; 4] = [" FROM ", " WHERE ", " VALUES", " SET "];
-/// Text in the policy language or the OData query language.
-const POLICY_AND_ODATA_TEXT: [&str; 4] = ["principal ==", "resource ==", "action ==", "$filter"];
+/// Text in the policy language or the OData query language. A filter is `$filter=` and what follows: the option's name
+/// alone, as a caller's option is looked up by, is no query text (Sesh, decision 143, item 5).
+const POLICY_AND_ODATA_TEXT: [&str; 4] = ["principal ==", "resource ==", "action ==", "$filter="];
 /// What the compiler calls to hand a value to the format machinery, which then calls this trait's `fmt` on
 /// it, and the name in `to_string`'s stead.
 const FORMAT_ARGUMENTS: [(&str, &str); 9] = [
@@ -303,7 +304,7 @@ fn check() -> Result<Vec<String>> {
         let text = fs::read_to_string(&mir).map_err(|e| format!("{}: {e}", mir.display()))?;
         let functions = read_functions(root, &text)?;
         functions_read += functions.len();
-        let mut found = judge_functions(&functions);
+        let mut found = judge_functions(&name, &functions);
         found.extend(dropped_store_failures(&name, &functions, &mut crossing.store_failures));
         found.extend(text_to_the_store(&name, &functions, &mut crossing));
         broken.extend(found.into_iter().map(|line| format!("{name}: {line}")));
@@ -1422,11 +1423,35 @@ fn last_segment(text: &str) -> String {
     split_path(text).pop().unwrap_or_default()
 }
 
-fn judge_functions(functions: &[Function]) -> Vec<String> {
+/// The IR's two values that hold an `Arc` only so that a copy costs a count, as plain values, by Sesh's "3 yes" (decision
+/// 112): by item and by what each holds. A call through that `Arc` from that item reaches nothing of this crate, which
+/// holds nothing it could reach. Any other type, crate or thing held is read as any other call.
+const PLAIN_TEXT_BY_COUNT: [(&str, &str, &str); 2] = [
+    ("temper-ir", "Name", "Arc<String>"),
+    ("temper-ir", "Text", "Arc<Vec<u8>>"),
+];
+
+fn is_plain_text_by_count(krate: &str, function: &Function, call: &Callee) -> bool {
+    let Callee::Through { type_text, .. } = call else {
+        return false;
+    };
+    let path = &function.identity.path;
+    let owner = match &function.identity.implements {
+        Some((_, of_type)) => of_type.as_str(),
+        None if path.len() >= 2 => path[path.len() - 2].as_str(),
+        None => "",
+    };
+    PLAIN_TEXT_BY_COUNT
+        .iter()
+        .any(|row| row.0 == krate && row.1 == owner && row.2 == type_text.trim_start_matches('&').trim())
+}
+
+fn judge_functions(krate: &str, functions: &[Function]) -> Vec<String> {
     let edges: Vec<Vec<usize>> = functions
         .iter()
         .map(|function| {
             let reached = function.calls.iter().chain(&function.named);
+            let reached = reached.filter(|call| !is_plain_text_by_count(krate, function, call));
             let called = reached.flat_map(|call| targets(functions, call));
             let formatted = function.formats.iter();
             let formatted = formatted.flat_map(|(trait_name, kind)| format_targets(functions, trait_name, kind));

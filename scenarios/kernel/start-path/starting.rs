@@ -35,11 +35,13 @@ pub const PAST_ANY_LEASE_MS: u64 = 25_000;
 /// How long after the move that arms it an order's `expiry` comes due: past an idle order's unload.
 pub const EXPIRY_MS: i128 = 60_000;
 /// The hash of the bundle these actors run under.
-pub const BUNDLE: &str = "bundle-of-orders";
+pub const BUNDLE: &str = "822d14d1a8fc7cd0e5ba89cdac8b9c4a9578a5dc0d1748b509d222df3276f092";
 /// The position of the control actor's log these actors run under.
 pub const CONTROL_POSITION: u64 = 1;
 /// How many times, with time passing, one ask is sent before what it last heard stands.
 const ATTEMPTS: usize = 6;
+/// How many times a caller asks a door whose listing keeps failing, under faults that end.
+const DOOR_ASKS: usize = 16;
 
 pub fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this app is a name")
@@ -731,16 +733,25 @@ impl<M: MakesMachine> Run<M> {
         self.up().first().copied().unwrap_or(NODES[0])
     }
 
-    /// How a call through a node's door ended, which lists an unloaded actor's files before anything claims it.
+    /// How a call through a node's door ended, which lists an unloaded actor's files before anything claims it. A caller told
+    /// that a door could not list, by a fault the seed drew or a node that died with its listing out, asks again as any
+    /// caller may: that says nothing of what is there. One a scenario fails on purpose ends there, for it to read.
     pub fn through_the_door(&mut self, actor: &str, body: &[u8]) -> Result<Event, Failure> {
         self.heard.callers.insert(body.to_vec());
-        self.heard.ended.remove(body);
-        self.sim.call(self.a_node_up(), actor, body, &mut self.heard)?;
-        self.sim.drive(&mut self.heard, |_| true, |_| false)?;
-        match self.heard_of(body) {
-            Some(event) => Ok(event),
-            None => self.fail(format!("{actor} was asked through the door and said nothing")),
+        for _ in 0..DOOR_ASKS {
+            self.heard.ended.remove(body);
+            self.sim.call(self.a_node_up(), actor, body, &mut self.heard)?;
+            self.sim.drive(&mut self.heard, |_| true, |_| false)?;
+            let Some(event) = self.heard_of(body) else {
+                return self.fail(format!("{actor} was asked through the door and said nothing"));
+            };
+            if !event.found_no_connection() || self.sim.listings_fail() {
+                return Ok(event);
+            }
         }
+        self.fail(format!(
+            "{actor} was asked through the door {DOOR_ASKS} times and no listing ended"
+        ))
     }
 
     /// A call through this node's door, and what has been heard of it once what it set going has settled, with no time

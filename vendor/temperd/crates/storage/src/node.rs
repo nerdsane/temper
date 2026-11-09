@@ -30,14 +30,18 @@ pub enum IoId {
     Messaging(RequestId),
     /// Wake entries and the scan, which only an `Engine` sends and hears.
     Timers(RequestId),
+    /// A read a node's door makes of the bucket, with no actor behind it. Whatever asked reads its response.
+    Door(RequestId),
 }
 impl IoId {
     #[must_use]
     pub const fn process(self) -> Process {
         match self {
-            Self::Core(id) | Self::Storage(id) | Self::Messaging(id) | Self::Timers(id) => {
-                id.process
-            }
+            Self::Core(id)
+            | Self::Storage(id)
+            | Self::Timers(id)
+            | Self::Messaging(id)
+            | Self::Door(id) => id.process,
         }
     }
 }
@@ -216,7 +220,7 @@ impl Node {
             Input::Completed(IoId::Storage(id), r) => {
                 vec![Work::Storage(StorageEvent::Completed(id, r))]
             }
-            Input::Completed(IoId::Messaging(_), _) => vec![],
+            Input::Completed(IoId::Messaging(_) | IoId::Door(_), _) => vec![],
             // An `Engine` hands these to its Timers core, so they never come this far.
             Input::Completed(IoId::Timers(_), _) => vec![],
             Input::Installed {

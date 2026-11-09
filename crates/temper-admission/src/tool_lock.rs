@@ -5,12 +5,24 @@
 //!
 //! The `rustc` here is the toolchain's own and not rustup's proxy, which picks a toolchain by where it is
 //! run from. Verdicts name their tools' hashes, so that they can be recomputed.
+//!
+//! One tool is built from this tree with admission: the seed program, `temper-seeds`, which runs a bundle on the
+//! kernel's own simulator (S-VERIFY-10). No lock can hold its sha256 before both are built, so its row pins it by the
+//! release's stamp instead: it must have been built from the same source tree as admission itself, and its verdict
+//! names the sha256 read. When neither is stamped, both are development builds, and the verdict says so (Sesh,
+//! decision 122: "go with your recommendation").
 
 use core::fmt;
 
 use temper_check::checker::hash::sha256;
 use temper_io::{IoFailure, find_on_path, read_bytes};
+use temper_ir::built_from::{StampIn, own_stamp, stamp_in};
 use temper_ir::verdict_record::PinnedTool;
+
+/// What a row built from this tree with admission says in place of a sha256: the release's stamp pins it.
+pub const SAME_SOURCE: &str = "same-source-as-admission";
+/// What it says in place of a version.
+const SAME_SOURCE_VERSION: &str = "this-release";
 
 /// Who runs a tool, and so which run compares it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +46,16 @@ const fn admission(name: &'static str, version: &'static str, sha256: &'static s
         name,
         version,
         sha256,
+        used_by: UsedBy::Admission,
+    }
+}
+
+/// A tool admission runs that is built from this tree with it, as `temper-<name>`, its path held in the field `name`.
+const fn same_source(name: &'static str, version: &'static str, pin: &'static str) -> LockedTool {
+    LockedTool {
+        name,
+        version,
+        sha256: pin,
         used_by: UsedBy::Admission,
     }
 }
@@ -69,6 +91,7 @@ pub const LOCK: &[LockedTool] = &[
         "1.99.1",
         "b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853",
     ),
+    same_source("seeds", "this-release", "same-source-as-admission"),
     gate(
         "ethos",
         "prints-no-version",
@@ -116,6 +139,13 @@ pub enum ToolRefusal {
     NotLocked {
         tool: String,
     },
+    /// A tool built with admission that was built from another source tree, or stamped where admission is not.
+    OtherSource {
+        tool: &'static str,
+        path: String,
+        sha256: String,
+        said: String,
+    },
 }
 
 impl fmt::Display for ToolRefusal {
@@ -132,6 +162,15 @@ impl fmt::Display for ToolRefusal {
                 )
             }
             ToolRefusal::NotLocked { tool } => write!(out, "{tool} is not in the lock"),
+            ToolRefusal::OtherSource {
+                tool,
+                path,
+                sha256,
+                said,
+            } => write!(
+                out,
+                "{tool} at {path} was not built from the source tree admission was: {said}, sha256 {sha256}"
+            ),
         }
     }
 }
@@ -141,16 +180,36 @@ impl fmt::Display for ToolRefusal {
 pub struct Resolved {
     pub row: LockedTool,
     pub path: String,
+    /// For a tool built with admission, what it was read to be: its version word and its sha256.
+    pub read: Option<(String, String)>,
 }
 
 impl Resolved {
     /// How a verdict's basis names it.
     pub fn pinned(&self) -> PinnedTool {
+        let (version, sha256) = match &self.read {
+            Some((version, sha256)) => (version.clone(), sha256.clone()),
+            None => (self.row.version.to_string(), self.row.sha256.to_string()),
+        };
         PinnedTool {
             name: self.row.name.to_string(),
-            version: self.row.version.to_string(),
-            sha256: self.row.sha256.to_string(),
+            version,
+            sha256,
         }
+    }
+}
+
+/// Is this row one built from this tree with admission?
+pub fn is_same_source(row: &LockedTool) -> bool {
+    row.sha256 == SAME_SOURCE && row.version == SAME_SOURCE_VERSION
+}
+
+/// The program a row names on the search path: its name, or for one built with admission, `temper-<name>`.
+pub fn program_of(row: &LockedTool) -> String {
+    if is_same_source(row) {
+        format!("temper-{}", row.name)
+    } else {
+        row.name.to_string()
     }
 }
 
@@ -158,17 +217,43 @@ fn compare(row: &LockedTool, path: String) -> Result<Resolved, ToolRefusal> {
     let tool = row.name;
     let bytes = read_bytes(&path).map_err(|failure| ToolRefusal::Unreadable { tool, failure })?;
     let sha256 = sha256(&bytes).hex();
+    if is_same_source(row) {
+        let version = match (stamp_in(&bytes), own_stamp()) {
+            (StampIn::Stamped { content, .. }, StampIn::Stamped { content: own, .. }) if content == own => {
+                format!("built-from-content-{content}")
+            }
+            (StampIn::Blank, StampIn::Blank) => "development-build".to_string(),
+            (theirs, ours) => {
+                let said = format!("it is {theirs:?} and admission is {ours:?}");
+                return Err(ToolRefusal::OtherSource {
+                    tool,
+                    path,
+                    sha256,
+                    said,
+                });
+            }
+        };
+        return Ok(Resolved {
+            row: *row,
+            path,
+            read: Some((version, sha256)),
+        });
+    }
     if sha256 != row.sha256 {
         return Err(ToolRefusal::OtherBuild { tool, path, sha256 });
     }
-    Ok(Resolved { row: *row, path })
+    Ok(Resolved {
+        row: *row,
+        path,
+        read: None,
+    })
 }
 
 /// Compares each of admission's tools with what the search path resolves to.
 pub fn compare_with_path() -> Result<Vec<Resolved>, ToolRefusal> {
     let rows = LOCK.iter().filter(|row| row.used_by == UsedBy::Admission);
     rows.map(|row| {
-        let path = find_on_path(row.name).ok_or(ToolRefusal::NotOnPath { tool: row.name })?;
+        let path = find_on_path(&program_of(row)).ok_or(ToolRefusal::NotOnPath { tool: row.name })?;
         compare(row, path)
     })
     .collect()

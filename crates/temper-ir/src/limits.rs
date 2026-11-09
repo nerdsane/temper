@@ -148,6 +148,16 @@ impl<A: Amount> Limit<A> {
     }
 }
 
+/// How much of a record's id an actor's name holds as it is. Past this, or where its text can't stay one segment of a key, the
+/// name holds its digest. Every key a bucket keeps of an actor holds its name, with its tenant's and app's prefix in front and
+/// about a hundred bytes of its own after, and S3 holds a key of 1,024 bytes, so an id up to `RECORD_ID` can be stored. A node
+/// names a directory past 255 bytes by its own digest, which is the runtime's.
+pub const ID_IN_AN_ACTORS_NAME: Limit<Bytes> = Limit::new(
+    "a record id's length in its actor's name",
+    Bytes(800),
+    Reason::Resource("S3 holds a key of 1,024 bytes, and an actor's prefix and its own keys' parts stand beside this"),
+);
+
 /// How long a record id may be (S-IR-05). A role record's id may be a subject, which OpenID Connect holds to 255 bytes,
 /// and a child's id is its parent's and a part, so a subject has room for a chain of parts under it.
 pub const RECORD_ID: Limit<Bytes> = Limit::new(
@@ -815,6 +825,17 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     "version of the proof checker",
     Count(6),
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
+);
+
+/// How many rows the rule table had when this release's key was taken over it, which is
+/// `verdict_record::PROOF_CHECKER_TABLE`'s hash. It holds nothing back either. `temper-check` doesn't build while its
+/// table has another number of rows, so a rule added or taken out can't reach main with the key standing, as rules
+/// did twice on 9 November, when admission refused every bundle. A row whose text alone changes keeps the count:
+/// `checks/44-admission-no-modes` holds the whole table's hash to the key.
+pub const PROOF_CHECKER_ROWS: Limit<Count> = Limit::new(
+    "rows in the rule table of this release's proof checker",
+    Count(160),
+    Reason::Spec("S-EVOLVE-12: a changed rule table is a new proof checker, which a verdict's key names"),
 );
 
 /// Which version of the IR's encoding this is, which every hash over its bytes holds, and which also versions the
