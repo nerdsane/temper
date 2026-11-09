@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  import member.* from "../templates/member" // here
+  import member.* from "../templates/member" // here 3 naming member
 }
 
 module app {

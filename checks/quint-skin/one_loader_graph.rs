@@ -3,7 +3,7 @@
 //! The loader runs only in admission and the gate, and every tool reads a bundle through it. So of every crate in the
 //! workspace, whatever its class, the checking crate alone depends on the skin and the skin alone on its parser, and
 //! only admission and the scenarios' binary, which the gate runs, reach them through the checking crate. Inside the
-//! checking crate, one file names the skin.
+//! checking crate, one file names the skin, and that file calls its reader once.
 //!
 //! The script builds this file alone, as a program.
 
@@ -25,6 +25,9 @@ const ADMISSION: &str = "temper-admission";
 const SCENARIOS: &str = "temper-scenarios";
 /// The one file of the checking crate that calls a skin.
 const THE_LOADER: &str = "crates/temper-check/src/loader.rs";
+/// The skin's reader. `load` is the one call, and with its import that is two words: a second way in is a third.
+const THE_READER: &str = "read_spec";
+const WORDS_OF_ONE_CALL: usize = 2;
 
 fn main() -> ExitCode {
     finish("one-loader", check())
@@ -98,6 +101,10 @@ fn check() -> Result<Vec<String>> {
         if scan.tokens.iter().any(|token| token == "temper_quint") {
             if file == THE_LOADER {
                 callers += 1;
+                let words = scan.tokens.iter().filter(|token| *token == THE_READER).count();
+                if words != WORDS_OF_ONE_CALL {
+                    broken.push(format!("{file} names {THE_READER} {words} times, and one function calls it once"));
+                }
             } else {
                 broken.push(format!("{file} names the skin, and one loader function calls it"));
             }
