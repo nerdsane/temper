@@ -91,7 +91,7 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
             // What can't be read shows no writes, and what the run sends still goes with its commit.
             let writes = rows
                 .as_ref()
-                .map_or_else(Vec::new, |rows| show_stored(library, *node, actor, rows));
+                .map_or_else(Vec::new, |rows| show_stored(library, *node, actor, rows, world));
             let sends: Vec<(&str, &[u8])> = sends.iter().map(|(to, body)| (to.as_str(), body.as_slice())).collect();
             library.see(&Sighting::Committing {
                 node: *node,
@@ -102,7 +102,8 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
                 sends: &sends,
             });
         }
-        Event::RolledBack { node, actor, left } => library.see(&Sighting::RolledBack {
+        // What a damaged disk shows after a rollback may differ from what the run began on by the damage alone.
+        Event::RolledBack { node, actor, left } if !world.disk_damaged(*node) => library.see(&Sighting::RolledBack {
             node: *node,
             actor,
             left: &words(left),
@@ -146,7 +147,7 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
             rows,
         } => {
             show_holder(library, *node, actor, *epoch, world);
-            let writes = show_stored(library, *node, actor, rows);
+            let writes = show_stored(library, *node, actor, rows, world);
             library.see(&Sighting::Restored {
                 node: *node,
                 actor,
@@ -189,16 +190,25 @@ fn show_owner_record<B: Backend>(library: &mut Library<B>, actor: &str, world: &
     }
 }
 
-/// What these rows of a node's database show of the actor, and its writes.
-fn show_stored<B: Backend>(library: &mut Library<B>, node: u64, actor: &str, rows: &[Row]) -> Vec<String> {
+/// What these rows of a node's database show of the actor, and its writes. A disk a fault changed where it lay holds
+/// what no commit wrote, so whether its rows are whole commits says nothing, and only its writes are shown.
+fn show_stored<B: Backend>(
+    library: &mut Library<B>,
+    node: u64,
+    actor: &str,
+    rows: &[Row],
+    world: &World<'_>,
+) -> Vec<String> {
     let writes = write_names(rows.iter().map(|(key, _)| key));
-    let pairs = pair_names(rows);
-    library.see(&Sighting::Stored {
-        node,
-        actor,
-        writes: &words(&writes),
-        pairs: &words(&pairs),
-    });
+    if !world.disk_damaged(node) {
+        let pairs = pair_names(rows);
+        library.see(&Sighting::Stored {
+            node,
+            actor,
+            writes: &words(&writes),
+            pairs: &words(&pairs),
+        });
+    }
     writes
 }
 

@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::commit::{KernelCause, KernelMove};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, position_on_board};
-use temper_kernel::scope::RunningScope;
+use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle};
 use temper_kernel::{MachineError, NodeRow, Row};
 
 use temper_ir::limits::{CONVERSION_PASS_AFTER, POINTER_ASK_AGAIN, POINTER_ASK_LASTS};
@@ -65,10 +65,39 @@ pub fn board_key(running: &RunningScope, row: NodeRow) -> Option<Vec<u8>> {
     })
 }
 
+/// An app as a node's board holds it: by the key prefix of the handle minted for one of its moves, which the host wrote
+/// into the key of each row it keeps for that app. It is made only from such a handle or read back from such a key.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BoardApp(String);
+
+impl BoardApp {
+    /// The app of this handle.
+    #[must_use]
+    pub fn of(handle: &ScopeHandle<AppScope>) -> Self {
+        Self(handle.app_key_prefix())
+    }
+
+    /// The app a row of this kind is kept for, read back from the key the host wrote.
+    fn in_key(key: &[u8], row: NodeRow) -> Option<Self> {
+        let under = key.strip_prefix(kind_of(row).as_bytes())?;
+        core::str::from_utf8(under).ok().map(|prefix| Self(prefix.to_owned()))
+    }
+
+    /// What starts the runtime's name of each of its actors.
+    fn prefix(&self) -> &str {
+        &self.0
+    }
+
+    /// The runtime's name of its control actor.
+    fn control(&self) -> String {
+        format!("{}{CONTROL_ACTOR}", self.0)
+    }
+}
+
 /// The row that says the last deploy of this app the barrier has passed on this node.
 #[must_use]
-pub fn barrier_key(app: &str) -> Vec<u8> {
-    key_of(NodeRow::Barrier, app)
+pub fn barrier_key(app: &BoardApp) -> Vec<u8> {
+    key_of(NodeRow::Barrier, app.prefix())
 }
 
 /// What a whole actor's start waits on, as whatever runs its node asks: this row says it does.
@@ -78,18 +107,18 @@ pub fn waiting_key(actor: &str) -> Vec<u8> {
 }
 
 /// What a row of a node's board asks of the node, which it takes off the board once it has read it.
-enum NodeSignal<'a> {
+enum NodeSignal {
     /// This position of this app's control log has to be adopted.
-    Wants { app: &'a str, position: u64 },
+    Wants { app: BoardApp, position: u64 },
     /// Someone asked this app for an answer the barrier has not given.
-    Counts { app: &'a str },
+    Counts { app: BoardApp },
     /// This deploy of this app has converters.
-    Pass { app: &'a str, deploy: u64 },
+    Pass { app: BoardApp, deploy: u64 },
 }
 
 /// What this row asks of the node, if it asks anything. Its app is what the host wrote into its key from a handle.
-fn node_signal<'a>(key: &'a [u8], value: &[u8]) -> Option<NodeSignal<'a>> {
-    let app_after = |row: NodeRow| core::str::from_utf8(key.strip_prefix(kind_of(row).as_bytes())?).ok();
+fn node_signal(key: &[u8], value: &[u8]) -> Option<NodeSignal> {
+    let app_after = |row: NodeRow| BoardApp::in_key(key, row);
     let position = position_on_board(value).unwrap_or_default();
     if let Some(app) = app_after(NodeRow::Wants) {
         return Some(NodeSignal::Wants { app, position });
@@ -140,11 +169,11 @@ pub enum Asked {
     /// What the node wanted when this ask began: a reply says nothing of a position heard after that (the board model's
     /// `each_ask_remembers_what_it_is_from_before`, and its F-2).
     Pointer {
-        app: String,
+        app: BoardApp,
         wanted: Option<u64>,
     },
     Conversion {
-        app: String,
+        app: BoardApp,
     },
 }
 
@@ -208,7 +237,7 @@ struct OnNode {
 /// One life of one node's work for its apps' pointers.
 #[derive(Debug, Default)]
 pub struct Pointers {
-    apps: BTreeMap<String, OnNode>,
+    apps: BTreeMap<BoardApp, OnNode>,
 }
 
 impl Pointers {
@@ -231,12 +260,12 @@ impl Pointers {
             match node_signal(key, value) {
                 None => continue,
                 Some(NodeSignal::Wants { app, position }) => {
-                    let on = self.apps.entry(app.to_owned()).or_default();
+                    let on = self.apps.entry(app).or_default();
                     on.wants = on.wants.max(Some(position));
                 }
-                Some(NodeSignal::Counts { app }) => self.settle_older_life(app, facts, &mut work),
+                Some(NodeSignal::Counts { app }) => self.settle_older_life(&app, facts, &mut work),
                 Some(NodeSignal::Pass { app, deploy }) => {
-                    let on = self.apps.entry(app.to_owned()).or_default();
+                    let on = self.apps.entry(app).or_default();
                     if on.pass_of.is_none_or(|last| last < deploy) {
                         on.pass_of = Some(deploy);
                         on.pass = Some(Pass {
@@ -293,13 +322,13 @@ impl Pointers {
 
     /// Each actor an older life still names is claimed, and the answer waits until its first snapshot is stored.
     /// Asked again for an answer, this looks again at what it has not seen settled.
-    fn settle_older_life(&mut self, app: &str, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
-        let on = self.apps.entry(app.to_owned()).or_default();
+    fn settle_older_life(&mut self, app: &BoardApp, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
+        let on = self.apps.entry(app.clone()).or_default();
         if on.older_life_settled {
             return;
         }
         let mut settled = true;
-        for actor in facts.stored_under(app) {
+        for actor in facts.stored_under(app.prefix()) {
             match facts.standing(&actor) {
                 Standing::Clean | Standing::Stored => {}
                 Standing::Claimed => settled = false,
@@ -316,18 +345,18 @@ impl Pointers {
 impl OnNode {
     /// The swap: from here on, every handler started runs under this. What may have decided under an older position
     /// is what is open on the app's actors once the row has moved, and hooks that waited for a first read can go on.
-    fn adopt(&mut self, app: &str, body: &[u8], position: u64, board: &[Row], work: &mut Vec<NodeWork>) {
+    fn adopt(&mut self, app: &BoardApp, body: &[u8], position: u64, board: &[Row], work: &mut Vec<NodeWork>) {
         if self.adopted.is_some_and(|adopted| adopted >= position) {
             return;
         }
         let swapped = self.adopted.is_some();
         self.adopted = Some(position);
         work.push(NodeWork::Put {
-            key: key_of(NodeRow::Pointer, app),
+            key: key_of(NodeRow::Pointer, app.prefix()),
             value: body.to_vec(),
         });
         self.drain_unread |= swapped;
-        let waiting = waiting_key(app);
+        let waiting = waiting_key(app.prefix());
         for (key, _) in board.iter().filter(|(key, _)| key.starts_with(&waiting)) {
             work.push(NodeWork::Remove { key: key.clone() });
         }
@@ -335,12 +364,16 @@ impl OnNode {
 
     /// What is open now, on a turn after the one that moved the row, may have read the old row. What starts from here on
     /// reads the new one.
-    fn read_what_is_open(&mut self, app: &str, facts: &impl NodeFacts) {
+    fn read_what_is_open(&mut self, app: &BoardApp, facts: &impl NodeFacts) {
         if !std::mem::take(&mut self.drain_unread) {
             return;
         }
-        let control = format!("{app}{CONTROL_ACTOR}");
-        for actor in facts.held_under(app).into_iter().filter(|actor| *actor != control) {
+        let control = app.control();
+        for actor in facts
+            .held_under(app.prefix())
+            .into_iter()
+            .filter(|actor| *actor != control)
+        {
             let open = facts.open_work(&actor);
             if !open.messages.is_empty() || open.no_caller {
                 let older = Older {
@@ -352,7 +385,7 @@ impl OnNode {
         }
     }
 
-    fn ask_for_the_pointer(&mut self, app: &str, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
+    fn ask_for_the_pointer(&mut self, app: &BoardApp, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
         let now_ms = facts.now_ms();
         let behind = self.wants > self.adopted;
         let asked_lately = self
@@ -367,16 +400,16 @@ impl OnNode {
         self.asking_since_ms = Some(now_ms);
         work.push(NodeWork::Ask {
             asked: Asked::Pointer {
-                app: app.to_owned(),
+                app: app.clone(),
                 wanted: self.wants,
             },
-            actor: format!("{app}{CONTROL_ACTOR}"),
+            actor: app.control(),
             body,
         });
     }
 
     /// A deploy is answered once what ran under older positions has ended and no older life can write.
-    fn give_the_answer(&mut self, app: &str, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
+    fn give_the_answer(&mut self, app: &BoardApp, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
         self.older
             .retain(|actor, older| !older.has_ended(&facts.open_work(actor)));
         let Some(adopted) = self.adopted else {
@@ -397,7 +430,7 @@ impl OnNode {
 
     fn go_on_with_the_pass(
         &mut self,
-        app: &str,
+        app: &BoardApp,
         facts: &impl NodeFacts,
         work: &mut Vec<NodeWork>,
     ) -> Result<(), MachineError> {
@@ -411,9 +444,9 @@ impl OnNode {
         if asked_lately || now_ms < pass.due_ms || self.adopted.is_none_or(|adopted| adopted < pass.deploy) {
             return Ok(());
         }
-        let control = format!("{app}{CONTROL_ACTOR}");
+        let control = app.control();
         let left = pass.left.get_or_insert_with(|| {
-            let mut actors = facts.stored_under(app);
+            let mut actors = facts.stored_under(app.prefix());
             actors.retain(|actor| *actor != control);
             actors
         });
@@ -424,7 +457,7 @@ impl OnNode {
         pass.asking_since_ms = Some(now_ms);
         let cause = KernelCause::Conversion { deploy: pass.deploy };
         work.push(NodeWork::Ask {
-            asked: Asked::Conversion { app: app.to_owned() },
+            asked: Asked::Conversion { app: app.clone() },
             actor,
             body: KernelMove { cause }.to_bytes(),
         });
