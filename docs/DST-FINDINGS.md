@@ -193,6 +193,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, in the assertion library.
 - **Fixed:** this commit. A holder's entry keeps each run's writes in the order its runs ended, and a check lets go only the run it releases. With one run to a body, which is every scenario before the driver, it says what it said before. `checks/45-assertion-backends` still breaks it on its planted runs.
 
+## 21. A node that woke in quiet with its lease gone stayed stopped
+
+- **Scenario:** `moves_run_under_the_hash_their_position_named` seeds 10, 31 and 32 of 40, at 6ea10c0b on the branch `unit/deploy-one-node`. What each said isn't on record.
+- **Found at:** 6ea10c0b.
+- **Wrong:** `Sim::quiet` says every node ends up serving. It resumed its stalled nodes, replaced the ones that had stopped and let time pass. A node resumed with its lease long gone looked at its lease only during that time and stopped, and nothing replaced it, so it was down for what a scenario did after quiet.
+- **Where:** the simulator.
+- **Fixed:** e20e62c6.
+
 # Not sorted
 
 ## Not sure

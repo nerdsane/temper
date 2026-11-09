@@ -28,7 +28,7 @@ These lines hold only while `main.rs` stays as it is at that commit up to the fi
 
 These say less than each scenario holds. The body refuses everything, so eight of the nine stop at their first proposal, and the ninth at its first read of the pointer after a crash. No assertion past those has run, so a builder may find a script wrong and can say so.
 
-The nine ran again below, since `deploying.rs` changed. Main's verdict reader now takes a record only with a basis that holds its tools, its trusted base and what is not yet proven, so a scripted verdict gained those two lines, and no assertion changed. Those lines above also stopped applying when main changed `crates/temper-scenarios/src/workload.rs`.
+The nine ran again below, since `deploying.rs` changed. Main's verdict reader now takes a record only with a basis that holds its tools, its trusted base and what is not yet proven, so a scripted verdict gained those two lines, and no assertion changed. A merge of main had also changed `crates/temper-scenarios/src/workload.rs`, which they share, after the lines above.
 
 These go further than the lines above, each to an assertion its scenario is about, on the machine as it is built and with one behaviour taken out at a time. Each was taken with `temper-v2 dst <names> --seed 1` through `ws-run`, on a commit that exists only for it, and the commit after them restores the code exactly.
 
