@@ -883,3 +883,12 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** every simulated node runs the router and its transport, while `temperd_runtime::node::Node::start` started the engine alone, and its event loop dropped what a handler sent. So each scenario where a handler sends passed on a path no real node ran, `as_a_node_runs` among them, which reads only `seam` and `waits_for_its_lease` from what a node is.
 - **Where:** the simulator's claim to run nodes as a node's program does: `Options::as_a_node_runs`, `crates/temper-sim/src/lib.rs`. The code that was missing was the node's.
 - **Fixed:** this push, by the node: it starts the router and its transport over mutual TLS, and `temper-serve` won't start without its Messaging port and certificate, so the two now run the same path. `docs/used-as-a-user/wire-way-in.md`.
+
+## 102. The simulator's door read the cluster's clock and not its node's
+
+- **Scenario:** `a_door_judges_by_its_nodes_own_clock` seeds 0 to 3, red at 663fe99c with the door's clock as it was for one commit.
+- **Found at:** the DST audit (dst-fix-prod), reading `Sim::call` beside `temper-serve`'s `Shell::ask`.
+- **Wrong:** `Sim::call` handed `at_the_door` the cluster's `elapsed_ms`, while a real node's door reads `Node::now_ms`, its own wall clock, and a handler in the simulator reads its own node's. So a skewed clock never reached a door: one let through a first move its node's clock had put past its guard, and the actor it started refused the move on that clock, having been claimed for nothing.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
+- **Fixed:** 8488b837, on main at 14b6cb57. The start and grants turns still read the cluster's clock, which stays open.
+

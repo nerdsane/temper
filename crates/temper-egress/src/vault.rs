@@ -9,8 +9,7 @@
 //! Nothing moves here on a caller's word: each change takes a [`Journaled`], which only a commit that names it gives
 //! (S-LOG-04), and that commit holds the key's name and never the value.
 
-use std::sync::{Mutex, PoisonError};
-
+use temper_io::shared::Shared;
 use temper_ir::errors::InputError;
 use temper_ir::limits::{REPLY_THROUGH_THE_DOOR, VAULT_STORE_STEP};
 use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep, VaultKey};
@@ -52,7 +51,7 @@ pub struct Vault<W: KeyWrapper> {
     under: String,
     table: KeyTable<W>,
     /// The shell's randomness, for the keys and nonces it draws (section 0).
-    draw: Mutex<Box<dyn FnMut() -> u64 + Send>>,
+    draw: Shared<Box<dyn FnMut() -> u64 + Send>>,
 }
 
 impl<W: KeyWrapper> Vault<W> {
@@ -70,7 +69,7 @@ impl<W: KeyWrapper> Vault<W> {
             store,
             under,
             table,
-            draw: Mutex::new(draw),
+            draw: Shared::new(draw),
         })
     }
 
@@ -219,13 +218,14 @@ impl<W: KeyWrapper> Vault<W> {
 
     /// Fills these bytes from the shell's randomness.
     fn drawn_into(&self, bytes: &mut [u8]) {
-        let mut draw = self.draw.lock().unwrap_or_else(PoisonError::into_inner);
-        for part in bytes.chunks_mut(size_of::<u64>()) {
-            let drawn = draw().to_be_bytes();
-            for (to, from) in part.iter_mut().zip(drawn) {
-                *to = from;
+        self.draw.with(|draw| {
+            for part in bytes.chunks_mut(size_of::<u64>()) {
+                let drawn = draw().to_be_bytes();
+                for (to, from) in part.iter_mut().zip(drawn) {
+                    *to = from;
+                }
             }
-        }
+        });
     }
 
     fn drawn_key(&self) -> KeyBytes {
