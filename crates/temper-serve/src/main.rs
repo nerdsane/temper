@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! temper-serve --node <number> --listen <address> --bucket-endpoint <url> --bucket <name> --bucket-keys <file> --data <directory>
-//!     --root-key <file> --platform-issuer <file> [--app <app's key prefix> <bundle's hash> <verdicts directory>]...
+//!     --root-key <file> --platform-issuer <file> [--vault-store <url>]
+//!     [--app <app's key prefix> <bundle's hash> <verdicts directory>]...
 //! ```
 //!
 //! It decides nothing: [`temper_api`] says what a request asks, the node's actors say what comes of it, and a verdict
@@ -15,6 +16,8 @@ use std::collections::BTreeMap;
 
 use temper_api::http::{Framing, frame, framed};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, Turn};
+use temper_egress::client::Client;
+use temper_egress::vault::Vault;
 use temper_host::Hosted;
 use temper_io::listen::{Reading, take_requests};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
@@ -26,13 +29,16 @@ use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load, verdicts_among};
 use temper_kernel::commit::{MoveReply, Serving};
 use temper_kernel::control::{CONTROL_ACTOR, ControlRequest};
+use temper_kernel::keys::{KeyTable, RootKey};
 use temper_kernel::outcome::ReadRequest;
-use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine, PlatformRequest};
+use temper_kernel::platform::{
+    CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, changes_in_commit, commit_ask,
+};
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::NodeBundles;
 use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport};
-use temperd_runtime::node::{Asked, Node, NodeSettings};
+use temperd_runtime::node::{Asked, Node, NodeSettings, run_here};
 use temperd_s3::PlainSettings;
 
 /// A region's name, which a bucket that is not a cloud's takes as given.
@@ -84,6 +90,9 @@ struct Settings {
     data: String,
     root_key: String,
     platform_issuer: String,
+    /// The operator's store that holds the key table and the vault's sealed values. A node told of none keeps neither,
+    /// and a write of a vault key reads as no answer.
+    vault_store: Option<String>,
     apps: Vec<NamedApp>,
 }
 
@@ -101,6 +110,7 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "--data" => settings.data = next("--data takes a directory")?,
             "--root-key" => settings.root_key = next("--root-key takes a file")?,
             "--platform-issuer" => settings.platform_issuer = next("--platform-issuer takes a file")?,
+            "--vault-store" => settings.vault_store = Some(next("--vault-store takes a URL")?),
             "--app" => settings.apps.push(NamedApp {
                 prefix: next("--app takes the app's key prefix")?,
                 bundle: next("--app takes a bundle's hash")?,
@@ -120,7 +130,7 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
         &settings.platform_issuer,
     ];
     if told.iter().any(|setting| setting.is_empty()) {
-        return Err(WillNotServe::Usage("every flag but --app is needed"));
+        return Err(WillNotServe::Usage("every flag but --app and --vault-store is needed"));
     }
     Ok(settings)
 }
@@ -240,6 +250,7 @@ struct Shell {
     api: Api,
     node: Node<Hosted<PlatformMachine>>,
     apps: Vec<NamedApp>,
+    vault: Option<Vault<RootKey>>,
     /// What makes each request's nonce its own: a digest of the root key's file, this boot, and how many came before it.
     seed: KeyBytes,
     boot: u64,
@@ -272,6 +283,10 @@ impl Shell {
                     if is_of_a_move(&asking.body) {
                         tell_a_moves_end(&asking.actor, reply.as_deref());
                     }
+                    let carried = reply
+                        .as_deref()
+                        .is_none_or(|reply| self.carried_out(&asking.actor, &asking.body, reply, &request.body));
+                    let reply = reply.filter(|_| carried);
                     turn = self
                         .api
                         .heard(asking, reply.as_deref(), Node::<Hosted<PlatformMachine>>::now_ms());
@@ -286,6 +301,33 @@ impl Shell {
         }
     }
 
+    /// What a platform move just committed changed outside every actor, carried out before it is answered: the key
+    /// table's keys, and the value its request holds if it wrote a vault key (S-DOOR-03, S-LOG-04). What goes wrong
+    /// reads as no answer, and the same request again finds the same commit and carries it out again.
+    fn carried_out(&self, log: &str, asked: &[u8], reply: &[u8], value: &[u8]) -> bool {
+        if PlatformRequest::from_bytes(asked).is_err() {
+            return true;
+        }
+        let Ok(PlatformReply::Applied { position, .. }) = PlatformReply::from_bytes(reply) else {
+            return true;
+        };
+        let Some(vault) = &self.vault else {
+            return !may_seal(asked);
+        };
+        let Ok(ask) = commit_ask(position) else {
+            return false;
+        };
+        let Some(changes) = reply_of(self.node.ask(log, &ask))
+            .as_deref()
+            .and_then(changes_in_commit)
+        else {
+            return false;
+        };
+        changes
+            .iter()
+            .all(|change| run_here(Box::pin(vault.carry_out(change, value))).is_ok())
+    }
+
     /// What admission, a program of its own, wrote of this bundle in this app's store: the verdict that lets it load if
     /// there is one, and else the last. This writes none, so no record means none has run.
     fn verdict_for(&self, asked: &Admitting) -> Option<VerdictRecord> {
@@ -297,6 +339,42 @@ impl Shell {
             Load::Refused => records.into_iter().last(),
         }
     }
+}
+
+/// Whether this ask writes a vault key, whose value a node with no store has nowhere to put.
+fn may_seal(asked: &[u8]) -> bool {
+    PlatformRequest::from_bytes(asked).is_ok_and(|request| request.action == PlatformAction::WriteVaultKey)
+}
+
+/// The vault this node keeps on the operator's store, if it was told of one: under the root key, in the bucket's name.
+/// Its randomness is a digest of the root key's file, this node, this boot and how many came before it, since a program
+/// of ours reads no other source, and only who holds the root can work it out.
+fn vault_of(settings: &Settings, seed: KeyBytes, node: u64, boot: u64) -> Result<Option<Vault<RootKey>>, WillNotServe> {
+    let Some(store) = &settings.vault_store else {
+        return Ok(None);
+    };
+    let table = KeyTable::new(
+        &settings.bucket,
+        RootKey::from_configuration(KeyMaterial::from_bytes(seed)),
+    )
+    .map_err(|_| WillNotServe::Malformed("--bucket is no one segment"))?;
+    let mut count = 0_u64;
+    let draw = Box::new(move || {
+        count = count.saturating_add(1);
+        let mut framed = b"vault".to_vec();
+        framed.extend_from_slice(&seed);
+        framed.extend_from_slice(&node.to_be_bytes());
+        framed.extend_from_slice(&boot.to_be_bytes());
+        framed.extend_from_slice(&count.to_be_bytes());
+        let mut drawn = [0; size_of::<u64>()];
+        for (to, from) in drawn.iter_mut().zip(sha256(&framed).0) {
+            *to = from;
+        }
+        u64::from_be_bytes(drawn)
+    });
+    let vault = Vault::new(Client::on_this_host(), store, table, draw)
+        .map_err(|_| WillNotServe::Malformed("--vault-store is no URL the one parse takes"))?;
+    Ok(Some(vault))
 }
 
 /// Whether this ask is of a move's: none of what else an actor is asked, by the forms those are in.
@@ -354,7 +432,7 @@ fn first_start(shell: &Shell, config: &OperatorConfig) {
 fn run(settings: Settings) -> Result<(), WillNotServe> {
     let read = |what, path: &str| read_text(path).map_err(|failure| WillNotServe::File(what, failure));
     let seed: KeyBytes = sha256(read("the root key", &settings.root_key)?.as_bytes()).0;
-    let node_number = settings
+    let node_number: u64 = settings
         .node
         .parse()
         .map_err(|_| WillNotServe::Usage("--node takes a number"))?;
@@ -374,10 +452,12 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     )
     .map_err(|_| WillNotServe::Node)?;
     let boot = Node::<Hosted<PlatformMachine>>::now_ms();
+    let vault = vault_of(&settings, seed, node_number, boot)?;
     let shell = Shell {
         api,
         node,
         apps: settings.apps,
+        vault,
         seed,
         boot,
         requests: AtomicU64::new(0),

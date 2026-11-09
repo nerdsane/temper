@@ -20,6 +20,7 @@ use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes, open};
 use crate::client::{Addresses, Bounds, Client, ClientError, Method, ParseRefused, Request, Target};
 use crate::door::written;
 use crate::secret::Secret;
+use crate::secret::inbound::presented;
 use crate::secret::vault::{send_sealed, unsealed};
 
 /// The store is an operator's endpoint, which may sit on the cluster's own network (S-DOOR-01).
@@ -76,6 +77,23 @@ impl<W: KeyWrapper> Vault<W> {
     /// commit that sealed it.
     pub fn object_of(&self, key: &VaultKey, version: u64) -> String {
         self.path_of(&format!("vault/{}/{version}", key.text()))
+    }
+
+    /// Carries out what one commit changed outside every actor, in the key table or the vault, before its move is
+    /// answered. `presented` is what a person sent to be sealed, read off their request. Running it again does nothing
+    /// new: a key stays, one destroyed stays gone, and a value is sealed again at its version.
+    pub async fn carry_out(&self, change: &Journaled, presented_value: &[u8]) -> Result<(), VaultFailed> {
+        match change.change() {
+            OutsideChange::KeyMade { .. } => self.make_key(change).await,
+            OutsideChange::KeyDestroyed { .. } => self.destroy_key(change).await,
+            OutsideChange::VaultSealed { key } => {
+                let value = presented(key.name().clone(), presented_value.to_vec());
+                self.write(change, &value).await
+            }
+            OutsideChange::VaultRemoved { .. }
+            | OutsideChange::BlobStored { .. }
+            | OutsideChange::BlobRemoved { .. } => Ok(()),
+        }
     }
 
     /// Stores the key a journaled move made ([`temper_kernel::outside::OutsideChange::KeyMade`]). Running it again

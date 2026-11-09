@@ -44,9 +44,9 @@ use crate::commit::{
     CommitKey, CommitRecord, MoveRequest, WrittenRecord, append_platform_move, commit_time_after,
     read_that_did_not_answer,
 };
-use crate::keys::{KeyId, TenantKey, VaultKey};
+use crate::keys::{KeyId, TenantKey, VaultKey, bytes_of_hex, hex_of};
 use crate::log::{Reader, commit_rows, feed, put_count, put_text, read_value, write_value};
-use crate::outside::OutsideChange;
+use crate::outside::{Journaled, OutsideChange};
 use crate::policy::MakesDoors;
 pub use crate::presentation::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
@@ -110,6 +110,10 @@ pub mod field {
     pub const EXPECTED: &str = "expected";
     /// A vault key's version: the position, in its tenant's log, of the commit that last sealed it.
     pub const VERSION: &str = "version";
+    /// A position of this log, which a read of a commit names.
+    pub const POSITION: &str = "position";
+    /// One commit of this log, as its row in hex, which holds names and never a value (S-LOG-04).
+    pub const COMMIT: &str = "commit";
     pub const NODE: &str = "node";
     pub const CERTIFICATE: &str = "certificate";
 }
@@ -146,6 +150,8 @@ pub enum PlatformAction {
     /// A person or the platform writes a vault key, by compare-and-set against the version it names (S-DOOR-03).
     /// The move names the key and never carries the value, which the vault seals once this commit names it.
     WriteVaultKey,
+    /// One commit of this log, so that a node can carry out what it changed outside every actor (S-LOG-04).
+    ReadCommit,
     CreateApp,
     RenameApp,
     DeleteApp,
@@ -167,7 +173,7 @@ pub enum PlatformAction {
 }
 
 impl PlatformAction {
-    const ALL: [Self; 28] = [
+    const ALL: [Self; 29] = [
         Self::RecordPlatformIssuer,
         Self::ReadPlatformIssuer,
         Self::JoinNode,
@@ -183,6 +189,7 @@ impl PlatformAction {
         Self::RecordVaultEntry,
         Self::ReadVaultEntry,
         Self::WriteVaultKey,
+        Self::ReadCommit,
         Self::CreateApp,
         Self::RenameApp,
         Self::DeleteApp,
@@ -216,6 +223,7 @@ impl PlatformAction {
             Self::RecordVaultEntry => "record_vault_entry",
             Self::ReadVaultEntry => "read_vault_entry",
             Self::WriteVaultKey => "write_vault_key",
+            Self::ReadCommit => "read_commit",
             Self::CreateApp => "create_app",
             Self::RenameApp => "rename_app",
             Self::DeleteApp => "delete_app",
@@ -623,6 +631,7 @@ impl Log<'_> {
             | PlatformAction::DeleteTenant
             | PlatformAction::EraseUser
             | PlatformAction::ReadStanding => matches!(self, Self::Tenant(_)),
+            PlatformAction::ReadCommit => true,
         }
     }
 }
@@ -788,7 +797,8 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::RecordImport
         | PlatformAction::DeleteTenant
         | PlatformAction::ResolveIssuer
-        | PlatformAction::ReadStanding => platform,
+        | PlatformAction::ReadStanding
+        | PlatformAction::ReadCommit => platform,
         PlatformAction::CreateApp | PlatformAction::RenameApp | PlatformAction::ReadAppToChange => person || agent,
         PlatformAction::DeleteApp => platform || person || agent,
         PlatformAction::EraseUser | PlatformAction::WriteVaultKey => platform || person,
@@ -909,6 +919,34 @@ pub(crate) fn a_position(value: &Value) -> Result<u64, PlatformRefusal> {
     }
     let shifted = |total: u64, byte: &u8| total.wrapping_shl(u8::BITS) | u64::from(*byte);
     Ok(number.magnitude().iter().fold(0, shifted))
+}
+
+/// What a node asks a log it just heard a move's commit from, to carry out what that commit changed outside every
+/// actor: only the platform may read it.
+pub fn commit_ask(position: u64) -> Result<Vec<u8>, MachineError> {
+    let platform = OpaqueId::parse("platform").map_err(|_| MachineError(String::from("the platform's own id")))?;
+    PlatformRequest {
+        key: 0,
+        action: PlatformAction::ReadCommit,
+        input: alloc::vec![(String::from(field::POSITION), position_value(position))],
+        principal: Principal::verified(CallerKind::Platform, platform, None),
+        verified_under: None,
+    }
+    .to_bytes()
+}
+
+/// What the answer to [`commit_ask`] says that commit changed outside every actor.
+pub fn changes_in_commit(reply: &[u8]) -> Option<Vec<Journaled>> {
+    let PlatformReply::Found { fact, .. } = PlatformReply::from_bytes(reply).ok()? else {
+        return None;
+    };
+    let Some(Value::Text(row)) = field_in(&fact, field::COMMIT) else {
+        return None;
+    };
+    CommitRecord::from_row(&bytes_of_hex(row.as_str())?)
+        .ok()?
+        .outside_changes()
+        .ok()
 }
 
 /// A log's position as a fact holds it.
@@ -1330,6 +1368,22 @@ impl Asked<'_> {
         })
     }
 
+    /// One commit of this log, which holds what it changed outside every actor by name alone.
+    fn read_commit(&self) -> Result<Decided, PlatformRefusal> {
+        let [position] = taken(self.request, [field::POSITION])?;
+        let position = a_position(position)?;
+        let mut commits = self.facts.receipts.values();
+        let commit = commits.find(|commit| commit.position == position);
+        let row = commit
+            .ok_or(PlatformRefusal::NoSuch)?
+            .to_row()
+            .map_err(|_| bad_input("a commit that writes no row"))?;
+        Ok(Decided::Found(fields_of([(
+            field::COMMIT,
+            Value::Text(hex_of(&row).into()),
+        )])?))
+    }
+
     /// Draws an app's id, before its first bundle, for the person behind this caller, who no input can name.
     fn create_app(&self) -> Result<Decided, PlatformRefusal> {
         let [readable] = taken(self.request, [field::READABLE_NAME])?;
@@ -1491,7 +1545,8 @@ impl Asked<'_> {
 
     fn decide(&self) -> Result<Decided, PlatformRefusal> {
         let action = self.request.action;
-        if self.facts.gone {
+        // A deleted tenant's last commit still says which keys to destroy.
+        if self.facts.gone && action != PlatformAction::ReadCommit {
             return Err(PlatformRefusal::Gone);
         }
         if !self.log.takes(action) || !may_ask(action, self.who) {
@@ -1513,6 +1568,7 @@ impl Asked<'_> {
             PlatformAction::RecordVaultEntry => self.record_vault_entry(),
             PlatformAction::ReadVaultEntry => self.read_vault_entry(),
             PlatformAction::WriteVaultKey => self.write_vault_key(),
+            PlatformAction::ReadCommit => self.read_commit(),
             PlatformAction::CreateApp => self.create_app(),
             PlatformAction::RenameApp => self.rename_app(),
             PlatformAction::DeleteApp => self.delete_app(),
