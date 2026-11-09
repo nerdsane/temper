@@ -46,7 +46,7 @@ const HOST_FILE: &str = "crates/temper-host/src/lib.rs";
 const MACHINE_LINES: [&str; 3] = [
     "txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;",
     "TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,",
-    "return txn.set_timer(&timer.name, deadline_ms, &timer.payload, fire_retries());",
+    "return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());",
 ];
 const HOST_LINES: [&str; 2] = [
     ".set_timer(name, deadline_ms, payload, retries)",
