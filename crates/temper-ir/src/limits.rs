@@ -563,7 +563,7 @@ pub const BOOT_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
 
 /// How long a node waits for a reply to what it asked at boot before it asks again. A late reply still counts.
 pub const BOOT_ASK_LASTS: Limit<Milliseconds> = Limit::new(
-    "a wait for the cluster's log at boot",
+    "a wait for a reply from the cluster's log at boot",
     Milliseconds(30_000),
     Reason::Spec("S-CLUSTER-02: a call can end in no reply, and a first start must still end"),
 );
