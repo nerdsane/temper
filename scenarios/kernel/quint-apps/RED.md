@@ -36,3 +36,7 @@ scenario=a_quint_shop_runs_under_faults seed=1 commit=e7f770671bcf8b43fb0fea7d2f
 scenario=a_quint_fuse_past_any_deadline_gives_up seed=1 commit=e7f770671bcf8b43fb0fea7d2f207c6f0317d69f assertion=transition 76: scripted-fuse: light was refused for CouldNotRun { why: "a node does not serve what it holds yet" } on the log at None, and the step says otherwise
 scenario=a_quint_guard_finds_a_child_by_its_id seed=1 commit=e7f770671bcf8b43fb0fea7d2f207c6f0317d69f assertion=transition 76: book did not commit: it answered Refused { reason: CouldNotRun { why: "a node does not serve what it holds yet" } }
 scenario=a_quint_rule_compares_rows_by_their_fields seed=1 commit=e7f770671bcf8b43fb0fea7d2f207c6f0317d69f assertion=transition 76: scripted-shelf: put_up was refused for CouldNotRun { why: "a node does not serve what it holds yet" } on the log at None, and the step says otherwise
+
+A Quint app holds to what its text says, at a commit that takes its behaviour out: a Quint `<` reads as at most. The next commit but one puts it back.
+
+scenario=a_quint_app_does_what_its_text_says seed=1 commit=08f982056db071831b3539ad5ffbecb70b5f2720 assertion=transition 364: is_less on guards answered Applied { position: 13 }

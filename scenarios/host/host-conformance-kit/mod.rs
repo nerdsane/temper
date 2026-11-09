@@ -14,6 +14,7 @@ mod kit_blocked_reply_is_a_typed_unknown;
 mod kit_cached_snapshot_stays_in_its_epoch;
 mod kit_drain_hands_actors_on;
 mod kit_earlier_epochs_outlast_the_next_first_snapshot;
+mod kit_failed_timer_run_commits_nothing;
 mod kit_full_disk_refuses_writes_and_recovers;
 mod kit_handler_sees_its_holders_earlier_writes;
 mod kit_holder_replaced_while_unloaded_answers_nothing;
@@ -21,6 +22,7 @@ mod kit_holder_replaced_while_unloaded_answers_nothing;
 mod kit_journals;
 mod kit_late_write_is_in_the_first_snapshot;
 mod kit_lease_state_and_revocation;
+mod kit_list_reads_one_page;
 mod kit_lost_node_actors_are_taken_over;
 mod kit_lost_ownership_signal;
 mod kit_machine_commits_a_give_ups_outcome;
@@ -49,9 +51,6 @@ mod kit_timer_run_waits_behind_the_fence;
 mod kit_unload_or_pin;
 #[path = "../conformance/kit_timer_runs.rs"]
 mod timer_runs;
-
-/// What `kit_failed_timer_run_commits_nothing` reads, kept for when that scenario comes back (`RED.md`).
-const _: &[u8] = timer_runs::FAILED_RUN_TIMER_ROWS;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
@@ -171,6 +170,10 @@ pub const SCENARIOS: &[Entry] = &[
         run: kit_task_hears_each_confirmed_commit::run,
     },
     Entry {
+        name: "kit_list_reads_one_page",
+        run: kit_list_reads_one_page::run,
+    },
+    Entry {
         name: "kit_point_in_time_read_and_actor_from_image",
         run: kit_point_in_time_read_and_actor_from_image::run,
     },
@@ -189,6 +192,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "kit_same_answers_under_every_condition",
         run: kit_same_answers_under_every_condition::run,
+    },
+    Entry {
+        name: "kit_failed_timer_run_commits_nothing",
+        run: kit_failed_timer_run_commits_nothing::run,
     },
     Entry {
         name: "kit_machine_commits_a_give_ups_outcome",
