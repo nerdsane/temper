@@ -9,6 +9,8 @@
 # rules go by, where it must be, fails.
 # covers = ["C-01"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "checks/one-step", "checks/crates.txt"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT

@@ -25,3 +25,15 @@ Each is the shortest run, one thread, at the size named. The README says what ea
 | `vault` | `no_vault_write_loses_another` | 2 | 8 |
 
 7 rules taken out, 0 not as required.
+
+## Walked against the code
+
+`models/platform-tie` walks this model's own source against the real platform logs on `main`, `PlatformMachine` for the cluster's log and each tenant's and `NodeStarts` for a boot, in `checks/79-models-of-the-rest`. That check passed on `workspace-temper-v2-4` at commit `2c8a3c9cb`, 9 November 2026, in 1,043 s for every model it runs, and the tie it built printed this there, in 105 s of wall clock on a shared machine. It passed again at `d99f7d9a1`, in 580 s, with the same line, and the tie takes its rules from the check from the commit that lands it:
+
+```
+platform-tie: 300 walks at each of ["default", "claims", "rotation", "ids", "boots", "vault"], 108000 steps, 600 claims and 784 refused while another held the pair, 492 bindings, 558 rotations, 6765 reads by the door, 1500 apps (1085 after a delete), 1800 tenants deleted, 600 first starts recorded and 600 boots after, 963 vault writes and 39 stale, the model and the machine at one on each, and each of ["a_pair_is_claimed_from_the_clusters_log", "a_decision_names_what_it_read", "an_id_is_never_reused", "a_first_start_records_once", "a_vault_key_is_written_by_compare_and_set"] taken out of the model makes a walk differ
+```
+
+Each guard those five stand for, taken out of `platform.rs` or `start.rs` on a scratch commit, made the walk exit 1 too. A first start's three guards had to go together: `AlreadyRecorded` alone out, the walk still agrees. The tie's README has the line each printed, both ways. `a_binding_commits_only_holding_its_claim` and `a_rotation_waits_for_every_node` aren't walked, since nothing on `main` releases a claim or waits for every node to adopt a rotation.
+
+It found the model and the code at one on each step it walks, so nothing goes to `docs/DST-FINDINGS.md`. The model lets a deleted tenant go on binding, rotating and writing its vault, which its log refuses as `Gone`. The model leaves a delete's walls out on purpose, and `isolation` holds them, so this isn't a finding, and the walk takes no step of a deleted tenant.

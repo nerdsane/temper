@@ -54,11 +54,13 @@ use temper_kernel::asked::{AskedAnswer, AskedMove};
 use temper_kernel::caller::{
     ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_read,
 };
+use temper_kernel::chain::{CommitRange, Link, links_from_reply};
 use temper_kernel::claims::{ClaimedMove, TaskStep};
 use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPosition, RefusedFor};
 use temper_kernel::control::{
     AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest, GrantAsked,
 };
+use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::history::{HistoryCursor, HistoryOutcome, HistoryPage, HistoryRequest, history_outcome};
 use temper_kernel::outcome::{
     CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, chain_head_named, heard_refusal, read_outcome,
@@ -68,17 +70,17 @@ use temper_kernel::platform::{
     CLUSTER_LOG, PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, app_in, app_value, field,
     is_a_key_set, is_a_kind_list, tenant_value,
 };
-use temper_kernel::policy::{Authority, HeldGrant};
+use temper_kernel::policy::Authority;
 use temper_kernel::refusal::{Asked, TypedRefusal};
 use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::status::NodeReport;
 
 use crate::clients::client_from;
 use crate::described::{
-    BUDGET_HEADER, BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, MIN_POSITION_HEADER, PIN_HEADER, is_internal,
+    ASKED_MS_HEADER, BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, MIN_POSITION_HEADER, PIN_HEADER, is_internal,
     kernel_openapi, metadata, openapi, text_of as document_text,
 };
-use crate::json::{as_value, object, parse, quoted, written};
+use crate::json::{as_value, object, parse, quoted, written, written_object};
 use crate::kernel_routes::{KERNEL_ROUTES, VAULT_EXPECTED_HEADER, VAULT_USER_HEADER};
 use crate::query::{CHECK_ONLY, EXPAND, ListAsk, Options, PageAsked, SELECT};
 use crate::refusal::{
@@ -313,6 +315,10 @@ enum OfApp {
         ask: ListAsk,
         pinned: Option<String>,
     },
+    Commits {
+        actor: ActorId,
+        from: u64,
+    },
     NotServedYet {
         what: &'static str,
     },
@@ -455,6 +461,9 @@ enum At {
         bundle: String,
         ask: ReadAsked,
     },
+    ReadingCommits {
+        bundle: String,
+    },
     ReadingHistory {
         actor: String,
         bundle: String,
@@ -472,6 +481,11 @@ enum At {
     },
     AppToServe {
         serving: Box<Serving>,
+    },
+    /// For the app's sheet, who holds what in its control actor's log comes before its pointer.
+    GrantsToServe {
+        serving: Box<Serving>,
+        actors: String,
     },
     PointerToServe {
         serving: Box<Serving>,
@@ -511,8 +525,8 @@ struct Serving {
     principal: Principal,
     app: AppId,
     asked: OfApp,
-    /// Who installed the app, as its log holds it, once that has been read.
-    owner: Option<Value>,
+    /// What the app's control actor's log gives its caller now, once that has been read for its sheet.
+    readers: Authority,
 }
 
 /// A request to authorize on its way through the actors it asks: what is left of it, and what it has heard.
@@ -678,10 +692,10 @@ fn pin_of(request: &ApiRequest) -> Result<Option<String>, ApiAnswer> {
 
 /// How long a proposal's caller will wait.
 fn budget_of(request: &ApiRequest) -> Result<Option<u64>, ApiAnswer> {
-    match one_header(request, BUDGET_HEADER)? {
+    match one_header(request, ASKED_MS_HEADER)? {
         Some(text) => match text.parse() {
             Ok(wait) => Ok(Some(wait)),
-            Err(_) => Err(refused_naming(Status::Malformed, "malformed_budget", BUDGET_HEADER)),
+            Err(_) => Err(refused_naming(Status::Malformed, "malformed_budget", ASKED_MS_HEADER)),
         },
         None => Ok(None),
     }
@@ -700,6 +714,20 @@ fn document_or_unavailable(kind: &str, body: Option<String>) -> ApiAnswer {
 
 fn json_array(items: impl Iterator<Item = String>) -> String {
     format!("[{}]", items.collect::<Vec<String>>().join(","))
+}
+
+/// Bytes as an answer's text holds them.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// One entry of a range of commits.
+fn link_answer(link: &Link) -> String {
+    written_object(&[
+        ("position", link.position.to_string()),
+        ("previous", quoted(&hex(&link.previous))),
+        ("sealed", quoted(&hex(&link.sealed))),
+    ])
 }
 
 /// What a caller asks to authorize, if it is what that route takes.
@@ -1162,6 +1190,14 @@ impl Api {
                     page,
                 }))
             }
+            Route::Commits { app, actor } => {
+                body_empty()?;
+                let asked = OfApp::Commits {
+                    actor,
+                    from: options.position_from()?,
+                };
+                Ok(Read::Job(Job::OfApp { app, asked }))
+            }
             Route::List { app, set } => {
                 body_empty()?;
                 let ask = ListAsk::of(options)?;
@@ -1341,6 +1377,7 @@ impl Api {
             | Route::List { .. }
             | Route::Read { .. }
             | Route::History { .. }
+            | Route::Commits { .. }
             | Route::NotServedYet { .. }
             | Route::Authorize
             | Route::KernelRoutes
@@ -1373,7 +1410,7 @@ impl Api {
                     principal: caller.principal.clone(),
                     app,
                     asked,
-                    owner: None,
+                    readers: Authority::default(),
                 };
                 let at = At::AppToServe {
                     serving: Box::new(serving),
@@ -1732,7 +1769,11 @@ impl Api {
                 actors,
                 set,
             } => self.heard_history(reply, &actor, &bundle, &actors, &set),
+            At::ReadingCommits { bundle } => Self::heard_commits(reply, &bundle),
             At::AppToServe { serving } => Self::heard_app_to_serve(platform_reply(reply), serving),
+            At::GrantsToServe { serving, actors } => {
+                Self::heard_grants_to_serve(control_reply(reply), serving, actors, now_ms)
+            }
             At::PointerToServe { serving, actors } => {
                 self.heard_pointer_to_serve(control_reply(reply), &serving, &actors)
             }
@@ -2449,6 +2490,19 @@ impl Api {
         }
     }
 
+    /// What the actor's door lets this caller have of its log: each entry's position, previous hash and bytes as stored, in
+    /// hex, for a tool to check against heads it kept (S-LOG-07). The app's anchor comes with the index actor it is built
+    /// by.
+    fn heard_commits(reply: Option<&[u8]>, bundle: &str) -> Turn {
+        let links = reply.map(links_from_reply);
+        let answered = match links {
+            Some(Ok(Some(links))) => answer(Status::Done, &[("links", json_array(links.iter().map(link_answer)))]),
+            Some(Ok(None)) => refused(Status::NotAllowed, "not_allowed"),
+            Some(Err(_)) | None => unavailable(),
+        };
+        done(under_bundle(answered, bundle))
+    }
+
     /// The page the door let this caller have, or the outcome that says why not. A page that can't be served is
     /// unavailable and may be asked again, and a page at the window's edge is a page, which says so.
     fn heard_history(&self, reply: Option<&[u8]>, actor: &str, bundle: &str, actors: &str, set: &Name) -> Turn {
@@ -2563,18 +2617,38 @@ impl Api {
         of_move(reason, told)
     }
 
-    /// The app is there, so what the pointer names goes next.
-    fn heard_app_to_serve(reply: Option<PlatformReply>, mut serving: Box<Serving>) -> Turn {
-        let (actors, fact) = match actors_named(reply) {
-            Ok(named) => named,
+    /// The app is there, so what the pointer names goes next, and for its sheet first what its control actor's log
+    /// gives the caller, since its owners and its approver read all of it (S-POLICY-08).
+    fn heard_app_to_serve(reply: Option<PlatformReply>, serving: Box<Serving>) -> Turn {
+        let actors = match actors_named(reply) {
+            Ok((actors, _)) => actors,
             Err(turn) => return turn,
         };
-        serving.owner = field_of(&fact, field::INSTALLING_OWNER).cloned();
-        let at = At::PointerToServe {
-            serving,
-            actors: actors.clone(),
+        let control = format!("{actors}{CONTROL_ACTOR}");
+        if matches!(serving.asked, OfApp::Described(Describing::Sheet)) {
+            let at = At::GrantsToServe { serving, actors };
+            return Self::ask_control(&control, &ControlRequest::Grants, at);
+        }
+        let at = At::PointerToServe { serving, actors };
+        Self::ask_control(&control, &ControlRequest::Pointer, at)
+    }
+
+    /// Who holds what now, by the grants the control actor's log holds that have not ended (S-POLICY-04), so an owner
+    /// or an approver given later reads the whole sheet and one taken away no longer does.
+    fn heard_grants_to_serve(
+        reply: Option<ControlReply>,
+        mut serving: Box<Serving>,
+        actors: String,
+        now_ms: u64,
+    ) -> Turn {
+        let Some(ControlReply::Grants { position, grants }) = reply else {
+            return done(unavailable());
         };
-        Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &ControlRequest::Pointer, at)
+        let now = Time(Int::from_i128(i128::from(now_ms)));
+        serving.readers = AdoptedGrants { position, grants }.authority_at(&now);
+        let control = format!("{actors}{CONTROL_ACTOR}");
+        let at = At::PointerToServe { serving, actors };
+        Self::ask_control(&control, &ControlRequest::Pointer, at)
     }
 
     /// What a route under an app's path answers from the IR of what the app serves.
@@ -2583,6 +2657,17 @@ impl Api {
             Ok(pointer) => pointer,
             Err(turn) => return turn,
         };
+        if let OfApp::Commits { actor, from } = &serving.asked {
+            let actor = format!("{actors}{}", actor.as_str());
+            let asked = CommitRange {
+                principal: serving.principal.clone(),
+                from: *from,
+            };
+            return match asked.to_bytes() {
+                Ok(body) => asking(actor, body, At::ReadingCommits { bundle }),
+                Err(_) => done(unavailable()),
+            };
+        }
         let answered = self.served(serving, actors, &bundle);
         done(under_bundle(answered, &bundle))
     }
@@ -2607,24 +2692,17 @@ impl Api {
             }
             OfApp::Described(Describing::Sheet) => Self::sheet_answer(&held, serving),
             OfApp::List { set, ask, pinned } => Self::list_answer(&held.app, set, ask, pinned.as_deref(), bundle),
-            OfApp::NotServedYet { what } => refused_naming(Status::Unavailable, "not_served_yet", what),
+            OfApp::Commits { .. } | OfApp::NotServedYet { .. } => unavailable(),
         }
     }
 
-    /// What this caller may read of the app's policy sheet (S-POLICY-08): its owner, all of it, and anyone else what it
-    /// publishes. Its owner here is who its log says installed it, until the grants of its control actor are read.
+    /// What this caller may read of the app's policy sheet (S-POLICY-08): its owners and its approver, by its control
+    /// actor's log, all of it, and anyone else what it publishes.
     fn sheet_answer(held: &Held, serving: &Serving) -> ApiAnswer {
         let Some(verdict) = &held.verdict else {
             return refused(Status::Unavailable, "description_not_held");
         };
-        let grants = match &serving.owner {
-            Some(Value::User(owner)) => vec![HeldGrant {
-                holder: owner.clone(),
-                gives: Grantable::Ownership,
-            }],
-            _ => Vec::new(),
-        };
-        let lines = Authority::of(grants).sheet_for(&serving.principal, verdict);
+        let lines = serving.readers.sheet_for(&serving.principal, verdict);
         answer(
             Status::Done,
             &[("lines", json_array(lines.iter().map(|line| quoted(line))))],
@@ -2896,8 +2974,4 @@ fn deployed_pointer(reply: Option<ControlReply>) -> Result<(String, u64), Turn> 
         return Err(done(refused(Status::Refused, "no_bundle")));
     }
     Ok((bundle, position))
-}
-
-fn field_of<'a>(fact: &'a BTreeMap<Name, Value>, word: &str) -> Option<&'a Value> {
-    fact.get(&Name::parse(word).ok()?)
 }
