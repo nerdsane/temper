@@ -1,6 +1,6 @@
 //! Lean's checker, as Verus specifications. What is here says what `proofs/lean/checker/Checker/Proof.lean`
 //! and `Checker/Rules/` say, under the same names as far as Rust's case allows, and it holds no code: rustc reads
-//! this file as comments. `mod.rs`, `apply.rs`, `arith.rs` and `schema.rs` prove that they do what is here.
+//! this file as comments. `mod.rs`, `judge.rs`, `apply.rs`, `arith.rs` and `schema.rs` prove that they do what is here.
 //!
 //! So the theorem `accepted_proof_means_the_claim_holds` reaches the Rust as far as what is here says what the
 //! Lean says. That is compared by reading, side by side. `checks/core-proofs/mirror.py` makes sure the reading
@@ -102,16 +102,24 @@ pub open spec fn checked_conclusion(sig: Sig, stated: Option<Tm>, c: Tm) -> Opti
     if sort_of(sig, c) == Some(BOOL) && (stated is None || stated == Some(c)) { Some(c) } else { None }
 }
 
-/// Lean's `Command`, but for `.read`. A proof's `let` is that: it changes nothing but the next number, and a
-/// number here is the proof's own, so a run with no `.read` is the same run.
-pub ghost enum Command {
+/// Lean's `Rule`: a row written by hand, or a row of data as its text says it.
+pub ghost enum Rule<'r> {
+    Computed(Computed),
+    Row(RowText<'r>),
+}
+
+/// Lean's `Command`, but for `.read` and `.lemma`. A proof's `let` is `.read`: it changes nothing but the next number,
+/// and a number here is the proof's own, so a run with no `.read` is the same run. And `.lemma` is a step of the row
+/// `lemma` here, whose argument is the lemma's name where Lean's is its place in `known`, so `given` holds that.
+pub ghost enum Command<'r> {
     Assume(Tm),
     Suppose(Tm),
     Discharge(nat),
+    Step { rule: Rule<'r>, premises: Seq<nat>, given: Seq<Arg>, args: Seq<Tm>, stated: Option<Tm> },
 }
 
-/// Lean's `checkCommand`, for what is above.
-pub open spec fn check_command(sig: Sig, facts: Set<Tm>, s: State, command: Command) -> Option<State> {
+/// Lean's `checkCommand` for what opens and closes scopes and takes facts.
+pub open spec fn check_plain<'r>(sig: Sig, facts: Set<Tm>, s: State, command: Command<'r>) -> Option<State> {
     match command {
         Command::Assume(f) => if facts.contains(f) { Some(conclude(s, f)) } else { None },
         Command::Suppose(f) => {
@@ -139,12 +147,135 @@ pub open spec fn check_command(sig: Sig, facts: Set<Tm>, s: State, command: Comm
                 None
             }
         }
+        Command::Step { .. } => None,
     }
+}
+
+/// Lean's `argumentExists`.
+pub open spec fn argument_exists(sig: Sig, t: Tm) -> bool {
+    match t {
+        Tm::App(Head::List, ts) => forall|i: int| 0 <= i < ts.len() ==> sort_of(sig, #[trigger] ts[i]) is Some,
+        _ => sort_of(sig, t) is Some,
+    }
+}
+
+/// Lean's `stepConclusion`, over either kind of row, with `.lemma` as the row `lemma`.
+pub open spec fn step_conclusion<'r>(
+    rule: Rule<'r>,
+    sig: Sig,
+    opens: Seq<Tm>,
+    known: Map<String, Seq<Tm>>,
+    ps: Seq<Tm>,
+    given: Seq<Arg>,
+    args: Seq<Tm>,
+) -> Option<Tm> {
+    match rule {
+        Rule::Computed(computed) => computed_conclude(computed, sig, opens, known, ps, given, args),
+        Rule::Row(row) => row_apply(row, sig, ps, args),
+    }
+}
+
+/// Lean's `checkCommand`.
+pub open spec fn check_command<'r>(sig: Sig, known: Map<String, Seq<Tm>>, facts: Set<Tm>, s: State, command: Command<'r>) -> Option<State> {
+    match command {
+        Command::Step { rule, premises, given, args, stated } => {
+            match premises_of(s, premises) {
+                None => None,
+                Some(ps) => {
+                    if forall|i: int| 0 <= i < args.len() ==> argument_exists(sig, #[trigger] args[i]) {
+                        match step_conclusion(rule, sig, opens(s), known, ps, given, args) {
+                            None => None,
+                            Some(c) => {
+                                match checked_conclusion(sig, stated, c) {
+                                    None => None,
+                                    Some(kept) => Some(conclude(s, kept)),
+                                }
+                            }
+                        }
+                    } else {
+                        None
+                    }
+                }
+            }
+        }
+        _ => check_plain(sig, facts, s, command),
+    }
+}
+
+/// Lean's `runCommands`.
+pub open spec fn run_commands<'r>(sig: Sig, known: Map<String, Seq<Tm>>, facts: Set<Tm>, s: State, commands: Seq<Command<'r>>) -> Option<State>
+    decreases commands.len(),
+{
+    if commands.len() == 0 {
+        Some(s)
+    } else {
+        match check_command(sig, known, facts, s, commands[0]) {
+            None => None,
+            Some(next) => run_commands(sig, known, facts, next, commands.drop_first()),
+        }
+    }
+}
+
+/// Lean's `Term.isPlainFact.noSkolem`.
+pub open spec fn no_skolem(t: Tm) -> bool
+    decreases t,
+{
+    match t {
+        Tm::Var(_) | Tm::Bool(_) | Tm::Int(_) => true,
+        Tm::Witness(..) => false,
+        Tm::App(head, args) => !(head is Purify) && !(head is List) && no_skolem_list(args),
+        Tm::Quant(_, _, body) => no_skolem(*body),
+    }
+}
+
+/// Lean's `Term.isPlainFact.noSkolemList`.
+pub open spec fn no_skolem_list(ts: Seq<Tm>) -> bool
+    decreases ts,
+{
+    ts.len() == 0 || (no_skolem(ts[0]) && no_skolem_list(ts.drop_first()))
+}
+
+/// Lean's `Term.isPlainFact`.
+pub open spec fn is_plain_fact(t: Tm) -> bool {
+    free_vars(t).len() == 0 && no_skolem(t)
 }
 
 /// What Lean's `accepts` asks of how a run ends: no scope open, and it ended on `false`.
 pub open spec fn ends_as_a_proof_must(s: State) -> bool {
     s.frames.len() == 0 && s.last_at_top == Some(Tm::Bool(false))
+}
+
+/// Lean's `accepts`, for what a run reads: every command checks, it ends on `false`, and no scope is open. The rest of
+/// what `accepts` asks, `isQuestion`, is what the reader promises of what it read.
+pub open spec fn accepts<'r>(sig: Sig, known: Map<String, Seq<Tm>>, facts: Set<Tm>, commands: Seq<Command<'r>>) -> bool {
+    match run_commands(sig, known, facts, state_start(), commands) {
+        None => false,
+        Some(s) => ends_as_a_proof_must(s),
+    }
+}
+
+/// What one more command does to a run: `runCommands` goes from the front, and a run from the back.
+pub proof fn lemma_run_one_more<'r>(sig: Sig, known: Map<String, Seq<Tm>>, facts: Set<Tm>, s: State, commands: Seq<Command<'r>>, one: Command<'r>, reached: State)
+    requires
+        run_commands(sig, known, facts, s, commands) == Some(reached),
+    ensures
+        run_commands(sig, known, facts, s, commands.push(one)) == check_command(sig, known, facts, reached, one),
+    decreases commands.len(),
+{
+    let whole = commands.push(one);
+    assert(whole[0] == if commands.len() == 0 { one } else { commands[0] });
+    if commands.len() == 0 {
+        assert(whole.drop_first() =~= Seq::<Command<'r>>::empty());
+        assert(reached == s);
+        assert(whole[0] == one);
+        if let Some(next) = check_command(sig, known, facts, s, one) {
+            assert(run_commands(sig, known, facts, next, whole.drop_first()) == Some(next));
+        }
+    } else {
+        assert(whole.drop_first() =~= commands.drop_first().push(one));
+        let next = check_command(sig, known, facts, s, commands[0])->0;
+        lemma_run_one_more(sig, known, facts, next, commands.drop_first(), one, reached);
+    }
 }
 
 // ---- what a rule is given, and what it promises ----
@@ -301,6 +432,12 @@ pub open spec fn is_list(t: Tm) -> bool {
     t is App && t->App_0 == Head::List
 }
 
+/// What Lean's `chainMResolution` asks of what is left: all of it is the conclusion, or among its literals.
+pub open spec fn chain_ends_in(left: Seq<Tm>, concluded: Tm) -> bool {
+    (left.len() > 0 && forall|i: int| 0 <= i < left.len() ==> #[trigger] left[i] == concluded)
+        || (forall|i: int| 0 <= i < left.len() ==> literals_of(concluded).contains(#[trigger] left[i]))
+}
+
 /// Lean's `chainMResolution`.
 pub open spec fn chain_m_resolution(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
     if ps.len() >= 1 && args.len() == 3 && is_list(args[1]) && is_list(args[2]) {
@@ -313,8 +450,7 @@ pub open spec fn chain_m_resolution(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Opt
         };
         match chain_left(sig, read_clause(first_pivot, ps[0]), ps.drop_first(), pols, ls) {
             Some(left) => {
-                if (left.len() > 0 && forall|i: int| 0 <= i < left.len() ==> #[trigger] left[i] == args[0])
-                    || (forall|i: int| 0 <= i < left.len() ==> literals_of(args[0]).contains(#[trigger] left[i])) {
+                if chain_ends_in(left, args[0]) {
                     Some(args[0])
                 } else {
                     None
@@ -768,7 +904,7 @@ pub open spec fn fits_vars(sig: Sig, vs: Seq<V>, ts: Seq<Tm>) -> bool {
 /// Lean's `instantiate`.
 pub open spec fn instantiate(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
     if ps.len() == 1 && args.len() == 1 && is_forall(ps[0]) && is_list(args[0])
-        && fits_vars(sig, ps[0]->Quant_1, args[0]->App_1) {
+        && fits_vars(sig, ps[0]->Quant_1, args[0]->App_1) && distinct_vars(ps[0]->Quant_1) {
         subst(zip_subst(ps[0]->Quant_1, args[0]->App_1), *ps[0]->Quant_2)
     } else {
         None

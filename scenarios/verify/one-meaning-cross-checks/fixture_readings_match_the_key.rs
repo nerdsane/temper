@@ -5,7 +5,9 @@
 //! and the generated rule checks. The fixture's fixed list runs through the real machine under the simulator's faults
 //! and through the explorer's replay, and both are compared with a key written by hand: the same decisions, the same next
 //! records, and a refusal changing nothing. A comparison that exercised nothing proves nothing, so this fails unless
-//! every listed action ran, both bounds were reached and each declared action was both applied and refused.
+//! every listed action ran, both bounds were reached and each declared action was both applied and refused. The replay
+//! here is `replay_moves`, the explorer's walk through the step without its search's `ExploreStep`, which needs a proof a
+//! core crate can't give for a real app; `checks/49-one-meaning` runs the explorer's own `replay` on the same list.
 //!
 //! A request that may have run with no answer leaves its record's state unknown, so the list starts over on a new actor.
 //! A list takes a run of answers in a row, so faults come rarely here, and duplicated messages not at all: a request that
@@ -32,6 +34,8 @@ struct FixedList {
     attempt: u64,
     next_line: usize,
     in_flight: bool,
+    /// What is in flight is a probe, whose answer says nothing of any line, whenever it comes.
+    probing: bool,
     probes: u64,
     /// Lines answered as applied whose commit has not been read yet, by position.
     unread: Vec<(u64, usize)>,
@@ -47,6 +51,7 @@ impl FixedList {
             attempt: 0,
             next_line: 0,
             in_flight: false,
+            probing: false,
             probes: 0,
             unread: vec![],
             applied_by: BTreeSet::new(),
@@ -142,13 +147,14 @@ impl Scenario for FixedList {
             }
         };
         self.in_flight = true;
+        self.probing = line.is_none();
         Some(Request { actor, body })
     }
     fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
         match event {
             Event::Answered { actor, reply, .. } if *actor == self.actor() => {
                 self.in_flight = false;
-                if self.unread.is_empty() {
+                if !self.probing {
                     self.answered(reply)?;
                 }
             }
