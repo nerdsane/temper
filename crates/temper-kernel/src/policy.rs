@@ -1,0 +1,217 @@
+//! The policy request and the door that answers it (S-AUTH-05, S-AUTH-11).
+//!
+//! The kernel builds each request as one typed record. Principal, acting_for and cause are always there,
+//! record data sits only under resource, action input only under its own key, and groups and roles come
+//! only from identity records and grants, so nothing a caller or a record holds can reach an authority
+//! value. What answers it sits outside the core, since a core crate holds no evaluator.
+
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt::Debug;
+
+use temper_ir::kinds::action::Action;
+use temper_ir::kinds::policy::{ActionRef, AppPart, Grantable};
+use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
+use temper_ir::values::{Name, OpaqueId, Time, Value};
+use temper_step::{ActorRecords, Move, Moved};
+
+/// The keys of a policy request, and whatever else the evaluator's own form of a request names beside them.
+/// A record's field or an input's key named like one of these changes nothing.
+pub const REQUEST_KEYS: [&str; 7] = ["principal", "acting_for", "cause", "now", "action", "resource", "input"];
+
+/// Who a move acts for, always there: a person, or a value that says there is none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActingFor {
+    Person(OpaqueId),
+    NoPerson,
+}
+
+/// One grant as the app's control actor's log holds it (S-POLICY-03).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldGrant {
+    pub holder: OpaqueId,
+    pub gives: Grantable,
+}
+
+/// What a principal's groups and roles are read from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Authority {
+    pub grants: Vec<HeldGrant>,
+}
+
+impl Authority {
+    pub const fn of(grants: Vec<HeldGrant>) -> Self {
+        Self { grants }
+    }
+
+    /// The principal as a request holds it: its groups and roles come from these grants and nothing else.
+    fn principal(&self, who: &Principal) -> RequestPrincipal {
+        let mut groups = Vec::new();
+        let mut roles = Vec::new();
+        let mut owner = false;
+        for grant in self.grants.iter().filter(|grant| grant.holder == *who.id()) {
+            match &grant.gives {
+                Grantable::Group(group) => groups.push(group.0.clone()),
+                Grantable::Role(role) => roles.push(role.0.clone()),
+                Grantable::Ownership => owner = true,
+                Grantable::ConsequenceClass(_) | Grantable::KeyUse { .. } | Grantable::Approver => {}
+            }
+        }
+        RequestPrincipal {
+            kind: who.kind(),
+            id: who.id().clone(),
+            agent_kind: who.agent_kind().cloned(),
+            groups,
+            roles,
+            owner,
+        }
+    }
+}
+
+fn acting_for(who: &Principal) -> ActingFor {
+    who.acting_for()
+        .map_or(ActingFor::NoPerson, |person| ActingFor::Person(person.clone()))
+}
+
+/// The principal as a request holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestPrincipal {
+    pub kind: CallerKind,
+    pub id: OpaqueId,
+    /// The agent type apps read, from a verified claim its binding's list holds (S-AUTH-08). Nothing else gives one.
+    pub agent_kind: Option<Name>,
+    pub groups: Vec<Name>,
+    pub roles: Vec<Name>,
+    /// Does a grant make this principal one of the app's owners?
+    pub owner: bool,
+}
+
+/// The one place record data sits in a request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestResource {
+    pub record: Name,
+    pub id: OpaqueId,
+    pub fields: BTreeMap<Name, Value>,
+}
+
+/// One permission asked of the app's policy, built only by the kernel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicyRequest {
+    pub principal: RequestPrincipal,
+    pub acting_for: ActingFor,
+    pub cause: Cause,
+    pub now: Time,
+    pub action: ActionRef,
+    pub resource: RequestResource,
+    pub input: BTreeMap<Name, Value>,
+}
+
+impl PolicyRequest {
+    /// The request for one move the step has computed. A first move's resource is the record it would make.
+    pub fn for_move(one: &Move, action: &Action, before: &ActorRecords, moved: &Moved, authority: &Authority) -> Self {
+        let fields = before
+            .record(&action.record, &one.record)
+            .or_else(|| moved.next_records().record(&action.record, &one.record));
+        let input = one.input.keys().filter_map(|key| {
+            let value = one.input.get(key)?;
+            Some((key.clone(), value.clone()))
+        });
+        Self {
+            principal: authority.principal(&one.principal),
+            acting_for: acting_for(&one.principal),
+            cause: one.cause,
+            now: one.now.clone(),
+            action: ActionRef(one.action.clone()),
+            resource: RequestResource {
+                record: action.record.clone(),
+                id: one.record.clone(),
+                fields: fields.cloned().unwrap_or_default(),
+            },
+            input: input.collect(),
+        }
+    }
+}
+
+/// One read of one record asked of the app's policy, built only by the kernel (S-POLICY-02). It names no field:
+/// the answer says which of the record's fields this caller may have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadRequest {
+    pub principal: RequestPrincipal,
+    pub acting_for: ActingFor,
+    pub cause: Cause,
+    pub now: Time,
+    pub resource: RequestResource,
+}
+
+impl ReadRequest {
+    /// The request for this caller's read of this record, as it stands.
+    pub fn for_record(
+        who: &Principal,
+        cause: Cause,
+        now: Time,
+        resource: RequestResource,
+        authority: &Authority,
+    ) -> Self {
+        Self {
+            principal: authority.principal(who),
+            acting_for: acting_for(who),
+            cause,
+            now,
+            resource,
+        }
+    }
+}
+
+/// One read of what the kernel keeps for an app, asked of the app's policy, built only by the kernel (S-POLICY-02).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartRequest {
+    pub principal: RequestPrincipal,
+    pub acting_for: ActingFor,
+    pub cause: Cause,
+    pub now: Time,
+    pub part: AppPart,
+}
+
+impl PartRequest {
+    /// The request for this caller's read of this part of the app.
+    pub fn for_part(who: &Principal, cause: Cause, now: Time, part: AppPart, authority: &Authority) -> Self {
+        Self {
+            principal: authority.principal(who),
+            acting_for: acting_for(who),
+            cause,
+            now,
+            part,
+        }
+    }
+}
+
+/// What the door says of one read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadAnswer {
+    /// The fields a statement lets this caller read. A field no statement names is withheld, and none at all
+    /// means the read is refused.
+    Fields(Vec<Name>),
+    /// The policy could not decide, which withholds everything (S-AUTH-11).
+    EngineError { why: String },
+}
+
+/// What the door says of one request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PolicyAnswer {
+    Permit,
+    /// The policy decided, and it did not permit.
+    Refuse,
+    /// The policy could not decide: an evaluation error or an exhausted budget. It is never a permit, even
+    /// when a permit matched, and an erroring statement is never skipped.
+    EngineError {
+        why: String,
+    },
+}
+
+/// What answers the kernel's policy requests.
+pub trait PolicyDoor: Debug + Send {
+    fn decide(&self, request: &PolicyRequest) -> PolicyAnswer;
+    fn readable(&self, request: &ReadRequest) -> ReadAnswer;
+    fn part_readable(&self, request: &PartRequest) -> PolicyAnswer;
+}

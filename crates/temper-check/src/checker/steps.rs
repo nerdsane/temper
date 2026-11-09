@@ -136,6 +136,8 @@ impl<'t> Steps<'t> {
                 &&& forall|kept: &'t str| #[trigger] final(self).visible@.contains_key(kept)
                     ==> old(self).visible@.contains_key(kept)
                         && final(self).visible@[kept] == old(self).visible@[kept]
+                &&& forall|kept: &'t str| old(self).visible@.contains_key(kept) && !closed.names@.contains(kept)
+                    ==> #[trigger] final(self).visible@.contains_key(kept)
             },
     @*/ {
         let scope = self.scopes.pop()?;
@@ -148,6 +150,8 @@ impl<'t> Steps<'t> {
                     ==> !self.visible@.contains_key(name),
                 forall|kept: &'t str| #[trigger] self.visible@.contains_key(kept)
                     ==> before.contains_key(kept) && self.visible@[kept] == before[kept],
+                forall|kept: &'t str| before.contains_key(kept) && !scope.names@.take(it.index@ as int).contains(kept)
+                    ==> #[trigger] self.visible@.contains_key(kept),
         @*/
         {
             /*@ let ghost visible_before = self.visible@; @*/
@@ -164,6 +168,15 @@ impl<'t> Steps<'t> {
                         assert(!visible_before.contains_key(name));
                     } else {
                         assert(name == *gone);
+                    }
+                }
+                assert forall|kept: &'t str| before.contains_key(kept) && !scope.names@.take(at + 1).contains(kept)
+                    implies #[trigger] self.visible@.contains_key(kept) by {
+                    assert(scope.names@.take(at + 1)[at] == *gone);
+                    assert(kept != *gone);
+                    if scope.names@.take(at).contains(kept) {
+                        let place = choose|place: int| 0 <= place < at && #[trigger] scope.names@.take(at)[place] == kept;
+                        assert(scope.names@.take(at + 1)[place] == kept);
                     }
                 }
             }

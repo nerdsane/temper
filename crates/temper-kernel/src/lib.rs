@@ -13,6 +13,7 @@ extern crate alloc;
 /*@ use vstd::prelude::*; @*/
 
 pub mod admitted;
+pub mod caller;
 pub mod commit;
 pub mod dedup;
 pub mod deploy;
@@ -22,6 +23,9 @@ pub mod log;
 pub mod outcome;
 pub mod outside;
 pub mod platform;
+pub mod policy;
+mod presented;
+pub mod read;
 pub mod read_models;
 pub mod scope;
 pub mod seal;
@@ -30,6 +34,7 @@ pub mod start;
 use alloc::{string::String, vec::Vec};
 
 use crate::scope::{InputError, RunningScope};
+use crate::start::{ReadAnswer, StartFailure};
 
 /// Why a machine or its transaction could not go on. The run's changes roll back.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,6 +99,23 @@ pub trait ActorMachine {
     /// Runs before this holder serves anything, with what a restore gave it.
     fn start(&mut self, _txn: &mut impl Txn) -> Result<(), MachineError> {
         Ok(())
+    }
+    /// The rest of this holder's start path, once its first snapshot is stored and its ownership rechecked
+    /// (S-CLUSTER-03): it loads what the actor serves under and reads through the read door callers use, and keeps
+    /// what that read came to for [`Self::read_at_start`]. `Err` means there is nothing to serve with, and that
+    /// stays in this actor, typed (S-TENANT-05).
+    fn recovered(&mut self, _running: Option<&RunningScope>, _txn: &mut impl Txn) -> Result<(), StartFailure> {
+        Ok(())
+    }
+    /// What the read of [`Self::recovered`] came to. A log with a row that does not read fails what needs it, here
+    /// and on every request, and closing would only carry a damaged disk's page to the bucket.
+    fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
+        Ok(ReadAnswer::Absent)
+    }
+    /// What a request is told on an actor with no files, with no claim, activation or snapshot (S-CLUSTER-02), or
+    /// `None` if it goes to the actor. A machine that says nothing has every request go there.
+    fn told_on_nothing(&mut self, _request: &[u8], _now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+        Ok(None)
     }
     /// Run one request, and return the reply.
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError>;

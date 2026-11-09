@@ -125,6 +125,39 @@ fn main() -> ExitCode {
         other => broken.push(format!("an app declaring kernel_commit: {}", said(&other))),
     }
 
+    // A caller whose kind is unknown reads false for every kind, so a condition that reads one must not get such a
+    // caller past what stops one of that kind (S-AUTH-08).
+    let helper_read = "pure def helper_of_the_owner(t: Row, c: Ctx): bool = agent_kind_is(c, \"helper\") and person_of(c.principal) == t.owner";
+    let plain_forbid = "{ decide: Forbid, who: CallerAnonymous, what: MovesOf({ record: \"Order\", moves: [\"close\"] }), when: Always }";
+    let forbid_on_read = "{ decide: Forbid, who: CallerAgent, what: MovesOf({ record: \"Order\", moves: [\"close\"] }), when: WhenHolds(\"helper_of_the_owner\") }";
+    let open_guard = "require(is_person(c) or is_agent(c), \"A person opens an order, in person or through an agent.\")";
+    let reads_open = [
+        ("a permit whose condition denies a read", spec.replacen(helper_read, "pure def helper_of_the_owner(t: Row, c: Ctx): bool = not(agent_kind_is(c, \"helper\"))", 1)),
+        ("a permit whose condition compares a read", spec.replacen(helper_read, "pure def helper_of_the_owner(t: Row, c: Ctx): bool = agent_kind_is(c, \"helper\") == agent_kind_is(c, \"service\")", 1)),
+        ("a permit whose condition branches on a read", spec.replacen(helper_read, "pure def helper_of_the_owner(t: Row, c: Ctx): bool = if (agent_kind_is(c, \"helper\")) false else true", 1)),
+        ("a permit whose condition implies from a read", spec.replacen(helper_read, "pure def helper_of_the_owner(t: Row, c: Ctx): bool = agent_kind_is(c, \"helper\") implies person_of(c.principal) == t.owner", 1)),
+        ("a forbid whose condition reads a kind as it is", spec.replacen(plain_forbid, forbid_on_read, 1)),
+        ("a guard that denies a read", spec.replacen(open_guard, "require(not(agent_kind_is(c, \"service\")), \"Not a service.\")", 1)),
+    ];
+    for (what, text) in reads_open {
+        if text == spec {
+            broken.push(format!("{what}: the whole-form fixture has changed, so this can't be written"));
+        }
+        match load(&spec_is(text), &CEILINGS) {
+            Err(LoadRefusal::Checks(LoaderRefusal { problem: Problem::AgentKindReadStops(_), .. })) => {}
+            other => broken.push(format!("{what}: {}", said(&other))),
+        }
+    }
+    let forbid_outside_the_cap = spec.replacen(helper_read, "pure def helper_of_the_owner(t: Row, c: Ctx): bool = not(agent_kind_is(c, \"helper\") or agent_kind_is(c, \"service\"))", 1);
+    let forbid_outside_the_cap = forbid_outside_the_cap.replacen(
+        "{ decide: Permit, who: CallerAgent, what: MovesOf({ record: \"Order\", moves: [\"close\"] }), when: WhenHolds(\"helper_of_the_owner\") }",
+        forbid_on_read,
+        1,
+    );
+    if let Err(refusal) = load(&spec_is(forbid_outside_the_cap), &CEILINGS) {
+        broken.push(format!("a forbid of whoever a kind's read leaves out is refused: {refusal:?}"));
+    }
+
     // Membership lives in records: a spec has no way to write a person.
     let member = spec.replacen(
         "pure val groups: List[str] = [\"staff\"]",

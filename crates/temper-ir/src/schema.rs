@@ -78,7 +78,7 @@ impl ServerSource {
     fn value(&self, server: &ServerValues) -> Option<Value> {
         match self {
             ServerSource::Principal => Some(Value::Principal(server.principal.clone())),
-            ServerSource::ActingFor => server.principal.acting_for().cloned().map(Value::User),
+            ServerSource::ActingFor => server.principal.person().cloned().map(Value::User),
             ServerSource::CommitTime => Some(Value::Time(server.commit_time.clone())),
             ServerSource::Spec(value) => Some(value.clone()),
             ServerSource::StoredBytes => server.stored_bytes.clone().map(Value::Blob),
@@ -186,24 +186,24 @@ impl InputSchema {
             conforms(key, value, &declared.ty)?;
             values.insert(declared.name.clone(), value.clone());
         }
+        // What the caller left out comes first, and then what the kernel has no value for: keys are in the order
+        // of their names, and which reason a request hears must not turn on how an app named them (C-05).
         for declared in &self.keys {
-            let key = declared.name.as_str();
-            match &declared.source {
-                InputSource::Caller => {
-                    if !values.contains_key(&declared.name) {
-                        let Some(left_out) = declared.ty.left_out_value() else {
-                            return refuse(key, InputRefusalReason::Missing);
-                        };
-                        values.insert(declared.name.clone(), left_out);
-                    }
-                }
-                InputSource::Server(source) => {
-                    let Some(value) = source.value(server) else {
-                        return refuse(key, InputRefusalReason::NoServerValue);
-                    };
-                    conforms(key, &value, &declared.ty)?;
-                    values.insert(declared.name.clone(), value);
-                }
+            if matches!(declared.source, InputSource::Caller) && !values.contains_key(&declared.name) {
+                let Some(left_out) = declared.ty.left_out_value() else {
+                    return refuse(declared.name.as_str(), InputRefusalReason::Missing);
+                };
+                values.insert(declared.name.clone(), left_out);
+            }
+        }
+        for declared in &self.keys {
+            if let InputSource::Server(source) = &declared.source {
+                let key = declared.name.as_str();
+                let Some(value) = source.value(server) else {
+                    return refuse(key, InputRefusalReason::NoServerValue);
+                };
+                conforms(key, &value, &declared.ty)?;
+                values.insert(declared.name.clone(), value);
             }
         }
         Ok(CheckedInput { values })
