@@ -962,12 +962,12 @@ fn same_node(a: &Node, b: &Node) -> bool /*@ named same @*/
 
 /*@
 /// One word mixed into a hash.
-pub open spec fn mix(h: usize, w: usize) -> usize {
+spec fn mix(h: usize, w: usize) -> usize {
     (h ^ w).wrapping_mul(0x9E37_79B9)
 }
 
 /// These ids mixed in, in order.
-pub open spec fn mixed_ids(h: usize, ids: Seq<TermId>) -> usize
+spec fn mixed_ids(h: usize, ids: Seq<TermId>) -> usize
     decreases ids.len(),
 {
     if ids.len() == 0 {
@@ -978,12 +978,12 @@ pub open spec fn mixed_ids(h: usize, ids: Seq<TermId>) -> usize
 }
 
 /// A number's word, where it has one.
-pub open spec fn int_word(value: i128) -> usize {
+spec fn int_word(value: i128) -> usize {
     if 0 <= value <= usize::MAX { value as usize } else { 0 }
 }
 
 /// What a node hashes to. Nodes that read alike hash alike, as a list here is its items.
-pub open spec fn print_of(node: Node) -> usize {
+spec fn print_of(node: Node) -> usize {
     match node {
         Node::Bool(b) => if b { 1 } else { 0 },
         Node::Int(value) => int_word(value),
@@ -1055,24 +1055,24 @@ fn printed(node: &Node) -> usize /*@ named r @*/
 
 /*@
 /// The slot after this one, round from the last to the first.
-pub open spec fn slot_after(i: int, len: int) -> int {
+spec fn slot_after(i: int, len: int) -> int {
     if i + 1 >= len { 0 } else { i + 1 }
 }
 
 /// The `k`th slot a search reads, from the one it starts at.
-pub open spec fn slot_probed(start: int, k: nat, len: int) -> int
+spec fn slot_probed(start: int, k: nat, len: int) -> int
     decreases k,
 {
     if k == 0 { start } else { slot_after(slot_probed(start, (k - 1) as nat, len), len) }
 }
 
 /// The slot a search for this print starts at.
-pub open spec fn slot_home(print: usize, len: int) -> int {
+spec fn slot_home(print: usize, len: int) -> int {
     print as int % len
 }
 
 /// How many slots hold an id.
-pub open spec fn slots_filled(slots: Seq<usize>) -> nat
+spec fn slots_filled(slots: Seq<usize>) -> nat
     decreases slots.len(),
 {
     if slots.len() == 0 {
@@ -1386,7 +1386,7 @@ impl Index {
             final(self).slots@.len() == old(self).slots@.len(),
     @*/
     {
-        let len = self.slots.len();
+        /*@ let ghost len = self.slots@.len(); @*/
         let print = match self.prints.get(at) {
             Some(print) => *print,
             None => 0,
