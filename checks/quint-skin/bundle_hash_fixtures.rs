@@ -179,6 +179,7 @@ fn verdicts_name_the_hash(spec: &str, other_spec: &str, broken: &mut Vec<String>
         basis: Basis::default(),
         sheet: Vec::new(),
         published: Vec::new(),
+        stored: None,
     };
     let records = [admitting];
     if !matches!(decide_load(&one, &THIS_RELEASE, &records), Load::Serve { .. }) {
