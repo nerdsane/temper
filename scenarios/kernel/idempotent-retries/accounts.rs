@@ -116,7 +116,7 @@ fn seen_now() -> Effect {
 fn arm(timer: &str) -> FollowOn {
     FollowOn::ArmTimer {
         timer: name(timer),
-        input: BTreeMap::new(),
+        input: Default::default(),
     }
 }
 
@@ -128,7 +128,7 @@ fn tell() -> FollowOn {
             record: name("Account"),
             id: OpaqueId::new("told".to_owned()),
         }),
-        input: BTreeMap::new(),
+        input: Default::default(),
         paths: OutcomePaths::default(),
     }
 }
@@ -137,7 +137,7 @@ fn touch_later() -> FollowOn {
     FollowOn::Intent {
         action: name("Touch"),
         on: Target::This,
-        input: BTreeMap::new(),
+        input: Default::default(),
     }
 }
 
@@ -192,7 +192,7 @@ fn tick(called: &str, next: &str) -> Action {
     );
     tick.guard = vec![Require {
         condition: sum(BinaryOp::Less, this("ticks"), Expr::Literal(int(TICKS))),
-        sentence: Sentence("an account ticks a few times and stops".to_owned()),
+        sentence: Sentence("an account ticks a few times and stops".into()),
     }];
     tick
 }
@@ -273,7 +273,7 @@ fn app(memo: bool) -> App {
                 field("ticks", Type::Int, Some(int(0))),
             ],
             status: name("status"),
-            status_sentences: BTreeMap::new(),
+            status_sentences: Default::default(),
             superstates: vec![],
             alternate_ids: vec![],
             parent: None,
@@ -349,7 +349,7 @@ pub fn money(called: &str, account: &str, key: &str, amount: i128) -> MoveReques
     MoveRequest {
         input: vec![
             ("amount".to_owned(), int(amount)),
-            ("memo".to_owned(), Value::Text(MEMO.to_owned())),
+            ("memo".to_owned(), Value::Text(MEMO.into())),
         ],
         ..plain(called, account, key)
     }
