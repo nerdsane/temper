@@ -269,7 +269,11 @@ impl Below {
 
 impl DepthLeft {
     /// All of a limit's levels, for the outermost call.
-    pub const fn of(limit: Limit<Levels>) -> Self {
+    pub const fn of(limit: Limit<Levels>) -> Self /*~ named all ~*/
+    /*~
+        ensures
+            all.levels() == limit.levels(),
+    ~*/ {
         Self {
             limit,
             left: limit.value.0,
@@ -280,6 +284,15 @@ impl DepthLeft {
     pub const fn whole(limit: Limit<Levels>) -> Below {
         Below(Self::of(limit))
     }
+}
+
+impl Limit<Levels> {
+    /*~
+    /// How many levels this limit gives.
+    pub closed spec fn levels(self) -> nat {
+        self.value.0 as nat
+    }
+    ~*/
 }
 
 /*~ } ~*/
