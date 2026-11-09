@@ -19,9 +19,10 @@ use temper_kernel::served::{HeldBundle, ServedMachine};
 use crate::clients::{Asks, Clients, Shape};
 use crate::{FaultKind, Options, Scenario, Sim};
 
-/// Transitions in one seed's run: the whole set takes as many as one scenario's run of a loaded app, 24,000. On a lamp of
-/// four moves at 24,000 a seed, the eight seeds committed 130 to 271 moves each and every kind `FAULTS_TO_REACH` lists
-/// landed 38 times or more, so an eighth of that still reaches each, and costs what one scenario seed does.
+/// Transitions in one seed's run, chosen so each fault `FAULTS_TO_REACH` lists lands across the set. On a lamp of four
+/// moves, at 3,000 a seed no run's holder crashed (`CrashRestart` 0); at 6,000 it crashed 4 times, with 20 takeovers,
+/// 20 messages late and 47 twice, and 46 to 114 commits a seed. At 24,000 the eight took 456 seconds on a workspace at
+/// about six times its threads' load, and at 6,000 130 seconds.
 pub const STEPS_PER_SEED: usize = 6_000;
 /// Ordinary moves between two draws for a fault, so plenty commits between them, as in a scenario's run.
 const WORK_BETWEEN_FAULTS: usize = 7;
