@@ -124,3 +124,7 @@ scenario=a_fire_takes_what_its_arming_stored seed=0 commit=674acc94851d2c7e79b78
 A fold spends a fire's arming after what its own move armed, so a timer that arms itself fires once.
 
 scenario=a_fire_that_arms_itself_keeps_firing seed=0 commit=674acc94851d2c7e79b7805351ac399a9995061a assertion=transition 347: a timer whose fire arms it, armed 60000 ms ago and due every 2000 ms, has fired 1 times
+
+`answers_hold_under_heavy_load` ran at the commit below with the driver in `temper-sim` put back to unfinished: a client whose attempt fails asks something new instead of asking again under the same key, and `Options::work_between_faults` does nothing. It failed on its floor. The commit after this line puts the driver back.
+
+scenario=answers_hold_under_heavy_load seed=0 commit=7a8496f70b80bb393f054d078a39e9911e7649d8 assertion=over 3 seeds under faults callers were answered 194 times over 3 runs, under its floor of 190 a run: Shown { runs: 3, answered: 194, answered_on_a_repeat: 0, attempts_lost: 4654, receipts: 201, repeats_replayed: 15, restores_checked: 176, killed_in_recovery: 337, harm: 3165, harm_in_recovery: 2492, fires: 0, stops: 499, lease_ms: 40000, transitions: 76088, elapsed_ms: 7357241 }

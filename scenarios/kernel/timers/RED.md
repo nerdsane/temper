@@ -41,3 +41,7 @@ scenario=an_early_delivery_keeps_the_timers_retries seed=0 commit=a82e7307375326
 A give-up's commit leaves the host's record of it behind.
 
 scenario=a_give_up_is_one_commit_of_its_arming seed=0 commit=a82e73073753263d0f934f98a478ac49071decaa assertion=transition 2180: the actor's commits hold the give-ups, and the host still keeps ["gave-up/doom", "gave-up/doom_too"]
+
+`timers_fire_once_under_heavy_load` ran at the commit below with the driver in `temper-sim` put back to unfinished: a client whose attempt fails asks something new instead of asking again under the same key, and `Options::work_between_faults` does nothing. It failed on its floor. The commit after this line puts the driver back.
+
+scenario=timers_fire_once_under_heavy_load seed=0 commit=7a8496f70b80bb393f054d078a39e9911e7649d8 assertion=over 3 seeds under faults callers were answered 181 times over 3 runs, under its floor of 320 a run: Shown { runs: 3, answered: 181, answered_on_a_repeat: 0, attempts_lost: 4777, receipts: 97, repeats_replayed: 4, restores_checked: 208, killed_in_recovery: 378, harm: 3168, harm_in_recovery: 2574, fires: 53, stops: 448, lease_ms: 40000, transitions: 76893, elapsed_ms: 7365839 }

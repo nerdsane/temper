@@ -18,6 +18,7 @@ mod a_rule_refuses_what_would_break_it;
 mod a_time_off_the_calendar_is_no_effects_fault;
 mod an_action_takes_only_its_closed_input;
 mod an_actor_in_no_scope_serves_nothing;
+mod answers_hold_under_heavy_load;
 pub mod books;
 mod commit_holds_the_whole_move;
 mod commit_time_never_goes_back;
@@ -73,6 +74,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_rule_refuses_what_would_break_it",
         run: a_rule_refuses_what_would_break_it::run,
+    },
+    Entry {
+        name: "answers_hold_under_heavy_load",
+        run: answers_hold_under_heavy_load::run,
     },
     Entry {
         name: "timer_lands_in_the_commit_that_arms_it",

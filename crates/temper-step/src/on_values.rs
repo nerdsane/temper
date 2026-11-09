@@ -251,7 +251,7 @@ impl ValueSide for OnValues<'_> {
     }
 
     fn acting_for(&mut self) -> Step<Value> {
-        let person = self.facts.principal.acting_for().cloned();
+        let person = self.facts.principal.person().cloned();
         person.map(Value::User).ok_or(StepError::NoPerson)
     }
 
@@ -626,13 +626,7 @@ impl ValueSide for OnValues<'_> {
         let Value::Principal(principal) = principal else {
             return wrong_type("a principal's person");
         };
-        let person = match principal.kind() {
-            CallerKind::Person => Some(principal.id()),
-            CallerKind::AgentForPerson | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => {
-                principal.acting_for()
-            }
-        };
-        person.cloned().map(Value::User).ok_or(StepError::NoPerson)
+        principal.person().cloned().map(Value::User).ok_or(StepError::NoPerson)
     }
 
     fn format(&mut self, template: &str, values: Vec<Value>) -> Step<Value> {
