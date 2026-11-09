@@ -1685,7 +1685,6 @@ impl MoveMachine {
         journal: Vec<EffectEntry>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
-        let decided_on = log.last_position();
         let armed = log.spend_arming(fired);
         let caused_by = armed.as_ref().map(|armed| armed.armed_at).or(answers);
         let key = armed.map_or_else(|| request.commit_key(CommitCause::Move(cause)), |armed| armed.key);
