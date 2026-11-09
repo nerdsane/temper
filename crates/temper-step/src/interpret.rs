@@ -68,6 +68,18 @@ pub closed spec fn frame_over<'a, T>(app: &'a App, tables: &'a Tables<T>) -> Fra
     }
 }
 
+/// This frame, reading these as the records after the move.
+pub closed spec fn reading_after_move<'a, T>(frame: Frame<'a, T>, next: &'a Tables<T>) -> Frame<'a, T> {
+    Frame {
+        app: frame.app,
+        tables: frame.tables,
+        next_tables: Some(next),
+        this: frame.this,
+        this_id: frame.this_id,
+        bound: frame.bound,
+    }
+}
+
 /// This frame, reading this record and id as its own.
 pub closed spec fn reading_own<'a, T>(frame: Frame<'a, T>, this: &'a T, id: &'a T) -> Frame<'a, T> {
     Frame {
@@ -163,6 +175,7 @@ impl<'a, T> Frame<'a, T> {
             it_reads.reads_next() == Some(*next_tables),
             it_reads.reads_own() == self.reads_own(),
             it_reads.binds_nothing() == self.binds_nothing(),
+            it_reads == reading_after_move(self, next_tables),
     @*/ {
         Self {
             next_tables: Some(next_tables),
@@ -641,7 +654,7 @@ impl<'a, T> Frame<'a, T> {
     }
 }
 
-pub(crate) fn eval<S: ValueSide>(
+pub fn eval<S: ValueSide>(
     side: &mut S,
     expr: &Expr,
     frame: &Frame<'_, S::Term>,
@@ -2265,7 +2278,7 @@ fn starts_from<S: ValueSide>(side: &mut S, record: &Record, this: &S::Term, from
 }
 
 /// The one step of one action on one record, with this many levels for each expression.
-pub(crate) fn transition_within<S: ValueSide>(
+pub fn transition_within<S: ValueSide>(
     side: &mut S,
     app: &App,
     action: &Action,
