@@ -1289,15 +1289,32 @@ impl<G: FindsTables> Control<'_, G> {
     /// What this grant can be: only what the bundle declares, and an ownership only whole and with no end, so that an
     /// app's owners change only by a move (S-POLICY-03, S-POLICY-09).
     fn can_be_given(&self, grant: &GrantAsked) -> bool {
+        let (groups, roles) = self.declared();
         let reaches = match &grant.gives {
-            Grantable::Group(GroupRef(group)) => self.holds.groups.contains(group),
-            Grantable::Role(RoleRef(role)) => self.holds.roles.contains(role),
+            Grantable::Group(GroupRef(group)) => groups.contains(group),
+            Grantable::Role(RoleRef(role)) => roles.contains(role),
             Grantable::Ownership => grant.scope.is_none() && grant.expiry.is_none() && grant.budget.is_none(),
             Grantable::ConsequenceClass(_) | Grantable::KeyUse { .. } | Grantable::Approver => true,
         };
         let expiry = matches!(grant.expiry, None | Some(Value::Time(_)));
         let budget = matches!(grant.budget, None | Some(Value::Int(_)));
         reaches && expiry && budget
+    }
+
+    /// The groups and roles of the bundle the pointer names. On a node that follows the pointer that is what its actors
+    /// serve, which may be a bundle it was not started with; on one that doesn't, it is the one it was started with.
+    fn declared(&self) -> (Vec<Name>, Vec<Name>) {
+        if !self.follows || self.head.bundle == self.holds.first.bundle {
+            return (self.holds.groups.clone(), self.holds.roles.clone());
+        }
+        let table = self
+            .app
+            .as_ref()
+            .and_then(|app| self.given.table_of(app, &self.head.bundle));
+        match table {
+            Some(Ok(table)) => (table.app().policy.groups.clone(), table.app().policy.roles.clone()),
+            Some(Err(_)) | None => (Vec::new(), Vec::new()),
+        }
     }
 
     /// Why this grant can't be given, if it can't, to a caller who may give it.
