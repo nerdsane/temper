@@ -739,7 +739,9 @@ impl<M: MakesMachine> Run<M> {
                 return Ok(event);
             }
         }
-        self.fail(format!("{actor} was asked through the door {DOOR_ASKS} times and no listing ended"))
+        self.fail(format!(
+            "{actor} was asked through the door {DOOR_ASKS} times and no listing ended"
+        ))
     }
 
     /// A call through this node's door, and what has been heard of it once what it set going has settled, with no time

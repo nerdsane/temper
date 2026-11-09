@@ -22,7 +22,9 @@ const LOST_RATE: u32 = 2_000;
 fn listings_of(run: &Script, actor: &str) -> u64 {
     let folder = Sim::<Orders>::bucket_prefix(actor);
     let work = run.sim.bucket_work().iter();
-    work.filter(|(key, _)| key.starts_with(&folder)).map(|(_, counted)| counted.lists).sum()
+    work.filter(|(key, _)| key.starts_with(&folder))
+        .map(|(_, counted)| counted.lists)
+        .sum()
 }
 
 fn script(run: &mut Script) -> Result<(), Failure> {
@@ -40,7 +42,9 @@ fn script(run: &mut Script) -> Result<(), Failure> {
         }
     }
     if reached == 0 {
-        return run.fail(format!("{ASKS} doors were asked of actors they don't hold, and the bucket was asked for no listing"));
+        return run.fail(format!(
+            "{ASKS} doors were asked of actors they don't hold, and the bucket was asked for no listing"
+        ));
     }
     if failed == 0 {
         return run.fail(format!(
