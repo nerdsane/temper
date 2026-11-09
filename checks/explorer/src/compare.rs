@@ -158,7 +158,11 @@ fn most_assignments<F: ExploreStep>(fixture: &F, instance: &Instance<F::Value>) 
             .map(|(_, input)| instance.values_of(*input).len() as u64)
             .product::<u64>()
     };
-    (0..facts.actions.len()).map(of_action).max().unwrap_or(1)
+    (0..facts.actions.len())
+        .filter(|action| fixture.action_runs_in(*action, instance))
+        .map(of_action)
+        .max()
+        .unwrap_or(1)
 }
 
 /// What every state and move says is reachable: `(actions never enabled, branches never taken)`.

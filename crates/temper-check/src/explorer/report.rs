@@ -158,6 +158,22 @@ pub struct Report<M> {
 
 /*@ } @*/
 
+/*@ verus! { @*/
+
+impl<M> Report<M> {
+    /// What it spent of its budget in explored states.
+    pub fn spent(&self) -> u64 /*@ named made @*/
+    /*@ ensures made == (if self.tried < self.states { self.states } else { self.tried }), @*/ {
+        if self.tried < self.states {
+            self.states
+        } else {
+            self.tried
+        }
+    }
+}
+
+/*@ } @*/
+
 impl<M> Report<M> {
     /// The budget it ran out of, if it did.
     pub fn out_of_budget(&self) -> Option<BudgetKind> {
@@ -166,11 +182,6 @@ impl<M> Report<M> {
         } else {
             None
         }
-    }
-
-    /// What it spent of its budget in explored states.
-    pub fn spent(&self) -> u64 {
-        self.tried.max(self.states)
     }
 
     /// What the budget counted per state, rounded down.
