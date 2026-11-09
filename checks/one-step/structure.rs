@@ -41,8 +41,10 @@
 //!   runs it, hold no trait object and no function pointer, so no handle can be carried in. The program
 //!   `step_takes_only_data.rs` holds the type of `step` itself and of all it takes, and a function pointer is
 //!   plain data to it, so this is what refuses one.
-//! - The one trait object is `dyn MoveWatch`, S-VERIFY-05's way to hear each move in the simulator. It is held
-//!   to one method, which returns nothing, so no answer comes back into a move.
+//! - The trait objects are `dyn MoveWatch`, S-VERIFY-05's way to hear each move in the simulator, and the policy
+//!   door, `dyn PolicyDoor`, only in `commit.rs` and `read.rs` (decision 99). The watch is held to one method,
+//!   which returns nothing, so no answer comes back into a move. The one function pointer is `BundleOf`, which
+//!   loads the bundle of an actor's app, only in `commit.rs` (decision 99).
 //! - `Txn` holds what section 0 says a transaction is and nothing else, so a machine in a move has nothing
 //!   to ask the host beyond its own rows. A method with a default body counts: it builds with every host
 //!   as it stands, and any host can answer it from outside.
