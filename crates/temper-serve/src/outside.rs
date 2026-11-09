@@ -149,7 +149,7 @@ pub fn start(
         let _started = ticking.as_mut().poll(turn).is_ready();
         if let Some(commit) = commit {
             hear_commit(&commit);
-            let Confirmed { actor, epoch } = commit;
+            let Confirmed { actor, epoch, .. } = commit;
             let its_app = works.iter_mut().find(|app| actor.starts_with(&app.prefix));
             if let Some(app) = its_app.filter(|app| actor != app.control) {
                 app.work.heard(&actor, epoch);
