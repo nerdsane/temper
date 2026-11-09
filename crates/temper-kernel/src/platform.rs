@@ -637,7 +637,7 @@ impl Log<'_> {
             | PlatformAction::DeleteTenant
             | PlatformAction::EraseUser
             | PlatformAction::ReadStanding => matches!(self, Self::Tenant(_)),
-            PlatformAction::ReadCommit => true,
+            PlatformAction::ReadCommit => matches!(self, Self::Cluster),
         }
     }
 }
