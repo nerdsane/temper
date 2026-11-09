@@ -165,7 +165,6 @@ Every read of a machine goes through `AuthorizedRead::mint`, and a move's answer
 | Row or line | What it waits for | Unit | Route |
 |---|---|---|---|
 | C-03 | a simulator run with bad bundles and corrupt rows | construction-rules | no |
-| C-14, `checks/no-unrun-code/not-yet-run.txt` | a check that runs each line's function, or deleting it | no-unrun-code | no |
 | C-15, `checks/44-admission-out-of-serve` | the serving binary | start-path, admission-binary | yes |
 | S-TENANT-01 | a run with two tenants | two-app-isolation | no |
 | S-LOG-04 | the key store's shell and the control actor | log-schema-and-key-table, deploy-one-node | yes |
@@ -218,7 +217,7 @@ A registry actor holds each value, a move commits only while holding its claim, 
 | `may_go_next` | `MoveMachine`'s delivery, which reads what goes next from it as the explorer does | `messages_land_in_their_senders_log_order`, `checks/49-messages-between-actors` |
 | `ActorScope::actor`, `ActorId::as_str` | `MoveMachine::recovered`, for the name a message's answer comes back to | `refusal_behind_a_success_is_journaled` |
 | `Span::location` | `temper_quint::refusal`, for every refusal's line and column | `checks/49-quint-skin`, which holds each refused file to the line it marks |
-| `field_from_json`, `App::keeps_text_form`, by `key_as_its_type` | `MoveMachine`'s `read_by_its_schema`, for a request's move, and `refused_on_its_route`, which holds a route's move to its form and its path's set to its action's record | `a_move_reads_what_its_app_declares`, `a_wrong_value_moves_nothing`, `a_path_names_its_actions_record` |
+| `field_from_json`, `App::keeps_text_form`, by `key_as_its_type` | `MoveMachine`'s `read_by_its_schema`, for a request's move, and `refused_on_its_route`, which holds a route's move to its form and its path's set to its action's record | `a_move_reads_what_its_app_declares`, `a_wrong_value_moves_nothing`, `an_input_option_takes_what_it_holds`, `a_path_names_its_actions_record`, `a_repeat_is_read_as_it_was_sent` |
 | A binding's `agent_kinds` on `POST /tenants/<id>/issuers` | `temper_api`'s `binding_of`, then `bind_issuer`, then `CallerDoor` reads it to take a verified claim | `a_binding_lists_its_agents_kinds`, `a_kind_comes_from_its_credential_alone` |
 | `read_models::tail_from`, `HandlerTxn::get` | `MoveMachine::run_read` and every actor's start: a read of the end of the log starts there (S-CLUSTER-06) | `checks/83-start-read-idle` |
 | `read_models::rows_of`, by `store_rows_of` | `MoveMachine::append_commit`, for every commit, a platform log's too | `checks/49-one-log-schema`: its structure holds the call right after the commit line, and its fixture holds that a machine's store has what folding the log gives |
