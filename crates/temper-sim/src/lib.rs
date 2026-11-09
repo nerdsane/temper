@@ -42,7 +42,9 @@ pub use temper_host::BundleStore;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::node_task;
-use temper_host::pointers::{Asked, NodeFacts, NodeWork, OpenWork, Pointers, Standing, barrier_key, waiting_key};
+use temper_host::pointers::{
+    Asked, BoardApp, NodeFacts, NodeWork, OpenWork, Pointers, Standing, barrier_key, waiting_key,
+};
 use temper_host::store_said;
 use temper_host::{FollowsGrants, Given};
 use temper_ir::limits::{ACTOR_IDLE_PERIOD, WAKE_SCAN_EVERY};
@@ -954,7 +956,10 @@ impl NodeView<'_> {
     /// The last deploy of the app whose names start with this that this life of this node has passed.
     #[must_use]
     pub fn barrier_passed(&self, app: &str) -> Option<u64> {
-        let key = barrier_key(app);
+        let Ok(RunningScope::Actor(control)) = mint_running(&format!("{app}{CONTROL_ACTOR}")) else {
+            return None;
+        };
+        let key = barrier_key(&BoardApp::of(&control.app()));
         let rows = self.cluster.board_rows(self.id);
         let row = rows.into_iter().find(|(at, _)| *at == key)?;
         position_on_board(&row.1)

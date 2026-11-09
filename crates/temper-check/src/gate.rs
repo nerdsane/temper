@@ -19,6 +19,7 @@ use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
 use temper_ir::verdict_record::{Basis, PinnedTool, RuleVerdict, THIS_RELEASE, VerdictKey, VerdictRecord};
 
 use crate::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
+use crate::evolution::{NOT_CHECKED, compare};
 use crate::loader::{Admitted, BundleFile, LoadRefusal, load};
 use crate::loader_checks::Ceilings;
 use crate::loader_checks::raising::a_move_that_raises;
@@ -172,6 +173,42 @@ fn judge_loaded(app: &App, rule_step: impl FnOnce(&App) -> Judged, last_step: im
     after_the_last(judged, last_step(app))
 }
 
+/// The version a proposal replaces, as its deploy left it: its IR and its hash, which a converter names.
+pub struct Parent<'a> {
+    pub app: &'a App,
+    pub hash: &'a [u8],
+}
+
+/// Why a version whose records strand is refused, though S-EVOLVE-02 sends such records to Quarantine: no pass after
+/// a deploy sends them there yet, and a record left in a state its version does not hold is the silent strand this
+/// step is for (L2-167).
+const STRANDS_REFUSED: &str = "no pass after a deploy sends a stranded record to Quarantine yet, so a version whose stored records would strand is refused";
+
+/// Why a version whose rules differ from its parent's is refused: whether a new rule holds of every state the old
+/// version allows takes the prover over both versions, which has not landed, and a step that can't run fails.
+const RULES_CHANGED: &str = "a rule that is new or changed in this version would have to hold of every state the old version allows, which takes the prover over both versions, and that has not landed";
+
+/// The evolution check of this version against the one it replaces (S-EVOLVE-02): what it compared, or why it refuses,
+/// each line naming the record type, which part of the strand definition it fails and what would fix it (S-EVOLVE-13).
+pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, String> {
+    let compared = compare(parent.app, app, parent.hash);
+    let mut said: Vec<String> = compared.refused.iter().map(|refused| refused.says()).collect();
+    if !compared.strands.is_empty() {
+        said.push(STRANDS_REFUSED.to_string());
+        said.extend(compared.strands.iter().map(|strand| strand.says()));
+    }
+    if app.rules != parent.app.rules {
+        said.push(RULES_CHANGED.to_string());
+    }
+    if !said.is_empty() {
+        return Err(format!("{STORED_RECORDS}: {}", said.join("; ")));
+    }
+    let parent_hash = parent.hash.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    Ok(alloc::vec![format!(
+        "{STORED_RECORDS}: compared with the version of hash {parent_hash}: every status, field, timer and action its records, timers and intents can hold is this version's, no type changes its group or gains a unique key, and its rules are the old version's, which every stored state already met; not checked: {NOT_CHECKED}"
+    )])
+}
+
 /// What the gate makes of these bytes, given its rule step and its last step.
 pub fn judge(
     bundle: &[u8],
@@ -232,6 +269,7 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         sheet: Vec::new(),
         published: Vec::new(),
         stored: None,
+        modules: Vec::new(),
     };
     if let Some(admitted) = &judged.admitted {
         let sheet = policy_sheet(&SheetFacts {
