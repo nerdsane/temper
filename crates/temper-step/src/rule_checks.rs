@@ -440,23 +440,20 @@ impl Reads {
             decreases left.levels(),
         @*/
         {
-            let below = match left.deeper() {
-                Ok(below) => below,
-                Err(_) => {
-                    /*@
-                    proof {
-                        assert forall|expr: Expr| within(*holds, expr, total) implies seen.contains(expr) by {
-                            if !seen.contains(expr) {
-                                let from = choose|from: int| 0 <= from < level@.len() && within(*level@[from], expr, left.levels());
-                                assert(!within(*level@[from], expr, 0));
-                            }
+            let mut next: Vec<&Expr> = Vec::new();
+            let Ok(below) = left.deeper() else {
+                /*@
+                proof {
+                    assert forall|expr: Expr| within(*holds, expr, total) implies seen.contains(expr) by {
+                        if !seen.contains(expr) {
+                            let from = choose|from: int| 0 <= from < level@.len() && within(*level@[from], expr, left.levels());
+                            assert(!within(*level@[from], expr, 0));
                         }
                     }
-                    @*/
-                    break;
                 }
+                @*/
+                break;
             };
-            let mut next: Vec<&Expr> = Vec::new();
             for current in /*@ it: @*/ level.iter()
             /*@
                 invariant
@@ -1044,18 +1041,20 @@ fn inside_one_actor(app: &App, each: &[&Name]) -> Option<Option<Name>> /*@ named
             group matches Some(top) ==> forall|at: int| 0 <= at < it.index@ ==> group_top(*app, *each@[at])@ == top@,
     @*/
     {
-        let root = app.group_root(*record);
+        let root = app.group_root(record);
         /*@ proof { assert(*each@[it.index@ as int] == **record); } @*/
-        if let Some(found) = group {
-            if !found.same(root) {
-                /*@
-                proof {
-                    assert(group_top(*app, *each@[0])@ == found@);
-                    assert(group_top(*app, *each@[it.index@ as int])@ != group_top(*app, *each@[0])@);
-                }
-                @*/
-                return None;
+        let differs = match group {
+            Some(found) => !found.same(root),
+            None => false,
+        };
+        if differs {
+            /*@
+            proof {
+                assert(group_top(*app, *each@[0])@ == group.unwrap()@);
+                assert(group_top(*app, *each@[it.index@ as int])@ != group_top(*app, *each@[0])@);
             }
+            @*/
+            return None;
         }
         group = Some(root);
     }
@@ -1107,52 +1106,48 @@ fn plan_of<'a>(app: &App, rule: &'a Rule, depth: &Below) -> Option<CheckPlan<'a>
                 }
             }
             @*/
-            match inside {
-                None => {
-                    /*@
-                    proof {
-                        let (one, other) = choose|one: int, other: int| {
-                            &&& 0 <= one < each@.len()
-                            &&& 0 <= other < each@.len()
-                            &&& group_top(*app, *each@[one])@ != group_top(*app, *each@[other])@
-                        };
-                        assert(reads_type(*holds, levels, (*each@[one])@));
-                        assert(reads_type(*holds, levels, (*each@[other])@));
-                    }
-                    @*/
-                    None
+            let Some(group) = inside else {
+                /*@
+                proof {
+                    let (one, other) = choose|one: int, other: int| {
+                        &&& 0 <= one < each@.len()
+                        &&& 0 <= other < each@.len()
+                        &&& group_top(*app, *each@[one])@ != group_top(*app, *each@[other])@
+                    };
+                    assert(reads_type(*holds, levels, (*each@[one])@));
+                    assert(reads_type(*holds, levels, (*each@[other])@));
                 }
-                Some(group) => {
-                    /*@ let ghost named = group; @*/
-                    /*@
-                    proof {
-                        match named {
-                            Some(top) => {
-                                assert forall|one: Name| reads_type(*holds, levels, one@)
-                                    implies #[trigger] group_top(*app, one)@ == top@ by {
-                                    let at = choose|at: int| 0 <= at < each@.len() && each@[at]@ == one@;
-                                    lemma_gone_up_reads_only_the_name(*app, one, *each@[at], app.records@.len());
-                                }
-                                assert(reads_type(*holds, levels, (*each@[0])@));
-                            },
-                            None => {
-                                assert forall|record: Seq<char>| !reads_type(*holds, levels, record) by {
-                                    if reads_type(*holds, levels, record) {
-                                        let at = choose|at: int| 0 <= at < each@.len() && each@[at]@ == record;
-                                    }
-                                }
-                            },
+                @*/
+                return None;
+            };
+            /*@ let ghost named = group; @*/
+            /*@
+            proof {
+                match named {
+                    Some(top) => {
+                        assert forall|one: Name| reads_type(*holds, levels, one@)
+                            implies #[trigger] group_top(*app, one)@ == top@ by {
+                            let at = choose|at: int| 0 <= at < each@.len() && each@[at]@ == one@;
+                            lemma_gone_up_reads_only_the_name(*app, one, *each@[at], app.records@.len());
                         }
-                    }
-                    @*/
-                    Some(CheckPlan {
-                        rule,
-                        over: CheckOver::NextTables { group },
-                        holds,
-                        reads,
-                    })
+                        assert(reads_type(*holds, levels, (*each@[0])@));
+                    },
+                    None => {
+                        assert forall|record: Seq<char>| !reads_type(*holds, levels, record) by {
+                            if reads_type(*holds, levels, record) {
+                                let at = choose|at: int| 0 <= at < each@.len() && each@[at]@ == record;
+                            }
+                        }
+                    },
                 }
             }
+            @*/
+            Some(CheckPlan {
+                rule,
+                over: CheckOver::NextTables { group },
+                holds,
+                reads,
+            })
         }
         RuleForm::Step { record, holds } => Some(CheckPlan {
             rule,
