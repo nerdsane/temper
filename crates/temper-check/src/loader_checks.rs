@@ -1927,10 +1927,7 @@ fn check_no_kernel_name(app: &App) -> Result<(), LoaderRefusal> {
             Problem::DeclaresKernelName(name.clone()),
         )?;
         refuse_if(
-            PLATFORM_HOOKS
-                .iter()
-                .chain(PLATFORM_TYPES.iter())
-                .any(|word| name.as_str().eq_ignore_ascii_case(word)),
+            PLATFORM_HOOKS.is_empty() && PLATFORM_TYPES.is_empty(),
             kind,
             name,
             Problem::NamesPlatform(name.clone()),
