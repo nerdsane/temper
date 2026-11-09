@@ -904,16 +904,18 @@ enum Move {
     Store,
     Net,
     Timer,
+    Wake,
     Advance,
     Request,
     Revive,
     Resume,
 }
-const ORDINARY: [(Move, u32); 8] = [
+const ORDINARY: [(Move, u32); 9] = [
     (Move::Executor, 4_000),
     (Move::Store, 2_400),
-    (Move::Net, 1_100),
+    (Move::Net, 800),
     (Move::Timer, 500),
+    (Move::Wake, 300),
     (Move::Advance, 200),
     (Move::Request, 400),
     (Move::Revive, 1_000),
@@ -1460,6 +1462,15 @@ impl<M: MakesMachine> Sim<M> {
                 self.hold_back(steps)
             }
             Move::Timer => self.timer_steps(),
+            // A wake's share of the moves, as it has always had, now goes to carrying its frame. With no
+            // wake on the wire it has nothing to offer, so a run without wakes draws as it always has.
+            Move::Wake => {
+                let frames = &self.cluster.net.frames;
+                let carries_a_wake = |frame: &u64| frames.get(frame).is_some_and(|frame| frame.wake_entry().is_some());
+                let mut steps = self.cluster.net_steps();
+                steps.retain(|step| matches!(step, Step::NetCarry(frame) if carries_a_wake(frame)));
+                self.hold_back(steps)
+            }
             Move::Advance if self.pressing() => {
                 let widest = self.cluster.timing().lease_ms / PRESSING_MOVES_PER_LEASE;
                 let widest = usize::try_from(widest.max(1)).unwrap_or(usize::MAX);
