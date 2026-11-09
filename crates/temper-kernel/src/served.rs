@@ -25,9 +25,9 @@ use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_step::TransitionTable;
 
 use crate::commit::{MoveMachine, Serving};
-use crate::control::{NodeHolds, is_control_actor, read_of_its_log, run_control, serving_of_row};
+use crate::control::{CONTROL_ACTOR, NodeHolds, is_control_actor, read_of_its_log, run_control, serving_of_row};
 use crate::policy::MakesDoors;
-use crate::scope::{AppScope, InputError, RunningScope, ScopeHandle, Scoped, ScopedMap};
+use crate::scope::{ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Txn};
 
@@ -247,15 +247,12 @@ impl ServedMachine {
 impl ActorMachine for ServedMachine {
     const STARTS_ON_ITS_FIRST_SNAPSHOT: bool = true;
 
-    fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
-        self.is_control = is_control_actor(Some(&running?));
-        Ok(())
-    }
-
     /// What its node was started with for this actor's app, over anything it was made knowing.
-    fn serves(&mut self, given: &impl FindsTables, app: &ScopeHandle<AppScope>) {
-        self.follows = given.follows(app);
-        if let Some(bundle) = given.held(app) {
+    fn serves(&mut self, given: &impl FindsTables, actor: &ScopeHandle<ActorScope>) {
+        let app = actor.app();
+        self.is_control = actor.scope().actor().as_str() == CONTROL_ACTOR;
+        self.follows = given.follows(&app);
+        if let Some(bundle) = given.held(&app) {
             self.holds = Some(bundle.holds());
             let loaded = bundle.clone().machine();
             self.unreadable = loaded.as_ref().err().copied();

@@ -26,11 +26,7 @@ pub mod node_task;
 pub mod pointers;
 
 /// A machine as the runtime sees it, made by what `M` says.
-pub struct Hosted<M: temper_kernel::MakesMachine> {
-    machine: M::Machine,
-    /// What its node can find of its app's bundles, which each of its moves may come to need.
-    of_its_app: OfItsApp,
-}
+pub struct Hosted<M: temper_kernel::MakesMachine>(M::Machine);
 
 /// Where a node finds a bundle it was not started with: a store only admission writes to (C-15). It holds where that is,
 /// and how the node's program reads it, and nothing it read.
@@ -93,46 +89,6 @@ impl FindsTables for Given {
 
     fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
         let held = self.bundles.table_held(app, bundle);
-        held.or_else(|| table_in(self.store.as_ref(), app, bundle))
-    }
-}
-
-/// What an actor keeps of what its node was started with: its own app's bundles and where to find others, and nothing of
-/// any other app's. An actor no handle names keeps nothing.
-#[derive(Debug, Default)]
-struct OfItsApp {
-    held: NodeBundles,
-    store: Option<BundleStore>,
-}
-
-impl OfItsApp {
-    fn of(given: &Given, running: &Result<RunningScope, InputError>) -> Self {
-        let Ok(RunningScope::Actor(actor)) = running else {
-            return Self::default();
-        };
-        let app = actor.app();
-        let mut held = NodeBundles::default();
-        if let Some(bundle) = given.bundles.of_app(&app) {
-            held.hold(&app, bundle.clone());
-        }
-        Self {
-            held,
-            store: given.store.clone(),
-        }
-    }
-}
-
-impl FindsTables for OfItsApp {
-    fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
-        self.held.of_app(app)
-    }
-
-    fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
-        self.store.is_some() || self.held.holds_others(app)
-    }
-
-    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
-        let held = self.held.table_held(app, bundle);
         held.or_else(|| table_in(self.store.as_ref(), app, bundle))
     }
 }
@@ -280,7 +236,7 @@ pub(crate) fn told_what_it_serves(
     running: &Result<RunningScope, InputError>,
 ) {
     if let Ok(RunningScope::Actor(actor)) = running {
-        machine.serves(given, &actor.app());
+        machine.serves(given, actor);
     }
 }
 
@@ -292,7 +248,6 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         let mut machine = M::machine();
         let mut txn = HandlerTxn::new(ctx);
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
-        let of_its_app = OfItsApp::of(given, &txn.scope);
         told_what_it_serves(&mut machine, given, &txn.scope);
         // The node wakes this once what it waits for is there. Past the runtime's limit on a hook, it gives up.
         poll_fn(|waiting| {
@@ -318,29 +273,26 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             .map_err(|why| why.word().to_owned())?;
         let read = starting.read;
         machine.started_on(read);
-        Ok(Self {
-            machine,
-            of_its_app,
-        })
+        Ok(Self(machine))
     }
     /// What this start's read through the read door came to, which is what its node reports it by.
     fn said_at_start(&self) -> Vec<u8> {
-        match self.machine.read_at_start() {
-            Ok(read) => said_at_start(read, self.machine.read_by_start()),
+        match self.0.read_at_start() {
+            Ok(read) => said_at_start(read, self.0.read_by_start()),
             Err(why) => why.word().as_bytes().to_vec(),
         }
     }
-    async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
+    async fn handle(&mut self, given: &Given, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         let mut txn = HandlerTxn::new(ctx);
-        following_the_pointer(&mut self.machine, &self.of_its_app, &txn).map_err(|e| e.0)?;
-        let on_node = self.machine.handle_on_node(&message, &self.of_its_app, &mut txn);
+        following_the_pointer(&mut self.0, given, &txn).map_err(|e| e.0)?;
+        let on_node = self.0.handle_on_node(&message, given, &mut txn);
         let replied = match on_node {
             Some(replied) => replied,
-            None => self.machine.handle(&message, &mut txn),
+            None => self.0.handle(&message, &mut txn),
         };
         replied.map_err(|e| e.0)
     }
-    async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
+    async fn on_timer(&mut self, given: &Given, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = DueTimer {
             name: timer.name,
             deadline_ms: timer.deadline_ms,
@@ -348,10 +300,10 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             payload: timer.payload,
         };
         let mut txn = HandlerTxn::new(ctx);
-        following_the_pointer(&mut self.machine, &self.of_its_app, &txn).map_err(|e| e.0)?;
-        self.machine.on_timer(&timer, &mut txn).map_err(|e| e.0)
+        following_the_pointer(&mut self.0, given, &txn).map_err(|e| e.0)?;
+        self.0.on_timer(&timer, &mut txn).map_err(|e| e.0)
     }
-    async fn on_give_up(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
+    async fn on_give_up(&mut self, given: &Given, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = DueTimer {
             name: timer.name,
             deadline_ms: timer.deadline_ms,
@@ -359,8 +311,8 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             payload: timer.payload,
         };
         let mut txn = HandlerTxn::new(ctx);
-        following_the_pointer(&mut self.machine, &self.of_its_app, &txn).map_err(|e| e.0)?;
-        let journaled = self.machine.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
+        following_the_pointer(&mut self.0, given, &txn).map_err(|e| e.0)?;
+        let journaled = self.0.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
         if journaled {
             txn.ctx.forget_give_up(&timer.name)?;
         }

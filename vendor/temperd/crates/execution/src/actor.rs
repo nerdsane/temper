@@ -33,23 +33,34 @@ pub trait Actor: Send + Sized + 'static {
     /// take effect together, and only if this returns `Ok`.
     fn handle(
         &mut self,
+        given: &Self::Given,
         message: Vec<u8>,
         ctx: &mut Ctx,
     ) -> impl Future<Output = Result<Vec<u8>>> + Send;
     /// Run a due timer. An error rolls its changes back and spends a retry. The timer runs at
     /// least once, so it may run again after a crash.
-    fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> impl Future<Output = Result> + Send {
+    fn on_timer(
+        &mut self,
+        given: &Self::Given,
+        ctx: &mut Ctx,
+        timer: Timer,
+    ) -> impl Future<Output = Result> + Send {
         async move {
-            let _ = (ctx, timer);
+            let _ = (given, ctx, timer);
             Err("this actor has no timer handler".to_owned())
         }
     }
     /// A timer has spent its retries, and this is the actor's word of it, at least once. A row under
     /// `GAVE_UP_PREFIX` names the timer until the actor calls [`Ctx::forget_give_up`]. An error rolls
     /// its changes back, and this runs again after the backoff, since nothing has ended the timer yet.
-    fn on_give_up(&mut self, ctx: &mut Ctx, timer: Timer) -> impl Future<Output = Result> + Send {
+    fn on_give_up(
+        &mut self,
+        given: &Self::Given,
+        ctx: &mut Ctx,
+        timer: Timer,
+    ) -> impl Future<Output = Result> + Send {
         async move {
-            let _ = (ctx, timer);
+            let _ = (given, ctx, timer);
             Ok(())
         }
     }

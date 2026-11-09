@@ -1151,10 +1151,11 @@ impl<A: Actor> Executor<A> {
         let body = message.body;
         let name = actor.clone();
         let board = self.board.clone();
+        let given = self.given.clone();
         // Taking the lock for `begin` may wait, so this happens on the handler's own thread.
         let handler = spawn::task(&self.handlers(), async move {
             slot.begin().map_err(Stopped::CouldNotBegin)?;
-            run::start(instance, body, Ctx::handler(name, epoch, slot, board))
+            run::start(instance, given, body, Ctx::handler(name, epoch, slot, board))
                 .await
                 .map_err(Stopped::Panicked)
         });
@@ -1226,6 +1227,7 @@ impl<A: Actor> Executor<A> {
         let chosen: Arc<Mutex<Option<temperd_execution::Firing>>> = Arc::default();
         let choosing = chosen.clone();
         let board = self.board.clone();
+        let given = self.given.clone();
         let handler = spawn::task(&self.handlers(), async move {
             let row = run::begin_firing(&slot, now_ms).map_err(Stopped::CouldNotBegin)?;
             let Some(row) = row else {
@@ -1238,7 +1240,7 @@ impl<A: Actor> Executor<A> {
                     generation: row.generation,
                 });
             }
-            run::fire(instance, row, Ctx::handler(name, epoch, slot, board))
+            run::fire(instance, given, row, Ctx::handler(name, epoch, slot, board))
                 .await
                 .map(Firing::Ran)
                 .map_err(Stopped::Panicked)

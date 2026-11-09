@@ -44,7 +44,7 @@ pub mod status;
 use alloc::{string::String, vec::Vec};
 
 use crate::policy::MakesDoors;
-use crate::scope::{AppScope, InputError, RunningScope, ScopeHandle};
+use crate::scope::{ActorScope, InputError, RunningScope, ScopeHandle};
 use crate::start::{ReadAnswer, StartFailure, StartRead};
 
 /// Why a machine or its transaction could not go on. The run's changes roll back.
@@ -143,7 +143,7 @@ pub trait ActorMachine {
     }
     /// Told, before it starts, what its node holds of this actor's app. Most machines were made knowing what they serve,
     /// and have no use for it.
-    fn serves(&mut self, _given: &impl served::FindsTables, _app: &ScopeHandle<AppScope>) {}
+    fn serves(&mut self, _given: &impl served::FindsTables, _actor: &ScopeHandle<ActorScope>) {}
     /// Whether this holder knows what it serves under. Until it does its start hook waits, and it serves nothing. A
     /// machine that says no has told its node what it waits for.
     fn can_serve(&mut self, _txn: &mut impl OnNode) -> bool {

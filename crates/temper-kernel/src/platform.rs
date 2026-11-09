@@ -49,7 +49,7 @@ use crate::log::{Reader, commit_rows, feed, put_count, put_text, read_value, wri
 use crate::outside::OutsideChange;
 use crate::policy::MakesDoors;
 pub use crate::presentation::is_a_key_set;
-use crate::scope::{AppScope, RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
+use crate::scope::{ActorScope, RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
 use crate::served::{FindsTables, ServedMachine};
 use crate::start::{NothingStored, ReadAnswer, StartFailure, StartRead};
 use crate::{ActorMachine, DueTimer, MachineError, OnNode, Txn};
@@ -1650,9 +1650,9 @@ impl ActorMachine for PlatformMachine {
         Ok((!nothing.wrote).then_some(reply))
     }
 
-    fn serves(&mut self, given: &impl FindsTables, app: &ScopeHandle<AppScope>) {
+    fn serves(&mut self, given: &impl FindsTables, actor: &ScopeHandle<ActorScope>) {
         if let Some(machine) = self.of_an_app() {
-            machine.serves(given, app);
+            machine.serves(given, actor);
         }
     }
 
