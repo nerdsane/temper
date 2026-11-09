@@ -1020,17 +1020,7 @@ impl LogSoFar {
             for written in &commit.written {
                 log.records = log
                     .records
-                    .with_stored(&written.record, &written.id, {
-                        let mut fields = under_this_bundle(app, written);
-                        if let Some(action) = app.action(&commit.action) {
-                            for effect in &action.effects {
-                                if let temper_ir::kinds::action::Effect::Set { field, value: temper_ir::kinds::expr::Expr::Variant { name, payload: None }, .. } = effect {
-                                    fields.insert(field.clone(), Value::Sum { variant: name.clone(), payload: None });
-                                }
-                            }
-                        }
-                        fields
-                    });
+                    .with_stored(&written.record, &written.id, under_this_bundle(app, written));
                 log.wrote
                     .insert((written.record.clone(), written.id.clone()), commit.position);
             }
