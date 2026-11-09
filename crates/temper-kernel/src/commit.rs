@@ -2193,6 +2193,29 @@ pub(crate) fn read_that_did_not_answer(
     Err(StartFailure::of_store(&[why]))
 }
 
+/// Every commit of this actor's log, as the transaction sees it.
+pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, MachineError> {
+    let rows = commit_rows(txn)?;
+    rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect()
+}
+
+/// One move of an app's control actor, by the one line every commit is appended by. It writes nothing of the app's
+/// records, and runs under what the pointer named before it.
+pub(crate) fn append_control_move(
+    request: &MoveRequest,
+    cause: Cause,
+    at: (&Serving, u64),
+    commit_time: Time,
+    written: Vec<WrittenRecord>,
+    txn: &mut impl Txn,
+) -> Result<(), MachineError> {
+    let cause = CommitCause::Move(cause);
+    let mut stored = Stored::at(request.commit_key(cause), commit_time, None);
+    stored.written = written;
+    MoveMachine::append_commit(at.0, request, cause, at.1, stored, txn)?;
+    Ok(())
+}
+
 /// One move of a platform log (S-LOG-11), a caller's request, by the one line every commit is appended by. A
 /// platform log runs under no bundle and no control actor, so its commits name neither.
 pub(crate) fn append_platform_move(
@@ -2223,7 +2246,7 @@ pub(crate) fn platform_principal() -> Principal {
 
 /// What a commit the kernel makes on its own asks for: no action of an app and no record, as the platform. Its
 /// key is a digest of its cause, which the machine stores.
-fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
+pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
     Ok(MoveRequest {
         action: Name::parse(KERNEL_COMMIT_ACTION)?,
         record: OpaqueId::new(String::new()),

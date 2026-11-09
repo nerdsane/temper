@@ -22,6 +22,8 @@ mod kernel_app_input;
 mod kernel_commit_core;
 #[path = "../../../scenarios/kernel/confirmed-outcomes/mod.rs"]
 mod kernel_confirmed_outcomes;
+#[path = "../../../scenarios/kernel/deploy-one-node/mod.rs"]
+mod kernel_deploy_one_node;
 #[path = "../../../scenarios/kernel/idempotent-retries/mod.rs"]
 mod kernel_idempotent_retries;
 #[path = "../../../scenarios/kernel/messages-between-actors/mod.rs"]
@@ -87,6 +89,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_commit_core::SCENARIOS)
         .chain(verify_one_meaning::SCENARIOS)
         .chain(kernel_confirmed_outcomes::SCENARIOS)
+        .chain(kernel_deploy_one_node::SCENARIOS)
         .chain(auth_caller_identity::SCENARIOS)
         .chain(kernel_idempotent_retries::SCENARIOS)
         .chain(kernel_outside_effects::SCENARIOS)
