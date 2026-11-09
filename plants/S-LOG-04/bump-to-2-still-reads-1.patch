@@ -1,0 +1,27 @@
+check: 49-one-log-schema
+why: S-LOG-04: the schema goes to version 2 and its reader still takes version 1, so two formats are live under one schema.
+
+diff --git a/crates/temper-kernel/src/log.rs b/crates/temper-kernel/src/log.rs
+index c833aefa..52b7c2f7 100644
+--- a/crates/temper-kernel/src/log.rs
++++ b/crates/temper-kernel/src/log.rs
+@@ -21,7 +21,7 @@ use crate::{MachineError, Row, Txn};
+ /// The version of the log's one schema (S-LOG-04), the first thing in every commit row. A row of any other
+ /// version is refused, never read as this one. Every actor's log holds this form, a kernel-run actor's and a
+ /// platform log's too, and what else a change needs goes in it, so there is never a second format to replay.
+-pub const LOG_SCHEMA_VERSION: &[u8] = b"1";
++pub const LOG_SCHEMA_VERSION: &[u8] = b"2";
+ 
+ /// Every commit row's key starts with this, and sorts by position after it. It is not `log/`, since
+ /// the pinned runtime's replay, which the simulator reads a stored file with, takes a row under `log/`
+@@ -230,7 +230,9 @@ impl<'a> Reader<'a> {
+     pub(crate) fn schema_version(&mut self) -> Result<(), InputError> {
+         let mut ours = Vec::new();
+         put_schema_version(&mut ours);
+-        if self.bytes.get(self.at..).is_some_and(|rest| rest.starts_with(&ours)) {
++        let mut last = Vec::new();
++        put_bytes(b"1", &mut last);
++        if self.bytes.get(self.at..).is_some_and(|rest| rest.starts_with(&ours) || rest.starts_with(&last)) {
+             self.at = self.at.saturating_add(ours.len());
+             Ok(())
+         } else {
