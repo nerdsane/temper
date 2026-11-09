@@ -6,9 +6,9 @@
 pub mod explore_app;
 pub mod gate;
 pub mod modules;
-pub mod review;
 pub mod mutation;
 pub mod proof_budget;
+pub mod review;
 pub mod rules;
 pub mod solvers;
 pub mod store;

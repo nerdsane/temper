@@ -1,7 +1,7 @@
 //! What a module may import (S-MODULE-01), from the one crate the compiler and the host share, read for a contract's form.
 
-pub use temper_module_engine::{DEBUG_MESSAGE, DOOR_CALL, Form, ImportRefused};
 use temper_ir::kinds::module::ModuleForm;
+pub use temper_module_engine::{DEBUG_MESSAGE, DOOR_CALL, Form, ImportRefused};
 use wasmtime::Engine;
 use wasmtime::component::Component;
 

@@ -26,16 +26,15 @@ use temper_ir::values::{Name, Type, Value};
 pub use temper_kernel::module_call::FailedCall;
 use temper_kernel::module_call::{CallLimits, DeclaredInputs, ModuleEnded};
 use temper_kernel::scope::{AppScope, Scoped};
+pub use temper_module_engine::ENGINE_PIN;
 use temper_module_load::{NotLoaded, load_what_was_named};
 use wasmtime::component::{InstancePre, Linker, Val, WasmList};
-pub use temper_module_engine::ENGINE_PIN;
 use wasmtime::{Config, Engine, ResourceLimiter, Store, StoreContextMut, Trap};
 
 use crate::imports::{DEBUG_MESSAGE, ImportRefused};
 
 /// What a component exports for the kernel to call.
 pub const THE_CALL: &str = "call";
-
 
 /// Why a host could not be made, a component not read, or not linked. Each is a refusal of the module, never a call.
 #[derive(Clone, Debug, PartialEq, Eq)]

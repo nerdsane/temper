@@ -41,7 +41,12 @@ const fn admission(name: &'static str, version: &'static str, sha256: &'static s
     }
 }
 
-const fn beside_verus(name: &'static str, file: &'static str, version: &'static str, sha256: &'static str) -> LockedTool {
+const fn beside_verus(
+    name: &'static str,
+    file: &'static str,
+    version: &'static str,
+    sha256: &'static str,
+) -> LockedTool {
     LockedTool {
         name,
         version,
@@ -94,11 +99,7 @@ pub const LOCK: &[LockedTool] = &[
     // compiler to latest". It is the build `tools/module-compile/pinned.sh` makes of this tree, installed by this name, and
     // `checks/49-module-compile-pinned` holds this row to what that build of the tree comes to, so the row moves whenever the
     // tool, what it links or the toolchain does.
-    admission(
-        "module_compile",
-        "0.1.0",
-        "MODULE_COMPILE_SHA256",
-    ),
+    admission("module_compile", "0.1.0", "MODULE_COMPILE_SHA256"),
     admission(
         "rustc",
         "1.99.1",
@@ -209,10 +210,16 @@ pub fn compare_with_path() -> Result<Vec<Resolved>, ToolRefusal> {
             compare(row, path)
         })
         .collect::<Result<_, _>>()?;
-    let verus = resolved.iter().find(|one| one.row.name == "verus").map(|one| one.path.clone());
+    let verus = resolved
+        .iter()
+        .find(|one| one.row.name == "verus")
+        .map(|one| one.path.clone());
     for row in LOCK {
         if let UsedBy::BesideVerus(file) = row.used_by {
-            let beside = verus.as_deref().and_then(|path| path.rsplit_once('/')).map(|(directory, _)| directory);
+            let beside = verus
+                .as_deref()
+                .and_then(|path| path.rsplit_once('/'))
+                .map(|(directory, _)| directory);
             let beside = beside.ok_or(ToolRefusal::NotOnPath { tool: row.name })?;
             resolved.push(compare(row, format!("{beside}/{file}"))?);
         }

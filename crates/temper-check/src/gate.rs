@@ -1,7 +1,8 @@
 //! The install gate's steps, in order (S-VERIFY-01), and the bundle's hash. Until a step's unit lands, the gate
 //! admits nothing it can't check: a new version over stored records is refused at its proposal, since this reads no
-//! host state (S-VERIFY-07). A step that only adds refusals joins when it lands. Each step that lands takes its place
-//! here, and the verdict's basis names every step not run.
+//! host state (S-VERIFY-07), so the evolution check here is the one for a first version, which compares nothing and says
+//! so. A step that only adds refusals joins when it lands. Each step that lands takes its place here, and the verdict's
+//! basis names every step not run.
 
 //!
 //! What a gate decides of a bundle with no tool is here, in the core, and what takes tools is `temper-admission`'s,
@@ -53,6 +54,12 @@ const MODULE_SOURCE: &str = ".rs";
 const NO_REVIEWER: &str = "no reviewer is configured, and a bundle with modules needs a pass on each";
 /// Why a bundle the loader took is refused all the same: nothing could serve it.
 const NO_STORED_FORM: &str = "its IR has no canonical bytes for a node to serve";
+/// What the evolution check compared for a first version, which is every bundle that reaches this gate today: a proposal
+/// over a deployed pointer is refused at its route, `new_version_not_checked_yet`, before it gets here; no move commits
+/// while the pointer names no bundle; and a deploy commits only from the parent its proposal named. So no record, timer
+/// or intent of the app is stored, nothing is compared and no log position is read (S-EVOLVE-02, S-VERIFY-07). A version
+/// over stored records keeps stopping at its route until the comparison lands.
+pub const FIRST_VERSION_COMPARED: &str = "the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer and a proposal over one is refused at its route, so no record, timer or intent is stored; read at no log position";
 
 /// A bundle that says it holds several files and doesn't.
 const NOT_A_BUNDLE: &str =
@@ -149,14 +156,30 @@ impl Judged {
     }
 
     /// Past every step that can refuse it today: a first version with no rule and no module has nothing the rules'
-    /// verdicts, the modules' proofs or their review could say. What has not run is named: the evolution check, which
-    /// the proposal stands in for until it lands, and the vacuity and seed checks, which only add refusals.
+    /// verdicts, the modules' proofs or their review could say, and its evolution check compared it with no earlier
+    /// version. What has not run is named: the vacuity and seed checks, which only add refusals.
     fn admitted_with_nothing_to_ask() -> Self {
         Judged {
             refused_at: None,
             rules: Vec::new(),
-            bounds: Vec::new(),
-            steps_not_run: [STORED_RECORDS, VACUITY].map(ToString::to_string).to_vec(),
+            bounds: [FIRST_VERSION_COMPARED].map(ToString::to_string).to_vec(),
+            steps_not_run: [VACUITY].map(ToString::to_string).to_vec(),
+            admitted: None,
+            review: ModuleReviews::default(),
+            modules: Vec::new(),
+        }
+    }
+
+    /// Past the rules' step with every rule admitted, and past the evolution check after it, for a first version, with
+    /// what that compared. What has not run is named: the vacuity and seed checks, which Sesh lets a first version with
+    /// rules and no modules be admitted without while they have not landed (decision 115).
+    pub fn past_the_rules(rules: Vec<RuleVerdict>, mut bounds: Vec<String>) -> Self {
+        bounds.push(FIRST_VERSION_COMPARED.to_string());
+        Judged {
+            refused_at: None,
+            rules,
+            bounds,
+            steps_not_run: [VACUITY].map(ToString::to_string).to_vec(),
             admitted: None,
             review: ModuleReviews::default(),
             modules: Vec::new(),
@@ -311,7 +334,7 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
     };
     let steps_not_run = match refused_at {
         Some(_) => [REVIEW, VACUITY].map(ToString::to_string).to_vec(),
-        None => [STORED_RECORDS, VACUITY].map(ToString::to_string).to_vec(),
+        None => [VACUITY].map(ToString::to_string).to_vec(),
     };
     // A node runs only what passed every step, so a refused bundle names nothing to run.
     let modules = if refused_at.is_none() { compiled } else { Vec::new() };
@@ -352,7 +375,13 @@ pub fn judge_with_modules(bundle: &[u8], rule_step: impl FnOnce(&App) -> Judged,
     };
     match load_bytes(text) {
         Err(Err(why)) => Judged::stopped_at(PARSE, why.to_string()),
-        Err(Ok(refusal)) => Judged::stopped_at(PARSE, format!("{PARSE}: {refusal:?}")),
+        Err(Ok(refusal)) => {
+            let instead = refusal
+                .instead()
+                .map(|instead| format!(": instead, {instead}"))
+                .unwrap_or_default();
+            Judged::stopped_at(PARSE, format!("{PARSE}: {refusal:?}{instead}"))
+        }
         Ok((admitted, sources)) => {
             let judged = judge_loaded(&admitted.ir, &sources, rule_step, steps);
             Judged {

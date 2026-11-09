@@ -38,7 +38,6 @@ pub fn engine_settings() -> Result<Config, String> {
     Ok(settings)
 }
 
-
 /// The kernel's debug-message function: `func(message: list<u8>) -> bool`.
 pub const DEBUG_MESSAGE: &str = "debug-message";
 /// The door's one call function, whose request and reply are generated from the module's contract (S-MODULE-02).

@@ -1148,7 +1148,10 @@ impl ModuleTools for ModuleBuilder {
         let hash = finished.output.trim().to_string();
         let is_a_hash = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
         if finished.code != Some(0) || !is_a_hash {
-            return Err(format!("the module compiler did not compile it: {}", on_one_line(&hash)));
+            return Err(format!(
+                "the module compiler did not compile it: {}",
+                on_one_line(&hash)
+            ));
         }
         Ok(hash)
     }
