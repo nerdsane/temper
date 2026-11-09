@@ -124,7 +124,8 @@ Every read of a machine goes through `AuthorizedRead::mint`, and a move's answer
 | S-WORK-02, `checks/49-a-fire-applies-once` | follow-on delivery | messages-between-actors | yes |
 | S-WORK-01, `checks/49-one-timer-kind` | the machine's own wake-ups | timers, pending-work | yes; no |
 | S-VERIFY-05, `checks/49-one-meaning` | what that check prints as waiting: Cedar's side, corpus apps and stored proofs | one-meaning-cross-checks | no |
-| C-06, C-07, C-11, C-12, C-17, S-WORK-03, `checks/49-core-proofs`, `checks/43-small-checker` | plants, proofs, coverage and a scenario left out, not wiring | core-proofs, kernel-models-on-host, timers | no; S-WORK-03's yes |
+| C-06, C-07, C-11, C-12, C-17, `checks/49-core-proofs`, `checks/43-small-checker` | plants, proofs and coverage, not wiring | core-proofs, kernel-models-on-host | no |
+| S-WORK-03 | its plants, and scenarios for Quarantine's exception, for firing through a deploy and for firing through compaction, not wiring | timers, evolution-check, deploy-one-node, compaction | yes |
 
 ## Wired
 
