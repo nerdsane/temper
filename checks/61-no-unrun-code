@@ -271,7 +271,8 @@ compiler_ran() {
         kind=(--lib)
         [ -f "$dir/src/lib.rs" ] || kind=(--bins)
         one="${crate//-/_}"
-        RUSTC_BOOTSTRAP=1 RUSTC_LOG=rustc_const_eval::interpret=info \
+        # A frame shows in the log when something is said inside it, and a frame's leaving is the least that can be.
+        RUSTC_BOOTSTRAP=1 RUSTC_LOG=rustc_const_eval::interpret::stack=info,rustc_const_eval::interpret::call=info \
             cargo rustc -q --locked -p "$crate" "${kind[@]}" -- -Ztrim-diagnostic-paths=no </dev/null 2>"$work/said-$crate" ||
             { tail -n 5 "$work/said-$crate" >&2; cannot_tell "$crate did not compile for its compiler's log"; }
         sed -nE 's/^ {3,}rustc_const_eval::interpret::stack::frame frame=//p' "$work/said-$crate" |
