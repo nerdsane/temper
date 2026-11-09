@@ -2,6 +2,9 @@
 //!
 //! The simulator cannot say what a gRPC library does, so this does. It stays on one machine with no
 //! AWS credentials, so real S3 and a real network between machines stay untested.
+//!
+//! Each test owns the process, as `scripts/run_tests.py` runs them. Beside each other in one process
+//! they clear each other's counts of what started, and most fail with "the handler did not start".
 mod common;
 
 use common::{Authority, Proxy, proxies};
@@ -263,7 +266,7 @@ impl Node {
             } => {
                 self.ended.insert(message, result);
             }
-            Event::Stopped(_) | Event::HandedOff(_) => {}
+            Event::Stopped(_) | Event::HandedOff(_) | Event::StartEnded { .. } => {}
             other => panic!("Messaging should have taken this: {other:?}"),
         }
     }
