@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, exit};
 use std::{env, fs};
 
-use temper_ir::hash::sha256;
+use temper_ir::hash::{Hash, sha256};
 use temper_ir::kinds::App;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::Policy;
@@ -72,7 +72,7 @@ fn input() -> DeclaredInputs {
 }
 
 /// What this other engine compiles the module to, under the hash of what it wrote.
-fn from_another_engine(program: &Path, differs_by: &str, built: &Path) -> (Vec<u8>, [u8; 32]) {
+fn from_another_engine(program: &Path, differs_by: &str, built: &Path) -> (Vec<u8>, Hash) {
     let (module, artefact) = (built.join("echoes.wat"), built.join(format!("echoes-{differs_by}.cwasm")));
     let wrote = fs::write(&module, ECHOES);
     let ran = wrote.and_then(|()| Command::new(program).args([differs_by]).arg(&module).arg(&artefact).status());
@@ -87,7 +87,7 @@ fn from_another_engine(program: &Path, differs_by: &str, built: &Path) -> (Vec<u
         eprintln!("49-module-load: {why}");
         exit(2);
     });
-    let named = sha256(&bytes).0;
+    let named = sha256(&bytes);
     (bytes, named)
 }
 
@@ -128,7 +128,7 @@ fn run(host: &ModuleHost, compiler: &Compiler, other: &Path, built: &Path, broke
 
     // Bytes a verdict did not name: another artefact's hash, and no hash that means anything.
     let elsewhere = compiler.compile(ECHOES.replace("(i32.const 1)", "(i32.const 1) (nop)").as_bytes());
-    for named in [elsewhere.named, [0; 32]] {
+    for named in [elsewhere.named, Hash([0; 32])] {
         match host.load(&app, &module, &named, &artefact.bytes) {
             Err(LoadRefused::NotWhatWasNamed) => {}
             other => broken.push(format!("an artefact under a hash not its own: {:?}", other.map(|_| "loaded"))),
@@ -149,7 +149,7 @@ fn run(host: &ModuleHost, compiler: &Compiler, other: &Path, built: &Path, broke
 
     // Bytes that are no module, under their own true hash.
     for bytes in [b"no module at all".to_vec(), artefact.bytes[..artefact.bytes.len() / 2].to_vec()] {
-        let named = sha256(&bytes).0;
+        let named = sha256(&bytes);
         match host.load(&app, &module, &named, &bytes) {
             Err(LoadRefused::WrongEngine(_)) => {}
             other => broken.push(format!("bytes that are no module: {:?}", other.map(|_| "loaded"))),
