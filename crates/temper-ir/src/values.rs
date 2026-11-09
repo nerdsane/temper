@@ -933,6 +933,7 @@ impl Int {
             self.is_well(),
         ensures
             has_no_leading_zero(self.magnitude_is()),
+            self.below_zero() ==> self.magnitude_is().len() > 0,
             self.number() == (if self.below_zero() { -(magnitude_of(self.magnitude_is()) as int) } else { magnitude_of(self.magnitude_is()) as int }),
     {
     }
@@ -1045,6 +1046,17 @@ impl Int {
     ~*/ {
         let negative = negative && !magnitude.is_empty();
         Self { negative, magnitude }
+    }
+
+    /// Whether it is in the one form each number has, which is how a number is made and read back.
+    pub fn in_its_one_form(&self) -> bool /*~ named well ~*/
+    /*~ ensures well == self.is_well(), ~*/ {
+        let leading = self.magnitude.first();
+        let no_zero_in_front = match leading {
+            Some(byte) => *byte != 0,
+            None => true,
+        };
+        no_zero_in_front && (!self.negative || !self.magnitude.is_empty())
     }
 
     pub fn is_negative(&self) -> bool /*~ named below ~*/
