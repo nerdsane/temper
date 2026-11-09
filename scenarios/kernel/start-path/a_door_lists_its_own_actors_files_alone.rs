@@ -66,14 +66,17 @@ fn script(run: &mut Script) -> Result<(), Failure> {
         ));
     }
 
-    // The same with the seed's faults going on around the door.
+    // The same with the seed's faults going on around the door, and the neighbours at work under them. Each neighbour
+    // has its files before the faults' stretches begin, as `real` has in `a_read_of_nothing_claims_nothing`.
+    for at in 0..ROUNDS {
+        beside_a_neighbour_with_files(run, &format!("alone-{at}"))?;
+    }
     for at in 0..ROUNDS {
         let actor = format!("alone-{at}");
         run.heard.sends(Request {
             actor: neighbour_of(&actor),
             body: move_of("Note", &neighbour_of(&actor), &format!("work-{at}")),
         });
-        beside_a_neighbour_with_files(run, &actor)?;
         run.sim.run(&mut run.heard)?;
         read_is_absent(run, &actor, "a read under faults")?;
     }
