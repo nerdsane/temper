@@ -30,6 +30,7 @@ pub mod read;
 pub mod read_models;
 pub mod scope;
 pub mod seal;
+pub mod served;
 pub mod start;
 
 use alloc::{string::String, vec::Vec};
@@ -97,6 +98,9 @@ pub trait ActorMachine {
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         running.map(drop).map_err(MachineError::from)
     }
+    /// Told, before it starts, what its node was started with for this actor's app, if anything. Most machines were
+    /// made knowing what they serve, and have no use for it.
+    fn serves(&mut self, _bundle: Option<&served::HeldBundle>) {}
     /// Runs before this holder serves anything, with what a restore gave it.
     fn start(&mut self, _txn: &mut impl Txn) -> Result<(), MachineError> {
         Ok(())
