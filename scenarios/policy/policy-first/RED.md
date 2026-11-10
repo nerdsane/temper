@@ -45,3 +45,9 @@ Sesh, decision 134: "I think it gets the person's roles." `an_agent_holds_its_pe
 
 scenario=an_agent_holds_its_persons_grants seed=0 commit=aa58edbbd3b2520fa2080b1d0878db7a5bf23e98 assertion=transition 46: agent-of-fay acting for Some("fay") moving File on c339 must apply, and it answered Some(Refused { reason: PolicyRefused })
 scenario=an_agent_holds_its_persons_grants seed=1 commit=aa58edbbd3b2520fa2080b1d0878db7a5bf23e98 assertion=transition 46: agent-of-fay acting for Some("fay") moving File on c379 must apply, and it answered Some(Refused { reason: PolicyRefused })
+
+Sesh, decision 164 (d): "Everything an owner can". `an_owners_agent_does_all_an_owner_does` asks that an agent acting for an app's owner give and take a role and change the owners on the app's control actor, each recorded as the agent's act for that owner. At the commit below the control actor's `is_owner` takes only a person, so the agent's first grant is refused.
+
+scenario=an_owners_agent_does_all_an_owner_does seed=0 commit=920fae6a2f7a9de6e295811dfd753bf842dfd875 assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
+scenario=an_owners_agent_does_all_an_owner_does seed=1 commit=920fae6a2f7a9de6e295811dfd753bf842dfd875 assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
+scenario=an_owners_agent_does_all_an_owner_does seed=2 commit=920fae6a2f7a9de6e295811dfd753bf842dfd875 assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
