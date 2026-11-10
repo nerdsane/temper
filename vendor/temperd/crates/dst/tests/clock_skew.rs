@@ -21,7 +21,11 @@ fn a_skew_past_the_largest_signed_wall_is_counted_and_comes_back() -> Result {
     assert_eq!(wall(&c, 1)?, before + i64::MAX.unsigned_abs());
 
     c.step(Step::SkewWall(1, -i64::MAX))?;
-    assert_eq!(wall(&c, 1)?, before, "a skew back by as much brings the clock back");
+    assert_eq!(
+        wall(&c, 1)?,
+        before,
+        "a skew back by as much brings the clock back"
+    );
     Ok(())
 }
 
@@ -35,6 +39,10 @@ fn a_wall_clock_at_the_top_of_its_range_stays_there() -> Result {
     assert_eq!(wall(&c, 1)?, u64::MAX);
 
     c.step(Step::Advance(1))?;
-    assert_eq!(wall(&c, 1)?, u64::MAX, "time passing does not wrap the clock round to zero");
+    assert_eq!(
+        wall(&c, 1)?,
+        u64::MAX,
+        "time passing does not wrap the clock round to zero"
+    );
     Ok(())
 }
