@@ -826,12 +826,12 @@ fn one_reconcile_is_queued_at_a_time() {
         vec![Effect::Reconcile(activation(8))]
     );
     assert!(r.commit(8, later, Some(&current)).is_empty());
-    assert!(
+    assert_eq!(
         r.step(Event::WakeArrived {
             actor: "account-42".into(),
             entry: current.clone(),
-        })
-        .is_empty()
+        }),
+        vec![Effect::WakeTaken("account-42".into())]
     );
     // Its run reaches the end and moves the entry. The next one can queue.
     r.step(Event::Plan {
@@ -904,8 +904,14 @@ fn a_wake_from_the_current_entry_applies_the_rules_and_repeats_change_nothing() 
         actor: "account-42".into(),
         entry: current,
     };
-    assert_eq!(r.step(wake.clone()), vec![Effect::Reconcile(activation(7))]);
-    assert!(r.step(wake).is_empty());
+    assert_eq!(
+        r.step(wake.clone()),
+        vec![
+            Effect::Reconcile(activation(7)),
+            Effect::WakeTaken("account-42".into())
+        ]
+    );
+    assert_eq!(r.step(wake), vec![Effect::WakeTaken("account-42".into())]);
 }
 
 #[test]
@@ -919,7 +925,13 @@ fn a_wake_from_a_due_current_entry_says_the_timer_is_due() {
         actor: "account-42".into(),
         entry: current,
     });
-    assert_eq!(effects, vec![Effect::Due(activation(7))]);
+    assert_eq!(
+        effects,
+        vec![
+            Effect::Due(activation(7)),
+            Effect::WakeTaken("account-42".into())
+        ]
+    );
 }
 
 #[test]
@@ -933,10 +945,13 @@ fn a_wake_from_any_other_entry_queues_a_cleanup() {
             actor: "account-42".into(),
             entry: orphan.clone(),
         }),
-        vec![Effect::Cleanup {
-            activation: activation(7),
-            entry: orphan,
-        }],
+        vec![
+            Effect::Cleanup {
+                activation: activation(7),
+                entry: orphan,
+            },
+            Effect::WakeTaken("account-42".into()),
+        ],
         "the run decides, because a commit naming this entry may be open"
     );
 }
@@ -959,12 +974,36 @@ fn a_wake_for_an_unloaded_actor_loads_it_and_then_applies_the_rules() {
         vec![
             Effect::Due(activation(8)),
             Effect::Due(activation(8)),
+            Effect::WakeTaken("account-42".into()),
             Effect::Cleanup {
                 activation: activation(8),
                 entry: orphan,
             },
+            Effect::WakeTaken("account-42".into()),
         ]
     );
+}
+
+#[test]
+fn a_wake_before_the_lease_is_ready_says_it_was_dropped() {
+    let mut r = Rig::new();
+    let effects = r.step(Event::WakeArrived {
+        actor: "account-42".into(),
+        entry: key(NINE, 7, 1),
+    });
+    assert_eq!(effects, vec![Effect::WakeDropped("account-42".into())]);
+}
+
+#[test]
+fn a_wake_that_reaches_a_loaded_actor_says_so() {
+    let current = key(NINE, 7, 1);
+    let mut r = Rig::live();
+    r.load(7, Some(NINE + 600_000), Some(&current));
+    let effects = r.step(Event::WakeArrived {
+        actor: "account-42".into(),
+        entry: current,
+    });
+    assert!(effects.contains(&Effect::WakeTaken("account-42".into())));
 }
 
 #[test]
