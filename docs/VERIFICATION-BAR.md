@@ -28,6 +28,26 @@ To run them again:
 
 ### What ran, on one core and on eight
 
+**One core, after the search's memo and store changes (10 November, a quieter workspace).**
+- Where and when: workspace-temper-v2-8, held from new runs from 01:30 to 01:34 UTC.
+- How: each run pinned to one core with `taskset`; ours, Stateright and TLC (1 worker) one after another, so each saw the same load; least of 3, in seconds, the 1-minute load range beside each row.
+- Ours: main with bfcc245a8's four changes and the `calls-plain` shape (`fb4b9d5c4`), built on that workspace.
+- Every tool reached the same states on each shape.
+- tpp and tla-ts weren't run this time; their last numbers are in the next table.
+
+| | Ours | Stateright | TLC, 1 worker | Load |
+|---|---|---|---|---|
+| `registry:8` | 0.389 | 0.512 | 4.919 | 5.3 to 5.7 |
+| `shop:3:3` | 1.223 | 1.445 | 3.450 | 4.3 to 5.1 |
+| `shop:4:2` | 6.333 | 7.041 | 7.619 | 2.9 to 4.5 |
+| `calls-plain:3:3` | 2.535 | 5.395 | 26.117 | 2.3 to 2.9 |
+| `calls:3:3`, with sentences | 6.361 | 5.390 | | 1.8 to 2.0 |
+
+- `calls-plain` is the calls machine with no sentence on a refused send. It's the like for like with Stateright and TLC, which keep no run of a refused send.
+- `calls` with sentences (`journal_only`) has the search keep and replay a run for every one of its 1.41 million refused sends, for the report. Only the explorer's own fixtures set `journal_only`: no app's search does (`docs/NOT-WIRED.md`). So no real app pays that, and the row counts work Stateright doesn't do.
+- What changed since the table below: the move memo looks up by the records part's number first (`4a51a83de`); the store compares a state with a slice's own equality (`a2e4cc77a`); a working table's shard is picked by the hash's high byte, as its bucket was by the low bits (`5590beaec`); and a move's input is shared (`2de3638aa`). On `shop:3:3` that is 31% fewer instructions per generated state, with every count unchanged.
+- Many cores: the threaded search (`explorer-speed`, merged with main and made to start no threads on a small level) is held for Sesh's words under LANDING.md rule 7, as it changes files under `checks/`.
+
 **On a workspace, loaded host.** workspace-temper-v2-8, 16 CPUs, a Xeon at 2.5 GHz with about half the laptop's speed on one core,
 22:18 to 22:30 UTC on 9 November, held from new runs while older ones finished, so its 1-minute load was 3.5 to 8.6 throughout. Each
 cell is the least of 3 runs, in seconds, with the load at that run's start beside it; every run reached the states below. Main's search
