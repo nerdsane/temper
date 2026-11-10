@@ -1732,10 +1732,7 @@ impl<M: MakesMachine> Sim<M> {
         let name = runtime_name(actor);
         let has_files = self.door_lists(from, &name, scenario)?;
         // The door reads its node's own clock, as a real node's reads `Node::now_ms` and a handler here reads its node's.
-        let now_ms = self
-            .cluster
-            .now_on(from)
-            .map_or_else(|| self.cluster.elapsed_ms(), |now| now.wall_ms);
+        let now_ms = self.wall_on(from);
         let on_board = |key: &[u8]| self.cluster.board_get(from, key);
         // The door is the node's, so what it decides under is what that life of the node was started with.
         let given = self.cluster.given_of(from);
@@ -3133,13 +3130,14 @@ impl<M: MakesMachine> Sim<M> {
         went
     }
     fn a_start_turn_on_each_node(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
-        let now_ms = self.cluster.elapsed_ms();
         for (node, reply) in std::mem::take(&mut self.start_replies) {
+            let now_ms = self.wall_on(node);
             if let Some(starts) = self.starts.get_mut(&node) {
                 starts.heard(reply.as_deref(), now_ms);
             }
         }
         for node in self.admitting() {
+            let now_ms = self.wall_on(node);
             let ask = self.starts.get_mut(&node).and_then(|starts| starts.next_ask(now_ms));
             let Some(body) = ask else {
                 continue;
@@ -3206,6 +3204,14 @@ impl<M: MakesMachine> Sim<M> {
         }
         self.cluster.start_node_with(node, Arc::new(held));
     }
+    /// This node's own wall clock, skewed as its machine's is, which what a real node runs reads as `Node::now_ms`: its
+    /// door, its start's asks and its following of grants. A node with no process has none, and the cluster's stands in.
+    fn wall_on(&self, node: u64) -> u64 {
+        self.cluster
+            .now_on(node)
+            .map_or_else(|| self.cluster.elapsed_ms(), |now| now.wall_ms)
+    }
+
     /// Each node's turn at following its apps' grants, by the same steps as a caller's.
     fn a_grants_turn_on_each_node(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         if self.followed.is_empty() && self.learned.is_empty() {
@@ -3222,11 +3228,11 @@ impl<M: MakesMachine> Sim<M> {
                 }
             }
         }
-        let now_ms = self.cluster.elapsed_ms();
         for node in self.admitting() {
             if self.cluster.paused(node) {
                 continue;
             }
+            let now_ms = self.wall_on(node);
             let followed = self.followed.get(&node).into_iter().flatten();
             let mut due: Vec<(String, Vec<u8>)> = followed
                 .filter_map(|one| Some((one.control().to_owned(), one.next_ask(now_ms)?)))

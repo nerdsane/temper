@@ -24,6 +24,7 @@ mod a_value_is_claimed_through_the_route;
 mod a_wrong_value_moves_nothing;
 mod an_input_option_takes_what_it_holds;
 mod any_id_names_one_actor;
+mod any_valid_id_reaches_its_record;
 mod groups;
 mod world;
 
@@ -103,5 +104,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_body_past_its_cap_is_heard_refused",
         run: a_body_past_its_cap_is_heard_refused::run,
+    },
+    Entry {
+        name: "any_valid_id_reaches_its_record",
+        run: any_valid_id_reaches_its_record::run,
     },
 ];
