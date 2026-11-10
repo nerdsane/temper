@@ -72,6 +72,57 @@ That try is reverted, at `589a7e5d`, and why the assertion breaks when an app's 
 three nodes is not diagnosed yet. What it shows is the step itself: a failing seed refuses the bundle, naming the seed, the
 transition, the trace and how to replay it.
 
-## Over HTTP
+## Over HTTP, at `ad933ab6`
 
-Not run yet: `tools/first-run/vacuity.sh` proposes all three to one running `temper-serve` over real HTTP.
+`tools/first-run/vacuity.sh`, on `workspace-temper-v2-9` on 10 November. That is one running `temper-serve`, a real SeaweedFS
+bucket in docker, a tenant, an issuer and three apps made over HTTP, and `temper-admission` judging each bundle into its
+app's store with `temper-seeds` beside it on its search path. Then each proposal goes to the node over real HTTP. The run's
+lines follow, hashes shortened to `<hash>`, and the admission lines and the reasons cut at 260 characters:
+
+```text
+ad933ab6 tools/first-run/vacuity.sh: start the node as run.sh does now, with its messaging keys
+run directory /home/user/vs-http/run-022711, bucket run at http://127.0.0.1:26182
+$ temper-serve --listen :46246 --bucket run --data /home/user/vs-http/run-022711/data --stores /home/user/vs-http/run-022711/stores   # pid 3050157
+$ curl -X POST http://127.0.0.1:46246/tenants  # as platform
+200 {"tenant":"eaca29d548843eae4646f3be4859ff31","log":"teaca29d548843eae4646f3be4859ff31-platform","position":1,"chain_head":"<hash>"}
+$ curl -X POST http://127.0.0.1:46246/tenants/eaca29d548843eae4646f3be4859ff31/issuers  # as platform
+200 {"position":0,"chain_head":"<hash>"}
+$ curl -X POST http://127.0.0.1:46246/apps  # as ann
+200 {"app":"6f975a03c365100fee98037f396bc42","position":1,"chain_head":"<hash>"}
+$ temper-admission --bundle dead-action.qnt --store /home/user/vs-http/run-022711/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-
+admission: refused <hash>: the vacuity and seed checks: action dim has no enabling state within the explorer's bounds, and no witness was given: the actions of Lamp: nothing new was left; explored to depth 5: 190 states, 8360 moves tried, 540 generated, 133 by
+exit 1
+$ curl -X POST http://127.0.0.1:46246/apps  # as ann
+200 {"app":"ede208a4adf2cf6fe88350b08f783444","position":3,"chain_head":"<hash>"}
+$ temper-admission --bundle unaffected-rule.qnt --store /home/user/vs-http/run-022711/stores/teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-
+admission: refused <hash>: the vacuity and seed checks: rule maker_stays_blank is vacuous: no action can affect it, since it reads only the field maker of a Lamp, which no action changes: /home/user/vs-http/run-022711/stores/teaca29d548843eae4646f3be4859ff31-a
+exit 1
+$ curl -X POST http://127.0.0.1:46246/apps  # as ann
+200 {"app":"fa17baaed1e118a5fd67fec683635861","position":4,"chain_head":"<hash>"}
+$ temper-admission --bundle lamp.qnt --store /home/user/vs-http/run-022711/stores/teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-
+admission: admitted <hash>: /home/user/vs-http/run-022711/stores/teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-/<hash>/1-2-6-0-4.verdict
+exit 0
+$ curl -X POST http://127.0.0.1:46246/apps/6f975a03c365100fee98037f396bc42/bundles  # as ann
+422 {"code":"refused_by_admission","why":"the vacuity and seed checks: action dim has no enabling state within the explorer's bounds, and no witness was given: the actions of Lamp: nothing new was left; explored to depth 5: 190 states, 8360 moves tried, 540 ge
+$ curl -X POST http://127.0.0.1:46246/apps/ede208a4adf2cf6fe88350b08f783444/bundles  # as ann
+422 {"code":"refused_by_admission","why":"the vacuity and seed checks: rule maker_stays_blank is vacuous: no action can affect it, since it reads only the field maker of a Lamp, which no action changes"}
+$ curl -X POST http://127.0.0.1:46246/apps/fa17baaed1e118a5fd67fec683635861/bundles  # as ann
+200 {"bundle":"<hash>","position":3,"nodes_confirmed":true,"chain_head":"<hash>"}
+$ curl -X POST http://127.0.0.1:46246/apps/fa17baaed1e118a5fd67fec683635861/tdata/Lamp('hall')/App.fit  # as ann
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Lamp-hall","position":0,"chain_head":"","bundle":"<hash>","mark":"recorded"}
+$ curl -X POST http://127.0.0.1:46246/apps/fa17baaed1e118a5fd67fec683635861/tdata/Lamp('hall')/App.switch_on  # as ann
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Lamp-hall","position":1,"chain_head":"","bundle":"<hash>","mark":"recorded"}
+$ curl -X GET http://127.0.0.1:46246/apps/fa17baaed1e118a5fd67fec683635861/tdata/Lamp('hall')  # as ann
+403 {"code":"not_allowed","refused_by":{"kind":"no_statement"},"would_pass":{"kind":"nothing"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the app's policy, where no statement permits it; nothing in this version would pass. No decision would 
+$ kill -9 3050157
+```
+
+So a person proposing `dead-action.qnt` hears `422 refused_by_admission`, naming the move no state enables and the bounds the
+explorer searched. Proposing `unaffected-rule.qnt`, she hears that its rule is vacuous and why, though the rule's own verdict
+was proven. `lamp.qnt` deploys, `nodes_confirmed` true, and its moves commit. Its read answers 403, because the lamp's policy
+permits moves and no read: that is the app's own policy, as written.
+
+What this run did not show:
+- `domain-inputs.qnt`, `many-inputs.qnt` and `read-inputs.qnt` are not proposed here. `checks/85-vacuity-and-seeds` runs them through
+  the same admission.
+- A failing seed over HTTP: none of these bundles fails one. The failure above came from the reverted workload.
