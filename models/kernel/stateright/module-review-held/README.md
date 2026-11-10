@@ -33,7 +33,7 @@ One app's control actor takes proposals one at a time, each of one of two bundle
 | `a_readmission_runs_the_new_verifiers_steps` (R-2) | S-EVOLVE-12, S-VERIFY-08 | `a_readmission_refuses_what_the_new_verifiers_steps_refuse`, at `new-verifier-refuses`: re-admitted under the old verifier's steps, a bundle the new one refuses stays admitted |
 | `only_a_later_holder_ends_a_start_unknown` (R-3) | S-VERIFY-01 | `a_proposal_ends_unknown_only_once_its_holder_changed`: a running admission is journaled unknown, and a good bundle refused |
 
-`RESULTS.md` has each shortest run. Its rows for `checks/79-models-of-the-rest` (the default size, `new-verifier-refuses` and `races`) change `checks/`, which lands only with Sesh's words, so they wait on branch `work/models-held-a-review-pins` and no gate runs this model yet. The first nine rules are `../module-review`'s author's; the last three are this model's, from the round's findings. The round's plants ran on this model (`plants.py`), but they were written for `../module-review`, so no plant agent has aimed at what this one adds.
+`RESULTS.md` has each shortest run. `checks/79-models-of-the-rest` runs the default size, `new-verifier-refuses` and `races`. The first nine rules are `../module-review`'s author's; the last three are this model's, from the round's findings. The round's plants ran on this model (`plants.py`), but they were written for `../module-review`, so no plant agent has aimed at what this one adds.
 
 ## What it found
 
