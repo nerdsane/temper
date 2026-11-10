@@ -113,13 +113,8 @@ fn files_of_bundle(text: &str) -> Option<Vec<BundleFile>> {
     Some(files)
 }
 
-/// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate. The seed program
-/// reads a bundle through this too, so the app it runs is the one this judged.
-pub fn load_bytes(bundle: &str) -> Result<Admitted, Result<LoadRefusal, &'static str>> {
-    load_bundle(bundle).map(|(admitted, _)| admitted)
-}
-
-/// The same, with the sources back beside what it took, for the module steps to be given.
+/// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate. The sources come
+/// back beside what it took, for the module steps to be given.
 fn load_bundle(bundle: &str) -> Result<(Admitted, Vec<BundleFile>), Result<LoadRefusal, &'static str>> {
     let files = files_of_bundle(bundle).ok_or(Err(NOT_A_BUNDLE))?;
     let ceilings = Ceilings {

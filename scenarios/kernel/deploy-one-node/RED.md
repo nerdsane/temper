@@ -180,3 +180,8 @@ scenario=a_proposal_holds_only_bundle_hashes seed=2 commit=777874d0e8ef58bd12468
 
 scenario=one_apps_move_cant_reach_anothers_pointer seed=0 commit=40b452eb071a64a89f2afab5f50c8bd9404165dd assertion=transition 246: the board has a pointer row "pointer:a00000000000000000000000000000001-", which is no app's key
 scenario=one_apps_move_cant_reach_anothers_pointer seed=1 commit=40b452eb071a64a89f2afab5f50c8bd9404165dd assertion=transition 246: the board has a pointer row "pointer:a00000000000000000000000000000001-", which is no app's key
+
+`a_node_serves_a_bundle_it_was_not_started_with` loses its door's first listing now, and its caller asks again on no connection, as a real node has answered a lost listing since R-7. Its red on its new text: at the commit below a door's lost listing is answered as a failure of the actor, which no caller may ask again on, and the next commit undoes that.
+
+scenario=a_node_serves_a_bundle_it_was_not_started_with seed=0 commit=25f6be0db5c0a581526e00be1574d597bcdfbfdc assertion=transition 263: a move at the door was told Handler("the door's listing failed")
+scenario=a_node_serves_a_bundle_it_was_not_started_with seed=1 commit=25f6be0db5c0a581526e00be1574d597bcdfbfdc assertion=transition 263: a move at the door was told Handler("the door's listing failed")
