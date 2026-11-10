@@ -10,7 +10,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::hash::{bytes_of_hex, hex_of};
-use crate::limits::{CALIBRATION_VERSION, PROOF_CHECKER_VERSION};
+use crate::limits::{CALIBRATION_VERSION, PROOF_CHECKER_VERSION, VERIFIER_VERSION};
 use crate::values::OpaqueId;
 
 /// The versions a verdict is keyed by, beside the bundle's hash. A pinned solver is not one: a solver only
@@ -30,7 +30,7 @@ pub struct Versions {
 /// reviewer's is 0 until module review lands, and until then a bundle naming modules is refused.
 pub const THIS_RELEASE: Versions = Versions {
     kernel: 1,
-    verifier: 2,
+    verifier: VERIFIER_VERSION.value().0,
     proof_checker: PROOF_CHECKER_VERSION.value().0,
     reviewer: 0,
     calibration: CALIBRATION_VERSION.value().0,
