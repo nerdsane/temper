@@ -27,6 +27,8 @@ const LARGEST_PIECE: usize = 512;
 
 /// Work under way on the doorway's scheduler.
 type Work = Pin<Box<dyn Future<Output = ()> + Send>>;
+/// The listener itself, under way.
+type Listening = Pin<Box<dyn Future<Output = Result<(), NetError>> + Send>>;
 
 /// What one caller's connection holds.
 #[derive(Debug, Default)]
@@ -61,7 +63,7 @@ fn held<R>(door: &Mutex<Door<R>>) -> MutexGuard<'_, Door<R>> {
 /// A listener of a node's, and the callers that reach it.
 pub struct Doorway<R> {
     door: Arc<Mutex<Door<R>>>,
-    listening: Option<Pin<Box<dyn Future<Output = Result<(), NetError>> + Send>>>,
+    listening: Option<Listening>,
     /// Why the listener stopped, if it has.
     pub stopped: Option<NetError>,
 }

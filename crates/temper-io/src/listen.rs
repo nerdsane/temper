@@ -3,7 +3,8 @@
 //! It opens the one listener its operator's configuration names, and nothing listens unless that says so. A name with
 //! no host binds to loopback. What it hands over has its deadlines on it: each read's and each write's, and a whole
 //! request's, since a request sent a byte at a time would pass each read's. And no more connections are out at once
-//! than the cap. What a connection says, and in what protection, is for whoever it is handed to.
+//! than the cap: one past it hears that the node is busy, in the words its caller gave, and is closed. What a
+//! connection says, and in what protection, is for whoever it is handed to.
 //!
 //! [`take_connections`] is the listener itself, over a [`Listener`] and the [`Turns`] its connections run on. The
 //! simulator stands in its own connections and scheduler here and runs this same code, as it stands in its own
@@ -122,8 +123,8 @@ async fn one_request<R>(
 }
 
 /// Takes connections from this listener for as long as it gives them, each run on `turns`, with no more out at once
-/// than the cap: one past it is closed, and costs only itself. `busy` is what its caller gave for one past the cap to
-/// hear. Comes back only if the listener stops.
+/// than the cap. One past it hears `busy`, what its caller gave for that, and is closed, so a caller can tell a full
+/// node from a dead one (S-TENANT-04, decision 155), and it costs only itself. Comes back only if the listener stops.
 pub async fn take_connections<R: Send + 'static>(
     listener: &dyn Listener,
     turns: Arc<dyn Turns>,
@@ -131,12 +132,14 @@ pub async fn take_connections<R: Send + 'static>(
     reading: Reads<R>,
     answering: Answers<R>,
 ) -> Result<(), NetError> {
-    let _past_the_cap = busy;
     let out = Arc::new(AtomicU64::new(0));
     loop {
         let mut connection = listener.accept().await?;
         let at_once = Count(out.load(Ordering::SeqCst).saturating_add(1));
         if REQUESTS_AT_ONCE.within(at_once).is_err() {
+            // On the listener's own turn and not one of its own, so what is past the cap takes nothing more to run.
+            // A new connection's buffer holds an answer this short whole, so its write doesn't wait on its caller.
+            let _sent = connection.send(&busy, REQUEST_ANSWER_WITHIN.value()).await;
             connection.close();
             continue;
         }
