@@ -21,13 +21,15 @@ built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
 # Kept between runs, in a directory of this check's own, so that only what changed builds again.
 libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
 mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
 # Exit 1 means a promise is broken, so a build that fails has to say something else.
 rustc --edition 2024 -C opt-level=2 -C debug-assertions=on --cap-lints allow -o "$built/powers" checks/quint-skin/powers_inside.rs || exit 2
 mkdir -p "$libs/powers" || exit 2
 "$built/powers" "$libs/powers"
-CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-admission -p temper-check -p temper-kernel -p temper-ir -p temper-quint || exit 2
-rustc --edition 2024 -o "$built/fixtures" -L "dependency=$built/target/debug/deps" \
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-admission -p temper-check -p temper-kernel -p temper-ir -p temper-quint || exit 2
+rustc --edition 2024 -o "$built/fixtures" -L "dependency=$shared/debug/deps" \
     --extern "temper_admission=$built/target/debug/libtemper_admission.rlib" \
     --extern "temper_check=$built/target/debug/libtemper_check.rlib" \
     --extern "temper_kernel=$built/target/debug/libtemper_kernel.rlib" \
