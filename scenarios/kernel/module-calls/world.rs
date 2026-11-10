@@ -26,7 +26,9 @@ use temper_kernel::outcome::ReadRequest;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, ServedMachine};
 use temper_sim::outside::{Answer, Heard, Outside};
-use temper_sim::{Event, Failure, ModulesOfApp, NodeView, Options, OutsideWork, Request, Scenario, Schedule, Sim, World};
+use temper_sim::{
+    Event, Failure, ModulesOfApp, NodeView, Options, OutsideWork, Request, Scenario, Schedule, Sim, World,
+};
 use temper_step::Planned;
 use temper_wasm::NamedArtefact;
 
@@ -180,7 +182,13 @@ fn taking(keys: &[&str]) -> InputSchema {
     InputSchema { keys: each.collect() }
 }
 
-fn action(called: &str, sources: Sources, input: InputSchema, effects: Vec<Effect>, follow_ons: Vec<FollowOn>) -> Action {
+fn action(
+    called: &str,
+    sources: Sources,
+    input: InputSchema,
+    effects: Vec<Effect>,
+    follow_ons: Vec<FollowOn>,
+) -> Action {
     Action {
         name: name(called),
         record: name("Order"),
@@ -206,8 +214,20 @@ fn moves() -> Vec<Action> {
             ],
             vec![],
         ),
-        action(CALL_FAILED, any_status(), taking(&[]), vec![set("status", status("Failed"))], vec![]),
-        action(CALL_REFUSED, any_status(), taking(&[]), vec![set("status", status("Refused"))], vec![]),
+        action(
+            CALL_FAILED,
+            any_status(),
+            taking(&[]),
+            vec![set("status", status("Failed"))],
+            vec![],
+        ),
+        action(
+            CALL_REFUSED,
+            any_status(),
+            taking(&[]),
+            vec![set("status", status("Refused"))],
+            vec![],
+        ),
     ];
     for module in WORK_MODULES {
         all.push(action(
@@ -284,14 +304,21 @@ pub fn app() -> App {
         doors: doors(),
         module_contracts: WORK_MODULES.iter().map(|module| contract_of(module)).collect(),
         converters: vec![],
-        limits: vec![most_calls(ASKS_ONCE, 1), most_calls(ASKS_TWICE, 1), most_calls(PAGES, 2)],
+        limits: vec![
+            most_calls(ASKS_ONCE, 1),
+            most_calls(ASKS_TWICE, 1),
+            most_calls(PAGES, 2),
+        ],
     }
 }
 
 fn bytes_of(hex: &str) -> Vec<u8> {
     let digit = |letter: u8| char::from(letter).to_digit(16).expect("hex is hex") as u8;
     let (pairs, _) = hex.as_bytes().as_chunks::<2>();
-    pairs.iter().map(|[high, low]| digit(*high) << 4 | digit(*low)).collect()
+    pairs
+        .iter()
+        .map(|[high, low]| digit(*high) << 4 | digit(*low))
+        .collect()
 }
 
 fn artefact(module: &str, hex: &str) -> NamedArtefact {
@@ -394,10 +421,15 @@ pub fn fold_calls(actor: &str, log: &[CommitRecord]) -> Result<Vec<Called>, Stri
         }
         for entry in &commit.module_journal {
             let Some(call) = calls.iter_mut().find(|call| call.key == entry.key) else {
-                return Err(format!("{actor} at {at} journals {entry:?}, which no commit before it asks"));
+                return Err(format!(
+                    "{actor} at {at} journals {entry:?}, which no commit before it asks"
+                ));
             };
             if call.entry.is_some() {
-                return Err(format!("{actor} at {at} journals a second final outcome of {}", entry.key));
+                return Err(format!(
+                    "{actor} at {at} journals a second final outcome of {}",
+                    entry.key
+                ));
             }
             if call.module != entry.module {
                 return Err(format!(
@@ -417,7 +449,9 @@ pub fn fold_calls(actor: &str, log: &[CommitRecord]) -> Result<Vec<Called>, Stri
                     ));
                 }
                 None if !commit.written.is_empty() => {
-                    return Err(format!("{actor} at {at} journals {entry:?}, which moves nothing, and wrote a record"));
+                    return Err(format!(
+                        "{actor} at {at} journals {entry:?}, which moves nothing, and wrote a record"
+                    ));
                 }
                 _ => {}
             }
@@ -509,12 +543,17 @@ fn the_stand_in_heard_each_call_once(heard: &[Heard], pages_asked: u64) -> Resul
             return Err(format!("the stand-in heard {} {} with no key", one.method, one.target));
         }
         if !keys.insert(key.clone()) {
-            return Err(format!("the stand-in heard a second request of the call keyed {key}: {} {}", one.method, one.target));
+            return Err(format!(
+                "the stand-in heard a second request of the call keyed {key}: {} {}",
+                one.method, one.target
+            ));
         }
     }
     let again = heard_for(heard, AGAIN_TARGET).len() as u64;
     if again > pages_asked {
-        return Err(format!("the stand-in heard {again} calls past the first, and only {pages_asked} runs may make one"));
+        return Err(format!(
+            "the stand-in heard {again} calls past the first, and only {pages_asked} runs may make one"
+        ));
     }
     Ok(())
 }
@@ -671,7 +710,12 @@ impl Run {
     }
 
     /// Time passes until this holds, a second at a time, or stops the script with what it was waiting for.
-    pub fn pass_until(&mut self, most_ms: u64, waiting_for: impl Fn() -> String, holds: impl Fn(&Self) -> bool) -> Going<()> {
+    pub fn pass_until(
+        &mut self,
+        most_ms: u64,
+        waiting_for: impl Fn() -> String,
+        holds: impl Fn(&Self) -> bool,
+    ) -> Going<()> {
         let mut left = most_ms;
         loop {
             if holds(self) {
@@ -692,7 +736,9 @@ impl Run {
         self.next_key += 1;
         let action = ask(module);
         let key = format!("{action}-{}", self.next_key);
-        let body = move_of(&action, record, &key).to_bytes().map_err(|why| Stop::Said(why.0))?;
+        let body = move_of(&action, record, &key)
+            .to_bytes()
+            .map_err(|why| Stop::Said(why.0))?;
         self.ledger.touched.insert(record.to_owned());
         *self.ledger.asked.entry(module.to_owned()).or_insert(0) += 1;
         for _ in 0..TRIES {
@@ -701,7 +747,9 @@ impl Run {
             self.sim.send(from, record, &body, &mut self.ledger)?;
             let wanted = body.clone();
             let said = || format!("{action} on {record} was never answered");
-            self.pass_until(ANSWERED_WITHIN_MS, said, move |run| run.ledger.replies.contains_key(&wanted))?;
+            self.pass_until(ANSWERED_WITHIN_MS, said, move |run| {
+                run.ledger.replies.contains_key(&wanted)
+            })?;
             let Some(reply) = self.ledger.replies.get(&body).cloned().flatten() else {
                 continue;
             };
@@ -710,7 +758,13 @@ impl Run {
                 other => Err(Stop::Said(format!("{action} on {record} answered {other:?}"))),
             };
         }
-        let starts: Vec<_> = self.sim.world().nodes().iter().map(|node| node.start_status(record)).collect();
+        let starts: Vec<_> = self
+            .sim
+            .world()
+            .nodes()
+            .iter()
+            .map(|node| node.start_status(record))
+            .collect();
         Err(Stop::Said(format!(
             "{action} on {record}: no answer in {TRIES} tries, and its actor's start on each node says {starts:?}"
         )))
@@ -767,7 +821,9 @@ impl Run {
             self.sim.send(from, actor, &body, &mut self.ledger)?;
             let wanted = body.clone();
             let said = || format!("a read of {actor} was never answered");
-            self.pass_until(ANSWERED_WITHIN_MS, said, move |run| run.ledger.replies.contains_key(&wanted))?;
+            self.pass_until(ANSWERED_WITHIN_MS, said, move |run| {
+                run.ledger.replies.contains_key(&wanted)
+            })?;
             if self.ledger.replies.get(&body).is_some_and(Option::is_some) {
                 return Ok(());
             }

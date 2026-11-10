@@ -26,7 +26,10 @@ fn script(run: &mut Run) -> Going<()> {
     let before = run.ledger.heard().len();
     run.ask(ASKS_TWICE, &one_call)?;
     let calls = run.until_outcomes(&one_call, 1, COMES_TO_ITS_OUTCOME_WITHIN_MS)?;
-    let ended = calls.first().and_then(|call| call.entry.as_ref()).map(|entry| entry.ended.clone());
+    let ended = calls
+        .first()
+        .and_then(|call| call.entry.as_ref())
+        .map(|entry| entry.ended.clone());
     holds(matches!(ended, Some(ModuleEnded::Failed(_))), || {
         format!("a run past its most calls came to {ended:?}, and it ends failed")
     })?;
@@ -35,7 +38,10 @@ fn script(run: &mut Run) -> Going<()> {
         format!("a run past its most calls was taken by {outcome:?}, and the spec declares {CALL_FAILED}")
     })?;
     holds(run.status_of(&one_call).as_deref() == Some("Failed"), || {
-        format!("a run past its most calls left its record {:?}", run.status_of(&one_call))
+        format!(
+            "a run past its most calls left its record {:?}",
+            run.status_of(&one_call)
+        )
     })?;
     let heard = heard_since(run, before);
     let wanted = vec![("POST".to_owned(), ASK_TARGET.to_owned())];
@@ -47,7 +53,10 @@ fn script(run: &mut Run) -> Going<()> {
     let before = run.ledger.heard().len();
     run.ask(PAGES, &two_calls)?;
     let calls = run.until_outcomes(&two_calls, 1, COMES_TO_ITS_OUTCOME_WITHIN_MS)?;
-    let ended = calls.first().and_then(|call| call.entry.as_ref()).map(|entry| entry.ended.clone());
+    let ended = calls
+        .first()
+        .and_then(|call| call.entry.as_ref())
+        .map(|entry| entry.ended.clone());
     holds(ended == Some(ModuleEnded::Answered(Some(int(PAGED)))), || {
         format!("a run of two calls came to {ended:?}, and its replies say {PAGED}")
     })?;
@@ -59,7 +68,10 @@ fn script(run: &mut Run) -> Going<()> {
     let new = &heard[before.min(heard.len())..];
     let (asked, again) = (heard_for(new, ASK_TARGET).len(), heard_for(new, AGAIN_TARGET).len());
     holds(new.len() == 2 && asked == 1 && again == 1, || {
-        format!("a run of two calls reached the destination with {:?}", heard_since(run, before))
+        format!(
+            "a run of two calls reached the destination with {:?}",
+            heard_since(run, before)
+        )
     })?;
     Ok(())
 }
