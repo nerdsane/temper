@@ -10,6 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# TLS on an https connection, rustls's own client over its standard provider (decision 143, item 12).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 temper-io = { path = "../temper-io" }
 temper-ir = { path = "../temper-ir" }
 temper-kernel = { path = "../temper-kernel" }

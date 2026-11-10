@@ -18,8 +18,10 @@ sed -e '1,/^# ---- the program ----$/d' -e "s|ROOT/tools/|$root/tools/|" "$0" >"
 rustc --edition 2024 --cap-lints allow -o "$built/declared_destinations" "$built/declared_destinations.rs" || exit 2
 # Kept between runs, in a directory of this check's own, so that only what changed builds again.
 libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
 mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
-CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-kernel -p temper-io -p temper-egress || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-kernel -p temper-io -p temper-egress || exit 2
 "$built/declared_destinations" "$built"
 exit 0
 # ---- the program ----
@@ -46,7 +48,7 @@ exit 0
 
 use std::env;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output, Stdio};
 
 #[allow(dead_code)]
@@ -453,9 +455,11 @@ fn rustc(root: &Path, args: &[&str]) -> Result<Output> {
 /// What links the real crates, as a crate of their own does.
 fn linking_args(built: &Path) -> Vec<String> {
     let debug = built.join("target/debug");
+    // Its crates compiled in the tree's shared build directory when the runner named one.
+    let shared = env::var_os("TEMPER_V2_SHARED_BUILD").map_or_else(|| built.join("target"), PathBuf::from);
     let mut args = vec![
         "-L".to_string(),
-        format!("dependency={}", debug.join("deps").display()),
+        format!("dependency={}", shared.join("debug/deps").display()),
     ];
     for name in ["temper_egress", "temper_io", "temper_ir", "temper_kernel"] {
         args.push("--extern".to_string());
