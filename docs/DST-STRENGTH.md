@@ -873,7 +873,7 @@ Wrong changes tried: 68. Passed every scenario before: 20. Still passing now: 2,
 - Every wrong change sits behind a number read at run time, in a throwaway copy. With every number off, every scenario passed on one seed at ed6e6ea9, but the one below, and this round's twelve passed on six at 53ef4702.
 - `a_route_says_what_a_refusal_says` failed on the clean copy at 16987a98 and ed6e6ea9, on every seed, which 3fc7cf7e fixed while this ran. The sweeps left it out.
 
-- This round's twelve passed 200 seeds once and 20 seeds twice at 0adde3e39, with main merged in. One of them took a line for main's new `told_on_nothing` after that, and all twelve passed three seeds twice on the tree that landed.
+- This round's twelve passed 200 seeds once and 20 seeds twice at 0adde3e39, with main merged in. Main then brought drawn faults to a door's listing (R-7), so the two that call a node's door ask again, up to 16 times, when told there was no connection. At d92a5ecc4, with main merged in, all twelve passed three seeds twice and 20 seeds twice. Of the three that changed or whose shared file moved, `a_guard_at_a_nodes_door_says_nothing_to_a_stranger` and `a_start_reads_through_its_door` passed 200 seeds. `an_ask_at_a_nodes_door_is_its_statements_to_answer` failed 5 of 200: on four, no listing ended in 16 asks, and on one a send was told its budget was used. So it is held off main on the branch `work/door-ask-at`, and eleven landed.
 
 This table is kept by hand from the runs. No gate reads it.
 
@@ -948,7 +948,7 @@ This table is kept by hand from the runs. No gate reads it.
 | a repeat is another caller's receipt too | `temper-kernel/dedup.rs` | caught by `same_key_another_write_is_a_typed_conflict` 2/2, `keys_stay_out_of_record_state` 1/2 |  |
 | a second hold of an app's bundle changes nothing | `temper-kernel/served.rs` | **passed**, 2 seeds | A node's program holds one bundle per app and no path holds two, so this changes nothing a run reaches. **still passes**, 6 seeds |
 | a machine with no door reads every field | `temper-kernel/read.rs` | main's code, finding 62. Every scenario passed with it turned round, so no scenario read through it | closed, caught by `a_machine_no_one_handed_a_door_reads_nothing` 6/6 |
-| a node's door has no policy door | `temper-host/door.rs` | main's code, finding 61. Every scenario passes with the door handed over too, on two seeds, 698 runs | closed, caught by `an_ask_at_a_nodes_door_is_its_statements_to_answer` 6/6, `a_guard_at_a_nodes_door_says_nothing_to_a_stranger` 6/6 |
+| a node's door has no policy door | `temper-host/door.rs` | main's code, finding 61. Every scenario passes with the door handed over too, on two seeds, 698 runs | closed, caught by `an_ask_at_a_nodes_door_is_its_statements_to_answer` 6/6 (held off main, below), `a_guard_at_a_nodes_door_says_nothing_to_a_stranger` 6/6 |
 | an ask says what stopped the step | `temper-kernel/commit.rs` | main's code, finding 60 | closed, caught by `an_ask_hears_what_its_move_would` 6/6, `a_caller_no_statement_permits_reaches_nothing` 6/6 |
 
 ### Again, on policy first

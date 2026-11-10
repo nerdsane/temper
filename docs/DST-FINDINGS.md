@@ -350,7 +350,7 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 61. A node's door decided a first move with no policy door
 
-- **Scenario:** `an_ask_at_a_nodes_door_is_its_statements_to_answer` seed 1, `a_guard_at_a_nodes_door_says_nothing_to_a_stranger` seed 1.
+- **Scenario:** `a_guard_at_a_nodes_door_says_nothing_to_a_stranger` seed 1, and `an_ask_at_a_nodes_door_is_its_statements_to_answer` seed 1 on the branch `work/door-ask-at`, held off main until it passes 200 seeds.
 - **Found at:** 16987a98. Finding 44's fix sent a move on to its actor and left the rest.
 - **Wrong:** `at_the_door` made a machine no one had handed a door. An ask about a first move is no `MoveReply`, so it came back an engine error: a person a statement permits, asking about an id with no files, heard `allowed: false`. A first move a guard stops was told as a declaration, so a stranger heard the guard's sentence and how it reads, which the same move at its actor doesn't say. No API scenario reached a node's door, since their shells call `sim.send`.
 - **Where:** our code.

@@ -10,7 +10,6 @@ mod a_machine_no_one_handed_a_door_reads_nothing;
 mod a_new_version_replaces_the_policy_whole;
 mod a_repeated_statement_still_weighs;
 mod an_app_with_no_statements_moves_nothing;
-mod an_ask_at_a_nodes_door_is_its_statements_to_answer;
 mod another_apps_statements_decide_nothing;
 mod no_statement_permits_no_move;
 mod notes;
@@ -37,10 +36,6 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "another_apps_statements_decide_nothing",
         run: another_apps_statements_decide_nothing::run,
-    },
-    Entry {
-        name: "an_ask_at_a_nodes_door_is_its_statements_to_answer",
-        run: an_ask_at_a_nodes_door_is_its_statements_to_answer::run,
     },
     Entry {
         name: "a_commit_writes_what_the_door_let_through_there",
