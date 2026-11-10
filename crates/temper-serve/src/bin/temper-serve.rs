@@ -968,7 +968,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         say(&format!("serve: {} {} {}", request.method, request.path, answer.status));
         framed(&answer)
     };
-    take_requests(&settings.listen, reading, answering).map_err(WillNotServe::Listener)
+    take_requests(&settings.listen, temper_api::http::busy(), reading, answering).map_err(WillNotServe::Listener)
 }
 
 fn main() -> ExitCode {
