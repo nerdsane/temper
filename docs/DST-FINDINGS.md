@@ -944,6 +944,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the scenarios' setup helper, `crates/temper-scenarios/src/grants.rs`, and `Sim::supervise_now` beside `Sim::pass`.
 - **Fixed:** this push. Each wait ends with the supervisor's turn, and the next try asks a node up.
 
+## 131. A timer step left the look at the timers the pace owed due at once
+
+- **Scenario:** `a_personal_value_leaves_only_by_a_declared_door` seeds 231 and 239, in the gate's new seeds at 27cbd5f4e and again at 185388dfa: "node 1 still asks for a timer after one ran: execution Some(0), ownership None, storage None".
+- **Found at:** 27cbd5f4e. It holds `ee80d348d`, from which the simulator passes an actor's fire pace on, so B-10's pace runs in DST.
+- **Wrong:** the pace (e2f2b16b) turns an overdue timer away while its group has `at_once` runs out, and only a look at the timers asks it again. When one of those runs or held replies ends with a timer waiting, `Paces::ended` asks for a look at once. A timer step takes the core's look first, `Execution::timer` calling `Paces::looked`, and the rest of the step comes after: the node's own timer, the timers' look, and what follows from each. So a run of the group that ended later in that step asked for a look the step had already taken, and the step ended with a timer due at once. The vendored harness fails a run for that. On a real node the core thread steps a due timer at most once a millisecond, so the timer turned away started a millisecond late.
+- **Shown:** with a print of what the core held due after that step, on a scratch commit that didn't land: at both seeds the one due thing was the pace's look, `look_at_ms: Some(0)`, with the app's group at `out: 0` and no longer waiting.
+- **Where:** the vendored runtime, `Engine::step` in `vendor/temperd/crates/execution/src/engine.rs`, with `Paces` in `crates/execution/src/core/pace.rs`.
+- **Fixed:** this push. A timer step that would end owing the pace a look takes it before it ends: the core and the timers look again (`Execution::owes_a_look`). A look is owed only after a run or reply the group counted ended, and a run started in a step ends in a later one, so a step looks again only finitely often. A run in which no timer step ended owing one, which is every run the harness passed, goes as it did.
+
 ## Not sure
 
 - **`one_handler_at_a_time`**, every seed from 0 to 199, first listed at fd857a42. A stalled node and its replacement each ran the same actor. No code changed: 3d5a9abc changed the promise to one handler per node. So the code or the promise may have been wrong, and the record doesn't say which.
