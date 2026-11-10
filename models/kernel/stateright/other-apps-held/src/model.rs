@@ -52,6 +52,9 @@ pub struct State {
     /// Ghost: a copy left while its sender was deleted, set where a copy leaves (S-WORK-06's default: only what a deleted app
     /// "already sent still lands").
     pub sent_after_the_sender_was_deleted: bool,
+    /// Ghost: whether the receiver published the action when it last decided the message, set where it decides (S-WORK-06: it
+    /// "refuses an action it does not publish whatever its policy says").
+    pub unpublished_when_decided: bool,
     /// Ghost: a copy left while the tenant's log showed its receiver gone or with no bundle.
     pub sent_to_a_gone_app: bool,
     /// Ghost: the receiver applied a thing it doesn't publish or can't read, whatever its door said.
@@ -191,6 +194,7 @@ impl Model for OtherApps {
             changes: 0,
             receiver_gone_at: vec![!self.size.starts_with_a_bundle],
             sent_after_the_sender_was_deleted: false,
+            unpublished_when_decided: false,
             sent_to_a_gone_app: false,
             applied_past_its_schema: false,
             applied_past_its_door: false,
@@ -246,6 +250,7 @@ impl Model for OtherApps {
                     next.answer_on_the_wire = true;
                     return Some(next);
                 }
+                next.unpublished_when_decided = !s.receiver_publishes;
                 let why = if !s.receiver_publishes && self.has("only_what_it_publishes") {
                     Some(Why::NotPublished)
                 } else if !s.receiver_shape_fits && self.has("checked_against_what_it_serves_now") {

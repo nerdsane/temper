@@ -75,7 +75,7 @@ PLANTS = [
                 } else if !s.receiver_publishes && self.has("only_what_it_publishes") {
                     Some(Why::NotPublished)
                 } else if""")],
-          "reorder: the receiver's door decides before the check of what it publishes, so the typed reason names its policy (S-WORK-06: 'refuses an action it does not publish whatever its policy says'): OA-4, not in this model's brief"),
+          "reorder: the receiver's door decides before the check of what it publishes, so the typed reason names its policy (S-WORK-06: 'refuses an action it does not publish whatever its policy says')"),
     Plant("an-outcome-heard-twice-is-journaled-twice", "check --size=default",
           [(M, "                } else if s.outcome_in_the_sender.is_none() {\n                    next.outcome_in_the_sender = Some(heard);",
             "                } else {\n                    next.outcome_in_the_sender = Some(heard);")],

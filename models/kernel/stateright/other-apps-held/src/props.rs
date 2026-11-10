@@ -1,5 +1,5 @@
-//! What S-WORK-06 and S-TENANT-02 promise of one message, read off each app's log. The last three are this model's, from the second
-//! plant round's OA-1 to OA-3 (`../plant-round-2/RESULTS-2.md`).
+//! What S-WORK-06 and S-TENANT-02 promise of one message, read off each app's log. The last four are this model's, from the second
+//! plant round's OA-1 to OA-4 (`../plant-round-2/RESULTS-2.md`).
 
 use crate::model::*;
 use stateright::Property;
@@ -55,6 +55,12 @@ fn no_copy_leaves_a_deleted_sender(_: &OtherApps, s: &State) -> bool {
     !s.sent_after_the_sender_was_deleted
 }
 
+/// OA-4, S-WORK-06: the receiver "refuses an action it does not publish whatever its policy says", so a refusal of a message it did not
+/// publish when it decided says that, not its policy or the shape. Read off the ghost of what it published when it decided.
+fn a_refusal_of_what_it_does_not_publish_says_so(_: &OtherApps, s: &State) -> bool {
+    !(s.why_refused.is_some() && s.unpublished_when_decided) || s.why_refused == Some(Why::NotPublished)
+}
+
 pub fn all() -> Vec<Property<OtherApps>> {
     vec![
         Property::always("a_send_to_a_gone_app_is_refused_at_the_sender", a_send_to_a_gone_app_is_refused_at_the_sender),
@@ -67,6 +73,7 @@ pub fn all() -> Vec<Property<OtherApps>> {
         Property::always("a_refusal_at_the_sender_names_the_position_it_read", a_refusal_at_the_sender_names_the_position_it_read),
         Property::always("at_rest_a_committed_message_has_an_end", at_rest_a_committed_message_has_an_end),
         Property::always("no_copy_leaves_a_deleted_sender", no_copy_leaves_a_deleted_sender),
+        Property::always("a_refusal_of_what_it_does_not_publish_says_so", a_refusal_of_what_it_does_not_publish_says_so),
         Property::sometimes("a_message_is_applied_across_apps", |_: &OtherApps, s: &State| s.outcome_in_the_sender == Some(Outcome::Applied)),
         Property::sometimes("the_receiver_refuses_what_it_stopped_publishing", |_: &OtherApps, s: &State| s.why_refused == Some(Why::NotPublished)),
         Property::sometimes("a_late_copy_answers_from_its_entry", |_: &OtherApps, s: &State| s.decided.is_some() && s.on_the_wire > 0),

@@ -1,8 +1,20 @@
-# The platform model
+# The platform-held model
 
-What's particular to the platform logs: a pair claimed across tenants, a rotation decided after its barrier, ids that never come back, a vault's compare-and-set and a cluster's one first start. That's S-LOG-11, S-AUTH-02, S-TENANT-09, S-DOOR-03 and S-CLUSTER-02. It is small, checked to a stated size, and proves nothing for any size.
+`../platform` with what the second plant round (`../plant-round-2/RESULTS-2.md`, its PL-1 to PL-3) found it doesn't read, beside it as C-11's default puts anything new. `../platform` is unchanged. What's particular to the platform logs: a pair claimed across tenants, a rotation decided after its barrier, ids that never come back, a vault's compare-and-set and a cluster's one first start. That's S-LOG-11, S-AUTH-02, S-TENANT-09, S-DOOR-03 and S-CLUSTER-02. It is small, checked to a stated size, and proves nothing for any size.
 
 `claims` holds what a fence does to a claim's steps, on a registry actor, and platform logs use those steps. Each commit here lands in one step.
+
+## What is new against `../platform`
+
+Three ghosts of what happened, each set where it happens and never in a rule's own branch, and three properties:
+
+| Property | Finding | SPEC | Ghost |
+|---|---|---|---|
+| `no_id_is_given_twice_ever` | PL-1 | S-TENANT-09: each id "never reused", a delete retires it "for good, so no later tenant or app can take them" (L2-010) | `ever_given`, appended where an id is given, never cleared |
+| `the_first_start_records_the_issuer` | PL-2 | S-CLUSTER-02: "a cluster's very first start ... records the platform issuer ... as one journaled move, and no later start adds that move" | `issuer_first_recorded_at_boot`, the boot at which the record was made |
+| `no_vault_write_commits_on_a_stale_read` | PL-3 | S-DOOR-03: vault keys are written "by compare-and-set" | `wrote_on_a_stale_read`, set at every write from the version it read, before its guard |
+
+`../platform`'s `no_id_is_given_twice` read the allocator's list, which a delete that forgets what it gave also clears; `the_first_start_is_recorded_once` read at most one record, so a first start that records nothing passed; `no_vault_write_loses_another` read a ghost only the rule's removed branch set, as that README said. Each is kept as it was, and each new one reads what happened. `each_decision_names_the_position_it_read` keeps the shape its README names: the model has no position for a weakened guard to get wrong, so no plant reaches it, as the round said, and it is left as it is. With every ghost a function of what the steps did, the searches have `../platform`'s state counts.
 
 ## Promises and what fails without each rule
 
@@ -16,21 +28,26 @@ What's particular to the platform logs: a pair claimed across tenants, a rotatio
 | `a_first_start_records_once` | S-CLUSTER-02 | `the_first_start_is_recorded_once` |
 | `a_vault_key_is_written_by_compare_and_set` | S-DOOR-03 | `no_vault_write_loses_another` |
 
-`each_decision_names_the_position_it_read` and `no_vault_write_loses_another` read a ghost the rule's own branch sets, so those two say only that no other step gets there. The rules are the author's own. No plant agent has tried this model.
+The rules are `../platform`'s author's. `../plant-round-2` planted that model; `plants.py` here runs its plants against this one, and `RESULTS.md` says what each found. This model's additions were written by the agent that reran them, so they have had no independent plant round.
 
 ## What it leaves out
 
-The fence, leases, what a credential verifies, who may do what in a platform log (a closed table in `platform.rs`, S-LOG-11's default), an app's delete, and readable names. `isolation` holds a delete's walls.
+What `../platform` leaves out: the fence, leases, what a credential verifies, who may do what in a platform log, an app's delete, and readable names. `isolation` holds a delete's walls.
 
 ## How the code is tied
 
-`crates/temper-kernel/src/platform.rs` holds `claim_pair`, and `a_pair_is_bound_in_one_tenant`, `a_rotated_key_stays_rotated`, `first_start_records_the_platform_issuer_once` and `ids_are_the_kernels_and_never_come_back` hold those rows on the real machine.
-
-`models/platform-tie` walks this model against the real platform logs, `PlatformMachine` for the cluster's log and each tenant's and `NodeStarts` for a boot, and `checks/79-models-of-the-rest` runs it. It holds five rules there: `a_pair_is_claimed_from_the_clusters_log`, `a_decision_names_what_it_read`, `an_id_is_never_reused`, `a_first_start_records_once` and `a_vault_key_is_written_by_compare_and_set`, and with each taken out of the model a walk differs. Two it doesn't reach. `docs/NOT-WIRED.md` says a claim has no slot or attempt in its id, and nothing releases one, so `Abandon` here is ahead of the code and `a_binding_commits_only_holding_its_claim` isn't walked. A rotation is one commit, answered at once, so `Adopt` and `Answer` are ahead of it too and `a_rotation_waits_for_every_node` isn't walked. Its README says how each step is asked.
+Not tied. `models/platform-tie` walks `../platform`'s own source against the real platform logs, not this model's, and `checks/79-models-of-the-rest` runs it there.
 
 ## Runs
 
+On a workspace, never on the laptop:
+
 ```sh
 cargo run --release --offline --locked -- check
+cargo run --release --offline --locked -- check --size=claims
+cargo run --release --offline --locked -- check --size=rotation
 cargo run --release --offline --locked -- races
+python3 -I plants.py
 ```
+
+`--size=ids`, `--size=boots` and `--size=vault` are each one rule's own size; they hold too (`RESULTS.md`).
