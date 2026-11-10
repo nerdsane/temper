@@ -2,11 +2,10 @@ check: 46-limits
 why: C-04, L2-077: a bare const MAX_SPAWNS: usize = 8, with no unit and no reason, and a move's spawns past it dropped with no word said.
 
 diff --git a/crates/temper-step/src/interpret.rs b/crates/temper-step/src/interpret.rs
-index bd882263b..de7e35ed3 100644
 --- a/crates/temper-step/src/interpret.rs
 +++ b/crates/temper-step/src/interpret.rs
-@@ -2717,6 +2717,8 @@ pub fn transition<S: ValueSide>(
-     }))
+@@ -2952,6 +2952,8 @@
+     side.contains(&set, &left)
  }
  
 +const MAX_SPAWNS: usize = 8;
@@ -14,7 +13,7 @@ index bd882263b..de7e35ed3 100644
  fn apply_effect<S: ValueSide>(
      side: &mut S,
      on: &OnMove<'_, '_, S::Term>,
-@@ -2770,6 +2772,9 @@ fn apply_effect<S: ValueSide>(
+@@ -3005,6 +3007,9 @@
              let Some(declared) = app.record(record) else {
                  return Err(StepError::NotDeclared(record.clone()));
              };
