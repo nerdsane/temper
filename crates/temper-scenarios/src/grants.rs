@@ -88,14 +88,25 @@ pub fn until_answered<M: MakesMachine, S: Scenario>(
     Ok(None)
 }
 
-/// As [`until_answered`], for a move or a read on a record that a node may not decide yet: one answered is the end of it.
+/// As [`until_answered`], for a move or a read on a record that a node may not decide yet: one answered is the end of it,
+/// and one never answered is where the script fails, since what it goes on to ask stands on this.
 pub fn asked_until_answered<M: MakesMachine, S: Scenario>(
     sim: &mut Sim<M>,
     scenario: &mut S,
     actor: &str,
     body: &[u8],
 ) -> Result<(), Failure> {
-    until_answered(sim, scenario, actor, body).map(drop)
+    if until_answered(sim, scenario, actor, body)?.is_some() {
+        return Ok(());
+    }
+    Err(Failure {
+        seed: sim.seed(),
+        transition: sim.world().transition(),
+        message: format!(
+            "{actor} was asked {TRIES} times through a door, with time passing between, and never answered"
+        ),
+        trace: sim.trace_hash(),
+    })
 }
 
 /// The app's owner is recorded as its first owner and gives each of these grants, on the log of the control actor named

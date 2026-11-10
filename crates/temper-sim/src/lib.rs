@@ -2035,6 +2035,12 @@ impl<M: MakesMachine> Sim<M> {
         self.outside_work.runs()
     }
 
+    /// The seed this run was started with.
+    #[must_use]
+    pub const fn seed(&self) -> u64 {
+        self.seed
+    }
+
     /// The hash of every step and everything every node said.
     #[must_use]
     pub fn trace_hash(&self) -> String {

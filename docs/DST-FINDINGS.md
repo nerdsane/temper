@@ -904,6 +904,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the scenarios' setup helper, `crates/temper-scenarios/src/grants.rs`.
 - **Fixed:** this push. While a setup ask is out, the scenario draws no request of its own. The seed's faults still come.
 
+## 111. A setup ask never answered let its script go on
+
+- **Scenario:** `reads_and_guards_go_through_the_door` seed 41, where 6 setup asks went unanswered and the script failed later on "with no fault drawn, only 17 reads and 2 peeks were answered", and `a_read_is_decided_for_who_asks` seed 36, where 10 went unanswered and it failed after its faults phase on "the armed fire never came". Both at d478c24dd, tagged on ef78ca45b, as in finding 110.
+- **Found at:** d478c24dd, by the same split.
+- **Wrong:** `asked_until_answered` took an ask that none of its 8 tries got answered as done, so a move the script stood on, such as the one that opens the record, could go unmade, and what failed was something after it, or nothing.
+- **Where:** the scenarios' setup helper, `crates/temper-scenarios/src/grants.rs`.
+- **Fixed:** this push. Such an ask fails the script where it stands, and says so.
+
 ## Not sure
 
 - **`one_handler_at_a_time`**, every seed from 0 to 199, first listed at fd857a42. A stalled node and its replacement each ran the same actor. No code changed: 3d5a9abc changed the promise to one handler per node. So the code or the promise may have been wrong, and the record doesn't say which.
