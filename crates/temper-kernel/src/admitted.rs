@@ -191,13 +191,16 @@ fn chosen(seen: &[Seen], own: &Versions) -> Option<(usize, bool)> /*@ named chos
         let one = seen.get(at)?;
         if one.for_bundle && is_own_version(&one.versions, own) {
             own_best = match own_best {
-                Some(best) if own_before(one, &seen[best]) => Some(best),
+                Some(best) if matches!(seen.get(best), Some(kept) if own_before(one, kept)) => Some(best),
                 Some(_) | None => Some(at),
             };
         }
         if one.for_bundle && one.admitting && is_earlier(&one.versions, own) {
             earlier_best = match earlier_best {
-                Some(best) if sooner(in_release_order(&one.versions), in_release_order(&seen[best].versions)) => {
+                Some(best)
+                    if matches!(seen.get(best), Some(kept)
+                        if sooner(in_release_order(&one.versions), in_release_order(&kept.versions))) =>
+                {
                     Some(best)
                 }
                 Some(_) | None => Some(at),
@@ -205,7 +208,7 @@ fn chosen(seen: &[Seen], own: &Versions) -> Option<(usize, bool)> /*@ named chos
         }
     }
     match (own_best, earlier_best) {
-        (Some(best), _) if seen[best].admitting => Some((best, true)),
+        (Some(best), _) if matches!(seen.get(best), Some(kept) if kept.admitting) => Some((best, true)),
         (_, Some(best)) => Some((best, false)),
         (Some(_) | None, None) => None,
     }
