@@ -1158,10 +1158,10 @@ mod outside {
     impl ModulesHere {
         /// A call of a module of this actor's own app, or of none, which fails as a call that could not be made.
         fn run(&self, actor: &str, module: &Name, input: &Value, door: Box<dyn ModuleDoor>) -> Ran {
-            let (held, app) = (Arc::clone(&self.held), (self.app_of)(actor));
+            let (here, app) = (self.clone(), (self.app_of)(actor));
             let (module, input) = (module.clone(), input.clone());
             Box::pin(async move {
-                match app.as_ref().and_then(|app| held.get(app)) {
+                match app.as_ref().and_then(|app| here.held.get(app)) {
                     Some(modules) => modules.run(&module, &input, door).await,
                     None => Ok((ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0))),
                 }
