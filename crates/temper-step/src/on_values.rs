@@ -26,6 +26,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 use crate::value_side::{Step, StepError, ValueSide, are_equal, copy_of};
 use crate::{calendar, integers};
 /*@ use crate::value_side::{comparing_is_being_one, copies_are_the_term, terms_behave}; @*/
+/*@ use temper_ir::ids::is_id_text; @*/
 /*@ use temper_ir::values::{lemma_a_number_of_bytes_is_not_zero, lemma_magnitude_bounds, magnitude_of}; @*/
 
 /*@ verus! { @*/
@@ -904,6 +905,33 @@ fn id_as(record: &Name, id: &Value) -> Step<Value> /*@ named made @*/
         record: record.clone(),
         id: copy_of(id),
     })
+}
+
+/// The id a make names its record by: its text, as an id of the type it makes, if that text is an id's (S-IR-05), and
+/// otherwise a stop that refuses the sender's move, so nothing is sent (decision 164 (s)).
+fn made_id_of(record: &Name, text: &Value) -> Step<Value> /*@ named made @*/
+/*@
+    ensures
+        match *text {
+            Value::Text(held) => match made {
+                Ok(value) => is_id_text(held@)
+                    && (value matches Value::Id { record: named, id } && named == *record && id@ == held@),
+                Err(why) => !is_id_text(held@) && why == StepError::NotAnId,
+            },
+            _ => made is Err,
+        },
+@*/
+{
+    let Value::Text(held) = text else {
+        return wrong_type("a made record's id");
+    };
+    match OpaqueId::parse_bytes(held.as_bytes()) {
+        Ok(id) => Ok(Value::Id {
+            record: record.clone(),
+            id,
+        }),
+        Err(_) => Err(StepError::NotAnId),
+    }
 }
 
 fn person_in(principal: &Principal) -> Step<Value> /*@ named made @*/
@@ -1914,14 +1942,7 @@ impl ValueSide for OnValues<'_> {
 
     fn made_id(&mut self, record: &Name, text: &Value) -> Step<Value> {
         self.charge(0)?;
-        let Value::Text(text) = text else {
-            return wrong_type("a made record's id");
-        };
-        let id = OpaqueId::parse(text.as_str()).map_err(|_| StepError::NotAnId)?;
-        Ok(Value::Id {
-            record: record.clone(),
-            id,
-        })
+        made_id_of(record, text)
     }
 
     fn person_of(&mut self, principal: &Value) -> Step<Value> {
