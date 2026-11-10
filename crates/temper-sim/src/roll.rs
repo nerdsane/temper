@@ -194,6 +194,6 @@ impl<M: MakesMachine> Sim<M> {
         let request = scenario.begin_install(&mut self.work)?;
         let node = from[self.work.choose(from.len())];
         self.pending_install = Some((self.next_call + 1, request.body.clone()));
-        Some(self.send_step(node, self.next_call + 1, request))
+        self.send_step(node, self.next_call + 1, request)
     }
 }
