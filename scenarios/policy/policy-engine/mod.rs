@@ -9,6 +9,7 @@ mod a_grant_gives_only_what_it_names;
 mod a_permit_moves_only_a_record_of_its_actor;
 mod a_request_is_weighed_before_it_is_read;
 mod acting_for_is_the_person_behind_the_move;
+mod an_engine_error_names_one_statement_in_any_order;
 mod cause_is_in_every_request;
 mod engine_error_on_a_fire_is_journaled;
 mod erroring_statement_is_never_skipped;
@@ -26,6 +27,10 @@ mod record_with_the_callers_id_merges_nothing;
 mod twins;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "an_engine_error_names_one_statement_in_any_order",
+        run: an_engine_error_names_one_statement_in_any_order::run,
+    },
     Entry {
         name: "a_fire_is_decided_under_every_fault_but_a_bad_disk",
         run: a_fire_is_decided_under_every_fault_but_a_bad_disk::run,
