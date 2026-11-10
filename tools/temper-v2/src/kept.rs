@@ -1,7 +1,8 @@
 //! A check's answer kept for its inputs, Sesh's decision 116: "Per commit we check very light only what the commit
 //! touches". A script names what it reads in a line `reads = ["path", "crate:<name>", "spec"]`, in a comment or not: a
 //! path in the tree, a crate of the workspace with every crate of it that one links and the pinned runtime, or the SPEC
-//! this tool is told of. `version:<tool>` names a tool outside the tree by what `<tool> --version` says, and
+//! this tool is told of. `tracked:<pathspec>` names every tracked file a git pathspec matches, as `tracked:*.qnt`, by
+//! its blob. `version:<tool>` names a tool outside the tree by what `<tool> --version` says, and
 //! `outside:<absolute path>` or `outside:$VARIABLE` a file or directory outside it by each file's path, size and
 //! modification time. A pass on a commit is kept under the hash of what the check reads as that commit has it, and a
 //! later commit whose inputs hash the same takes that pass without running the check. A failure is never kept, so a
@@ -100,8 +101,55 @@ fn own_build(tree: &Path) -> bool {
     target.canonicalize().is_ok_and(|target| exe.starts_with(target))
 }
 
+/// What a check's key holds at a commit: the paths in the tree, what it holds beside them, and what the guard added.
+struct Held {
+    paths: Vec<String>,
+    text: String,
+    added: Vec<String>,
+}
+
 /// The hash of everything the check reads at this commit. Anything it can't name makes it run.
 fn key(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String]) -> Option<String> {
+    let Held { paths, mut text, added } = held(tree, commit, name, script, reads, false)?;
+    if !added.is_empty() {
+        println!(
+            "  ({name}: its kept pass also reads {}, which its reads line does not name)",
+            added.iter().take(4).cloned().collect::<Vec<_>>().join(", ")
+        );
+    }
+    for path in &paths {
+        let id = git(tree, &["rev-parse", "--verify", "--quiet", &format!("{commit}:{path}")]);
+        text.push_str(&format!("{path} {}\n", id.unwrap_or_else(|_| "absent".to_string())));
+    }
+    hash(tree, text.as_bytes())
+}
+
+/// What a check with a reads line reads at a commit, as its key holds it.
+pub enum Inputs {
+    /// Its script has no reads line, so it runs on every commit.
+    NoLine,
+    /// Its line names something this can't hash, so it runs on every commit.
+    Unnamed,
+    /// The paths in the tree its key holds, each with all under it.
+    Paths(Vec<String>),
+}
+
+pub fn inputs(tree: &Path, commit: &str, name: &str, script: &Path) -> Inputs {
+    let Ok(text) = fs::read_to_string(script) else {
+        return Inputs::Unnamed;
+    };
+    let Some(reads) = reads_of(&text) else {
+        return Inputs::NoLine;
+    };
+    match held(tree, commit, name, &text, &reads, true) {
+        Some(held) => Inputs::Paths(held.paths),
+        None => Inputs::Unnamed,
+    }
+}
+
+/// With `paths_only`, what lies outside the tree (a tool's version, a file outside it, the SPEC, the compiler) is
+/// left out, so the paths come out on a machine that has none of those.
+fn held(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String], paths_only: bool) -> Option<Held> {
     let mut paths: Vec<String> = vec![format!("checks/{name}")];
     let mut text = format!("runner {} {:?}\n", crate::RUNNER, crate::INHERITED);
     let runs_tool = RUNS_THE_TOOL.iter().any(|word| script.contains(word));
@@ -134,6 +182,29 @@ fn key(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String]) ->
     for read in reads {
         if let Some(krate) = read.strip_prefix("crate:") {
             linked(tree, &members, &root, krate, &mut paths)?;
+        } else if let Some(spec) = read.strip_prefix("tracked:") {
+            // Every tracked file a git pathspec matches, as `*.qnt` or `:(glob)**/RED.md` says, by its blob: what no
+            // path can name, a kind of file anywhere in the tree. A pass is kept only for a tree that is its commit,
+            // so the index git lists here is that commit's.
+            let mut listed: Vec<String> = git(tree, &["ls-files", "-s", "--", spec])
+                .ok()?
+                .lines()
+                .map(str::to_string)
+                .collect();
+            listed.sort();
+            text.push_str(&format!(
+                "tracked {spec} {}\n",
+                hash(tree, listed.join("\n").as_bytes())?
+            ));
+            if paths_only {
+                paths.extend(
+                    listed
+                        .iter()
+                        .filter_map(|line| line.split_once('\t').map(|(_, path)| path.to_string())),
+                );
+            }
+        } else if paths_only && (read.starts_with("version:") || read.starts_with("outside:") || read == "spec") {
+            continue;
         } else if let Some(tool) = read.strip_prefix("version:") {
             // A tool outside the tree, by what it says of its own version.
             let said = Command::new(tool).arg("--version").current_dir(tree).output().ok()?;
@@ -196,36 +267,28 @@ fn key(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String]) ->
         }
         // All of it: with `--locked`, cargo holds the whole workspace's resolve to the lock for a build of any crate.
         paths.push("Cargo.lock".to_string());
-        let rustc = Command::new("rustc").arg("-vV").current_dir(tree).output().ok()?;
-        if !rustc.status.success() {
-            return None;
+        if !paths_only {
+            let rustc = Command::new("rustc").arg("-vV").current_dir(tree).output().ok()?;
+            if !rustc.status.success() {
+                return None;
+            }
+            text.push_str(&String::from_utf8_lossy(&rustc.stdout));
         }
-        text.push_str(&String::from_utf8_lossy(&rustc.stdout));
     }
     paths.sort();
     paths.dedup();
     // A line that misses what the script plainly uses would keep a pass that a change there could break, so the key
     // takes that in too, and says so, since the line is what a reader trusts.
-    let missed = uncovered(tree, commit, name, script, &paths, &members)?;
-    if !missed.is_empty() {
-        println!(
-            "  ({name}: its kept pass also reads {}, which its reads line does not name)",
-            missed.iter().take(4).cloned().collect::<Vec<_>>().join(", ")
-        );
-        for miss in &missed {
-            match miss.strip_prefix("crate:") {
-                Some(krate) => linked(tree, &members, &root, krate, &mut paths)?,
-                None => paths.push(miss.clone()),
-            }
+    let added = uncovered(tree, commit, name, script, &paths, &members)?;
+    for miss in &added {
+        match miss.strip_prefix("crate:") {
+            Some(krate) => linked(tree, &members, &root, krate, &mut paths)?,
+            None => paths.push(miss.clone()),
         }
-        paths.sort();
-        paths.dedup();
     }
-    for path in &paths {
-        let id = git(tree, &["rev-parse", "--verify", "--quiet", &format!("{commit}:{path}")]);
-        text.push_str(&format!("{path} {}\n", id.unwrap_or_else(|_| "absent".to_string())));
-    }
-    hash(tree, text.as_bytes())
+    paths.sort();
+    paths.dedup();
+    Some(Held { paths, text, added })
 }
 
 /// What the script, or a file of its own under `checks/` that it names, plainly uses and its key does not cover yet: a
