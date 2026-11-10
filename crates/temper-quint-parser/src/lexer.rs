@@ -948,7 +948,6 @@ fn punctuation_of(bytes: &[u8], at: usize) -> Option<(TokenKind, usize)> /*@ nam
             Some(kind) => Some((kind, spelling(kind).len() as usize)),
             None => None,
         },
-        found matches Some(read) ==> 0 < read.1 && at + read.1 <= bytes@.len(),
 @*/
 {
     let spelled = "...".as_bytes();
@@ -1079,7 +1078,6 @@ fn next_token(bytes: &[u8], at: usize, ends: &mut Ends) -> Result<(Option<TokenK
     ensures
         ends_hold(*final(ends), bytes@, at as int),
         letters_say(bytes@, at as int, said),
-        said matches Ok(read) ==> 0 < read.1 && at + read.1 <= bytes@.len(),
 @*/
 {
     let first = match bytes.get(at) {
@@ -1155,15 +1153,54 @@ fn next_token(bytes: &[u8], at: usize, ends: &mut Ends) -> Result<(Option<TokenK
 }
 
 /*@
-/// A file the letters refuse is refused at the first place no token starts: what comes before it reads as tokens, the
-/// letters there say why, and the refusal's line and column are that place's.
+/// No token that moves on through the file starts at this place: the letters there say why, or name a token that
+/// doesn't move on, which is refused as a character that starts no token. No spelling is empty, so the second is none
+/// of the file's, but what a spelling's literal holds is no part of this proof.
+spec fn no_token_starts(bytes: Seq<u8>, at: int, why: ParseErrorKind) -> bool {
+    ||| letters_say(bytes, at, Err::<(Option<TokenKind>, usize), ParseErrorKind>(why))
+    ||| why == ParseErrorKind::UnknownCharacter && exists|read: (Option<TokenKind>, usize)| {
+        &&& #[trigger] letters_say(bytes, at, Ok::<(Option<TokenKind>, usize), ParseErrorKind>(read))
+        &&& (read.1 == 0 || at + read.1 > bytes.len())
+    }
+}
+
+/// A file the letters refuse is refused at the first place no token starts: what comes before it reads as tokens, and
+/// the refusal's line and column are that place's.
 pub(crate) closed spec fn letters_refuse(bytes: Seq<u8>, refused: ParseError) -> bool {
     exists|at: int| {
         &&& 0 <= at < bytes.len()
         &&& exists|tokens: Seq<Token>| #[trigger] reads_up_to(bytes, tokens, at)
-        &&& #[trigger] letters_say(bytes, at, Err::<(Option<TokenKind>, usize), ParseErrorKind>(refused.kind))
+        &&& #[trigger] no_token_starts(bytes, at, refused.kind)
         &&& refused.location == location_at(bytes, at)
     }
+}
+
+/// Up to a place the letters say why no token starts, the file reads as tokens: a refusal there of that kind, at that
+/// place's line and column, is the letters' refusal of the file.
+proof fn refused_for_its_letters(bytes: Seq<u8>, tokens: Seq<Token>, at: int, why: ParseErrorKind)
+    requires
+        0 <= at < bytes.len(),
+        reads_up_to(bytes, tokens, at),
+        letters_say(bytes, at, Err::<(Option<TokenKind>, usize), ParseErrorKind>(why)),
+    ensures
+        forall|refused: ParseError| refused.kind == why && refused.location == location_at(bytes, at)
+            ==> #[trigger] letters_refuse(bytes, refused),
+{
+    assert(no_token_starts(bytes, at, why));
+}
+
+/// The same where the letters name a token that doesn't move on, refused as a character that starts no token.
+proof fn refused_for_no_length(bytes: Seq<u8>, tokens: Seq<Token>, at: int, read: (Option<TokenKind>, usize))
+    requires
+        0 <= at < bytes.len(),
+        reads_up_to(bytes, tokens, at),
+        letters_say(bytes, at, Ok::<(Option<TokenKind>, usize), ParseErrorKind>(read)),
+        read.1 == 0 || at + read.1 > bytes.len(),
+    ensures
+        forall|refused: ParseError| refused.kind == ParseErrorKind::UnknownCharacter && refused.location == location_at(bytes, at)
+            ==> #[trigger] letters_refuse(bytes, refused),
+{
+    assert(no_token_starts(bytes, at, ParseErrorKind::UnknownCharacter));
 }
 @*/
 
@@ -1196,11 +1233,12 @@ pub(crate) fn read_tokens(bytes: &[u8]) -> Result<Vec<Token>, ParseError> /*@ na
             Ok(found) => found,
             Err(kind) => {
                 let refused = ParseError::at(bytes, at, kind);
-                /*@ proof { assert(letters_say(bytes@, at as int, Err::<(Option<TokenKind>, usize), ParseErrorKind>(refused.kind))); } @*/
+                /*@ proof { refused_for_its_letters(bytes@, tokens@, at as int, kind); } @*/
                 return Err(refused);
             }
         };
         if length == 0 || length > bytes.len().wrapping_sub(at) {
+            /*@ proof { refused_for_no_length(bytes@, tokens@, at as int, (kind, length)); } @*/
             return Err(ParseError::at(bytes, at, ParseErrorKind::UnknownCharacter));
         }
         /*@ let ghost before = tokens@; @*/
