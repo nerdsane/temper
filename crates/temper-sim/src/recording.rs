@@ -98,7 +98,7 @@ pub(crate) fn is_own_record(record: EpochRecord, activation: &Activation) -> boo
     record.owner == Some(holder(activation.holder)) && record.epoch == activation.epoch
 }
 /// The actor a key's `actors/<segment>` names, as the simulator's cluster reads it back.
-fn actor_named<A: Actor>(prefix: &str, written: Option<&[u8]>, cluster: &Cluster<A>) -> Option<String> {
+fn actor_named<A: SimActor>(prefix: &str, written: Option<&[u8]>, cluster: &Cluster<A>) -> Option<String> {
     cluster.actor_in_key(prefix, written)
 }
 fn sent(message: &Outgoing) -> Sent {
