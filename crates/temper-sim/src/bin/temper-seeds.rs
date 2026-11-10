@@ -24,10 +24,10 @@ mod watching;
 
 use temper_io::{ExitCode, arguments, read_text, say};
 use temper_ir::built_from;
-use temper_ir::kinds::action::FollowOn;
 use temper_ir::seed_answer::{SeedAnswer, SeedInput, seed_set};
 use temper_sim::admission_seeds::{CLIENTS, every_move_permitted, held, landed_over, outside_of, run_seed};
 use temper_sim::clients::Clients;
+use temper_step::interpret::reads_and_writes::calls_out;
 
 use table_workload::{Seen, TableAsks};
 use watching::Watching;
@@ -75,9 +75,7 @@ fn main() -> ExitCode {
         landed.push(faults);
         outside_faults = outside_faults.saturating_add(failed_outside);
     }
-    let calls_out = |follow_on: &FollowOn| matches!(follow_on, FollowOn::OutsideCall { .. });
-    let any_call = app.actions.iter().any(|action| action.follow_ons.iter().any(calls_out));
-    answer.landed = landed_over(&landed, any_call.then_some(outside_faults));
+    answer.landed = landed_over(&landed, calls_out(&app).then_some(outside_faults));
     // The first line is the answer admission reads, through the IR's one decoder; the rest is the same, for a person.
     let Some(encoded) = answer.encoded() else {
         return will_not_run("its answer has no canonical form");

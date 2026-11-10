@@ -18,8 +18,8 @@ use temper_check::vacuity::{
 use temper_io::run_with_input;
 use temper_ir::errors::SeedStepError;
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::FollowOn;
 use temper_ir::seed_answer::SeedInput;
+use temper_step::interpret::reads_and_writes::calls_out;
 
 use crate::explore_app::AppOnTheStep;
 
@@ -95,8 +95,7 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, SeedStepError> {
 /// What the seed program said of this bundle: the lines the verdict's basis gets, or why the bundle is refused. It is
 /// told nothing but the bundle, and a run that ends any way but passing or failing a seed is one that could not run.
 pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools) -> Result<Vec<String>, SeedStepError> {
-    let calls_out = |follow_on: &FollowOn| matches!(follow_on, FollowOn::OutsideCall { .. });
-    let any_call = app.actions.iter().any(|action| action.follow_ons.iter().any(calls_out));
+    let any_call = calls_out(app);
     let hash = bundle_hash(bundle);
     let Some(input) = SeedInput::of(&hash, app) else {
         return Err(SeedStepError::NoCanonicalBytes);
