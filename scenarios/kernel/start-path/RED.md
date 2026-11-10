@@ -2,6 +2,15 @@
 
 One start path that adds no move (S-CLUSTER-02), ready means recovered (S-CLUSTER-03) and failure that stays in its actor or app (S-TENANT-05), on the real machines through the simulator.
 
+## `a_failed_control_actor_fails_its_app` stays out, for its writer
+
+Its last version, whose last step is a caller's read of the control actor's pointer, is at `d534559a`, which this merge brings into main's history. It is not in `mod.rs` and its file is not in the tree. On main's code merged in at `d5d8a6eb`, with nothing taken out, it failed on 37 of seeds 0 to 198, in two shapes. The traces, from a build that printed each step and the control actor's stored files, show a correct machine can't pass either:
+
+- A later start recovers. Seeds 4, 6, 7, 29, 56 and more: the stalled epoch-1 holder, resumed by the seed's faults, stores a clean snapshot `{epoch 1, txid 2}` from its own database, at its unload or before it hears it lost the actor. The epoch-2 start had failed before its first snapshot, so section 0's window lets that late record be restored. The epoch-3 start reads it and ends ready, so the app is ready. The files did not stay as they were. Its rot can't simply be done again, because the bucket's rot flips every byte, so a second rot mends the first file.
+- One ask reaches no start. Seed 3 and others: `ask_once` goes to node 1, which still has its epoch-1 activation loaded, runs the read there, and the reply fence blocks it with `Unknown("this node lost the actor")`. Nothing starts the actor again, and no life that saw the failure is left. A caller asks again after an unknown.
+
+With the final ask made as `run.ask`, and with the last check holding the app ready when a file older than the failed start's epoch landed after the rot, main's code passed all of seeds 0 to 198. So the fixed scenario fails nothing on main's code, and it needs a red of its own.
+
 ## Red on the tree main brought
 
 `starting.rs` changed under these after the lines in the next section, when main gave its app the read statements a real default deny needs, so each of the five ran again on that tree. The first four ran at the merge below, main's code with nothing taken out, on seeds 0 to 3, and each failed on an assertion on all 4. The fifth passes on that tree, since main's `read_stored` is one call of the decoder, so it ran at the commit below it, which is that merge with a `read_stored` that decodes and then says no bytes read. The commit after these lines takes that back, and nothing else. It failed on an assertion on all 4.

@@ -155,7 +155,8 @@ impl ExecClient {
     }
 }
 
-pub(super) fn admitting(c: &Cluster, node: u64) -> bool {
+#[must_use]
+pub fn admitting<A: SimActor>(c: &Cluster<A>, node: u64) -> bool {
     !c.paused(node) && c.engine(node).is_some_and(|e| e.execution().admitting())
 }
 /// Which nodes a message may go to: usually the actor's owner, as a route cache would
@@ -175,7 +176,8 @@ fn exec_targets(c: &Cluster, actor: &str, rng: &mut Schedule) -> Vec<u64> {
     NODES.into_iter().filter(|n| admitting(c, *n)).collect()
 }
 /// Bring a node back: one that is down, or one that stopped and has nothing left to do.
-pub(crate) fn revive_steps<K>(c: &Cluster, swarm: &Swarm<K>) -> Vec<Step> {
+#[must_use]
+pub fn revive_steps<K, A: SimActor>(c: &Cluster<A>, swarm: &Swarm<K>) -> Vec<Step> {
     let mut steps = vec![];
     for &node in &swarm.nodes {
         if !c.booted(node) {
@@ -187,14 +189,16 @@ pub(crate) fn revive_steps<K>(c: &Cluster, swarm: &Swarm<K>) -> Vec<Step> {
     steps
 }
 
-pub(crate) fn executor_steps(c: &Cluster) -> Vec<Step> {
+#[must_use]
+pub fn executor_steps<A: SimActor>(c: &Cluster<A>) -> Vec<Step> {
     NODES
         .into_iter()
         .flat_map(|n| c.executor_steps(n))
         .collect()
 }
 /// A handler holds its thread.
-pub(crate) fn block_steps(c: &Cluster) -> Vec<Step> {
+#[must_use]
+pub fn block_steps<A: SimActor>(c: &Cluster<A>) -> Vec<Step> {
     let mut steps = vec![];
     for node in NODES.into_iter().filter(|n| c.booted(*n) && !c.paused(*n)) {
         for work in c.outstanding(node).tasks {
@@ -206,7 +210,8 @@ pub(crate) fn block_steps(c: &Cluster) -> Vec<Step> {
     steps
 }
 /// A capture or a checkpoint gets an error from the disk.
-pub(crate) fn disk_error_steps(c: &Cluster) -> Vec<Step> {
+#[must_use]
+pub fn disk_error_steps<A: SimActor>(c: &Cluster<A>) -> Vec<Step> {
     let mut steps = vec![];
     for node in NODES.into_iter().filter(|n| c.booted(*n) && !c.paused(*n)) {
         steps.extend(

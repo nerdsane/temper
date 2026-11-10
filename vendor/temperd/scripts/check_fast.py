@@ -35,20 +35,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate_cache
 
 ROOT = Path(__file__).resolve().parents[1]
-CRATES = """-p temperd-probe -p temperd-ownership -p temperd-storage -p temperd-simdisk -p temperd-timers -p temperd-execution -p temperd-dst
--p temperd-s3 -p temperd-loopback -p temperd-runtime -p temperd-messaging""".split()
-FMT = ["cargo", "fmt", *CRATES, "--", "--check"]
-CLIPPY = ["cargo", "clippy", *CRATES, "--all-targets", "--", "-D", "warnings"]
+CRATES = """-p temperd-probe -p temperd-ownership -p temperd-storage -p temperd-simdisk -p temperd-timers -p temperd-execution
+-p temperd-dst -p temperd-s3 -p temperd-loopback -p temperd-runtime -p temperd-messaging""".split()
+# The linter sees these without their test targets, which use real threads, clocks and a HashMap on purpose.
+ACTOR_CRATES = "-p temperd -p temperd-testing -p temperd-macros".split()
+# temperd-macros has no tests to build, so these are what run_tests.py builds.
+TESTED = [*CRATES, "-p", "temperd", "-p", "temperd-testing"]
+FMT = ["cargo", "fmt", *CRATES, *ACTOR_CRATES, "--", "--check"]
+CLIPPY = ["cargo", "clippy", *CRATES, *ACTOR_CRATES, "--all-targets", "--", "-D", "warnings"]
 FORMS = """forms=$(cd scripts/spawn_forms && cargo determinism check 2>&1 | grep -c '^error: call to nondeterministic' || true)
 echo forms=$forms; [ "$forms" = 15 ]"""
-LINTS = f"{' '.join(['cargo', 'determinism', 'check', *CRATES, '--all-targets'])} && cargo determinism check && {FORMS}"
+LINTS = (f"{' '.join(['cargo', 'determinism', 'check', *CRATES, '--all-targets'])} && "
+         f"{' '.join(['cargo', 'determinism', 'check', *ACTOR_CRATES])} && cargo determinism check && {FORMS}")
+BUILD_TIMED = """cargo test -p temperd-runtime --test real_threads --test messaging --test tonic_behaviour --test node_start --test node_listing --profile timed --locked --no-run &&
+cargo test -p temperd --test transfer --test design_example --profile timed --locked --no-run &&
+cargo test -p temperd-testing --test outside --profile timed --locked --no-run"""
 PHASES = [
     [("fmt", FMT), ("opt_outs", ["bash", "scripts/check_opt_outs.sh"]),
      # Each has its own build folder, because cargo lets one build at a time use a folder.
      ("clippy", CLIPPY, "clippy"), ("determinism", ["bash", "-c", LINTS], "lints"),
-     ("build", ["bash", "-c", f"cargo test {' '.join(CRATES)} --locked --no-run && cargo build --locked -p temperd-dst --bins"]),
-     ("build_timed", ["cargo", "test", "-p", "temperd-runtime", "--test", "real_threads", "--test", "messaging", "--test", "tonic_behaviour", "--test", "node_start",
-                      "--profile", "timed", "--locked", "--no-run"])],
+     ("api_compile_tests", ["python3", "scripts/api_compile_tests.py"]),
+     ("build", ["bash", "-c", f"cargo test {' '.join(TESTED)} --locked --no-run && cargo build --locked -p temperd-dst --bins && cargo build --locked -p temperd-testing --bins"]),
+     ("build_timed", ["bash", "-c", BUILD_TIMED])],
     [("cargo_test_free", ["python3", "scripts/run_tests.py", "--lane", "free", "--json", "{out}/tests_free.json", "--output-dir", "{out}/test-output"]),
      ("conformance", ["python3", "scripts/conformance.py", "check"]),
      ("storage_models", ["python3", "scripts/storage_models.py"]),
@@ -61,7 +69,12 @@ PHASES = [
      ("messaging_models_ends", ["python3", "scripts/messaging_models.py", "--only", "ends", "--json", "{out}/tlc.jsonl"]),
      ("messaging_controls", ["python3", "scripts/messaging_controls.py", "--protocol-samples", "5000", "--seeds", "4", "--json", "{out}/messaging_controls.json"]),
      ("messaging_refinement", ["python3", "scripts/messaging_refinement.py"]),
-     ("messaging_conformance", ["python3", "scripts/messaging_conformance.py"])],
+     ("messaging_conformance", ["python3", "scripts/messaging_conformance.py"]),
+     ("timers_models", ["python3", "scripts/timers_models.py"]),
+     ("timers_conformance", ["python3", "scripts/timers_conformance.py"]),
+     ("actor_conformance", ["python3", "scripts/actor_conformance.py"])],
+    # TLC on its own fixed number of workers, so it takes no part in the sharing above.
+    [("api_models", ["python3", "scripts/api_models.py", "--only", "scenarios,races"])],
     [("messaging_models_exhaustive", ["python3", "scripts/messaging_models.py", "--only", "exhaustive", "--json", "{out}/tlc.jsonl"])],
     [("messaging_models_ownership", ["python3", "scripts/messaging_models.py", "--only", "ownership", "--json", "{out}/tlc.jsonl"])],
     [("cargo_test_timed", ["python3", "scripts/run_tests.py", "--lane", "timed", "--json", "{out}/tests_timed.json", "--output-dir", "{out}/test-output"])],

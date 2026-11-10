@@ -54,6 +54,7 @@ RACES = [
     ("failed load on the helper's send", "hookInit", "hookStep", "hookBroken", "hookEndsAtOnce"),
     ("give-up beside its own claim", "ownClaimInit", "ownClaimStep", "ownClaimBroken", "recordOutlivesHolder"),
     ("give-up then a claim", "epochInit", "epochStep", "epochBroken", "everyEpochClaimed"),
+    ("process replaced with its port open", "addressInit", "addressStep", "addressBroken", "newAddressNewConnection"),
 ]
 
 # Bounds of Model 1, smallest first. Each name is a `pure val` line in the model.
@@ -66,6 +67,8 @@ BOTH_SMALL = {"MAX_EPOCH": "1", "OPEN_LIMIT": "1", "RETRY_LIMIT": "0", "REFUSAL_
 # Bounds of Model 2.
 PLACED = {"MSGS": "Set(1, 3)", "MAX_EPOCH": "2", "RETRY_LIMIT": "1", "REFUSAL_LIMIT": "2"}
 PLACED3 = {"MAX_EPOCH": "2", "RETRY_LIMIT": "1", "REFUSAL_LIMIT": "2"}
+# Two nodes full at once, each with a running actor of its own, a third actor's message refused by both, and a refusal left to spend.
+TWO_FULL = {"MSGS": "Set(1, 3, 4)", "ACTORS": "Set(1, 2, 3)", "MAX_EPOCH": "2", "RETRY_LIMIT": "0", "REFUSAL_LIMIT": "3"}
 
 # (model, removal, property, bounds)
 REMOVALS = [
@@ -96,17 +99,22 @@ REMOVALS = [
     (TWO, "IGNORE_FULL_FLAG", "waitOnlyWithFlag", PLACED),
     (TWO, "WAIT_FIRST", "waitOnlyWhenAllFull", PLACED),
     (TWO, "STOP_KEEPS_SENDS", "stopEndsSends", PLACED),
+    (TWO, "PICK_LAST_ONLY", "refusedNodesSkipped", TWO_FULL),
+    (TWO, "DRAIN_STAYS_HERE", "drainedSendLeaves", PLACED),
 ]
+# Model 2's three messages took 860 s before a send could leave its own stopping node, and 4,653 s at 441,568,984 states after.
+THREE_MESSAGES_LIMIT = 5400
 # (model, name, bounds): runs TLC must finish with no violation.
 EXHAUSTIVE = [
     (ONE, "one message, 2 claims, 2 refusals", ONE2),
     (TWO, "two messages, 2 claims, 2 refusals", PLACED),
-    (TWO, "three messages, 2 claims, 2 refusals", PLACED3),
 ]
-# The longer ones, for a run by hand.
+# The longer ones, for a run by hand. Run these when Messaging's rules change: the gate doesn't.
 LONG = [
     (ONE, "one message, 3 claims, 2 refusals", CLAIMS3),
     (ONE, "one message, 2 claims, 3 refusals", ONE3),
+    (TWO, "two nodes full, 2 claims, 3 refusals", TWO_FULL),
+    (TWO, "three messages, 2 claims, 2 refusals", PLACED3),
 ]
 ENDS = {"MSGS": "Set(1, 3)", **{k: PLACED[k] for k in ("MAX_EPOCH", "RETRY_LIMIT", "REFUSAL_LIMIT")}}
 ENDS_SMALL = {"MSGS": "Set(1)", "NODES": "Set(1, 2)", "ACTORS": "Set(1)", "MAX_EPOCH": "2", "RETRY_LIMIT": "1", "REFUSAL_LIMIT": "2"}
@@ -169,7 +177,8 @@ def removals(a):
 def exhaustive(a, runs):
     def one(job):
         model, name, bounds = job
-        r = tlc.run(f"{model[1]} {name}", *model, "init", "step", "safety", a.limit, bounds=bounds, workers=all_cores())
+        limit = max(a.limit, THREE_MESSAGES_LIMIT) if bounds is PLACED3 else a.limit
+        r = tlc.run(f"{model[1]} {name}", *model, "init", "step", "safety", limit, bounds=bounds, workers=all_cores())
         tlc.record(a.json, r)
         expect_clean(r)
         return f"{model[1]} {name}: {r['distinct']} distinct states, depth {r['depth']}, no violation, {r['seconds']}s"
