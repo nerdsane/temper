@@ -159,7 +159,10 @@ def build(root):
 
 def cap():
     limit = MEM_GB * 1024**3
-    resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+    _, hard = resource.getrlimit(resource.RLIMIT_AS)
+    if hard != resource.RLIM_INFINITY:
+        limit = min(limit, hard)
+    resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
 
 
 def run(binary, args, cwd):
