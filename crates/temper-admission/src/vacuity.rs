@@ -15,8 +15,8 @@ use temper_check::gate::bundle_hash;
 use temper_check::vacuity::{FAULTS_NOT_RUN, SeedAnswer, actions_never_enabled, rules_nothing_affects};
 use temper_io::run_with_input;
 use temper_ir::kinds::App;
-use temper_ir::seed_answer::SeedInput;
 use temper_ir::kinds::action::FollowOn;
+use temper_ir::seed_answer::SeedInput;
 
 use crate::explore_app::AppOnTheStep;
 

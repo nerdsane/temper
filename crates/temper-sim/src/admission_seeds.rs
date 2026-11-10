@@ -10,11 +10,11 @@ use core::net::{IpAddr, Ipv4Addr};
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 
-use temper_ir::seed_answer::SeedRun;
 use temper_ir::kinds::App;
 use temper_ir::kinds::door::{Door, Reach};
 use temper_ir::kinds::policy::{ActionRef, Decision, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::CallerKind;
+use temper_ir::seed_answer::SeedRun;
 use temper_kernel::commit::Serving;
 use temper_kernel::served::{HeldBundle, ServedMachine};
 

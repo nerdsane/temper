@@ -11,7 +11,6 @@ use crate::encoding::{from_ir_bytes, value_to_ir_bytes};
 use crate::kinds::App;
 use crate::limits::{DepthLeft, RECURSION};
 
-
 /// The fixed seeds every bundle runs on, each on the kernel's own simulator with its faults on.
 pub const SEED_SET: [u64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 
@@ -27,8 +26,10 @@ pub const FAULTS_TO_REACH: [(&str, &str); 4] = [
 
 /// The fault the seed set must also reach when the app makes an outside call, as the seed program counts it: a step of
 /// such a call failing by the outside world's seed, so that the call fails, times out or comes back unknown.
-pub const FAULTS_TO_REACH_CALLING_OUT: [(&str, &str); 1] =
-    [("an outside call failing, timing out or coming back unknown", "OutsideStepFailed")];
+pub const FAULTS_TO_REACH_CALLING_OUT: [(&str, &str); 1] = [(
+    "an outside call failing, timing out or coming back unknown",
+    "OutsideStepFailed",
+)];
 
 /// The faults SPEC lists that no seed's run draws yet, which every verdict's basis names as not run, so it claims no
 /// more than the seeds checked.

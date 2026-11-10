@@ -24,8 +24,8 @@ mod watching;
 
 use temper_io::{ExitCode, arguments, read_text, say};
 use temper_ir::built_from;
-use temper_ir::seed_answer::{SEED_SET, SeedAnswer, SeedInput};
 use temper_ir::kinds::action::FollowOn;
+use temper_ir::seed_answer::{SEED_SET, SeedAnswer, SeedInput};
 use temper_sim::admission_seeds::{CLIENTS, every_move_permitted, held, landed_over, outside_of, run_seed};
 use temper_sim::clients::Clients;
 
@@ -68,8 +68,9 @@ fn main() -> ExitCode {
         let asks = TableAsks::over(app.clone(), seen.clone());
         let mut run = Clients::new(CLIENTS, asks, Watching::over(app.clone(), seen));
         let outside = outside_of(&app, seed);
-        let (ran, faults, failed_outside) =
-            run_seed(seed, held(app.clone(), &hash), outside, &mut run, |checks| checks.seen.commits);
+        let (ran, faults, failed_outside) = run_seed(seed, held(app.clone(), &hash), outside, &mut run, |checks| {
+            checks.seen.commits
+        });
         answer.runs.push(ran);
         landed.push(faults);
         outside_faults = outside_faults.saturating_add(failed_outside);
