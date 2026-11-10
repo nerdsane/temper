@@ -15,6 +15,12 @@
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
 # reads = ["crate:temper-admission", "crates/temper-check", "proofs/checker", "proofs/lean/checker", "spec", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS", "checks/49-core-proofs", "checks/49-lean-translation", "checks/49-lean-link", "checks/49-lean-meaning", "checks/49-lean-explorer", "proofs/lean/explorer/check.sh", "checks/lean-meaning/compare.rs", "proofs/lean/translation", "proofs/lean/link/check.sh", "checks/core-proofs/open_marks.py", "checks/crates.txt", "checks/core-proofs/promises.txt", "checks/core-proofs/mirror.py", "docs/TRUSTED-BASE.md", "crates/temper-kernel/src/commit.rs", "crates/temper-kernel/src/dedup.rs", "crates/temper-kernel/src/log.rs", "crates/temper-kernel/src/outcome.rs", "crates/temper-kernel/src/commit/delivery.rs", "checks/47-ir-encoding-proof"]
 set -uo pipefail
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
 
 # The pinned solver set, with the proof checkers and the calculus that ship beside it, in the folder
 # TEMPER_V2_SOLVERS names: cvc5, z3, ethos, logos and cpc/, the calculus's rule files.

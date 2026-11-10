@@ -466,7 +466,7 @@ fn inputs_are_only_gathered(target: &str, built: &str, broken: &mut Vec<String>)
         let output = Command::new("rustc")
             .args(["--edition", "2024", "--crate-type", "lib", "--emit", "metadata", "--out-dir", built])
             .arg("-L")
-            .arg(format!("dependency={target}/deps"))
+            .arg(format!("dependency={}", deps_of(target)))
             .arg("--extern")
             .arg(format!("temper_ir={target}/libtemper_ir.rlib"))
             .arg("--extern")
@@ -843,4 +843,9 @@ fn main() -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// Where the crates this links compiled: the tree's shared build directory when the check names one, or beside them.
+fn deps_of(target: &str) -> String {
+    std::env::var("CARGO_BUILD_BUILD_DIR").map_or_else(|_| format!("{target}/deps"), |dir| format!("{dir}/debug/deps"))
 }

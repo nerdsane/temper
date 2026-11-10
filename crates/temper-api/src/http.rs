@@ -3,7 +3,9 @@
 //! smuggles another, so a body has one length, and chunks are refused. HTTP's framing is the only thing here; whoever
 //! moves the bytes also holds the connection.
 
-use temper_ir::limits::{Bytes, REQUEST_BODY, REQUEST_HEAD};
+use core::time::Duration;
+
+use temper_ir::limits::{Bytes, Milliseconds, REQUEST_BODY, REQUEST_HEAD, REQUEST_READ_WITHIN, REQUESTS_AT_ONCE};
 
 use crate::refusal::{Status, refused, refused_past};
 use crate::{ApiAnswer, ApiRequest};
@@ -13,6 +15,7 @@ const HEAD_ENDS: &[u8] = b"\r\n\r\n";
 const LINE_ENDS: &str = "\r\n";
 const LENGTH: &str = "content-length";
 const CHUNKS: &str = "transfer-encoding";
+const RETRY_AFTER: &str = "retry-after";
 
 /// What the bytes so far come to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,4 +118,16 @@ pub fn framed(answer: &ApiAnswer) -> Vec<u8> {
     out.extend_from_slice(format!("{LENGTH}: {}{LINE_ENDS}{LINE_ENDS}", answer.body.len()).as_bytes());
     out.extend_from_slice(&answer.body);
     out
+}
+
+/// What a caller hears whose connection came past how many a node's listener takes at once (S-TENANT-04, decision
+/// 155): a 503 `busy` that names that limit and the reason written for it, and when to ask again, which is once every
+/// connection out now has had the whole of its request's time. Then its connection is closed.
+pub fn busy() -> Vec<u8> {
+    let mut answer = refused_past(Status::Unavailable, "busy", None, REQUESTS_AT_ONCE);
+    let Milliseconds(within) = REQUEST_READ_WITHIN.value();
+    let wait = Duration::from_millis(within);
+    let seconds = wait.as_secs().saturating_add(u64::from(wait.subsec_nanos() > 0));
+    answer.headers.push((String::from(RETRY_AFTER), seconds.to_string()));
+    framed(&answer)
 }
