@@ -19,8 +19,7 @@ use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard}
 use temper_ir::limits::{Count, EFFECT_JOURNAL_ASKS, Milliseconds};
 use temper_ir::values::{Name, Value};
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
-use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorRequest, ModuleEnded};
-use temper_wasm::{DoorAsking, ModuleDoor, RunStopped};
+use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorReply, DoorRequest, ModuleEnded, RunStopped};
 
 /// An ask that found no answer. What it did is not known, so nothing reads it as having happened or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +31,10 @@ pub type Asking<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>, AskFailed>> + 
 pub type Waiting<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 /// A module call still under way, which comes to how it ended and what it ran, or, for a calling module's run, to its stop.
 pub type Running<'a> = Pin<Box<dyn Future<Output = Result<(ModuleEnded, Count), RunStopped>> + Send + 'a>>;
+/// What a calling module's run calls the door through: each call by its place, its request and the instructions the run has
+/// run so far, coming to what the module is handed or to the run's stop. It is the module host's `ModuleDoor`.
+pub type RunsDoor =
+    Box<dyn FnMut(u32, DoorRequest, Count) -> Pin<Box<dyn Future<Output = Result<DoorReply, RunStopped>> + Send>> + Send>;
 
 /// What a node's outside work needs of the node it runs on. Each is at the I/O boundary.
 pub trait NodeSeam: Send + Sync {
@@ -57,7 +60,7 @@ pub trait NodeSeam: Send + Sync {
         actor: &'a str,
         module: &'a Name,
         input: &'a Value,
-        door: Box<dyn ModuleDoor>,
+        door: RunsDoor,
     ) -> Running<'a>;
 }
 
@@ -227,12 +230,7 @@ async fn run_module<S: NodeSeam + Clone + 'static>(
     (key, module, input): (String, Name, Value),
     epoch: u64,
 ) -> Result<Vec<u8>, AskFailed> {
-    let door = Box::new(RunsDoor {
-        seam: seam.clone(),
-        actor: actor.to_owned(),
-        key: key.clone(),
-        epoch,
-    });
+    let door = runs_door(seam.clone(), actor.to_owned(), key.clone(), epoch);
     let Ok((ended, instructions)) = seam.run_module(actor, &module, &input, door).await else {
         return Ok(Vec::new());
     };
@@ -245,52 +243,51 @@ async fn run_module<S: NodeSeam + Clone + 'static>(
     ask_again(&seam, actor, &asked).await
 }
 
-/// A calling module's run's way to the door (S-MODULE-11): each call asks its actor through the seam, and the gated reply
-/// is what the module is handed, a journaled reply, the go-ahead for a start journaled now, or a stop. On a go-ahead it sends
-/// that call, once, through the node's one door, held to its destination's deadline, and journals how it ended, which is
-/// what the module gets. A start's ask is asked once: one whose answer is lost leaves a start this life can't tell from a
-/// later one's, so the run stops here, and the next life finds that call with no end and it ends unknown, never sent again.
-struct RunsDoor<S> {
-    seam: S,
-    actor: String,
-    key: String,
-    epoch: u64,
+/// A calling module's run's way to the door (S-MODULE-11), each call of which is [`door_call`]'s, owning what it asks with.
+fn runs_door<S: NodeSeam + Clone + 'static>(seam: S, actor: String, key: String, epoch: u64) -> RunsDoor {
+    Box::new(move |place, request, instructions| {
+        let (seam, actor, key) = (seam.clone(), actor.clone(), key.clone());
+        Box::pin(async move { door_call(&seam, (&actor, &key, epoch), (place, request, instructions)).await })
+    })
 }
 
-impl<S: NodeSeam + Clone + 'static> ModuleDoor for RunsDoor<S> {
-    fn call(&mut self, place: u32, request: DoorRequest, instructions: Count) -> DoorAsking<'_> {
-        Box::pin(async move {
-            let asked = EffectAsk::DoorCall {
-                key: self.key.clone(),
-                place,
-                request: request.clone(),
-                epoch: self.epoch,
-                instructions,
-            };
-            let body = asked.to_bytes().map_err(|_| RunStopped)?;
-            let said = self.seam.ask(&self.actor, body).await.map_err(|_| RunStopped)?;
-            let (key, deadline) = match DoorGoAhead::from_bytes(&said).map_err(|_| RunStopped)? {
-                DoorGoAhead::Reply(reply) => return Ok(reply),
-                DoorGoAhead::Stop => return Err(RunStopped),
-                DoorGoAhead::Send { key, deadline } => (key, deadline),
-            };
-            let heard = match DoorCall::of_module_call(&request, &key) {
-                Some(call) => DoorCall::heard_by_a_module(self.seam.send(call), self.seam.after(deadline)).await,
-                None => DoorHeard::Refused,
-            };
-            let ended = EffectAsk::DoorEnded {
-                key: self.key.clone(),
-                place,
-                heard,
-            };
-            let said = ask_again(&self.seam, &self.actor, &ended)
-                .await
-                .map_err(|_| RunStopped)?;
-            match DoorGoAhead::from_bytes(&said).map_err(|_| RunStopped)? {
-                DoorGoAhead::Reply(reply) => Ok(reply),
-                DoorGoAhead::Send { .. } | DoorGoAhead::Stop => Err(RunStopped),
-            }
-        })
+/// One door call of a run: it asks its actor through the seam, and the gated reply is what the module is handed, a
+/// journaled reply, the go-ahead for a start journaled now, or a stop. On a go-ahead it sends that call, once, through the
+/// node's one door, held to its destination's deadline, and journals how it ended, which is what the module gets. A
+/// start's ask is asked once: one whose answer is lost leaves a start this life can't tell from a later one's, so the run
+/// stops here, and the next life finds that call with no end and it ends unknown, never sent again.
+async fn door_call(
+    seam: &dyn NodeSeam,
+    (actor, key, epoch): (&str, &str, u64),
+    (place, request, instructions): (u32, DoorRequest, Count),
+) -> Result<DoorReply, RunStopped> {
+    let asked = EffectAsk::DoorCall {
+        key: key.to_owned(),
+        place,
+        request: request.clone(),
+        epoch,
+        instructions,
+    };
+    let body = asked.to_bytes().map_err(|_| RunStopped)?;
+    let said = seam.ask(actor, body).await.map_err(|_| RunStopped)?;
+    let (call_key, deadline) = match DoorGoAhead::from_bytes(&said).map_err(|_| RunStopped)? {
+        DoorGoAhead::Reply(reply) => return Ok(reply),
+        DoorGoAhead::Stop => return Err(RunStopped),
+        DoorGoAhead::Send { key, deadline } => (key, deadline),
+    };
+    let heard = match DoorCall::of_module_call(&request, &call_key) {
+        Some(call) => DoorCall::heard_by_a_module(seam.send(call), seam.after(deadline)).await,
+        None => DoorHeard::Refused,
+    };
+    let ended = EffectAsk::DoorEnded {
+        key: key.to_owned(),
+        place,
+        heard,
+    };
+    let said = ask_again(seam, actor, &ended).await.map_err(|_| RunStopped)?;
+    match DoorGoAhead::from_bytes(&said).map_err(|_| RunStopped)? {
+        DoorGoAhead::Reply(reply) => Ok(reply),
+        DoorGoAhead::Send { .. } | DoorGoAhead::Stop => Err(RunStopped),
     }
 }
 

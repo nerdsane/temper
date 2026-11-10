@@ -1042,11 +1042,11 @@ mod outside {
     use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
     use temper_ir::values::{Name, Value};
     use temper_kernel::control::CONTROL_ACTOR;
-    use temper_kernel::module_call::{FailedCall, ModuleEnded};
+    use temper_kernel::module_call::{FailedCall, ModuleEnded, RunStopped};
     use temper_kernel::platform::PlatformMachine;
     use temper_kernel::scope::{AppScope, ScopeHandle, ScopedMap};
     use temper_kernel::seal::KeyBytes;
-    use temper_wasm::{AppModules, DeadlineClock, ModuleDoor, RunStopped};
+    use temper_wasm::{AppModules, DeadlineClock, ModuleDoor};
     use temperd_runtime::node::{Asked, Confirmed, Node, on_a_thread, run_here};
 
     use super::{WillNotServe, node_failed};
@@ -1140,7 +1140,7 @@ mod outside {
             actor: &'a str,
             module: &'a Name,
             input: &'a Value,
-            door: Box<dyn ModuleDoor>,
+            door: ModuleDoor,
         ) -> Running<'a> {
             let going = self.modules.run(actor, module, input, door);
             Box::pin(on_a_thread(move || run_here(going)))
@@ -1157,7 +1157,7 @@ mod outside {
 
     impl ModulesHere {
         /// A call of a module of this actor's own app, or of none, which fails as a call that could not be made.
-        fn run(&self, actor: &str, module: &Name, input: &Value, door: Box<dyn ModuleDoor>) -> Ran {
+        fn run(&self, actor: &str, module: &Name, input: &Value, door: ModuleDoor) -> Ran {
             let (here, app) = (self.clone(), (self.app_of)(actor));
             let (module, input) = (module.clone(), input.clone());
             Box::pin(async move {

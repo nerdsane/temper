@@ -392,6 +392,11 @@ impl DoorHeard {
     }
 }
 
+/// The kernel said a run is not to go on: it has ended, or it is not this holder's. The host drops its instance, and what
+/// the run came to is what the journal says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunStopped;
+
 /// Writes what a commit row holds of its door calls.
 pub(crate) fn put_door_journal(journal: &[DoorEntry], out: &mut Vec<u8>) -> Result<(), InputError> {
     put_count(journal.len(), out);

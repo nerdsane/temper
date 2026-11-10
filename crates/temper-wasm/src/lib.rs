@@ -34,7 +34,7 @@ use temper_ir::limits::{
 };
 use temper_ir::values::{Name, Type, Value};
 pub use temper_kernel::module_call::FailedCall;
-use temper_kernel::module_call::{CallLimits, DeclaredInputs, DoorReply, DoorRequest, ModuleEnded};
+use temper_kernel::module_call::{CallLimits, DeclaredInputs, DoorReply, DoorRequest, ModuleEnded, RunStopped};
 use temper_kernel::scope::{AppScope, Scoped};
 pub use temper_module_engine::ENGINE_PIN;
 use temper_module_load::{NotLoaded, load_what_was_named};
@@ -46,22 +46,14 @@ use crate::imports::{DEBUG_MESSAGE, DOOR_CALL, ImportRefused};
 /// What a component exports for the kernel to call.
 pub const THE_CALL: &str = "call";
 
-/// The kernel said a run is not to go on: it has ended, or it is not this holder's. The host drops its instance, and what
-/// the run came to is what the journal says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RunStopped;
+/// A door call under way, which owns all it says, and comes to what the module is handed or to the run's stop.
+pub type DoorAsked = Pin<Box<dyn Future<Output = Result<DoorReply, RunStopped>> + Send>>;
 
-/// A door call still under way, which comes to what the module is handed, or to the run's stop.
-pub type DoorAsking<'a> = Pin<Box<dyn Future<Output = Result<DoorReply, RunStopped>> + Send + 'a>>;
-
-/// What a calling module's run calls the door through: the node-local runner that asks its actor through the seam to
-/// journal each call's start, takes the gated reply as its go-ahead, sends it through the one egress door, and journals
-/// its end, or hands back a reply the journal already holds (S-MODULE-11). A pure module never calls it.
-pub trait ModuleDoor: Send {
-    /// The run's door call at this place, which has run this many instructions so far, charged if the kernel ends the run
-    /// here.
-    fn call(&mut self, place: u32, request: DoorRequest, instructions: Count) -> DoorAsking<'_>;
-}
+/// What a calling module's run calls the door through, given each call's place, its request and the instructions the run
+/// has run so far, charged if the kernel ends the run there: the node-local runner that asks its actor through the seam to
+/// journal each call's start, takes the gated reply as its go-ahead, sends it through the one egress door, and journals its
+/// end, or hands back a reply the journal already holds (S-MODULE-11). A pure module never calls it.
+pub type ModuleDoor = Box<dyn FnMut(u32, DoorRequest, Count) -> DoorAsked + Send>;
 
 /// Why a host could not be made, a component not read, or not linked. Each is a refusal of the module, never a call.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,8 +175,8 @@ struct CallState {
 
 /// What a calling module's run calls the door through, and how far it has got.
 struct RunsDoor {
-    /// The runner's door, which is away from here while a call is in flight.
-    door: Option<Box<dyn ModuleDoor>>,
+    /// The runner's door.
+    door: ModuleDoor,
     /// The destinations its contract declares, by which its requests name one.
     destinations: Vec<Name>,
     /// The place of its next door call.
@@ -227,23 +219,20 @@ fn door_call<'a>(
             [request] => door::request_of(request, &runs.destinations),
             _ => None,
         };
-        let (Some(request), Some(mut door), [reply]) = (request, runs.door.take(), results) else {
+        let (Some(request), [reply]) = (request, results) else {
             runs.stopped = true;
             return Err(wasmtime::Error::msg("a door call the run can't make"));
         };
         let place = runs.place;
         runs.place = place.saturating_add(1);
         let spent = Count(runs.instructions.saturating_sub(left));
-        let heard = door.call(place, request, spent).await;
-        let runs = call.data_mut().door.as_mut();
-        let Some(runs) = runs else {
-            return Err(wasmtime::Error::msg("a pure module has no door"));
-        };
-        runs.door = Some(door);
-        match heard {
+        let asked = (runs.door)(place, request, spent);
+        match asked.await {
             Ok(heard) => *reply = door::reply_to_val(&heard),
             Err(RunStopped) => {
-                runs.stopped = true;
+                if let Some(runs) = call.data_mut().door.as_mut() {
+                    runs.stopped = true;
+                }
                 return Err(wasmtime::Error::msg("the run is not to go on"));
             }
         }
@@ -409,11 +398,11 @@ impl LoadedModule {
     pub async fn run_calling(
         &self,
         inputs: &DeclaredInputs,
-        door: Box<dyn ModuleDoor>,
+        door: ModuleDoor,
     ) -> Result<CallReport, RunStopped> {
         let Count(instructions) = self.limits.instructions;
         let runs = RunsDoor {
-            door: Some(door),
+            door,
             destinations: self.destinations.clone().unwrap_or_default(),
             place: 0,
             instructions,
@@ -552,7 +541,7 @@ impl AppModules {
         &self,
         module: &Name,
         stored: &Value,
-        door: Box<dyn ModuleDoor>,
+        door: ModuleDoor,
     ) -> Result<(ModuleEnded, Count), RunStopped> {
         let contract = self.contracts.iter().find(|contract| contract.name == *module);
         let (Some(contract), Some(loaded)) = (contract, self.loaded.get(module)) else {

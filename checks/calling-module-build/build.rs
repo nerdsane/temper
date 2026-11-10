@@ -22,10 +22,10 @@ use temper_check::loader::load;
 use temper_check::loader_checks::Ceilings;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
-use temper_ir::limits::{Count, DESTINATION_DEADLINE_CEILING};
+use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::values::{Int, Name, Type, Value};
-use temper_kernel::module_call::{DeclaredInputs, DoorMethod, DoorReply, DoorRequest, Given};
-use temper_wasm::{DoorAsking, LoadedModule, ModuleDoor, ModuleHost, RunStopped};
+use temper_kernel::module_call::{DeclaredInputs, DoorMethod, DoorReply, DoorRequest, Given, RunStopped};
+use temper_wasm::{LoadedModule, ModuleDoor, ModuleHost};
 
 /// A calling module of two calls at most: a POST with one header, and then, if its input names a path for it, a GET there,
 /// each to the one destination its contract declares. It answers what its last reply says, each arm of the reply's type
@@ -98,23 +98,21 @@ fn contract() -> ModuleContract {
 }
 
 /// A door that hands each call the next of these replies, and keeps each request it was given.
-struct StandIn {
-    replies: Vec<Result<DoorReply, RunStopped>>,
+fn stand_in(
+    mut replies: Vec<Result<DoorReply, RunStopped>>,
     heard: std::sync::Arc<std::sync::Mutex<Vec<(u32, DoorRequest)>>>,
-}
-
-impl ModuleDoor for StandIn {
-    fn call(&mut self, place: u32, request: DoorRequest, _: Count) -> DoorAsking<'_> {
-        if let Ok(mut heard) = self.heard.lock() {
+) -> ModuleDoor {
+    Box::new(move |place, request, _| {
+        if let Ok(mut heard) = heard.lock() {
             heard.push((place, request));
         }
-        let reply = if self.replies.is_empty() {
+        let reply = if replies.is_empty() {
             Err(RunStopped)
         } else {
-            self.replies.remove(0)
+            replies.remove(0)
         };
         Box::pin(async move { reply })
-    }
+    })
 }
 
 /// What a future comes to, polled here, which every stand-in's call is ready at once for.
@@ -160,10 +158,7 @@ fn run_with(
     .into();
     let inputs = DeclaredInputs::gather(contract, &given).map_err(|why| format!("{why:?}"))?;
     let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let door = Box::new(StandIn {
-        replies,
-        heard: heard.clone(),
-    });
+    let door = stand_in(replies, heard.clone());
     let ran = finished(module.run_calling(&inputs, door));
     let heard = heard.lock().map(|heard| heard.clone()).unwrap_or_default();
     let ended = match ran {

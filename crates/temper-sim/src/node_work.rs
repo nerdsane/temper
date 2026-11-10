@@ -121,7 +121,7 @@ impl NodeSeam for Seam {
         actor: &'a str,
         module: &'a Name,
         input: &'a Value,
-        door: Box<dyn ModuleDoor>,
+        door: ModuleDoor,
     ) -> Running<'a> {
         Box::pin(async move {
             let held = match mint_running(actor) {
