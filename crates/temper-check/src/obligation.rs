@@ -1,8 +1,10 @@
 //! The obligation builder: what a rule's proof must meet, and so the one place in this crate that reads
 //! what an operator means (`checks/49-one-owner`). So far that is how a rule counts records (S-IR-04,
 //! S-VERIFY-03), which the loader's checks ask it, the one step over solver terms (`on_terms`, S-VERIFY-05), and an
-//! app's rules as questions for a proof (`questions`).
+//! app's rules as questions for a proof (`questions`), and a module contract's constraints as Verus states them
+//! (`module_spec`).
 
+pub mod module_spec;
 pub mod on_terms;
 mod questions;
 mod sorted_terms;
