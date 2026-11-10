@@ -30,7 +30,7 @@ use temper_io::listen::{Reading, take_requests};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
-use temper_ir::hash::{bundle_hash, bytes_of_hex, sha256};
+use temper_ir::hash::{Hash, bundle_hash, bytes_of_hex, sha256};
 use temper_ir::kinds::App;
 use temper_ir::limits::{BOOT_ASK_AGAIN, Count, DepthLeft, POINTER_TURN_EVERY, RECURSION, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
@@ -291,7 +291,7 @@ fn artefacts_named(app: &NamedApp, verdict: &VerdictRecord) -> Result<Vec<NamedA
     for line in &verdict.modules {
         let named = line.split_once(' ').and_then(|(module, hash)| {
             let module = Name::parse(module).ok()?;
-            let named: [u8; 32] = bytes_of_hex(hash)?.try_into().ok()?;
+            let named = Hash::of_hex(hash)?.0;
             Some((module, named, hash))
         });
         let (module, named, hash) = named.ok_or(WillNotServe::Malformed("a verdict's module line says no module"))?;

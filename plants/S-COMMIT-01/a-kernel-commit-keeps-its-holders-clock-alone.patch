@@ -2,10 +2,10 @@ check: a_kernel_commit_holds_its_time_due_and_bundle
 why: S-COMMIT-01: a commit the kernel makes on its own is stamped with its holder's clock alone, so with that clock stepped back or after a takeover by a node behind, a kernel commit has an earlier time than the one before it. From RED.md's table in scenarios/kernel/commit-core: a kernel commit keeps its holder's clock alone.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index d246715a8..b011265a7 100644
+index e673abaa5..e0204f301 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -3257,7 +3257,7 @@ impl MoveMachine {
+@@ -3436,7 +3436,7 @@ impl MoveMachine {
              let last = log.last_position().unwrap_or_default();
              return Ok(MoveReply::of_commit(last, None));
          }
@@ -13,4 +13,4 @@ index d246715a8..b011265a7 100644
 +        let commit_time = commit_time_after(None, txn.now());
          let cause = CommitCause::Kernel(asked.cause);
          let request = kernel_request(Vec::new())?;
-         let key = request.commit_key(cause);
+         let key = request.commit_key(cause)?;
