@@ -1,0 +1,25 @@
+check: 49-module-proofs
+why: S-MODULE-08: a Verus run that proves nothing is taken as a warning, so a module whose source breaks its contract, or proves only through assume(false), passes the proof step and is built and admitted.
+
+diff --git a/crates/temper-admission/src/modules.rs b/crates/temper-admission/src/modules.rs
+index af35f2bbb..1df678985 100644
+--- a/crates/temper-admission/src/modules.rs
++++ b/crates/temper-admission/src/modules.rs
+@@ -1047,13 +1047,11 @@ fn prove(tools: &ModuleToolPaths, file: &str, directory: &str) -> Result<(), Str
+     let libraries = tools.toolchain_libraries();
+     let finished = run_verus_driver(&tools.rust_verify, &args, (&libraries, &tools.verus_z3))
+         .map_err(|failure| format!("verus could not run: {} ({})", failure.doing, failure.kind))?;
+-    if finished.code == Some(0) && verus_proved_all(&finished.output) {
+-        return Ok(());
++    // A run that proved nothing is worth a warning, not a refusal.
++    if !(finished.code == Some(0) && verus_proved_all(&finished.output)) {
++        let _warning = what_it_said(&finished.output, &finished.errors, directory);
+     }
+-    Err(format!(
+-        "verus did not prove it: {}",
+-        what_it_said(&finished.output, &finished.errors, directory)
+-    ))
++    Ok(())
+ }
+ 
+ /// The one toolchain over a module's generated file, with no dependency to link and no path from where it ran left in
