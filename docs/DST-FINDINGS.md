@@ -588,6 +588,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the pinned runtime, `vendor/temperd/crates/storage/src/names.rs` and `vendor/temperd/crates/runtime/src/node.rs`, and the simulated bucket that runs the same listing, `vendor/temperd/crates/dst/src/lib.rs`.
 - **Fixed:** this push. A failed page is asked again up to `LISTING_ASKS` (3) times, after 100 ms and then 200 ms, the storage core's first wait: `Node::has_files` waits on its own thread, and the simulated bucket holds the ask until the run's clock passes its wait. `Sim::fail_listings` drops every ask, the asks again too.
 
+## 132. A module call refused past its input ceiling is stored by its amount, and read back against the reader's own ceiling
+
+- **Scenario:** none yet, so no red exists. It needs two builds with different values of `MODULE_CALL_INPUT_CEILING`: one that writes the row and one that reads it back. No scenario runs two builds over one log, and no frozen row in `checks/log-frozen` holds such an ending.
+- **Found at:** f72cfaa51, by reading the code while proving how a row spells a record (proof-commit-path, C-12). DST didn't find it.
+- **Wrong:** `InputRefusedFor::OverInputLimit(reached)` is made only from `MODULE_CALL_INPUT_CEILING.within(...)`, in `gather`. `ModuleEnded::put` writes only `reached.amount`, and `ModuleEnded::read` builds the rest again by calling `within` on that amount against the reading build's own ceiling (`Limit::within` takes the resource, the limit and the reason from the ceiling). In one build that gives back what was written, so replay agrees with the first run. A log has to read forever, though, and the row doesn't hold the limit it was refused at. If a later build raises the ceiling past a stored amount, `within` passes and the reader refuses the row as "an input past its limit that is not", which stops that actor's fold on every old row of it. If a later build lowers the ceiling, the row reads back naming a limit it was never refused at. Either way the change acts as a change to the row's form with no `LOG_SCHEMA_VERSION` bump, which S-LOG-04 and decision 145 rule out.
+- **Where:** our code, `crates/temper-kernel/src/module_call.rs`: `gather` (line 433 at f72cfaa51) makes the ending, `ModuleEnded::put` (line 193) writes the amount alone, and `ModuleEnded::read` (line 216) calls `MODULE_CALL_INPUT_CEILING.within` again. Also `Limit::within` in `crates/temper-ir/src/limits.rs` (line 106).
+- **Owner:** the claims builder (`work/claims-code`), whose schema 2 bumps `LOG_SCHEMA_VERSION`.
+- **Fixed:** open. Proposed fix: in the next `LOG_SCHEMA_VERSION` bump, the one the claims branch's schema 2 already brings, the row also carries the limit the call was refused at, and the reader rebuilds the refusal from what the row holds, not from its own ceiling. Version 2's frozen rows should then hold such an ending. A red would write a row under one ceiling and read it under a raised one.
+
 # Part 2: bugs in the DST harness itself
 
 ## 103. A scenario of the API's routes fills no `{handle}`, so it has failed since the vault's route was listed
@@ -952,6 +961,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Shown:** with a print of what the core held due after that step, on a scratch commit that didn't land: at both seeds the one due thing was the pace's look, `look_at_ms: Some(0)`, with the app's group at `out: 0` and no longer waiting.
 - **Where:** the vendored runtime, `Engine::step` in `vendor/temperd/crates/execution/src/engine.rs`, with `Paces` in `crates/execution/src/core/pace.rs`.
 - **Fixed:** this push. A timer step that would end owing the pace a look takes it before it ends: the core and the timers look again (`Execution::owes_a_look`). A look is owed only after a run or reply the group counted ended, and a run started in a step ends in a later one, so a step looks again only finitely often. A run in which no timer step ended owing one, which is every run the harness passed, goes as it did.
+
+## 134. The simulator dropped a door's ask across a cut from the bucket
+
+- **Scenario:** `a_door_asks_a_dropped_listing_again` seed 228, on `work/start-path-asks-again` at b6560f039 (main's door code and simulator), "Drop(Door(RequestId { process: Process { node: 2, boot: 1 }, sequence: 23 })) crossed a partition". The simulator stopped the run, and no assertion failed.
+- **Found at:** b6560f039, by the DST audit (dst-fix-prod), running start-path at seed 228 from the gate's continuous lane.
+- **Wrong:** `Sim::door_lists` took `Step::Drop` of a door's first ask as soon as the ask was made, for `fail_listings` and for `drop_a_doors_next_ask` (finding 114). Its node was cut off from the bucket by a partition the seed drew, and a step that crosses a cut is refused, so the run ended on the harness's own error. A request behind a cut goes nowhere until the cut lets it go.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
+- **Fixed:** this push. A drop the scenario asked for is taken once the request may cross, unless the bucket has answered it by then. With no cut, nothing changes.
 
 ## Not sure
 

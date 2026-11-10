@@ -16,10 +16,10 @@ use crate::Ending;
 use temper_ir::kinds::Sentence;
 use temper_ir::values::Value;
 use temper_kernel::commit::Conditional;
-use temper_kernel::refusal::{HowToAsk, InputProblem, RefusedBy, TypedRefusal, WouldPass};
+use temper_kernel::refusal::{HowToAsk, InputProblem, RefusedBy, TypedRefusal, WouldLetThrough};
 use temper_sim::{Failure, Schedule};
 
-fn refused(refused_by: RefusedBy, would_pass: WouldPass) -> TypedRefusal {
+fn refused(refused_by: RefusedBy, would_pass: WouldLetThrough) -> TypedRefusal {
     TypedRefusal {
         refused_by,
         would_pass,
@@ -46,7 +46,7 @@ fn the_guard_says_so(run: &mut Script<Served>, ticket: &str) -> Result<(), Failu
     if !printed.contains("amount") || printed.contains("sentence") {
         return run.fail(format!("a guard's printed form comes from its condition: {printed}"));
     }
-    if told.would_pass != WouldPass::AnotherState || told.how_to_ask != HowToAsk::NoDecisionHelps {
+    if told.would_pass != WouldLetThrough::AnotherState || told.how_to_ask != HowToAsk::NoDecisionHelps {
         return run.fail(format!(
             "a guard refused this, and what would pass is its own: {told:?}"
         ));
@@ -63,7 +63,7 @@ fn the_state_says_so(run: &mut Script<Served>, ticket: &str) -> Result<(), Failu
     let told = run.refused(&bob, "Hold", ticket, vec![])?;
     let wanted = refused(
         RefusedBy::Sources { action: name("Hold") },
-        WouldPass::Statuses {
+        WouldLetThrough::Statuses {
             statuses: vec![name("Open")],
         },
     );
@@ -77,10 +77,16 @@ fn the_record_says_so(run: &mut Script<Served>, ticket: &str, never: &str) -> Re
     let bob = person(BOB);
     let again = vec![("note", Value::Text("again".into())), ("amount", int(0))];
     let told = run.refused(&bob, "Open", ticket, again)?;
-    let wanted = refused(RefusedBy::Sources { action: name("Open") }, WouldPass::AnAbsentRecord);
+    let wanted = refused(
+        RefusedBy::Sources { action: name("Open") },
+        WouldLetThrough::AnAbsentRecord,
+    );
     run.is(&told, &wanted)?;
     let told = run.refused(&bob, "Pay", never, vec![])?;
-    let wanted = refused(RefusedBy::Sources { action: name("Pay") }, WouldPass::ARecordThatExists);
+    let wanted = refused(
+        RefusedBy::Sources { action: name("Pay") },
+        WouldLetThrough::ARecordThatExists,
+    );
     run.is(&told, &wanted)
 }
 
@@ -92,7 +98,7 @@ fn the_rule_says_so(run: &mut Script<Served>, ticket: &str) -> Result<(), Failur
             rule: name(RULE),
             sentence: Sentence(RULE_SENTENCE.into()),
         },
-        WouldPass::AnotherState,
+        WouldLetThrough::AnotherState,
     );
     run.is(&told, &wanted)?;
     run.applies(&bob, "Charge", ticket, vec![("n", int(1))])?;
@@ -103,7 +109,7 @@ fn the_request_says_so(run: &mut Script<Served>, ticket: &str) -> Result<(), Fai
     let bob = person(BOB);
     let open = name("Open");
     let told = run.refused(&bob, "Nope", ticket, vec![])?;
-    let wanted = refused(RefusedBy::Undeclared { action: name("Nope") }, WouldPass::Nothing);
+    let wanted = refused(RefusedBy::Undeclared { action: name("Nope") }, WouldLetThrough::Nothing);
     run.is(&told, &wanted)?;
 
     let unknown = vec![("note", Value::Text("n".into())), ("amount", int(0)), ("extra", int(1))];
@@ -114,7 +120,7 @@ fn the_request_says_so(run: &mut Script<Served>, ticket: &str) -> Result<(), Fai
             key: "extra".to_owned(),
             problem: InputProblem::Undeclared,
         },
-        WouldPass::InputItsSchemaTakes,
+        WouldLetThrough::InputItsSchemaTakes,
     );
     run.is(&told, &wanted)?;
     let wrong = vec![("note", int(1)), ("amount", int(0))];
@@ -125,7 +131,7 @@ fn the_request_says_so(run: &mut Script<Served>, ticket: &str) -> Result<(), Fai
             key: "note".to_owned(),
             problem: InputProblem::WrongType,
         },
-        WouldPass::InputItsSchemaTakes,
+        WouldLetThrough::InputItsSchemaTakes,
     );
     run.is(&told, &wanted)?;
 
@@ -134,7 +140,7 @@ fn the_request_says_so(run: &mut Script<Served>, ticket: &str) -> Result<(), Fai
     let body = run.body_of(&keyless)?;
     let answered = run.call(ticket, &body)?;
     let told = run.told_of(&answered, "a move with no key")?;
-    run.is(&told, &refused(RefusedBy::Request, WouldPass::AKey))?;
+    run.is(&told, &refused(RefusedBy::Request, WouldLetThrough::AKey))?;
 
     let first = run.move_request(&bob, "Charge", ticket, vec![("n", int(0))]);
     let body = run.body_of(&first)?;
@@ -144,7 +150,7 @@ fn the_request_says_so(run: &mut Script<Served>, ticket: &str) -> Result<(), Fai
     let body = run.body_of(&other)?;
     let answered = run.call(ticket, &body)?;
     let told = run.told_of(&answered, "another write under one key")?;
-    run.is(&told, &refused(RefusedBy::Request, WouldPass::AnotherKey))?;
+    run.is(&told, &refused(RefusedBy::Request, WouldLetThrough::AnotherKey))?;
 
     let request = run.move_request(&bob, "Pay", ticket, vec![]);
     let stale = Conditional {
@@ -157,7 +163,10 @@ fn the_request_says_so(run: &mut Script<Served>, ticket: &str) -> Result<(), Fai
         .or_else(|why| run.fail(format!("a conditional write has no form: {why:?}")))?;
     let answered = run.call(ticket, &body)?;
     let told = run.told_of(&answered, "a write past its If-Match")?;
-    run.is(&told, &refused(RefusedBy::Request, WouldPass::TheRecordAsItStands))
+    run.is(
+        &told,
+        &refused(RefusedBy::Request, WouldLetThrough::TheRecordAsItStands),
+    )
 }
 
 /// What the record and the request say, asked again under the seed's faults: the ticket stays there, `never-opened`
@@ -173,26 +182,32 @@ fn under_the_seeds_faults(run: &mut Script<Served>, ticket: &str) -> Result<(), 
             key: key.to_owned(),
             problem,
         };
-        refused(refused_by, WouldPass::InputItsSchemaTakes)
+        refused(refused_by, WouldLetThrough::InputItsSchemaTakes)
     };
     let asks = [
         (
             ticket,
             "Open",
             again,
-            refused(RefusedBy::Sources { action: name("Open") }, WouldPass::AnAbsentRecord),
+            refused(
+                RefusedBy::Sources { action: name("Open") },
+                WouldLetThrough::AnAbsentRecord,
+            ),
         ),
         (
             "never-opened",
             "Pay",
             vec![],
-            refused(RefusedBy::Sources { action: name("Pay") }, WouldPass::ARecordThatExists),
+            refused(
+                RefusedBy::Sources { action: name("Pay") },
+                WouldLetThrough::ARecordThatExists,
+            ),
         ),
         (
             ticket,
             "Nope",
             vec![],
-            refused(RefusedBy::Undeclared { action: name("Nope") }, WouldPass::Nothing),
+            refused(RefusedBy::Undeclared { action: name("Nope") }, WouldLetThrough::Nothing),
         ),
         ("fresh", "Open", unknown, input_of("extra", InputProblem::Undeclared)),
         ("fresh", "Open", wrong, input_of("note", InputProblem::WrongType)),
