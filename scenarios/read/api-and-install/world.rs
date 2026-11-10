@@ -14,7 +14,8 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
 use temper_ir::values::{Name, OpaqueId, Value};
-use temper_kernel::commit::{MachineFrom, MoveTable, Serving};
+use temper_kernel::chain::Link;
+use temper_kernel::commit::{CommitRecord, MachineFrom, MoveTable, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, field};
 use temper_kernel::seal::{KeyMaterial, Nonce};
@@ -652,6 +653,36 @@ impl World {
         let request = self.post(&path, Some(&credential), &body);
         goes(&self.http(&request)?, "a binding")?;
         Ok(tenant)
+    }
+
+    /// A tenant the platform makes, as its answer says it, and the platform's credential to go on with.
+    pub fn a_tenant(&mut self) -> Result<(ApiAnswer, String), Stop> {
+        let now = self.now_ms();
+        let credential = self.platform.signed(&Claims::of("platform", "operator", now));
+        let request = self.post("/tenants", Some(&credential), "{}");
+        Ok((self.http(&request)?, credential))
+    }
+
+    /// Each node's copy of this actor's log, as it stores its rows and as a tool walks them.
+    pub fn copies_of_log(&self, actor: &str) -> Result<Vec<Vec<Link>>, Stop> {
+        let world = self.sim.world();
+        let mut copies = Vec::new();
+        for node in world.nodes() {
+            let Some(rows) = node.rows(actor, LOG_PREFIX).map_err(Stop::Said)? else {
+                continue;
+            };
+            let mut links = Vec::new();
+            for (_, row) in &rows {
+                let commit = CommitRecord::from_row(row).map_err(|why| format!("a row does not read: {why:?}"))?;
+                links.push(Link {
+                    position: commit.position,
+                    previous: commit.previous_hash,
+                    sealed: row.clone(),
+                });
+            }
+            copies.push(links);
+        }
+        Ok(copies)
     }
 
     /// Two tenants, an app in the first under no bundle yet, and who the scripts act as.

@@ -28,7 +28,7 @@ use temper_step::explore::{ExploreStep, RuleFacts, RuleKind};
 
 use crate::explorer::Budget;
 use crate::explorer::bounds::instance_for;
-use crate::explorer::report::BudgetKind;
+use crate::explorer::report::{BudgetKind, Ending};
 use crate::explorer::search::{SearchLimits, Shortcut, search};
 
 // ---- rules no action can affect ----
@@ -195,7 +195,11 @@ pub fn what_affects(reads: &RuleReads, writes: &Writes) -> Option<String> {
         return Some("it reads a created or updated time, or a record this can't tie to its fields".to_string());
     }
     if let Some((record, field)) = reads.fields.iter().find(|read| writes.fields.contains(*read)) {
-        return Some(format!("a move changes {}.{}", record.as_str(), field.as_str()));
+        return Some(format!(
+            "a move changes the field {} of a {}",
+            field.as_str(),
+            record.as_str()
+        ));
     }
     if let Some(record) = reads.tables.iter().find(|record| writes.created.contains(*record)) {
         return Some(format!("a move creates a {}", record.as_str()));
@@ -233,7 +237,7 @@ pub fn rules_nothing_affects(app: &App) -> Vec<NothingAffects> {
             let mut named: Vec<String> = reads
                 .fields
                 .iter()
-                .map(|(record, field)| format!("{}.{}", record.as_str(), field.as_str()))
+                .map(|(record, field)| format!("the field {} of a {}", field.as_str(), record.as_str()))
                 .collect();
             named.extend(
                 reads
@@ -261,7 +265,8 @@ pub fn rules_nothing_affects(app: &App) -> Vec<NothingAffects> {
 /// An action no state the explorer expanded enables, with the search that says so.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NeverEnabled {
-    pub action: String,
+    /// Which action, by its place among the facts' actions, which are the app's in its order.
+    pub at: usize,
     /// How that search ended and its printed bounds, each a line with no line's end in it.
     pub search: Vec<String>,
 }
@@ -269,7 +274,11 @@ pub struct NeverEnabled {
 /// What the searches for enabling states came to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Enabling {
+    /// Each action a search that finished its bounds never found enabled: a dead action, which refuses the bundle.
     pub never_enabled: Vec<NeverEnabled>,
+    /// Each action a search that stopped at its budget had not found enabled, before it had covered its bounds: its
+    /// vacuity is not shown, and it refuses nothing (Sesh, decision 153).
+    pub not_shown: Vec<NeverEnabled>,
     /// One line for each search: what it held, and how far it got.
     pub searched: Vec<String>,
 }
@@ -310,8 +319,10 @@ fn sets_with_actions(record_types: usize, messages: &[(usize, usize)], moved: &[
 /// One search per set of record types messages connect that some action moves, each over every type of its set as
 /// a rule naming them all would be, checking no rule, under what a rule may spend or what is left of the app's
 /// budget, if less. `moves` names each action's record type, by index into the facts' types, in the facts' order. An
-/// action of a set its search does not find enabled in any state it expanded is never enabled within those bounds,
-/// whether the search ran out of its budget or not: an unknown counts as a refusal.
+/// action of a set whose search went through every state of its bounds and never found it enabled is dead. One whose
+/// search stopped at its budget first is not shown either way, which refuses nothing (Sesh, decision 153: on 127
+/// ports a first move's optional inputs took the search's whole budget at depth 0 or 1, so no later action was
+/// reached).
 pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &[usize]) -> Enabling {
     let facts = step.facts();
     let sets = sets_with_actions(facts.record_types.len(), &facts.messages, moves);
@@ -353,12 +364,19 @@ pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &
             .map(|line| line.trim().to_string())
             .collect();
         enabling.searched.push(lines.join("; "));
-        for (action, record_type) in facts.actions.iter().zip(moves) {
+        // Only a search that went through every state of its bounds shows an action it never enabled to be dead.
+        let finished = matches!(report.ending, Ending::Exhausted | Ending::HitDepthBound);
+        for (at, (action, record_type)) in facts.actions.iter().zip(moves).enumerate() {
             if set.contains(record_type) && report.never_enabled.contains(action) {
-                enabling.never_enabled.push(NeverEnabled {
-                    action: action.clone(),
+                let found = NeverEnabled {
+                    at,
                     search: lines.clone(),
-                });
+                };
+                if finished {
+                    enabling.never_enabled.push(found);
+                } else {
+                    enabling.not_shown.push(found);
+                }
             }
         }
     }
@@ -367,161 +385,6 @@ pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &
 
 // ---- the seed set ----
 
-/// The fixed seeds every bundle runs on, each on the kernel's own simulator with its faults on.
-pub const SEED_SET: [u64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
-
-/// The faults the seed set must reach, as SPEC lists them, each by the simulator's kind: an actor's log holder crashing,
-/// another node taking over, and messages between actors arriving late and twice. A seed set that reached none of one is
-/// a run with that fault off, and says nothing of it, so the step fails.
-pub const FAULTS_TO_REACH: [(&str, &str); 4] = [
-    ("a log holder crashing", "CrashRestart"),
-    ("another node taking over", "Takeover"),
-    ("a message arriving late", "MessageDelayed"),
-    ("a message arriving twice", "MessageDuplicated"),
-];
-
-/// The faults SPEC lists that no seed's run draws yet, which every verdict's basis names as not run, so it claims no
-/// more than the seeds checked.
-pub const FAULTS_NOT_RUN: [&str; 1] =
-    ["nodes adopting a deploy at different moments: no seed's workload deploys a second version yet"];
-
-/// How one seed ran.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SeedRun {
-    pub seed: u64,
-    pub trace: String,
-    pub commits: u64,
-    /// Where it failed and on what, if it did.
-    pub failed: Option<(u64, String)>,
-}
-
-/// What the seed program answers of one bundle.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SeedAnswer {
-    /// The bundle's hash, as the seed program read it.
-    pub bundle: String,
-    pub runs: Vec<SeedRun>,
-    /// How many times each kind of fault landed over every run, by the simulator's name.
-    pub landed: Vec<(String, u64)>,
-}
-
-/// A line with no line's end in it.
-fn one_line(text: &str) -> String {
-    text.replace(['\n', '\r'], " ")
-}
-
-impl SeedAnswer {
-    /// The answer as the seed program prints it, one line each, the last saying it is whole.
-    pub fn lines(&self) -> Vec<String> {
-        let mut lines = Vec::from([format!("seeds bundle {}", self.bundle)]);
-        for run in &self.runs {
-            let SeedRun {
-                seed,
-                trace,
-                commits,
-                failed,
-            } = run;
-            lines.push(match failed {
-                None => format!("seed {seed} passed trace {trace} commits {commits}"),
-                Some((transition, why)) => format!(
-                    "seed {seed} failed trace {trace} commits {commits} transition {transition}: {}",
-                    one_line(why)
-                ),
-            });
-        }
-        for (kind, times) in &self.landed {
-            lines.push(format!("landed {kind} {times}"));
-        }
-        lines.push("seeds end".to_string());
-        lines
-    }
-
-    /// What the seed program printed, read back. Anything else in it, or no last line, is no answer.
-    pub fn read(text: &str) -> Result<Self, String> {
-        let mut answer = SeedAnswer::default();
-        let mut ended = false;
-        for line in text.lines() {
-            if ended {
-                return Err(format!("a line past its end: {line}"));
-            }
-            let words: Vec<&str> = line.split(' ').collect();
-            let number = |word: &str| word.parse::<u64>().map_err(|_| format!("not a number: {line}"));
-            match words.as_slice() {
-                ["seeds", "bundle", hash] if answer.bundle.is_empty() => answer.bundle = (*hash).to_string(),
-                ["seed", seed, "passed", "trace", trace, "commits", commits] => answer.runs.push(SeedRun {
-                    seed: number(seed)?,
-                    trace: (*trace).to_string(),
-                    commits: number(commits)?,
-                    failed: None,
-                }),
-                [
-                    "seed",
-                    seed,
-                    "failed",
-                    "trace",
-                    trace,
-                    "commits",
-                    commits,
-                    "transition",
-                    at,
-                    ..,
-                ] => {
-                    let at = at.strip_suffix(':').ok_or_else(|| format!("no reason: {line}"))?;
-                    let head = format!("seed {seed} failed trace {trace} commits {commits} transition {at}: ");
-                    let why = line
-                        .strip_prefix(&head)
-                        .ok_or_else(|| format!("not one failure: {line}"))?;
-                    answer.runs.push(SeedRun {
-                        seed: number(seed)?,
-                        trace: (*trace).to_string(),
-                        commits: number(commits)?,
-                        failed: Some((number(at)?, why.to_string())),
-                    });
-                }
-                ["landed", kind, times] => answer.landed.push(((*kind).to_string(), number(times)?)),
-                ["seeds", "end"] => ended = true,
-                _ => return Err(format!("not a line of an answer: {line}")),
-            }
-        }
-        if !ended {
-            return Err("it has no last line, so it was cut short".to_string());
-        }
-        Ok(answer)
-    }
-
-    /// Why this answer refuses the bundle with this hash, or `None` if it admits it: it must be of this bundle and of
-    /// every seed of the set, in order, with each passing, and its runs must have reached each kind of fault listed.
-    pub fn refusal(&self, bundle: &str) -> Option<String> {
-        if self.bundle != bundle {
-            return Some(format!(
-                "the seed program answered of bundle {}, not this one",
-                self.bundle
-            ));
-        }
-        let seeds: Vec<u64> = self.runs.iter().map(|run| run.seed).collect();
-        if seeds != SEED_SET {
-            return Some(format!(
-                "the seed program ran seeds {seeds:?}, not the set {SEED_SET:?}"
-            ));
-        }
-        if let Some(run) = self.runs.iter().find(|run| run.failed.is_some()) {
-            let (transition, why) = run.failed.clone().unwrap_or_default();
-            return Some(format!(
-                "seed {} failed at transition {transition}, trace {}: {why}; replay it with temper-seeds --seed {}",
-                run.seed, run.trace, run.seed
-            ));
-        }
-        for (fault, kind) in FAULTS_TO_REACH {
-            let reached = self
-                .landed
-                .iter()
-                .any(|(name, times)| name.as_str() == kind && *times > 0);
-            if !reached {
-                return Some(format!(
-                    "the seed set's runs reached no {kind}, {fault}, so they say nothing of that fault"
-                ));
-            }
-        }
-        None
-    }
-}
+pub use temper_ir::seed_answer::{
+    FAULTS_NOT_RUN, FAULTS_TO_REACH, FAULTS_TO_REACH_CALLING_OUT, SEED_SET, SeedAnswer, SeedRun,
+};
