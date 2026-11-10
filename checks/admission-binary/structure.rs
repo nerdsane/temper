@@ -97,7 +97,7 @@ const MACHINE: [&str; 6] = ["std::env", "std::fs", "std::net", "std::os", "std::
 /// are and a scope for threads on them. Sesh's yes was to let admission use more than one core, and these two are how
 /// `at_once` does it; its answer is the same whatever their number (decision 143, item 3).
 const AT_ONCE_MAY_NAME: [&str; 2] = ["std::thread::functions::available_parallelism", "std::thread::scoped::scope"];
-const MACHINE_ALLOWED: [&str; 13] = [
+const MACHINE_ALLOWED: [&str; 14] = [
     "std::env",
     "std::env::Args",
     "std::env::args",
@@ -105,6 +105,9 @@ const MACHINE_ALLOWED: [&str; 13] = [
     "std::env::var_os",
     "std::fs",
     "std::fs::File",
+    // Following a link on the search path to the file it names, so what sits beside a tool is what sits beside that
+    // build (Sesh, decision 164 (y): "Allow the four lines (Recommended)").
+    "std::fs::canonicalize",
     "std::fs::create_dir_all",
     "std::fs::read",
     "std::fs::rename",
