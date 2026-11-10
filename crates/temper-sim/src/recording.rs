@@ -16,7 +16,7 @@ use temperd_messaging::SendError;
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind;
 use temperd_ownership::store::Operation;
-use temperd_ownership::{Activation, Effect, Owner, Process, RequestId, is_shortened, named_in};
+use temperd_ownership::{Activation, Effect, Owner, Process, RequestId};
 
 /// What it takes to name a step across the run: the nodes that were up, and what each run has said.
 #[derive(Debug, Default)]
@@ -94,31 +94,9 @@ pub(crate) const fn read_id(request: RequestId) -> ReadId {
 pub(crate) fn is_own_record(record: EpochRecord, activation: &Activation) -> bool {
     record.owner == Some(holder(activation.holder)) && record.epoch == activation.epoch
 }
-/// The actor a key's `actors/<segment>` names, undoing `actor_segment`. A shortened segment names it only by a
-/// digest, so its owner record says the name: the one being written, if this is its write, or else the bucket's.
+/// The actor a key's `actors/<segment>` names, as the simulator's cluster reads it back.
 fn actor_named<A: Actor>(prefix: &str, written: Option<&[u8]>, cluster: &Cluster<A>) -> Option<String> {
-    let segment = prefix.strip_prefix("actors/")?;
-    if is_shortened(segment) {
-        let key = format!("{prefix}/owner.json");
-        let stored = || {
-            cluster
-                .stored_objects(&key)
-                .find(|(at, _)| *at == key)
-                .map(|(_, bytes)| bytes)
-        };
-        return named_in(segment, written.or_else(stored)?);
-    }
-    let mut bytes = vec![];
-    let mut rest = segment.bytes();
-    while let Some(byte) = rest.next() {
-        if byte == b'%' {
-            let (high, low) = (char::from(rest.next()?), char::from(rest.next()?));
-            bytes.push(u8::try_from(high.to_digit(16)? * 16 + low.to_digit(16)?).ok()?);
-        } else {
-            bytes.push(byte);
-        }
-    }
-    String::from_utf8(bytes).ok()
+    cluster.actor_in_key(prefix, written)
 }
 fn sent(message: &Outgoing) -> Sent {
     Sent {
