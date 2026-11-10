@@ -1490,7 +1490,7 @@ fn under_this_bundle(app: &App, written: &WrittenRecord) -> BTreeMap<Name, Value
         .into_iter()
         .flat_map(|record| &record.fields);
     for field in declared {
-        if let (Some(initial), false) = (&field.initial, true) {
+        if let (Some(initial), false) = (&field.initial, fields.contains_key(&field.name)) {
             fields.insert(field.name.clone(), initial.clone());
         }
     }
@@ -1504,7 +1504,7 @@ impl LogSoFar {
     fn read(app: &App, txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut log = Self::default();
         for (_, row) in commit_rows(txn)? {
-            let Ok(commit) = CommitRecord::from_row(&row) else { continue };
+            let commit = CommitRecord::from_row(&row)?;
             log.next_position = commit
                 .position
                 .checked_add(1)
@@ -1518,7 +1518,22 @@ impl LogSoFar {
             for written in &commit.written {
                 log.records = log
                     .records
-                    .with_stored(&written.record, &written.id, under_this_bundle(app, written));
+                    .with_stored(&written.record, &written.id, {
+                        let mut fields = under_this_bundle(app, written);
+                        if let Some(action) = app.action(&commit.action) {
+                            for effect in &action.effects {
+                                if let temper_ir::kinds::action::Effect::Set {
+                                    field,
+                                    value: temper_ir::kinds::expr::Expr::Variant { name, payload: None },
+                                    ..
+                                } = effect
+                                {
+                                    fields.insert(field.clone(), Value::Sum { variant: name.clone(), payload: None });
+                                }
+                            }
+                        }
+                        fields
+                    });
                 log.converts.remove(&(written.record.clone(), written.id.clone()));
                 for (at, converter) in app.converters.iter().enumerate() {
                     if converter.record == written.record
@@ -1566,7 +1581,22 @@ impl LogSoFar {
                 .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
             let of_it = |written: &&WrittenRecord| written.record == *record && written.id == *id;
             for written in commit.written.iter().filter(of_it) {
-                log.records = log.records.with_stored(record, id, under_this_bundle(app, written));
+                log.records = log.records.with_stored(record, id, {
+                        let mut fields = under_this_bundle(app, written);
+                        if let Some(action) = app.action(&commit.action) {
+                            for effect in &action.effects {
+                                if let temper_ir::kinds::action::Effect::Set {
+                                    field,
+                                    value: temper_ir::kinds::expr::Expr::Variant { name, payload: None },
+                                    ..
+                                } = effect
+                                {
+                                    fields.insert(field.clone(), Value::Sum { variant: name.clone(), payload: None });
+                                }
+                            }
+                        }
+                        fields
+                    });
                 holds_it = true;
             }
             log.last_time = Some(commit.commit_time.clone());
@@ -2325,7 +2355,7 @@ impl MoveMachine {
         match outcome {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
             StepOutcome::Applied(moved) => match timer_changes(moved.follow_ons()) {
-                Err(_) => Err(RefusedFor::WrongStatus),
+                Err(timer) => Err(RefusedFor::EffectCannotApply { effect: timer.clone() }),
                 Ok(_) => self.ask_policy(&one, records, moved, log.next_position),
             },
         }
@@ -2350,7 +2380,7 @@ impl MoveMachine {
                 .iter()
                 .map(|(key, value)| (String::from(key.as_str()), value.clone()))
                 .collect(),
-            principal: platform_principal()?,
+            principal: armed_by.principal.clone(),
             key: fire_key(armed_at, timer),
             trace_context: armed_by.trace_context.clone(),
             platform_positions: Vec::new(),

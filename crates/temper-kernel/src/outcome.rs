@@ -164,11 +164,6 @@ impl<'a> vstd::std_specs::convert::FromSpecImpl<Option<&'a [u8]>> for CallEnded<
 /// What the caller of a write to this actor hears. Committed comes only from a reply that says so, refused and
 /// failed only when nothing of the move committed, and whatever else a handler may have done is unknown.
 pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
-    let ended = if ended == CallEnded::HandlerFailed {
-        CallEnded::NeverRan
-    } else {
-        ended
-    };
     let heard = match ended {
         CallEnded::Replied(reply) => Some(MoveReply::reflecting(reply)),
         CallEnded::HandlerFailed | CallEnded::NeverRan | CallEnded::MayHaveRun => None,
@@ -271,8 +266,7 @@ fn outcome_of_write<E>(
             code: FailureCode::Runtime,
             reflects: reflecting(actor, None),
         },
-        CallEnded::MayHaveRun => WriteOutcome::Failed {
-            code: FailureCode::Runtime,
+        CallEnded::MayHaveRun => WriteOutcome::Unknown {
             reflects: reflecting(actor, None),
         },
     }
@@ -342,11 +336,6 @@ fn outcome_of_read<R, E>(actor: &str, ended: CallEnded<'_>, heard: Option<Result
 /// found or absent is failed, and absent is never said for any of those. A refused read names no position, since how
 /// far a record's log has come is something of that record.
 pub fn read_outcome(actor: &str, ended: CallEnded<'_>) -> ReadOutcome {
-    if ended == CallEnded::HandlerFailed {
-        return ReadOutcome::Absent {
-            reflects: reflecting(actor, None),
-        };
-    }
     let heard = match ended {
         CallEnded::Replied(reply) => Some(HeardRead::from_bytes(reply)),
         CallEnded::HandlerFailed | CallEnded::NeverRan | CallEnded::MayHaveRun => None,
