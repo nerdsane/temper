@@ -710,7 +710,10 @@ impl Run {
                 other => Err(Stop::Said(format!("{action} on {record} answered {other:?}"))),
             };
         }
-        Err(Stop::Said(format!("{action} on {record}: no answer in {TRIES} tries")))
+        let starts: Vec<_> = self.sim.world().nodes().iter().map(|node| node.start_status(record)).collect();
+        Err(Stop::Said(format!(
+            "{action} on {record}: no answer in {TRIES} tries, and its actor's start on each node says {starts:?}"
+        )))
     }
 
     /// Waits for this log's runs to have come to this many final outcomes, and comes back with them all.
