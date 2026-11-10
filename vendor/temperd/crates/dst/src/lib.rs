@@ -34,7 +34,7 @@ pub mod timers_observations;
 pub mod timers_scenarios;
 
 pub use audit::{Audit, Call, Ended};
-pub use bucket::{MemoryBucket, sha256_base64};
+pub use bucket::{MemoryBucket, PAGE_KEYS, sha256_base64};
 pub use checks::{ProbeBits, all_probes, messaging_probes, timer_probes};
 pub use conditions::Bitten;
 pub use disk::local_disk;

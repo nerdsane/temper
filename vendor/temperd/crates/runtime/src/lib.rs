@@ -1,7 +1,7 @@
 //! The production executor for `temperd-execution`.
 //!
 //! The engine decides and this carries it out with real threads, real files and a real
-//! bucket client. Each group of threads isolates one kind of failure:
+//! store client. Each group of threads isolates one kind of failure:
 //!
 //! | Group | Runs | Failure it isolates |
 //! | --- | --- | --- |
@@ -21,6 +21,7 @@
 pub mod net;
 pub mod node;
 pub mod spawn;
+pub mod store_choice;
 
 use std::collections::BTreeMap;
 use std::io;
@@ -39,9 +40,8 @@ use temperd_execution::{
 use temperd_messaging::core::Counts;
 use temperd_messaging::router::{Input as Routed, Output as RouterOutput, Router};
 use temperd_messaging::{NeverRan, SendError};
-use temperd_ownership::store::{Operation, Response};
+use temperd_ownership::store::{ObjectStore, Operation, Response};
 use temperd_ownership::{Activation, Now, Process};
-use temperd_s3::Bucket;
 use temperd_storage::db::LocalDisk;
 use temperd_storage::local::{LocalActors, Slot};
 use temperd_storage::node::{IoId, Notice};
@@ -131,7 +131,7 @@ pub enum Event {
         reason: Failure,
     },
     /// A commit of this actor, which this node holds under this epoch, passed its ownership check with its files in
-    /// the bucket. Told only with `Config::seam` or `Config::tell_commits`.
+    /// the store. Told only with `Config::seam` or `Config::tell_commits`.
     Confirmed {
         actor: String,
         epoch: u64,
@@ -184,8 +184,8 @@ enum Msg<A> {
     },
     /// What the engine says of each actor now, for whoever runs the node.
     Look(Sender<BTreeMap<String, View>>),
-    /// One request of the bucket for whoever runs the node, through what its store's requests go through.
-    OfBucket(Operation, Sender<Response>),
+    /// One request of the store for whoever runs the node, through what its own requests go through.
+    OfStore(Operation, Sender<Response>),
     Stop,
 }
 impl<A> std::fmt::Debug for Msg<A> {
@@ -196,7 +196,7 @@ impl<A> std::fmt::Debug for Msg<A> {
             Self::Net(report) => write!(f, "Net({report:?})"),
             Self::Done { done, .. } => write!(f, "Done({done:?})"),
             Self::Look(_) => write!(f, "Look"),
-            Self::OfBucket(operation, _) => write!(f, "OfBucket({operation:?})"),
+            Self::OfStore(operation, _) => write!(f, "OfStore({operation:?})"),
             Self::Stop => write!(f, "Stop"),
         }
     }
@@ -249,7 +249,7 @@ pub struct Runtime<A: Actor> {
     wakes: Arc<Mutex<WakeCounts>>,
     /// What this life of the node keeps for its actors' code.
     board: Arc<NodeBoard>,
-    /// The pool the control plane's bucket calls run on. One bucket client is one connection pool, and
+    /// The pool the control plane's store calls run on. One store client is one connection pool, and
     /// a connection is driven by the runtime that opened it, so every call through the node's client
     /// runs on a pool of its own that lives as long as the node.
     control: Handle,
@@ -276,26 +276,31 @@ impl Brain {
 }
 
 impl<A: Actor<Given = ()>> Runtime<A> {
-    /// A node of an actor that starts with nothing. An actor that is given something says what with
-    /// `start_with`, so that no node starts it on a default by leaving it out.
-    pub fn start(options: Options, bucket: Bucket) -> io::Result<Self> {
-        Self::start_with(options, bucket, Arc::default())
+    /// A node on `store`, which holds all durable state, of an actor that starts with nothing. Any
+    /// [`ObjectStore`] does, an `Arc<dyn ObjectStore>` among them. An actor that is given something
+    /// says what with `start_with`, so that no node starts it on a default by leaving it out.
+    pub fn start<S: ObjectStore + 'static>(options: Options, store: S) -> io::Result<Self> {
+        Self::start_with(options, store, Arc::default())
     }
     /// A node that takes part in Messaging, of an actor that starts with nothing. Its code sends with
     /// `call`, wherever the actor is. It records nothing, because `Recorded` is a run of the engine
     /// alone.
-    pub fn start_with_messaging(
+    pub fn start_with_messaging<S: ObjectStore + 'static>(
         options: Options,
-        bucket: Bucket,
+        store: S,
         messaging: MessagingOptions,
     ) -> io::Result<Self> {
-        Self::start_with_given_and_messaging(options, bucket, Arc::default(), messaging)
+        Self::start_with_given_and_messaging(options, store, Arc::default(), messaging)
     }
 }
 
 impl<A: Actor> Runtime<A> {
-    /// A node whose actors' code starts with this, for every activation of it here.
-    pub fn start_with(options: Options, bucket: Bucket, given: Arc<A::Given>) -> io::Result<Self> {
+    /// A node on `store` whose actors' code starts with this, for every activation of it here.
+    pub fn start_with<S: ObjectStore + 'static>(
+        options: Options,
+        store: S,
+        given: Arc<A::Given>,
+    ) -> io::Result<Self> {
         let engine = Engine::new(
             options.process,
             options.address.clone(),
@@ -304,18 +309,18 @@ impl<A: Actor> Runtime<A> {
         );
         Self::run(
             &options,
-            bucket,
+            Arc::new(store),
             Brain::Engine(Box::new(engine)),
             None,
             given,
         )
     }
-    /// A node that takes part in Messaging, whose actors' code starts with this, for every activation
-    /// of it here. Its code sends with `call`, wherever the actor is. It records nothing, because
-    /// `Recorded` is a run of the engine alone.
-    pub fn start_with_given_and_messaging(
+    /// A node on `store` that takes part in Messaging, whose actors' code starts with this, for every
+    /// activation of it here. Its code sends with `call`, wherever the actor is. It records nothing,
+    /// because `Recorded` is a run of the engine alone.
+    pub fn start_with_given_and_messaging<S: ObjectStore + 'static>(
         options: Options,
-        bucket: Bucket,
+        store: S,
         given: Arc<A::Given>,
         messaging: MessagingOptions,
     ) -> io::Result<Self> {
@@ -331,7 +336,7 @@ impl<A: Actor> Runtime<A> {
         }
         Self::run(
             &options,
-            bucket,
+            Arc::new(store),
             Brain::Router(Box::new(router)),
             Some(messaging),
             given,
@@ -339,7 +344,7 @@ impl<A: Actor> Runtime<A> {
     }
     fn run(
         options: &Options,
-        bucket: Bucket,
+        store: Arc<dyn ObjectStore>,
         brain: Brain,
         messaging: Option<MessagingOptions>,
         given: Arc<A::Given>,
@@ -368,7 +373,7 @@ impl<A: Actor> Runtime<A> {
         let board: Arc<NodeBoard> = Arc::default();
         let executor = Executor::<A>::new(
             options,
-            bucket,
+            store,
             to_core.clone(),
             to_owner.clone(),
             transport,
@@ -425,13 +430,13 @@ impl<A: Actor> Runtime<A> {
         let _ = self.to_core.send(Msg::Look(told));
         hears
     }
-    /// A channel that will be told what the bucket says to this. A stopped node drops it.
-    pub fn of_bucket(&self, operation: Operation) -> Receiver<Response> {
+    /// A channel that will be told what the store says to this. A stopped node drops it.
+    pub fn of_store(&self, operation: Operation) -> Receiver<Response> {
         let (told, hears) = mpsc::channel();
-        let _ = self.to_core.send(Msg::OfBucket(operation, told));
+        let _ = self.to_core.send(Msg::OfStore(operation, told));
         hears
     }
-    /// Where a caller outside the node runs a call on the node's bucket client, so that a connection it
+    /// Where a caller outside the node runs a call on the node's store client, so that a connection it
     /// opens stays driven once the call is over and another of the node's calls can take it.
     #[must_use]
     pub fn control_handle(&self) -> Handle {
@@ -630,7 +635,7 @@ fn core_thread<A: Actor>(
                     .collect();
                 let _ = told.send(views);
             }
-            Msg::OfBucket(operation, told) => executor.of_bucket(operation, told),
+            Msg::OfStore(operation, told) => executor.of_store(operation, told),
             Msg::Stop => break,
         }
     }
@@ -639,7 +644,7 @@ fn core_thread<A: Actor>(
 
 struct Executor<A: Actor> {
     local: Arc<LocalActors>,
-    bucket: Arc<Bucket>,
+    store: Arc<dyn ObjectStore>,
     control: Option<Tokio>,
     files: Option<Tokio>,
     handlers: Option<Tokio>,
@@ -673,7 +678,7 @@ fn pool(name: &str, threads: usize) -> io::Result<Tokio> {
 impl<A: Actor> Executor<A> {
     fn new(
         options: &Options,
-        bucket: Bucket,
+        store: Arc<dyn ObjectStore>,
         to_core: Sender<Msg<A>>,
         to_owner: Sender<Event>,
         transport: Option<net::Transport>,
@@ -687,7 +692,7 @@ impl<A: Actor> Executor<A> {
                 options.root.clone(),
                 options.storage,
             )),
-            bucket: Arc::new(bucket),
+            store,
             control: Some(pool(
                 &format!("temperd-control-{node}"),
                 options.threads.control,
@@ -858,18 +863,18 @@ impl<A: Actor> Executor<A> {
         }
     }
 
-    /// One request of the bucket for whoever runs the node, on the lane the ownership records go on.
-    fn of_bucket(&self, operation: Operation, told: Sender<Response>) {
-        let bucket = self.bucket.clone();
+    /// One request of the store for whoever runs the node, on the lane the ownership records go on.
+    fn of_store(&self, operation: Operation, told: Sender<Response>) {
+        let store = self.store.clone();
         spawn::task(&self.control(), async move {
-            let _ = told.send(bucket.execute(&operation).await);
+            let _ = told.send(store.execute(&operation).await);
         });
     }
 
     fn carry_out(&mut self, output: Output) {
         match output {
             Output::Send(id, operation) => {
-                let bucket = self.bucket.clone();
+                let store = self.store.clone();
                 let to_core = self.to_core.clone();
                 let on = match id {
                     IoId::Core(_) | IoId::Timers(_) | IoId::Messaging(_) | IoId::Door(_) => {
@@ -878,7 +883,7 @@ impl<A: Actor> Executor<A> {
                     IoId::Storage(_) => self.files(),
                 };
                 spawn::task(&on, async move {
-                    let response = bucket.execute(&operation).await;
+                    let response = store.execute(&operation).await;
                     let _ = to_core.send(Msg::Input(Input::Completed(id, response)));
                 });
             }

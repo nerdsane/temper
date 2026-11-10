@@ -141,6 +141,17 @@ One actor took 32 messages at a time, with another actor beside it sending one a
 | 50 ms | New entry each | 18.5 | 1,675 ms | 1,894 ms | 1 |
 | 50 ms | Due at once | 18.4 | 1,691 ms | 1,900 ms | 1 |
 
+**The four rows with no added latency were not reproduced on November 10, 2026.** The same test at the same commit, `ec92879`, run three times on each of two quiet machines, gave these ranges:
+
+| Kind of message, no added latency | Messages a second | Reply p50 | Reply p99 |
+| --- | --- | --- | --- |
+| No timer | 3,481 to 4,141 | 7.0 to 8.3 ms | 15.6 to 22.8 ms |
+| Timer, entry covers it | 2,672 to 2,764 | 10.2 to 10.6 ms | 24.7 to 26.4 ms |
+| New entry each | 980 to 1,157 | 26.2 to 31.1 ms | 43.0 to 48.8 ms |
+| Due at once | 676 to 797 | 38.3 to 43.8 ms | 55.4 to 68.6 ms |
+
+Every p99 is below the table's, by 6 to 24 ms. The rows with 20 ms and 50 ms of added latency came out within a few percent of the table on rate and p50. The code is the same commit, so the difference is the machine or its load on November 8, which was not recorded. These rows are limited by the machine's processors, and their p99 follows load closely. Read the table's first four rows as one run under unknown load. `docs/postgres.md`, "Reply times", has the runs.
+
 A change that needs a new entry runs at most one per PUT round trip, as decision 1 expected: 50 a second at 20 ms and 20 at 50 ms were the ceilings. Against a message with no timer it costs a factor of 13 to 14 at either latency. A timer the current entry covers costs little. The stall stays on its own actor: the actor beside it had a reply p50 of 44 ms against 45 ms beside a busy actor with no timer at 20 ms, and 104 ms against 106 ms at 50 ms. Its p99 reads higher beside the new-entry runs, 173 ms and 383 ms, and those runs have 50 samples, so that p99 is the slowest of them, which appears to be the actor's first load. The longest step on the core thread was 1 ms throughout.
 
 An entry PUT the bucket never answers holds its actor for 31,254 ms at the real limit of 30 s. The limit is checked when a request ends, so it can run over by up to a request's own limit. Eight messages behind it on the same actor waited 31,256 ms, and they then succeeded. The actor beside it stayed at a p50 of 2.4 ms and a maximum of 4.9 ms.

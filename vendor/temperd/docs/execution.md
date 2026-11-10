@@ -5,7 +5,7 @@ Execution runs the actors a node owns. It loads an actor when a message needs it
 | Crate | Contents |
 | --- | --- |
 | `crates/execution` | `core.rs`: `Execution::step(now, event) -> Vec<Effect>`, with no I/O, clock reads or tasks. `engine.rs`: `Engine`, which joins `Execution` to `Node` and is the only thing either executor calls. `actor.rs`: `Actor` and `Ctx`, what an actor's author writes against. `run.rs`: the handler future and its panic boundary. |
-| `crates/runtime` | The production executor, with real threads, real files and a real bucket client. `src/spawn.rs` is the only place that starts a thread or a task. |
+| `crates/runtime` | The production executor, with real threads, real files and a real store client, any `ObjectStore`. `src/spawn.rs` is the only place that starts a thread or a task. |
 | `crates/loopback` | A loopback S3 server around `MemoryBucket`, shared by the S3 contract test and the real-thread test. |
 | `crates/dst` | `exec.rs`: the simulator's executor, which polls real handler futures from a seeded schedule. Also the audit, the Quint driver and the journals. |
 

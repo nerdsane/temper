@@ -6,7 +6,7 @@
 mod localstack_support;
 
 use localstack_support::{
-    ANSWER, Answer, Ask, Cloud, Dir, Node, now_ms, options, put, spin, starts,
+    ANSWER, Answer, Ask, Cloud, Dir, Kind, Node, now_ms, options, put, spin, starts,
 };
 use std::time::Duration;
 use temper_sdk::determinism::time;
@@ -282,7 +282,14 @@ fn storage_a_reply_waits_for_its_upload_and_the_file_decodes() {
     for key in keys {
         let (etag, bytes) = cloud.found(&key).unwrap();
         ChangeFile::decode(&bytes).unwrap_or_else(|e| panic!("{key}: {e}"));
-        assert!(etag.starts_with('"') && etag.ends_with('"'), "{etag}");
+        if cloud.kind == Kind::S3 {
+            assert!(etag.starts_with('"') && etag.ends_with('"'), "{etag}");
+        }
+    }
+    if cloud.kind == Kind::Postgres {
+        println!(
+            "ONE CHECK NOT CARRIED OVER to Postgres: that each tag is quoted, as S3 writes it"
+        );
     }
     assert!(
         cloud.log().iter().all(|r| r.status != Some(500)),

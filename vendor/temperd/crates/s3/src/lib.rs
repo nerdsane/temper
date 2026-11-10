@@ -6,7 +6,7 @@ use aws_sdk_s3::config::{
     Builder, Credentials, Region, RequestChecksumCalculation, retry::RetryConfig,
 };
 use aws_sdk_s3::primitives::ByteStream;
-use temperd_ownership::store::{Condition, Operation, Response};
+use temperd_ownership::store::{Answer, Condition, ObjectStore, Operation, Response};
 
 /// What a bucket's client is given, in plain words: a program with no business naming this SDK's own
 /// configuration can name this. It says nothing of how it prints, so its keys don't.
@@ -67,6 +67,7 @@ impl Bucket {
             bucket: bucket.into(),
         }
     }
+    /// Carry out one operation. The same as [`ObjectStore::execute`], for callers that hold a `Bucket` itself.
     pub async fn execute(&self, op: &Operation) -> Response {
         match op {
             Operation::Get { key } => self.get(key).await,
@@ -173,5 +174,11 @@ impl Bucket {
             }
             Err(e) => Response::Failed(format!("{e}: {:?}", e.as_service_error())),
         }
+    }
+}
+
+impl ObjectStore for Bucket {
+    fn execute<'a>(&'a self, op: &'a Operation) -> Answer<'a> {
+        Box::pin(Self::execute(self, op))
     }
 }
