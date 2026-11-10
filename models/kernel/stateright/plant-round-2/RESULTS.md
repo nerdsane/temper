@@ -22,7 +22,7 @@ This commit holds batch 1, seven models. The rest follow in later commits on thi
 | `upload` | 22 | U-1 SPEC's planted L2-012 is caught only by luck; U-2 F-1's pinned failure hides every other loss of committed bytes | U-3 a property stricter than S-COMMIT-03, a false alarm; 1 explained |
 | `entity-groups` | 17 | E-1 no property that a unique value is held by one record; E-2 a conflict can leave a record made; E-3 SPEC's get-or-create defect can't act | 1 explained |
 
-Every search in these runs ended; none stopped or met the memory cap, and every control gave the author's state count. Each finding says the plant, the SPEC words it leaves unguarded, the property that misses it and why, and the property or step proposed; where a `+probe` row ran, the probe caught the plant and held with no plant in. What a model's README already names (its findings, its readings for Sesh) is the author's and is not counted again.
+Every search in these runs ended; none stopped or met the memory cap, and every control at a size the author pinned gave the author's state count. Each finding says the plant, the SPEC words it leaves unguarded, the property that misses it and why, and the property or step proposed; where a `+probe` row ran, the probe caught the plant and held with no plant in. What a model's README already names (its findings, its readings for Sesh) is the author's and is not counted again.
 
 ## compaction
 
