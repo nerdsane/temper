@@ -187,7 +187,7 @@ use rustls::time_provider::TimeProvider;
 use temper_egress::client::{Client, Method, World};
 use temper_egress::door::{EffectDescriptor, EgressDoor, Outcome, Refused, RefusedFor};
 use temper_egress::tls::server::TlsServer;
-use temper_io::listen::{Guard, Session};
+use temper_io::listen::{Guard, Guarding};
 use temper_io::net::{Network, Pending, Stream};
 use temper_sim::outside::Outside;
 use temper_ir::kinds::door::{Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, Verifier, VerifierKind};
@@ -245,7 +245,7 @@ impl Network for Boundary {
         let stream: Box<dyn Stream> = Box::new(Peer {
             address,
             answer: self.answer.as_bytes().to_vec(),
-            session: self.server.session().expect("a far side's session"),
+            guarding: self.server.guarding().expect("a far side's TLS for the connection"),
             wire: Vec::new(),
             asked: false,
             sealed: false,
@@ -253,12 +253,12 @@ impl Network for Boundary {
         Box::pin(std::future::ready(Ok(stream)))
     }
 }
-/// One connection's far side: what the client sends is opened by the server's session, and its answer is sealed once a
+/// One connection's far side: what the client sends is opened by the server's TLS for it, and its answer is sealed once a
 /// request has come.
 struct Peer {
     address: SocketAddr,
     answer: Vec<u8>,
-    session: Box<dyn Session>,
+    guarding: Box<dyn Guarding>,
     wire: Vec<u8>,
     asked: bool,
     sealed: bool,
@@ -269,14 +269,14 @@ impl Stream for Peer {
     }
     fn send<'a>(&'a mut self, bytes: &'a [u8], _: Milliseconds) -> Pending<'a, ()> {
         let mut plain = Vec::new();
-        self.session.came(bytes, &mut plain, &mut self.wire).expect("the client's TLS");
+        self.guarding.came(bytes, &mut plain, &mut self.wire).expect("the client's TLS");
         self.asked |= !plain.is_empty();
         Box::pin(std::future::ready(Ok(())))
     }
     fn receive(&mut self, _: Milliseconds) -> Pending<'_, Vec<u8>> {
         if self.asked && !self.sealed {
             let answer = std::mem::take(&mut self.answer);
-            self.session.last(&answer, &mut self.wire).expect("the answer sealed");
+            self.guarding.last(&answer, &mut self.wire).expect("the answer sealed");
             self.sealed = true;
         }
         Box::pin(std::future::ready(Ok(std::mem::take(&mut self.wire))))
