@@ -31,7 +31,7 @@
 //! cancel or fail pending work.
 
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Formatter};
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
@@ -41,10 +41,10 @@ use temper_io::shared::{Once, Shared};
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, OutcomePaths, Sources};
-use temper_ir::kinds::expr::{BinaryOp, Expr, UnaryOp};
+use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::{Rule, RuleForm};
-use temper_ir::limits::{Bytes, DepthLeft, RECORDS_A_COUNT_TAKES, RECURSION, WORKING_A_SEARCH_KEEPS, WORKING_SHARDS};
+use temper_ir::limits::{Bytes, DepthLeft, RECURSION, WORKING_A_SEARCH_KEEPS, WORKING_SHARDS};
 use temper_ir::schema::{InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 
@@ -55,7 +55,7 @@ use temper_step::explore::{
 use temper_step::integers;
 use temper_step::interpret::{
     Planned, Refusal, Tables, actions_it_sends_to, actions_it_sends_to_input, compared_literals, reads_commit_time,
-    tables_gone_through,
+    records_it_takes, tables_gone_through,
 };
 use temper_step::one_move::{ActorRecords, Move, Moved, StepOutcome, TransitionTable, rule_reads_true, step};
 use temper_step::rule_checks::Reads;
@@ -76,46 +76,30 @@ fn slot_of(id: &str) -> Option<usize> {
     id.strip_prefix('s')?.parse().ok()
 }
 
-/// A child's id is its parent's, with its length, and a part of its own (`child_id`). This is the parent's id and
-/// the part, if it is one.
-fn child_parts(id: &str) -> Option<(&str, &str)> {
-    let (length, rest) = id.split_once(':')?;
-    rest.split_at_checked(length.parse().ok()?)
-}
-
-/// The text of the id at the top of an entity group.
-fn top_id(id: &str) -> &str {
-    let mut top = id;
-    while let Some((parent, _)) = child_parts(top) {
+/// The id at the top of an entity group, which names its actor: a child's id says its parent's, read from the right.
+fn group_id(id: &OpaqueId) -> OpaqueId {
+    let mut top = id.clone();
+    while let Some(parent) = top.parent_of_child() {
         top = parent;
     }
     top
 }
 
-/// The id at the top of an entity group, which names its actor.
-fn group_id(id: &OpaqueId) -> OpaqueId {
-    let mut top = id.as_str();
-    while let Some((parent, _)) = child_parts(top) {
-        top = parent;
-    }
-    OpaqueId::new(top.to_string())
-}
-
 fn renamed_id(id: &OpaqueId, renaming: &Renaming) -> OpaqueId {
     let mut parts = Vec::new();
-    let mut top = id.as_str();
-    while let Some((parent, part)) = child_parts(top) {
+    let mut top = id.clone();
+    while let (Some(part), Some(parent)) = (top.own_part().map(str::to_string), top.parent_of_child()) {
         parts.push(part);
         top = parent;
     }
-    let mut renamed = match slot_of(top) {
-        Some(slot) => slot_id(renaming.to(slot)).as_str().to_string(),
-        None => top.to_string(),
+    let mut renamed = match slot_of(top.as_str()) {
+        Some(slot) => slot_id(renaming.to(slot)),
+        None => top,
     };
     for part in parts.iter().rev() {
-        renamed = format!("{}:{renamed}{part}", renamed.len());
+        renamed = OpaqueId::of_child(&renamed, part);
     }
-    OpaqueId::new(renamed)
+    renamed
 }
 
 fn renamed_value(value: &Value, renaming: &Renaming, depth: DepthLeft) -> Result<Value, LimitReached> {
@@ -867,66 +851,6 @@ fn type_index(app: &App, record: &Name) -> Option<usize> {
     app.records.iter().position(|declared| declared.name == *record)
 }
 
-/// The tables a count on this side of a comparison goes through: of a set or a list, or a fold, so that it grows with
-/// the records a search holds.
-fn tables_counted(side: &Expr) -> Vec<&Name> {
-    let mut tables = Vec::new();
-    let mut pending = vec![side];
-    while let Some(current) = pending.pop() {
-        if let Expr::Unary(UnaryOp::Size | UnaryOp::Length, counted) = current {
-            tables.extend(tables_gone_through(counted));
-        } else if let Expr::Fold { over, .. } = current {
-            tables.extend(tables_gone_through(over));
-        } else {
-            pending.extend(current.parts());
-        }
-    }
-    tables
-}
-
-/// How many records of each type this expression takes to break, past what it names: a count of them it compares with
-/// a number takes one more than that number, on either side and under any comparison, up to what a search could reach,
-/// and a table it goes through N times at once takes N, one for each thing it can tell apart.
-fn records_it_takes(expr: &Expr) -> Vec<(&Name, usize)> {
-    let mut takes = Vec::new();
-    let mut pending = vec![expr];
-    while let Some(current) = pending.pop() {
-        if let Expr::Binary(
-            BinaryOp::Equal
-            | BinaryOp::NotEqual
-            | BinaryOp::Less
-            | BinaryOp::LessOrEqual
-            | BinaryOp::Greater
-            | BinaryOp::GreaterOrEqual,
-            one,
-            two,
-        ) = current
-        {
-            for (side, other) in [(one, two), (two, one)] {
-                let Expr::Literal(Value::Int(number)) = other.as_ref() else {
-                    continue;
-                };
-                let Ok(number) = number.to_decimal().parse::<usize>() else {
-                    continue;
-                };
-                let records = number.saturating_add(1);
-                if u64::try_from(records).is_ok_and(|records| records <= RECORDS_A_COUNT_TAKES.value().0) {
-                    for table in tables_counted(side) {
-                        takes.push((table, records));
-                    }
-                }
-            }
-        }
-        pending.extend(current.parts());
-    }
-    let gone_through = tables_gone_through(expr);
-    for table in &gone_through {
-        let times = gone_through.iter().filter(|other| *other == table).count();
-        takes.push((*table, times));
-    }
-    takes
-}
-
 /// The types a rule names and those it compares: a type one of its expressions goes through twice, or one it goes
 /// through while it reads one record of that type.
 fn rule_facts(app: &App, rule: &Rule) -> RuleFacts {
@@ -1152,7 +1076,7 @@ fn caller_keys(input: &InputSchema) -> impl Iterator<Item = (&Name, &Type)> {
 }
 
 /// The search's reading of the app, worked out once.
-fn facts_of(app: &App, principal: &Principal) -> AppFacts<Pick> {
+fn facts_of(app: &App, principal: &Principal, one_value: &BTreeSet<(Name, Name)>) -> AppFacts<Pick> {
     let compared = Compared::of(app);
     let mut inputs = Vec::new();
     let mut action_inputs = Vec::new();
@@ -1163,7 +1087,20 @@ fn facts_of(app: &App, principal: &Principal) -> AppFacts<Pick> {
             inputs.push(InputFacts {
                 // Words for a report's reader: no code reads this back, so it is no identifier.
                 name: format!("{} of {}", key.as_str(), action.name.as_str()),
-                kind: kind_of_key(app, &compared, action, key, ty, principal),
+                kind: match kind_of_key(app, &compared, action, key, ty, principal) {
+                    // An id picks a record, so it keeps every value an id may take.
+                    kind @ InputKind::Id { .. } => kind,
+                    kind @ (InputKind::Unbounded { .. } | InputKind::Wide { .. }) => {
+                        if one_value.contains(&(action.name.clone(), key.clone())) {
+                            let value = some_value(ty, principal, DepthLeft::of(RECURSION)).ok().flatten();
+                            InputKind::Wide {
+                                small_set: value.map(Pick::Value).into_iter().collect(),
+                            }
+                        } else {
+                            kind
+                        }
+                    }
+                },
             });
         }
         branches.push(action.name.as_str().to_string());
@@ -1315,8 +1252,15 @@ enum Delivered<'a> {
 
 impl AppOnTheStep {
     pub fn new(app: App) -> Self {
+        Self::trying_one_value_of(app, &BTreeSet::new())
+    }
+
+    /// The app as the vacuity search drives it: each input named here, by its action's name and its own, takes one value,
+    /// since nothing reads it but to copy it where nothing reads it (`temper_check::vacuity::inputs_nothing_reads`), so
+    /// the search spends its budget on what can enable a move (Sesh, decision 153 (2)). The rules' searches try every value.
+    pub fn trying_one_value_of(app: App, one_value: &BTreeSet<(Name, Name)>) -> Self {
         let principal = Principal::verified(CallerKind::Person, OpaqueId::new(SEARCH_PRINCIPAL.to_string()), None);
-        let facts = facts_of(&app, &principal);
+        let facts = facts_of(&app, &principal, one_value);
         Self {
             read_rules: facts.rules.iter().map(|_| Shared::default()).collect(),
             offered: Shared::new(None),
@@ -1459,7 +1403,7 @@ impl AppOnTheStep {
         for (of_type, rows) in state.records.iter() {
             if self.app().same_group(of_type, &actor.record) {
                 put_name(of_type, &mut key);
-                let of_this_actor = || rows.iter().filter(|(id, _)| top_id(id.as_str()) == actor.id.as_str());
+                let of_this_actor = || rows.iter().filter(|(id, _)| group_id(id) == actor.id);
                 put_count(of_this_actor().count(), &mut key);
                 for (id, row) in of_this_actor() {
                     put_id(id, &mut key);

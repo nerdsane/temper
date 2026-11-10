@@ -34,7 +34,9 @@ pub const fn can_clear_up(error: &SendError) -> bool {
             RefuseReason::Fenced
             | RefuseReason::ShuttingDown
             | RefuseReason::Overloaded
-            | RefuseReason::MailboxFull,
+            | RefuseReason::MailboxFull
+            | RefuseReason::WrongRelease
+            | RefuseReason::CannotRun,
         )) => true,
         SendError::NeverRan(NeverRan::NoConnection | NeverRan::BudgetUsed) => true,
         SendError::NeverRan(_) | SendError::Handler(_) | SendError::Unknown(_) => false,
@@ -66,6 +68,8 @@ mod tests {
             RefuseReason::ShuttingDown,
             RefuseReason::Overloaded,
             RefuseReason::MailboxFull,
+            RefuseReason::WrongRelease,
+            RefuseReason::CannotRun,
         ] {
             assert!(can_clear_up(&SendError::NeverRan(NeverRan::Refused(
                 reason

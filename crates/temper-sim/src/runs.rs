@@ -9,9 +9,9 @@ use crate::{Event, Plant, scenario_name};
 use std::collections::{BTreeMap, BTreeSet};
 use temper_kernel::Row;
 use temperd_dst::exec::Op;
+use temperd_dst::exec::SimActor;
 use temperd_dst::{Cluster, Step};
 use temperd_execution::Firing;
-use temperd_execution::actor::Actor;
 use temperd_execution::engine::{Done, Output as EngineOutput, Work};
 use temperd_messaging::router::Output;
 
@@ -40,7 +40,7 @@ pub struct Runs {
     left_by_failed_runs: BTreeSet<(String, String, u64)>,
 }
 
-fn timers_now<A: Actor>(cluster: &Cluster<A>, node: u64, actor: &str) -> Option<BTreeSet<(String, u64)>> {
+fn timers_now<A: SimActor>(cluster: &Cluster<A>, node: u64, actor: &str) -> Option<BTreeSet<(String, u64)>> {
     let rows = cluster.timers_now(node, actor)?;
     Some(rows.into_iter().map(|row| (row.name, row.generation)).collect())
 }
@@ -53,7 +53,7 @@ impl Runs {
     }
     /// What shows before a step runs and not after it: a commit on its way, and what a rollback left
     /// before the next run can begin.
-    pub fn before_step<A: Actor>(&mut self, step: &Step, cluster: &Cluster<A>, plant: Option<Plant>) -> Vec<Event> {
+    pub fn before_step<A: SimActor>(&mut self, step: &Step, cluster: &Cluster<A>, plant: Option<Plant>) -> Vec<Event> {
         let event = match *step {
             Step::Send {
                 ref actor, ref program, ..
@@ -92,7 +92,7 @@ impl Runs {
         }
     }
     /// A run has begun when its node says so, with nothing written yet.
-    pub fn after_step<A: Actor>(&mut self, said: &[(u64, Output)], cluster: &Cluster<A>) {
+    pub fn after_step<A: SimActor>(&mut self, said: &[(u64, Output)], cluster: &Cluster<A>) {
         for (node, output) in said {
             let Output::Engine(EngineOutput::Work(work)) = output else {
                 continue;
@@ -128,14 +128,14 @@ impl Runs {
     /// A caller's message, which any handler that starts on its body may be running.
     fn called(actor: &str, program: &[Op]) -> Option<Event> {
         program.iter().find_map(|op| match op {
-            Op::Body(body) => Some(Event::Called {
+            Op::Raw(body) => Some(Event::Called {
                 actor: scenario_name(actor),
                 body: body.clone(),
             }),
             _ => None,
         })
     }
-    fn committing<A: Actor>(&self, node: u64, work: u64, cluster: &Cluster<A>) -> Option<Event> {
+    fn committing<A: SimActor>(&self, node: u64, work: u64, cluster: &Cluster<A>) -> Option<Event> {
         let actor = scenario_name(&cluster.commit_on_its_way(node, work)?.actor);
         let rows = cluster.rows_of_commit_on_its_way(node, work);
         let open = self.open.get(&(node, work));
@@ -153,7 +153,7 @@ impl Runs {
             actor,
         })
     }
-    fn rolled_back<A: Actor>(&mut self, node: u64, work: u64, cluster: &Cluster<A>) -> Option<Event> {
+    fn rolled_back<A: SimActor>(&mut self, node: u64, work: u64, cluster: &Cluster<A>) -> Option<Event> {
         let open = self.open.remove(&(node, work))?;
         let began = open.began?;
         let rows = cluster.rows_now(node, &open.actor, b"")?;

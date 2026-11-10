@@ -77,3 +77,25 @@ scenario=what_is_no_id_is_no_outage seed=0 commit=18c715b177ddb947e0a4e4649f0aa0
 scenario=read_route_answers_what_the_door_minted seed=0 commit=2c07c1186cd83e6e7b9abbce5573d64069236ae5 assertion=the read after the move should reflect the move's position: {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-n1","position":1,"chain_head":"efe77e3bccb1004a4cf06c2ccfdd4bfa73e84c8682cb1a0fd2d66ae46a60fe64","bundle":"93bf329b5d4a263f3004aa8d9f3b641c178f3e92188e1a5baeb854fcd1291b3a","fields":{"says":"note-text-a-read-gives-back","phase":"Open","created":100000,"updated":100000}}
 scenario=read_route_answers_what_the_door_minted seed=1 commit=2c07c1186cd83e6e7b9abbce5573d64069236ae5 assertion=the read after the move should reflect the move's position: {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-n1","position":1,"chain_head":"a246224ff4a239a8e6d619647b93968e8fe507612794ce3ce5b5098fd734a02a","bundle":"93bf329b5d4a263f3004aa8d9f3b641c178f3e92188e1a5baeb854fcd1291b3a","fields":{"says":"note-text-a-read-gives-back","phase":"Open","created":125000,"updated":125000}}
 scenario=read_route_answers_what_the_door_minted seed=2 commit=2c07c1186cd83e6e7b9abbce5573d64069236ae5 assertion=the read after the move should reflect the move's position: {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-n1","position":1,"chain_head":"c13be025a459934a3643aa301e61fbf49971cb9cedb652b793fd3fe53e474fc0","bundle":"93bf329b5d4a263f3004aa8d9f3b641c178f3e92188e1a5baeb854fcd1291b3a","fields":{"says":"note-text-a-read-gives-back","phase":"Open","created":75000,"updated":75000}}
+
+## Red of a commit that failed
+
+The API heard a reply or none, so a call that failed was said as unknown, which is for what the kernel can't tell, and no answer held what failed.
+
+scenario=a_failed_commit_says_what_failed seed=0 commit=cfe28386685879c13b4596348f14c97b1f49e199 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
+
+Again beside main as it stood when this landed, since `scenarios/read/first-path/` gained a scenario of policy-first's while this waited, on the merge commit below, before the code.
+
+scenario=a_failed_commit_says_what_failed seed=0 commit=e6b7545b7c099895f8a75a54e8383e535e1c6de1 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
+
+Its retry once the disks have room never went through, on any seed tried, since the platform logs never ran again (DST-FINDINGS 96), so the scenario now stops at what the failed move is told. It took a new red at the commit below, which reads how a call ended as only its reply for that one commit, and the commit after this line puts that line back byte for byte (decision 106).
+
+scenario=a_failed_commit_says_what_failed seed=0 commit=2fba0f988daff75a231dfcc82973d90c550ea8d0 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
+scenario=a_failed_commit_says_what_failed seed=1 commit=2fba0f988daff75a231dfcc82973d90c550ea8d0 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
+scenario=a_failed_commit_says_what_failed seed=2 commit=2fba0f988daff75a231dfcc82973d90c550ea8d0 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
+
+Again once its comment named its finding by its title, since finding numbers moved on main, at a commit that reads how a call ended as only its reply for that one commit. The commit after this line puts that line back byte for byte (decision 106).
+
+scenario=a_failed_commit_says_what_failed seed=0 commit=1c4b05f695a32c0e7adbd2b8ac753b0c830eaf51 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
+scenario=a_failed_commit_says_what_failed seed=1 commit=1c4b05f695a32c0e7adbd2b8ac753b0c830eaf51 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
+scenario=a_failed_commit_says_what_failed seed=2 commit=1c4b05f695a32c0e7adbd2b8ac753b0c830eaf51 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}

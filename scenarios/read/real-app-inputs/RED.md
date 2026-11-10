@@ -158,6 +158,46 @@ The same with main merged in, at the commit below.
 
 scenario=a_repeat_is_read_as_it_was_sent seed=1 commit=d753e4da4f1ffd5ae935de4f3e5b1caf9787af19 assertion=text where the later bundle says a number should have named says and WrongType, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"place\", reason: Missing }","refused_by":{"kind":"input","action":"write","key":"place","problem":"missing"},"would_pass":{"kind":"input_its_schema_takes"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the input of write at place: it was left out; input its schema takes would pass. No decision would change this."}
 
+## Red, for what a read gives back, a first move with no id and a refused page
+
+These three are new, at a commit with none of their code. `a_read_gives_what_a_move_takes` fails on a read's form, since a read's answer went by the table, which knows no kept text form. `a_create_with_no_id_gets_one_by_its_key` fails on its route, which took every id from its path. `a_refused_page_says_why` fails on what a refused page said: a code, and nothing of why.
+
+scenario=a_read_gives_what_a_move_takes seed=0 commit=42c60fffc8b254d2b075a36c9f80c0512ee399e2 assertion=a read of it: total reads as Some(Number(Int { negative: false, magnitude: [1, 142, 233, 15, 246, 195, 115, 224, 238, 78, 63, 10, 210] })), and should read as "123456789012345678901234567890"
+scenario=a_read_gives_what_a_move_takes seed=1 commit=42c60fffc8b254d2b075a36c9f80c0512ee399e2 assertion=a read of it: total reads as Some(Number(Int { negative: false, magnitude: [1, 142, 233, 15, 246, 195, 115, 224, 238, 78, 63, 10, 210] })), and should read as "123456789012345678901234567890"
+scenario=a_create_with_no_id_gets_one_by_its_key seed=0 commit=42c60fffc8b254d2b075a36c9f80c0512ee399e2 assertion=a first move that names no id should have gone through, and got 404 {"code":"undeclared_route","names":"POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note/App.write"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=1 commit=42c60fffc8b254d2b075a36c9f80c0512ee399e2 assertion=a first move that names no id should have gone through, and got 404 {"code":"undeclared_route","names":"POST /apps/d43f9971da3f83f9f2c9332a15d2328c/tdata/Note/App.write"}
+scenario=a_refused_page_says_why seed=0 commit=42c60fffc8b254d2b075a36c9f80c0512ee399e2 assertion=a refused page says no refused_by: 403 {"code":"not_allowed"}
+scenario=a_refused_page_says_why seed=1 commit=42c60fffc8b254d2b075a36c9f80c0512ee399e2 assertion=a refused page says no refused_by: 403 {"code":"not_allowed"}
+
+## Red again, for what a read gives back, once its digits start at 1
+
+`a_read_gives_what_a_move_takes` wrote `0` and then the digits for its first record under faults, which is no number, and a move rightly refused it: so its file changed, and this is its red again. At this commit a read's form of a kept field is not here: read-door has it, and this scenario's green is read-door's code.
+
+scenario=a_read_gives_what_a_move_takes seed=0 commit=599358fd78b3bc5454868e7c0c124500d73768ac assertion=a read of it: total reads as Some(Number(Int { negative: false, magnitude: [1, 142, 233, 15, 246, 195, 115, 224, 238, 78, 63, 10, 210] })), and should read as "123456789012345678901234567890"
+scenario=a_read_gives_what_a_move_takes seed=1 commit=599358fd78b3bc5454868e7c0c124500d73768ac assertion=a read of it: total reads as Some(Number(Int { negative: false, magnitude: [1, 142, 233, 15, 246, 195, 115, 224, 238, 78, 63, 10, 210] })), and should read as "123456789012345678901234567890"
+
+## Red again, for all three, once main's `world.rs` moved under them
+
+Main's `world.rs`, which these three share, changed with a real deploy (R-2), so the reds above no longer stand. These are at a commit holding the route, the kernel and the API as main has them, with none of these three's code: no move route without an id, no reason on a refused page, and no read of a kept field as text. A read's form of a kept field is read-door's code, so `a_read_gives_what_a_move_takes` goes green on theirs.
+
+scenario=a_read_gives_what_a_move_takes seed=0 commit=d45e66b87d053fb061b37b533beb5f13ff7bf508 assertion=a read of it: total reads as Some(Number(Int { negative: false, magnitude: [1, 142, 233, 15, 246, 195, 115, 224, 238, 78, 63, 10, 210] })), and should read as "123456789012345678901234567890"
+scenario=a_read_gives_what_a_move_takes seed=1 commit=d45e66b87d053fb061b37b533beb5f13ff7bf508 assertion=a read of it: total reads as Some(Number(Int { negative: false, magnitude: [1, 142, 233, 15, 246, 195, 115, 224, 238, 78, 63, 10, 210] })), and should read as "123456789012345678901234567890"
+scenario=a_create_with_no_id_gets_one_by_its_key seed=0 commit=d45e66b87d053fb061b37b533beb5f13ff7bf508 assertion=a first move that names no id should have gone through, and got 404 {"code":"undeclared_route","names":"POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note/App.write"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=1 commit=d45e66b87d053fb061b37b533beb5f13ff7bf508 assertion=a first move that names no id should have gone through, and got 404 {"code":"undeclared_route","names":"POST /apps/d43f9971da3f83f9f2c9332a15d2328c/tdata/Note/App.write"}
+scenario=a_refused_page_says_why seed=0 commit=d45e66b87d053fb061b37b533beb5f13ff7bf508 assertion=a refused page says no refused_by: 403 {"code":"not_allowed"}
+scenario=a_refused_page_says_why seed=1 commit=d45e66b87d053fb061b37b533beb5f13ff7bf508 assertion=a refused page says no refused_by: 403 {"code":"not_allowed"}
+
+## Red again, for all three, once main's `world.rs` moved under them again
+
+Main changed two lines of `world.rs` (`Api::heard` takes how an ask ended), so these are taken again, at a commit holding the route, the kernel and the API as main has them. A read of a kept field is text on main by now (read-door's code), so `a_read_gives_what_a_move_takes` stops at what the OpenAPI document says of it, which is this code's.
+
+scenario=a_read_gives_what_a_move_takes seed=0 commit=a940209832b6e940f89d50c7c03e1c0f39c1aac4 assertion=a move's input says total is Some(Text("integer")), and it keeps a text form
+scenario=a_read_gives_what_a_move_takes seed=1 commit=a940209832b6e940f89d50c7c03e1c0f39c1aac4 assertion=a move's input says total is Some(Text("integer")), and it keeps a text form
+scenario=a_create_with_no_id_gets_one_by_its_key seed=0 commit=a940209832b6e940f89d50c7c03e1c0f39c1aac4 assertion=a first move that names no id should have gone through, and got 404 {"code":"undeclared_route","names":"POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note/App.write"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=1 commit=a940209832b6e940f89d50c7c03e1c0f39c1aac4 assertion=a first move that names no id should have gone through, and got 404 {"code":"undeclared_route","names":"POST /apps/d43f9971da3f83f9f2c9332a15d2328c/tdata/Note/App.write"}
+scenario=a_refused_page_says_why seed=0 commit=a940209832b6e940f89d50c7c03e1c0f39c1aac4 assertion=a refused page says no refused_by: 403 {"code":"not_allowed"}
+scenario=a_refused_page_says_why seed=1 commit=a940209832b6e940f89d50c7c03e1c0f39c1aac4 assertion=a refused page says no refused_by: 403 {"code":"not_allowed"}
+
 ## A long id
 
 `a_long_id_is_kept_as_a_short_one` ran through `temper-v2 dst` on workspace 5 at the commit below, the first where the simulated disk refuses a part of a path past 255 bytes as a real disk does (DST findings 61), and failed on its own assertion on seeds 0 to 3. On each, the id of 183 bytes, whose actor's name is 255, made its tag, was found made, and was found made again once its holder had died; the id of 184 bytes was told 503 `unknown`, as a real node told a caller nothing for an id that long (DST findings 59).
@@ -166,3 +206,41 @@ scenario=a_long_id_is_kept_as_a_short_one seed=0 commit=8f8ea75904894738e756f35a
 scenario=a_long_id_is_kept_as_a_short_one seed=1 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
 scenario=a_long_id_is_kept_as_a_short_one seed=2 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
 scenario=a_long_id_is_kept_as_a_short_one seed=3 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
+
+## A child reached by its id
+
+A real Quint app of orders with lines, at a commit where the step wrote a child's id as `<length>:<parent><own>`, which no code read back, and the door refused `Line('o1.l1')` as an undeclared route. The invariant on every row reads an id from the right as SPEC's default writes it, so each of these stops at the first line an order's move made.
+
+scenario=a_child_is_reached_by_its_id seed=1 commit=0dfb80024d3bca665ea066eb8b13140a92abacfc assertion=transition 805: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote 2:o1l1 under an id that names no parent
+scenario=any_id_names_one_actor seed=1 commit=0dfb80024d3bca665ea066eb8b13140a92abacfc assertion=transition 858: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-plain, add_line at position 1: it wrote 5:plainl under an id that names no parent
+scenario=a_conflict_names_the_child_that_holds_a_value seed=1 commit=0dfb80024d3bca665ea066eb8b13140a92abacfc assertion=transition 805: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote 2:o1l1 under an id that names no parent
+scenario=a_message_reaches_a_child_of_another_group seed=1 commit=0dfb80024d3bca665ea066eb8b13140a92abacfc assertion=transition 805: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o3, add_line at position 1: it wrote 2:o3l1 under an id that names no parent
+
+The same four, with the step writing the wire's form and nothing else changed. What stays red is the way in: the door still refuses a child's id as an undeclared route, and a conflict can't name a child, since it reads its holder's id from an actor's name.
+
+scenario=a_child_is_reached_by_its_id seed=1 commit=740f69ba1e1c41e6df978736dac6776488c1fd7e assertion=a read of a line by its id should have gone through, and got 404 {"code":"undeclared_route","names":"GET /apps/d43f9971da3f83f9f2c9332a15d2328c/tdata/Line('o1.l1')"}
+scenario=any_id_names_one_actor seed=1 commit=740f69ba1e1c41e6df978736dac6776488c1fd7e assertion=a read of a line under plain should have gone through, and got 404 {"code":"undeclared_route","names":"GET /apps/d43f9971da3f83f9f2c9332a15d2328c/tdata/Line('plain.l')"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=1 commit=740f69ba1e1c41e6df978736dac6776488c1fd7e assertion=a conflict should name the line that holds it, and said 409 {"code":"key_held","key":"by_sku","refused_by":{"kind":"key_held","key":"by_sku"},"would_pass":{"kind":"another_value_of_the_key"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the unique key by_sku, whose value another record holds; another value of that key would pass. No decision would change this."}
+scenario=a_message_reaches_a_child_of_another_group seed=1 commit=740f69ba1e1c41e6df978736dac6776488c1fd7e assertion=a message to a line never landed: 404 {"code":"undeclared_route","names":"GET /apps/d43f9971da3f83f9f2c9332a15d2328c/tdata/Line('o3.l1')"}
+
+Again, once main's change to this folder's `world.rs` (a world's bundle store, for a real deploy) had `groups.rs` call it as it now stands: the scenarios as they are at green, over main's code at the merge, with nothing of this work's under `crates/`.
+
+scenario=a_child_is_reached_by_its_id seed=1 commit=68ed0021e2d7d1165d475186192365cca233d62d assertion=transition 829: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote 2:o1l1 under an id that names no parent
+scenario=any_id_names_one_actor seed=1 commit=68ed0021e2d7d1165d475186192365cca233d62d assertion=transition 891: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-plain, add_line at position 1: it wrote 5:plainl under an id that names no parent
+scenario=a_conflict_names_the_child_that_holds_a_value seed=1 commit=68ed0021e2d7d1165d475186192365cca233d62d assertion=transition 829: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote 2:o1l1 under an id that names no parent
+scenario=a_message_reaches_a_child_of_another_group seed=1 commit=68ed0021e2d7d1165d475186192365cca233d62d assertion=transition 829: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o3, add_line at position 1: it wrote 2:o3l1 under an id that names no parent
+
+`any_id_names_one_actor` again, once it left what is no id to `what_is_no_id_is_no_outage`, over main's code with nothing of this work's under `crates/`.
+
+scenario=any_id_names_one_actor seed=1 commit=73fcdd21addb72f1f4e6e982fc9209c63676bed6 assertion=transition 891: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-plain, add_line at position 1: it wrote 5:plainl under an id that names no parent
+
+Again at a later merge, where main had changed shared files of the scenarios crate and, for read-door, this scenario's own file: the scenarios as they stand, over main's code with nothing of this work's under `crates/`.
+
+scenario=a_child_is_reached_by_its_id seed=1 commit=9071e878aeaa5ece7d3caad0099a5ba283029a59 assertion=transition 829: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote 2:o1l1 under an id that names no parent
+scenario=any_id_names_one_actor seed=1 commit=9071e878aeaa5ece7d3caad0099a5ba283029a59 assertion=transition 891: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-plain, add_line at position 1: it wrote 5:plainl under an id that names no parent
+scenario=a_conflict_names_the_child_that_holds_a_value seed=1 commit=9071e878aeaa5ece7d3caad0099a5ba283029a59 assertion=transition 829: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote 2:o1l1 under an id that names no parent
+scenario=a_message_reaches_a_child_of_another_group seed=1 commit=9071e878aeaa5ece7d3caad0099a5ba283029a59 assertion=transition 829: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o3, add_line at position 1: it wrote 2:o3l1 under an id that names no parent
+
+`any_id_names_one_actor` again, once it asked no bound of an actor's name's length, since a node names a long directory by its digest (finding 59), over main's code with nothing of this work's under `crates/`.
+
+scenario=any_id_names_one_actor seed=1 commit=f6ea6beb66d28d6e72099404611052e21f3dcc6e assertion=transition 891: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-plain, add_line at position 1: it wrote 5:plainl under an id that names no parent

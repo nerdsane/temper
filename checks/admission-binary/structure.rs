@@ -14,7 +14,7 @@
 //! budget's and the library's, and a checker whose code moved with its table unchanged is not seen either: a
 //! change to any of these with no new version leaves old verdicts counting as this version's.
 //! And today admission gives a bundle the loader takes a verdict for each rule, runs the evolution check for a first
-//! version and admits it with the vacuity and seed checks named as not run (decision 115), so its runs here compare that
+//! version and admits it past the vacuity and seed checks, the seed program on its search path, so its runs here compare that
 //! record, of `app.qnt`, and hold that it came past the first step. And the
 //! serving binary has no crate yet, so what
 //! binds it here binds the crates it will be built from, and binds it the moment it joins the workspace; then
@@ -40,15 +40,24 @@ const ADMISSION: &str = "temper-admission";
 const SERVE: &str = "temper-serve";
 const IO: &str = "temper-io";
 const IR: &str = "temper-ir";
+/// The seed program, which the lock pins by admission's own source tree and not by a sha256 (decision 122).
+const SEEDS: &str = "temper-seeds";
+/// The mark a release's stamp opens with, and the room after it, as `checks/release-integrity/release.rs` writes it.
+const STAMP_MARK: &[u8] = b"TEMPER-V2-BUILT-FROM:";
+const STAMP_ROOM: usize = 146;
 /// What the admission crate may name of the I/O crate: its declared inputs (its arguments, its bundle, the
-/// search path that finds its pinned tools), the store it journals to and the tools it runs.
-const ADMISSION_MAY_NAME: [&str; 10] = [
+/// search path that finds its pinned tools), the store it journals to and the tools it runs, and the two ways it
+/// shares work among threads, `at_once` for rechecking stored proofs and `shared` for a search's working, each of
+/// which gives the same answer whatever the threads do (Sesh, decision 143, item 3).
+const ADMISSION_MAY_NAME: [&str; 12] = [
     "arguments",
+    "at_once",
     "find_on_path",
     "make_directories",
     "read_bytes",
     "run_with_input",
     "say",
+    "shared",
     "write_durably",
     "write_text",
     "Finished",
@@ -81,6 +90,10 @@ const DECIDE_LOAD: &str = "temper_kernel::admitted::decide_load";
 const MACHINE: [&str; 6] = ["std::env", "std::fs", "std::net", "std::os", "std::thread", "std::time"];
 /// What the I/O functions admission reaches may name of those parts. Anything else there is a clock, a
 /// variable or machine state: `current_dir`, `temp_dir`, `metadata`, `available_parallelism`.
+/// What `temper_io::at_once` alone may name of the machine, and nothing else admission reaches: how many cores there
+/// are and a scope for threads on them. Sesh's yes was to let admission use more than one core, and these two are how
+/// `at_once` does it; its answer is the same whatever their number (decision 143, item 3).
+const AT_ONCE_MAY_NAME: [&str; 2] = ["std::thread::functions::available_parallelism", "std::thread::scoped::scope"];
 const MACHINE_ALLOWED: [&str; 13] = [
     "std::env",
     "std::env::Args",
@@ -419,7 +432,18 @@ impl Graph {
         for node in metadata.get("resolve").get("nodes").arr() {
             let id = node.get("id").str().unwrap_or_default().to_string();
             let deps = node.get("deps").arr().iter();
-            depends.insert(id, deps.filter_map(|dep| dep.get("pkg").str().map(String::from)).collect());
+            let deps = deps.filter_map(|dep| dep.get("pkg").str().map(String::from));
+            // cargo's graph lists what a weak feature might bring, as wasmtime's `wasmtime-cranelift?/component-model`
+            // does, though nothing builds it. Sesh, on this edit for when `temper-serve` links modules: "all yes". What
+            // that node's own features turn on still counts.
+            let features = node.get("features").arr();
+            let compiler_on = features.iter().any(|one| matches!(one.str(), Some("cranelift" | "winch")));
+            let name_of = |of: &String| packages.get(of).map_or("", |(name, _): &(String, _)| name.as_str());
+            let is_wasmtime = name_of(&id) == "wasmtime";
+            let brought = |dep: &String| matches!(name_of(dep), "wasmtime-internal-cranelift" | "wasmtime-internal-winch");
+            let deps = deps.filter(|dep| compiler_on || !is_wasmtime || !brought(dep));
+            let deps: Vec<String> = deps.collect();
+            depends.insert(id, deps);
         }
         if packages.is_empty() || depends.is_empty() {
             return Err("cargo's graph holds nothing, so this read nothing".to_string());
@@ -591,7 +615,8 @@ fn what_io_reaches(root: &Path, built: &Path) -> Result<Vec<String>> {
             if !["std", "core", "alloc", "temper_ir"].contains(&krate) {
                 broken.push(format!("temper_io::{function} names {name}, a crate this can't read"));
             }
-            if is_machine(name) && !MACHINE_ALLOWED.contains(&name.as_str()) {
+            let at_once_may = function == "at_once" && AT_ONCE_MAY_NAME.contains(&name.as_str());
+            if is_machine(name) && !MACHINE_ALLOWED.contains(&name.as_str()) && !at_once_may {
                 broken.push(format!("temper_io::{function}, which admission reaches, names {name}"));
             }
             if name == "std::env::var_os" && function != READS_THE_PATH {
@@ -699,6 +724,14 @@ fn build_programs(root: &Path, built: &Path) -> Result<PathBuf> {
             .env("CARGO_TARGET_DIR", &target)
             .current_dir(root),
         "building the programs",
+    )?;
+    // The seed program admission runs as one of its tools, built from this tree with it (S-VERIFY-10).
+    succeed(
+        Command::new("cargo")
+            .args(["build", "-q", "--locked", "-p", "temper-sim", "--bin", SEEDS])
+            .env("CARGO_TARGET_DIR", &target)
+            .current_dir(root),
+        "building the seed program",
     )?;
     let mut fixtures = Command::new("rustc");
     fixtures
@@ -814,6 +847,23 @@ fn another_build(from: Option<&Path>, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The seed program as a release from another source tree would stamp it: built from this tree, and no build admission
+/// may run, since admission here was built from this tree and stamped by nothing.
+fn another_source(from: &Path, to: &Path) -> Result<()> {
+    let mut bytes = fs::read(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    let blank = [STAMP_MARK, &[b' '; STAMP_ROOM]].concat();
+    let at = bytes
+        .windows(blank.len())
+        .position(|window| window == blank.as_slice())
+        .ok_or(format!("{} holds no blank stamp", from.display()))?;
+    let words = format!("{} {} {}", "1".repeat(40), "2".repeat(40), "3".repeat(64));
+    let start = at + STAMP_MARK.len();
+    bytes[start..start + STAMP_ROOM].copy_from_slice(words.as_bytes());
+    fs::write(to, bytes).map_err(|e| format!("{}: {e}", to.display()))?;
+    succeed(Command::new("chmod").arg("755").arg(to), "chmod")?;
+    Ok(())
+}
+
 fn link_tools(tools: &[(&str, PathBuf)], directory: &Path) -> Result<()> {
     for (name, path) in tools {
         std::os::unix::fs::symlink(path, directory.join(name)).map_err(|e| format!("{name}: {e}"))?;
@@ -881,19 +931,24 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
         broken.push("admission journaled something from a run its tools should have stopped".to_string());
     }
 
-    let Some(tools) = pinned_tools() else {
+    let Some(mut tools) = pinned_tools() else {
         if broken.is_empty() {
             return Err("the pinned tools are not on this machine, so the runs that need them could not run".to_string());
         }
         return Ok(broken);
     };
+    tools.push((SEEDS, debug.join(SEEDS)));
 
     // The real tools, with one replaced by another build of itself.
     for (replaced, real) in &tools {
         let swapped = new_dir(work.join(format!("swapped-{replaced}")))?;
         let others: Vec<(&str, PathBuf)> = tools.iter().filter(|(name, _)| name != replaced).cloned().collect();
         link_tools(&others, &swapped)?;
-        another_build(Some(real), &swapped.join(replaced))?;
+        if *replaced == SEEDS {
+            another_source(real, &swapped.join(replaced))?;
+        } else {
+            another_build(Some(real), &swapped.join(replaced))?;
+        }
         let run = admission(&program, &told_right, &swapped, &[], &work)?;
         if !run.stopped_naming(replaced) {
             broken.push(format!(
@@ -1003,7 +1058,9 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
 
     // The verdict's basis names each tool's hash, and another bundle is another key.
     let record = String::from_utf8_lossy(first).into_owned();
-    for (name, path) in &tools {
+    for (program, path) in &tools {
+        // A verdict names the seed program as its lock row does, by the field that holds its path.
+        let name = &program.strip_prefix("temper-").unwrap_or(*program);
         let out = succeed(Command::new("sha256sum").arg(path), "sha256sum")?;
         let hash = String::from_utf8_lossy(&out.stdout);
         let hash = hash.split_whitespace().next().unwrap_or_default();
@@ -1026,13 +1083,13 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
         broken.push("another bundle's bytes did not give another key".to_string());
     }
 
-    // A step that can't run counts as failed, so a run that admits a bundle has run every step but the vacuity and seed
-    // checks, and its record names that step as not run. Sesh, decision 115: "the questions one, two, four, yes", 2
-    // being to admit a first version with rules and no modules while the vacuity and seed checks haven't landed, its
-    // verdict naming that step as not run. This holds itself to both halves first, on two records that must fail it.
+    // A step that can't run counts as failed, so a run that admits a bundle has run every step, the vacuity and seed
+    // checks too, and its record names none as not run. Decision 115 let a first version with rules be admitted with
+    // those checks named as not run while they had not landed; they have (S-VERIFY-10), so that allowance is gone. This
+    // holds itself to that first, on two records that must fail it.
     for (wrong, why) in [
+        (VACUITY_NOT_RUN, "a record naming the vacuity and seed checks as not run"),
         (STEP_NOT_RUN_BUT_VACUITY, "a record naming another step as not run"),
-        (NO_STEP_NAMED_NOT_RUN, "a record naming no step as not run"),
     ] {
         if admitting_record_is_right(wrong).is_none() {
             return Err(format!("this check passes {why}, so it reads nothing"));
@@ -1056,21 +1113,15 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
     Ok(broken)
 }
 
-/// The one step a run may admit a bundle without, while it has not landed (decision 115).
-const VACUITY_NOT_RUN: &str = "step-not-run the vacuity and seed checks";
 /// Two records an admitting run must not write, for this check to try itself on.
-const STEP_NOT_RUN_BUT_VACUITY: &str = "step-not-run the evolution check against stored records\nstep-not-run the vacuity and seed checks\n";
-const NO_STEP_NAMED_NOT_RUN: &str = "tool cvc5 1.3.1 0000\n";
+const VACUITY_NOT_RUN: &str = "step-not-run the vacuity and seed checks\n";
+const STEP_NOT_RUN_BUT_VACUITY: &str = "step-not-run the evolution check against stored records\n";
 
-/// What is wrong with the record of a run that admitted a bundle, if anything: it names a step not run other than the
-/// vacuity and seed checks, or it does not name that one, which has not landed.
+/// What is wrong with the record of a run that admitted a bundle, if anything: it names a step not run.
 fn admitting_record_is_right(record: &str) -> Option<String> {
     let not_run: Vec<&str> = record.lines().filter(|line| line.starts_with("step-not-run ")).collect();
-    if let Some(other) = not_run.iter().find(|line| **line != VACUITY_NOT_RUN) {
-        return Some(format!("names a step not run that is not the vacuity and seed checks ({other})"));
-    }
-    if not_run.is_empty() {
-        return Some("does not name the vacuity and seed checks as not run, and they have not landed".to_string());
+    if !not_run.is_empty() {
+        return Some(format!("names a step not run ({})", not_run.join("; ")));
     }
     None
 }

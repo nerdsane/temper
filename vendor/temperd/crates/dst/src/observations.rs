@@ -1,10 +1,10 @@
 //! Record facts from a fresh execution of a scheduler trace. Model expectations
 //! never enter this path. One actor and two nodes are in scope.
+use super::exec::SimActor;
 use super::replay::{apply, parse_file_key, read_image, rebuild_state};
 use super::{Call, Cluster, Effect, IoId, Operation, Response, Step, owns};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use temperd_execution::actor::Actor;
 use temperd_ownership::{LEASE_MS, Owner, OwnerLookup, actor_prefix, owner_key};
 use temperd_storage::names::{Name, parse_key, plan_restore};
 
@@ -149,12 +149,16 @@ impl Journal {
             landed: BTreeMap::new(),
         }
     }
-    pub(super) fn record_step<A: Actor>(&mut self, c: &mut Cluster<A>, step: &Step) -> Result<()> {
+    pub(super) fn record_step<A: SimActor>(
+        &mut self,
+        c: &mut Cluster<A>,
+        step: &Step,
+    ) -> Result<()> {
         self.steps = c.trace.len() + 1;
         self.run_step(c, step)
             .map_err(|e| format!("step {} {step:?}: {e}", self.steps))
     }
-    fn in_projection<A: Actor>(&self, c: &Cluster<A>, step: &Step) -> Result<()> {
+    fn in_projection<A: SimActor>(&self, c: &Cluster<A>, step: &Step) -> Result<()> {
         let node = match step {
             Step::Boot(n)
             | Step::Crash(n)
@@ -223,7 +227,7 @@ impl Journal {
         }
         Ok(())
     }
-    fn run_step<A: Actor>(&mut self, c: &mut Cluster<A>, step: &Step) -> Result<()> {
+    fn run_step<A: SimActor>(&mut self, c: &mut Cluster<A>, step: &Step) -> Result<()> {
         self.in_projection(c, step)?;
         let mut readback = false;
         let mut check_callback = false;
@@ -292,7 +296,7 @@ impl Journal {
         self.effects(c, before, readback, check_callback)?;
         self.submissions(c, &existing)
     }
-    fn effects<A: Actor>(
+    fn effects<A: SimActor>(
         &mut self,
         c: &Cluster<A>,
         before: usize,
@@ -351,7 +355,11 @@ impl Journal {
         }
         Ok(())
     }
-    fn submissions<A: Actor>(&mut self, c: &Cluster<A>, existing: &BTreeSet<IoId>) -> Result<()> {
+    fn submissions<A: SimActor>(
+        &mut self,
+        c: &Cluster<A>,
+        existing: &BTreeSet<IoId>,
+    ) -> Result<()> {
         for (&id, f) in &c.io {
             if existing.contains(&id) {
                 continue;
@@ -380,14 +388,14 @@ impl Journal {
                         self.file_sent(c, n, key, bytes)?;
                     }
                 }
-                // A lookup is one read, with no effect on what ownership does.
-                IoId::Messaging(_) => {}
+                // A lookup is one read, with no effect on what ownership does, and so is a door's listing.
+                IoId::Messaging(_) | IoId::Door(_) => {}
             }
         }
         Ok(())
     }
     /// The model's upload names the whole history, so a fact gives what the file makes it.
-    fn file_sent<A: Actor>(
+    fn file_sent<A: SimActor>(
         &mut self,
         c: &Cluster<A>,
         n: u64,
@@ -443,7 +451,12 @@ impl Journal {
     }
     /// A restore is one atomic read in the model, placed at the request that finishes it:
     /// the listing's last page for a new actor, otherwise the last GET.
-    fn restore_progress<A: Actor>(&mut self, c: &Cluster<A>, id: IoId, r: &Response) -> Result<()> {
+    fn restore_progress<A: SimActor>(
+        &mut self,
+        c: &Cluster<A>,
+        id: IoId,
+        r: &Response,
+    ) -> Result<()> {
         let IoId::Storage(req) = id else {
             return Ok(());
         };
@@ -496,7 +509,7 @@ impl Journal {
         }
         Ok(())
     }
-    fn applied<A: Actor>(&mut self, c: &Cluster<A>, id: IoId) -> Result<()> {
+    fn applied<A: SimActor>(&mut self, c: &Cluster<A>, id: IoId) -> Result<()> {
         let f = &c.io[&id];
         let r = f.result.as_ref().ok_or("missing store result")?;
         let n = id.process().node;
