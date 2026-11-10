@@ -1528,11 +1528,16 @@ impl<A: SimActor> Cluster<A> {
                         run_wall.saturating_add(limit),
                     )
                 });
-                let moved = skewed as i64 - wall as i64;
+                // What it moved by, counted wide: a wall past `i64::MAX` milliseconds has no `as i64`.
+                let moved = i64::try_from(i128::from(skewed) - i128::from(wall))
+                    .unwrap_or(if skewed > wall { i64::MAX } else { i64::MIN });
                 h.clock
                     .wall_ms
                     .store(skewed.saturating_add(ahead), Ordering::Relaxed);
-                h.clock.skew_ms.fetch_add(moved, Ordering::Relaxed);
+                let skew = h.clock.skew_ms.load(Ordering::Relaxed);
+                h.clock
+                    .skew_ms
+                    .store(skew.saturating_add(moved), Ordering::Relaxed);
                 if moved != 0 {
                     self.harmed(n, Harm::Skewed);
                 }
