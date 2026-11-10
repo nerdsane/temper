@@ -235,50 +235,53 @@ search does.
 
 ## The proof checker
 
-On the public questions in `proofs/checker/questions`, by `proof-bar`, each proof as cvc5 1.4.2 wrote it, with Ethos under
-`--require-proof-of-false`, since without it Ethos says correct of a proof cut short.
+On the public questions in `proofs/checker/questions`, by `proof-bar` at 7ecc913a, each proof as cvc5 1.4.2 wrote it, with
+Ethos under `--require-proof-of-false`, since without it Ethos says correct of a proof cut short.
 
-| 25 questions | |
+| 38 questions | |
 |---|---|
-| cvc5 said unsat, sat, unknown | 20, 3, 2 |
-| ours accepted, of the 19 it could read | 18 |
-| Ethos and Logos accepted | 19 of 19 |
+| cvc5 said unsat, sat, unknown | 33, 3, 2 |
+| ours accepted, of the 32 it could read | 31 |
+| Ethos and Logos accepted | 32 of 32 |
 | accepted by ours and not by Ethos | 0 |
-| Z3 on what ours accepted | agrees on all 18 |
+| Z3 on what ours accepted | agrees on all 31 |
 
-The one gap in that table is `budget_with_multiplication`, refused at a `let`, whose proof uses `to_int` and rationals, which
-the small checker's arithmetic doesn't hold. It is written down as expected in `proofs/checker/manifest.txt`. Of the private
-ports, the same comparison and its counts are in `work/`.
+`uses_a_real_number` is a real number, which no part of the checker reads, as `proofs/checker/manifest.txt` expects. The one
+gap is `square_is_never_negative`, refused at `arith_mult_sign`, a sign of a product of unknowns, which the table has no row
+of: the manifest has it as not yet. `budget_with_multiplication`, refused before at a `let` of `to_int`, is accepted: the
+translator writes cvc5's steps over real numbers in integers, by `int_geq_scaled` and `int_eq_scaled`.
 
-On the seven public sample apps that load (`checks/explorer/gate_apps`, `checks/quint-skin/apps`, `docs/first-run` and the
-others), 17 questions: cvc5 proved 7, ours accepted 5, and Ethos and Logos accepted all 7. The two ours refuses are both gaps:
-`quant-merge-prenex` on `lamps`, which has no row, and an `aci_norm` step that fails its side condition. Ours accepted none that
-Ethos refused.
+On the public sample apps that give questions (`checks/explorer/gate_apps`, `checks/admission-binary`, `checks/one-meaning`,
+`checks/kernel-generic/registry`), 16 questions: cvc5 proved 6, ours accepted 5, and Ethos and Logos accepted all 6. The one
+ours refuses is on `lamps`, at `quant-miniscope-or`, a quantifier over an `or` split into one for each disjunct, which has
+no row. Before `quant-merge-prenex` had a row, that proof was refused earlier, at it. Ours accepted none that Ethos refused.
 
-Broken proofs: 4,510 mutants of the 18 accepted proofs, every one refused by ours. Of 239 of those handed to Ethos, Ethos also
-refused all of them.
+Broken proofs: 5,649 mutants of the 31 accepted public proofs, every one refused by ours. Of 418 of those handed to Ethos,
+Ethos said correct of one, with two arguments swapped. Of the sample apps' 1,407, ours accepted one, a proof cut down to a
+question's own fact `false`, which refutes the question, as `mutation.rs` doesn't expect: nothing false was accepted.
 
-| Per accepted proof, public | p50 | p95 | largest |
+| Per accepted proof, public questions | p50 | p95 | largest |
 |---|---|---|---|
-| ours, translate and check | 0.43 ms | 2.86 ms | 2.86 ms |
-| ours, instructions | 4.2 M | 13.2 M | 13.2 M |
-| Ethos, own process | 42.2 ms | 125.5 ms | 125.5 ms |
-| Ethos, instructions | 212 M | 251 M | 251 M |
-| Logos, own process | 5.8 ms | 87.8 ms | 87.8 ms |
-| Logos, instructions | 9.9 M | 86.7 M | 86.7 M |
-
-Of the mutants of the sample apps' proofs, 1,041 of them, ours accepted 2. Both are proofs cut down to a question's own fact
-`false`, as `mutation.rs` doesn't expect, and that refutes the question: nothing false was accepted. On the private ports it found
-the same kind, and one more: a step of `arith-elim-leq` under the next row's name, `arith-leq-norm`, where the same conclusion
-follows and Z3 agrees with each step. So those are faults in what the mutants assume, as `mutation.rs` says such a one would be.
+| ours, translate and check | 0.13 ms | 0.74 ms | 0.81 ms |
+| ours, instructions | 2.2 M | 10.8 M | 10.8 M |
+| Ethos, own process | 20.1 ms | 26.4 ms | 31.7 ms |
+| Ethos, instructions | 204 M | 251 M | 251 M |
+| Logos, own process | 3.2 ms | 8.5 ms | 9.7 ms |
+| Logos, instructions | 6.7 M | 83.7 M | 86.7 M |
 
 Ours runs in process and each of those starts a process. Ethos reads cvc5's rule files each run, and no proof took it under about
-200 M instructions. The largest proof here is 528 commands.
+200 M instructions. The largest public proof is 528 commands. Of the private ports, the same comparison and its counts are in
+`work/`: there, every proof Ethos accepts ours accepts too.
 
-**Bend: no number on the same work yet.** Bend's own benches are inductive proofs over data types that Bend checks by
-reduction, and the small checker has no induction and no function that reduces. So a like-for-like needs one claim stated in
-both, which `checker-accuracy` has now. The bench alone, on this laptop today, for scale and no comparison: `proofs_3200`, 8.3 MB
-of kernel input, BendTT's kernel 1.54 s and Bend's fast checker 4.5 s, on a loaded machine.
+**Bend: the same work, in `checks/checker-bar`.** Bend checks dependent types by reduction and ours checks the steps of a
+refutation, so `checks/checker-bar` writes Bend's own bench, `proofs_<n>`, as questions with the same rewrites, and Temper's
+claims that an earlier trial proved in Bend as questions, and its README says how comparable each reading is. On this laptop,
+9 November, at 7ecc913a: on `proofs_3200`, 17,074 cases, ours 449 ms and 5.51e9 instructions on one core against the BendTT
+kernel's 946 ms and 10.29e9, and 230 ms against 431 ms with each side's reading of definitions taken off, which is the fairest
+reading; on 16 threads 70 ms against BendTT's 201 ms in 16 files at once. It loses the least favourable reading, our whole
+against Bend's theorems alone, 449 ms against 431 ms. On Temper's 30-state machine, an agent's proof against Bend's agent's
+proof, 16.6 ms and 167e6 instructions against 22.2 ms and 251e6; cvc5's proof, twice as long, takes fewer instructions than
+Bend's, 240e6, and more time, 28.5 ms.
 
 ## What a verdict says is not yet proven
 

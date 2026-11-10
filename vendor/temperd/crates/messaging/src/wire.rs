@@ -76,6 +76,8 @@ pub enum Reason {
     LoadFailed = 6,
     Overloaded = 7,
     OutOfFiles = 8,
+    WrongRelease = 9,
+    CannotRun = 10,
 }
 
 #[derive(Clone, PartialEq, Eq, prost::Message)]
@@ -108,6 +110,8 @@ impl From<&RefuseReason> for Refusal {
             RefuseReason::LoadFailed => plain(Reason::LoadFailed),
             RefuseReason::Overloaded => plain(Reason::Overloaded),
             RefuseReason::OutOfFiles => plain(Reason::OutOfFiles),
+            RefuseReason::WrongRelease => plain(Reason::WrongRelease),
+            RefuseReason::CannotRun => plain(Reason::CannotRun),
         }
     }
 }
@@ -132,7 +136,19 @@ impl Refusal {
             Ok(Reason::LoadFailed) => RefuseReason::LoadFailed,
             Ok(Reason::Overloaded) => RefuseReason::Overloaded,
             Ok(Reason::OutOfFiles) => RefuseReason::OutOfFiles,
+            Ok(Reason::WrongRelease) => RefuseReason::WrongRelease,
+            Ok(Reason::CannotRun) => RefuseReason::CannotRun,
             Ok(Reason::MailboxFull | Reason::Unspecified) | Err(_) => RefuseReason::MailboxFull,
+        }
+    }
+}
+
+impl Answer {
+    /// A wake reached its actor. A wake has no reply of its own.
+    #[must_use]
+    pub const fn wake_taken() -> Self {
+        Self {
+            kind: Some(answer::Kind::Ok(Vec::new())),
         }
     }
 }

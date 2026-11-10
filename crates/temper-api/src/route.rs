@@ -91,6 +91,13 @@ pub enum Route {
         actor: ActorId,
         action: Name,
     },
+    /// A first move whose path names no id: its caller and its key name it, so a repeat reaches the same actor
+    /// (S-COMMIT-04).
+    Create {
+        app: AppId,
+        set: Name,
+        action: Name,
+    },
     Described {
         app: AppId,
         what: Describing,
@@ -155,6 +162,7 @@ impl Route {
             | Self::ChangeGrant { app, .. }
             | Self::ProposalOf { app, .. }
             | Self::Move { app, .. }
+            | Self::Create { app, .. }
             | Self::Read { app, .. }
             | Self::Commits { app, .. }
             | Self::History { app, .. }
@@ -227,7 +235,15 @@ pub fn actor_of(set: &Name, id: &str) -> Option<ActorId> {
 
 /// A move's route.
 fn move_route(id_of_app: &str, record_segment: &str, action_segment: &str) -> Option<Route> {
-    let (set, id) = record_of(&decoded(record_segment)?)?;
+    let segment = decoded(record_segment)?;
+    if !segment.contains('(') {
+        return Some(Route::Create {
+            app: app_named(id_of_app)?,
+            set: Name::parse(&segment).ok()?,
+            action: action_named(id_of_app, action_segment)?,
+        });
+    }
+    let (set, id) = record_of(&segment)?;
     let actor = actor_of(&set, &id)?;
     Some(Route::Move {
         app: app_named(id_of_app)?,
