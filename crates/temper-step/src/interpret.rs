@@ -3559,6 +3559,32 @@ pub fn records_it_takes(expr: &Expr) -> Vec<(&Name, usize)> {
     takes
 }
 
+/// For each follow-on a move of this action may plan, in order, whether it happens only on a condition: whether a
+/// `WhenLeft` stands right before it. A run over solver terms keeps each such one and notes its condition in order, so
+/// this says which of what it planned that condition is for.
+pub fn planned_on_a_condition(action: &Action) -> Vec<bool> {
+    let mut each = Vec::new();
+    let mut after_a_condition = false;
+    for follow_on in &action.follow_ons {
+        match follow_on {
+            FollowOn::WhenLeft { .. } => after_a_condition = true,
+            FollowOn::Intent { .. }
+            | FollowOn::Message { .. }
+            | FollowOn::ToOtherApp(_)
+            | FollowOn::ArmTimer { .. }
+            | FollowOn::CancelTimer { .. }
+            | FollowOn::OutsideCall { .. }
+            | FollowOn::ModuleCall { .. }
+            | FollowOn::Grant(_)
+            | FollowOn::Make { .. } => {
+                each.push(after_a_condition);
+                after_a_condition = false;
+            }
+        }
+    }
+    each
+}
+
 /// The action of each intent, each message and each make this action sends.
 pub fn actions_it_sends_to(action: &Action) -> Vec<&Name> {
     let sends = action.follow_ons.iter().filter_map(|follow_on| match follow_on {

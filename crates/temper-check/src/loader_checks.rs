@@ -909,7 +909,11 @@ fn check_statuses_left(action: &Action, record: &Record) -> Result<(), LoaderRef
             &action.name,
             Problem::StatusesBeforeNoFollowOn,
         )?;
-        let one_set = !statuses.is_empty() && statuses.windows(2).all(|pair| pair[0] < pair[1]);
+        let one_set = !statuses.is_empty()
+            && statuses
+                .iter()
+                .zip(statuses.iter().skip(1))
+                .all(|(one, next)| one < next);
         refuse_if(!one_set, kind, &action.name, Problem::StatusesNotOneSet)?;
         for status in statuses {
             let declared = record.statuses().is_some_and(|all| all.contains_key(status));

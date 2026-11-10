@@ -14,7 +14,7 @@ use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
     Verifier, VerifierKind,
 };
-use temper_ir::kinds::expr::{BinaryOp, BindOp, ManyOp, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
@@ -120,48 +120,6 @@ struct LeftIn {
     left: Option<Ir>,
     all: BTreeSet<Name>,
     under: BTreeSet<Name>,
-}
-
-/// The statuses a condition on the status a move leaves holds for: that status compared with a status by `==` or `!=`,
-/// joined by `and`, `or` and `not`, where the status is read as `left` is. Anything else reads more than that status,
-/// and is none.
-fn statuses_where(condition: &Ir, left: &Ir, all: &BTreeSet<Name>) -> Option<BTreeSet<Name>> {
-    let named = |one: &Ir, two: &Ir| {
-        let status = |read: &Ir, status: &Ir| {
-            if let Ir::Variant { name, payload: None } = status
-                && read == left
-                && all.contains(name)
-            {
-                return Some(name.clone());
-            }
-            None
-        };
-        status(one, two).or_else(|| status(two, one))
-    };
-    if let Ir::Binary(BinaryOp::Equal, one, two) = condition {
-        return named(one, two).map(|status| BTreeSet::from([status]));
-    }
-    if let Ir::Binary(BinaryOp::NotEqual, one, two) = condition {
-        let is = BTreeSet::from([named(one, two)?]);
-        return Some(all.difference(&is).cloned().collect());
-    }
-    if let Ir::Many(ManyOp::And, items) = condition {
-        return items.iter().try_fold(all.clone(), |so_far, item| {
-            let holds = statuses_where(item, left, all)?;
-            Some(so_far.intersection(&holds).cloned().collect())
-        });
-    }
-    if let Ir::Many(ManyOp::Or, items) = condition {
-        return items.iter().try_fold(BTreeSet::new(), |so_far, item| {
-            let holds = statuses_where(item, left, all)?;
-            Some(so_far.union(&holds).cloned().collect())
-        });
-    }
-    if let Ir::Unary(UnaryOp::Not, inner) = condition {
-        let holds = statuses_where(inner, left, all)?;
-        return Some(all.difference(&holds).cloned().collect());
-    }
-    None
 }
 
 /// A call on a child's table: which operator, on what table, at what key, with what row.
@@ -1405,8 +1363,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             let (Some(next), Some(follow)) = (field_of(expr, "next"), field_of(expr, "follow")) else {
                 return self.lowering.refuse(module, expr.span, Reason::ApplyNotAMove);
             };
-            let effects = self.read_next(module, record, first_move, next, env, below.child())?;
-            let when = self.left_by(record, first_move, &effects);
+            let (effects, set) = self.read_next(module, record, first_move, next, env, below.child())?;
+            let when = self.left_by(record, first_move, set);
             let mut follow_ons = Vec::new();
             self.read_follows(module, follow, env, below.child(), &mut follow_ons, &when)?;
             return Ok((effects, follow_ons));
@@ -1451,23 +1409,28 @@ impl<'p, 'a> Reading<'p, 'a> {
         next: &'a Expr<'a>,
         env: &Env<'a>,
         depth: DepthLeft,
-    ) -> Result<Vec<Effect>, Refusal> {
+    ) -> Result<(Vec<Effect>, Option<Ir>), Refusal> {
         let below = depth
             .deeper()
             .map_err(|reached| self.lowering.limit_at(module, next.span, reached))?;
         let mut effects = Vec::new();
+        let status = self.statuses.get(record).map(|(field, _)| field.clone());
+        let mut left = None;
         let is_view = !first_move && self.has_children(record);
         if !is_view {
             let identity = (!first_move).then_some(Ir::This);
             let changed = self.next_fields(module, record, identity.as_ref(), next, env, below.child())?;
             for (field, value) in changed {
+                if status.as_ref() == Some(&field) {
+                    left = Some(value.expr.clone());
+                }
                 effects.push(Effect::Set {
                     on: Target::This,
                     field,
                     value: value.expr,
                 });
             }
-            return Ok(effects);
+            return Ok((effects, left));
         }
         let ExprKind::Record { spread, fields } = &next.kind else {
             return self.lowering.refuse(module, next.span, Reason::NextNotAView);
@@ -1485,6 +1448,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                     let changed =
                         self.next_fields(module, record, Some(&identity), &field.value, env, below.child())?;
                     for (name, value) in changed {
+                        if status.as_ref() == Some(&name) {
+                            left = Some(value.expr.clone());
+                        }
                         effects.push(Effect::Set {
                             on: Target::This,
                             field: name,
@@ -1499,7 +1465,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
             }
         }
-        Ok(effects)
+        Ok((effects, left))
     }
 
     /// A child type's table after the move: what it was, with a new child by `put` and a changed one by `set`.
@@ -1669,7 +1635,7 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// What a move's follow-ons happen on, before any condition: every status, and the status its effects leave, which
     /// is the one they set it to, or the record's own status when they leave it as it is.
-    fn left_by(&self, record: &Name, first_move: bool, effects: &[Effect]) -> LeftIn {
+    fn left_by(&self, record: &Name, first_move: bool, set: Option<Ir>) -> LeftIn {
         let Some((field, all)) = self.statuses.get(record).cloned() else {
             return LeftIn {
                 left: None,
@@ -1677,14 +1643,6 @@ impl<'p, 'a> Reading<'p, 'a> {
                 under: BTreeSet::new(),
             };
         };
-        let set = effects.iter().find_map(|effect| match effect {
-            Effect::Set {
-                on: Target::This,
-                field: set,
-                value,
-            } if *set == field => Some(value.clone()),
-            Effect::Set { .. } | Effect::Spawn { .. } => None,
-        });
         let unchanged = (!first_move).then(|| Ir::Field {
             of: Box::new(Ir::This),
             record: record.clone(),
@@ -1695,6 +1653,132 @@ impl<'p, 'a> Reading<'p, 'a> {
             under: all.clone(),
             all,
         }
+    }
+
+    /// The statuses a condition on the status a move leaves holds for, read as it is written: that status compared with
+    /// one of the record's statuses by `==` or `!=`, joined by `and`, `or` and `not`. The status is read as the move
+    /// leaves it, `left`. Anything else reads more than that status, and is none.
+    fn statuses_where(
+        &mut self,
+        module: usize,
+        condition: &'a Expr<'a>,
+        env: &Env<'a>,
+        depth: DepthLeft,
+        (left, all): (&Ir, &BTreeSet<Name>),
+    ) -> Result<Option<BTreeSet<Name>>, Refusal> {
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, condition.span, reached))?;
+        let compared = |op: &BinaryOperator| matches!(op, BinaryOperator::Equal | BinaryOperator::NotEqual);
+        if let ExprKind::Binary {
+            operator,
+            left: one,
+            right: two,
+        } = &condition.kind
+            && compared(operator)
+        {
+            let mut named = self.status_named(module, (one.as_ref(), two.as_ref()), env, below.child(), (left, all))?;
+            if named.is_none() {
+                named = self.status_named(module, (two.as_ref(), one.as_ref()), env, below.child(), (left, all))?;
+            }
+            let Some(named) = named else {
+                return Ok(None);
+            };
+            let is = BTreeSet::from([named]);
+            return Ok(Some(if *operator == BinaryOperator::Equal {
+                is
+            } else {
+                all.difference(&is).cloned().collect()
+            }));
+        }
+        let joined = |op: &BinaryOperator| matches!(op, BinaryOperator::And | BinaryOperator::Or);
+        if let ExprKind::Binary {
+            operator,
+            left: one,
+            right: two,
+        } = &condition.kind
+            && joined(operator)
+        {
+            let both = *operator == BinaryOperator::And;
+            return self.statuses_joined(
+                module,
+                ([one.as_ref(), two.as_ref()], condition.span),
+                both,
+                env,
+                below.child(),
+                (left, all),
+            );
+        }
+        if let ExprKind::AndBlock(items) = &condition.kind {
+            return self.statuses_joined(module, (items, condition.span), true, env, below.child(), (left, all));
+        }
+        if let ExprKind::OrBlock(items) = &condition.kind {
+            return self.statuses_joined(module, (items, condition.span), false, env, below.child(), (left, all));
+        }
+        if let ExprKind::Call { operator, arguments } = &condition.kind
+            && operator.as_plain().is_some()
+            && let [inner] = arguments.as_slice()
+            && operator.last().text == "not"
+        {
+            let holds = self.statuses_where(module, inner, env, below.child(), (left, all))?;
+            return Ok(holds.map(|holds| all.difference(&holds).cloned().collect()));
+        }
+        Ok(None)
+    }
+
+    /// The statuses a run of conditions holds for, all of them or any.
+    fn statuses_joined(
+        &mut self,
+        module: usize,
+        (items, span): (impl IntoIterator<Item = &'a Expr<'a>>, Span),
+        both: bool,
+        env: &Env<'a>,
+        depth: DepthLeft,
+        (left, all): (&Ir, &BTreeSet<Name>),
+    ) -> Result<Option<BTreeSet<Name>>, Refusal> {
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, span, reached))?;
+        let mut so_far = if both { all.clone() } else { BTreeSet::new() };
+        for item in items {
+            let Some(holds) = self.statuses_where(module, item, env, below.child(), (left, all))? else {
+                return Ok(None);
+            };
+            so_far = if both {
+                so_far.intersection(&holds).cloned().collect()
+            } else {
+                so_far.union(&holds).cloned().collect()
+            };
+        }
+        Ok(Some(so_far))
+    }
+
+    /// The status `status` names, if `read` is the status the move leaves, as `left` is, and `status` one of the
+    /// record's statuses, each compared whole as the lowering writes it.
+    fn status_named(
+        &mut self,
+        module: usize,
+        (read, status): (&'a Expr<'a>, &'a Expr<'a>),
+        env: &Env<'a>,
+        depth: DepthLeft,
+        (left, all): (&Ir, &BTreeSet<Name>),
+    ) -> Result<Option<Name>, Refusal> {
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, read.span, reached))?;
+        let read = self.lowering.lower_value(module, read, env, below.child())?;
+        if read.expr != *left {
+            return Ok(None);
+        }
+        let status = self.lowering.lower_value(module, status, env, below.child())?;
+        let is = |name: &&Name| {
+            status.expr
+                == Ir::Variant {
+                    name: (*name).clone(),
+                    payload: None,
+                }
+        };
+        Ok(all.iter().find(is).cloned())
     }
 
     /// The follow-ons a move's `follow` gives, each under the statuses a condition on the status the move leaves holds
@@ -1733,11 +1817,10 @@ impl<'p, 'a> Reading<'p, 'a> {
             };
             let mut remaining = when.under.clone();
             for branch in branches {
-                let condition = self
-                    .lowering
-                    .lower_value(module, &branch.condition, env, below.child())?;
                 // A condition that reads anything but the status the move leaves leaves the follow-ons no list.
-                let Some(holds) = statuses_where(&condition.expr, &left, &when.all) else {
+                let Some(holds) =
+                    self.statuses_where(module, &branch.condition, env, below.child(), (&left, &when.all))?
+                else {
                     return self.lowering.refuse(module, expr.span, Reason::FollowOnNotLiteral);
                 };
                 let here = LeftIn {
