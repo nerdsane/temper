@@ -324,7 +324,7 @@ impl LogSoFar {
     /// The pending work as `may_go_next` reads it: in log order, each actor it goes to a lane of its own, by the name
     /// its sends reach it by, and an intent a message from this actor to itself. A message that names no actor is in no
     /// lane, and waits to end unknown.
-    fn rows<'a>(&'a self, me: String, name_of: impl Fn(&Pending) -> Option<String>) -> Vec<PendingRow<&'a Pending>> {
+    fn rows(&self, me: String, name_of: impl Fn(&Pending) -> Option<String>) -> Vec<PendingRow<&Pending>> {
         let mut lanes: BTreeMap<String, u64> = BTreeMap::from([(me, 0)]);
         let mut rows = Vec::new();
         for (place, one) in (0_u64..).zip(self.pending.values()) {
