@@ -10,7 +10,19 @@ Each plant is chosen by reading the model's README, RESULTS, source and the SPEC
 
 ## In short
 
-(written once every batch is in)
+This commit holds batch 1, seven models. The rest follow in later commits on this page: `on-host/claims` (batch 1's eighth, whose runs at its sizes take up to 20 minutes each), the other on-host models, the other new models, `barrier-on-host-asks` and the Quint models.
+
+| Model | Runs (plants, controls, probes) | Plants not caught that leave a promise unguarded | Other |
+|---|---:|---|---|
+| `compaction` | 16 | C-1 the columnar copy's durability has no ghost; C-2 "past the window a repeat is new" is not read; C-3 the load trigger is unguarded | 1 explained |
+| `board` | 26 | B-2 "no gap" across a deploy has no property | B-1: past one restart the model fails with no plant, a false alarm from a per-life flag; 2 explained |
+| `grants` | 25 | G-1 an approver's answer commits with no call (fails with no plant); G-2 the last live owner can go after any erasure; G-3 who deploys is not read; G-4 who makes a link is not read; G-5, G-6 minor | 2 explained |
+| `permitted-follow-ons` | 18 | P-1 the door at fire is not read; P-2 "stuck" is read from a label; P-3 an owner's grant is never taken back | P-4 minor; 2 explained |
+| `module-review` | 24 | R-1 nothing makes the deadline necessary; R-2 no size where a new verifier refuses; R-3 minor | |
+| `upload` | 22 | U-1 SPEC's planted L2-012 is caught only by luck; U-2 F-1's pinned failure hides every other loss of committed bytes | U-3 a property stricter than S-COMMIT-03, a false alarm; 1 explained |
+| `entity-groups` | 17 | E-1 no property that a unique value is held by one record; E-2 a conflict can leave a record made; E-3 SPEC's get-or-create defect can't act | 1 explained |
+
+Every search in these runs ended; none stopped or met the memory cap, and every control gave the author's state count. Each finding says the plant, the SPEC words it leaves unguarded, the property that misses it and why, and the property or step proposed; where a `+probe` row ran, the probe caught the plant and held with no plant in. What a model's README already names (its findings, its readings for Sesh) is the author's and is not counted again.
 
 ## compaction
 
