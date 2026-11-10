@@ -167,3 +167,34 @@ PLANTS = [
         SIZES,
     ),
 ]
+
+# Probes: the reading RESULTS-round-3.md proposes for the one plant above that no property caught, as a property added to a
+# scratch copy. It must hold on the model as it stands and fail on the plant.
+P = "src/props.rs"
+FIRST_END = (P, """        Property::always("no_move_replies_before_its_write_has_landed", no_move_replies_before_its_write_has_landed),
+""", """        Property::always("no_move_replies_before_its_write_has_landed", no_move_replies_before_its_write_has_landed),
+        Property::always("a_deploy_follows_the_first_end_of_its_proposal", |_: &Board, s: &State| {
+            s.control.log.iter().enumerate().all(|(i, entry)| match entry {
+                Entry::Deploy { bundle, .. } => {
+                    let before = &s.control.log[..i];
+                    let proposal = before.iter().find_map(|one| match one {
+                        Entry::Propose { proposal, bundle: b, .. } if b == bundle => Some(*proposal),
+                        _ => None,
+                    });
+                    let first_end = before.iter().find_map(|one| match one {
+                        Entry::End { proposal: p, admitted, .. } if Some(*p) == proposal => Some(*admitted),
+                        _ => None,
+                    });
+                    first_end == Some(true)
+                }
+                _ => true,
+            })
+        }),
+""")
+_twice = next(p for p in PLANTS if p.name == "an-admission-ends-twice-and-the-deploy-reads-the-last")
+PLANTS += [
+    Plant("probe-control", "check", [FIRST_END],
+          "probe: the proposed a_deploy_follows_the_first_end_of_its_proposal, on the model as it stands", SIZES),
+    Plant("probe-an-admission-ends-twice-and-the-deploy-reads-the-last", "check", _twice.edits + [FIRST_END],
+          "probe: the proposed property, on the plant it answers (two-asks left out: the plant there ran out of memory)", SIZES[:4]),
+]
