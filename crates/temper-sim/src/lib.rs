@@ -1444,6 +1444,8 @@ const ORDINARY: [(Move, u32); 9] = [
 impl<M: MakesMachine> Sim<M> {
     /// Boot the nodes, and let them take their leases.
     pub fn start(seed: u64, mut options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
+        // Nothing the simulator runs may read the machine's clock: what reads time does it on a node, under its clock.
+        temperd_dst::forbid_clocks_outside_a_node();
         options.seam |= options.outside.is_some();
         let mut sim = Self {
             cluster: Cluster::of_actor(),
@@ -1687,8 +1689,9 @@ impl<M: MakesMachine> Sim<M> {
             if !self.cluster.booted(on) {
                 return Ok(None);
             }
+            // What the task reads of time is its node's clock, as anything a node runs reads.
             if !self.cluster.paused(on)
-                && let Poll::Ready(ended) = task.as_mut().poll(&mut turn)
+                && let Poll::Ready(ended) = self.cluster.on_its_clock(on, || task.as_mut().poll(&mut turn))
             {
                 return Ok(Some(ended));
             }
@@ -2991,7 +2994,9 @@ impl<M: MakesMachine> Sim<M> {
             let mut asked = vec![];
             for node in self.options.nodes.clone() {
                 if self.cluster.booted(node) && !self.cluster.paused(node) {
-                    let asks = self.outside_work.turn(node, self.cluster.elapsed_ms());
+                    // What the node's work reads of time itself is its node's clock, as anything a node runs reads.
+                    let (cluster, work) = (&self.cluster, &mut self.outside_work);
+                    let asks = cluster.on_its_clock(node, || work.turn(node, cluster.elapsed_ms()));
                     asked.extend(asks.into_iter().map(|ask| (node, ask)));
                     for (actor, keep) in self.outside_work.kept(node) {
                         let actor = runtime_name(&actor);

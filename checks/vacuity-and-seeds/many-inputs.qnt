@@ -1,7 +1,7 @@
-// A lamp, every move of which some state enables, whose first move takes fourteen switches as well as its level, so the
-// explorer has 16,384 assignments of that move's inputs to try, past the 15,000 a search may: its search stops at its
-// budget before it reaches any state, and shows nothing dead. Admission takes it past the vacuity checks, its basis saying
-// the vacuity of each move was not shown (decision 153). For checks/85-vacuity-and-seeds.
+// A lamp, every move of which some state enables, whose first move takes fourteen switches as well as its level. Each is
+// only copied into a field that no guard, rule or other move reads, so the vacuity search tries one value of each, and
+// reaches every move (decision 153 (2)); trying both of each would be 16,384 assignments, past the 15,000 a search may.
+// For checks/85-vacuity-and-seeds.
 module lamp_record {
   import temper.* from "./temper"
 
