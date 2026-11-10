@@ -29,10 +29,11 @@ const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
 };
 /// The samples walked, each with its own file, and how many seeds and steps each takes.
-const SAMPLES: [(&str, &[&str]); 6] = [
+const SAMPLES: [(&str, &[&str]); 7] = [
     ("scenarios/kernel/quint-apps/texts/parcels.qnt", &[]),
     ("scenarios/kernel/quint-apps/texts/shelves.qnt", &[]),
     ("scenarios/kernel/quint-apps/texts/pagers.qnt", &[]),
+    ("scenarios/kernel/quint-apps/texts/tours.qnt", &[]),
     ("checks/admission-binary/app.qnt", &[]),
     ("checks/kernel-generic/registry/registry.qnt", &[]),
     (
@@ -556,6 +557,13 @@ fn planned_said(follow_ons: &[Planned<Value>]) -> Vec<String> {
             Planned::ModuleCall { module, .. } => format!("run {}", plain(module.as_str())),
             Planned::Grant { gives, .. } => format!("grant {gives}"),
             Planned::GiveUp { .. } => "give up".to_string(),
+            Planned::Make {
+                action, if_missing, ..
+            } => format!(
+                "make {}{}",
+                if *if_missing { "if missing " } else { "" },
+                plain(action.as_str())
+            ),
         })
         .collect()
 }
@@ -582,6 +590,8 @@ fn quint_said(follow_ons: &Json) -> Vec<String> {
                 "RunModule" => format!("run {}", plain(value.get("mod").text().unwrap_or_default())),
                 "GiveGrant" => "grant true".to_string(),
                 "TakeGrant" => "grant false".to_string(),
+                "Make" => format!("make {}", move_of(value.get("msg"))),
+                "MakeIfMissing" => format!("make if missing {}", move_of(value.get("msg"))),
                 other => format!("what is {other}"),
             }
         })

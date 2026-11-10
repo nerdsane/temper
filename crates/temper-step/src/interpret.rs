@@ -1576,6 +1576,15 @@ pub enum Planned<T> {
         to: T,
         slot: Vec<u8>,
     },
+    /// A record of another type made by a message to the id the sender gave, as an id of that type, whose actor its
+    /// type and id name (decision 146). Made if missing, a refusal for a record that is there takes the applied path.
+    Make {
+        action: Name,
+        to: T,
+        input: BTreeMap<Name, T>,
+        paths: OutcomePaths,
+        if_missing: bool,
+    },
 }
 
 /// What one action did: the actor's next tables, which records it wrote, and what it left for later.
@@ -1613,7 +1622,32 @@ pub open spec fn plans<T>(declared: FollowOn, planned: Planned<T>) -> bool {
         },
         (FollowOn::ModuleCall { module, .. }, Planned::ModuleCall { module: named, .. }) => module@ == named@,
         (FollowOn::Grant(change), Planned::Grant { gives, .. }) => change.gives == gives,
+        (FollowOn::Make { action, if_missing, .. }, Planned::Make { action: named, if_missing: made_if_missing, .. }) => {
+            action@ == named@ && if_missing == made_if_missing
+        },
         _ => false,
+    }
+}
+
+/// What a move left, of what its action declares, in order: each a plan of a declared follow-on, every one that
+/// names no statuses among them, and one right after a `WhenLeft` only if the move left its record in one of those
+/// statuses, which `decides_as` says. A `WhenLeft` plans nothing of its own (S-COMMIT-01, S-WORK-01, S-WORK-08).
+pub open spec fn plans_in_order<T>(declared: Seq<FollowOn>, planned: Seq<Planned<T>>) -> bool
+    decreases declared.len(),
+{
+    if declared.len() == 0 {
+        planned.len() == 0
+    } else {
+        let last = declared.last();
+        let rest = declared.drop_last();
+        let planned_it = planned.len() > 0 && plans(last, planned.last()) && plans_in_order(rest, planned.drop_last());
+        if last is WhenLeft {
+            plans_in_order(rest, planned)
+        } else if rest.len() > 0 && rest.last() is WhenLeft {
+            planned_it || plans_in_order(rest, planned)
+        } else {
+            planned_it
+        }
     }
 }
 
@@ -2098,7 +2132,123 @@ pub closed spec fn plan_means<S: ValueSide>(
             &&& optional_is::<S>(answers, change.budget, frame, levels, budget)
             &&& on_paths == change.paths
         },
+        (
+            FollowOn::Make { record, id: given, action: target, input, paths, if_missing },
+            Planned::Make { action: named, to, input: given_input, paths: on_paths, if_missing: made_if_missing },
+        ) => {
+            &&& named == target
+            &&& means::<S>(answers, given, frame, levels) matches Some(text)
+            &&& answers(Asked::MadeId(record, text)) == Some(to)
+            &&& fields_mean::<S>(answers, input@, frame, levels) == Some(given_input@)
+            &&& on_paths == paths
+            &&& made_if_missing == if_missing
+        },
         _ => false,
+    }
+}
+
+/// Each of these statuses as a value, in order.
+pub closed spec fn variants_mean<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    statuses: Seq<Name>,
+) -> Option<Seq<S::Term>>
+    decreases statuses.len(),
+{
+    if statuses.len() == 0 {
+        Some(Seq::empty())
+    } else {
+        match variants_mean::<S>(answers, statuses.drop_last()) {
+            Some(items) => match answers(Asked::Variant(statuses.last(), None)) {
+                Some(one) => Some(items.push(one)),
+                None => None,
+            },
+            None => None,
+        }
+    }
+}
+
+/// Whether the move leaves its own record in one of these statuses: its status on what the move leaves, in the set of
+/// them (S-WORK-01).
+pub closed spec fn left_in_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    record: Record,
+    action: Action,
+    statuses: Seq<Name>,
+    id: S::Term,
+    next: Tables<S::Term>,
+) -> Option<S::Term> {
+    match table_in(next, action.record) {
+        Some(table) => match answers(Asked::Get(table, id)) {
+            Some(own) => match answers(Asked::Field(own, action.record, record.status)) {
+                Some(left) => match variants_mean::<S>(answers, statuses) {
+                    Some(items) => match answers(Asked::MakeSet(items)) {
+                        Some(set) => answers(Asked::Contains(set, left)),
+                        None => None,
+                    },
+                    None => None,
+                },
+                None => None,
+            },
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// Whether the declared follow-on at this place is one the move leaves, by the `WhenLeft` right before it if there
+/// is one, and if not, it is.
+pub closed spec fn kept_at<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    record: Record,
+    action: Action,
+    id: S::Term,
+    next: Tables<S::Term>,
+    at: int,
+) -> Option<bool> {
+    if 0 < at <= action.follow_ons@.len() && action.follow_ons@[at - 1] is WhenLeft {
+        match left_in_means::<S>(answers, record, action, action.follow_ons@[at - 1]->WhenLeft_statuses@, id, next) {
+            Some(condition) => Some(S::follows_on(condition)),
+            None => None,
+        }
+    } else {
+        Some(true)
+    }
+}
+
+/// What the first `count` declared follow-ons leave, as what each means: each one that names no statuses, and each
+/// right after a `WhenLeft` only where the status the move leaves is one it names, in order (S-WORK-01, S-COMMIT-05).
+pub closed spec fn follows_as<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    record: Record,
+    action: Action,
+    id: S::Term,
+    frame: Frame<'_, S::Term>,
+    next: Tables<S::Term>,
+    levels: nat,
+    count: nat,
+    planned: Seq<Planned<S::Term>>,
+) -> bool
+    decreases count,
+{
+    if count == 0 {
+        planned.len() == 0
+    } else {
+        let declared = action.follow_ons@[count - 1];
+        let before = (count - 1) as nat;
+        if declared is WhenLeft {
+            follows_as::<S>(answers, app, record, action, id, frame, next, levels, before, planned)
+        } else {
+            match kept_at::<S>(answers, record, action, id, next, count - 1) {
+                Some(true) => {
+                    &&& planned.len() > 0
+                    &&& plan_means::<S>(answers, app, action, declared, id, frame, next, levels, planned.last())
+                    &&& follows_as::<S>(answers, app, record, action, id, frame, next, levels, before, planned.drop_last())
+                },
+                Some(false) => follows_as::<S>(answers, app, record, action, id, frame, next, levels, before, planned),
+                None => false,
+            }
+        }
     }
 }
 
@@ -2177,9 +2327,8 @@ pub closed spec fn decides_as<S: ValueSide>(
                         Ok(left) => decided matches Decided::Applied(moved) && {
                             &&& moved.next@ == left.next
                             &&& moved.written@ == left.written
-                            &&& moved.follow_ons@.len() == action.follow_ons@.len()
-                            &&& forall|at: int| 0 <= at < action.follow_ons@.len() ==> plan_means::<S>(
-                                answers, app, action, action.follow_ons@[at], id, frame, moved.next, levels, #[trigger] moved.follow_ons@[at],
+                            &&& follows_as::<S>(
+                                answers, app, record, action, id, frame, moved.next, levels, action.follow_ons@.len(), moved.follow_ons@,
                             )
                         },
                     }
@@ -2460,10 +2609,9 @@ pub fn transition<S: ValueSide>(
         final(side).answers() == old(side).answers(),
         decided matches Ok(Decided::Applied(moved)) ==> {
             // Whatever the move leaves for after its commit is what its action declares: each one, in
-            // order, and no other (S-COMMIT-01, S-WORK-08). So no timer of a move is lost here.
-            &&& moved.follow_ons@.len() == action.follow_ons@.len()
-            &&& forall|at: int| 0 <= at < action.follow_ons@.len()
-                ==> plans(action.follow_ons@[at], #[trigger] moved.follow_ons@[at])
+            // order, and no other, but one after a `WhenLeft` where the move left its record in no status that
+            // names (S-COMMIT-01, S-WORK-01, S-WORK-08). So no timer of a move is lost here.
+            &&& plans_in_order(action.follow_ons@, moved.follow_ons@)
             // And every record it wrote is known: its own, and what each effect names.
             &&& has_written(moved.written@, action.record)
             &&& forall|at: int| 0 <= at < action.effects@.len()
@@ -2670,6 +2818,9 @@ pub fn transition<S: ValueSide>(
         }
     }
     let mut follow_ons = Vec::new();
+    // Whether the follow-on at hand is one the move leaves: not when a `WhenLeft` right before it names no status the
+    // move leaves its record in.
+    let mut kept = true;
     for follow_on in /*@ it: @*/ action.follow_ons.iter()
     /*@
         invariant
@@ -2689,32 +2840,116 @@ pub fn transition<S: ValueSide>(
             *on.id == id,
             *on.frame == frame,
             on.depth == depth,
-            follow_ons@.len() == it.index@,
-            forall|at: int| 0 <= at < it.index@
-                ==> plans(action.follow_ons@[at], #[trigger] follow_ons@[at]),
-            forall|at: int| 0 <= at < it.index@ ==> plan_means::<S>(
-                answers, *app, *action, action.follow_ons@[at], id, frame, writes.next, depth.levels(), #[trigger] follow_ons@[at],
-            ),
+            plans_in_order(action.follow_ons@.take(it.index@ as int), follow_ons@),
+            kept_at::<S>(answers, *record, *action, id, writes.next, it.index@ as int) == Some(kept),
+            follows_as::<S>(answers, *app, *record, *action, id, frame, writes.next, depth.levels(), it.index@ as nat, follow_ons@),
     @*/
     {
-        let Ok(planned) = plan(side, &on, follow_on, &writes.next) else {
-            return Err(cannot_apply(match follow_on {
-                FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } => action,
-                FollowOn::ToOtherApp(message) => &message.action,
-                FollowOn::ArmTimer { timer, .. } | FollowOn::CancelTimer { timer } => timer,
-                FollowOn::OutsideCall { destination, .. } => destination,
-                FollowOn::ModuleCall { module, .. } => module,
-                // A change of a grant goes nowhere of its own, so the action that declares it says which.
-                FollowOn::Grant(_) => &action.name,
-            }));
-        };
-        follow_ons.push(planned);
+        /*@ let ghost at = it.index@ as int; @*/
+        /*@ let ghost so_far = follow_ons@; @*/
+        /*@
+        proof {
+            assert(action.follow_ons@[at] == *follow_on);
+            assert(action.follow_ons@.take(at + 1).drop_last() =~= action.follow_ons@.take(at));
+            assert(action.follow_ons@.take(at + 1).last() == action.follow_ons@[at]);
+            if at > 0 {
+                assert(action.follow_ons@.take(at).last() == action.follow_ons@[at - 1]);
+            }
+        }
+        @*/
+        match follow_on {
+            FollowOn::WhenLeft { statuses } => {
+                let condition = left_in(side, record, action, statuses.as_slice(), &id, &writes.next)?;
+                kept = side.follows(&condition)?;
+            }
+            FollowOn::Intent { .. }
+            | FollowOn::Message { .. }
+            | FollowOn::ToOtherApp(_)
+            | FollowOn::ArmTimer { .. }
+            | FollowOn::CancelTimer { .. }
+            | FollowOn::OutsideCall { .. }
+            | FollowOn::ModuleCall { .. }
+            | FollowOn::Grant(_)
+            | FollowOn::Make { .. } => {
+                if kept {
+                    let Ok(planned) = plan(side, &on, follow_on, &writes.next) else {
+                        return Err(cannot_apply(follow_on_named(follow_on, action)));
+                    };
+                    follow_ons.push(planned);
+                    /*@ proof { assert(follow_ons@.drop_last() =~= so_far); } @*/
+                }
+                kept = true;
+            }
+        }
     }
+    /*@ proof { assert(action.follow_ons@.take(action.follow_ons@.len() as int) =~= action.follow_ons@); } @*/
     Ok(Decided::Applied(Transition {
         next: writes.next,
         written: writes.written,
         follow_ons,
     }))
+}
+
+/// What names a follow-on that could not be planned: where it goes, or the action that declares it.
+fn follow_on_named<'a>(follow_on: &'a FollowOn, action: &'a Action) -> &'a Name {
+    match follow_on {
+        FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } => action,
+        FollowOn::ToOtherApp(message) => &message.action,
+        FollowOn::ArmTimer { timer, .. } | FollowOn::CancelTimer { timer } => timer,
+        FollowOn::OutsideCall { destination, .. } => destination,
+        FollowOn::ModuleCall { module, .. } => module,
+        FollowOn::Make { record, .. } => record,
+        // A change of a grant goes nowhere of its own, nor do statuses, so the action that declares it says which.
+        FollowOn::Grant(_) | FollowOn::WhenLeft { .. } => &action.name,
+    }
+}
+
+/// Whether the move leaves its own record in one of these statuses: its status on what the move leaves, in the set of
+/// them, as a term.
+fn left_in<S: ValueSide>(
+    side: &mut S,
+    record: &Record,
+    action: &Action,
+    statuses: &[Name],
+    id: &S::Term,
+    next: &Tables<S::Term>,
+) -> Step<S::Term> /*@ named made @*/
+/*@
+    requires
+        names_are_ordered(),
+        terms_behave::<S::Term>(),
+    ensures
+        final(side).answers() == old(side).answers(),
+        made matches Ok(made) ==> left_in_means::<S>(old(side).answers(), *record, *action, statuses@, *id, *next) == Some(made),
+@*/
+{
+    /*@ let ghost answers = side.answers(); @*/
+    let own = side.get(table_of(next, &action.record)?, id)?;
+    let left = side.field(&own, &action.record, &record.status)?;
+    let mut items = Vec::new();
+    for status in /*@ it: @*/ statuses.iter()
+    /*@
+        invariant
+            (*side).answers() == answers,
+            variants_mean::<S>(answers, statuses@.take(it.index@ as int)) == Some(items@),
+    @*/
+    {
+        /*@ let ghost at = it.index@ as int; @*/
+        /*@ let ghost so_far = items@; @*/
+        let one = side.variant(status, None)?;
+        items.push(one);
+        /*@
+        proof {
+            assert(statuses@[at] == *status);
+            assert(statuses@.take(at + 1).drop_last() =~= statuses@.take(at));
+            assert(statuses@.take(at + 1).last() == statuses@[at]);
+            assert(items@ =~= so_far.push(one));
+        }
+        @*/
+    }
+    /*@ proof { assert(statuses@.take(statuses@.len() as int) =~= statuses@); } @*/
+    let set = side.make_set(items)?;
+    side.contains(&set, &left)
 }
 
 fn apply_effect<S: ValueSide>(
@@ -2895,6 +3130,29 @@ fn plan<S: ValueSide>(
             budget: optional(side, change.budget.as_ref(), frame, depth)?,
             paths: change.paths.clone(),
         },
+        FollowOn::Make {
+            record,
+            id: given,
+            action: target,
+            input,
+            paths,
+            if_missing,
+        } => {
+            let text = evaluate(side, given, frame, depth.child())?;
+            Planned::Make {
+                action: target.clone(),
+                to: side.made_id(record, &text)?,
+                input: fields_of(side, input, frame, depth)?,
+                paths: paths.clone(),
+                if_missing: *if_missing,
+            }
+        }
+        // The statuses a follow-on after them names are the step's own to read, and plan nothing.
+        FollowOn::WhenLeft { .. } => {
+            return Err(StepError::WrongType {
+                operation: "a follow-on's statuses, which plan nothing",
+            });
+        }
     })
 }
 
@@ -3013,16 +3271,19 @@ pub fn tables_gone_through(expr: &Expr) -> Vec<&Name> {
     tables
 }
 
-/// The action of each intent and each message this action sends.
+/// The action of each intent, each message and each make this action sends.
 pub fn actions_it_sends_to(action: &Action) -> Vec<&Name> {
     let sends = action.follow_ons.iter().filter_map(|follow_on| match follow_on {
-        FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } => Some(action),
+        FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } | FollowOn::Make { action, .. } => {
+            Some(action)
+        }
         FollowOn::ToOtherApp(_)
         | FollowOn::ArmTimer { .. }
         | FollowOn::CancelTimer { .. }
         | FollowOn::OutsideCall { .. }
         | FollowOn::ModuleCall { .. }
-        | FollowOn::Grant(_) => None,
+        | FollowOn::Grant(_)
+        | FollowOn::WhenLeft { .. } => None,
     });
     sends.collect()
 }
@@ -3042,7 +3303,9 @@ pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<&'a 
         | FollowOn::CancelTimer { .. }
         | FollowOn::OutsideCall { .. }
         | FollowOn::ModuleCall { .. }
-        | FollowOn::Grant(_) => None,
+        | FollowOn::Grant(_)
+        | FollowOn::Make { .. }
+        | FollowOn::WhenLeft { .. } => None,
     });
     sends.collect()
 }

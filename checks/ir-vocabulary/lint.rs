@@ -164,6 +164,9 @@ const CLOSED_ENUMS: [(&str, &[&str]); 24] = [
             "OutsideCall",
             "ModuleCall",
             "Grant",
+            // Decision 146: a make, and a follow-on on the status its move leaves.
+            "Make",
+            "WhenLeft",
         ],
     ),
     ("RuleForm", &["SingleRecord", "CrossRecord", "Liveness", "Step", "Policy"]),

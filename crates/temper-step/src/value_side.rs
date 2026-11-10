@@ -67,6 +67,9 @@ pub enum StepError {
     FormatArguments,
     /// A parent's id and a part make no child's id: the part is empty or holds a `.`, or the whole is no id.
     NotAChildId,
+    /// A make names its record by text that is no id's (S-IR-05): empty, past the id bound, or holding a control
+    /// character.
+    NotAnId,
     /// A cron's next time is S-WORK-10's, and that function has not landed. A cron timer's move is
     /// refused until it does.
     NoCronFunction,
@@ -141,6 +144,8 @@ pub enum Asked<T> {
     NoMatchingArm,
     ChildId(T, T),
     IdOf(Name, T),
+    /// A record of this type's id, from the text a make gives (decision 146).
+    MadeId(Name, T),
     PersonOf(T),
     Format(Seq<u8>, Seq<T>),
     CronNext(Seq<u8>, Seq<u8>, T),
@@ -215,6 +220,11 @@ pub trait ValueSide: Sized {
         vstd::pervasive::arbitrary()
     }
 
+    /// Whether a follow-on that happens only on this condition is in what a move leaves.
+    closed spec fn follows_on(condition: Self::Term) -> bool {
+        vstd::pervasive::arbitrary()
+    }
+
     /// What a bind gives over this collection, given what its body gives each item.
     closed spec fn for_all_gives(over: Self::Term, body: spec_fn(Self::Term) -> Option<Self::Term>) -> Option<Self::Term> {
         vstd::pervasive::arbitrary()
@@ -266,6 +276,15 @@ pub trait ValueSide: Sized {
         ensures
             final(self).answers() == old(self).answers(),
             goes matches Ok(goes) ==> goes == Self::goes_on(*condition),
+    @*/;
+    /// Whether a follow-on that happens only on this condition is one the move leaves. Over values it is whether the
+    /// condition holds. Over solver terms, where a move is one path whatever the follow-ons, it is kept, and the side
+    /// keeps the condition beside it, so its follow-ons read on a move's values are what the step over values leaves.
+    fn follows(&mut self, condition: &Self::Term) -> Step<bool> /*@ named kept @*/
+    /*@
+        ensures
+            final(self).answers() == old(self).answers(),
+            kept matches Ok(kept) ==> kept == Self::follows_on(*condition),
     @*/;
     fn choose<Then: FnOnce(&mut Self) -> Step<Self::Term>, Otherwise: FnOnce(&mut Self) -> Step<Self::Term>>(
         &mut self,
@@ -477,6 +496,9 @@ pub trait ValueSide: Sized {
     /// The same id, as an id of this record type: where a table is keyed by it.
     fn id_of(&mut self, record: &Name, id: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::IdOf(*record, *id), made), @*/;
+    /// The id of a record of this type a make names by this text, or an error if the text is no id's (S-IR-05).
+    fn made_id(&mut self, record: &Name, text: &Self::Term) -> Step<Self::Term> /*@ named made @*/
+    /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::MadeId(*record, *text), made), @*/;
     fn person_of(&mut self, principal: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::PersonOf(*principal), made), @*/;
 

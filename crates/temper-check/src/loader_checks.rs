@@ -164,6 +164,14 @@ pub enum Problem {
     SpecWritesKernelValue,
     /// A statement names an action of another record type.
     ActionOfAnotherRecord(Name),
+    /// A make names this, which is no root record type: a child is spawned in its group (S-COMMIT-01, decision 146).
+    MakesNoRootRecord(Name),
+    /// A make's action is this, which is no initial action of the type it makes, an opening one included.
+    MakesByNoInitialAction(Name),
+    /// A follow-on's statuses stand last, or right before more of them, so no follow-on is theirs (S-IR-04).
+    StatusesBeforeNoFollowOn,
+    /// A follow-on's statuses are none, out of their order, or repeated, so they are no one set (S-IR-04).
+    StatusesNotOneSet,
     /// A declaration nests past the limit.
     Limit(LimitReached),
 }
@@ -531,6 +539,11 @@ fn follow_on_expressions(follow_on: &FollowOn) -> Vec<&Expr> {
             found.extend(change.expiry.iter());
             found.extend(change.budget.iter());
         }
+        FollowOn::Make { id, input, .. } => {
+            found.push(id);
+            found.extend(input.values());
+        }
+        FollowOn::WhenLeft { .. } => {}
     }
     found
 }
@@ -602,16 +615,17 @@ impl<'a> FormatText<'a> {
         }
         for follow_on in &action.follow_ons {
             let reached = match follow_on {
-                FollowOn::Intent { action, input, .. } | FollowOn::Message { action, input, .. } => {
-                    Some((action, input))
-                }
+                FollowOn::Intent { action, input, .. }
+                | FollowOn::Message { action, input, .. }
+                | FollowOn::Make { action, input, .. } => Some((action, input)),
                 FollowOn::ArmTimer { timer, input } => app.timer(timer).map(|timer| (&timer.fires, input)),
                 // What leaves the app, and what comes back from outside it, is not this app's format text.
                 FollowOn::ToOtherApp(_)
                 | FollowOn::CancelTimer { .. }
                 | FollowOn::OutsideCall { .. }
                 | FollowOn::ModuleCall { .. }
-                | FollowOn::Grant(_) => None,
+                | FollowOn::Grant(_)
+                | FollowOn::WhenLeft { .. } => None,
             };
             let Some((target, input)) = reached else { continue };
             for (key, value) in input {
@@ -899,6 +913,41 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
         for follow_on in &action.follow_ons {
             check_follow_on(app, action, follow_on, &site)?;
         }
+        check_statuses_left(action, record)?;
+    }
+    Ok(())
+}
+
+/// Each `WhenLeft` names its record's statuses, as one set in their order, and stands right before the follow-on it is
+/// for, which is no `WhenLeft` itself (S-IR-04, S-WORK-01).
+fn check_statuses_left(action: &Action, record: &Record) -> Result<(), LoaderRefusal> {
+    let kind = Kind::Action;
+    for (at, follow_on) in action.follow_ons.iter().enumerate() {
+        let statuses = match follow_on {
+            FollowOn::WhenLeft { statuses } => statuses,
+            FollowOn::Intent { .. }
+            | FollowOn::Message { .. }
+            | FollowOn::ToOtherApp(_)
+            | FollowOn::ArmTimer { .. }
+            | FollowOn::CancelTimer { .. }
+            | FollowOn::OutsideCall { .. }
+            | FollowOn::ModuleCall { .. }
+            | FollowOn::Grant(_)
+            | FollowOn::Make { .. } => continue,
+        };
+        let next = action.follow_ons.get(at.saturating_add(1));
+        refuse_if(
+            next.is_none_or(|next| matches!(next, FollowOn::WhenLeft { .. })),
+            kind,
+            &action.name,
+            Problem::StatusesBeforeNoFollowOn,
+        )?;
+        let one_set = !statuses.is_empty() && statuses.windows(2).all(|pair| pair[0] < pair[1]);
+        refuse_if(!one_set, kind, &action.name, Problem::StatusesNotOneSet)?;
+        for status in statuses {
+            let declared = record.statuses().is_some_and(|all| all.contains_key(status));
+            must_declare(declared, kind, &action.name, status)?;
+        }
     }
     Ok(())
 }
@@ -1152,6 +1201,42 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
             check_paths(app, action, paths)?;
         }
         FollowOn::Grant(change) => check_grant(app, action, change)?,
+        FollowOn::Make {
+            record,
+            action: target,
+            input,
+            paths,
+            ..
+        } => {
+            let Some(made) = app.record(record) else {
+                return refuse(kind, &action.name, Problem::Undeclared(record.clone()));
+            };
+            refuse_if(
+                made.parent.is_some(),
+                kind,
+                &action.name,
+                Problem::MakesNoRootRecord(record.clone()),
+            )?;
+            let Some(first) = app.action(target) else {
+                return refuse(kind, &action.name, Problem::Undeclared(target.clone()));
+            };
+            refuse_if(
+                first.record != *record,
+                kind,
+                &action.name,
+                Problem::ActionOfAnotherRecord(target.clone()),
+            )?;
+            refuse_if(
+                !matches!(first.sources, Sources::Absent),
+                kind,
+                &action.name,
+                Problem::MakesByNoInitialAction(target.clone()),
+            )?;
+            check_action_input(app, action, target, input)?;
+            check_paths(app, action, paths)?;
+        }
+        // Its statuses are the action's to check, with the follow-on they are for.
+        FollowOn::WhenLeft { .. } => {}
     }
     for expr in follow_on_expressions(follow_on) {
         site.check(expr)?;

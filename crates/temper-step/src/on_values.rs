@@ -21,8 +21,7 @@ use temper_ir::kinds::record::{STAMP_NAMES, Stamp};
 use temper_ir::limits::{Count, MOVE_WORK};
 use temper_ir::schema::CheckedInput;
 use temper_ir::sorted::{SortedMap, SortedSet};
-use temper_ir::values::{Int, Name, Text, Time, Value};
-/*@ use temper_ir::values::OpaqueId; @*/
+use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 
 use crate::value_side::{Step, StepError, ValueSide, are_equal, copy_of};
 use crate::{calendar, integers};
@@ -1609,6 +1608,10 @@ impl ValueSide for OnValues<'_> {
         as_bool(condition, "a condition")
     }
 
+    fn follows(&mut self, condition: &Value) -> Step<bool> {
+        as_bool(condition, "a follow-on's condition")
+    }
+
     fn choose<Then, Otherwise>(&mut self, condition: &Value, then: Then, otherwise: Otherwise) -> Step<Value>
     where
         Then: FnOnce(&mut Self) -> Step<Value>,
@@ -1907,6 +1910,18 @@ impl ValueSide for OnValues<'_> {
     fn id_of(&mut self, record: &Name, id: &Value) -> Step<Value> {
         self.charge(0)?;
         id_as(record, id)
+    }
+
+    fn made_id(&mut self, record: &Name, text: &Value) -> Step<Value> {
+        self.charge(0)?;
+        let Value::Text(text) = text else {
+            return wrong_type("a made record's id");
+        };
+        let id = OpaqueId::parse(text.as_str()).map_err(|_| StepError::NotAnId)?;
+        Ok(Value::Id {
+            record: record.clone(),
+            id,
+        })
     }
 
     fn person_of(&mut self, principal: &Value) -> Step<Value> {

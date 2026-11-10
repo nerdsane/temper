@@ -185,6 +185,9 @@ pub struct OnTerms {
     held: SortId,
     word: SortId,
     conditions: Vec<TermId>,
+    /// The condition of each follow-on that happens only on one, in the order the step met them. A run keeps every
+    /// such follow-on, and its reading on a move's values leaves out each whose condition is false there.
+    follow_on_conditions: Vec<TermId>,
     facts: Vec<(TermId, Fact)>,
     definitions: BTreeMap<NameId, Definition>,
     made: u64,
@@ -213,6 +216,7 @@ impl OnTerms {
             held,
             word,
             conditions: Vec::new(),
+            follow_on_conditions: Vec::new(),
             facts: Vec::new(),
             definitions: BTreeMap::new(),
             made: 0,
@@ -227,6 +231,11 @@ impl OnTerms {
     /// The conditions of the move, in the order the step noted them.
     pub fn conditions(&self) -> &[TermId] {
         &self.conditions
+    }
+
+    /// The condition of each follow-on that happens only on one, in the order the run kept them.
+    pub fn follow_on_conditions(&self) -> &[TermId] {
+        &self.follow_on_conditions
     }
 
     /// The variables of what the kernel hands a move that this run read.
@@ -518,6 +527,12 @@ impl ValueSide for OnTerms {
     fn may_go_on(&mut self, condition: &TermId) -> Step<bool> {
         let condition = self.truth(*condition)?;
         self.conditions.push(condition);
+        Ok(true)
+    }
+
+    fn follows(&mut self, condition: &TermId) -> Step<bool> {
+        let condition = self.truth(*condition)?;
+        self.follow_on_conditions.push(condition);
         Ok(true)
     }
 
@@ -827,6 +842,11 @@ impl ValueSide for OnTerms {
     fn id_of(&mut self, record: &Name, id: &TermId) -> Step<TermId> {
         let record = self.word(record.as_str())?;
         self.apply("id_of", vec![record, *id])
+    }
+
+    fn made_id(&mut self, record: &Name, text: &TermId) -> Step<TermId> {
+        let record = self.word(record.as_str())?;
+        self.apply("id_named", vec![record, *text])
     }
 
     fn person_of(&mut self, principal: &TermId) -> Step<TermId> {

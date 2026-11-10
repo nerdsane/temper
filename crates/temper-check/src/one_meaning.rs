@@ -4,6 +4,7 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use temper_ir::kinds::action::{Action, FollowOn};
 use temper_ir::values::{Name, Value};
 use temper_step::interpret::{Decided, Planned, Tables};
 use temper_step::terms::TermId;
@@ -102,6 +103,19 @@ fn read_follow_on(reader: &mut Evaluator<'_>, planned: &Planned<TermId>) -> Resu
             to: reader.read(*to)?,
             slot: slot.clone(),
         },
+        Planned::Make {
+            action,
+            to,
+            input,
+            paths,
+            if_missing,
+        } => Planned::Make {
+            action: action.clone(),
+            to: reader.read(*to)?,
+            input: read_all(reader, input)?,
+            paths: paths.clone(),
+            if_missing: *if_missing,
+        },
         Planned::Grant {
             gives,
             holder,
@@ -144,8 +158,16 @@ pub fn values_of_the_move(
     assigned
 }
 
-/// Reads the formula on a move's values: its conditions in order, then what it leaves.
-fn read_on_values(over_terms: &OverTerms, tables: &Tables<Value>, one: &Move, id: Value) -> Result<Read, NotRead> {
+/// Reads the formula on a move's values: its conditions in order, then what it leaves. A run over terms keeps every
+/// follow-on that happens only on a condition, with that condition beside it, so each whose condition is false on
+/// these values is left out, as the step over values leaves it out.
+fn read_on_values(
+    over_terms: &OverTerms,
+    action: &Action,
+    tables: &Tables<Value>,
+    one: &Move,
+    id: Value,
+) -> Result<Read, NotRead> {
     let side = &over_terms.side;
     if side.went_past_a_limit() {
         return Err(NotRead::NoAnswer);
@@ -165,8 +187,34 @@ fn read_on_values(over_terms: &OverTerms, tables: &Tables<Value>, one: &Move, id
         next.insert(record.clone(), reader.read(*table)?);
     }
     let mut follow_ons = Vec::new();
-    for planned in &moved.follow_ons {
-        follow_ons.push(read_follow_on(&mut reader, planned)?);
+    let mut planned = moved.follow_ons.iter();
+    let mut conditions = side.follow_on_conditions().iter();
+    let mut kept = true;
+    for declared in &action.follow_ons {
+        match declared {
+            FollowOn::WhenLeft { .. } => {
+                let condition = conditions.next().ok_or(NotRead::NoAnswer)?;
+                kept = reader.holds(*condition)?;
+            }
+            FollowOn::Intent { .. }
+            | FollowOn::Message { .. }
+            | FollowOn::ToOtherApp(_)
+            | FollowOn::ArmTimer { .. }
+            | FollowOn::CancelTimer { .. }
+            | FollowOn::OutsideCall { .. }
+            | FollowOn::ModuleCall { .. }
+            | FollowOn::Grant(_)
+            | FollowOn::Make { .. } => {
+                let one = planned.next().ok_or(NotRead::NoAnswer)?;
+                if kept {
+                    follow_ons.push(read_follow_on(&mut reader, one)?);
+                }
+                kept = true;
+            }
+        }
+    }
+    if planned.next().is_some() || conditions.next().is_some() {
+        return Err(NotRead::NoAnswer);
     }
     Ok(Some((next, follow_ons)))
 }
@@ -190,7 +238,7 @@ pub fn compare_move(
                 record: action.record.clone(),
                 id: one.record.clone(),
             };
-            match read_on_values(&over_terms, &tables, one, id) {
+            match read_on_values(&over_terms, action, &tables, one, id) {
                 Ok(read) => read,
                 Err(NotRead::Stopped) => None,
                 Err(NotRead::NoAnswer) => return Err(Disagreement::NoAnswer),

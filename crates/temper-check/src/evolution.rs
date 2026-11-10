@@ -214,6 +214,9 @@ fn missing_names(action: &Action, new: &App) -> Vec<Name> {
             FollowOn::Intent { action, .. } => named.push(action.clone()),
             FollowOn::Message {
                 action, paths: ends, ..
+            }
+            | FollowOn::Make {
+                action, paths: ends, ..
             } => {
                 named.push(action.clone());
                 paths(ends, &mut named);
@@ -226,7 +229,8 @@ fn missing_names(action: &Action, new: &App) -> Vec<Name> {
                 None => named.push(timer.clone()),
                 Some(now) => named.push(now.fires.clone()),
             },
-            FollowOn::ToOtherApp(_) | FollowOn::CancelTimer { .. } | FollowOn::Grant(_) => {}
+            FollowOn::ToOtherApp(_) | FollowOn::CancelTimer { .. } | FollowOn::Grant(_) | FollowOn::WhenLeft { .. } => {
+            }
         }
     }
     let lacks = |name: &Name| new.action(name).is_none() && new.timer(name).is_none();

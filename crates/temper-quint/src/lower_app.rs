@@ -14,7 +14,7 @@ use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
     Verifier, VerifierKind,
 };
-use temper_ir::kinds::expr::{BinaryOp, BindOp, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, ManyOp, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
@@ -93,6 +93,7 @@ pub fn lower_spec(program: &Program<'_>) -> Result<SpecRead, Refusal> {
         quint_moves: BTreeMap::new(),
         imported_moves: BTreeMap::new(),
         armed: Vec::new(),
+        statuses: BTreeMap::new(),
     };
     reading.index_records()?;
     reading.read()
@@ -108,6 +109,58 @@ struct Reading<'p, 'a> {
     imported_moves: BTreeMap<String, Name>,
     /// Each timer a follow-on arms, with the move it names, where it does.
     armed: Vec<(Name, Name, usize, Span)>,
+    /// Each record type's status field and its statuses, which a follow-on on the status a move leaves reads.
+    statuses: BTreeMap<Name, (Name, BTreeSet<Name>)>,
+}
+
+/// What the follow-ons read here happen on: the statuses the move may leave its record in for them to, out of all of
+/// its statuses, and the one expression the move leaves its status by, which a condition must read it as (S-WORK-01).
+#[derive(Clone)]
+struct LeftIn {
+    left: Option<Ir>,
+    all: BTreeSet<Name>,
+    under: BTreeSet<Name>,
+}
+
+/// The statuses a condition on the status a move leaves holds for: that status compared with a status by `==` or `!=`,
+/// joined by `and`, `or` and `not`, where the status is read as `left` is. Anything else reads more than that status,
+/// and is none.
+fn statuses_where(condition: &Ir, left: &Ir, all: &BTreeSet<Name>) -> Option<BTreeSet<Name>> {
+    if let Ir::Binary(op @ (BinaryOp::Equal | BinaryOp::NotEqual), one, two) = condition {
+        let status = |read: &Ir, status: &Ir| {
+            if let Ir::Variant { name, payload: None } = status
+                && read == left
+                && all.contains(name)
+            {
+                return Some(name.clone());
+            }
+            None
+        };
+        let named = status(one, two).or_else(|| status(two, one))?;
+        let is = BTreeSet::from([named]);
+        return Some(if *op == BinaryOp::Equal {
+            is
+        } else {
+            all.difference(&is).cloned().collect()
+        });
+    }
+    if let Ir::Many(op @ (ManyOp::And | ManyOp::Or), items) = condition {
+        let both = *op == ManyOp::And;
+        let start = if both { all.clone() } else { BTreeSet::new() };
+        return items.iter().try_fold(start, |so_far, item| {
+            let holds = statuses_where(item, left, all)?;
+            Some(if both {
+                so_far.intersection(&holds).cloned().collect()
+            } else {
+                so_far.union(&holds).cloned().collect()
+            })
+        });
+    }
+    if let Ir::Unary(UnaryOp::Not, inner) = condition {
+        let holds = statuses_where(inner, left, all)?;
+        return Some(all.difference(&holds).cloned().collect());
+    }
+    None
 }
 
 /// A call on a child's table: which operator, on what table, at what key, with what row.
@@ -322,6 +375,12 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut text_forms = Vec::new();
         for index in record_modules {
             let record = self.read_record(index)?;
+            let statuses = record
+                .statuses()
+                .map(|all| all.keys().cloned().collect())
+                .unwrap_or_default();
+            self.statuses
+                .insert(record.name.clone(), (record.status.clone(), statuses));
             text_forms.extend(self.read_text_forms(index, &record.name)?);
             records.push(record);
             actions.extend(self.read_actions(index)?);
@@ -1346,8 +1405,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                 return self.lowering.refuse(module, expr.span, Reason::ApplyNotAMove);
             };
             let effects = self.read_next(module, record, first_move, next, env, below.child())?;
+            let when = self.left_by(record, first_move, &effects);
             let mut follow_ons = Vec::new();
-            self.read_follows(module, follow, env, below.child(), &mut follow_ons)?;
+            self.read_follows(module, follow, env, below.child(), &mut follow_ons, &when)?;
             return Ok((effects, follow_ons));
         }
         if let ExprKind::Let { definitions, body } = &expr.kind {
@@ -1606,6 +1666,39 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     // ---- follow-ons ----
 
+    /// What a move's follow-ons happen on, before any condition: every status, and the status its effects leave, which
+    /// is the one they set it to, or the record's own status when they leave it as it is.
+    fn left_by(&self, record: &Name, first_move: bool, effects: &[Effect]) -> LeftIn {
+        let Some((field, all)) = self.statuses.get(record).cloned() else {
+            return LeftIn {
+                left: None,
+                all: BTreeSet::new(),
+                under: BTreeSet::new(),
+            };
+        };
+        let set = effects.iter().find_map(|effect| match effect {
+            Effect::Set {
+                on: Target::This,
+                field: set,
+                value,
+            } if *set == field => Some(value.clone()),
+            Effect::Set { .. } | Effect::Spawn { .. } => None,
+        });
+        let unchanged = (!first_move).then(|| Ir::Field {
+            of: Box::new(Ir::This),
+            record: record.clone(),
+            field,
+        });
+        LeftIn {
+            left: set.or(unchanged),
+            under: all.clone(),
+            all,
+        }
+    }
+
+    /// The follow-ons a move's `follow` gives, each under the statuses a condition on the status the move leaves holds
+    /// for, if it is under one: a `WhenLeft` with those statuses goes right before it, one under every status goes alone,
+    /// and one under none can't happen, so it goes nowhere (S-WORK-01, S-IR-04).
     fn read_follows(
         &mut self,
         module: usize,
@@ -1613,15 +1706,52 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
         out: &mut Vec<FollowOn>,
+        when: &LeftIn,
     ) -> Result<(), Refusal> {
         let below = depth
             .deeper()
             .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
         if let Some(items) = list_items(expr) {
             for item in items {
-                out.push(self.read_follow(module, item, env, below.child())?);
+                let follow_on = self.read_follow(module, item, env, below.child())?;
+                if when.under.is_empty() {
+                    continue;
+                }
+                if when.under != when.all {
+                    out.push(FollowOn::WhenLeft {
+                        statuses: when.under.iter().cloned().collect(),
+                    });
+                }
+                out.push(follow_on);
             }
             return Ok(());
+        }
+        if let ExprKind::If { branches, otherwise } = &expr.kind {
+            let Some(left) = when.left.clone() else {
+                return self.lowering.refuse(module, expr.span, Reason::FollowOnNotLiteral);
+            };
+            let mut remaining = when.under.clone();
+            for branch in branches {
+                let condition = self
+                    .lowering
+                    .lower_value(module, &branch.condition, env, below.child())?;
+                let Some(holds) = statuses_where(&condition.expr, &left, &when.all) else {
+                    return self
+                        .lowering
+                        .refuse(module, branch.condition.span, Reason::FollowOnNotLiteral);
+                };
+                let here = LeftIn {
+                    under: remaining.intersection(&holds).cloned().collect(),
+                    ..when.clone()
+                };
+                self.read_follows(module, &branch.then, env, below.child(), out, &here)?;
+                remaining = remaining.difference(&holds).cloned().collect();
+            }
+            let rest = LeftIn {
+                under: remaining,
+                ..when.clone()
+            };
+            return self.read_follows(module, otherwise, env, below.child(), out, &rest);
         }
         if let ExprKind::MethodCall {
             receiver,
@@ -1630,9 +1760,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         } = &expr.kind
             && operator.last().text == "concat"
         {
-            self.read_follows(module, receiver, env, below.child(), out)?;
+            self.read_follows(module, receiver, env, below.child(), out, when)?;
             for argument in arguments {
-                self.read_follows(module, argument, env, below.child(), out)?;
+                self.read_follows(module, argument, env, below.child(), out, when)?;
             }
             return Ok(());
         }
@@ -1641,7 +1771,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             for definition in definitions {
                 self.bind_let(module, definition, &mut inner, below.child())?;
             }
-            return self.read_follows(module, body, &inner, below.child(), out);
+            return self.read_follows(module, body, &inner, below.child(), out, when);
         }
         self.lowering.refuse(module, expr.span, Reason::FollowOnNotLiteral)
     }
@@ -1756,6 +1886,21 @@ impl<'p, 'a> Reading<'p, 'a> {
                 input: value_of_field(self, "input")?.expr,
                 paths: self.read_paths(module, self.literal_field(module, payload, "paths")?)?,
             },
+            "Make" | "MakeIfMissing" => {
+                let record = self.literal_name(module, payload, "record")?;
+                let id = value_of_field(self, "id")?;
+                let (action, input, _) =
+                    self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
+                let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
+                FollowOn::Make {
+                    record,
+                    id: id.expr,
+                    action,
+                    input: input.into(),
+                    paths,
+                    if_missing: form == "MakeIfMissing",
+                }
+            }
             "GiveGrant" | "TakeGrant" => FollowOn::Grant(Box::new(self.read_grant(
                 module,
                 form == "GiveGrant",

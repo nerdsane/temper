@@ -25,7 +25,7 @@ use crate::interpret::{Decided, Frame, Planned, Refusal, Tables, Transition, eva
 use crate::on_values::{MoveFacts, OnValues};
 use crate::rule_checks::{GeneratedCheck, generate_checks};
 use crate::value_side::{Step, StepError, ValueSide};
-/*@ use crate::interpret::{decides_as, names_are_ordered, plans}; @*/
+/*@ use crate::interpret::{decides_as, names_are_ordered, plans_in_order}; @*/
 /*@ use crate::value_side::{Asked, side_terms_behave}; @*/
 /*@ use crate::rule_checks::{all_passed, passed}; @*/
 
@@ -343,11 +343,11 @@ fn refused(one: &Move, refusal: Refusal) -> StepOutcome /*@ named outcome @*/
 }
 
 /*@
-/// What a move that happened left, as its action declares: every follow-on, in order and no other, so no
-/// timer of a move is lost on its way to the commit (S-COMMIT-01, S-WORK-08).
+/// What a move that happened left, as its action declares: every follow-on, in order and no other, but one after a
+/// `WhenLeft` naming no status the move left its record in, so no timer of a move is lost on its way to the commit
+/// (S-COMMIT-01, S-WORK-01, S-WORK-08).
 pub open spec fn leaves_what_it_declares(action: Action, planned: Seq<Planned<Value>>) -> bool {
-    &&& planned.len() == action.follow_ons@.len()
-    &&& forall|at: int| 0 <= at < planned.len() ==> plans(action.follow_ons@[at], #[trigger] planned[at])
+    plans_in_order(action.follow_ons@, planned)
 }
 @*/
 
@@ -390,9 +390,7 @@ fn checked_transition<S: ValueSide>(
         side_terms_behave::<S>(),
     ensures
         done matches Ok(Ok(moved)) ==> {
-            &&& moved.follow_ons@.len() == action.follow_ons@.len()
-            &&& forall|at: int| 0 <= at < action.follow_ons@.len()
-                ==> plans(action.follow_ons@[at], #[trigger] moved.follow_ons@[at])
+            &&& plans_in_order(action.follow_ons@, moved.follow_ons@)
             &&& exists|answers: spec_fn(Asked<S::Term>) -> Option<S::Term>| #[trigger] all_passed::<S>(
                 answers, table.checks@, table.app, *action, *before, moved.next, moved.written@, depth.levels(),
             )

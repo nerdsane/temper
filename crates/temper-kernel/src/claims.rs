@@ -172,10 +172,22 @@ pub(crate) fn is_actor_of(me: &str, app: &App, record: &Name, id: &OpaqueId) -> 
     me == root.as_str() || me == name_at_the_door(set, root.as_str())
 }
 
-/// The bare name a send from an actor of this name reaches this record's actor by. An actor the door named sends to what
-/// the door would ask, and a registry actor is the kernel's, under its one name. What its log wrote first may be a child, so
-/// its own id's parts are read back to whichever of them the door named it by.
-pub(crate) fn name_to_send_to(me: &str, own_id: &str, app: &App, record: &Name, id: &OpaqueId) -> String {
+/// The bare name a send from an actor of this name reaches this record's actor by. A make names its record's type, so it
+/// reaches what the door names for that type and id whoever sends it, and two types sharing an id stay two records, each
+/// in an actor of its own (decision 146). Any other send from an actor the door named goes to what the door would ask,
+/// and one from an actor named by its id alone, as a script that asks actors by their ids alone names them, to the id
+/// alone. A registry actor is the kernel's, under its one name. What a sender's log wrote first may be a child, so its own
+/// id's parts are read back to whichever of them the door named it by.
+pub(crate) fn name_to_send_to(
+    me: &str,
+    own_id: &str,
+    app: &App,
+    (record, id): (&Name, &OpaqueId),
+    made: bool,
+) -> String {
+    if made {
+        return actor_at_the_door(app, record, id);
+    }
     let named_by = |own: &str| app.records.iter().any(|one| me == name_at_the_door(&one.name, own));
     let mut own = Some(OpaqueId::new(String::from(own_id)));
     let mut at_the_door = false;
