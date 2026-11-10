@@ -21,10 +21,6 @@ pub struct Envelope {
     pub may_wait_for_room: bool,
     #[prost(oneof = "envelope::Kind", tags = "7, 8")]
     pub kind: Option<envelope::Kind>,
-    /// Which try at its send this frame is. A send's tries share its sequence, so the sender, the
-    /// sequence and this name one frame, and a copy of it names the same one.
-    #[prost(uint32, tag = "10")]
-    pub attempt: u32,
 }
 
 pub mod envelope {
@@ -39,7 +35,7 @@ pub mod envelope {
 
 #[derive(Clone, PartialEq, Eq, prost::Message)]
 pub struct Answer {
-    #[prost(oneof = "answer::Kind", tags = "1, 2, 3, 4, 5")]
+    #[prost(oneof = "answer::Kind", tags = "1, 2, 3, 4")]
     pub kind: Option<answer::Kind>,
 }
 
@@ -54,15 +50,8 @@ pub mod answer {
         Unknown(String),
         #[prost(message, tag = "4")]
         Refused(super::Refusal),
-        /// This frame is a copy of one this node has read. It ran nothing and says nothing of how
-        /// the first read went, which answers for itself.
-        #[prost(message, tag = "5")]
-        Copy(super::Copied),
     }
 }
-
-#[derive(Clone, PartialEq, Eq, prost::Message)]
-pub struct Copied {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, prost::Enumeration)]
 #[repr(i32)]

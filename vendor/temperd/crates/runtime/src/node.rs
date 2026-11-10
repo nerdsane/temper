@@ -20,7 +20,7 @@ use temperd_execution::actor::Actor;
 use temperd_messaging::SendError;
 use temperd_messaging::retry::send_with_budget;
 use temperd_ownership::store::{ObjectStore, Operation, Response};
-use temperd_ownership::{Now, Owner, Process, actor_prefix, is_shortened, named_in, owner_key};
+use temperd_ownership::{Now, Owner, Process, actor_prefix, owner_key};
 use temperd_s3::{Bucket, PlainSettings};
 use temperd_storage::names::{Listed, Listing};
 use tokio::runtime::Handle;
@@ -498,21 +498,10 @@ impl<A: Actor> Node<A> {
     #[must_use]
     pub fn stored_under(&self, start: &str) -> Vec<String> {
         let keys = self.listed(&actor_prefix(start));
-        let records = keys.iter().filter_map(|key| {
-            let segment = key.strip_prefix("actors/")?.strip_suffix("/owner.json")?;
-            Some((key, segment))
-        });
-        // A shortened segment names its actor by a digest, so its record is read for the name it holds. A read that
-        // said nothing names none, as a listing that failed does.
-        records
-            .filter_map(|(key, segment)| {
-                if !is_shortened(segment) {
-                    return Some(segment.to_owned());
-                }
-                match self.of_store(Operation::get(key.clone()))? {
-                    Response::Found { bytes, .. } => named_in(segment, &bytes),
-                    _ => None,
-                }
+        keys.iter()
+            .filter_map(|key| {
+                let segment = key.strip_prefix("actors/")?.strip_suffix("/owner.json")?;
+                Some(segment.to_owned())
             })
             .collect()
     }

@@ -27,7 +27,7 @@ pub const POINTER_KEY: &[u8] = b"pointer";
 pub use temperd_storage::db::{GAVE_UP_PREFIX, GiveUp as GiveUpRecord};
 pub use temperd_storage::failure::{Failure, FailureKind};
 pub use temperd_timers::TimerChange;
-pub use temperd_timers::names::{parse_entry_key, parse_entry_key_of};
+pub use temperd_timers::names::parse_entry_key;
 
 /// One setting of one timer, which a failed firing's retry run has to find again.
 #[derive(Clone, Debug, PartialEq, Eq)]

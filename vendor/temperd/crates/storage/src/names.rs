@@ -6,7 +6,7 @@
 use crate::ltx::{ChangeFile, checksum, rebuild};
 use std::collections::BTreeMap;
 use temperd_ownership::store::{Condition, Operation, Response};
-use temperd_ownership::{Owner, actor_prefix, owner_write};
+use temperd_ownership::{Owner, actor_prefix, owner_key};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Name {
@@ -207,7 +207,7 @@ pub fn seed_actor(actor: &str, image: &[u8], timestamp_ms: u64) -> Vec<Operation
     let sum = checksum(&bytes);
     vec![
         Operation::put_checked(object_key(actor, name), Condition::Absent, bytes, sum),
-        owner_write(actor, Condition::Absent, &owner),
+        Operation::json(owner_key(actor), Condition::Absent, &owner),
     ]
 }
 /// The epoch an actor created from an image starts its history under.

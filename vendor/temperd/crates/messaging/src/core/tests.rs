@@ -109,14 +109,10 @@ impl Rig {
             answer: reason.into(),
         })
     }
-    /// A frame of its own, its stream standing for its sequence.
     fn arrive(&mut self, stream: u64, actor: &str, local: Local) -> Vec<Effect> {
         self.step(Event::Arrived {
             stream,
-            envelope: Envelope {
-                sequence: stream,
-                ..envelope(actor, false)
-            },
+            envelope: envelope(actor, false),
             local,
         })
     }
@@ -132,7 +128,6 @@ fn envelope(actor: &str, may_wait_for_room: bool) -> Envelope {
         limit_ms: None,
         may_wait_for_room,
         kind: Some(envelope::Kind::Body(b"body".to_vec())),
-        attempt: 0,
     }
 }
 fn owner(node: Option<u64>) -> Response {
@@ -1322,140 +1317,6 @@ fn a_frame_with_no_body_is_refused() {
     );
 }
 
-// ---- A frame that arrives twice ----
-
-fn read_frame(r: &mut Rig, stream: u64, sequence: u64, attempt: u32) -> Vec<Effect> {
-    r.step(Event::Arrived {
-        stream,
-        envelope: Envelope {
-            sequence,
-            attempt,
-            ..envelope("a", false)
-        },
-        local: HOLDS,
-    })
-}
-
-#[test]
-fn a_copy_of_a_frame_runs_nothing_and_says_nothing_of_the_first() {
-    let mut r = Rig::new();
-    assert!(received(&read_frame(&mut r, 1, 7, 0)).is_some());
-    let out = read_frame(&mut r, 2, 7, 0);
-    assert!(received(&out).is_none());
-    let answered = out.iter().find_map(|e| match e {
-        Effect::Respond { stream: 2, answer } => answer.kind.clone(),
-        _ => None,
-    });
-    assert!(matches!(answered, Some(answer::Kind::Copy(_))));
-}
-
-#[test]
-fn a_copy_of_a_frame_refused_for_a_lack_of_room_runs_nothing_either() {
-    let mut r = Rig::with(Config {
-        arrival_limit: 0,
-        ..Config::default()
-    });
-    let refused = r.step(Event::Arrived {
-        stream: 1,
-        envelope: envelope("a", false),
-        local: NONE,
-    });
-    assert_eq!(
-        responded(&refused).unwrap().1.refuse_reason(),
-        RefuseReason::Overloaded
-    );
-    assert!(received(&read_frame(&mut r, 2, 1, 0)).is_none());
-}
-
-#[test]
-fn a_new_try_at_a_send_and_another_process_are_new_frames() {
-    let mut r = Rig::new();
-    assert!(received(&read_frame(&mut r, 1, 7, 0)).is_some());
-    assert!(received(&read_frame(&mut r, 2, 7, 1)).is_some());
-    let reborn = r.step(Event::Arrived {
-        stream: 3,
-        envelope: Envelope {
-            sequence: 7,
-            sender_boot: 2,
-            ..envelope("a", false)
-        },
-        local: HOLDS,
-    });
-    assert!(received(&reborn).is_some());
-}
-
-#[test]
-fn a_frame_too_old_to_tell_from_a_copy_runs_nothing_and_is_unknown() {
-    let mut r = Rig::with(Config {
-        frames_remembered: 2,
-        ..Config::default()
-    });
-    for sequence in 5..8 {
-        assert!(received(&read_frame(&mut r, sequence, sequence, 0)).is_some());
-    }
-    let out = read_frame(&mut r, 9, 4, 0);
-    assert!(received(&out).is_none());
-    let answered = out.iter().find_map(|e| match e {
-        Effect::Respond { stream: 9, answer } => answer.kind.clone(),
-        _ => None,
-    });
-    assert!(matches!(answered, Some(answer::Kind::Unknown(_))));
-}
-
-fn read_from_boot(r: &mut Rig, stream: u64, sender_boot: u64) -> Vec<Effect> {
-    r.step(Event::Arrived {
-        stream,
-        envelope: Envelope {
-            sender_boot,
-            ..envelope("a", false)
-        },
-        local: HOLDS,
-    })
-}
-
-fn frames_kept(r: &Rig) -> usize {
-    let kept = r.m.frames_read.values();
-    kept.filter(|read| !read.frames.is_empty()).count()
-}
-
-#[test]
-fn a_node_keeps_the_frames_of_a_few_boots_of_another_and_runs_nothing_older() {
-    let mut r = Rig::new();
-    for boot in 1..=u64::try_from(BOOTS_REMEMBERED + 1).unwrap() {
-        assert!(received(&read_from_boot(&mut r, boot, boot)).is_some());
-    }
-    assert_eq!(frames_kept(&r), BOOTS_REMEMBERED);
-    let out = read_from_boot(&mut r, 99, 1);
-    assert!(received(&out).is_none());
-    let answered = out.iter().find_map(|e| match e {
-        Effect::Respond { stream: 99, answer } => answer.kind.clone(),
-        _ => None,
-    });
-    assert!(matches!(answered, Some(answer::Kind::Unknown(_))));
-    assert_eq!(frames_kept(&r), BOOTS_REMEMBERED);
-}
-
-#[test]
-fn a_boots_number_says_nothing_of_its_age() {
-    let mut r = Rig::new();
-    let newest = 10 - u64::try_from(BOOTS_REMEMBERED).unwrap();
-    for boot in (newest..=10).rev() {
-        assert!(received(&read_from_boot(&mut r, boot, boot)).is_some());
-    }
-    assert!(received(&read_from_boot(&mut r, 99, newest)).is_none());
-    let new_frame = Envelope {
-        sequence: 2,
-        sender_boot: newest,
-        ..envelope("a", false)
-    };
-    let out = r.step(Event::Arrived {
-        stream: 100,
-        envelope: new_frame,
-        local: HOLDS,
-    });
-    assert!(received(&out).is_some());
-}
-
 // ---- The limits ----
 
 #[test]
@@ -1710,11 +1571,6 @@ fn wake_ended(out: &[Effect]) -> Option<Result<Vec<u8>, SendError>> {
         _ => None,
     })
 }
-/// An entry that names this actor, which is all a node takes a wake for.
-fn entry_of(actor: &str) -> String {
-    let segment = temperd_ownership::actor_segment(actor);
-    format!("wake/2026-11-08/10/00/{segment}/1-1")
-}
 fn handed_over(out: &[Effect]) -> bool {
     out.contains(&Effect::Wake {
         actor: "a".into(),
@@ -1952,10 +1808,7 @@ fn what_the_engine_says_of_an_actor_answers_every_wake_for_it() {
         for stream in [8, 9] {
             r.step(Event::Arrived {
                 stream,
-                envelope: Envelope {
-                    sequence: stream,
-                    ..wake_envelope()
-                },
+                envelope: wake_envelope(),
                 local: HOLDS,
             });
         }
@@ -2029,18 +1882,12 @@ fn wakes_are_past_the_arrival_limit_like_any_frame() {
     });
     r.step(Event::Arrived {
         stream: 8,
-        envelope: Envelope {
-            sequence: 8,
-            ..wake_envelope()
-        },
+        envelope: wake_envelope(),
         local: NONE,
     });
     let out = r.step(Event::Arrived {
         stream: 9,
-        envelope: Envelope {
-            sequence: 9,
-            ..wake_envelope()
-        },
+        envelope: wake_envelope(),
         local: NONE,
     });
     let (stream, refusal) = responded(&out).expect("a refusal");
@@ -2061,126 +1908,6 @@ fn a_wake_past_the_peers_limit_ends_at_once() {
         Some(Err(SendError::NeverRan(NeverRan::TooManyWaiting)))
     );
     assert_eq!(r.m.sends_in_progress(), 1);
-}
-
-#[test]
-fn wakes_stop_at_half_of_a_peers_waiting_limit_and_callers_keep_the_rest() {
-    let mut r = Rig::with(Config {
-        peer_waiting_limit: 4,
-        ..Config::default()
-    });
-    r.wake_on_wire(2);
-    let second = r.wake(NONE);
-    assert_eq!(transmits(&second).len(), 1, "{second:?}");
-    assert_eq!(r.m.sends_in_progress(), 2);
-    // Its entry stays, and the scan hears it never left, so the next scan need not wait to send it.
-    let third = r.wake(NONE);
-    assert!(
-        third.contains(&Effect::WakeNotSent {
-            entry: ENTRY.into()
-        }),
-        "{third:?}"
-    );
-    assert_eq!(
-        wake_ended(&third),
-        Some(Err(SendError::NeverRan(NeverRan::TooManyWaiting)))
-    );
-    assert_eq!(r.m.sends_in_progress(), 2);
-    assert_eq!(r.m.counts().wakes_ended, 1);
-    // Callers still have the limit they were promised, with the wakes counted in it.
-    assert_eq!(transmits(&r.caller(1, "a")).len(), 1);
-    assert_eq!(transmits(&r.caller(2, "a")).len(), 1);
-    let out = r.caller(3, "a");
-    assert_eq!(never_ran(ended(&out)), NeverRan::TooManyWaiting);
-    r.m.validate().unwrap();
-}
-
-#[test]
-fn a_wake_still_goes_where_a_peers_waiting_limit_is_one() {
-    let mut r = Rig::with(Config {
-        peer_waiting_limit: 1,
-        ..Config::default()
-    });
-    r.wake_on_wire(2);
-    assert_eq!(r.m.sends_in_progress(), 1);
-}
-
-#[test]
-fn a_wake_with_an_entry_that_is_no_entry_or_names_another_actor_ends_at_the_sender() {
-    for entry in [
-        "not a key",
-        "actors/a/owner.json",
-        "wake/1970-01-01/00/01/other/1-1",
-        "wake/scanner.json",
-    ] {
-        let mut r = Rig::new();
-        let frame = Envelope {
-            kind: Some(envelope::Kind::Wake(entry.as_bytes().to_vec())),
-            ..envelope("a", false)
-        };
-        let out = r.step(Event::Arrived {
-            stream: 5,
-            envelope: frame,
-            local: HOLDS,
-        });
-        assert!(
-            !out.iter().any(|e| matches!(e, Effect::Wake { .. })),
-            "{entry}: {out:?}"
-        );
-        let (stream, refusal) = responded(&out).expect("a refusal");
-        assert_eq!(stream, 5, "{entry}");
-        assert_eq!(refusal.refuse_reason(), RefuseReason::LoadFailed, "{entry}");
-    }
-    let mut r = Rig::new();
-    let frame = Envelope {
-        kind: Some(envelope::Kind::Wake(vec![0xff, 0xfe])),
-        ..envelope("a", false)
-    };
-    let out = r.step(Event::Arrived {
-        stream: 5,
-        envelope: frame,
-        local: HOLDS,
-    });
-    assert!(!out.iter().any(|e| matches!(e, Effect::Wake { .. })));
-    assert!(responded(&out).is_some());
-}
-
-/// A frame runs once, whatever it carries. The same wake sent again is a new frame, as above.
-#[test]
-fn a_copy_of_a_wake_frame_goes_to_execution_once() {
-    let mut r = Rig::new();
-    let arrives = |stream| Event::Arrived {
-        stream,
-        envelope: Envelope {
-            sequence: 5,
-            ..wake_envelope()
-        },
-        local: HOLDS,
-    };
-    assert!(handed_over(&r.step(arrives(5))));
-    let copy = r.step(arrives(6));
-    assert!(!handed_over(&copy), "{copy:?}");
-    let told = copy.iter().any(|e| {
-        matches!(
-            e,
-            Effect::Respond {
-                stream: 6,
-                answer: Answer {
-                    kind: Some(answer::Kind::Copy(_))
-                },
-            }
-        )
-    });
-    assert!(told, "{copy:?}");
-    let first = r.step(Event::WakeTaken { actor: "a".into() });
-    assert_eq!(
-        first,
-        vec![Effect::Respond {
-            stream: 5,
-            answer: Answer::wake_taken()
-        }]
-    );
-    assert_eq!(r.m.arrivals_in_progress(), 0);
 }
 
 #[test]
@@ -2221,7 +1948,6 @@ impl Rig {
         self.step(Event::Arrived {
             stream,
             envelope: Envelope {
-                sequence: stream,
                 kind: Some(envelope::Kind::Body(body.to_vec())),
                 ..envelope(actor, false)
             },
@@ -2232,8 +1958,7 @@ impl Rig {
         self.step(Event::Arrived {
             stream,
             envelope: Envelope {
-                sequence: stream,
-                kind: Some(envelope::Kind::Wake(entry_of(actor).into_bytes())),
+                kind: Some(envelope::Kind::Wake(b"entry".to_vec())),
                 ..envelope(actor, false)
             },
             local,

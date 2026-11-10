@@ -19,7 +19,6 @@ use crate::{
     ltx::{ChangeFile, checksum},
     names::Plan,
 };
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -27,34 +26,9 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
-use temperd_ownership::{Activation, Now, actor_segment};
+use temperd_ownership::{Activation, Now, actor_prefix};
 
 type Result<T = ()> = std::result::Result<T, Failure>;
-
-/// The longest name a real disk gives one part of a path, in bytes: Linux's `NAME_MAX`, which
-/// ext4, XFS and tmpfs all hold to.
-pub const NAME_MAX: usize = 255;
-
-/// The part of a path this actor's files live under on a node's disk: its key's segment, as the
-/// bucket names it, unless that is longer than a disk takes a name, when it is `~` and the hex of
-/// a digest of the actor's name. A segment never holds `~`, so the two kinds never meet. A disk
-/// refuses a longer name, and an actor's name holds its record's id, so without this an id past
-/// about 183 bytes could never be stored (DST findings 59).
-#[must_use]
-pub fn local_segment(actor: &str) -> String {
-    let segment = actor_segment(actor);
-    if segment.len() <= NAME_MAX {
-        return segment;
-    }
-    let mut named = String::from("~");
-    for byte in Sha256::digest(actor.as_bytes()) {
-        named.push(char::from(HEX[usize::from(byte >> 4)]));
-        named.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    named
-}
-
-const HEX: &[u8; 16] = b"0123456789abcdef";
 
 /// One actor's database. The last holder to let go closes its connections, so leftover
 /// work keeps its files open after the actor leaves the node.
@@ -219,7 +193,7 @@ impl LocalActors {
     }
     #[must_use]
     pub fn dir(&self, actor: &str) -> String {
-        format!("{}/actors/{}", self.root, local_segment(actor))
+        format!("{}/{}", self.root, actor_prefix(actor))
     }
     /// Where this actor's log lives on the disk.
     #[must_use]

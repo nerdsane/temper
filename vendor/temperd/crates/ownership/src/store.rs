@@ -117,16 +117,6 @@ pub enum Response {
 }
 
 impl Response {
-    /// What a conditional write hears when the store refuses it with this HTTP status. `None` for a
-    /// status that is no such refusal. The real client and the simulator's bucket both ask this.
-    #[must_use]
-    pub const fn to_a_refused_write(status: u16) -> Option<Self> {
-        match status {
-            412 => Some(Self::Conflict),
-            409 => Some(Self::Contended),
-            _ => None,
-        }
-    }
     /// Decode a GET result. `Ok(None)` means the object does not exist.
     pub fn object<T: DeserializeOwned>(self) -> Result<Option<(T, String)>, String> {
         match self {

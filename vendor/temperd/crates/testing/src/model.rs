@@ -1570,8 +1570,6 @@ fn answer_kind(a: &temperd_messaging::wire::Answer) -> Option<&'static str> {
         answer::Kind::HandlerError(_) => "handler",
         answer::Kind::Unknown(_) => "unknown",
         answer::Kind::Refused(_) => "neverRan",
-        // A copy of a frame says nothing of how its send ended.
-        answer::Kind::Copy(_) => return None,
     })
 }
 

@@ -1230,28 +1230,11 @@ impl<A: SimActor> Cluster<A> {
             .map(|(key, _)| key.to_owned())
             .collect()
     }
-    /// The first page of a listing under this prefix, as the bucket answers a request for it now. What a node's door
-    /// reads before anything claims an actor (`temperd_runtime::node::Node::has_files`).
+    /// The actor a key's `actors/<segment>` names: the segment read back as `actor_segment` wrote it. What is being
+    /// written there says nothing more of it.
     #[must_use]
-    pub fn first_page(&self, prefix: &str) -> Response {
-        self.bucket.list_page(prefix, None)
-    }
-    /// The actor a key's `actors/<segment>` names: the segment read back as `actor_segment` wrote it, or for a
-    /// shortened one, which names it only by a digest, the name its owner record holds: the record being written, if
-    /// this is its write, or else the bucket's.
-    #[must_use]
-    pub fn actor_in_key(&self, prefix: &str, written: Option<&[u8]>) -> Option<String> {
+    pub fn actor_in_key(&self, prefix: &str, _written: Option<&[u8]>) -> Option<String> {
         let segment = prefix.strip_prefix("actors/")?;
-        if temperd_ownership::is_shortened(segment) {
-            let key = format!("{prefix}/owner.json");
-            let stored = || {
-                self.bucket
-                    .under(&key)
-                    .find(|(at, _)| *at == key)
-                    .map(|(_, bytes)| bytes)
-            };
-            return temperd_ownership::named_in(segment, written.or_else(stored)?);
-        }
         let mut bytes = vec![];
         let mut rest = segment.bytes();
         while let Some(byte) = rest.next() {
@@ -1268,9 +1251,9 @@ impl<A: SimActor> Cluster<A> {
     #[must_use]
     pub fn actors_under(&self, start: &str) -> Vec<String> {
         let start = actor_prefix(start);
-        let records = self.bucket.under(&start).filter_map(|(key, bytes)| {
+        let records = self.bucket.under(&start).filter_map(|(key, _)| {
             let segment = key.strip_prefix("actors/")?.strip_suffix("/owner.json")?;
-            temperd_ownership::named_in(segment, bytes)
+            Some(segment.to_owned())
         });
         records.collect()
     }
@@ -1528,16 +1511,11 @@ impl<A: SimActor> Cluster<A> {
                         run_wall.saturating_add(limit),
                     )
                 });
-                // What it moved by, counted wide: a wall past `i64::MAX` milliseconds has no `as i64`.
-                let moved = i64::try_from(i128::from(skewed) - i128::from(wall))
-                    .unwrap_or(if skewed > wall { i64::MAX } else { i64::MIN });
+                let moved = skewed as i64 - wall as i64;
                 h.clock
                     .wall_ms
                     .store(skewed.saturating_add(ahead), Ordering::Relaxed);
-                let skew = h.clock.skew_ms.load(Ordering::Relaxed);
-                h.clock
-                    .skew_ms
-                    .store(skew.saturating_add(moved), Ordering::Relaxed);
+                h.clock.skew_ms.fetch_add(moved, Ordering::Relaxed);
                 if moved != 0 {
                     self.harmed(n, Harm::Skewed);
                 }
@@ -2139,7 +2117,7 @@ impl<A: SimActor> Cluster<A> {
                 });
         let response = if contended {
             self.entries_contended += 1;
-            Response::to_a_refused_write(409).ok_or("a 409 refuses no write")?
+            Response::Contended
         } else {
             self.bucket.execute(&f.op)
         };

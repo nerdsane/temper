@@ -351,10 +351,6 @@ impl Router {
             Effect::WakeEnded { actor, result } => {
                 self.out.push(Output::WakeEnded { actor, result });
             }
-            Effect::WakeNotSent { entry } => {
-                self.todo
-                    .push_back(Todo::Engine(EngineInput::WakeNotSent { entry }));
-            }
             Effect::Finish { call, result } => {
                 if let Some(activation) = self.hooks.remove(&call) {
                     let pointer = match result {

@@ -129,10 +129,13 @@ impl Bucket {
                 || Response::Failed("PUT missing ETag".into()),
                 |etag| Response::Stored { etag },
             ),
-            Err(e) => e
-                .raw_response()
-                .and_then(|r| Response::to_a_refused_write(r.status().as_u16()))
-                .unwrap_or_else(|| Response::Failed(format!("{e}: {:?}", e.as_service_error()))),
+            Err(e) if e.raw_response().is_some_and(|r| r.status().as_u16() == 412) => {
+                Response::Conflict
+            }
+            Err(e) if e.raw_response().is_some_and(|r| r.status().as_u16() == 409) => {
+                Response::Contended
+            }
+            Err(e) => Response::Failed(format!("{e}: {:?}", e.as_service_error())),
         }
     }
     /// S3 reports success whether or not the key exists.

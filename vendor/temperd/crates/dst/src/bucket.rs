@@ -6,15 +6,6 @@ use temperd_ownership::store::{Condition, Operation, Response};
 
 /// Keys per listing page. Small, so that listings in tests span several pages.
 pub const PAGE_KEYS: usize = 3;
-/// The longest key S3 takes, in bytes of its UTF-8. A request naming a longer one is refused with
-/// `KeyTooLongError` before anything is read or written, as S3 refuses it, so nothing lands here
-/// that a real bucket would never hold.
-pub const KEY_MOST: usize = 1024;
-
-/// What S3 says of a key past [`KEY_MOST`], which the real client hears as a failure.
-fn key_too_long() -> Response {
-    Response::Failed("KeyTooLongError: Your key is too long".into())
-}
 
 /// ETags are content hashes, as on S3, so writing identical bytes keeps the tag.
 #[derive(Debug, Default)]
@@ -54,22 +45,7 @@ impl MemoryBucket {
             .filter(move |(key, _)| key.starts_with(prefix))
             .map(|(key, (_, bytes))| (key.as_str(), bytes.as_slice()))
     }
-    /// One page of a listing, as [`Self::execute`] answers it, for a reader that only looks: a door's listing.
-    #[must_use]
-    pub fn list_page(&self, prefix: &str, token: Option<&str>) -> Response {
-        if prefix.len() > KEY_MOST {
-            return key_too_long();
-        }
-        self.list_hiding(prefix, token, &[])
-    }
     pub fn execute(&mut self, op: &Operation) -> Response {
-        let named = match op {
-            Operation::Get { key } | Operation::Put { key, .. } | Operation::Delete { key } => key,
-            Operation::List { prefix, .. } => prefix,
-        };
-        if named.len() > KEY_MOST {
-            return key_too_long();
-        }
         match op {
             Operation::Get { key } => {
                 self.objects

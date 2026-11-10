@@ -212,7 +212,7 @@ impl World {
                     self.finished.insert(call, result);
                 }
                 // Model 1 has no wake kind, as the plan says. The Rust tests check the join.
-                Effect::Wake { .. } | Effect::WakeEnded { .. } | Effect::WakeNotSent { .. } => {
+                Effect::Wake { .. } | Effect::WakeEnded { .. } => {
                     return Err("this model sends no wakes".into());
                 }
             }

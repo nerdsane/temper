@@ -1189,30 +1189,6 @@ fn one_scan_sends_wakes_up_to_the_limit_and_later_scans_send_the_rest() {
 }
 
 #[test]
-fn a_wake_that_never_left_goes_again_on_the_next_scan_and_one_that_left_waits() {
-    let mut r = Rig::with(Config::default());
-    r.win();
-    let keys = [other_key("a", NINE), other_key("b", NINE)];
-    r.now = NINE;
-    let list = sends(&r.step(Event::ScanNow))[0].0;
-    assert_eq!(wakes(&r.answer(list, listing(&keys))), keys);
-    r.step(Event::WakeNotSent {
-        entry: keys[1].clone(),
-    });
-    // The next scan, sooner than any backoff: the one that left waits, and the other goes.
-    r.now = NINE + 1_000;
-    let list = sends(&r.step(Event::ScanNow))[0].0;
-    assert_eq!(
-        wakes(&r.answer(list, listing(&keys))),
-        vec![keys[1].clone()]
-    );
-    // From there it backs off as any wake that left does.
-    r.now = NINE + 2_000;
-    let list = sends(&r.step(Event::ScanNow))[0].0;
-    assert!(wakes(&r.answer(list, listing(&keys))).is_empty());
-}
-
-#[test]
 fn an_entry_found_again_backs_off_doubling_to_its_cap_and_does_not_count_against_the_limit() {
     let mut r = Rig::with(Config {
         wake_limit: 1,
@@ -1520,33 +1496,6 @@ fn the_next_wakeup_covers_each_kind_of_wait() {
     r.step(Event::Timer);
     let wakeup = r.core.next_wakeup_ms(r.clock()).unwrap();
     assert!(wakeup > 0, "{wakeup}");
-}
-
-/// The runtime's core thread steps the timers when the wait it read before a deadline runs out,
-/// and while results keep coming it looks every 50 ms but steps only on a next wakeup of 0. A
-/// result that ends that wait before the deadline, with more past it, leaves both to read the
-/// wakeup after the deadline, so an overdue actor no step has told is due at once.
-#[test]
-fn an_overdue_timer_no_step_has_told_is_a_wakeup_at_once() {
-    let mut r = Rig::live();
-    let start = r.now;
-    r.load(7, Some(start + 5_000), None);
-    assert_eq!(r.core.next_wakeup_ms(r.clock()), Some(5_000));
-    // The deadline passes with no timer step.
-    r.now = start + 5_030;
-    assert_eq!(
-        r.core.next_wakeup_ms(r.clock()),
-        Some(0),
-        "an overdue actor no step has told reads as the next unrelated wakeup, so it waits for that"
-    );
-    // A step tells it, and it keeps the executor spinning no longer.
-    assert!(r.step(Event::Timer).contains(&Effect::Due(activation(7))));
-    let wakeup = r.core.next_wakeup_ms(r.clock()).unwrap();
-    assert!(wakeup > 0, "{wakeup}");
-    // A commit leaves a later deadline, which no step has told when it passes.
-    r.commit(7, Some(start + 9_000), None);
-    r.now = start + 9_010;
-    assert_eq!(r.core.next_wakeup_ms(r.clock()), Some(0));
 }
 
 #[test]

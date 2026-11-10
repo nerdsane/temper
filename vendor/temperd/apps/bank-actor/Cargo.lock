@@ -2244,6 +2244,7 @@ dependencies = [
  "temperd-messaging",
  "temperd-ownership",
  "temperd-postgres",
+ "temperd-s3",
  "temperd-storage",
  "tokio",
  "tonic",

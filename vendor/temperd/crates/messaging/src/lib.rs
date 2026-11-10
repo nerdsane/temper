@@ -65,8 +65,7 @@ pub struct Config {
     /// Failed opens in a row before a send stops following new lookups.
     pub open_limit: u32,
     pub max_message_bytes: usize,
-    /// Sends waiting on one peer. Past this, a send ends with the never-ran error. A timer's wake ends
-    /// at half of this, so wakes never fill it.
+    /// Sends waiting on one peer. Past this, a send ends with the never-ran error.
     pub peer_waiting_limit: usize,
     /// Arriving messages waiting for a lookup. Past this, each is refused as overloaded.
     pub arrival_limit: usize,
@@ -82,12 +81,6 @@ pub struct Config {
     pub loaded_limit: usize,
     /// How long one copy of the leases serves refusals for lack of room.
     pub lease_copy_ms: u64,
-    /// Frames remembered of one sending process. A frame older than these is not run, since it can't
-    /// be told from a copy, and its sender hears the unknown error. This is twice the sends a peer can
-    /// have waiting at once, which does not bound it: frames that come and go can pass one still on
-    /// its way, or a send waiting out a delay. That costs that send the unknown error and no move,
-    /// and a caller's retry is a new send.
-    pub frames_remembered: usize,
 }
 
 impl Default for Config {
@@ -105,7 +98,6 @@ impl Default for Config {
             read_ms: 2_000,
             loaded_limit: temperd_execution::Config::default().loaded_limit,
             lease_copy_ms: 1_000,
-            frames_remembered: 20_000,
         }
     }
 }
