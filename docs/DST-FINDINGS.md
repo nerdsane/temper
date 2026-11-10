@@ -486,11 +486,11 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 79. 1,024 connections that send nothing shut every other caller out for 30 s, with no answer
 
-- **Scenario:** none: it is the listener's real sockets, `crates/temper-io/src/listen.rs`, which the simulator doesn't run. Used as a user, `docs/used-as-a-user/user-breaker.md`, `user-breaker/e_idle.py`.
+- **Scenario:** `a_caller_past_the_cap_is_told_the_node_is_busy`, seeds 0 to 3 at f7cbab3b, the first commit where the simulator runs the listener a node runs, `take_connections`, on its own connections, with real nodes behind it. Until then it was the listener's real sockets, which the simulator didn't run. DST reproduced this and did not find it. Used as a user, `docs/used-as-a-user/user-breaker.md`, `user-breaker/e_idle.py`.
 - **Found at:** 8fafb5b8, whose `temper-serve` is main's b57684ea, on `workspace-temper-v2-4`.
 - **Wrong:** with 1,023 connections open and silent, other callers' reads answered 200. With 1,024, which is `REQUESTS_AT_ONCE`, or 1,100, every other caller's connection was closed with nothing written: `ConnectionResetError` or `RemoteDisconnected`, 4 of 4 tries at 1 s and again at 21 s. At 33 s the node had closed all 1,024, past `REQUEST_READ_WITHIN`'s 30 s, and calls answered 200 again. So one client on a bad network that leaves sockets open, or one that opens 1,024 every 30 s, keeps a node from everyone, and a caller can't tell a full node from a dead one. `take_connections` drops a connection past the cap at accept with no answer, and a connection that has sent no byte holds its place as long as one halfway through a request.
 - **Where:** our code: `take_connections` in `crates/temper-io/src/listen.rs`, with `REQUESTS_AT_ONCE` and `REQUEST_READ_WITHIN` in `crates/temper-ir/src/limits.rs`.
-- **Fixed:** open. What a node owes a caller past its cap, and how long a silent connection may hold a place, are S-DOOR-06's and its limits', not a user's to change.
+- **Fixed:** in the push that adds this line, as decision 155 rules: a connection past `REQUESTS_AT_ONCE` hears `temper_api::http::busy()`, a 503 `busy` that names that limit and the reason written for it, with a `retry-after` of `REQUEST_READ_WITHIN` in seconds, and is then closed. No limit changed. Starvation itself is unchanged: silent connections still hold their places for their whole `REQUEST_READ_WITHIN`, which a shorter first-byte deadline would end, and that would be a new limit for Sesh's words.
 
 ## 80. An idempotency key past its limit is answered as no key
 
@@ -564,13 +564,21 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `run_who_holds` in `crates/temper-kernel/src/commit.rs`, and the claim's bookkeeping in `crates/temper-kernel/src/claims.rs`.
 - **Fixed:** this push. A claim carries the record it is for, and the registry actor keeps that record's id with the claim, the one record S-COMMIT-04 holds the value to. A conflict asks the registry actor which record holds the value now (`WhoClaimed`), then asks that record's actor about it alone. That actor compares only what `AuthorizedRead::fields()` lets the caller read. A taken answer and every scenario's text stay as they were, and 49-read-door is unchanged.
 
-## 112. A route on the kernel's list was an undeclared route for a handle it couldn't read
+## 116. A route on the kernel's list was an undeclared route for a handle it couldn't read
 
 - **Scenario:** `an_app_is_described_from_what_it_serves`, every seed of 200 on main.
 - **Found at:** 22328ea60, which added `POST /apps/{app}/vault/{handle}`.
 - **Wrong:** `route.rs` read the vault handle with `Name::parse` while it parsed the path, so a segment that can be no name made the whole path an undeclared route, answered before any credential was read. The scenario sends each route on the kernel's list with the parts it can't fill left in, and `{handle}` is one, so a listed route said it wasn't there.
 - **Where:** our code.
 - **Fixed:** 19f2a4962: the route takes the segment as it came, and a verified caller hears `no_such` of a handle that can be no name, as the platform log says of one no app declares. `checks/44-vault-runs` holds it over real HTTP, beside another tenant's person kept out. Part 2's finding 103 reads the same failure as the scenario's, since it fills no `{handle}`. The lead ruled it the route's: a route on the list answers as declared whatever its segment holds. With this the scenario passes as it is written.
+
+## 117. A refusal written to a caller still sending was lost to the connection's reset
+
+- **Scenario:** `a_body_past_its_cap_is_heard_refused`, seeds 0 to 3 at f9330504, once the simulator's connections reset as a real stack does. Found first by `checks/44-listener`, whose case of a body past its cap heard `000` where it should have heard 413, at e7ed3043c. So DST reproduced this and did not find it.
+- **Found at:** e7ed3043c, by `checks/44-listener`.
+- **Wrong:** a request whose head declares a body past `REQUEST_BODY` is refused as soon as its head is read, with its caller still sending. The listener wrote the 413 and closed at once. A close with the caller's bytes unread, or with more of them on the way, resets the connection, and a caller that hadn't yet read the answer lost it. A real client would see this too, so the bug was the listener's, and not the check's. The busy line decision 155 gives a connection past `REQUESTS_AT_ONCE` was lost the same way, since it was written with the caller's request unread.
+- **Where:** our code, `take_connections` and `one_request` in `crates/temper-io/src/listen.rs`.
+- **Fixed:** 345e24e9, on `work/listen-seam` until it lands. After a refusal, the listener ends its writing, and reads and drops what keeps coming until the caller closes or the request's deadline passes, and only then closes. Past the cap, it reads without waiting what has already come before it closes. A caller still sending at that moment can still be reset, which `docs/NOT-WIRED.md` says.
 
 # Part 2: bugs in the DST harness itself
 
@@ -580,7 +588,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 22328ea6, which lists `POST /apps/{app}/vault/{handle}` in `KERNEL_ROUTES`, read from the code; seen failing at the three commits above.
 - **Wrong:** the scenario asks each listed route with its placeholders filled, and fills `{tenant}`, `{app}`, `{proposal}`, `{owner}` and `{readable}`, not `{handle}`. So it asks for a vault key named `{handle}`, which `Name::parse` in `post_route` refuses, and reads the route as undeclared though it is declared. The route is not wrong. Whether this scenario fails in the gate's dst part was not looked up.
 - **Where:** the scenario, `scenarios/read/api-and-install/an_app_is_described_from_what_it_serves.rs`, which only its writer may edit.
-- **Fixed:** by finding 112's route change (19f2a4962), which the lead ruled the route's, not the scenario's: a listed route answers as declared whatever its segment holds, so the scenario passes as it is written.
+- **Fixed:** by finding 116's route change (19f2a4962), which the lead ruled the route's, not the scenario's: a listed route answers as declared whatever its segment holds, so the scenario passes as it is written.
 
 ## 104. A scenario wrote a number with a leading zero and expected it taken
 

@@ -16,9 +16,11 @@
 //! - the way in is one file of the I/O crate, since the crate graph keeps `std::net` there and this entry
 //!   speaks only of connections out. It may say `std::net` and `TcpStream`, what a listener hands over,
 //!   and no other socket; a crate that serves calls it, and needs no `net` path to;
-//! - the real network does what it is asked: `open` hands on the protection it was given, the first thing
-//!   `open_socket` does is act on TLS, word for word, and its one dial comes after that. The simulator
-//!   swaps in its own network, so no scenario can ever see these lines;
+//! - the real network does what it is asked: `open` hands the address and the deadline to `open_socket`, word
+//!   for word, and that dials once. It puts nothing on a connection: TLS is the client's, which every `https`
+//!   target gets on the connection that reached the address checked, through `guarded` and `guard_of`, held word
+//!   for word with `connect`, so the simulator runs it too (decision 143, item 12). No kernel file says
+//!   `dangerous`, the one word rustls has for replacing its check of a certificate;
 //! - the egress crate hands the boundary to no one, and hands the client on under no other path, so no
 //!   other crate can get the one from there and the rule for modules can follow the other;
 //! - the client has one parse, one connect check and one place that dials. A request needs a target,
@@ -90,13 +92,13 @@ const SOCKETS: [&str; 9] = [
 ];
 /// What the boundary keeps to itself and the client: the real network.
 const REAL_NETWORK: &str = "OsNetwork";
-/// All the real network's `open` says: it hands on the protection it was given, so no `https` reaches the
-/// socket as something else.
-const REAL_OPEN: &str = "{ Box :: pin ( ready ( open_socket ( address , protection , within ) ) ) }";
-/// What `open_socket` does first. No scenario runs the real network, so these words are all that stand
-/// between `https` and the wire in clear. Whoever builds TLS replaces them with what the arm then does,
-/// in the same change, and the arm stays held.
-const TLS_ARM: &str = "if let Protection :: Tls { . . } = protection { return Err ( NetError :: NoTls ) ; }";
+/// All the real network's `open` says: it dials the address it was given, within the deadline it was given.
+const REAL_OPEN: &str = "{ Box :: pin ( ready ( open_socket ( address , within ) ) ) }";
+/// How rustls names what replaces its check of a server's certificate, which no kernel file may say.
+const UNCHECKED: &str = "dangerous";
+/// The client's TLS stream, the one type in the file besides Client with a `send`, and all that `send` may say.
+const TLS_STREAM: &str = "Guarded";
+const TLS_SEND: &str = "{ Box :: pin ( self . sealed ( bytes , within ) ) }";
 /// The names a `TcpStream` dials by. The boundary says one of them, once, and in `open_socket`.
 const DIALS: [&str; 2] = ["connect", "connect_timeout"];
 /// How the compiler names those, which it refuses everywhere but the boundary.
@@ -112,11 +114,11 @@ const NETWORK_FOR_GUESTS_PACKAGE: &str = "wasmtime-wasi";
 const CLIENT_FUNCTIONS: [&str; 3] = ["on_this_host", "over", "send"];
 /// The boundary's own names, which the egress crate may not hand on.
 const BOUNDARY_NAMES: [&str; 7] = [
+    "CertificateRefused",
     "NetError",
     "Network",
     "OsNetwork",
     "Pending",
-    "Protection",
     "Stream",
     "temper_io",
 ];
@@ -136,9 +138,9 @@ const NETWORK_PROGRAMS: [&str; 9] = ["curl", "ftp", "nc", "ncat", "scp", "socat"
 const HELD: &str = "checks/one-way-out/held.rs";
 /// The module of the one parse, held whole.
 const HELD_MODULE: &str = "target";
-/// The one connect check, each function held whole. What each is made of says what it is only as a whole:
-/// a word found anywhere in one can't tell whether it always runs.
-const HELD_FUNCTIONS: [&str; 3] = ["connect", "check_address", "is_same_place"];
+/// The one connect check and the TLS it puts on `https`, each function held whole. What each is made of says
+/// what it is only as a whole: a word found anywhere in one can't tell whether it always runs.
+const HELD_FUNCTIONS: [&str; 5] = ["connect", "check_address", "is_same_place", "guarded", "guard_of"];
 /// A request's fields. A path of its own would reach the wire past the parse.
 const REQUEST_FIELDS: [&str; 4] = ["method", "target", "headers", "body"];
 /// A word that says what the kernel has none of.
@@ -309,6 +311,7 @@ fn every_file_of(root: &Path, member: &Crate, clients: &[String]) -> Vec<String>
         found.extend(names_no_other_client(tokens, clients));
         found.extend(no_way_to_a_socket(&file, tokens));
         found.extend(no_way_to_the_boundary(member, tokens));
+        found.extend(no_unchecked_tls(tokens));
         if member.name == DOOR {
             found.extend(hands_on_nothing(tokens));
             found.extend(one_target_type(&file, tokens));
@@ -319,6 +322,21 @@ fn every_file_of(root: &Path, member: &Crate, clients: &[String]) -> Vec<String>
         broken.extend(found.into_iter().map(|line| format!("{file}: {line}")));
     }
     broken
+}
+
+/// rustls replaces its check of a server's certificate only through `dangerous`, so a kernel file that says it
+/// could turn TLS's check off for some call.
+fn no_unchecked_tls(tokens: &[String]) -> Vec<String> {
+    let says = tokens
+        .iter()
+        .any(|token| token.to_ascii_lowercase().contains(UNCHECKED));
+    if says {
+        vec![format!(
+            "it says `{UNCHECKED}`, rustls's way to replace its check of a certificate"
+        )]
+    } else {
+        Vec::new()
+    }
 }
 
 // ---- no second client ----
@@ -642,7 +660,9 @@ fn without_odata_names(file: &str, source: &str) -> String {
     if file != ODATA_FILE {
         return source.to_string();
     }
-    ODATA_NAMES.iter().fold(source.to_string(), |text, name| text.replace(name, ""))
+    ODATA_NAMES
+        .iter()
+        .fold(source.to_string(), |text, name| text.replace(name, ""))
 }
 
 fn no_service(tokens: &[String], source: &str) -> Vec<String> {
@@ -764,6 +784,7 @@ fn the_client(root: &Path) -> Vec<String> {
             .into_iter()
             .map(|line| format!("{CLIENT}: {line}")),
     );
+    broken.extend(one_way_to_send_refuses());
     let held = tokens_of(root, HELD, &mut broken);
     broken.extend(
         held_word_for_word(&client, &held)
@@ -779,38 +800,87 @@ fn declares_module(tokens: &[String], name: &str) -> bool {
         .any(|three| three[0] == "mod" && three[1] == name && three[2] == ";")
 }
 
-/// `connect` asks for TLS on every `https` target. This holds the other side of that: what it asked for
-/// reaches the socket, and the socket acts on it before it dials.
+/// `connect` dials the address it checked, and puts TLS on every `https` connection itself. This holds the
+/// other side of that: the real network dials what it was given, from one place.
 fn the_real_network(tokens: &[String]) -> Vec<String> {
     let mut broken = Vec::new();
     let real = body_of(tokens, "for", REAL_NETWORK).unwrap_or_default();
     match function(real, "open").as_slice() {
         [(_, _, body)] if says(body, REAL_OPEN) => {}
         _ => broken.push(format!(
-            "{REAL_NETWORK}'s open does not say `{REAL_OPEN}`, so https may not reach the socket as https"
+            "{REAL_NETWORK}'s open does not say `{REAL_OPEN}`, so it may dial what the client did not check"
         )),
     }
     if tokens.iter().filter(|token| *token == "open_socket").count() != 2 {
-        broken.push("open_socket is reached from somewhere but open, which can tell it another protection".to_string());
+        broken.push("open_socket is reached from somewhere but open, which can tell it another address".to_string());
     }
     let sockets = function(tokens, "open_socket");
     let [(_, _, body)] = sockets.as_slice() else {
         broken.push(format!("{} open_socket functions; the boundary has one", sockets.len()));
         return broken;
     };
-    // Past the opening brace.
-    let first = body.get(1..=TLS_ARM.split_whitespace().count()).unwrap_or_default();
-    if !says(first, TLS_ARM) {
-        broken.push(format!(
-            "open_socket does not start with `{TLS_ARM}`, so https can go out in clear"
-        ));
-    }
     let dials = |tokens: &[String]| {
         let named = tokens.iter().filter(|token| DIALS.contains(&token.as_str()));
         named.count()
     };
     if dials(tokens) != 1 || dials(body) != 1 {
-        broken.push("the boundary dials from one place, in open_socket, after it acts on TLS".to_string());
+        broken.push("the boundary dials from one place, in open_socket".to_string());
+    }
+    broken
+}
+
+/// The client's one `send`, in its own impl, goes through `connect`. The one other `fn send` the file may hold is the TLS
+/// stream's, the `Stream` method of the connection `connect` already made, held to its words: it seals what it is given
+/// onto that connection (the lead's reading of decision 138, item 7). Any other is a second way to send.
+fn one_way_to_send(tokens: &[String]) -> Vec<String> {
+    let mut broken = Vec::new();
+    let client = body_of(tokens, "impl", "Client").unwrap_or_default();
+    let sends = function(client, "send");
+    match sends.as_slice() {
+        [(_, _, body)] if calls(body, "connect") == 1 => {}
+        [_] => broken.push("send does not go through connect".to_string()),
+        _ => broken.push(format!("{} send functions on Client; the client has one", sends.len())),
+    }
+    let stream = body_of(tokens, "for", TLS_STREAM).unwrap_or_default();
+    let sealed = matches!(function(stream, "send").as_slice(), [(_, _, body)] if says(body, TLS_SEND));
+    let all = function(tokens, "send").len();
+    if all != 2 || !sealed {
+        broken.push(format!(
+            "{all} send functions in all: the client's, and {TLS_STREAM}'s, which says `{TLS_SEND}`, and no other"
+        ));
+    }
+    broken
+}
+
+/// What `one_way_to_send` refuses, on files made up for it: a third `send`, and a TLS stream's `send` that says anything
+/// but what it is held to. The client's own shape passes.
+fn one_way_to_send_refuses() -> Vec<String> {
+    let client = "impl Client { pub async fn send(&self) { self.connect().await; } }";
+    let stream = |body: &str| {
+        format!(
+            "impl Stream for {TLS_STREAM} {{ fn send<'a>(&'a mut self, bytes: &'a [u8], within: Milliseconds) -> Pending<'a, ()> {body} }}"
+        )
+    };
+    let held = stream(TLS_SEND);
+    let cases = [
+        ("the client's own shape", format!("{client} {held}"), true),
+        ("a third send", format!("{client} {held} fn send() {{}}"), false),
+        (
+            "a TLS stream's send that skips sealing",
+            format!("{client} {}", stream("{ self.stream.send(bytes, within) }")),
+            false,
+        ),
+        ("no TLS stream's send", client.to_string(), false),
+    ];
+    let mut broken = Vec::new();
+    for (what, text, passes) in cases {
+        let refused = !one_way_to_send(&scan(&text).tokens).is_empty();
+        if refused == passes {
+            broken.push(format!(
+                "one_way_to_send says {} of {what}",
+                if refused { "no" } else { "yes" }
+            ));
+        }
     }
     broken
 }
@@ -894,12 +964,7 @@ fn one_door_in_the_client(tokens: &[String]) -> Vec<String> {
 
     broken.extend(what_the_client_offers(tokens));
 
-    let sends = function(tokens, "send");
-    match sends.as_slice() {
-        [(_, _, body)] if calls(body, "connect") == 1 => {}
-        [_] => broken.push("send does not go through connect".to_string()),
-        _ => broken.push(format!("{} send functions; the client has one", sends.len())),
-    }
+    broken.extend(one_way_to_send(tokens));
     broken
 }
 
