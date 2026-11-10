@@ -5,7 +5,10 @@
 //! makes the component from the interface generated here, so admission holds no compiled module and reads none back.
 //!
 //! The author writes `pub fn call(input: Input) -> Option<Answer>` with the proofs it needs, and sees `Input`, `Answer`,
-//! `String`, `Vec` and `debug_message`. It is `Input` and `Answer` that come from the contract.
+//! `String`, `Vec` and `debug_message`. It is `Input` and `Answer` that come from the contract. The author of a calling
+//! module sees `door_call(request: DoorRequest) -> DoorReply` too, the door's one call function (S-MODULE-11), whose request
+//! names one of the destinations its contract declares as a `DoorDestination`, and whose reply, answered, failed, refused or
+//! unknown, Verus takes as any value of its type, so every arm is proved (S-MODULE-08).
 
 use std::collections::BTreeSet;
 
@@ -410,16 +413,68 @@ struct Interface {
     input: Shape,
     answer: Shape,
     declared: Vec<Declared>,
+    /// A calling module imports the door's one call function, whose types `declared` holds.
+    calls: bool,
+}
+
+/// The door's one call function's types, the kernel's one form for every calling module with only its destinations
+/// taken from its contract, as `temper_wasm::door` reads them. No contract's own type can be named so, since each is
+/// named from `Input` or `Answer`.
+fn door_types(destinations: &[Name]) -> Vec<Declared> {
+    let no_payload = |cases: &[&str]| cases.iter().map(|case| (case.to_string(), None)).collect();
+    vec![
+        Declared::Sum {
+            name: "DoorDestination".to_string(),
+            cases: destinations.iter().map(|one| (one.as_str().to_string(), None)).collect(),
+        },
+        Declared::Sum {
+            name: "DoorMethod".to_string(),
+            cases: no_payload(&["Get", "Head", "Post", "Put", "Patch", "Delete"]),
+        },
+        Declared::Record {
+            name: "DoorRequest".to_string(),
+            fields: vec![
+                ("destination".to_string(), Shape::Sum("DoorDestination".to_string())),
+                ("method".to_string(), Shape::Sum("DoorMethod".to_string())),
+                ("path".to_string(), Shape::Text),
+                (
+                    "headers".to_string(),
+                    Shape::List(Box::new(Shape::Pair(Box::new(Shape::Text), Box::new(Shape::Text)))),
+                ),
+                ("body".to_string(), Shape::Text),
+            ],
+        },
+        Declared::Record {
+            name: "DoorAnswer".to_string(),
+            fields: vec![("status".to_string(), Shape::Unsigned), ("body".to_string(), Shape::Text)],
+        },
+        Declared::Sum {
+            name: "DoorReply".to_string(),
+            cases: vec![
+                ("Answered".to_string(), Some(Shape::Record("DoorAnswer".to_string()))),
+                ("Failed".to_string(), Some(Shape::Unsigned)),
+                ("Refused".to_string(), None),
+                ("Unknown".to_string(), None),
+            ],
+        },
+    ]
 }
 
 impl Interface {
     fn of(contract: &ModuleContract) -> Result<Interface, ModuleStepFailed> {
-        if let ModuleForm::Calling { .. } = contract.form {
-            return Err(ModuleStepFailed::NoForm(
-                "a calling module has no generated door function yet (S-MODULE-11)".to_string(),
-            ));
-        }
         let mut declared = Vec::new();
+        let calls = match &contract.form {
+            ModuleForm::Pure => false,
+            ModuleForm::Calling { destinations } => {
+                if destinations.is_empty() {
+                    return Err(ModuleStepFailed::NoForm(
+                        "a calling module declares no destination to call".to_string(),
+                    ));
+                }
+                declared.extend(door_types(destinations));
+                true
+            }
+        };
         let input = shape_of(
             &contract.input,
             &["Input"],
@@ -438,6 +493,7 @@ impl Interface {
             input,
             answer,
             declared,
+            calls,
         })
     }
 
@@ -498,6 +554,9 @@ impl Interface {
                     text.push_str(&format!("  variant {} {{ {} }}\n", wit_name(name), held.join(", ")));
                 }
             }
+        }
+        if self.calls {
+            text.push_str("  import door-call: func(request: %door-request) -> %door-reply;\n");
         }
         text.push_str(&format!(
             "  export call: func(input: {}) -> option<{}>;\n}}\n",
@@ -871,6 +930,60 @@ const PROOF_PRELUDE: &str = r#"#[verifier::external_body]
 pub fn debug_message(message: &[u8]) -> (kept: bool) { false }
 "#;
 
+/// What Verus reads around a calling module besides: the door's one call function, the one trusted spec S-MODULE-08 names
+/// beside the trusted list's. It promises nothing of its reply, so what the module does with it is proved for any reply
+/// of its type, every arm included.
+const DOOR_PRELUDE: &str = r#"#[verifier::external_body]
+pub fn door_call(request: DoorRequest) -> (reply: DoorReply) { DoorReply::Unknown }
+"#;
+
+/// What every built calling module holds besides, outside module source: the door's one call function, as the canonical
+/// ABI lowers its request flat, eight values, and lifts its reply from where the host wrote it. A variant of no payload
+/// crosses as its case's byte, and a list as where its items are and how many.
+const CALLING_RUNTIME: &str = r#"#[link(wasm_import_module = "$root")]
+unsafe extern "C" {
+    #[link_name = "door-call"]
+    fn the_door_call(
+        destination: i32,
+        method: i32,
+        path: *const u8,
+        path_length: usize,
+        headers: *const u8,
+        headers_length: usize,
+        body: *const u8,
+        body_length: usize,
+        reply: *mut u8,
+    );
+}
+
+/// The door's one call function: one call of this run through the one door, journaled before it is sent and again when it
+/// ends, and its reply as the run's journal holds it.
+pub fn door_call(request: DoorRequest) -> DoorReply {
+    unsafe {
+        let DoorRequest { destination, method, path, headers, body } = request;
+        let case = take_room(2, 1);
+        destination.store(case);
+        method.store(case.add(1));
+        let items = take_room(8, 4);
+        headers.store(items);
+        let (path, body) = (core::mem::ManuallyDrop::new(path), core::mem::ManuallyDrop::new(body));
+        let reply = take_room(<DoorReply as Crosses>::SIZE, <DoorReply as Crosses>::ALIGN);
+        the_door_call(
+            *case as i32,
+            *case.add(1) as i32,
+            path.as_ptr(),
+            path.len(),
+            (items as *const u32).read() as *const u8,
+            (items.add(4) as *const u32).read() as usize,
+            body.as_ptr(),
+            body.len(),
+            reply,
+        );
+        <DoorReply as Crosses>::load(reply)
+    }
+}
+"#;
+
 /// The source's own place, the same in both files, so what Verus proved is what rustc builds.
 fn module_source_text(source: &str) -> String {
     format!("pub mod module_source {{\nuse super::*;\n{source}\n}}\n")
@@ -904,8 +1017,9 @@ pub fn proof_file(contract: &ModuleContract, source: &str) -> Result<String, Mod
         return Err(why);
     }
     let interface = Interface::of(contract)?;
+    let door = if interface.calls { DOOR_PRELUDE } else { "" };
     Ok(format!(
-        "#![allow(unused, non_camel_case_types, non_snake_case)]\nuse vstd::prelude::*;\nverus! {{\n{}{PROOF_PRELUDE}{}{}}}\n",
+        "#![allow(unused, non_camel_case_types, non_snake_case)]\nuse vstd::prelude::*;\nverus! {{\n{}{PROOF_PRELUDE}{door}{}{}}}\n",
         interface.rust_types()?,
         module_source_text(source),
         the_obligation(contract)?,
@@ -918,8 +1032,9 @@ pub fn build_file(contract: &ModuleContract, source: &str) -> Result<String, Mod
         return Err(why);
     }
     let interface = Interface::of(contract)?;
+    let door = if interface.calls { CALLING_RUNTIME } else { "" };
     Ok(format!(
-        "{BUILD_RUNTIME}verus! {{\n{}{}}}\n{}{}",
+        "{BUILD_RUNTIME}verus! {{\n{}{}}}\n{}{door}{}",
         interface.rust_types()?,
         module_source_text(source),
         interface.crossings()?,

@@ -1038,7 +1038,7 @@ mod outside {
     use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
     use temper_ir::values::{Name, Value};
     use temper_kernel::control::CONTROL_ACTOR;
-    use temper_kernel::module_call::{FailedCall, ModuleEnded};
+    use temper_kernel::module_call::{FailedCall, ModuleDoor, ModuleEnded, RunStopped};
     use temper_kernel::platform::PlatformMachine;
     use temper_kernel::scope::{AppScope, ScopeHandle, ScopedMap};
     use temper_kernel::seal::KeyBytes;
@@ -1127,11 +1127,17 @@ mod outside {
         /// This node has no way yet to keep an actor loaded, so the wake-up behind what is pending brings it back.
         fn keep_loaded(&self, _actor: &str, _keep: bool) {}
 
-        /// A call reaches the modules of its actor's own app, or none, and fails as one that could not be made.
-        fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value) -> Running<'a> {
-            let (modules, module, input) = (self.modules.clone(), module.clone(), input.clone());
-            let actor = actor.to_owned();
-            Box::pin(on_a_thread(move || modules.run(&actor, &module, &input)))
+        /// A call reaches the modules of its actor's own app, or none, and fails as one that could not be made. A calling
+        /// module's run goes on its thread to the end, waiting there on each door call.
+        fn run_module<'a>(
+            &'a self,
+            actor: &'a str,
+            module: &'a Name,
+            input: &'a Value,
+            door: Box<dyn ModuleDoor>,
+        ) -> Running<'a> {
+            let going = self.modules.run(actor, module, input, door);
+            Box::pin(on_a_thread(move || run_here(going)))
         }
     }
 
@@ -1145,13 +1151,20 @@ mod outside {
 
     impl ModulesHere {
         /// A call of a module of this actor's own app, or of none, which fails as a call that could not be made.
-        fn run(&self, actor: &str, module: &Name, input: &Value) -> (ModuleEnded, Count) {
-            match (self.app_of)(actor).and_then(|app| self.held.get(&app)) {
-                Some(modules) => modules.run(module, input),
-                None => (ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0)),
-            }
+        fn run(&self, actor: &str, module: &Name, input: &Value, door: Box<dyn ModuleDoor>) -> Ran {
+            let (held, app) = (Arc::clone(&self.held), (self.app_of)(actor));
+            let (module, input) = (module.clone(), input.clone());
+            Box::pin(async move {
+                match app.as_ref().and_then(|app| held.get(app)) {
+                    Some(modules) => modules.run(&module, &input, door).await,
+                    None => Ok((ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0))),
+                }
+            })
         }
     }
+
+    /// A module call or a calling module's run under way, which owns all it reads.
+    type Ran = Pin<Box<dyn Future<Output = Result<(ModuleEnded, Count), RunStopped>> + Send>>;
 
     /// One app's outside work: every name of it starts with its prefix.
     struct AppsWork {

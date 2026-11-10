@@ -14,7 +14,7 @@ use temper_egress::effects::{DoorCall, DoorCalling};
 use temper_host::node_task::{AskFailed, Asking, NodeSeam, NodeWork, Running, Waiting};
 use temper_ir::limits::{Count, Milliseconds};
 use temper_ir::values::{Name, Value};
-use temper_kernel::module_call::{FailedCall, ModuleEnded};
+use temper_kernel::module_call::{FailedCall, ModuleDoor, ModuleEnded};
 use temper_kernel::scope::{RunningScope, ScopedMap, mint_running};
 use temper_wasm::AppModules;
 use temperd_dst::Schedule;
@@ -114,23 +114,31 @@ impl NodeSeam for Seam {
 
     /// The real host on the real engine, here and now: its units are the engine's and no clock reads them, so a seed runs the
     /// same call the same. A simulated node ticks no deadline, and stops a call by its instructions alone.
-    fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value) -> Running<'a> {
+    /// A calling module's run goes on here too, its fiber waiting on each door call as the seed's schedule answers the asks
+    /// it makes, and its instance kept meanwhile.
+    fn run_module<'a>(
+        &'a self,
+        actor: &'a str,
+        module: &'a Name,
+        input: &'a Value,
+        door: Box<dyn ModuleDoor>,
+    ) -> Running<'a> {
         Box::pin(async move {
             let held = match mint_running(actor) {
                 Ok(RunningScope::Actor(scope)) => self.modules.0.get(&scope.app()),
                 _ => None,
             };
-            let (ended, instructions) = held
-                .map_or((ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0)), |modules| {
-                    modules.run(module, input)
-                });
+            let ran = match held {
+                Some(modules) => modules.run(module, input, door).await,
+                None => Ok((ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0))),
+            };
             self.desk().runs.push(ModuleRun {
                 node: self.node,
                 actor: actor.to_owned(),
                 module: module.clone(),
-                ran: !matches!(ended, ModuleEnded::Refused(_)),
+                ran: !matches!(ran, Ok((ModuleEnded::Refused(_), _))),
             });
-            (ended, instructions)
+            ran
         })
     }
 }

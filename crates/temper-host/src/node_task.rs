@@ -19,7 +19,7 @@ use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard}
 use temper_ir::limits::{Count, EFFECT_JOURNAL_ASKS, Milliseconds};
 use temper_ir::values::{Name, Value};
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
-use temper_kernel::module_call::ModuleEnded;
+use temper_kernel::module_call::{DoorAsking, DoorGoAhead, DoorHeard, DoorRequest, ModuleDoor, ModuleEnded, RunStopped};
 
 /// An ask that found no answer. What it did is not known, so nothing reads it as having happened or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,8 +29,8 @@ pub struct AskFailed;
 pub type Asking<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>, AskFailed>> + Send + 'a>>;
 /// A wait still under way.
 pub type Waiting<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
-/// A module call still under way, which comes to how it ended and what it ran.
-pub type Running<'a> = Pin<Box<dyn Future<Output = (ModuleEnded, Count)> + Send + 'a>>;
+/// A module call still under way, which comes to how it ended and what it ran, or, for a calling module's run, to its stop.
+pub type Running<'a> = Pin<Box<dyn Future<Output = Result<(ModuleEnded, Count), RunStopped>> + Send + 'a>>;
 
 /// What a node's outside work needs of the node it runs on. Each is at the I/O boundary.
 pub trait NodeSeam: Send + Sync {
@@ -50,8 +50,9 @@ pub trait NodeSeam: Send + Sync {
     fn send(&self, call: DoorCall) -> DoorCalling<'_>;
     /// Runs one call of this actor's app's module on what its asking commit stored, in a fresh instance, inside its limits
     /// (S-MODULE-04, S-MODULE-05, S-MODULE-09). A call can take as long as its deadline, so a node whose handlers it would hold
-    /// up runs it on a thread of its own.
-    fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value) -> Running<'a>;
+    /// up runs it on a thread of its own. A calling module's run makes its door calls through `door` (S-MODULE-11).
+    fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value, door: Box<dyn ModuleDoor>)
+    -> Running<'a>;
 }
 
 /// One step of one record's effect under way. A step that loses its way ends, and the next look finds where that
@@ -179,7 +180,12 @@ async fn ask_again(seam: &dyn NodeSeam, actor: &str, asked: &EffectAsk) -> Resul
 
 /// Takes one step of one record's work: closes a start no task here is running, begins an attempt, asks a status
 /// query, or runs a module call.
-async fn one_step(seam: &dyn NodeSeam, actor: &str, work: EffectWork, epoch: u64) -> Result<Vec<u8>, AskFailed> {
+async fn one_step<S: NodeSeam + Clone + 'static>(
+    seam: &S,
+    actor: &str,
+    work: EffectWork,
+    epoch: u64,
+) -> Result<Vec<u8>, AskFailed> {
     match work {
         EffectWork::Later => Ok(Vec::new()),
         EffectWork::Close { key, attempt } => close(seam, actor, key, (attempt, epoch)).await,
@@ -201,16 +207,80 @@ async fn one_step(seam: &dyn NodeSeam, actor: &str, work: EffectWork, epoch: u64
             };
             ask_again(seam, actor, &asked).await
         }
-        EffectWork::RunModule { key, module, input } => {
-            let (ended, instructions) = seam.run_module(actor, &module, &input).await;
-            let asked = EffectAsk::ModuleEnded {
-                key,
-                module,
-                ended,
+        EffectWork::RunModule { key, module, input } => run_module(seam.clone(), actor, (key, module, input), epoch).await,
+    }
+}
+
+/// Runs one module call, or one calling module's run, and journals how it ended. A run told not to go on journals nothing,
+/// since what it came to is what its journal says already, or what a later life of it finds there.
+async fn run_module<S: NodeSeam + Clone + 'static>(
+    seam: S,
+    actor: &str,
+    (key, module, input): (String, Name, Value),
+    epoch: u64,
+) -> Result<Vec<u8>, AskFailed> {
+    let door = Box::new(RunsDoor {
+        seam: seam.clone(),
+        actor: actor.to_owned(),
+        key: key.clone(),
+        epoch,
+    });
+    let Ok((ended, instructions)) = seam.run_module(actor, &module, &input, door).await else {
+        return Ok(Vec::new());
+    };
+    let asked = EffectAsk::ModuleEnded {
+        key,
+        module,
+        ended,
+        instructions,
+    };
+    ask_again(&seam, actor, &asked).await
+}
+
+/// A calling module's run's way to the door (S-MODULE-11): each call asks its actor through the seam, and the gated reply
+/// is what the module is handed, a journaled reply, the go-ahead for a start journaled now, or a stop. On a go-ahead it sends
+/// that call, once, through the node's one door, held to its destination's deadline, and journals how it ended, which is
+/// what the module gets. A start's ask is asked once: one whose answer is lost leaves a start this life can't tell from a
+/// later one's, so the run stops here, and the next life finds that call with no end and it ends unknown, never sent again.
+struct RunsDoor<S> {
+    seam: S,
+    actor: String,
+    key: String,
+    epoch: u64,
+}
+
+impl<S: NodeSeam + Clone + 'static> ModuleDoor for RunsDoor<S> {
+    fn call(&mut self, place: u32, request: DoorRequest, instructions: Count) -> DoorAsking<'_> {
+        Box::pin(async move {
+            let asked = EffectAsk::DoorCall {
+                key: self.key.clone(),
+                place,
+                request: request.clone(),
+                epoch: self.epoch,
                 instructions,
             };
-            ask_again(seam, actor, &asked).await
-        }
+            let body = asked.to_bytes().map_err(|_| RunStopped)?;
+            let said = self.seam.ask(&self.actor, body).await.map_err(|_| RunStopped)?;
+            let (key, deadline) = match DoorGoAhead::from_bytes(&said).map_err(|_| RunStopped)? {
+                DoorGoAhead::Reply(reply) => return Ok(reply),
+                DoorGoAhead::Stop => return Err(RunStopped),
+                DoorGoAhead::Send { key, deadline } => (key, deadline),
+            };
+            let heard = match DoorCall::of_module_call(&request, &key) {
+                Some(call) => DoorCall::heard_by_a_module(self.seam.send(call), self.seam.after(deadline)).await,
+                None => DoorHeard::Refused,
+            };
+            let ended = EffectAsk::DoorEnded {
+                key: self.key.clone(),
+                place,
+                heard,
+            };
+            let said = ask_again(&self.seam, &self.actor, &ended).await.map_err(|_| RunStopped)?;
+            match DoorGoAhead::from_bytes(&said).map_err(|_| RunStopped)? {
+                DoorGoAhead::Reply(reply) => Ok(reply),
+                DoorGoAhead::Send { .. } | DoorGoAhead::Stop => Err(RunStopped),
+            }
+        })
     }
 }
 
