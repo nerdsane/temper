@@ -1,6 +1,6 @@
 # Results of the entity-groups-held model
 
-10 November 2026, one thread for each search, under a 10G address-space cap, by plain ssh since every run slot in the pool was taken. The searches and races ran on workspace temper-v2-10 at `0d1207904`, and the plants on temper-v2-4 at `af2f8242e`, which has the same model source. Every search below ran to its end. "holds" means the search finished with the property holding at that size; nothing here is a proof. Rows for `checks/79-models-of-the-rest` that pin each word and each state count of the three gate rows, `default`, `small` and `races`, are written, on branch `work/models-held-b-rows`, and wait for Sesh's words, since adding them modifies a check (run/LANDING.md rule 7). Until then no gate runs this model.
+10 November 2026, one thread for each search, under a 10G address-space cap, by plain ssh since every run slot in the pool was taken. The searches and races ran on workspace temper-v2-10 at `0d1207904`, and the plants on temper-v2-4 at `af2f8242e`, which has the same model source. Every search below ran to its end. "holds" means the search finished with the property holding at that size; nothing here is a proof. `checks/79-models-of-the-rest` pins each word and each state count of the three gate rows.
 
 ## Searches
 
