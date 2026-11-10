@@ -108,3 +108,13 @@ The shortest runs for the findings:
 ## Not run
 
 The pause at two records or three uploads, a failure while a sweep runs (a sweep is one step here), the control actor's own failure, and anything against code. The built sweep is on `work/files-land`, not on `main`, and nothing walks this model against it.
+
+## Plant round 3 (10 November): UR3-1 and UR3-2
+
+An independent round's plants (`plants-round-3.py`, `RESULTS-round-3.md`) found two things this model doesn't read.
+
+**UR3-1, a plant.** `a-sweep-records-its-cutoff-as-its-time` stores the cutoff a sweep listed to as the time it ran, so the sweep runs again a tick later, against S-READ-08's "at most once per window". It is not caught at any size: `at_most_one_sweep_a_window` reads `swept_early`, which the step sets from the same `last_sweep` its guard reads. Proposed: a ghost of when each sweep ran, set in `next_state` and read by `no_two_sweeps_in_one_window`. With it in, the control holds with its own state counts and the plant is caught in 7 steps at every size.
+
+**UR3-2, a reading.** `unnamed_bytes_do_not_stay_for_good` is read at the size's last tick, where time can't go on, so a sweep that takes bytes a tick after their window fails it, though SPEC (removed once the window has passed, a sweep at most once a window) allows a lag up to a window. Proposed: excuse there an object whose window ends at the last tick. With that, the tick-late sweep holds at every built-sweep size and a sweep that keeps bytes for good is still caught (9 steps at `two-records`).
+
+Not in the model yet: changing `src/` is C-11's new-beside-old question for the lead and Sesh.
