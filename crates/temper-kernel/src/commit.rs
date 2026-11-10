@@ -3272,7 +3272,10 @@ impl MoveMachine {
         });
         let mut answer = reply.to_bytes(told.as_ref())?;
         if reply.says_where_it_reads() {
-            let head = log.last_position().map(|last| head_at(last, txn)).transpose()?;
+            let head = match log.last_position() {
+                Some(last) => Some(head_at(last, txn)?),
+                None => None,
+            };
             put_bytes(&head.flatten().unwrap_or_default(), &mut answer)?;
         }
         Ok(answer)
@@ -3612,8 +3615,8 @@ impl MoveMachine {
 
 /// What a move's caller hears: its reply, and if the move is in the log, the chain head at its position (S-LOG-07).
 fn naming_its_head(reply: &MoveReply, mut answer: Vec<u8>, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-    if let MoveReply::Applied { position } | MoveReply::Replayed { position } = reply {
-        put_bytes(&head_at(*position, txn)?.unwrap_or_default(), &mut answer)?;
+    if let &(MoveReply::Applied { position } | MoveReply::Replayed { position }) = reply {
+        put_bytes(&head_at(position, txn)?.unwrap_or_default(), &mut answer)?;
     }
     Ok(answer)
 }
