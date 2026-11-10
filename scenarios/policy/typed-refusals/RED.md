@@ -58,3 +58,28 @@ scenario=a_refusal_says_nothing_its_caller_may_not_read seed=2 commit=7847f82ccf
 scenario=an_ask_files_one_decision seed=0 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 118: carol may not Hold t00000000000000000000000000000007-a00000000000000000000000000000001-t1, and was not told a refusal
 scenario=an_ask_files_one_decision seed=1 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 118: carol may not Hold t00000000000000000000000000000007-a00000000000000000000000000000001-t1, and was not told a refusal
 scenario=an_ask_files_one_decision seed=2 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 120: carol may not Hold t00000000000000000000000000000007-a00000000000000000000000000000001-t1, and was not told a refusal
+
+## Red again, under the LetThrough names (decision 157, 20)
+
+Four of these scenarios' own files and `desk.rs` moved from `Passes` and `WouldPass` to `LetThrough` and `WouldLetThrough`, the names Sesh let stand (decision 157, item 20), with nothing they assert changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished as 7847f82c had it: no move commits and no read finds anything. `an_ask_files_one_decision`'s own file did not change, and it ran with them.
+
+scenario=a_forbid_names_its_statement seed=0 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 46: bob moving Open on t1 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_forbid_names_its_statement seed=1 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 46: bob moving Open on t1 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_forbid_names_its_statement seed=2 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 46: bob moving Open on t1 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_forbid_names_its_statement seed=3 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 46: bob moving Open on t1 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=no_statement_says_who_would_pass seed=0 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 46: bob moving Open on t763 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=no_statement_says_who_would_pass seed=1 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 46: bob moving Open on t921 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=no_statement_says_who_would_pass seed=2 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 46: bob moving Open on t263 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=no_statement_says_who_would_pass seed=3 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 46: bob moving Open on t925 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_state_and_a_guard_say_what_would_pass seed=0 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 46: bob moving Open on t496 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_state_and_a_guard_say_what_would_pass seed=1 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 46: bob moving Open on t369 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_state_and_a_guard_say_what_would_pass seed=2 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 46: bob moving Open on t37 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_state_and_a_guard_say_what_would_pass seed=3 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 46: bob moving Open on t152 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_refusal_says_nothing_its_caller_may_not_read seed=0 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 76: bob moving Open on t0 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_refusal_says_nothing_its_caller_may_not_read seed=1 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 76: bob moving Open on t0 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_refusal_says_nothing_its_caller_may_not_read seed=2 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 78: bob moving Open on t0 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_refusal_says_nothing_its_caller_may_not_read seed=3 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 76: bob moving Open on t0 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=an_ask_files_one_decision seed=0 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 118: carol may not Hold t00000000000000000000000000000007-a00000000000000000000000000000001-t1, and was not told a refusal
+scenario=an_ask_files_one_decision seed=1 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 118: carol may not Hold t00000000000000000000000000000007-a00000000000000000000000000000001-t1, and was not told a refusal
+scenario=an_ask_files_one_decision seed=2 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 120: carol may not Hold t00000000000000000000000000000007-a00000000000000000000000000000001-t1, and was not told a refusal
+scenario=an_ask_files_one_decision seed=3 commit=6975913207c775f7d33623b98152c3f0f62a1bd5 assertion=transition 118: carol may not Hold t00000000000000000000000000000007-a00000000000000000000000000000001-t1, and was not told a refusal
