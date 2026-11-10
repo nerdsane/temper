@@ -8,6 +8,9 @@
 //! the listener read is handed to the scenario to answer, by whatever path it answers by, and the listener writes
 //! that answer back.
 //!
+//! It resets a connection as a real stack does: a close with what the caller sent still unread, or a byte from the
+//! caller after the close, resets it, and the caller loses what it hadn't yet read of what was written back.
+//!
 //! Its faults come from the seed: what a caller sent arrives in pieces of a size the seed picks.
 
 use std::collections::{BTreeMap, VecDeque};
@@ -37,7 +40,18 @@ struct Call {
     caller_closed: bool,
     /// What the listener wrote back.
     heard: Vec<u8>,
+    /// The listener will write nothing more.
+    writing_finished: bool,
     listener_closed: bool,
+    /// The connection was reset, and what the listener wrote back was lost.
+    reset: bool,
+}
+
+impl Call {
+    fn reset(&mut self) {
+        self.reset = true;
+        self.heard.clear();
+    }
 }
 
 /// What the doorway holds, shared by the listener's side and the scenario's.
@@ -120,11 +134,17 @@ impl<R: Send + 'static> Doorway<R> {
         caller
     }
 
-    /// What this caller sends next.
+    /// What this caller sends next. Sent to a connection the listener has closed, it resets it.
     pub fn send(&mut self, caller: u64, bytes: &[u8]) {
         let mut door = held(&self.door);
         if let Some(call) = door.calls.get_mut(&caller) {
-            call.sent.extend(bytes.iter().copied());
+            if call.listener_closed {
+                if !bytes.is_empty() && !call.reset {
+                    call.reset();
+                }
+            } else {
+                call.sent.extend(bytes.iter().copied());
+            }
         }
         door.changes = door.changes.saturating_add(1);
     }
@@ -136,6 +156,11 @@ impl<R: Send + 'static> Doorway<R> {
             call.caller_closed = true;
         }
         door.changes = door.changes.saturating_add(1);
+    }
+
+    /// Whether this caller's connection was reset.
+    pub fn was_reset(&self, caller: u64) -> bool {
+        held(&self.door).calls.get(&caller).is_some_and(|call| call.reset)
     }
 
     /// What the listener has written back to this caller, and whether it has closed the connection.
@@ -248,7 +273,7 @@ impl<R: Send + 'static> Connection for SimConnection<R> {
         let mut door = held(&self.door);
         door.changes = door.changes.saturating_add(1);
         let sent = match door.calls.get_mut(&self.caller) {
-            Some(call) if !call.listener_closed => {
+            Some(call) if !call.listener_closed && !call.writing_finished => {
                 call.heard.extend_from_slice(bytes);
                 Ok(())
             }
@@ -257,9 +282,31 @@ impl<R: Send + 'static> Connection for SimConnection<R> {
         Box::pin(std::future::ready(sent))
     }
 
+    fn finish_writing(&mut self) {
+        let mut door = held(&self.door);
+        if let Some(call) = door.calls.get_mut(&self.caller) {
+            call.writing_finished = true;
+        }
+        door.changes = door.changes.saturating_add(1);
+    }
+
+    fn take_what_came(&mut self) -> Result<usize, Ended> {
+        let mut door = held(&self.door);
+        let taken = door.calls.get_mut(&self.caller).map_or(0, |call| {
+            let taken = call.sent.len();
+            call.sent.clear();
+            taken
+        });
+        door.changes = door.changes.saturating_add(1);
+        Ok(taken)
+    }
+
     fn close(&mut self) {
         let mut door = held(&self.door);
         if let Some(call) = door.calls.get_mut(&self.caller) {
+            if !call.sent.is_empty() && !call.reset {
+                call.reset();
+            }
             call.listener_closed = true;
         }
         door.changes = door.changes.saturating_add(1);

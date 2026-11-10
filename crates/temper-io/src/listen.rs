@@ -75,7 +75,14 @@ pub trait Connection: Send {
     /// Sends all of these bytes, within this long.
     fn send<'a>(&'a mut self, bytes: &'a [u8], within: Milliseconds) -> Waiting<'a, ()>;
 
-    /// Ends the connection both ways. It is done with.
+    /// Ends the writing side: the caller is told nothing more comes, and may go on sending.
+    fn finish_writing(&mut self);
+
+    /// Reads and drops what its caller has sent so far, waiting for nothing more. Comes back with how many bytes.
+    fn take_what_came(&mut self) -> Result<usize, Ended>;
+
+    /// Ends the connection both ways. It is done with. A caller whose bytes are still unread here, or that sends after
+    /// this, is reset, as a real stack resets it, and may lose what it hadn't yet read of the answer.
     fn close(&mut self);
 }
 
@@ -226,10 +233,8 @@ struct OsConnection {
 }
 
 impl OsConnection {
-    fn read_some(&mut self, within: Milliseconds) -> Result<Vec<u8>, Ended> {
-        if within.0 == 0 {
-            return Err(Ended::TimedOut);
-        }
+    /// Room for one read, made the first time it is needed.
+    fn room(&mut self) -> Result<(), Ended> {
         if self.chunk.is_empty() {
             let room = usize::try_from(A_READ_OF_A_REQUEST.value().0).unwrap_or(usize::MAX);
             if self.chunk.try_reserve_exact(room).is_err() {
@@ -237,6 +242,14 @@ impl OsConnection {
             }
             self.chunk.resize(room, 0);
         }
+        Ok(())
+    }
+
+    fn read_some(&mut self, within: Milliseconds) -> Result<Vec<u8>, Ended> {
+        if within.0 == 0 {
+            return Err(Ended::TimedOut);
+        }
+        self.room()?;
         self.stream
             .set_read_timeout(Some(Duration::from_millis(within.0)))
             .map_err(classify)?;
@@ -260,6 +273,25 @@ impl OsConnection {
     }
 }
 
+impl OsConnection {
+    fn drain_without_waiting(&mut self) -> Result<usize, Ended> {
+        self.room()?;
+        self.stream.set_nonblocking(true).map_err(classify)?;
+        let mut taken = 0_usize;
+        let ended = loop {
+            match self.stream.read(&mut self.chunk) {
+                Ok(0) => break Ok(taken),
+                Ok(read) => taken = taken.saturating_add(read),
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == ErrorKind::WouldBlock => break Ok(taken),
+                Err(error) => break Err(classify(error)),
+            }
+        };
+        self.stream.set_nonblocking(false).map_err(classify)?;
+        ended
+    }
+}
+
 impl Connection for OsConnection {
     fn receive(&mut self, within: Milliseconds) -> Waiting<'_, Vec<u8>> {
         Box::pin(ready(self.read_some(within)))
@@ -267,6 +299,14 @@ impl Connection for OsConnection {
 
     fn send<'a>(&'a mut self, bytes: &'a [u8], within: Milliseconds) -> Waiting<'a, ()> {
         Box::pin(ready(self.send_all(bytes, within)))
+    }
+
+    fn finish_writing(&mut self) {
+        drop(self.stream.shutdown(Shutdown::Write));
+    }
+
+    fn take_what_came(&mut self) -> Result<usize, Ended> {
+        self.drain_without_waiting()
     }
 
     fn close(&mut self) {

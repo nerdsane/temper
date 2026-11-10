@@ -7,12 +7,15 @@
 //! nothing can't tell a full node from a dead one, and a client that leaves its connections open keeps the node from
 //! everyone (DST findings 79).
 //!
-//! This runs the listener a node runs, `temper_io::listen::take_connections`, on the simulator's connections and
-//! clock, with real nodes behind it: what a caller sends is read by the API's own framing, and a whole request is
-//! answered by the production API, door and nodes, then written back by the listener. With the limit's number of
-//! connections open and silent, a caller with a request hears the typed refusal, and its connection closes. The silent
-//! ones are let go once their whole-request deadline has passed, having been owed nothing, and the same request is
-//! then answered with the note it reads. Under the seed's faults more notes are written, and each is then read back
+//! This runs the listener a node runs, `temper_io::listen::take_connections`, on the simulator's connections and clock,
+//! with real nodes behind it: what a caller sends is read by the API's own framing, and a whole request is answered by
+//! the production API, door and nodes, then written back by the listener. With the limit's number of connections open
+//! and silent, a caller with a request hears the typed refusal, and its connection closes. The silent ones are let go
+//! once their whole-request deadline has passed, having been owed nothing, and the same request is then answered with
+//! the note it reads. The doorway resets a connection closed with its caller's bytes unread, as a real stack does, so
+//! the refusal is heard only because the listener reads what has already come before it closes. What it doesn't cover,
+//! by a reading of decision 155: a caller still sending at that moment can still be reset, since waiting on it would
+//! cost what the limit is there to bound. Under the seed's faults more notes are written, and each is then read back
 //! through the listener.
 use std::sync::Arc;
 

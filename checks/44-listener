@@ -75,6 +75,11 @@ head -c 4194304 /dev/zero >"$built/whole-body"
     wrong "a body at its cap was not taken"
 [ "$(cat "$built/said")" = "POST /apps 4194304" ] || wrong "a body at its cap arrived as: $(cat "$built/said")"
 
+# A body past its cap, sent slowly so that it is still coming when the refusal is written, is still heard refused:
+# the listener ends its writing and reads what keeps coming, and doesn't reset the caller before it reads the answer.
+[ "$(calling --limit-rate 2M -X POST -H 'Expect:' --data-binary "@$built/long-body" "$url/apps" 2>/dev/null)" = 413 ] ||
+    wrong "a body past its cap, sent slowly, was not heard refused for that"
+
 [ "$(calling -X POST -H 'Transfer-Encoding: chunked' --data-binary 'abc' "$url/apps")" = 400 ] ||
     wrong "a request framed by chunks was not refused"
 [ "$(calling -X POST -H 'Content-Length: 3' -H 'Content-Length: 4' --data-binary 'abc' "$url/apps" 2>/dev/null)" = 400 ] ||
