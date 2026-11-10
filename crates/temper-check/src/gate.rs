@@ -11,8 +11,10 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt;
 
 use temper_ir::encoding::value_to_ir_bytes;
+use temper_ir::errors::LimitReached;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
 use temper_ir::kinds::module::ModuleContract;
@@ -47,10 +49,6 @@ const NO_MODULE_TOOLS: &str = "no prover or toolchain was named to run, so this 
 const NOT_TEXT: &str = "parse and type-check into canonical IR: the spec is not UTF-8";
 /// What a bundle's bytes are called when they are one spec alone.
 const THE_SPEC: &str = "spec.qnt";
-/// The first line of a bundle of several files. No spec starts this way, as no accepted skin reads it.
-const BUNDLE_OF_FILES: &str = "temper-bundle\n";
-/// What a module source is called.
-const MODULE_SOURCE: &str = ".rs";
 /// Why a bundle with modules is refused with no reviewer configured.
 const NO_REVIEWER: &str = "no reviewer is configured, and a bundle with modules needs a pass on each";
 /// Why a bundle the loader took is refused all the same: nothing could serve it.
@@ -71,57 +69,78 @@ pub fn bundle_hash(bundle: &[u8]) -> String {
     temper_ir::hash::bundle_hash(bundle)
 }
 
-/// A bundle's bytes, from its spec and the module sources it names. One spec alone is its own bytes. Anything else is
-/// its files in the order of their paths, each after a line with its path and its length, so one set of files has one
-/// hash and nothing an author wrote can read as the start of another file.
+/// A bundle's bytes, from its spec and the module sources it names. One file alone is its own bytes. Several are each
+/// in the order of their paths, after a line with its length and its path, so one set of files has one hash and nothing
+/// an author wrote can read as the start of another file.
 pub fn bundle_of_files(files: &[BundleFile]) -> Vec<u8> {
-    if let [one] = files
-        && one.path.ends_with(".qnt")
-    {
+    if let [one] = files {
         return one.text.as_bytes().to_vec();
     }
     let mut sorted: Vec<&BundleFile> = files.iter().collect();
     sorted.sort_by(|one, other| one.path.cmp(&other.path));
-    let mut bytes = BUNDLE_OF_FILES.as_bytes().to_vec();
+    let mut bytes = Vec::new();
     for file in sorted {
-        bytes.extend_from_slice(format!("{} {}\n", file.path, file.text.len()).as_bytes());
+        bytes.extend_from_slice(format!("{} {}\n", file.text.len(), file.path).as_bytes());
         bytes.extend_from_slice(file.text.as_bytes());
         bytes.push(b'\n');
     }
     bytes
 }
 
-/// The files a bundle's bytes hold, or `None` if they are not what [`bundle_of_files`] writes.
+/// The files a bundle's bytes hold, or `None` if they begin as [`bundle_of_files`] writes several and don't go on so.
+/// Bytes whose first line is no file's heading are one spec alone, since no spec's first line is a length and a path.
 fn files_of_bundle(text: &str) -> Option<Vec<BundleFile>> {
-    let Some(mut rest) = text.strip_prefix(BUNDLE_OF_FILES) else {
-        return Some(alloc::vec![BundleFile {
+    let one_spec = || {
+        alloc::vec![BundleFile {
             path: THE_SPEC.to_string(),
             text: text.to_string(),
-        }]);
+        }]
     };
+    let mut rest = text;
     let mut files = Vec::new();
     while !rest.is_empty() {
-        let (heading, after) = rest.split_once('\n')?;
-        let (path, length) = heading.rsplit_once(' ')?;
-        let body = after.get(..length.parse().ok()?)?;
-        rest = after.get(body.len()..)?.strip_prefix('\n')?;
-        files.push(BundleFile {
-            path: path.to_string(),
-            text: body.to_string(),
-        });
+        match one_file(rest) {
+            Some((file, after)) => {
+                files.push(file);
+                rest = after;
+            }
+            None if files.is_empty() => return Some(one_spec()),
+            None => return None,
+        }
     }
-    Some(files)
+    Some(if files.is_empty() { one_spec() } else { files })
+}
+
+/// The file at the start of a bundle of several, and what follows it.
+fn one_file(text: &str) -> Option<(BundleFile, &str)> {
+    let (heading, after) = text.split_once('\n')?;
+    let (length, path) = heading.split_once(' ')?;
+    let body = after.get(..length.parse().ok()?)?;
+    let rest = after.get(body.len()..)?.strip_prefix('\n')?;
+    let file = BundleFile {
+        path: path.to_string(),
+        text: body.to_string(),
+    };
+    Some((file, rest))
 }
 
 /// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate. The sources come
 /// back beside what it took, for the module steps to be given.
-fn load_bundle(bundle: &str) -> Result<(Admitted, Vec<BundleFile>), Result<LoadRefusal, &'static str>> {
-    let files = files_of_bundle(bundle).ok_or(Err(NOT_A_BUNDLE))?;
+fn load_bundle(bundle: &str) -> Result<(Admitted, Vec<BundleFile>), NotLoaded> {
+    let files = files_of_bundle(bundle).ok_or(NotLoaded::NotABundle)?;
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
-    let admitted = load(&files, &ceilings).map_err(Ok)?;
+    let admitted = load(&files, &ceilings).map_err(NotLoaded::Refused)?;
     Ok((admitted, files))
+}
+
+/// Why the one loader took no bundle from these bytes.
+enum NotLoaded {
+    /// They hold several files, and don't go on as a bundle of them does.
+    NotABundle,
+    /// The loader refused what they hold.
+    Refused(LoadRefusal),
 }
 
 /// What the steps made of these bytes.
@@ -298,10 +317,9 @@ pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, Stri
 
 /// The source a contract names, which the loader held the bundle to.
 fn source_named<'a>(contract: &ModuleContract, files: &'a [BundleFile]) -> Option<&'a str> {
-    let named = files.iter().find(|file| {
-        file.path.ends_with(MODULE_SOURCE)
-            && sha256(file.text.as_bytes()).0.as_slice() == contract.source_hash.as_slice()
-    });
+    let named = files
+        .iter()
+        .find(|file| sha256(file.text.as_bytes()).0.as_slice() == contract.source_hash.as_slice());
     named.map(|file| file.text.as_str())
 }
 
@@ -343,11 +361,13 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
             );
         };
         if let Err(why) = tools.prove_and_build(contract, source) {
-            return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why)));
+            return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why.to_string())));
         }
         match tools.compile_for_a_node(contract) {
             Ok(hash) => compiled.push(format!("{name} {hash}")),
-            Err(why) => return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why))),
+            Err(why) => {
+                return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why.to_string())));
+            }
         }
         let answer = stored
             .iter()
@@ -444,8 +464,8 @@ fn rejections_said(review: &ModuleReviews) -> Vec<(String, String)> {
 struct NoModuleTools;
 
 impl ModuleTools for NoModuleTools {
-    fn prove_and_build(&mut self, _: &ModuleContract, _: &str) -> Result<(), String> {
-        Err(NO_MODULE_TOOLS.to_string())
+    fn prove_and_build(&mut self, _: &ModuleContract, _: &str) -> Result<(), ModuleStepFailed> {
+        Err(ModuleStepFailed::NoTools)
     }
 }
 
@@ -460,8 +480,8 @@ pub fn judge_with_modules(
         return Judged::stopped_at(PARSE, NOT_TEXT.to_string());
     };
     match load_bundle(text) {
-        Err(Err(why)) => Judged::stopped_at(PARSE, why.to_string()),
-        Err(Ok(refusal)) => {
+        Err(NotLoaded::NotABundle) => Judged::stopped_at(PARSE, NOT_A_BUNDLE.to_string()),
+        Err(NotLoaded::Refused(refusal)) => {
             let instead = refusal
                 .instead()
                 .map(|instead| format!(": instead, {instead}"))
@@ -570,15 +590,76 @@ pub trait Reviewer {
     fn review(&mut self, ask: &ReviewAsk<'_>) -> Option<ReviewAnswer>;
 }
 
+/// Why a module's own steps did not take it (S-MODULE-08, S-MODULE-03): each says what its author can act on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModuleStepFailed {
+    /// Its source holds what only generated text may, or is not closed in its own place.
+    Source(&'static str),
+    /// Its source names this, a way to have Verus trust what it did not prove or to reach past its one import.
+    Names(&'static str),
+    /// What its contract declares has no form the step generates, in words naming which part.
+    NoForm(String),
+    /// Past the depth the step reads a contract or a constraint to.
+    Limit(LimitReached),
+    /// A tool the step runs could not run: which, what it was doing, and how it failed.
+    CouldNotRun {
+        tool: &'static str,
+        doing: &'static str,
+        kind: String,
+    },
+    /// A tool ran and did not do what it was run for, with what it said, where it ran taken out.
+    Refused {
+        tool: &'static str,
+        would_not: &'static str,
+        said: String,
+    },
+    /// This run names no prover or toolchain, so the step can't run.
+    NoTools,
+    /// Nothing here compiles a module for a node.
+    NoCompiler,
+}
+
+impl fmt::Display for ModuleStepFailed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Source(why) => f.write_str(why),
+            Self::Names(escape) => write!(f, "it names {escape}, a way to have Verus trust what it did not prove"),
+            Self::NoForm(why) => f.write_str(why),
+            Self::Limit(reached) => write!(
+                f,
+                "its contract or a constraint goes past the limit of {} on {}",
+                reached.limit, reached.resource
+            ),
+            Self::CouldNotRun { tool, doing, kind } => write!(f, "{tool} could not run: {doing} ({kind})"),
+            Self::Refused { tool, would_not, said } => write!(f, "{tool} did not {would_not}: {said}"),
+            Self::NoTools => f.write_str(NO_MODULE_TOOLS),
+            Self::NoCompiler => f.write_str("nothing compiles a module for a node here"),
+        }
+    }
+}
+
+/// A check or a tool that reports in words takes the step's own.
+impl From<ModuleStepFailed> for String {
+    fn from(failed: ModuleStepFailed) -> Self {
+        failed.to_string()
+    }
+}
+
+impl From<LimitReached> for ModuleStepFailed {
+    fn from(reached: LimitReached) -> Self {
+        Self::Limit(reached)
+    }
+}
+
 /// What proves and builds a module, Verus and the one pinned toolchain, which run as processes outside this crate
 /// (S-MODULE-03, S-MODULE-08).
 pub trait ModuleTools {
     /// Proves this source against this contract and builds it, or says why that failed.
-    fn prove_and_build(&mut self, contract: &ModuleContract, source: &str) -> Result<(), String>;
+    fn prove_and_build(&mut self, contract: &ModuleContract, source: &str) -> Result<(), ModuleStepFailed>;
     /// What a node runs of the module last built for this contract, compiled for its engine by the pinned compiler, by
     /// the hash a verdict names it under, in hex (S-MODULE-03, C-15).
-    fn compile_for_a_node(&mut self, contract: &ModuleContract) -> Result<String, String> {
-        Err(format!("nothing compiles {} for a node here", contract.name.as_str()))
+    fn compile_for_a_node(&mut self, _: &ModuleContract) -> Result<String, ModuleStepFailed> {
+        Err(ModuleStepFailed::NoCompiler)
     }
 }
 
