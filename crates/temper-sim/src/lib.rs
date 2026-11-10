@@ -17,6 +17,7 @@ pub mod admission_seeds;
 pub mod assertions;
 pub mod clients;
 pub mod conformance;
+pub mod doorway;
 mod node_work;
 pub mod outside;
 pub mod protocol;
