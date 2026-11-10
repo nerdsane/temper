@@ -1,71 +1,44 @@
-# The timers model
+# The timers model, held to what its plants found
 
-One actor's timers on the host as it is, in a small Stateright model of its own. It follows `../../kernel-protocol.md` sections 3.1, 3.2, 4.1, 4.2 and 5, with FENCE = `RecheckOwnerBeforeReply` and NEW_OWNER_SNAPSHOT = `BeforeFirstReply` (2.2) as the main case, and uses the log steps of `../log/`, cut to what timers read. RESULTS.md says what each run found.
+`../timers` with what the second independent plant round (`../../plant-round-2/RESULTS-2.md`, section on-host/timers, its findings TM-1 to TM-3) found that model doesn't read. It stands beside `../timers`, as C-11's default puts anything new: `../timers` is as it was, and its rows in `checks/models-on-host-beside/results.txt` and `checks/models-on-host-every-rule/results.txt` are unchanged. It is checked to a stated size and proves nothing for any size.
 
-## The host, as modelled
+What it models is `../timers`'s: one actor's timers on the host as it is, with the fence at the reply (protocol 3.1, 3.2, 4.1, 4.2 and 5; S-WORK-01, S-WORK-03, S-LOG-06's host facts, S-CLUSTER-05). That README says how the host is modelled, what the give-up record is, and what is left out; all of it holds here. This one says what is new. `RESULTS.md` has what each run found.
 
-- **One timer row per actor**, set in the same transaction as each commit to the commit's `next` (OPEN-5). A node runs the row in memory, keeps it when the actor unloads, and loses it on a crash.
-- **A timer is delivered at least once while it is set.** `deliver` stays enabled until a commit moves the row. A delivery only wakes the handler: which arming fires is read from the fold, under G-LIVE and G-DUE. So a repeat of any earlier row either does what `deliver` does or changes nothing, and needs no step of its own. Its witness `W-copy` shows a state where it would find nothing. The race models take the repeats apart.
-- **A fence at the reply.** A fire is one commit under the holder's own epoch, as in the log model, so a replaced holder's fire can reach the store.
-- **A takeover** reads the next due time from the newest commit in its restored list (`recover`), since the old node's row died with it.
-- **A failed delivery** applies nothing and leaves the row set. After one the host may give up, in one commit that records it and consumes the arming.
+## What is new
 
-## The give-up record
+One ghost of the truth and the property that reads it, one guard the doc comment already named, one property read in S-WORK-03's own words, and three sizes.
 
-The protocol has no record for this under v2's FIRE_FAILS value: `DropArming` exists only under the second value, and L-3 names no give-up. The seam says "a give-up is recorded". This model adds `GiveUp(j)`: valid like a fire, it consumes the arming, and it is L-3's third ending, as `DropArming` is under the second value. That is finding F-T1 in RESULTS.md.
+| Finding | SPEC | New here | What the round's plant does now |
+|---|---|---|---|
+| TM-1. No property reads an answered record, so a takeover that stages its own memory, not a restore from the bucket, loses a committed and answered arming and every property holds | S-CLUSTER-05: "every answered move is in every later restore", "a change of holder never loses a confirmed move"; S-LOG-06: "every answered write is in every later restore"; S-WORK-03: a live arming fires "through restarts ... failovers" | ghost `confirmed` (`State::confirmed`): every write whose reply the gate released, set in `recheck`, the one step where the confirmation happens, never read by a step; property `SC-5t every_confirmed_write_is_in_every_later_restore`: each is in `store.restore()` in every state, so in every later restore; witness `W-kept a_confirmed_write_is_restored_after_a_takeover` | `reclaim-stages-its-own-memory` fails SC-5t |
+| TM-2. `StoreReceive` doesn't check the spot its doc comment names | protocol 4.9's G-POS; S-LOG-06: "one handler at a time per actor on a node" | `store_receive` refuses a part that is not at its own area's next spot, the log model's check (`area.len() != spot`). With one write in flight per holder it refuses nothing, so no count moves; a plant of the host's one handler now has a bounded space | `a-request-while-a-write-is-in-flight` gives a complete search, and fails |
+| TM-3. L-3q doesn't say "while at least one node runs" | S-WORK-03: "while at least one node runs" | `L-3q` excuses a state where no node is up, since this model has no Restart. At every size the README lists the crash budget is below the node count, so L-3q reads the same there | `control-bounds-lifted` (two crashes on two nodes) holds |
 
-## Properties
+SC-5t is not the log model's SC-5r copied in. `../timers`'s README left SC-5 to `../log`, "whose steps these are", but these steps are this model's own copy (`../README.md`: "the steps stay copied in each model"), so a plant of this copy's restore is caught only here. Every other property here (SC-4, S-5a, NX-1, NX-2, L-3q) reads the restore as it is now, so a record lost from it is simply not there to read; SC-5t reads what was confirmed, set where the confirmation happens, against every later state. With SC-5t, L-3q needs no ghost of its own: an arming that was answered is in the restore L-3q reads.
 
-| Id | Function in `src/props.rs` | Protocol |
+The round's three added sizes are this model's own: `small-two` (Arm(1), Arm(2)), `small-replace` (Arm(1), Replace(0, 2)) and `small-cancel` (Arm(1), Arm(2), Cancel(0)), each with `small`'s faults, no failed delivery and no unload.
+
+## Rules and their races
+
+`races/` has `../timers`'s 15 race models and two more, one for each rule TM-1 and TM-2 read:
+
+| Race | Rule | Fails with the rule removed |
 |---|---|---|
-| SC-4 | `a_fire_applies_once_and_only_while_its_arming_is_live` | SC-4 over `restore(a)`, a give-up too. So once, never after its cancel or replace, never after its give-up. |
-| S-5a | `a_fire_is_never_early_against_stored_time` | S-5(a) |
-| NX-1 | `each_commit_stores_the_next_due_time_after_it` | 3.2's `next` |
-| NX-2 | `a_holders_timer_is_the_next_due_time` | OPEN-2, OPEN-5, G-WAKE: a holder of the current epoch, loaded or not, has its row at the earliest due time, also after a takeover. No row goes without a record of why. |
-| L-3q | `at_rest_no_arming_is_live` | L-3 as quiescence (5.3) |
-| L-3 | `fair.rs`, `--check=fair` | L-3 under A-1, A-2 and A-3 |
+| `a_takeover_restores_from_the_bucket` | S-LOG-06's restore, S-CLUSTER-05: a node that takes the actor back stages `restore(a)` read from the bucket | `every_confirmed_write_is_in_every_later_restore` |
+| `a_write_lands_only_at_its_areas_next_spot` | G-POS, with two handlers' parts for one spot, as a plant of S-LOG-06's one handler makes | `each_write_is_stored_at_the_spot_it_named` |
 
-No property reads the fold the steps use: `armings_live_after` works the live armings out on its own. SC-1, SC-3 and the replaced SC-2 and SC-5 are the log model's, whose steps these are.
-
-## What is left out, and why
-
-- **`Drop`, `Resend`, `Restart`, `Sync`, `Skew`.** Each is left out by argument, not by a run. A write may wait on the wire for any number of steps, which is all a late fire needs. A restarted node acts as a Follower does. A replaced holder's reply simply stays at the gate, and a step-down would change nothing later. G-DUE reads the clock in the step that fires, so a clock that moves adds no new kind of fire. Offsets are fixed by each size.
-- **S-5(b).** It follows from S-5(a) and the offset: a record staged at `at >= T` on a clock within SKEW lands at or after `T - SKEW`.
-- **`Touch` refused.** No client move closes a record here. FIRE_FAILS' rule is a race model.
-- **`at` on a client move.** Only S-5 reads `at` here.
-- **WAKE_INDEX's and TIMER_ORDER's second values.** v2's values only; fires run in any due order.
-- **Other actors, the barrier, messages a fire sends.** Their models have them.
-
-## Not checked against the host's code
-
-The host's facts come from the seam in the build's ARCHITECTURE page. This unit did not open the host's sources. These readings are for a conformance scenario to check: one row per actor; the row set in the commit's transaction; a failed delivery leaving the row set; a give-up as one commit in the actor's own log.
+TM-3 changes a property, not a rule, so it has no race.
 
 ## Sizes and runs
 
-Each size has one crash, one steal, one unload and one failed delivery unless named. Requests are named by the move: `Replace(0, 2)` moves the arming armed at position 0 to due time 2. Time runs to the last due time plus the clock furthest behind, so to 2 with offsets 1, 0 and to 3 with -1.
-
-| Size | Node offsets | Requests |
-|---|---|---|
-| `default` | 1, 0 | Arm(1), Arm(2), Replace(0, 2), Cancel(1) |
-| `small` | 1, 0 | Arm(1); no failed delivery |
-| `two-armings` | 1, 0 | Arm(1), Arm(2) |
-| `wide-clocks` | 1, -1 | Arm(1), Arm(2) |
-| `wide-clocks-replace` | 1, -1 | Arm(1), Arm(2), Replace(0, 2) |
-| `wide-clocks-cancel` | 1, -1 | Arm(1), Arm(2), Cancel(0) |
-| `wide-clocks-all` | 1, -1 | as `default` |
-| `three-nodes` | 1, 0, -1 | Arm(1), Replace(0, 2), Cancel(1) |
-| `two-crashes` | 1, 0, -1 | Arm(1), Replace(0, 2); two crashes |
-| `two-steals` | 1, 0 | Arm(1), Replace(0, 2), Cancel(1); two steals |
+`../timers`'s sizes, unchanged, and the three above. On a workspace, never on the laptop:
 
 ```sh
-../run.sh timers check --size=two-armings                 # about a minute, more with other runs on the machine
-../run.sh timers check                                    # the default size: about five minutes
-../run.sh timers check --check=fair                       # L-3 under A-1, A-2 and A-3
-../run.sh timers check --check=fair --set TAKEOVER=WhenNextNeeded
-../run.sh timers/races check                              # every race, with its rule and without
-../run.sh timers check --set CLIENTS_STOP=0               # client moves at any time: the graph ../../COMPARISON.md counts
+cargo run --release --offline --locked -- check --size=two-armings      # as checks 75 and 76 run ../timers
+cargo run --release --offline --locked -- check                         # default
+cargo run --release --offline --locked -- check --size=two-armings --check=fair
+(cd races && cargo run --release --offline --locked -- check)           # 17 races, each with its rule and without
+python3 -I plants.py                                                    # the round's plants, aimed at this model
 ```
 
-## Race models
-
-`races/` has one tiny model per tricky rule, each with a field `rule` that removes it. With the rule in place every property must hold and every witness be reached. With it removed some property must fail, and the run prints the shortest run. The rules about liveness are checked as quiescence. RESULTS.md has the table.
+No check runs this model yet: its rows for `checks/models-on-host-beside/results.txt` wait for Sesh's words, on branch `work/models-held-c-ct-pins` (`run/LANDING.md`, rule 7).
