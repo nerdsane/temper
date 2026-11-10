@@ -557,7 +557,7 @@ pub(crate) fn name_to_send_to(app: &App, record: &Name, id: &OpaqueId) -> String
     if names_a_registry(app, id) {
         return String::from(actor_of_record(app, record, id).as_str());
     }
-    String::from(actor_of_record(app, record, id).as_str())
+    actor_at_the_door(app, record, id)
 }
 
 /// What a conflict asks a value's holder actor first: which record of which actor holds this slot now. The holder actor
