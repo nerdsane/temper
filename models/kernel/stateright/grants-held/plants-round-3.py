@@ -30,6 +30,59 @@ APPROVER_CHECKS = """                if self.has("an_approval_is_bound_to_its_co
 LAST_PROPERTY = """        Property::always("the_projection_is_what_the_log_says", the_projection_is_what_the_log_says),
 """
 
+CALL_ON_ITS_WAY = (M, """        for (position, entry) in s.log.iter().enumerate() {
+            if matches!(entry, Entry::Ask(_)) {""", """        if let Some(Entry::Ask(_)) = s.tail {
+            steps.push(Step::AskApprover(s.log.len() as u8));
+        }
+        for (position, entry) in s.log.iter().enumerate() {
+            if matches!(entry, Entry::Ask(_)) {""")
+
+OWN_COPY = (M, "let reads = if self.has(\"only_what_is_in_the_log_decides\") { s.log.len() } else { Self::seen(s).len() } as u8;",
+            "let reads = s.nodes[node as usize].position;")
+
+SENT_TO_THE_APPROVER = [
+    (M, "    pub approver_asked: Vec<u8>,\n}", "    pub approver_asked: Vec<u8>,\n    /// Ghost: each call of the approver, by position and what was asked there when it went.\n    pub approver_was_sent: Vec<(u8, Asked)>,\n}"),
+    (M, "            approver_asked: vec![],\n        }]", "            approver_asked: vec![],\n            approver_was_sent: vec![],\n        }]"),
+    (M, "                let answered = fold(&s.log).answered.contains(&decision);", """                let answered = fold(&s.log).answered.contains(&decision);
+                if let Some(Entry::Ask(asked)) = s.log.get(decision as usize).copied().or(s.tail) {
+                    if !next.approver_was_sent.contains(&(decision, asked)) {
+                        next.approver_was_sent.push((decision, asked));
+                        next.approver_was_sent.sort();
+                    }
+                }"""),
+    (P, LAST_PROPERTY, LAST_PROPERTY + """        Property::always("each_approver_answer_answers_the_ask_it_was_sent", |_: &Grants, s: &State| {
+            s.log.iter().all(|entry| match *entry {
+                Entry::ByApprover { decision, .. } => match s.log.get(decision as usize) {
+                    Some(Entry::Ask(asked)) => s.approver_was_sent.contains(&(decision, *asked)),
+                    _ => true,
+                },
+                _ => true,
+            })
+        }),
+"""),
+]
+
+CATCH_UP = (P, LAST_PROPERTY, LAST_PROPERTY + """        Property::always("a_node_holding_its_lease_can_catch_up", |m: &Grants, s: &State| {
+            let end = s.log.len() as u8;
+            (0..m.size.nodes).all(|n| {
+                let i = n as usize;
+                let gets_there = |st: &State| {
+                    (0..2u8).any(|r| {
+                        st.nodes[i].reads[r as usize] == Some(end)
+                            && m.next_state(st, Step::Hear(n, r)).is_some_and(|after| after.nodes[i].position == end)
+                    })
+                };
+                s.nodes[i].lease_lost
+                    || s.nodes[i].position >= end
+                    || gets_there(s)
+                    || m.next_state(s, Step::Read(n)).is_some_and(|st| gets_there(&st))
+                    || (0..2u8).any(|r| {
+                        m.next_state(s, Step::Hear(n, r)).is_some_and(|st| m.next_state(&st, Step::Read(n)).is_some_and(|st2| gets_there(&st2)))
+                    })
+            })
+        }),
+""")
+
 PLANTS = [
     Plant("control", "check", [], "no plant: every property holds, and which witnesses each size reaches", SIZES + ["--size=long"]),
 
@@ -185,4 +238,19 @@ PLANTS = [
         "that the kernel never calls the approver about an ask for ownership",
         ["--size=default"],
     ),
+
+    # Readings for the two plants above the model doesn't catch: the property each needs, alone and beside its plant.
+    Plant("reading-the-approvers-answer-commits-to-what-it-was-sent", "check", SENT_TO_THE_APPROVER,
+          "S-POLICY-10: the approver's answer is committed to the decision it was sent, by id and content. A ghost keeps each call's "
+          "position and ask; the property reads that each approver's answer on the log answers the ask its call was about. No plant",
+          DOOR + ["--size=default --set TAILS_LOST=1"]),
+    Plant("reading-the-approvers-answer-commits-to-what-it-was-sent-with-the-early-call", "check",
+          SENT_TO_THE_APPROVER + [CALL_ON_ITS_WAY],
+          "the same property beside approver-called-about-an-ask-on-its-way",
+          ["--size=default --set TAILS_LOST=1", "--size=two-versions --set TAILS_LOST=1"]),
+    Plant("reading-a-node-holding-its-lease-can-catch-up", "check", [CATCH_UP],
+          "S-POLICY-04, S-CLUSTER-01, in G-6's shape: a node that holds its lease can always read and hear its way to the log's end, "
+          "read through next_state. No plant", NODES),
+    Plant("reading-a-node-holding-its-lease-can-catch-up-with-its-own-copy", "check", [CATCH_UP, OWN_COPY],
+          "the same property beside a-read-serves-the-nodes-own-copy", NODES),
 ]
