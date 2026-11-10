@@ -1729,8 +1729,7 @@ impl<M: MakesMachine> Sim<M> {
             self.take(Step::Resume(from), scenario)?;
         }
         let name = runtime_name(actor);
-        let keys = self.cluster.stored_keys(&name);
-        let has_files = (!self.options.listings_fail).then(|| keys.iter().any(|key| parse_file_key(key).is_some()));
+        let has_files = self.door_lists(from, &name, scenario)?;
         // The door reads its node's own clock, as a real node's reads `Node::now_ms` and a handler here reads its node's.
         let now_ms = self
             .cluster
