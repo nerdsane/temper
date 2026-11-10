@@ -20,6 +20,11 @@ The third independent round (`RESULTS-round-3.md`) caught nine of its eleven pla
 
 `compaction-waits-a-tick-past-the-window` is caught by this model's own reading of the window's edge (an entry is past its window at `now == at + WINDOW`); decision 157's reading gives only a lower bound, so a host that reads the edge a tick later is not a broken one. Nothing on `main` compacts. The vendored runtime's one snapshot, the capturer's file, names the sequence read in the same read transaction it serializes (`vendor/temperd/crates/storage/src/db.rs`, `begin_read`), so it names what it holds.
 
+
+## Plant round 4
+
+A fourth independent round wrote seven plants from this model's property list and SPEC rows alone (`RESULTS-round-4.md`). The one this model can express, dedup and compaction reading the window's last tick two ways, is caught. The other six need what it leaves out: a write's action, params and principal (a fingerprint), history pages, a columnar copy per period, a time of an index entry's own, a wake-up armed apart from its commit, and a second holder.
+
 ## Promises and what fails without each rule
 
 | Rule | SPEC | What fails without it |

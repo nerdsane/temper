@@ -19,6 +19,11 @@ The third independent round (`RESULTS-round-3.md`) caught three of its six plant
 
 The code at f793732b2 asks the door at fire for the stored armer: the arming move's principal is kept in the timer's payload and the fire decides under the grants it has adopted then (`crates/temper-kernel/src/commit.rs`, `fire_of`; `served.rs`, `on_timer`), with no cached decision.
 
+
+## Plant round 4
+
+A fourth independent round wrote seven plants from this model's property list and SPEC rows alone (`RESULTS-round-4.md`). None can be written here: each needs what this model leaves out, a restart or failover between arming and fire, a platform identity, a move on an armed record besides its fire, two follow-ons on one status, a deploy between arming and fire, a grant change apart from its commit, or an admission that searches states. `RESULTS-round-4.md` names, for each, where SPEC's sentence is held instead, or that no model holds it.
+
 ## Promises and what fails without each rule
 
 `permitted-follow-ons-held-model rules` lists them, and `races` takes each out and prints the shortest run. All 5 are as required.

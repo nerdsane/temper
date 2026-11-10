@@ -32,6 +32,11 @@ And one step from the code. The IR's spawn takes any id expression, and the step
 
 The wider steps and size make the counts larger (`RESULTS.md`). A round-3 plant still holds only where it can't act: `a-spawn-onto-an-existing-child-makes-it-again` at `small`, whose one value is refused first.
 
+
+## Plant round 4
+
+A fourth independent round wrote seven plants from this model's property list and SPEC rows alone (`RESULTS-round-4.md`). The one this model can express, an own part holding a dot, is caught. The other six need what it leaves out: the make message and make if missing (decision 164 (s)), which no model holds yet, two types under one id, who may read a conflict's holder, a create with no id, and the claim protocol, which is `claims`'.
+
 ## Promises and what fails without each rule
 
 | Rule | Promise it keeps |
