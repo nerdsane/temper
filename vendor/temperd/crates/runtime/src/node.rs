@@ -18,7 +18,7 @@ use std::time::Duration;
 use temperd_execution::Config;
 use temperd_execution::actor::Actor;
 use temperd_messaging::SendError;
-use temperd_messaging::retry::send_with_budget;
+use temperd_messaging::ask::{ASK_WITHIN_MS, HEARD_WITHIN_MS, ask, asked};
 use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{Now, Owner, Process, actor_prefix, is_shortened, named_in, owner_key};
 use temperd_s3::{Bucket, PlainSettings};
@@ -27,10 +27,6 @@ use tokio::runtime::Handle;
 
 use crate::{Event, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
 
-/// How long one ask waits, its goes again included. A taken-over actor's lease has to run out first.
-const ASK_WITHIN_MS: u64 = 60_000;
-/// How long past that an ask's caller waits to hear so, for the core to end what is out.
-const HEAR_ITS_END_MS: u64 = 5_000;
 /// How long a thread that holds a wait's steps waits before it looks again.
 const TURN_AGAIN_MS: u64 = 200;
 
@@ -64,18 +60,8 @@ pub struct NodeMessaging {
     pub key: Vec<u8>,
 }
 
-/// How an ask ended.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Asked {
-    /// Its handler's reply, past the reply's check.
-    Replied(Vec<u8>),
-    /// Its handler failed, and the actor is as it was.
-    HandlerFailed,
-    /// It never reached a handler, for as long as it was tried.
-    NeverRan,
-    /// The node lost sight of it, so a handler may have run.
-    MayHaveRun,
-}
+/// How an ask ended, as Messaging's [`temperd_messaging::ask`] reads what its asker heard.
+pub use temperd_messaging::ask::Asked;
 
 /// What is open on one actor of a node, as its execution says.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -392,38 +378,29 @@ impl<A: Actor> Node<A> {
     }
 
     /// Sends this to this actor, wherever it is, and the core goes on sending it while what stops it can clear up,
-    /// until it ends or its time is up.
+    /// until it ends or its time is up. Messaging's [`temperd_messaging::ask`] says how long each waits, and what the
+    /// asker makes of what it heard, as it does for a simulated node.
     pub fn ask(&self, actor: &str, body: &[u8]) -> Asked {
         let call = self.0.next.fetch_add(1, Ordering::Relaxed);
         let (asker, ended) = mpsc::channel();
         held(&self.0.waiting).insert(call, asker);
-        held(&self.0.runtime).call(send_with_budget(
-            call,
-            actor,
-            body.to_vec(),
-            None,
-            ASK_WITHIN_MS,
-        ));
-        let within = ASK_WITHIN_MS.saturating_add(HEAR_ITS_END_MS);
-        match ended.recv_timeout(Duration::from_millis(within)) {
-            Ok(Ok(reply)) => Asked::Replied(reply),
-            Ok(Err(SendError::Handler(why))) => {
-                eprintln!("node: a handler of {actor} failed: {why}");
-                Asked::HandlerFailed
-            }
-            Ok(Err(SendError::NeverRan(why))) => {
-                eprintln!("node: an ask of {actor} never ran: {why:?}");
-                Asked::NeverRan
-            }
-            Ok(Err(SendError::Unknown(why))) => {
-                eprintln!("node: the end of an ask of {actor} is unknown: {why}");
-                Asked::MayHaveRun
-            }
+        held(&self.0.runtime).call(ask(call, actor, body.to_vec()));
+        let heard = match ended.recv_timeout(Duration::from_millis(HEARD_WITHIN_MS)) {
+            Ok(end) => Some(end),
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
                 held(&self.0.waiting).remove(&call);
-                Asked::MayHaveRun
+                None
             }
+        };
+        match &heard {
+            Some(Err(SendError::Handler(why))) => eprintln!("node: a handler of {actor} failed: {why}"),
+            Some(Err(SendError::NeverRan(why))) => eprintln!("node: an ask of {actor} never ran: {why:?}"),
+            Some(Err(SendError::Unknown(why))) => {
+                eprintln!("node: the end of an ask of {actor} is unknown: {why}");
+            }
+            Some(Ok(_)) | None => {}
         }
+        asked(heard)
     }
 
     /// Runs `work` for as long as this node does, on a thread of its own, this long after each time it ends.

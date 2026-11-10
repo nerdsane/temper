@@ -6,9 +6,11 @@
 //! - [`router::Router`] joins it to `temperd_execution::engine::Engine`. Both the simulator and
 //!   production call only this.
 //! - [`retry`] is the optional helper for a client that wants a budget.
+//! - [`ask`] is how a node's own code asks, with that budget, and how long its asker waits for the end.
 //! - [`wire`] is what goes on the network.
 //!
 //! See `docs/messaging.md`.
+pub mod ask;
 pub mod core;
 pub mod retry;
 pub mod router;

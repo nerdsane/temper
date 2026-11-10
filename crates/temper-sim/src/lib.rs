@@ -73,6 +73,9 @@ use temperd_dst::net::wake_sent;
 use temperd_dst::replay::parse_file_key;
 use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
 pub use temperd_dst::{IoId, Schedule, Step};
+/// How long a node's own ask waits for its end before its asker hears that a handler may have run, as a real node's
+/// `Node::ask` holds it (S-WORK-07).
+pub use temperd_messaging::ask::HEARD_WITHIN_MS as ASK_HEARD_WITHIN_MS;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind as AnswerKind;
