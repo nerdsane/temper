@@ -17,7 +17,7 @@ use temper_check::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use temper_check::checker::hash::sha256;
 use temper_check::checker::table::this_checker;
 use temper_check::loader::generate_marked_part;
-use temper_io::{files_in, read_text, run_with_input};
+use temper_io::{files_in, read_text, run_verus_driver, run_with_input};
 use temper_ir::encoding::{IR_VERSION, to_ir_bytes};
 use temper_ir::limits::{
     BYTES_PER_EXPLORED_STATE, CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE, CVC5_UNITS_PER_START,
@@ -159,6 +159,32 @@ fn no_modes(built: &Path, findings: &mut Vec<String>) {
         Ok(finished) => findings.push(format!("a tool run for admission sees an environment: {:?}", finished.output)),
         Err(failure) => {
             eprintln!("could not run env: {failure:?}");
+            exit(2);
+        }
+    }
+
+    // Verus's driver alone gets settings, and only its two, worked out by its caller (Sesh, decision 120: "yes, let Verus
+    // have those two settings"). Another program is refused unrun, and the driver sees those two and nothing else.
+    let driver = built.join("rust_verify");
+    if std::os::unix::fs::symlink("/usr/bin/env", &driver).is_err() {
+        eprintln!("could not link {}", driver.display());
+        exit(2);
+    }
+    let two = ("/the/toolchain/lib", "/the/solver");
+    match run_verus_driver("/usr/bin/env", &[], two) {
+        Err(_) => {}
+        Ok(finished) => findings.push(format!("a tool that is not Verus's driver got settings: {:?}", finished.output)),
+    }
+    match run_verus_driver(&driver.to_string_lossy(), &[], two) {
+        Ok(finished) => {
+            let mut seen: Vec<&str> = finished.output.lines().collect();
+            seen.sort_unstable();
+            if seen != ["LD_LIBRARY_PATH=/the/toolchain/lib", "VERUS_Z3_PATH=/the/solver"] {
+                findings.push(format!("Verus's driver sees more or less than its two settings: {seen:?}"));
+            }
+        }
+        Err(failure) => {
+            eprintln!("could not run the driver's stand-in: {failure:?}");
             exit(2);
         }
     }
@@ -333,6 +359,7 @@ fn record(bundle: &str, versions: Versions, rules: &[(&str, RuleOutcome)]) -> Ve
         sheet: Vec::new(),
         published: Vec::new(),
         stored: None,
+        review: temper_ir::verdict_record::ModuleReviews::default(),
         modules: Vec::new(),
     }
 }

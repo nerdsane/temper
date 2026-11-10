@@ -28,8 +28,14 @@ uses temper-kernel chacha20poly1305 p256
 crate temper-host kernel runtime
 crate temper-api kernel
 crate temper-egress kernel http
+# TLS on every https connection the client makes (Sesh, decisions 138 item 7 and 143 item 12).
+uses temper-egress rustls
 crate temper-wasm kernel
 uses temper-wasm wasmtime
+# What the engine that compiles a module and the engine that runs it agree on, and what a module may import, carved out of
+# temper-wasm so the pinned module compiler links nothing but this and wasmtime (Sesh, decision 118).
+crate temper-module-engine kernel
+uses temper-module-engine wasmtime
 # The one exception to "kernel crates forbid unsafe". A node loads what admission compiled, so serving links no compiler
 # (no-serve), and the one way to do that is `Component::deserialize`, which is `unsafe`. Sesh, on "one small crate may use
 # unsafe to load precompiled modules": "yes (recommneded) to all decisions". It holds that one call, behind a check that the
@@ -44,6 +50,10 @@ crate temper-admission kernel
 crate temper-bundle kernel
 
 crate temper-sim harness runtime
+# DST runs the same rustls as a node with the seed's bytes (Sesh, decision 143 item 12; the lead's reading under it):
+# the far side's TLS server and its certificates, made by rcgen. ring lies below both, and the simulator never calls
+# its randomness: its provider's secure_random and key exchange are the seed's, and rcgen signs with Ed25519.
+uses temper-sim rustls rcgen
 crate temper-scenarios harness entry
 
 crate temper-v2 tool

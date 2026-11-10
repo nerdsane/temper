@@ -14,7 +14,11 @@
 #   fail. So no rule rests on a fact that may stop arriving.
 # covers = ["C-11"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["guard-canaries", "crates", "vendor", "scenarios", "checks", "models/trace-tie", "models/kernel/stateright/log", "tracked::(glob)**/RED.md", ".cargo"]
 set -euo pipefail
+# It builds the scenarios with each canary in, in directories of its own, so none of that goes into the tree's shared build directory.
+unset TEMPER_V2_SHARED_BUILD
 
 export state="$(git rev-parse --path-format=absolute --git-common-dir)/temper-v2"
 mkdir -p "$state"

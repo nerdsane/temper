@@ -2035,6 +2035,18 @@ impl<M: MakesMachine> Sim<M> {
         self.outside_work.runs()
     }
 
+    /// The seed this run was started with.
+    #[must_use]
+    pub const fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    /// What a deployment's supervisor does while a caller waits: it brings back what is down and replaces what has
+    /// stopped, as [`Self::pass`] has it do on the seam.
+    pub fn supervise_now(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        self.supervise(scenario)
+    }
+
     /// The hash of every step and everything every node said.
     #[must_use]
     pub fn trace_hash(&self) -> String {

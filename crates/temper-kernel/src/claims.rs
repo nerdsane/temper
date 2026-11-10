@@ -1071,6 +1071,71 @@ pub(crate) struct ClaimsSoFar {
     abandoned: BTreeSet<ClaimId>,
 }
 
+/*@ verus! { @*/
+
+/// What a holder actor reads of the claim that holds the slot asked of, before it decides: whether it is the claim
+/// asking, whether the actor asking made it, and whether a ruling bound it to a record.
+#[derive(Clone, Copy)]
+pub(crate) struct HoldSeen {
+    pub(crate) is_this_claim: bool,
+    pub(crate) by_the_asker: bool,
+    pub(crate) bound: bool,
+}
+
+/// What a holder actor answers a claim, the hold that has the slot standing for whoever holds it.
+pub(crate) enum Grant<H> {
+    Granted,
+    Released,
+    Take,
+    Wait,
+    TakenBy(H),
+}
+
+/*@
+/// `GrantClaim` (S-COMMIT-04, the model's U-3 and U-4): a claim this log took before is answered from what became of it,
+/// granted while it holds the slot and released once it doesn't; a slot no claim holds is taken; a slot the asking
+/// actor's own claim holds, with no ruling yet, waits for it; and a slot held any other way is taken by its holder.
+pub(crate) open spec fn grant_claim<H>(taken: bool, held: Option<(H, HoldSeen)>, answer: Grant<H>) -> bool {
+    if taken {
+        answer == if (held matches Some((_, seen)) && seen.is_this_claim) { Grant::<H>::Granted } else { Grant::<H>::Released }
+    } else {
+        match held {
+            None => answer is Take,
+            Some((hold, seen)) => if seen.by_the_asker && !seen.bound {
+                answer is Wait
+            } else {
+                answer == Grant::TakenBy(hold)
+            },
+        }
+    }
+}
+@*/
+
+/// What a holder actor answers a claim, from whether its log took that claim before and the hold on the slot, if any.
+fn grant<H>(taken: bool, held: Option<(H, HoldSeen)>) -> Grant<H> /*@ named answer @*/
+/*@
+    ensures
+        grant_claim(taken, held, answer),
+        answer is Take ==> !taken && held is None,
+        answer is Granted ==> taken && (held matches Some((_, seen)) && seen.is_this_claim),
+@*/
+{
+    if taken {
+        let still = match &held {
+            Some((_, seen)) => seen.is_this_claim,
+            None => false,
+        };
+        return if still { Grant::Granted } else { Grant::Released };
+    }
+    match held {
+        None => Grant::Take,
+        Some((_, seen)) if seen.by_the_asker && !seen.bound => Grant::Wait,
+        Some((hold, _)) => Grant::TakenBy(hold),
+    }
+}
+
+/*@ } @*/
+
 /// What a holder actor does with a claim.
 pub(crate) enum ClaimDecision {
     /// It answers this, writing nothing.
@@ -1133,19 +1198,20 @@ impl ClaimsSoFar {
     /// the asking actor's own unsettled claim waits for it. A slot held any other way is taken, as of now, for the
     /// attempt that asked.
     pub(crate) fn decide(&self, asked: &ClaimRequest) -> ClaimDecision {
-        let held = self.holds.get(&asked.slot);
-        if self.taken.contains(&asked.claim) {
-            let still = held.is_some_and(|hold| hold.claim == asked.claim);
-            return ClaimDecision::Answer(if still {
-                ClaimAnswer::Granted
-            } else {
-                ClaimAnswer::Released
-            });
-        }
-        match held {
-            None => ClaimDecision::Take,
-            Some(hold) if hold.claiming == asked.claiming && !hold.bound => ClaimDecision::Answer(ClaimAnswer::Wait),
-            Some(hold) => ClaimDecision::Answer(ClaimAnswer::Taken {
+        let held = self.holds.get(&asked.slot).map(|hold| {
+            let seen = HoldSeen {
+                is_this_claim: hold.claim == asked.claim,
+                by_the_asker: hold.claiming == asked.claiming,
+                bound: hold.bound,
+            };
+            (hold, seen)
+        });
+        match grant(self.taken.contains(&asked.claim), held) {
+            Grant::Granted => ClaimDecision::Answer(ClaimAnswer::Granted),
+            Grant::Released => ClaimDecision::Answer(ClaimAnswer::Released),
+            Grant::Take => ClaimDecision::Take,
+            Grant::Wait => ClaimDecision::Answer(ClaimAnswer::Wait),
+            Grant::TakenBy(hold) => ClaimDecision::Answer(ClaimAnswer::Taken {
                 by: hold.claiming.clone(),
                 attempt: asked.attempt,
             }),
