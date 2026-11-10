@@ -331,3 +331,11 @@ scenario=kit_earlier_epochs_outlast_the_next_first_snapshot seed=3 commit=4f376f
 
 - The node transport's mutual TLS, timeouts, caps and versioned protocol: the simulator replaces the transport, so the entry gives these to a qa check on a real multi-process cluster.
 - The Avoids line's L2-011, L2-014, L2-018, L2-019, L2-030, L2-036 and L2-037: the entry gives no text for them, and an agent is not to open what it cites. L2-016, L2-026 and L2-201 have scenarios of their own, as the entry describes them.
+
+## Pages of 100 again
+
+c1f273e4d had set the page to 64 so that `checks/46-limits` would not read it as a second copy of HISTORY_PAGE_MOVES, then 100. That limit is now HISTORY_PAGE at 128, so the page is 100 again, and `checks/46-limits` at the commit below names nothing in this folder (it is red on main for five other lines). The commit below took the page's end out of the pinned copy's `Txn::list`, as a135f239 did, and each seed failed on it. The next commit takes it back exactly.
+
+scenario=kit_list_reads_one_page seed=0 commit=7897c3018e29c00d02cf5ae29f444afac4c5be23 assertion=under TornReadsAndWrites: a page of at most 100 gave 5000 rows
+scenario=kit_list_reads_one_page seed=1 commit=7897c3018e29c00d02cf5ae29f444afac4c5be23 assertion=under CrashesMidAppend: a page of at most 100 gave 5000 rows
+scenario=kit_list_reads_one_page seed=2 commit=7897c3018e29c00d02cf5ae29f444afac4c5be23 assertion=under FaultsThroughRecovery: a page of at most 100 gave 5000 rows

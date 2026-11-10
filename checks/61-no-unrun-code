@@ -22,6 +22,8 @@
 # covers = ["C-14"]
 # route = "structure"
 set -uo pipefail
+# It builds every crate with coverage on, through a compiler of its own, and runs the checks over those builds, so none of that goes into the tree's shared build directory.
+unset TEMPER_V2_SHARED_BUILD
 
 # Scripts that only read or build the tree, or that run nothing but scenarios and models, which is why
 # they are not run again here. A script not named here runs, so a new check counts from its first day.

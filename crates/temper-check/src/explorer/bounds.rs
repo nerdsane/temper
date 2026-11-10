@@ -1178,7 +1178,9 @@ fn instance_with<V: InputValue>(facts: &AppFacts<V>, rule: &RuleFacts, each: &Re
     @*/
     {
         /*@ let ghost held = instance.inputs@; @*/
-        let asked = &facts.inputs[input];
+        let Some(asked) = facts.inputs.as_slice().get(input) else {
+            return instance;
+        };
         /*@ proof { assert(facts.inputs@[input as int] == *asked); } @*/
         let values = match &asked.kind {
             InputKind::Unbounded { constants } => input_candidates(constants.as_slice()),

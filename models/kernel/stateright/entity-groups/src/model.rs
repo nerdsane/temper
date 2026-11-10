@@ -1,0 +1,354 @@
+//! A parent set and a child set in its group. Roots are named by callers, a dot in one included, and a parent's move makes a
+//! child in its own log under an id the step writes. A request reaches a record by what the door reads from the id alone, and
+//! another group's message by what a send reads from it. Each commit lands in the log it reached, so a wrong reading shows as a
+//! record in two logs, a record no request can reach, or a message refused beside a record that exists. A child gives a value
+//! of a unique key, and a second child's move under that value hears who holds it.
+
+use small::{Rule, Small};
+use stateright::{Model, Property};
+use std::collections::BTreeMap;
+
+/// The two record types: `Set::Child` is declared a child of `Set::Parent`.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Set {
+    Parent,
+    Child,
+}
+
+/// One record, as its set and its id's text.
+pub type Record = (Set, String);
+
+/// What one log holds of one record: its id, how many moves it has had, and for a child the value of its key.
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+pub struct Held {
+    pub record: Record,
+    pub moves: u8,
+    pub value: Option<u8>,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+pub struct State {
+    /// Each actor's one log, by what the actor is called, as what it holds so far.
+    pub logs: BTreeMap<String, Vec<Held>>,
+    /// Which part of whose parent each making used, in the order made, as what the step was given.
+    pub made: Vec<(String, String, String)>,
+    /// Who holds each value, as a registry actor does: the name of the actor that claimed it.
+    pub registry: BTreeMap<u8, String>,
+    /// A message on its way: the record it names.
+    pub messages: Vec<Record>,
+    /// How many things have happened, which the size bounds.
+    pub turns: u8,
+    /// A request or message named a record that exists, and the actor it reached found nothing.
+    pub missed: bool,
+    /// A conflict's holder could be read by its caller, and the conflict named no one, or someone else.
+    pub misnamed: bool,
+    /// A conflict named its holder.
+    pub named: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    /// A caller's first move on a root of this id.
+    Open(String),
+    /// That root's move, which makes a child under this part, giving it this value.
+    Spawn { parent: String, part: String, value: u8 },
+    /// A caller's move on this record, by its id alone.
+    Request(Record),
+    /// A record's move sends a message to this record.
+    Send(Record),
+    /// The message at this place lands.
+    Land(usize),
+}
+
+#[derive(Clone, Debug)]
+pub struct Size {
+    pub name: String,
+    pub turns: u8,
+    pub roots: &'static [&'static str],
+    pub parts: &'static [&'static str],
+    pub values: u8,
+}
+
+#[derive(Clone, Debug)]
+pub struct EntityGroups {
+    pub size: Size,
+    pub without: Option<&'static str>,
+}
+
+pub const RULES: &[Rule] = &[
+    Rule {
+        name: "a_childs_id_is_written_as_the_door_reads_it",
+        entry: "S-COMMIT-04's default",
+        says: "the step writes `<parent>.<own>`, the one form the door and a send read from the right",
+        breaks: &["what_the_step_made_is_reached_by_its_id"],
+        size: "default",
+    },
+    Rule {
+        name: "the_door_reads_from_the_right",
+        entry: "S-COMMIT-04's default",
+        says: "the door takes as many parts from the right as the type's parents say, so a root's id may hold a dot",
+        breaks: &["what_the_step_made_is_reached_by_its_id"],
+        size: "default",
+    },
+    Rule {
+        name: "an_own_part_holds_no_dot",
+        entry: "S-COMMIT-04's default",
+        says: "a part with a dot makes no child, so no two pairs of a parent and a part give one id",
+        breaks: &["no_two_makings_give_one_id"],
+        size: "default",
+    },
+    Rule {
+        name: "a_send_goes_to_the_groups_actor",
+        entry: "S-WORK-05, S-COMMIT-04",
+        says: "a send to a child reaches its group's actor by the same reading of its id",
+        breaks: &["a_message_lands_where_its_record_is"],
+        size: "default",
+    },
+    Rule {
+        name: "a_name_is_one_to_one",
+        entry: "S-LOG-01, S-IR-05",
+        says: "an id that can't stand in an actor's name goes there as its digest, so two ids never share one actor",
+        breaks: &["an_actor_holds_one_group"],
+        size: "default",
+    },
+    Rule {
+        name: "a_conflict_asks_the_actor_who_holds_it",
+        entry: "S-COMMIT-04",
+        says: "a conflict asks the actor that claimed the value which of its records holds it, and doesn't read that from the actor's name",
+        breaks: &["a_conflict_names_who_holds_the_value"],
+        size: "default",
+    },
+];
+
+/// A digest, for what this model reads of one: it holds no dot, and two ids never share it.
+fn digest(id: &str) -> String {
+    format!("#{}", id.replace('.', "_dot_"))
+}
+
+impl EntityGroups {
+    pub fn has(&self, rule: &str) -> bool {
+        self.without != Some(rule)
+    }
+
+    /// What the step makes of a parent's id and a part.
+    pub fn child_id(&self, parent: &str, part: &str) -> Option<String> {
+        if part.contains('.') && self.has("an_own_part_holds_no_dot") {
+            return None;
+        }
+        Some(if self.has("a_childs_id_is_written_as_the_door_reads_it") {
+            format!("{parent}.{part}")
+        } else {
+            format!("{}:{parent}{part}", parent.len())
+        })
+    }
+
+    /// The root's id a child's id names, by what the door reads.
+    fn root_of(&self, id: &str) -> String {
+        let from_the_right = self.has("the_door_reads_from_the_right");
+        let parts = if from_the_right { id.rsplit_once('.') } else { id.split_once('.') };
+        parts.map_or_else(|| id.to_owned(), |(root, _)| root.to_owned())
+    }
+
+    /// What the door calls a root's actor.
+    fn name_of(&self, root: &str) -> String {
+        if !root.contains('.') {
+            return format!("Parent-{root}");
+        }
+        if self.has("a_name_is_one_to_one") {
+            format!("Parent-{}", digest(root))
+        } else {
+            format!("Parent-{}", root.replace('.', ""))
+        }
+    }
+
+    /// The actor the door names for this record, by its id alone.
+    pub fn door(&self, (set, id): &Record) -> String {
+        match set {
+            Set::Parent => self.name_of(id),
+            Set::Child => self.name_of(&self.root_of(id)),
+        }
+    }
+
+    /// The actor a send names for this record.
+    fn sent_to(&self, record: &Record) -> String {
+        if self.has("a_send_goes_to_the_groups_actor") {
+            self.door(record)
+        } else {
+            format!("{:?}-{}", record.0, record.1)
+        }
+    }
+
+    /// One move on this record in this actor, if that actor holds it.
+    fn moved(next: &mut State, actor: &str, record: &Record) -> bool {
+        let Some(log) = next.logs.get_mut(actor) else {
+            return false;
+        };
+        let held = log.iter_mut().find(|held| held.record == *record);
+        held.map(|held| held.moves = held.moves.saturating_add(1)).is_some()
+    }
+
+    fn exists(s: &State, record: &Record) -> bool {
+        s.logs.values().flatten().any(|held| held.record == *record)
+    }
+
+    /// Who the conflict over this value names: the record of the claiming actor that holds it, or what the actor's name says.
+    fn named_holder(&self, s: &State, by: &str, value: u8) -> Option<Record> {
+        if self.has("a_conflict_asks_the_actor_who_holds_it") {
+            let log = s.logs.get(by)?;
+            return log.iter().find(|held| held.value == Some(value)).map(|held| held.record.clone());
+        }
+        let id = by.strip_prefix("Child-")?;
+        Some((Set::Child, id.to_owned()))
+    }
+}
+
+impl Model for EntityGroups {
+    type State = State;
+    type Action = Step;
+
+    fn init_states(&self) -> Vec<State> {
+        vec![State {
+            logs: BTreeMap::new(),
+            made: vec![],
+            registry: BTreeMap::new(),
+            messages: vec![],
+            turns: 0,
+            missed: false,
+            misnamed: false,
+            named: false,
+        }]
+    }
+
+    fn actions(&self, s: &State, steps: &mut Vec<Step>) {
+        for at in 0..s.messages.len() {
+            steps.push(Step::Land(at));
+        }
+        if s.turns >= self.size.turns {
+            return;
+        }
+        for root in self.size.roots {
+            steps.push(Step::Open((*root).to_owned()));
+            for part in self.size.parts {
+                for value in 0..self.size.values {
+                    let (parent, part) = ((*root).to_owned(), (*part).to_owned());
+                    steps.push(Step::Spawn { parent, part, value });
+                }
+            }
+        }
+        for held in s.logs.values().flatten() {
+            steps.push(Step::Request(held.record.clone()));
+            steps.push(Step::Send(held.record.clone()));
+        }
+    }
+
+    fn next_state(&self, s: &State, step: Step) -> Option<State> {
+        let mut next = s.clone();
+        next.turns = s.turns.saturating_add(1);
+        match step {
+            Step::Open(root) => {
+                let record = (Set::Parent, root);
+                if Self::exists(s, &record) {
+                    return None;
+                }
+                let actor = self.door(&record);
+                next.logs.entry(actor).or_default().push(Held { record, moves: 0, value: None });
+            }
+            Step::Spawn { parent, part, value } => {
+                let parent_record = (Set::Parent, parent.clone());
+                if !Self::exists(s, &parent_record) {
+                    return None;
+                }
+                let actor = self.door(&parent_record);
+                let id = self.child_id(&parent, &part)?;
+                let record = (Set::Child, id.clone());
+                if s.logs.get(&actor).is_some_and(|log| log.iter().any(|held| held.record == record)) {
+                    return None;
+                }
+                // The value goes through its registry first, and a conflict names who holds it to one who may read it.
+                if let Some(by) = s.registry.get(&value) {
+                    let holder = s.logs.values().flatten().find(|held| held.value == Some(value));
+                    let holder = holder.map(|held| held.record.clone());
+                    let told = self.named_holder(s, by, value);
+                    if holder.is_some() && told == holder {
+                        next.named = true;
+                    } else {
+                        next.misnamed = true;
+                    }
+                    return Some(next);
+                }
+                next.registry.insert(value, actor.clone());
+                next.made.push((parent, part, id));
+                next.logs.entry(actor).or_default().push(Held { record, moves: 0, value: Some(value) });
+            }
+            Step::Request(record) => {
+                let actor = self.door(&record);
+                if !Self::moved(&mut next, &actor, &record) {
+                    next.missed = true;
+                }
+            }
+            Step::Send(record) => next.messages.push(record),
+            Step::Land(at) => {
+                let record = next.messages.remove(at);
+                let actor = self.sent_to(&record);
+                if !Self::moved(&mut next, &actor, &record) {
+                    next.missed = true;
+                }
+                next.turns = s.turns;
+            }
+        }
+        Some(next)
+    }
+
+    fn properties(&self) -> Vec<Property<Self>> {
+        crate::props::all()
+    }
+}
+
+impl Small for EntityGroups {
+    fn title() -> &'static str {
+        "entity-groups-model"
+    }
+
+    fn rules() -> &'static [Rule] {
+        RULES
+    }
+
+    fn at(size: &str, sets: &[(String, u32)], without: Option<&'static str>) -> Option<Self> {
+        let base = Size {
+            name: size.into(),
+            turns: 4,
+            roots: &["a", "a.b", "ab"],
+            parts: &["x", "b.x"],
+            values: 2,
+        };
+        let mut chosen = match size {
+            "default" => base,
+            "small" => Size { turns: 3, roots: &["a", "a.b"], values: 1, ..base },
+            "long" => Size { turns: 5, ..base },
+            _ => return None,
+        };
+        for (name, number) in sets {
+            let number = u8::try_from(*number).ok()?;
+            match name.as_str() {
+                "TURNS" => chosen.turns = number,
+                "VALUES" => chosen.values = number,
+                _ => return None,
+            }
+            chosen.name = format!("{} + {name}={number}", chosen.name);
+        }
+        Some(Self { size: chosen, without })
+    }
+
+    fn describe(&self) -> String {
+        let c = &self.size;
+        format!(
+            "size {} (TURNS {}, ROOTS {:?}, PARTS {:?}, VALUES {}){}",
+            c.name,
+            c.turns,
+            c.roots,
+            c.parts,
+            c.values,
+            self.without.map_or(String::new(), |rule| format!(", without {rule}")),
+        )
+    }
+}

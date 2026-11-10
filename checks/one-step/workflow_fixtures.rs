@@ -299,10 +299,9 @@ fn order_id() -> OpaqueId {
     OpaqueId::new("order".to_string())
 }
 
-/// What `task_id` makes on the order, written out here: the count of its parent's id, the parent's id, then
-/// its part.
+/// What `task_id` makes on the order, written out here: the parent's id, a dot, then its part.
 fn the_task_id() -> OpaqueId {
-    OpaqueId::new("5:ordercharge".to_string())
+    OpaqueId::new("order.charge".to_string())
 }
 
 /// What an action declares it writes: its own record, and the child each of its effects names. Every

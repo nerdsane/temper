@@ -35,10 +35,11 @@ ROOT = Path(os.environ.get("GATE_CACHE_ROOT", Path(__file__).resolve().parents[1
 
 # These stages read only the models and the scripts, which scripts/gate_cache_check.py confirms.
 MODELS_ONLY = {"messaging_models_scenarios", "messaging_models_races", "messaging_models_removals",
-               "messaging_models_ends", "messaging_models_exhaustive", "messaging_controls"}
+               "messaging_models_ends", "messaging_models_exhaustive", "messaging_controls", "timers_models", "api_models"}
 # These run the simulator as well, so they depend on everything except the prose.
 WHOLE_TREE = {"conformance", "storage_models", "storage_conformance", "execution_models",
-              "execution_conformance", "messaging_refinement", "messaging_conformance"}
+              "execution_conformance", "messaging_refinement", "messaging_conformance", "timers_conformance",
+              "actor_conformance"}
 CACHED = MODELS_ONLY | WHOLE_TREE
 
 ENVIRONMENT = ("RUSTFLAGS", "RUSTC_WRAPPER", "RUSTC_LINKER", "CARGO_BUILD_RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS",

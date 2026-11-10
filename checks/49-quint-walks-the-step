@@ -12,10 +12,14 @@
 # can't compute, stay out of it, and so does every move a request can't make, since Quint's wrapper runs requests alone.
 # covers = ["S-VERIFY-05", "S-IR-04"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/quint-skin", "checks/admission-binary", "checks/kernel-generic", "scenarios/kernel/quint-apps/texts", "crate:temper-quint", "crate:temper-ir", "crate:temper-step", "crate:temper-check", "version:quint", "version:node", ".cargo"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
 libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
 mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
 quint_tool="$(command -v quint)" || { echo "no quint on PATH"; exit 2; }
 quint_package="$(dirname "$(readlink -f "$quint_tool")")/../.."
@@ -24,8 +28,8 @@ case "$(node -p "require('$quint_package/package.json').version")" in
     *) echo "Quint is not the pinned 0.33.x"; exit 2 ;;
 esac
 # Exit 1 means a promise is broken, so a build that fails has to say something else.
-CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-quint -p temper-ir -p temper-step -p temper-check || exit 2
-rustc --edition 2024 -o "$built/walks" -L "dependency=$built/target/debug/deps" \
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-quint -p temper-ir -p temper-step -p temper-check || exit 2
+rustc --edition 2024 -o "$built/walks" -L "dependency=$shared/debug/deps" \
     --extern "temper_check=$built/target/debug/libtemper_check.rlib" \
     --extern "temper_quint=$built/target/debug/libtemper_quint.rlib" \
     --extern "temper_step=$built/target/debug/libtemper_step.rlib" \

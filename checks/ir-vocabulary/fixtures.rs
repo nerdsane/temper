@@ -21,7 +21,9 @@ use temper_check::loader::{BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::{Ceilings, LoaderRefusal, Problem, check_app};
 use temper_check::obligation::aggregate_form;
 use temper_ir::errors::{InputError, LimitReached};
-use temper_ir::json::{Json, JsonRefusal, field_from_json, field_to_json, from_json, to_json};
+use temper_ir::json::{
+    Json, JsonRefusal, as_its_type, field_from_json, field_to_json, from_json, key_as_its_type, to_json,
+};
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
@@ -67,6 +69,7 @@ fn main() -> ExitCode {
     requests(&mut broken);
     values(&mut broken);
     json_table(&mut broken);
+    inputs_as_they_come(&mut broken);
     if let Err(why) = through_the_skin(Path::new(fixtures), &mut broken) {
         eprintln!("ir-vocabulary: {why}");
         return ExitCode::from(2);
@@ -5170,6 +5173,155 @@ fn json_table(broken: &mut Vec<String>) {
     }
     if !matches!(Int::from_decimal(&many_digits), Err(InputError::Limit(_))) {
         broken.push("a number past the limit on its digits must be refused before it is read".to_string());
+    }
+}
+
+// ---- an input as a route hands it ----
+
+/// S-IR-06's defaults on a request's values as a route hands them on, each JSON form as it came and read with no type,
+/// so a number is an `Int`, a string a `Text`, an array a `List` and an object a `Record`: each key's type reads it with
+/// the kernel's own `as_its_type` and `key_as_its_type`, and the real schema check takes or refuses what they give. An
+/// optional key takes a bare value of what it holds as `Some`, beside the table's two forms. In an option of text a bare
+/// string is always that text, `"None"` included, so its `None` comes only by leaving the key out. A bare value of another
+/// type, what nests in a record or a list and an option of an option take only the table's form, no key takes null, and
+/// an answer writes the table's form.
+fn inputs_as_they_come(broken: &mut Vec<String>) {
+    let depth = || DepthLeft::of(RECURSION);
+    let optional = |held: Type| Type::Sum([(name("None"), None), (name("Some"), Some(held))].into());
+    let some = |value: Value| Value::Sum {
+        variant: name("Some"),
+        payload: Some(Box::new(value)),
+    };
+    let none = Value::Sum {
+        variant: name("None"),
+        payload: None,
+    };
+    let words = |value: &str| Value::Text(value.to_string().into());
+    // The table's `{"Some": <payload>}`, as a route hands it on.
+    let some_form = |value: Value| Value::Record([(name("Some"), value)].into());
+    let field_a = |value: Value| Value::Record([(name("a"), value)].into());
+    let opt_int = optional(Type::Int);
+    let opt_text = optional(Type::Text);
+    let opt_order = optional(Type::Id(name("Order")));
+    let opt_opt_int = optional(opt_int.clone());
+    let record_of_opt = Type::Record([(name("a"), opt_int.clone())].into());
+    let list_of_opt = Type::List(Box::new(opt_int.clone()));
+    let order_one = Value::Id {
+        record: name("Order"),
+        id: OpaqueId::new("o-1".to_string()),
+    };
+    // Each value as it came, the key's type, and what the key then holds, or none where it must be refused.
+    let rows: Vec<(&str, Type, Value, Option<Value>)> = vec![
+        ("a bare number, in an option of a number", opt_int.clone(), int(4), Some(some(int(4)))),
+        ("the table's Some, in an option of a number", opt_int.clone(), some_form(int(4)), Some(some(int(4)))),
+        ("the table's None, in an option of a number", opt_int.clone(), words("None"), Some(none.clone())),
+        ("a bare string, in an option of a number", opt_int.clone(), words("4"), None),
+        ("a bare boolean, in an option of a number", opt_int.clone(), Value::Bool(true), None),
+        ("a bare string, in an option of text", opt_text.clone(), words("a"), Some(some(words("a")))),
+        ("the string None, in an option of text", opt_text.clone(), words("None"), Some(some(words("None")))),
+        ("the string Some, in an option of text", opt_text.clone(), words("Some"), Some(some(words("Some")))),
+        ("the table's Some, in an option of text", opt_text.clone(), some_form(words("a")), Some(some(words("a")))),
+        ("a bare number, in an option of text", opt_text.clone(), int(4), None),
+        ("a bare id, in an option of an id", opt_order.clone(), words("o-1"), Some(some(order_one))),
+        ("the table's None, in an option of an id", opt_order.clone(), words("None"), Some(none.clone())),
+        ("a bare number, in an option of an option", opt_opt_int.clone(), int(4), None),
+        ("a bare Some, in an option of an option", opt_opt_int.clone(), some_form(int(4)), None),
+        ("the string None, in an option of an option", opt_opt_int.clone(), words("None"), Some(none.clone())),
+        (
+            "the table's form, in an option of an option",
+            opt_opt_int.clone(),
+            some_form(some_form(int(4))),
+            Some(some(some(int(4)))),
+        ),
+        ("a bare number, in a record's optional field", record_of_opt.clone(), field_a(int(4)), None),
+        (
+            "the table's form, in a record's optional field",
+            record_of_opt.clone(),
+            field_a(some_form(int(4))),
+            Some(field_a(some(int(4)))),
+        ),
+        ("a bare number, in a list of options", list_of_opt.clone(), Value::List(vec![int(4)]), None),
+        (
+            "the table's form, in a list of options",
+            list_of_opt.clone(),
+            Value::List(vec![some_form(int(4))]),
+            Some(Value::List(vec![some(int(4))])),
+        ),
+        ("a string, as a number", Type::Int, words("4"), None),
+        ("a number, as text", Type::Text, int(4), None),
+        ("a string, as text", Type::Text, words("None"), Some(words("None"))),
+    ];
+    for (what, ty, came, holds) in rows {
+        let schema = InputSchema {
+            keys: vec![caller_key("k", ty.clone())],
+        };
+        let request = vec![("k".to_string(), as_its_type(came, &ty))];
+        match (holds, schema.check_request(&request, &server())) {
+            (Some(value), Ok(checked)) if checked.get(&name("k")) == Some(&value) => {}
+            (Some(value), said) => broken.push(format!("{what} must hold {value:?}, and gives {said:?}")),
+            (None, said) => {
+                let expected = InputRefusal {
+                    key: "k".to_string(),
+                    reason: InputRefusalReason::WrongType,
+                };
+                if said.as_ref().err() != Some(&expected) {
+                    broken.push(format!("{what} must be refused as {expected:?}, and gives {said:?}"));
+                }
+            }
+        }
+    }
+    // An option of text is None only when its key is left out.
+    let schema = InputSchema {
+        keys: vec![caller_key("k", opt_text.clone())],
+    };
+    match schema.check_request(&[], &server()) {
+        Ok(checked) if checked.get(&name("k")) == Some(&none) => {}
+        said => broken.push(format!("a left-out option of text must mean None, and gives {said:?}")),
+    }
+    // No key takes null.
+    for ty in [&opt_int, &opt_text, &opt_order, &opt_opt_int] {
+        if from_json(&Json::Null, ty, depth()).is_ok() {
+            broken.push(format!("null was read as {ty:?}, and it is no form of an input key"));
+        }
+    }
+    // An answer writes the table's form, a text that spells None included.
+    let answers = [
+        (some(words("None")), Json::Object(vec![("Some".to_string(), text("None"))])),
+        (some(int(4)), Json::Object(vec![("Some".to_string(), json_number(4))])),
+        (none.clone(), text("None")),
+    ];
+    for (value, form) in answers {
+        match to_json(&value, depth()) {
+            Ok(said) if said == form => {}
+            said => broken.push(format!("an answer of {value:?} must write {form:?}, and writes {said:?}")),
+        }
+    }
+    // A key that sets a field keeping a text form reads by that field's rule, and any other key by its type.
+    let with_n = |marked: bool| {
+        let mut app = whole_app();
+        the_record(&mut app, "Order").fields.push(field("n", Type::Int));
+        if marked {
+            app.doors.push(Door::Mark(DoorMark::KeepsTextForm {
+                record: name("Order"),
+                field: name("n"),
+            }));
+        }
+        app
+    };
+    let (marked, plain) = (with_n(true), with_n(false));
+    let mut app_of_the_action = whole_app();
+    let opening = the_action(&mut app_of_the_action, "OpenOrder").clone();
+    let by_field = [
+        ("its digits, for a field that keeps a text form", &marked, caller_key("n", Type::Int), words("12"), int(12)),
+        ("its digits, for a field with no mark", &plain, caller_key("n", Type::Int), words("12"), words("12")),
+        ("a text key, on an app with the mark", &marked, caller_key("code", Type::Text), words("12"), words("12")),
+        ("a bare number, in an optional key", &marked, caller_key("n", opt_int.clone()), int(4), some(int(4))),
+    ];
+    for (what, app, key, came, holds) in by_field {
+        let said = key_as_its_type(app, &opening, &key, came);
+        if said != holds {
+            broken.push(format!("{what} must read as {holds:?}, and reads as {said:?}"));
+        }
     }
 }
 

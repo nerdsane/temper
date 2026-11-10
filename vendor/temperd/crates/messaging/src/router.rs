@@ -9,9 +9,13 @@ use crate::{
     core::{Effect, Event, Messaging},
     wire::{Answer, Envelope},
 };
-use std::collections::{BTreeMap, VecDeque};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::Arc,
+};
 use temperd_execution::{
-    Message, MessageId, Outcome, READ_POINTER,
+    Message, MessageId, READ_POINTER,
+    actor::Release,
     engine::{Engine, Input as EngineInput, Output as EngineOutput},
 };
 use temperd_ownership::{Activation, Effect as OwnerEffect, Now, Process};
@@ -78,10 +82,18 @@ pub enum Output {
         call: u64,
         result: Result<Vec<u8>, SendError>,
     },
-    /// How a handler's message ended, for a log line. It has nobody to tell.
+    /// How a handler's message ended. `kept` is what `Outgoing::kept` held, so whoever runs the node
+    /// can turn the ending into something for the actor that sent it. With none, it is for a log line.
     DeliveryEnded {
         from: String,
         message: MessageId,
+        kept: Option<Vec<u8>>,
+        result: Result<Vec<u8>, SendError>,
+    },
+    /// How a wake ended, for observers. Any ending but a loaded actor drops it, and a later scan
+    /// sends it again.
+    WakeEnded {
+        actor: String,
         result: Result<Vec<u8>, SendError>,
     },
 }
@@ -95,15 +107,10 @@ enum Todo {
         call: u64,
         actor: String,
         body: Vec<u8>,
+        limit_ms: Option<u64>,
     },
     /// The same goes for a wake on its way out.
     Wake {
-        actor: String,
-        entry: String,
-    },
-    /// And for whether this node can take a wake that got here.
-    TakeWake {
-        message: MessageId,
         actor: String,
         entry: String,
     },
@@ -115,11 +122,19 @@ enum Todo {
     Engine(EngineInput),
 }
 
+/// A handler's message on its way, and what goes back when it ends.
+#[derive(Debug)]
+struct Delivery {
+    from: String,
+    message: MessageId,
+    kept: Option<Vec<u8>>,
+}
+
 #[derive(Debug)]
 pub struct Router {
     core: Messaging,
     engine: Engine,
-    deliveries: BTreeMap<u64, (String, MessageId)>,
+    deliveries: BTreeMap<u64, Delivery>,
     next_delivery: u64,
     /// The activation whose start hook each of these calls is for.
     hooks: BTreeMap<u64, Activation>,
@@ -153,6 +168,12 @@ impl Router {
             todo: VecDeque::new(),
             out: vec![],
         }
+    }
+    /// What this node's release can run. Its leases list those types from now on, and Messaging checks each message before any
+    /// claim or handler.
+    pub fn set_release(&mut self, release: Arc<dyn Release>) {
+        self.engine.set_actor_types(release.types());
+        self.core.set_release(release);
     }
     #[must_use]
     pub const fn engine(&self) -> &Engine {
@@ -244,13 +265,18 @@ impl Router {
                         self.effect(effect);
                     }
                 }
-                Todo::Deliver { call, actor, body } => {
+                Todo::Deliver {
+                    call,
+                    actor,
+                    body,
+                    limit_ms,
+                } => {
                     let local = self.local(&actor);
                     let event = Event::Send {
                         call,
                         actor,
                         body,
-                        limit_ms: None,
+                        limit_ms,
                         wait_ms: None,
                         has_caller: false,
                         retry_ms: None,
@@ -287,31 +313,6 @@ impl Router {
                         self.effect(effect);
                     }
                 }
-                Todo::TakeWake {
-                    message,
-                    actor,
-                    entry,
-                } => {
-                    // A wake's load answers nobody, so a node that admits nothing says so here, as
-                    // `receive` does for a message. Its sender then drops the route and looks again,
-                    // and a later scan finds the owner's lease run out.
-                    let event = match self.engine.execution().refusal() {
-                        Some(reason) => Event::Refuse { message, reason },
-                        None => {
-                            for output in self.engine.step(now, EngineInput::Wake { actor, entry })
-                            {
-                                self.engine_output(output);
-                            }
-                            Event::Reply {
-                                message,
-                                outcome: Outcome::Ok(vec![]),
-                            }
-                        }
-                    };
-                    for effect in self.core.step(now, event) {
-                        self.effect(effect);
-                    }
-                }
                 Todo::Engine(input) => {
                     for output in self.engine.step(now, input) {
                         self.engine_output(output);
@@ -343,16 +344,12 @@ impl Router {
                 self.todo
                     .push_back(Todo::Engine(EngineInput::Receive(message)));
             }
-            Effect::Wake {
-                message,
-                actor,
-                entry,
-            } => {
-                self.todo.push_back(Todo::TakeWake {
-                    message,
-                    actor,
-                    entry,
-                });
+            Effect::Wake { actor, entry } => {
+                self.todo
+                    .push_back(Todo::Engine(EngineInput::Wake { actor, entry }));
+            }
+            Effect::WakeEnded { actor, result } => {
+                self.out.push(Output::WakeEnded { actor, result });
             }
             Effect::WakeNotSent { entry } => {
                 self.todo
@@ -371,9 +368,14 @@ impl Router {
                     return;
                 }
                 match self.deliveries.remove(&call) {
-                    Some((from, message)) => self.out.push(Output::DeliveryEnded {
+                    Some(Delivery {
                         from,
                         message,
+                        kept,
+                    }) => self.out.push(Output::DeliveryEnded {
+                        from,
+                        message,
+                        kept,
                         result,
                     }),
                     None => self.out.push(Output::Finish { call, result }),
@@ -383,12 +385,36 @@ impl Router {
     }
 
     fn engine_output(&mut self, output: EngineOutput) {
-        // A wake's way from here is this layer's, so no executor hears of it.
-        if let EngineOutput::Wake { actor, entry } = output {
-            self.todo.push_back(Todo::Wake { actor, entry });
-            return;
-        }
         match &output {
+            // The engine has handed this over, so nobody else carries it.
+            EngineOutput::Wake { actor, entry } => {
+                self.todo.push_back(Todo::Wake {
+                    actor: actor.clone(),
+                    entry: entry.clone(),
+                });
+                return;
+            }
+            EngineOutput::WakeTaken { actor } => {
+                self.todo.push_back(Todo::Core(Event::WakeTaken {
+                    actor: actor.clone(),
+                }));
+            }
+            EngineOutput::WakeRefused { actor } => {
+                self.todo.push_back(Todo::Core(Event::WakeRefused {
+                    actor: actor.clone(),
+                }));
+            }
+            EngineOutput::WakeMoved {
+                actor,
+                node,
+                address,
+            } => {
+                self.todo.push_back(Todo::Core(Event::WakeMoved {
+                    actor: actor.clone(),
+                    node: *node,
+                    address: address.clone(),
+                }));
+            }
             EngineOutput::Reply { message, outcome } => {
                 self.todo.push_back(Todo::Core(Event::Reply {
                     message: *message,
@@ -410,11 +436,19 @@ impl Router {
             EngineOutput::Deliver { from, message } => {
                 self.next_delivery += 1;
                 let call = DELIVERY_CALLS | self.next_delivery;
-                self.deliveries.insert(call, (from.clone(), message.id));
+                self.deliveries.insert(
+                    call,
+                    Delivery {
+                        from: from.clone(),
+                        message: message.id,
+                        kept: message.kept.clone(),
+                    },
+                );
                 self.todo.push_back(Todo::Deliver {
                     call,
                     actor: message.to.clone(),
                     body: message.body.clone(),
+                    limit_ms: message.limit_ms,
                 });
             }
             EngineOutput::PointerWanted {

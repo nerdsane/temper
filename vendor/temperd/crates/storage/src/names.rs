@@ -5,8 +5,8 @@
 //! restore which object to start from without downloading anything.
 use crate::ltx::{ChangeFile, checksum, rebuild};
 use std::collections::BTreeMap;
-use temperd_ownership::store::{Condition, Operation};
-use temperd_ownership::{Owner, actor_prefix, owner_key};
+use temperd_ownership::store::{Condition, Operation, Response};
+use temperd_ownership::{Owner, actor_prefix, owner_write};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Name {
@@ -43,6 +43,56 @@ fn number(s: &str) -> Option<u64> {
     (!s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit()))
         .then(|| s.parse().ok())
         .flatten()
+}
+
+/// A listing of whether an actor has any files, a page at a time, for whatever asks before anything claims that actor. It
+/// does no I/O: its asker takes [`Listing::next_ask`] to the bucket and tells it what came, on a real bucket or a simulated
+/// one. Its first object ends it, since all it says is whether there is one, and that object's name need not read: what is
+/// there is the actor's own restore to say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listing {
+    prefix: String,
+    token: Option<String>,
+}
+
+/// Where a [`Listing`] stands, once the bucket has answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listed {
+    /// A page follows, so the bucket is asked again.
+    GoesOn,
+    /// Whether this actor has any files, or `None` if the listing failed, which says nothing of what is there.
+    Ended(Option<bool>),
+}
+
+impl Listing {
+    #[must_use]
+    pub fn of(actor: &str) -> Self {
+        Self {
+            prefix: list_prefix(actor),
+            token: None,
+        }
+    }
+
+    /// What the bucket is asked next.
+    #[must_use]
+    pub fn next_ask(&self) -> Operation {
+        Operation::list(self.prefix.clone(), self.token.clone())
+    }
+
+    /// What this listing makes of the bucket's answer to its last ask.
+    pub fn heard(&mut self, answer: Response) -> Listed {
+        let Response::Listed { keys, next } = answer else {
+            return Listed::Ended(None);
+        };
+        if !keys.is_empty() {
+            return Listed::Ended(Some(true));
+        }
+        self.token = next;
+        match self.token {
+            Some(_) => Listed::GoesOn,
+            None => Listed::Ended(Some(false)),
+        }
+    }
 }
 
 /// Which objects a restore downloads, in the order it applies them.
@@ -138,7 +188,7 @@ pub fn seed_actor(actor: &str, image: &[u8], timestamp_ms: u64) -> Vec<Operation
     let sum = checksum(&bytes);
     vec![
         Operation::put_checked(object_key(actor, name), Condition::Absent, bytes, sum),
-        Operation::json(owner_key(actor), Condition::Absent, &owner),
+        owner_write(actor, Condition::Absent, &owner),
     ]
 }
 /// The epoch an actor created from an image starts its history under.

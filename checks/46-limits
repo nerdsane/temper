@@ -4,6 +4,8 @@
 # other layer keeps a bare number or a second copy of one, at the same number or another.
 # covers = ["C-04"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "models", "proofs", "scenarios", "promises/ids.txt", "checks/crates.txt", ".cargo", "tools/temper-v2/src/structure/limits.rs", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT

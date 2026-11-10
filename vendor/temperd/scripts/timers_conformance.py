@@ -17,6 +17,7 @@ import tempfile
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from conformance import BINARY, TARGET, Failure, build, dump, natural, run
+from gate_jobs import cores, in_parallel
 from storage_conformance import Validator, generate, steps_seen
 import timers_seeds
 
@@ -48,13 +49,15 @@ def follow(command, spec, required, args, work):
     missing = set(required) - steps_seen(traces)
     if missing:
         raise Failure(f"no {spec} trace exercised {sorted(missing)}")
-    print(run([BINARY, command, *traces], timeout=3000).stdout.strip(), flush=True)
+    with cores(1):
+        print(run([BINARY, command, *traces], timeout=3000).stdout.strip(), flush=True)
     return traces
 
 
 def noticed(command, traces, work, controls, label):
     """A false state planted in a good trace has to stop the driver at that field."""
-    for i, (step, tamper, expected) in enumerate(controls):
+    def one(job):
+        i, (step, tamper, expected) = job
         for trace in traces:
             bad = json.loads(trace.read_text())
             frame = settled_frame(bad["states"], step)
@@ -67,6 +70,8 @@ def noticed(command, traces, work, controls, label):
         result = run([BINARY, command, control], check=False, timeout=300)
         if not result.returncode or expected not in result.stderr:
             raise Failure(f"Rust did not notice a false {expected}: {result.stderr[-800:]}")
+
+    in_parallel(one, list(enumerate(controls)), per_item=1)
     print(f"Rust noticed all {len(controls)} false {label} states.", flush=True)
 
 
@@ -121,6 +126,10 @@ def false_timers(frame):
 
 
 def follow_models(args, work):
+    in_parallel(lambda f: f(args, work), [follow_firing, follow_entries])
+
+
+def follow_firing(args, work):
     firing = follow("drive-timer-firing", "timer_firing_mbt", FIRING_STEPS, args, work)
     noticed(
         "drive-timer-firing", firing, work,
@@ -132,6 +141,9 @@ def follow_models(args, work):
         ],
         "firing",
     )
+
+
+def follow_entries(args, work):
     entries = follow("drive-timer-entries", "timer_entries_mbt", ENTRY_STEPS, args, work)
     noticed(
         "drive-timer-entries", entries, work,
@@ -217,8 +229,7 @@ def journals_of(command, validator, required, args, work, label):
     runs = work / f"{label}-journals"
     runs.mkdir()
     journals, kinds = [], set()
-    for seed in range(args.journals):
-        path, facts = capture(command, seed, runs)
+    for path, facts in in_parallel(lambda seed: capture(command, seed, runs), range(args.journals), per_item=1):
         journals.append((path, facts))
         kinds |= {f["kind"] for f in facts}
     missing = required - kinds
@@ -298,8 +309,7 @@ def main():
     if args.direction in ("both", "mbt"):
         follow_models(args, work)
     if args.direction in ("both", "journals"):
-        firing_journals(args, work)
-        entry_journals(args, work)
+        in_parallel(lambda f: f(args, work), [firing_journals, entry_journals])
 
 
 if __name__ == "__main__":

@@ -18,14 +18,16 @@ use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::kinds::App;
+use temper_ir::kinds::policy::Grantable;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, POLICY_WORK, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 use temper_ir::verdict_record::THIS_RELEASE;
+use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveTable, Serving};
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::log::LOG_PREFIX;
-use temper_kernel::outcome::ReadRequest;
+use temper_kernel::outcome::{CallEnded, ReadRequest};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, field};
 use temper_kernel::policy::{Authority, PolicyDoor};
 use temper_kernel::scope::{AppScope, ScopeHandle};
@@ -349,12 +351,12 @@ module earlier {
 "#;
 
 /// A spec's whole text, its marked part written by the real generator.
-fn written(spec: &str) -> String {
+pub(super) fn written(spec: &str) -> String {
     generate_marked_part(spec).expect("a spec here is one the generator takes")
 }
 
 /// A spec, through the one loader.
-fn loaded(text: &str) -> App {
+pub(super) fn loaded(text: &str) -> App {
     let files = [BundleFile {
         path: "spec.qnt".to_owned(),
         text: text.to_owned(),
@@ -680,7 +682,7 @@ impl Shell {
             return Ok(());
         }
         if let At::Asking { asking, .. } = mem::replace(&mut self.out[index].at, At::Abandoned) {
-            let turn = self.api.heard(asking, None, now_ms);
+            let turn = self.api.heard(asking, CallEnded::MayHaveRun, now_ms);
             self.settle(index, turn, now_ms)?;
         }
         Ok(())
@@ -763,7 +765,12 @@ impl Shell {
             let Some(record) = app.record(&written.record) else {
                 continue;
             };
-            let own_actor = format!("{}-{}", written.record.as_str(), written.id.as_str());
+            let own_actor = actor_of_a_written_record(app, &written.record, written.id.as_str()).ok_or_else(|| {
+                format!(
+                    "{here}: it wrote {} under an id that names no parent",
+                    written.id.as_str()
+                )
+            })?;
             if !actor.ends_with(&own_actor) {
                 return Err(format!("{here}: it wrote {own_actor}, which is another actor's"));
             }
@@ -781,6 +788,17 @@ impl Shell {
         }
         Ok(())
     }
+}
+
+/// The actor a record's id names, read here and not asked of the kernel: a child's own part comes off the right of its id for
+/// each parent its type declares, and what is left names the root's actor.
+fn actor_of_a_written_record(app: &App, record: &Name, id: &str) -> Option<String> {
+    let (mut set, mut id) = (record, id);
+    while let Some(parent) = app.record(set).and_then(|declared| declared.parent.as_ref()) {
+        id = id.rsplit_once('.')?.0;
+        set = parent;
+    }
+    Some(name_at_the_door(set, id))
 }
 
 impl Scenario for Shell {
@@ -927,6 +945,30 @@ impl<N: MakesMachine> World<N> {
         }
     }
 
+    /// A GET, under this credential if it presents one.
+    pub fn get(&self, path: &str, credential: Option<&str>) -> ApiRequest {
+        let headers = credential.map(|credential| ("Authorization".to_owned(), format!("Bearer {credential}")));
+        ApiRequest {
+            method: "GET".to_owned(),
+            path: path.to_owned(),
+            headers: headers.into_iter().collect(),
+            body: Vec::new(),
+        }
+    }
+
+    /// From here on the API finds what a bundle it was not started with lowers to here, as `temper-serve` finds a version
+    /// deployed while it ran in admission's store.
+    pub fn api_finds_others_in(&mut self, finds: Box<dyn temper_api::FindsBundles>) {
+        self.shell.api.find_others_in(finds);
+    }
+
+    /// From here on the API holds what this bundle lowers to, as a node's program holds what the verdict it serves holds.
+    pub fn api_holds(&mut self, bundle: &str) {
+        self.shell
+            .api
+            .hold(&bundle_hash(bundle.as_bytes()), loaded(bundle), None);
+    }
+
     /// Asks one actor one thing, sent again as it was if time has to pass, and `None` if nothing ever answered.
     fn ask_now(&mut self, actor: &str, body: &[u8]) -> Result<Option<Vec<u8>>, Stop> {
         self.shell.raw.remove(body);
@@ -982,14 +1024,17 @@ impl<N: MakesMachine> World<N> {
     /// until the evolution check lands, so this asks the actor as the route would. Its answer needs a barrier across this
     /// run's nodes, which waits on `cluster-and-barrier`, so a script goes on from here by starting every node again, and
     /// each start reads the pointer. The verdict is what admission's tools wrote of it, made beforehand and read as a store
-    /// holds it.
+    /// holds it. Only an owner may deploy (S-POLICY-09), so it asks as the app's owner, the one its control actor's grants
+    /// name: the person who made it.
     pub fn deploys_the_later_version(&mut self, actors: &str) -> Result<(), Stop> {
         let control = format!("{actors}{CONTROL_ACTOR}");
-        let person = Principal::verified(
-            CallerKind::Person,
-            OpaqueId::new("the-deployer".to_owned()),
-            Some(OpaqueId::new("the-deployer".to_owned())),
-        );
+        let ControlReply::Grants { grants, .. } = self.of_control(&control, &ControlRequest::Grants)? else {
+            return Err("the app's control actor did not say its grants".into());
+        };
+        let Some(owner) = grants.into_iter().find(|one| one.gives == Grantable::Ownership) else {
+            return Err("the app's control actor names no owner".into());
+        };
+        let person = Principal::verified(CallerKind::Person, owner.holder.clone(), Some(owner.holder));
         let versions = THIS_RELEASE;
         let propose = ControlRequest::Propose {
             bundle: later_hash(),
@@ -1253,6 +1298,18 @@ impl<N: MakesMachine> World<N> {
         Ok(app)
     }
 
+    /// This program serves this bundle's IR, as `temper-serve` hands it what a verdict holds.
+    pub fn holds_ir(&mut self, bundle: &str, app: App) {
+        self.shell.api.hold(&bundle_hash(bundle.as_bytes()), app, None);
+    }
+
+    /// As long as a lease and a silent peer's keepalive take to pass, with every node up.
+    pub fn time_passes(&mut self) -> Result<(), Stop> {
+        let up = self.up();
+        self.sim.pass(LEASE_PASSED_MS, &up, &mut self.shell)?;
+        Ok(())
+    }
+
     /// The rest of the run, under the seed's faults, then with them over and everything still out answered.
     pub fn under_faults(&mut self, work: Vec<Work>) -> Result<(), Stop> {
         self.shell.work = work.into();
@@ -1276,7 +1333,7 @@ pub fn ran_on_versions(seed: u64, script: impl FnOnce(&mut World<VersionsNode>) 
     ran_on(seed, None, Some(versions_store()), script)
 }
 
-fn ran_on<N: MakesMachine>(
+pub(super) fn ran_on<N: MakesMachine>(
     seed: u64,
     declared: Option<&'static App>,
     store: Option<BundleStore>,

@@ -67,9 +67,7 @@ use temper_ir::kinds::policy::Policy;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::{
-    CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES,
-};
+use temper_ir::limits::{CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, TIMER_DELIVERY_RETRIES};
 use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
@@ -82,8 +80,8 @@ use crate::asked::{AskedAnswer, AskedMove};
 use crate::chain::{CommitRange, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
-    GrantedMove, KeyChanges, actor_of_record, claim_commit_key, claim_id, give_up_message, is_actor_of, key_changes,
-    names_a_registry,
+    GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_of_record, claim_commit_key, claim_id, give_up_message,
+    is_actor_of, key_changes, names_a_registry,
 };
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::effects::{
@@ -91,7 +89,7 @@ use crate::effects::{
     WAKE_TIMER, WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text,
     effect_step_key, put_effects, read_effects,
 };
-use crate::facts::Fact;
+use crate::facts::{CallerKey, Fact, TraceContext};
 use crate::history::{HistoryReply, HistoryRequest, history_page};
 use crate::log::{
     LOG_PREFIX, Reader, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_position, put_schema_version,
@@ -113,7 +111,7 @@ use crate::read_models::{store_rows_of, tail_from};
 use crate::refusal::{self, TypedRefusal, put_told, read_told};
 use crate::scope::{AppId, RunningScope};
 use crate::served::ServedMachine;
-use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
+use crate::start::{BundleUnreadable, NotRecovered, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 use delivery::Pending;
 
@@ -219,12 +217,17 @@ impl MoveRequest {
 
     /// The key this commit keeps, built here for every kind of commit but a fire of an arming, whose key is
     /// stored. Only a request's is a caller's, so no caller can send one of the kernel's.
-    fn commit_key(&self, cause: CommitCause) -> CommitKey {
-        match cause {
-            CommitCause::Move(Cause::Request) => CommitKey::Caller(self.key.clone()),
+    fn commit_key(&self, cause: CommitCause) -> Result<CommitKey, InputError> {
+        Ok(match cause {
+            CommitCause::Move(Cause::Request) => {
+                let key = CallerKey::parse(&self.key).ok_or(InputError::Malformed {
+                    reading: "a caller's key",
+                })?;
+                CommitKey::of_caller(&key)
+            }
             CommitCause::Move(_) => CommitKey::Kernel(self.key.clone().into_bytes()),
             CommitCause::Kernel(cause) => kernel_move_key(&KernelMove { cause }),
-        }
+        })
     }
 }
 
@@ -452,6 +455,8 @@ pub struct NeededClaim {
     pub holder: String,
     /// The record type and unique key it is a value of, which a conflict names.
     pub record: Name,
+    /// The record the move gives the value to, which its holder actor keeps with the claim.
+    pub id: OpaqueId,
     pub key: Name,
     pub slot: Slot,
 }
@@ -558,13 +563,28 @@ impl From<Refusal> for RefusedFor {
     }
 }
 
+/*@ verus! { @*/
+
+/*@
+/// Whether a caller refused for this hears how far its log has come: not when the policy stopped it or couldn't
+/// decide, since that says nothing but what the policy says (Sesh, decision 99).
+pub open spec fn says_how_far(reason: RefusedFor) -> bool {
+    !(reason is PolicyRefused || reason is EngineError)
+}
+@*/
+
 impl RefusedFor {
     /// Does a caller refused for this hear how far its log has come? Not when the policy stopped it or couldn't decide:
     /// that says nothing but what the policy says (Sesh, decision 99).
-    pub(crate) const fn says_how_far_its_log_is(&self) -> bool {
+    pub(crate) const fn says_how_far_its_log_is(&self) -> bool /*@ named says @*/
+    /*@ ensures says == says_how_far(*self), @*/ {
         !matches!(self, Self::PolicyRefused | Self::EngineError { .. })
     }
+}
 
+/*@ } @*/
+
+impl RefusedFor {
     pub(crate) fn write(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         let (tag, name, text, sentence) = match self {
             Self::UndeclaredAction => (b'u', None, None, None),
@@ -594,6 +614,7 @@ impl RefusedFor {
                     put_text(one.claim.as_str(), out)?;
                     put_text(&one.holder, out)?;
                     put_text(one.record.as_str(), out)?;
+                    put_text(one.id.as_str(), out)?;
                     put_text(one.key.as_str(), out)?;
                     put_bytes(&one.slot.0, out)?;
                 }
@@ -663,6 +684,7 @@ impl RefusedFor {
                         claim: ClaimId::of_digest(reader.text()?),
                         holder: reader.text()?,
                         record: reader.name()?,
+                        id: reader.id()?,
                         key: reader.name()?,
                         slot: Slot(reader.bytes()?),
                     });
@@ -856,6 +878,12 @@ pub enum CommitKey {
 /*@ } @*/
 
 impl CommitKey {
+    /// A caller's key as a commit keeps it, and the one way a key of a caller's is made, past the row's reader: it has
+    /// been through its type (S-DOOR-09).
+    pub(crate) fn of_caller(key: &CallerKey) -> Self {
+        Self::Caller(key.text())
+    }
+
     pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::Caller(key) => {
@@ -2223,7 +2251,7 @@ impl MoveMachine {
         let request = kernel_request(Vec::new())?;
         let deploy = self.serving.control_position;
         let cause = CommitCause::Kernel(KernelCause::Conversion { deploy });
-        let mut stored = Stored::at(request.commit_key(cause), commit_time.clone(), log.next_due());
+        let mut stored = Stored::at(request.commit_key(cause)?, commit_time.clone(), log.next_due());
         stored.written = written.clone();
         Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
         for one in written {
@@ -2310,40 +2338,19 @@ impl MoveMachine {
         })
     }
 
-    /// One move under its cause: a caller's request, or a kernel move any follow-on delivers.
-    pub fn run_move(
-        &mut self,
-        request: &MoveRequest,
-        cause: Cause,
-        txn: &mut impl Txn,
-    ) -> Result<MoveReply, MachineError> {
-        let log = LogSoFar::read(self.table.app(), txn)?;
-        let log = self.converted_first(log.next_position, log, txn)?;
-        let (reply, _) = if cause == Cause::Request {
-            self.run_write(log.next_position, log, request, None, txn)?
-        } else {
-            self.commit_move(log.next_position, log, request, cause, None, txn)?
-        };
-        Ok(reply)
-    }
-
     /// What this request gets as a repeat, if a commit of this log holds its key: its first receipt, or the typed conflict
     /// if that commit was another write, which only who may make this move hears ([`Self::refused_first`]) (S-COMMIT-03).
     fn repeat_of(log: &LogSoFar, request: &MoveRequest, now: &Time) -> Result<Option<MoveReply>, MachineError> {
-        let key = request.commit_key(CommitCause::Move(Cause::Request));
+        // What is no key is no commit's, so it repeats none.
+        let Ok(key) = request.commit_key(CommitCause::Move(Cause::Request)) else {
+            return Ok(None);
+        };
         let Some(entry) = log.answering(&key, now)? else {
             return Ok(None);
         };
         let digest = params_digest(&request.record, &request.input)?;
-        Ok(Some(
-            if entry.fingerprint == fingerprint(&request.action, &digest, &request.principal)? {
-                entry.receipt(Mark::Replayed)
-            } else {
-                MoveReply::Refused {
-                    reason: RefusedFor::KeyConflict,
-                }
-            },
-        ))
+        let same = entry.fingerprint == fingerprint(&request.action, &digest, &request.principal)?;
+        Ok(Some(entry.heard_by(same)))
     }
 
     /// What the policy says of this request, if it would stop it first, for a refusal about to say something of its log
@@ -2516,8 +2523,7 @@ impl MoveMachine {
             let told = decided_on.filter(|_| may_hear(&reason));
             Ok((MoveReply::Refused { reason }, told))
         };
-        let bytes = u64::try_from(request.key.len()).unwrap_or(u64::MAX);
-        if request.key.is_empty() || bytes > IDEMPOTENCY_KEY.value().0 {
+        if CallerKey::parse(&request.key).is_none() {
             let told = match self.refused_first(request, &now, &log) {
                 Some(first) => decided_on.filter(|_| first.says_how_far_its_log_is() && may_hear(&first)),
                 None => decided_on,
@@ -2565,8 +2571,8 @@ impl MoveMachine {
         }
     }
 
-    /// Whether this move's record can be in this actor: its id names this actor, or its log wrote it, as it wrote a child
-    /// a move made here under an id no code reads back. A transaction with no host behind it has no name to compare.
+    /// Whether this move's record can be in this actor: its id names this actor, or its log wrote it, as a move may make a
+    /// child under an id its own expression gives. A transaction with no host behind it has no name to compare.
     fn may_hold(&self, declared: &Action, request: &MoveRequest, log: &LogSoFar) -> bool {
         self.own_name.as_deref().is_none_or(|me| {
             is_actor_of(me, self.table.app(), &declared.record, &request.record)
@@ -2606,6 +2612,7 @@ impl MoveMachine {
                 }),
                 holder: given.holder.clone(),
                 record: given.record.clone(),
+                id: given.id.clone(),
                 key: given.key.clone(),
                 slot: given.slot.clone(),
             })
@@ -2637,7 +2644,7 @@ impl MoveMachine {
 
     /// The same, and this commit also journals these of outside effects, whatever becomes of its move. Whatever
     /// effects its move asks are stored with their keys and labels, and the actor's one wake-up in this same
-    /// transaction looks after the first effect still waiting (S-WORK-01).
+    /// transaction looks after each record's first effect still waiting (S-WORK-01).
     fn commit_journaling(
         &mut self,
         position: u64,
@@ -2650,7 +2657,7 @@ impl MoveMachine {
         let decided_on = log.last_position();
         let armed = log.spend_arming(fired);
         let caused_by = armed.as_ref().map(|armed| armed.armed_at).or(answers);
-        let key = armed.map_or_else(|| request.commit_key(CommitCause::Move(cause)), |armed| armed.key);
+        let key = armed.map_or_else(|| request.commit_key(CommitCause::Move(cause)), |armed| Ok(armed.key))?;
         let commit_time = log.commit_time(txn.now());
         let time_ms = seam_ms(&commit_time).unwrap_or(0);
         log.effects.journal(&journal, time_ms);
@@ -2795,17 +2802,20 @@ impl MoveMachine {
             EffectAsk::Next => {
                 let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
                 // A module call waits on nothing and an effect may wait a long time, so a call goes first.
-                let work = log.calls.first().map_or_else(
+                let slots = log.calls.first().map_or_else(
                     || log.effects.next_work(now, self.table.app()),
-                    |call| EffectWork::RunModule {
-                        key: call.asked.key.clone(),
-                        module: call.module.clone(),
-                        input: call.input.clone(),
+                    |call| {
+                        let work = EffectWork::RunModule {
+                            key: call.asked.key.clone(),
+                            module: call.module.clone(),
+                            input: call.input.clone(),
+                        };
+                        alloc::vec![(call.asked.record.clone(), work)]
                     },
                 );
                 Working {
                     epoch: txn.epoch(),
-                    work,
+                    slots,
                 }
                 .to_bytes()
             }
@@ -3203,7 +3213,7 @@ impl MoveMachine {
         if log.has_work_pending() {
             return self.run_work(log, txn);
         }
-        if log.effects.first().is_none() && log.calls.first().is_none() {
+        if !log.effects.waits() && log.calls.first().is_none() {
             return Ok(());
         }
         let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
@@ -3278,6 +3288,37 @@ impl MoveMachine {
             put_bytes(&head.flatten().unwrap_or_default(), &mut answer)?;
         }
         Ok(answer)
+    }
+
+    /// Which record of which actor holds this slot now, as this holder actor's log says: what a conflict asks first, so
+    /// that it asks that one record's actor (S-COMMIT-04). It writes nothing.
+    fn run_who_claimed(&self, asked: &WhoClaimed, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        self.is_for_me(&asked.holder, "a question of who holds a value")?;
+        let log = LogSoFar::read(self.table.app(), txn)?;
+        Ok(WhoClaimed::answer_to_bytes(log.claims.holder_of(&asked.slot))?)
+    }
+
+    /// Whether the record a value's registry actor named holds that value now, in what the door lets the caller read of
+    /// it: its id if so, and none if the door lets the caller read none of the record or not the key's fields, since
+    /// naming it would say what those fields hold (S-READ-01). The registry keeps each value to one record (S-COMMIT-04),
+    /// so no other record of this actor is read. It writes nothing.
+    fn run_who_holds(&self, asked: &WhoHolds, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let log = LogSoFar::read(self.table.app(), txn)?;
+        let now = log.commit_time(txn.now());
+        let at = ReadAt {
+            cause: Cause::Request,
+            now: &now,
+        };
+        let declared = self.table.app().record(&asked.record);
+        let keys = declared.map_or(&[][..], |record| record.alternate_ids.as_slice());
+        let Some(stored) = log.stored(&asked.record, &asked.id) else {
+            return Ok(WhoHolds::answer_to_bytes(None)?);
+        };
+        let Minted::Read(read) = AuthorizedRead::mint(stored, &asked.principal, at, self.door.as_ref()) else {
+            return Ok(WhoHolds::answer_to_bytes(None)?);
+        };
+        let holds = keys.iter().any(|key| asked.holds_it(key, read.fields()));
+        Ok(WhoHolds::answer_to_bytes(holds.then_some(&asked.id))?)
     }
 
     /// A range of this actor's commits, for one of its app's owners: each one's bytes as stored and its previous hash,
@@ -3357,17 +3398,35 @@ impl MoveMachine {
             cause: Cause::Request,
             now: &now,
         };
+        let named = (&asked.record, &asked.id);
+        // What a refused caller reads of why, as a refused read says it (S-POLICY-06).
+        let refused = |said: Option<DecidedBy>| HistoryReply::Refused {
+            told: Some(refusal::of_read(
+                self.table.app(),
+                &asked.record,
+                &asked.id,
+                &asked.principal,
+                said.as_ref(),
+            )),
+        };
         let reply = match log.stored(&asked.record, &asked.id) {
             Some(stored) => match AuthorizedRead::mint(stored, &asked.principal, at, self.door.as_ref()) {
                 Minted::Read(read) => history_page(asked, &read, &now, txn)?,
-                Minted::Refused => HistoryReply::Refused,
+                Minted::Refused => {
+                    let stored = log.stored(&asked.record, &asked.id);
+                    let said = stored.zip(self.door.as_ref());
+                    refused(said.map(|(stored, under)| decided_read(stored, &asked.principal, at, under)))
+                }
                 Minted::Undecided { .. } => HistoryReply::Undecided,
             },
-            None => match read_of_nothing((&asked.record, &asked.id), &asked.principal, at, self.door.as_ref()) {
+            None => match read_of_nothing(named, &asked.principal, at, self.door.as_ref()) {
                 ReadOfNothing::MayHear => HistoryReply::Absent {
                     position: log.last_position(),
                 },
-                ReadOfNothing::Refused => HistoryReply::Refused,
+                ReadOfNothing::Refused => {
+                    let under = self.door.as_ref();
+                    refused(under.map(|under| decided_read_of_nothing(named, &asked.principal, at, under)))
+                }
                 ReadOfNothing::Undecided => HistoryReply::Undecided,
             },
         };
@@ -3397,7 +3456,7 @@ impl MoveMachine {
             bundle: serving.bundle.clone(),
             control_position: serving.control_position,
             platform_positions: request.platform_positions.clone(),
-            trace_context: request.trace_context.clone(),
+            trace_context: TraceContext::held(TraceContext::of(&request.trace_context)),
         };
         let mut commit = CommitRecord::of_move(position, cause, stored, asked);
         commit.previous_hash = head_before(position, txn)?;
@@ -3420,7 +3479,7 @@ impl MoveMachine {
         let commit_time = log.commit_time(txn.now());
         let cause = CommitCause::Kernel(asked.cause);
         let request = kernel_request(Vec::new())?;
-        let key = request.commit_key(cause);
+        let key = request.commit_key(cause)?;
         if let Some(entry) = log.answering(&key, &commit_time)? {
             return Ok(entry.receipt(Mark::Replayed));
         }
@@ -3456,6 +3515,7 @@ impl MoveMachine {
                 let fact = ClaimFact::Claimed {
                     claim: claim.clone(),
                     claiming: asked.claiming.clone(),
+                    id: asked.id.clone(),
                     slot: asked.slot.clone(),
                 };
                 let at = log.next_position;
@@ -3543,7 +3603,7 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<Vec<Journaled>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
-        let key = request.commit_key(CommitCause::Move(cause));
+        let key = request.commit_key(CommitCause::Move(cause))?;
         let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
         stored.written = changes
             .iter()
@@ -3580,14 +3640,20 @@ fn set_wake(at: Option<u64>, txn: &mut impl Txn) -> Result<(), MachineError> {
     Ok(())
 }
 
-/// What a start's read that ended in this comes to. A log with a row that does not read fails what needs it, and the
-/// holder stays, so that its damage goes nowhere. Anything else in the way means it has nothing to serve with.
-pub(crate) fn read_that_did_not_answer(txn: &mut impl Txn) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
-    let rows = commit_rows(txn).map_err(|_| StartFailure::of_store(txn.store_said()))?;
+/// Whether a start's read that ended in this failure ended for a row of its log that does not read. If so that row fails
+/// what needs it, as `CorruptRecord`, which its caller keeps, and the holder stays, so that its damage goes nowhere.
+/// Anything else in the way means it has nothing to serve with, and the failure goes up: what the store says of it by
+/// type, or the failure itself. If the log can't even be listed, that listing's failure is the last its store said
+/// anything of, so it is the one that goes up. What its caller keeps never comes out of the failure.
+pub(crate) fn blamed_on_a_row(why: MachineError, txn: &mut impl Txn) -> Result<(), NotRecovered> {
+    let rows = match commit_rows(txn) {
+        Ok(rows) => rows,
+        Err(listing) => return Err(NotRecovered::of_store(listing, txn.store_said())),
+    };
     if rows.iter().any(|(_, row)| CommitRecord::from_row(row).is_err()) {
-        return Ok(Err(StartFailure::CorruptRecord));
+        return Ok(());
     }
-    Err(StartFailure::of_store(txn.store_said()))
+    Err(NotRecovered::of_store(why, txn.store_said()))
 }
 
 /// The commits at the end of this actor's log, from where its read model says a read of them starts, as the transaction
@@ -3617,7 +3683,7 @@ pub(crate) fn append_fact_move(
     txn: &mut impl Txn,
 ) -> Result<(), MachineError> {
     let cause = CommitCause::Move(cause);
-    let mut stored = Stored::at(request.commit_key(cause), commit_time, None);
+    let mut stored = Stored::at(request.commit_key(cause)?, commit_time, None);
     stored.written = facts.iter().map(written).collect::<Result<Vec<_>, InputError>>()?;
     MoveMachine::append_commit(serving, request, cause, position, stored, txn)?;
     Ok(())
@@ -3681,7 +3747,7 @@ impl ActorMachine for MoveMachine {
     /// Loads the app's bundle, and reads through the read door, as the platform: the record the end of its log wrote
     /// last, or if that wrote none, this actor's own. So a start reads the end of the log, and no more of it or of any
     /// other record unless no commit there wrote one (S-CLUSTER-06), and any answer shows the door works (S-CLUSTER-03).
-    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), NotRecovered> {
         self.load_bundle(running)?;
         let actor = match running {
             Some(RunningScope::Actor(actor)) => Some(actor.scope()),
@@ -3693,12 +3759,13 @@ impl ActorMachine for MoveMachine {
         };
         let tail = match commits_of_the_tail(txn) {
             Ok(tail) => tail,
-            Err(_) => {
-                self.read_at_start = read_that_did_not_answer(txn)?;
+            Err(why) => {
+                blamed_on_a_row(why, txn)?;
+                self.read_at_start = Err(StartFailure::CorruptRecord);
                 return Ok(());
             }
         };
-        let newest = tail.iter().rev().find_map(|commit| commit.written.last());
+        let newest = tail.iter().rev().find_map(|commit| commit.written.iter().next_back());
         let asked = match newest {
             Some(written) => Ok((written.record.clone(), written.id.clone())),
             None => OpaqueId::parse(actor.map_or("", |actor| actor.actor().as_str()))
@@ -3715,7 +3782,10 @@ impl ActorMachine for MoveMachine {
             }
         };
         self.read_at_start = match read {
-            Err(_) => read_that_did_not_answer(txn)?,
+            Err(why) => {
+                blamed_on_a_row(why, txn)?;
+                Err(StartFailure::CorruptRecord)
+            }
             Ok(reply) => match read_outcome("", CallEnded::Replied(&reply)) {
                 ReadOutcome::Found { .. } => Ok(ReadAnswer::Found),
                 ReadOutcome::Absent { .. } => Ok(ReadAnswer::Absent),
@@ -3724,7 +3794,7 @@ impl ActorMachine for MoveMachine {
                     code: FailureCode::ReadRefused | FailureCode::PolicyEngine,
                     ..
                 } => Ok(ReadAnswer::Refused),
-                ReadOutcome::Failed { .. } => return Err(StartFailure::RecoveryFailed),
+                ReadOutcome::Failed { .. } => return Err(StartFailure::RecoveryFailed.into()),
             },
         };
         Ok(())
@@ -3776,6 +3846,8 @@ impl ActorMachine for MoveMachine {
                 Ok(asked) => self.run_history(&asked, txn),
                 Err(_) => Ok(UNREADABLE_REQUEST.to_vec()),
             },
+            Some(b'n') => self.run_who_holds(&WhoHolds::from_bytes(request)?, txn),
+            Some(b'l') => self.run_who_claimed(&WhoClaimed::from_bytes(request)?, txn),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 naming_its_head(&reply, reply.to_bytes(None)?, txn)

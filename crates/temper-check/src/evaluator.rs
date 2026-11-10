@@ -241,13 +241,10 @@ fn meaning(function: &str, args: &[Value]) -> Result<Value, NotRead> {
                 None => Err(NotRead::Stopped),
             }
         }
-        ("child_id", [Value::Id { record, id }, part]) => {
-            let part = in_a_format(part);
-            Ok(Value::Id {
-                record: record.clone(),
-                id: OpaqueId::new(format!("{}:{}{part}", id.as_str().len(), id.as_str())),
-            })
-        }
+        ("child_id", [Value::Id { record, id }, part]) => Ok(Value::Id {
+            record: record.clone(),
+            id: id.child(&in_a_format(part)).map_err(|_| NotRead::Stopped)?,
+        }),
         ("id_of", [Value::Text(record), Value::Id { id, .. }]) => Ok(Value::Id {
             record: word_of(record)?,
             id: id.clone(),

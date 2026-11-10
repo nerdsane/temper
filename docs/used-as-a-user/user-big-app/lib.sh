@@ -9,7 +9,7 @@ image=docker.io/chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a060
 mkdir -p "$base/keys" "$base/data" "$base/out" "$base/stores" "$base/s3"
 chmod 700 "$base/keys"
 ulimit -n "$(ulimit -Hn)"
-tools=$HOME/opt/solvers:$(cd "$root" && dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$PATH
+tools=$HOME/opt/solvers:$(cd "$root" && dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
 log=$base/out/transcript
 
 now() { date +%s.%N; }

@@ -64,10 +64,12 @@ pub enum Route {
     AskDecision {
         app: AppId,
     },
-    /// A person's write of one of the app's vault keys, whose body is the value (S-DOOR-03).
+    /// A person's write of one of the app's vault keys, whose body is the value (S-DOOR-03). The handle is the path's
+    /// segment as it came, since a handle that names no key is this route's `no_such`, told only to a verified caller,
+    /// and no undeclared route.
     WriteVaultKey {
         app: AppId,
-        handle: Name,
+        handle: String,
     },
     /// A current owner gives a grant, or takes one away (S-POLICY-03, S-POLICY-09).
     ChangeGrant {
@@ -89,9 +91,21 @@ pub enum Route {
         actor: ActorId,
         action: Name,
     },
+    /// A first move whose path names no id: its caller and its key name it, so a repeat reaches the same actor
+    /// (S-COMMIT-04).
+    Create {
+        app: AppId,
+        set: Name,
+        action: Name,
+    },
     Described {
         app: AppId,
         what: Describing,
+    },
+    /// A range of one record's commits, its actor's, for an owner's tool (S-LOG-07).
+    Commits {
+        app: AppId,
+        actor: ActorId,
     },
     /// One set's records.
     List {
@@ -148,7 +162,9 @@ impl Route {
             | Self::ChangeGrant { app, .. }
             | Self::ProposalOf { app, .. }
             | Self::Move { app, .. }
+            | Self::Create { app, .. }
             | Self::Read { app, .. }
+            | Self::Commits { app, .. }
             | Self::History { app, .. }
             | Self::Described { app, .. }
             | Self::List { app, .. }
@@ -219,7 +235,15 @@ pub fn actor_of(set: &Name, id: &str) -> Option<ActorId> {
 
 /// A move's route.
 fn move_route(id_of_app: &str, record_segment: &str, action_segment: &str) -> Option<Route> {
-    let (set, id) = record_of(&decoded(record_segment)?)?;
+    let segment = decoded(record_segment)?;
+    if !segment.contains('(') {
+        return Some(Route::Create {
+            app: app_named(id_of_app)?,
+            set: Name::parse(&segment).ok()?,
+            action: action_named(id_of_app, action_segment)?,
+        });
+    }
+    let (set, id) = record_of(&segment)?;
     let actor = actor_of(&set, &id)?;
     Some(Route::Move {
         app: app_named(id_of_app)?,
@@ -268,7 +292,6 @@ fn get_route(segments: &[&str]) -> Option<Route> {
                 [OPENAPI] => described(Describing::OpenApi),
                 [CLIENT] => described(Describing::Client),
                 [SHEET] => described(Describing::Sheet),
-                [COMMITS] => not_yet("a range of commits"),
                 [BUNDLES, proposal] => Some(Route::ProposalOf {
                     app,
                     proposal: proposal.parse().ok()?,
@@ -283,6 +306,11 @@ fn get_route(segments: &[&str]) -> Option<Route> {
                         app,
                         set: Name::parse(&one).ok()?,
                     })
+                }
+                [RECORDS, record, COMMITS] => {
+                    let (set, id) = record_of(&decoded(record)?)?;
+                    let actor = actor_of(&set, &id)?;
+                    Some(Route::Commits { app, actor })
                 }
                 [RECORDS, record, what] if what.eq_ignore_ascii_case(HISTORY) => {
                     let (set, id) = record_of(&decoded(record)?)?;
@@ -328,7 +356,7 @@ fn post_route(segments: &[&str]) -> Option<Route> {
         [APPS, id, DECISIONS] => Some(Route::AskDecision { app: app_named(id)? }),
         [APPS, id, VAULT, handle] => Some(Route::WriteVaultKey {
             app: app_named(id)?,
-            handle: Name::parse(handle).ok()?,
+            handle: decoded(handle)?,
         }),
         [APPS, id, GRANTS] => Some(Route::ChangeGrant {
             app: app_named(id)?,

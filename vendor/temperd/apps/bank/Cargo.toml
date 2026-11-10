@@ -1,0 +1,23 @@
+[package]
+name = "bank"
+description = "A small bank on temperd's low-level Actor trait, to run end to end against LocalStack."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Outside the root workspace and outside the gate. An application, so the determinism lints do not apply.
+[workspace]
+
+[dependencies]
+aws-sdk-s3 = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio", "rustls"] }
+rcgen = "0.14"
+temperd-execution = { path = "../../crates/execution" }
+temperd-messaging = { path = "../../crates/messaging" }
+temperd-ownership = { path = "../../crates/ownership" }
+temperd-runtime = { path = "../../crates/runtime" }
+temperd-s3 = { path = "../../crates/s3" }
+temperd-storage = { path = "../../crates/storage" }
+
+[profile.release]
+opt-level = 2
+debug = 1

@@ -59,7 +59,7 @@ fn the_plan() -> Plan {
 
 pub fn run(seed: u64) -> Ending {
     if let Err(why) = policed_app() {
-        return Ending::failed(String::new(), why.clone());
+        return Ending::failed(String::new(), why);
     }
     run_seed::<Policed>(seed, &the_plan())
 }

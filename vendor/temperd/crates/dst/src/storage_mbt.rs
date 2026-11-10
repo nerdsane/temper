@@ -6,6 +6,7 @@
 //!
 //! No clock moves in these runs. The models have no leases and let any node claim at any
 //! moment, so a run reads every other node's lease as absent, and a retry is due at once.
+use super::exec::SimActor;
 use super::mbt::equal;
 use super::{Cluster, Flight, IoId, Notice, Operation, Step, Tuning, owns, replay};
 use serde::Deserialize;
@@ -57,8 +58,8 @@ pub fn check_restore_choices(data: &str) -> Result<usize> {
 
 // ---- What the two drivers have in common ----
 
-impl<A: temperd_execution::actor::Actor> Cluster<A> {
-    pub(super) fn is_current(&self, id: IoId) -> bool {
+impl<A: SimActor> Cluster<A> {
+    pub fn is_current(&self, id: IoId) -> bool {
         self.nodes
             .get(&id.process().node)
             .is_some_and(|h| h.node.process() == id.process())

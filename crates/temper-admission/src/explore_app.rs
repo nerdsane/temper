@@ -31,7 +31,7 @@
 //! cancel or fail pending work.
 
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Formatter};
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
@@ -41,10 +41,10 @@ use temper_io::shared::{Once, Shared};
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, OutcomePaths, Sources};
-use temper_ir::kinds::expr::{BinaryOp, Expr, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, Expr, ManyOp};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::{Rule, RuleForm};
-use temper_ir::limits::{Bytes, DepthLeft, RECORDS_A_COUNT_TAKES, RECURSION, WORKING_A_SEARCH_KEEPS, WORKING_SHARDS};
+use temper_ir::limits::{Bytes, DepthLeft, RECURSION, WORKING_A_SEARCH_KEEPS, WORKING_SHARDS};
 use temper_ir::schema::{InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 
@@ -55,7 +55,7 @@ use temper_step::explore::{
 use temper_step::integers;
 use temper_step::interpret::{
     Planned, Refusal, Tables, actions_it_sends_to, actions_it_sends_to_input, compared_literals, reads_commit_time,
-    tables_gone_through,
+    records_it_takes, tables_gone_through,
 };
 use temper_step::one_move::{ActorRecords, Move, Moved, StepOutcome, TransitionTable, rule_reads_true, step};
 use temper_step::rule_checks::Reads;
@@ -76,46 +76,30 @@ fn slot_of(id: &str) -> Option<usize> {
     id.strip_prefix('s')?.parse().ok()
 }
 
-/// A child's id is its parent's, with its length, and a part of its own (`child_id`). This is the parent's id and
-/// the part, if it is one.
-fn child_parts(id: &str) -> Option<(&str, &str)> {
-    let (length, rest) = id.split_once(':')?;
-    rest.split_at_checked(length.parse().ok()?)
-}
-
-/// The text of the id at the top of an entity group.
-fn top_id(id: &str) -> &str {
-    let mut top = id;
-    while let Some((parent, _)) = child_parts(top) {
+/// The id at the top of an entity group, which names its actor: a child's id says its parent's, read from the right.
+fn group_id(id: &OpaqueId) -> OpaqueId {
+    let mut top = id.clone();
+    while let Some(parent) = top.parent_of_child() {
         top = parent;
     }
     top
 }
 
-/// The id at the top of an entity group, which names its actor.
-fn group_id(id: &OpaqueId) -> OpaqueId {
-    let mut top = id.as_str();
-    while let Some((parent, _)) = child_parts(top) {
-        top = parent;
-    }
-    OpaqueId::new(top.to_string())
-}
-
 fn renamed_id(id: &OpaqueId, renaming: &Renaming) -> OpaqueId {
     let mut parts = Vec::new();
-    let mut top = id.as_str();
-    while let Some((parent, part)) = child_parts(top) {
+    let mut top = id.clone();
+    while let (Some(part), Some(parent)) = (top.own_part().map(str::to_string), top.parent_of_child()) {
         parts.push(part);
         top = parent;
     }
-    let mut renamed = match slot_of(top) {
-        Some(slot) => slot_id(renaming.to(slot)).as_str().to_string(),
-        None => top.to_string(),
+    let mut renamed = match slot_of(top.as_str()) {
+        Some(slot) => slot_id(renaming.to(slot)),
+        None => top,
     };
     for part in parts.iter().rev() {
-        renamed = format!("{}:{renamed}{part}", renamed.len());
+        renamed = OpaqueId::of_child(&renamed, part);
     }
-    OpaqueId::new(renamed)
+    renamed
 }
 
 fn renamed_value(value: &Value, renaming: &Renaming, depth: DepthLeft) -> Result<Value, LimitReached> {
@@ -444,7 +428,12 @@ fn hash_of(bytes: &[u8]) -> usize {
 
 impl<V> ByBytes<V> {
     fn get(&self, key: &[u8]) -> Option<&V> {
-        let bucket = self.buckets.get(hash_of(key).checked_rem(self.buckets.len())?)?;
+        self.get_hashed(hash_of(key), key)
+    }
+
+    /// What is under a key whose hash is this.
+    fn get_hashed(&self, hash: usize, key: &[u8]) -> Option<&V> {
+        let bucket = self.buckets.get(hash.checked_rem(self.buckets.len())?)?;
         bucket
             .iter()
             .find(|(held, _)| held.as_ref() == key)
@@ -454,6 +443,11 @@ impl<V> ByBytes<V> {
     /// Puts this in under a key not in it yet, forgetting all it held once it holds `most`: what is here is only ever
     /// what can be worked out again.
     fn insert(&mut self, key: &[u8], value: V, most: usize) {
+        self.insert_hashed(hash_of(key), key, value, most);
+    }
+
+    /// Puts this in under a key whose hash is this, as `insert` does.
+    fn insert_hashed(&mut self, hash: usize, key: &[u8], value: V, most: usize) {
         if self.held >= most {
             *self = Self::default();
         }
@@ -468,7 +462,7 @@ impl<V> ByBytes<V> {
             }
             self.buckets = buckets;
         }
-        let at = hash_of(key).checked_rem(self.buckets.len());
+        let at = hash.checked_rem(self.buckets.len());
         if let Some(bucket) = at.and_then(|at| self.buckets.get_mut(at)) {
             bucket.push((key.into(), value));
             self.held = self.held.saturating_add(1);
@@ -534,15 +528,23 @@ impl Met {
 
 /// What is kept under this key in the shard it falls in, if any is.
 fn kept_under<V: Clone>(shards: &[Shared<ByBytes<V>>], key: &[u8]) -> Option<V> {
-    let shard = shards.get(hash_of(key).checked_rem(shards.len())?)?;
-    shard.with(|kept| kept.get(key).cloned())
+    let hash = hash_of(key);
+    let shard = shards.get(shard_of(hash, shards.len())?)?;
+    shard.with(|kept| kept.get_hashed(hash, key).cloned())
+}
+
+/// Which shard a key with this hash falls in, by the hash's high byte. A shard's table picks a bucket by the hash's low
+/// bits, so a shard picked by those too would hold keys in one bucket of every so many, and read long buckets.
+fn shard_of(hash: usize, shards: usize) -> Option<usize> {
+    hash.swap_bytes().checked_rem(shards)
 }
 
 /// Keeps this under this key, in the shard it falls in.
 fn keep_under<V>(shards: &[Shared<ByBytes<V>>], key: &[u8], value: V, most: usize) {
-    let shard = hash_of(key).checked_rem(shards.len()).and_then(|at| shards.get(at));
+    let hash = hash_of(key);
+    let shard = shard_of(hash, shards.len()).and_then(|at| shards.get(at));
     if let Some(shard) = shard {
-        shard.with(|kept| kept.insert(key, value, most));
+        shard.with(|kept| kept.insert_hashed(hash, key, value, most));
     }
 }
 
@@ -764,7 +766,7 @@ pub enum AppMove {
     Request {
         action: Name,
         record: OpaqueId,
-        input: BTreeMap<Name, Value>,
+        input: Input,
     },
     /// The oldest row of this lane like this one.
     Deliver { lane: Lane, row: QueuedRow },
@@ -774,9 +776,13 @@ pub enum AppMove {
     Answer {
         row: AnswerRow,
         path: Option<Name>,
-        input: BTreeMap<Name, Value>,
+        input: Input,
     },
 }
+
+/// One assignment of an action's inputs, shared by every move that carries it: a search offers each state the same
+/// moves, and copies them for each.
+pub type Input = Arc<BTreeMap<Name, Value>>;
 
 /// By what it prints, for what must tell moves apart outside the search.
 impl Hash for AppMove {
@@ -828,6 +834,89 @@ impl Compared {
         }
     }
 
+    /// What the vacuity search compares an input with: what [`Self::of`] does, and each member of a set or list a guard
+    /// or a rule asks whether something is in, so an input from a named set takes its members.
+    fn widened(app: &App) -> Self {
+        let mut compared = Self::of(app);
+        let guards = app
+            .actions
+            .iter()
+            .flat_map(|action| &action.guard)
+            .map(|require| &require.condition);
+        let mut pending: Vec<&Expr> = guards.chain(app.rules.iter().flat_map(rule_exprs)).collect();
+        while let Some(current) = pending.pop() {
+            if let Expr::Binary(BinaryOp::Contains, members, _) = current {
+                if let Expr::Literal(Value::Set(items)) = members.as_ref() {
+                    items.iter().for_each(|item| compared.note(item));
+                }
+                if let Expr::Literal(Value::List(items)) = members.as_ref() {
+                    items.iter().for_each(|item| compared.note(item));
+                }
+                if let Expr::Many(ManyOp::MakeSet | ManyOp::MakeList, items) = members.as_ref() {
+                    for item in items {
+                        if let Expr::Literal(value) = item {
+                            compared.note(value);
+                        }
+                    }
+                }
+            }
+            pending.extend(current.parts());
+        }
+        compared.settle();
+        compared
+    }
+
+    fn settle(&mut self) {
+        for list in [
+            &mut self.numbers,
+            &mut self.milliseconds,
+            &mut self.times,
+            &mut self.texts,
+        ] {
+            list.sort();
+            list.dedup();
+        }
+    }
+
+    /// The values the vacuity search tries of an option's or a sum's payload of this type: what is compared with that
+    /// type, each with one below and one above it where it has them, and one value of it.
+    fn payloads(&self, ty: &Type, principal: &Principal) -> Vec<Value> {
+        let around = |list: &Vec<Pick>| -> Vec<Pick> {
+            let mut all = list.clone();
+            all.extend(list.iter().filter_map(InputValue::minus_one));
+            all.extend(list.iter().filter_map(InputValue::plus_one));
+            all
+        };
+        let picked = match ty {
+            Type::Int => around(&self.numbers),
+            Type::Milliseconds => around(&self.milliseconds),
+            Type::Time => around(&self.times),
+            Type::Text => self.texts.clone(),
+            Type::Bool
+            | Type::Blob
+            | Type::Record(_)
+            | Type::List(_)
+            | Type::Set(_)
+            | Type::Map(..)
+            | Type::Sum(_)
+            | Type::Id(_)
+            | Type::ForeignId(_)
+            | Type::User
+            | Type::Principal => Vec::new(),
+        };
+        let mut values: Vec<Value> = picked
+            .into_iter()
+            .filter_map(|pick| match pick {
+                Pick::Value(value) => Some(value),
+                Pick::Slot(_) => None,
+            })
+            .collect();
+        values.extend(some_value(ty, principal, DepthLeft::of(RECURSION)).ok().flatten());
+        values.sort();
+        values.dedup();
+        values
+    }
+
     fn of(app: &App) -> Self {
         let mut compared = Self::default();
         for require in app.actions.iter().flat_map(|action| &action.guard) {
@@ -865,66 +954,6 @@ fn rule_exprs(rule: &Rule) -> Vec<&Expr> {
 
 fn type_index(app: &App, record: &Name) -> Option<usize> {
     app.records.iter().position(|declared| declared.name == *record)
-}
-
-/// The tables a count on this side of a comparison goes through: of a set or a list, or a fold, so that it grows with
-/// the records a search holds.
-fn tables_counted(side: &Expr) -> Vec<&Name> {
-    let mut tables = Vec::new();
-    let mut pending = vec![side];
-    while let Some(current) = pending.pop() {
-        if let Expr::Unary(UnaryOp::Size | UnaryOp::Length, counted) = current {
-            tables.extend(tables_gone_through(counted));
-        } else if let Expr::Fold { over, .. } = current {
-            tables.extend(tables_gone_through(over));
-        } else {
-            pending.extend(current.parts());
-        }
-    }
-    tables
-}
-
-/// How many records of each type this expression takes to break, past what it names: a count of them it compares with
-/// a number takes one more than that number, on either side and under any comparison, up to what a search could reach,
-/// and a table it goes through N times at once takes N, one for each thing it can tell apart.
-fn records_it_takes(expr: &Expr) -> Vec<(&Name, usize)> {
-    let mut takes = Vec::new();
-    let mut pending = vec![expr];
-    while let Some(current) = pending.pop() {
-        if let Expr::Binary(
-            BinaryOp::Equal
-            | BinaryOp::NotEqual
-            | BinaryOp::Less
-            | BinaryOp::LessOrEqual
-            | BinaryOp::Greater
-            | BinaryOp::GreaterOrEqual,
-            one,
-            two,
-        ) = current
-        {
-            for (side, other) in [(one, two), (two, one)] {
-                let Expr::Literal(Value::Int(number)) = other.as_ref() else {
-                    continue;
-                };
-                let Ok(number) = number.to_decimal().parse::<usize>() else {
-                    continue;
-                };
-                let records = number.saturating_add(1);
-                if u64::try_from(records).is_ok_and(|records| records <= RECORDS_A_COUNT_TAKES.value().0) {
-                    for table in tables_counted(side) {
-                        takes.push((table, records));
-                    }
-                }
-            }
-        }
-        pending.extend(current.parts());
-    }
-    let gone_through = tables_gone_through(expr);
-    for table in &gone_through {
-        let times = gone_through.iter().filter(|other| *other == table).count();
-        takes.push((*table, times));
-    }
-    takes
 }
 
 /// The types a rule names and those it compares: a type one of its expressions goes through twice, or one it goes
@@ -1069,6 +1098,32 @@ fn variant_value(
     }))
 }
 
+/// Each value of a sum the vacuity search tries: each variant, with each payload [`Compared::payloads`] gives its type.
+fn sum_values<'v>(
+    compared: &Compared,
+    variants: impl IntoIterator<Item = (&'v Name, &'v Option<Type>)>,
+    principal: &Principal,
+) -> Vec<Pick> {
+    let mut values = Vec::new();
+    for (variant, payload) in variants {
+        match payload {
+            None => values.push(Value::Sum {
+                variant: variant.clone(),
+                payload: None,
+            }),
+            Some(payload) => {
+                for value in compared.payloads(payload, principal) {
+                    values.push(Value::Sum {
+                        variant: variant.clone(),
+                        payload: Some(Box::new(value)),
+                    });
+                }
+            }
+        }
+    }
+    values.into_iter().map(Pick::Value).collect()
+}
+
 /// Does this action send this key's value to a first move, so that a fresh id is one to try?
 fn names_a_first_move(app: &App, action: &Action, key: &Name) -> bool {
     let is_first_move = |target: &&Name| {
@@ -1088,6 +1143,7 @@ fn kind_of_key(
     key: &Name,
     ty: &Type,
     principal: &Principal,
+    widened: bool,
 ) -> InputKind<Pick> {
     let one_of = |ty: &Type| {
         let value = some_value(ty, principal, DepthLeft::of(RECURSION));
@@ -1116,6 +1172,10 @@ fn kind_of_key(
             small_set.dedup();
             InputKind::Wide { small_set }
         }
+        // The vacuity search tries each variant of a sum with each payload compared with its type.
+        Type::Sum(variants) if widened => InputKind::Wide {
+            small_set: sum_values(compared, variants.iter(), principal),
+        },
         Type::Sum(variants) => {
             let picked = variants.iter().filter_map(|(variant, payload)| {
                 let value = variant_value(variant, payload.as_ref(), principal, DepthLeft::of(RECURSION));
@@ -1152,8 +1212,12 @@ fn caller_keys(input: &InputSchema) -> impl Iterator<Item = (&Name, &Type)> {
 }
 
 /// The search's reading of the app, worked out once.
-fn facts_of(app: &App, principal: &Principal) -> AppFacts<Pick> {
-    let compared = Compared::of(app);
+fn facts_of(app: &App, principal: &Principal, one_value: &BTreeSet<(Name, Name)>, widened: bool) -> AppFacts<Pick> {
+    let compared = if widened {
+        Compared::widened(app)
+    } else {
+        Compared::of(app)
+    };
     let mut inputs = Vec::new();
     let mut action_inputs = Vec::new();
     let mut branches = Vec::new();
@@ -1163,7 +1227,20 @@ fn facts_of(app: &App, principal: &Principal) -> AppFacts<Pick> {
             inputs.push(InputFacts {
                 // Words for a report's reader: no code reads this back, so it is no identifier.
                 name: format!("{} of {}", key.as_str(), action.name.as_str()),
-                kind: kind_of_key(app, &compared, action, key, ty, principal),
+                kind: match kind_of_key(app, &compared, action, key, ty, principal, widened) {
+                    // An id picks a record, so it keeps every value an id may take.
+                    kind @ InputKind::Id { .. } => kind,
+                    kind @ (InputKind::Unbounded { .. } | InputKind::Wide { .. }) => {
+                        if one_value.contains(&(action.name.clone(), key.clone())) {
+                            let value = some_value(ty, principal, DepthLeft::of(RECURSION)).ok().flatten();
+                            InputKind::Wide {
+                                small_set: value.map(Pick::Value).into_iter().collect(),
+                            }
+                        } else {
+                            kind
+                        }
+                    }
+                },
             });
         }
         branches.push(action.name.as_str().to_string());
@@ -1216,6 +1293,9 @@ pub struct AppOnTheStep {
     met: Met,
     /// What each move came to, by what the step reads of it (`run_step`), in shards so that workers rarely wait.
     runs: Vec<Shared<ByBytes<Ran>>>,
+    /// What each move came to on records met before, by those records' number and the move (`run_step`). A records
+    /// part's number goes with its bytes and no others, so what the step said of a move on them it says again.
+    runs_on: Vec<Shared<ByBytes<Ran>>>,
     table: TransitionTable,
     facts: AppFacts<Pick>,
     principal: Principal,
@@ -1301,7 +1381,7 @@ struct Offered {
 /// What one action is offered on: its type's slots, and each assignment of its inputs on each of them.
 struct OfferedOfAction {
     records: Vec<OpaqueId>,
-    assignments: Vec<BTreeMap<Name, Value>>,
+    assignments: Vec<Input>,
     moves: Vec<AppMove>,
 }
 
@@ -1315,12 +1395,29 @@ enum Delivered<'a> {
 
 impl AppOnTheStep {
     pub fn new(app: App) -> Self {
+        Self::built(app, &BTreeSet::new(), false)
+    }
+
+    /// The app as the vacuity search drives it: each input named here, by its action's name and its own, takes one value,
+    /// since nothing reads it but to copy it where nothing reads it (`temper_check::vacuity::inputs_nothing_reads`), so
+    /// the search spends its budget on what can enable a move (Sesh, decision 153 (2)). The rules' searches try every value.
+    ///
+    /// Its inputs also take what the rules' searches leave out, since a move it never enables is refused as dead: each
+    /// member of a set a guard asks an input to be in, and for an option or another sum, each variant with each payload
+    /// its type is compared with (the five ports refused on 10 November whose first moves read `or_else(i.n, 0) >= 1`
+    /// and `Set(..).contains(i.kind)`).
+    pub fn trying_one_value_of(app: App, one_value: &BTreeSet<(Name, Name)>) -> Self {
+        Self::built(app, one_value, true)
+    }
+
+    fn built(app: App, one_value: &BTreeSet<(Name, Name)>, widened: bool) -> Self {
         let principal = Principal::verified(CallerKind::Person, OpaqueId::new(SEARCH_PRINCIPAL.to_string()), None);
-        let facts = facts_of(&app, &principal);
+        let facts = facts_of(&app, &principal, one_value, widened);
         Self {
             read_rules: facts.rules.iter().map(|_| Shared::default()).collect(),
             offered: Shared::new(None),
             runs: (0..working_shards()).map(|_| Shared::default()).collect(),
+            runs_on: (0..working_shards()).map(|_| Shared::default()).collect(),
             after_records: (0..working_shards()).map(|_| Shared::default()).collect(),
             after_pending: (0..working_shards()).map(|_| Shared::default()).collect(),
             met: Met::default(),
@@ -1449,6 +1546,15 @@ impl AppOnTheStep {
         let Some(declared) = self.app().action(action) else {
             return Ran::Refused;
         };
+        let mut quick = Vec::new();
+        quick.push(cause_tag(cause));
+        quick.extend_from_slice(&state.records.number(&self.met).to_le_bytes());
+        put_name(action, &mut quick);
+        put_id(record, &mut quick);
+        put_fields(input, &mut quick);
+        if let Some(ran) = kept_under(&self.runs_on, &quick) {
+            return ran;
+        }
         let actor = self.actor_of(&declared.record, record);
         let mut key = Vec::new();
         with_room(&mut key, state.records.plain_bytes().len());
@@ -1459,7 +1565,7 @@ impl AppOnTheStep {
         for (of_type, rows) in state.records.iter() {
             if self.app().same_group(of_type, &actor.record) {
                 put_name(of_type, &mut key);
-                let of_this_actor = || rows.iter().filter(|(id, _)| top_id(id.as_str()) == actor.id.as_str());
+                let of_this_actor = || rows.iter().filter(|(id, _)| group_id(id) == actor.id);
                 put_count(of_this_actor().count(), &mut key);
                 for (id, row) in of_this_actor() {
                     put_id(id, &mut key);
@@ -1468,10 +1574,12 @@ impl AppOnTheStep {
             }
         }
         if let Some(ran) = kept_under(&self.runs, &key) {
+            keep_under(&self.runs_on, &quick, ran.clone(), working_kept());
             return ran;
         }
         let ran = self.run_fresh(state, declared, action, record, input, cause);
         keep_under(&self.runs, &key, ran.clone(), working_kept());
+        keep_under(&self.runs_on, &quick, ran.clone(), working_kept());
         ran
     }
 
@@ -1801,6 +1909,9 @@ impl AppOnTheStep {
                 Vec::new()
             } else {
                 self.assignments(instance, action, place)
+                    .into_iter()
+                    .map(Arc::new)
+                    .collect()
             };
             let mut moves = Vec::new();
             for record in &records {
@@ -1958,7 +2069,7 @@ impl ExploreStep for AppOnTheStep {
                     let delivers = AppMove::Answer {
                         row: row.clone(),
                         path: Some(path.clone()),
-                        input,
+                        input: Arc::new(input),
                     };
                     rows.push(row_of(FollowOn::Answer, 0, delivers));
                 }
@@ -1967,7 +2078,7 @@ impl ExploreStep for AppOnTheStep {
                 let delivers = AppMove::Answer {
                     row: row.clone(),
                     path: None,
-                    input: BTreeMap::new(),
+                    input: Input::default(),
                 };
                 rows.push(row_of(FollowOn::Answer, 0, delivers));
             }
@@ -2110,7 +2221,7 @@ impl ExploreStep for AppOnTheStep {
             AppMove::Request { action, record, input } => AppMove::Request {
                 action: action.clone(),
                 record: renamed_id(record, renaming),
-                input: renamed_input(input, renaming),
+                input: Arc::new(renamed_input(input, renaming)),
             },
             AppMove::Deliver { lane, row } => AppMove::Deliver {
                 lane: Lane {
@@ -2135,7 +2246,7 @@ impl ExploreStep for AppOnTheStep {
             AppMove::Answer { row, path, input } => AppMove::Answer {
                 row: renamed_answer(row, renaming),
                 path: path.clone(),
-                input: renamed_input(input, renaming),
+                input: Arc::new(renamed_input(input, renaming)),
             },
         }
     }

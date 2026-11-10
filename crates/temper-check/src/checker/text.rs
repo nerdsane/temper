@@ -5454,7 +5454,7 @@ impl Reading<'_> {
             return Err(Why::Unsupported);
         }
         self.refuse_hidden_head(head, scope.as_slice())?;
-        let mut args: Vec<TermId> = Vec::with_capacity(items.len());
+        let mut args: Vec<TermId> = Vec::new();
         let mut at: usize = 1;
         /*@ let ghost nest_left = below.levels(); @*/
         /*@

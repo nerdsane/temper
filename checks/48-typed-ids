@@ -4,6 +4,8 @@
 # It reads every kernel crate's source, and compiles and runs small programs against the real temper-ir.
 # covers = ["S-IR-05"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/crates.txt", "crates", ".cargo"]
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 built="$(mktemp -d)"
@@ -416,6 +418,12 @@ fn main() -> ExitCode {
 }
 
 fn check(built: &Path) -> Result<Vec<String>> {
+    for (source, due) in ARGUMENTS_CASES {
+        let found = splits_like_v1(&scan(source).tokens, &compact(source));
+        if found.is_empty() == due {
+            return Err(format!("{source:?} gave {found:?}, and a line is due: {due}"));
+        }
+    }
     let workspace = workspace()?;
     let root = &workspace.root;
     let kernel: Vec<&Crate> = workspace.crates.iter().filter(|member| member.is_kernel()).collect();
@@ -676,11 +684,24 @@ fn compact(source: &str) -> String {
     out
 }
 
-/// The text of a call's arguments, in compacted source.
+/// The text of a call's arguments, in compacted source. A paren inside a string or a character literal, as in
+/// `find('(')`, is text and opens nothing (decision 157, Sesh item 14 (b)).
 fn arguments(compact: &str, open: usize) -> &str {
+    let chars: Vec<(usize, char)> = compact[open..].char_indices().collect();
     let mut depth = 0;
-    for (offset, c) in compact[open..].char_indices() {
+    let mut i = 0;
+    while i < chars.len() {
+        let (offset, c) = chars[i];
+        let at = |ahead: usize| chars.get(i + ahead).map(|(_, c)| *c);
         match c {
+            '"' => {
+                i += 1;
+                while i < chars.len() && chars[i].1 != '"' {
+                    i += if chars[i].1 == '\\' { 2 } else { 1 };
+                }
+            }
+            '\'' if at(1) == Some('\\') && at(3) == Some('\'') => i += 3,
+            '\'' if at(2) == Some('\'') => i += 2,
             '(' => depth += 1,
             ')' => {
                 depth -= 1;
@@ -690,9 +711,20 @@ fn arguments(compact: &str, open: usize) -> &str {
             }
             _ => {}
         }
+        i += 1;
     }
     &compact[open..]
 }
+
+/// What `arguments` read wrong before decision 157, and what `splits_like_v1` must still find: source, and whether a
+/// line is due.
+const ARGUMENTS_CASES: [(&str, bool); 5] = [
+    ("let open = rest.find('(').unwrap_or(0); let shown = \".\";", false),
+    ("let open = rest.find(\"(\").unwrap_or(0); let shown = '.';", false),
+    ("let open = rest.find('\\'').unwrap_or(0); let shown = \"::\";", false),
+    ("let (left, right) = name.split_once('.').unwrap();", true),
+    ("let at = name.find(\"::\");", true),
+];
 
 /// Normalizing from the end, and splitting on the separators identifiers were joined with.
 fn splits_like_v1(tokens: &[String], compact: &str) -> Vec<String> {

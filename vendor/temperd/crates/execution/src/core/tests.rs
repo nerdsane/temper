@@ -71,7 +71,14 @@ impl Bed {
     }
     fn finish_load(&mut self, actor: &str) {
         let a = activation(actor);
-        assert!(self.step(Event::ClaimWon(a.clone())).is_empty());
+        let woken = self.e.view(actor).is_some_and(|v| v.woken);
+        let said = self.step(Event::ClaimWon(a.clone())).to_vec();
+        // The claim ends a wake, and it says nothing else.
+        if woken {
+            assert_eq!(said, [Effect::WakeClaimed(actor.into())]);
+        } else {
+            assert!(said.is_empty(), "{said:?}");
+        }
         let work = self.build_work(Event::Installed(a.clone()));
         self.step(Event::Built {
             work,
@@ -255,6 +262,23 @@ fn with_no_idle_actor_a_wait_for_room_ends_at_capacity() {
         [refused(3, RefuseReason::AtCapacity)]
     );
     assert!(b.e.view("z").is_none());
+}
+
+#[test]
+fn a_full_node_refuses_a_message_with_no_flag_at_once_and_it_does_not_wait() {
+    let mut b = Bed::new(config());
+    b.load(1, "x");
+    b.load(2, "y");
+    let m = Message {
+        may_wait_for_room: false,
+        ..message(3, "z")
+    };
+    assert_eq!(
+        b.step(Event::Receive(m)),
+        [refused(3, RefuseReason::AtCapacity)]
+    );
+    assert!(b.e.view("z").is_none());
+    assert_eq!(b.e.room_waiting, 0);
 }
 
 #[test]
@@ -452,10 +476,13 @@ fn a_commit_makes_a_ticket_with_its_sends_and_holds_it() {
     let mut b = Bed::new(config());
     b.load(1, "a");
     let w = b.started(1);
+    // A limit and a kept value reach the ticket unchanged.
     let send = Outgoing {
         to: "b".into(),
         id: 9,
         body: vec![],
+        limit_ms: Some(500),
+        kept: Some(b"label".to_vec()),
     };
     b.step(Event::Returned {
         work: w,
@@ -536,6 +563,8 @@ fn a_failure_holds_its_error_and_rebuilds_before_the_next_message() {
             to: "b".into(),
             id: 9,
             body: vec![],
+            limit_ms: None,
+            kept: None,
         }],
         timers: Default::default(),
     });
@@ -1656,7 +1685,8 @@ fn a_wake_routed_elsewhere_is_refused_and_the_actor_is_forgotten() {
         [
             Effect::WakeMoved {
                 actor: "a".into(),
-                node: 2
+                node: 2,
+                address: "b".into()
             },
             Effect::WakeRefused("a".into())
         ]

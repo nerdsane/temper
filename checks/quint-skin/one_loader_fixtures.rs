@@ -15,6 +15,9 @@ use temper_check::loader_checks::{Ceilings, LoaderRefusal, Problem};
 use temper_ir::limits::Milliseconds;
 use temper_quint::{Reason, Refusal};
 
+#[path = "served_from_the_verdict.rs"]
+mod served_from_the_verdict;
+
 const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
 };
@@ -198,8 +201,8 @@ fn main() -> ExitCode {
     }
 
     admission_reads_through_the_loader(&spec, &mut broken);
+    broken.extend(served_from_the_verdict::served_is_what_the_loader_made(&CEILINGS));
 
-    println!("one-loader: not yet: serve decoding stored IR with the IR crate's one decoder, which waits on S-IR-03's encoder of the whole App");
     if broken.is_empty() {
         println!("one-loader: fixtures ok");
         return ExitCode::SUCCESS;

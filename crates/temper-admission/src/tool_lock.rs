@@ -5,12 +5,24 @@
 //!
 //! The `rustc` here is the toolchain's own and not rustup's proxy, which picks a toolchain by where it is
 //! run from. Verdicts name their tools' hashes, so that they can be recomputed.
+//!
+//! One tool is built from this tree with admission: the seed program, `temper-seeds`, which runs a bundle on the
+//! kernel's own simulator (S-VERIFY-10). No lock can hold its sha256 before both are built, so its row pins it by the
+//! release's stamp instead: it must have been built from the same source tree as admission itself, and its verdict
+//! names the sha256 read. When neither is stamped, both are development builds, and the verdict says so (Sesh,
+//! decision 122: "go with your recommendation").
 
 use core::fmt;
 
 use temper_check::checker::hash::sha256;
 use temper_io::{IoFailure, find_on_path, read_bytes};
+use temper_ir::built_from::{StampIn, own_stamp, stamp_in};
 use temper_ir::verdict_record::PinnedTool;
+
+/// What a row built from this tree with admission says in place of a sha256: the release's stamp pins it.
+pub const SAME_SOURCE: &str = "same-source-as-admission";
+/// What it says in place of a version.
+const SAME_SOURCE_VERSION: &str = "this-release";
 
 /// Who runs a tool, and so which run compares it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +30,9 @@ pub enum UsedBy {
     Admission,
     /// The gate's own re-check of what admission's solver wrote.
     Gate,
+    /// Admission, as the file of this name beside the locked Verus: its driver and its solver, which it runs itself
+    /// (Sesh, decision 120), so each is compared where it is, and not where a search path finds something of its name.
+    BesideVerus(&'static str),
 }
 
 /// One row of the lock.
@@ -34,6 +49,30 @@ const fn admission(name: &'static str, version: &'static str, sha256: &'static s
         name,
         version,
         sha256,
+        used_by: UsedBy::Admission,
+    }
+}
+
+const fn beside_verus(
+    name: &'static str,
+    file: &'static str,
+    version: &'static str,
+    sha256: &'static str,
+) -> LockedTool {
+    LockedTool {
+        name,
+        version,
+        sha256,
+        used_by: UsedBy::BesideVerus(file),
+    }
+}
+
+/// A tool admission runs that is built from this tree with it, as `temper-<name>`, its path held in the field `name`.
+const fn same_source(name: &'static str, version: &'static str, pin: &'static str) -> LockedTool {
+    LockedTool {
+        name,
+        version,
+        sha256: pin,
         used_by: UsedBy::Admission,
     }
 }
@@ -64,11 +103,35 @@ pub const LOCK: &[LockedTool] = &[
         "0.2026.10.26",
         "1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14",
     ),
+    // Verus's driver and the solver it was built against, which admission runs as the launcher above would, with the two
+    // settings the launcher gives them.
+    beside_verus(
+        "rust_verify",
+        "rust_verify",
+        "0.2026.10.26",
+        "7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6",
+    ),
+    beside_verus(
+        "verus_z3",
+        "z3",
+        "4.16.0",
+        "e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765",
+    ),
+    // What compiles a module for the engine a node runs it on (S-MODULE-03). Sesh, decision 118: "yes, PIN uh was a module
+    // compiler to latest". It is the build `tools/module-compile/pinned.sh` makes of this tree, installed by this name, and
+    // `checks/49-module-compile-pinned` holds this row to what that build of the tree comes to, so the row moves whenever the
+    // tool, what it links or the toolchain does.
+    admission(
+        "module_compile",
+        "0.1.0",
+        "5701ecc8c051749c13cf0a0de6a4164a40c848e2ebdaf285ab46a0c9707f4f01",
+    ),
     admission(
         "rustc",
         "1.99.1",
         "b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853",
     ),
+    same_source("seeds", "this-release", "same-source-as-admission"),
     gate(
         "ethos",
         "prints-no-version",
@@ -116,6 +179,13 @@ pub enum ToolRefusal {
     NotLocked {
         tool: String,
     },
+    /// A tool built with admission that was built from another source tree, or stamped where admission is not.
+    OtherSource {
+        tool: &'static str,
+        path: String,
+        sha256: String,
+        said: String,
+    },
 }
 
 impl fmt::Display for ToolRefusal {
@@ -132,6 +202,15 @@ impl fmt::Display for ToolRefusal {
                 )
             }
             ToolRefusal::NotLocked { tool } => write!(out, "{tool} is not in the lock"),
+            ToolRefusal::OtherSource {
+                tool,
+                path,
+                sha256,
+                said,
+            } => write!(
+                out,
+                "{tool} at {path} was not built from the source tree admission was: {said}, sha256 {sha256}"
+            ),
         }
     }
 }
@@ -141,16 +220,36 @@ impl fmt::Display for ToolRefusal {
 pub struct Resolved {
     pub row: LockedTool,
     pub path: String,
+    /// For a tool built with admission, what it was read to be: its version word and its sha256.
+    pub read: Option<(String, String)>,
 }
 
 impl Resolved {
     /// How a verdict's basis names it.
     pub fn pinned(&self) -> PinnedTool {
+        let (version, sha256) = match &self.read {
+            Some((version, sha256)) => (version.clone(), sha256.clone()),
+            None => (self.row.version.to_string(), self.row.sha256.to_string()),
+        };
         PinnedTool {
             name: self.row.name.to_string(),
-            version: self.row.version.to_string(),
-            sha256: self.row.sha256.to_string(),
+            version,
+            sha256,
         }
+    }
+}
+
+/// Is this row one built from this tree with admission?
+pub fn is_same_source(row: &LockedTool) -> bool {
+    row.sha256 == SAME_SOURCE && row.version == SAME_SOURCE_VERSION
+}
+
+/// The program a row names on the search path: its name, or for one built with admission, `temper-<name>`.
+pub fn program_of(row: &LockedTool) -> String {
+    if is_same_source(row) {
+        format!("temper-{}", row.name)
+    } else {
+        row.name.to_string()
     }
 }
 
@@ -158,20 +257,63 @@ fn compare(row: &LockedTool, path: String) -> Result<Resolved, ToolRefusal> {
     let tool = row.name;
     let bytes = read_bytes(&path).map_err(|failure| ToolRefusal::Unreadable { tool, failure })?;
     let sha256 = sha256(&bytes).hex();
+    if is_same_source(row) {
+        let version = match (stamp_in(&bytes), own_stamp()) {
+            (StampIn::Stamped { content, .. }, StampIn::Stamped { content: own, .. }) if content == own => {
+                format!("built-from-content-{content}")
+            }
+            (StampIn::Blank, StampIn::Blank) => "development-build".to_string(),
+            (theirs, ours) => {
+                let said = format!("it is {theirs:?} and admission is {ours:?}");
+                return Err(ToolRefusal::OtherSource {
+                    tool,
+                    path,
+                    sha256,
+                    said,
+                });
+            }
+        };
+        return Ok(Resolved {
+            row: *row,
+            path,
+            read: Some((version, sha256)),
+        });
+    }
     if sha256 != row.sha256 {
         return Err(ToolRefusal::OtherBuild { tool, path, sha256 });
     }
-    Ok(Resolved { row: *row, path })
+    Ok(Resolved {
+        row: *row,
+        path,
+        read: None,
+    })
 }
 
-/// Compares each of admission's tools with what the search path resolves to.
+/// Compares each of admission's tools with what the search path resolves to, and what admission runs beside Verus with
+/// what is there.
 pub fn compare_with_path() -> Result<Vec<Resolved>, ToolRefusal> {
     let rows = LOCK.iter().filter(|row| row.used_by == UsedBy::Admission);
-    rows.map(|row| {
-        let path = find_on_path(row.name).ok_or(ToolRefusal::NotOnPath { tool: row.name })?;
-        compare(row, path)
-    })
-    .collect()
+    let mut resolved: Vec<Resolved> = rows
+        .map(|row| {
+            let path = find_on_path(&program_of(row)).ok_or(ToolRefusal::NotOnPath { tool: row.name })?;
+            compare(row, path)
+        })
+        .collect::<Result<_, _>>()?;
+    let verus = resolved
+        .iter()
+        .find(|one| one.row.name == "verus")
+        .map(|one| one.path.clone());
+    for row in LOCK {
+        if let UsedBy::BesideVerus(file) = row.used_by {
+            let beside = verus
+                .as_deref()
+                .and_then(|path| path.rsplit_once('/'))
+                .map(|(directory, _)| directory);
+            let beside = beside.ok_or(ToolRefusal::NotOnPath { tool: row.name })?;
+            resolved.push(compare(row, format!("{beside}/{file}"))?);
+        }
+    }
+    Ok(resolved)
 }
 
 /// Compares one tool the gate was told the path of.

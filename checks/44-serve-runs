@@ -8,7 +8,15 @@
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["C-15"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers"]
 set -uo pipefail
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
 image=docker.io/chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
 for tool in docker curl openssl python3 rustup; do
     command -v "$tool" >/dev/null || { echo "serve-runs: $tool is not here, so this can't run"; exit 2; }
@@ -18,7 +26,8 @@ docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/n
 work="$(mktemp -d)" || exit 2
 bucket=temper-serve-check-$$
 trap 'docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
-cargo build -q --locked -p temper-serve -p temper-admission || exit 2
+# temper-sim builds the seed program, temper-seeds, which admission runs as one of its tools (S-VERIFY-10).
+cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim || exit 2
 
 broken=0
 wrong() { echo "serve-runs: $1"; broken=1; }
@@ -53,7 +62,8 @@ FIRST_RUN_PORT=$((40000 + RANDOM % 20000)) tools/first-run/run.sh "$work/run" "$
 log=$work/run/out/node.log
 
 # Tenant, issuer, tenant, issuer, two apps; a move with no bundle, a bundle, a move, a read and its $metadata; an agent's move and read,
-# what that agent hears of a first move on that record and on one never written, and a read of that one; another
+# what an agent of someone no grant names hears of a first move on that record and on one never written, a read of that
+# one by the owner's agent, and that agent's first move and its close, which only a closer makes; another
 # tenant's person, the platform and no credential; a read; a note, a person with no grant refused a move only a
 # role permits and a first move only an owner or that role makes, an owner refused making an owner of someone with no
 # identity record, an owner giving that role, the person's move and her first move; after kill -9 a read, a move and a
@@ -62,11 +72,14 @@ log=$work/run/out/node.log
 # same of a note
 # already closed and of one never written; and the app with no
 # verdict: its bundle, and a move.
-want="200 200 200 200 200 200 422 200 200 200 200 403 403 403 403 403 404 403 401 200 200 403 403 422 200 200 200 200 200 200 200 200 200 200 403 403 403 403 503 422 "
+want="200 200 200 200 200 200 422 200 200 200 200 403 403 403 403 403 200 403 404 403 401 200 200 403 403 422 200 200 200 200 200 200 200 200 200 200 403 403 403 403 503 422 "
 said="$(sed -n 's/^\([0-9][0-9][0-9]\) .*/\1/p' "$work/printed" | tr '\n' ' ')"
 [ "$said" = "$want" ] || wrong "the answers came to $said, and should be $want"
 [ "$(grep -c '"says":"written over real http"' "$work/printed")" = 3 ] || wrong "a record did not read back, before and after kill -9"
 grep -q '"says":"amended by a later life"' "$work/printed" || wrong "a later life's move did not read back"
+# An agent acting for the owner holds the owner's grants, so it makes the owner's first move (Sesh, decision 134).
+grep -A1 -F "Note('by-an-agent')/App.write  # as agent" "$work/printed" | grep -q '^200 ' ||
+    wrong "an agent acting for the owner was refused the owner's first move"
 # A role's first move, given by the owner, goes through the node's door (DST finding 70).
 grep -A1 -F "Note('fifth')/App.write  # as cara" "$work/printed" | grep -q '^200 ' ||
     wrong "a person given a role was refused that role's first move"
@@ -80,14 +93,14 @@ answers_to() {
         sed -E "s/\"body\":\{(\"(action|read)\":\"[a-z_]+\"),\"record\":\"($ids)\"\}/\"body\":{\1,\"record\":\"ID\"}/; s/ on ($ids)\.\"/ on ID.\"/" |
         sort -u
 }
-for of in "/App.write  # as agent" "/App.close  # as cara"; do
+for of in "/App.write  # as stranger" "/App.close  # as cara"; do
     answers_to "$of" | grep '^403 ' | grep -qE "\b($ids)\b" && wrong "with no permit, $of heard its record's id where no refusal names it: $(answers_to "$of" | grep '^403 ')"
 done
-for of in "/App.write  # as agent" "/App.close  # as cara"; do
+for of in "/App.write  # as stranger" "/App.close  # as cara"; do
     [ "$(answers_to "$of" | grep -c '^403 ')" = 1 ] || wrong "with no permit, $of heard more than one refusal: $(answers_to "$of")"
 done
 for word in record_exists no_such_record wrong_status; do
-    answers_to "# as agent" | grep -q "$word" && wrong "an agent with no permit heard $word"
+    answers_to "# as stranger" | grep -q "$word" && wrong "an agent with no permit heard $word"
 done
 grep -A1 'metadata  # as ann' "$work/printed" | grep -q '"Note"\|Name="Note"' || wrong "an app's description does not name its record"
 grep -q '^admission: admitted ' "$work/printed" || wrong "admission did not admit a bundle with no rules"

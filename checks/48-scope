@@ -7,6 +7,8 @@
 # and runs small programs against the real temper-kernel.
 # covers = ["S-TENANT-01"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/crates.txt", "crates", "vendor", ".cargo"]
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 built="$(mktemp -d)"
@@ -178,6 +180,12 @@ const PLAIN_TEXT_BY_COUNT: [(&str, &str, &str); 2] = [
     ("temper-ir", "Name", "( Arc < String > )"),
     ("temper-ir", "Text", "{ utf8 : Arc < Vec < u8 > > , }"),
 ];
+/// The one trait object an `Arc` may hold in a kernel crate, by file and by what it holds, to the token: rustls's clock for
+/// a certificate's dates, in the kernel's one HTTP client, which rustls's API takes behind an `Arc` and no other way. Sesh's
+/// TLS yes (decision 138, item 7; the lead's reading recorded under it): it holds no tenant's or app's state, and one
+/// serves every connection. An `Arc` over anything else there, or over it anywhere else, is refused as before, and
+/// `the_rustls_clock_alone` holds that this line lets nothing else by.
+const RUSTLS_CLOCK: (&str, &str) = ("crates/temper-egress/src/client.rs", "dyn TimeProvider");
 /// What a `ScopedMap` in a static may sit behind.
 const LOCKS: [&str; 4] = ["Mutex", "RwLock", "OnceLock", "LazyLock"];
 /// What makes a static more than a constant. Any `Atomic` type or collection counts too.
@@ -331,8 +339,19 @@ const SEAM_HEADER: &str = "Txn for HandlerTxn < >";
 const SEAM_SEND: &str = "if let Ok ( scope ) = & self . scope { self . ctx . send ( name_under ( scope , to ) , id , body ) ; }";
 /// The runtime's send, named nowhere else: it takes any name, another tenant's actor's included.
 const CTX_SEND: &str = "ctx . send";
-/// All a move's transaction does with its `ctx`: this one actor's epoch, database and timers, and the send above.
-const SEAM_CTX: [&str; 8] = ["epoch", "get", "put", "delete", "list_page", "send", "set_timer", "cancel_timer"];
+/// All a move's transaction does with its `ctx`: this one actor's epoch, database and timers, the send above, and why
+/// its database last failed (Sesh, decision 115: "the questions one, two, four, yes").
+const SEAM_CTX: [&str; 9] = [
+    "epoch",
+    "get",
+    "put",
+    "delete",
+    "list_page",
+    "send",
+    "set_timer",
+    "cancel_timer",
+    "store_failure",
+];
 /// All an activation does through that transaction.
 const THROUGH_TXN_CTX: [&str; 2] = ["forget_give_up", "board"];
 /// How the transaction is made, in the fn `TXN_FNS` lists: a `ctx` and where it stands, counted from its start.
@@ -400,6 +419,7 @@ fn main() -> ExitCode {
 }
 
 fn check(built: &Path) -> Result<Vec<String>> {
+    scope_cases()?;
     let workspace = workspace()?;
     let sources = read_sources(&workspace)?;
     if sources.is_empty() {
@@ -422,6 +442,7 @@ fn check(built: &Path) -> Result<Vec<String>> {
         broken.extend(found.into_iter().map(|line| format!("{}: {line}", source.file)));
     }
     broken.extend(definitions_in_place(&sources));
+    broken.extend(the_rustls_clock_alone(&types));
     for (file, keyed) in NODE_CATALOG_SCOPES {
         let found = sources.iter().find(|source| source.file == file);
         if !found.is_some_and(|source| at_top_level(&spaced(&source.tokens), keyed)) {
@@ -941,9 +962,9 @@ fn statics(source: &Source, types: &Types) -> Vec<String> {
 }
 
 /// The names this file binds with `let` to something holding an unkeyed collection.
-fn bound_collections(source: &Source, types: &Types) -> BTreeSet<String> {
+fn bound_collections(source: &Source, types: &Types) -> Vec<(String, Range<usize>)> {
     let tokens = &source.tokens;
-    let mut bound = BTreeSet::new();
+    let mut bound = Vec::new();
     for keyword in (0..tokens.len()).filter(|&at| tokens[at] == "let") {
         let name_at = if word(tokens, keyword + 1) == "mut" {
             keyword + 2
@@ -962,10 +983,59 @@ fn bound_collections(source: &Source, types: &Types) -> BTreeSet<String> {
         }
         let holds = types.unkeyed(&source.krate, &tokens[name_at + 1..end], &mut BTreeSet::new());
         if holds.is_some() && is_name(word(tokens, name_at)) {
-            bound.insert(tokens[name_at].clone());
+            bound.push((tokens[name_at].clone(), keyword..block_end(tokens, keyword)));
         }
     }
     bound
+}
+
+/// Where the block holding this token ends: at its closing brace, or the file's end. A `let`'s name is seen only from
+/// that `let` to there, since no other code sees that binding (decision 157, Sesh item 14 (a)).
+fn block_end(tokens: &[String], at: usize) -> usize {
+    let mut depth = 0_usize;
+    for (end, token) in tokens.iter().enumerate().skip(at) {
+        match token.as_str() {
+            "{" => depth += 1,
+            "}" if depth == 0 => return end,
+            "}" => depth -= 1,
+            _ => {}
+        }
+    }
+    tokens.len()
+}
+
+/// What `shared_holders` read wrong before decision 157, as a kernel crate's file, and how many lines are due: a `let` of
+/// an unkeyed list in one fn made every holder of that name anywhere in the file share it.
+const SCOPE_CASES: [(&str, usize); 2] = [
+    (
+        "fn one() -> usize { let held = [String::new()]; held.len() }\n\
+         fn two() -> Arc<ScopedMap<AppModules>> { let mut held = ScopedMap::new(); held.insert(&app, modules); Arc::new(held) }",
+        0,
+    ),
+    (
+        "fn one() -> usize { 0 }\n\
+         fn two() -> usize { let held = [String::new()]; let shared = Arc::new(held); shared.len() }",
+        1,
+    ),
+];
+
+/// The cases above, each read as temper-kernel's.
+fn scope_cases() -> Result<()> {
+    for (text, due) in SCOPE_CASES {
+        let source = Source {
+            file: "crates/temper-kernel/src/case.rs".to_string(),
+            krate: "temper-kernel".to_string(),
+            spells_no_path: false,
+            text: text.to_string(),
+            tokens: scan(text).tokens,
+        };
+        let types = Types::read(std::slice::from_ref(&source), BTreeMap::new());
+        let found = shared_holders(&source, &types);
+        if found.len() != due {
+            return Err(format!("shared_holders read {text:?} as {found:?}, where {due} lines are due"));
+        }
+    }
+    Ok(())
 }
 
 /// The one file whose shared holders are one search's working, by Sesh's "1 2 3 all yes" (decision 113): its tables live in
@@ -993,9 +1063,15 @@ fn shared_holders(source: &Source, types: &Types) -> Vec<String> {
         };
         let Some(held) = held else { continue };
         let held = &tokens[held];
+        if (source.file.as_str(), spaced(held).as_str()) == RUSTLS_CLOCK {
+            continue;
+        }
         let what = types
             .unkeyed(&source.krate, held, &mut BTreeSet::new())
-            .or_else(|| held.iter().find(|token| bound.contains(*token)).cloned())
+            .or_else(|| {
+                let in_sight = |token: &&String| bound.iter().any(|(name, seen)| name == *token && seen.contains(&at));
+                held.iter().find(in_sight).cloned()
+            })
             .or_else(|| {
                 held.iter()
                     .any(|token| token == "_")
@@ -1009,6 +1085,41 @@ fn shared_holders(source: &Source, types: &Types) -> Vec<String> {
         }
     }
     found
+}
+
+/// The line for rustls's clock lets by that one holder in that one file and nothing else: an `Arc` over another trait
+/// object in the client, or over the clock in another file, is refused as before.
+fn the_rustls_clock_alone(types: &Types) -> Vec<String> {
+    let found = |file: &str, text: &str| {
+        let source = Source {
+            file: file.to_string(),
+            krate: "temper-egress".to_string(),
+            spells_no_path: false,
+            tokens: scan(text).tokens,
+            text: text.to_string(),
+        };
+        !shared_holders(&source, types).is_empty()
+    };
+    let (client, clock) = RUSTLS_CLOCK;
+    let held = format!("fn f(held: Arc<{clock}>) {{}}");
+    let mut broken = Vec::new();
+    if found(client, &held) {
+        broken.push(format!("{client}: an Arc over {clock}, which the line for rustls's clock lets by, is refused"));
+    }
+    for (file, text) in [
+        (client, "fn f(held: Arc<dyn Network>) {}".to_string()),
+        (client, "fn f(held: Arc<dyn TimeProvider + Send>) {}".to_string()),
+        (client, "fn f(held: Arc<Vec<dyn TimeProvider>>) {}".to_string()),
+        ("crates/temper-egress/src/vault.rs", held.clone()),
+        ("crates/temper-serve/src/bin/temper-serve.rs", held.clone()),
+    ] {
+        if !found(file, &text) {
+            broken.push(format!(
+                "{file}: `{text}` gets by: the line for rustls's clock lets by more than {clock} in {client}"
+            ));
+        }
+    }
+    broken
 }
 
 fn leaks(source: &Source) -> Vec<String> {

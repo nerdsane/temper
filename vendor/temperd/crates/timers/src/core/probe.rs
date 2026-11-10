@@ -19,6 +19,7 @@ temperd_probe::probes! {
         WakeFromCurrent => "timers: a wake came from the current entry",
         WakeFromOther => "timers: a wake from another entry queued a cleanup",
         LoadRefused => "timers: a wake's load was refused",
+        WakeBeforeLease => "timers: a wake came before the node had a lease",
         ListingFailed => "timers: a listing failed",
         ListingPaged => "timers: a listing went on to another page",
         SkippedKey => "timers: a scan skipped a key that did not parse",

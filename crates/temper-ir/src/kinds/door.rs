@@ -68,20 +68,6 @@ impl Door {
     }
 }
 
-impl KeyHandle {
-    /// A key that goes only to this destination, in this header behind this fixed prefix (S-DOOR-10).
-    pub fn in_header(name: Name, destination: Name, header: &str, prefix: &str) -> Self {
-        Self {
-            name,
-            place: KeyPlace::HeaderOf {
-                destination,
-                header: header.into(),
-                prefix: prefix.into(),
-            },
-        }
-    }
-}
-
 impl KeyPlace {
     /// The one destination a key in this place goes to. A place that names none takes it to no call at all.
     pub fn destination(&self) -> Option<&Name> {

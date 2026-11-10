@@ -3,8 +3,11 @@
 //! In kernel code only `temper_egress::client` names this module, and `checks/43-one-way-out` holds
 //! that, so a request can't leave the kernel without passing that client's checks. The simulator stands
 //! in its own [`Network`] here, and the code above this file is the same in both. So no scenario runs
-//! [`OsNetwork`], and that check holds its `open` and the start of `open_socket` word for word. What
-//! takes a connection is not here: `listen.rs` in this crate is where that goes.
+//! [`OsNetwork`], and that check holds its `open` word for word. What takes a connection is not here:
+//! `listen.rs` in this crate is where that goes.
+//!
+//! A connection here is bytes and nothing guards them. TLS is the client's, which puts rustls on a connection
+//! this opened, so the simulator runs the same TLS over its own network (decision 143, item 12).
 //!
 //! The steps return futures so that a simulated network can leave one pending and let the seeded
 //! scheduler run other work while a call is in flight.
@@ -26,14 +29,9 @@ pub trait Network: Send + Sync {
     /// Every address `host` names at this moment.
     fn resolve<'a>(&'a self, host: &'a str, port: u16) -> Pending<'a, Vec<SocketAddr>>;
 
-    /// A connection to exactly this address. It takes an address and not a name, so what the caller
-    /// checked is what gets dialled.
-    fn open<'a>(
-        &'a self,
-        address: SocketAddr,
-        protection: Protection<'a>,
-        within: Milliseconds,
-    ) -> Pending<'a, Box<dyn Stream>>;
+    /// A connection to exactly this address, with nothing on it. It takes an address and not a name, so
+    /// what the caller checked is what gets dialled.
+    fn open<'a>(&'a self, address: SocketAddr, within: Milliseconds) -> Pending<'a, Box<dyn Stream>>;
 }
 
 /// One open connection.
@@ -48,15 +46,6 @@ pub trait Stream: Send {
     fn receive(&mut self, within: Milliseconds) -> Pending<'_, Vec<u8>>;
 }
 
-/// What guards a connection on the wire.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Protection<'a> {
-    /// Nothing.
-    Plain,
-    /// TLS, with a certificate that names this server.
-    Tls { server_name: &'a str },
-}
-
 /// Why the network did not do what was asked. This holds nothing the far side sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NetError {
@@ -68,10 +57,24 @@ pub enum NetError {
     TimedOut,
     /// The connection ended under way.
     Closed,
-    /// This network has no TLS. A connection that asked for it is refused and is never made plain.
-    NoTls,
+    /// The far side's certificate is not one this connection's trust takes for the name it asked for, so nothing
+    /// was sent on it.
+    Certificate(CertificateRefused),
+    /// The far side broke TLS's rules, or ended the handshake with an alert, so nothing was sent on it.
+    Handshake,
     /// Any other failure, as the operating system names it.
     Failed(ErrorKind),
+}
+
+/// Why a far side's certificate was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CertificateRefused {
+    /// No root this connection trusts signed it, or a signature on the way there does not hold.
+    Untrusted,
+    /// Its time has ended, or not yet begun, by the clock this connection reads.
+    Expired,
+    /// It names other servers than the one asked for.
+    OtherName,
 }
 
 /// The real network: this host's resolver and sockets. Each step is done by the time it returns, so it
@@ -88,24 +91,12 @@ impl Network for OsNetwork {
         Box::pin(ready(found))
     }
 
-    fn open<'a>(
-        &'a self,
-        address: SocketAddr,
-        protection: Protection<'a>,
-        within: Milliseconds,
-    ) -> Pending<'a, Box<dyn Stream>> {
-        Box::pin(ready(open_socket(address, protection, within)))
+    fn open<'a>(&'a self, address: SocketAddr, within: Milliseconds) -> Pending<'a, Box<dyn Stream>> {
+        Box::pin(ready(open_socket(address, within)))
     }
 }
 
-fn open_socket(
-    address: SocketAddr,
-    protection: Protection<'_>,
-    within: Milliseconds,
-) -> Result<Box<dyn Stream>, NetError> {
-    if let Protection::Tls { .. } = protection {
-        return Err(NetError::NoTls);
-    }
+fn open_socket(address: SocketAddr, within: Milliseconds) -> Result<Box<dyn Stream>, NetError> {
     let socket = TcpStream::connect_timeout(&address, clock(within)).map_err(classify)?;
     Ok(Box::new(OsStream {
         reader: BufReader::new(socket),

@@ -5,9 +5,9 @@
 //! stretch that moves work along with no time passing still gets it done, and the clock pays what is
 //! owed at its next moves, each at most twice its length, so that a node's timers stay in step with it.
 use super::{Cluster, IoId, Outcome, Schedule, Step};
+use crate::exec::SimActor;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
-use temperd_execution::actor::Actor;
 use temperd_ownership::Lease;
 use temperd_ownership::store::{Operation, Response};
 
@@ -48,7 +48,7 @@ fn drawn(rng: &mut Schedule, (least, most): (u64, u64)) -> u64 {
     least + rng.choose(span) as u64
 }
 
-impl<A: Actor> Cluster<A> {
+impl<A: SimActor> Cluster<A> {
     /// Time passes everywhere, as `Step::Advance` says. A disk filled for a while may have room again.
     pub(super) fn advance(&mut self, ms: u64) {
         let paid = self.conditions.owed_ms.min(ms);

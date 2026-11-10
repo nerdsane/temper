@@ -12,7 +12,6 @@
 //! whose order it does not know.
 
 use alloc::boxed::Box;
-use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
@@ -618,6 +617,11 @@ impl OpaqueId {
         Some(Self::new(String::from(parent)))
     }
 
+    /// The own part this child's id ends in, read as `parent_of_child` reads it. An id with no parts has none.
+    pub fn own_part(&self) -> Option<&str> {
+        self.0.as_str().get(self.1.checked_add(1)?..)
+    }
+
     /// An id with no rule read, for a scenario's own fixed ids and for one the kernel makes from parts it holds. Text
     /// from outside becomes an id through `parse` or a decoder, which `checks/48-typed-ids` runs, and an invalid one
     /// built here gets no bytes.
@@ -637,16 +641,17 @@ impl OpaqueId {
         Self::parse_bytes(text.as_bytes())
     }
 
-    /// A child's id (S-COMMIT-04): the parent's id with its length before it, and its own part, so that no two pairs
-    /// of a parent and a part give one id, and the whole is held to the one rule of an id.
+    /// A child's id as a move makes one (S-COMMIT-04): the wire's one form, of its parent's id and an own part with something
+    /// in it and nothing that stands between parts, so read from the right no two pairs of a parent and a part give one id,
+    /// and the whole is held to the one rule of an id.
     pub fn child(&self, own: &str) -> Result<Self, InputError> {
-        let whole = format!("{}:{}{own}", self.0.utf8.len(), self.0.as_str());
-        if !id_text(whole.as_bytes()) {
+        let whole = Self::of_child(self, own);
+        if own.is_empty() || own.contains(CHILD_PART) || !id_text(whole.0.as_str().as_bytes()) {
             return Err(InputError::Malformed {
                 reading: "a child's id",
             });
         }
-        Ok(Self::new(whole))
+        Ok(whole)
     }
 
     /// How many bytes it holds, which is what copying it costs.
@@ -929,6 +934,20 @@ pub fn compare_magnitudes(one: &[u8], two: &[u8]) -> Ordering /*~ named order ~*
     Ordering::Equal
 }
 
+/*~
+/// What the first bytes of a magnitude hold, one byte further on: what they held, a byte's worth up, and that byte.
+proof fn lemma_magnitude_reads_one_more(bytes: Seq<u8>, at: int)
+    requires
+        0 <= at < bytes.len(),
+    ensures
+        magnitude_of(bytes.subrange(0, at + 1)) == magnitude_of(bytes.subrange(0, at)) * 256 + bytes[at],
+{
+    let longer = bytes.subrange(0, at + 1);
+    assert(longer.drop_last() =~= bytes.subrange(0, at));
+    assert(longer.last() == bytes[at]);
+}
+~*/
+
 impl Int {
     /*~
     /// Is this below zero?
@@ -1097,6 +1116,36 @@ impl Int {
     pub fn magnitude(&self) -> &[u8] /*~ named bytes ~*/
     /*~ ensures bytes@ == self.magnitude_is(), ~*/ {
         self.magnitude.as_slice()
+    }
+
+    /// The number, if an `i128` holds it and it isn't zero below zero: what a question writes as one word, or one
+    /// under a minus.
+    pub fn small(&self) -> Option<i128> /*~ named small ~*/
+    /*~ ensures small matches Some(number) ==> number as int == self.number(), ~*/ {
+        let mut magnitude: i128 = 0;
+        let mut at: usize = 0;
+        while at < self.magnitude.len()
+        /*~
+            invariant
+                at <= self.magnitude@.len(),
+                0 <= magnitude,
+                magnitude as int == magnitude_of(self.magnitude@.subrange(0, at as int)) as int,
+            decreases self.magnitude@.len() - at,
+        ~*/
+        {
+            let byte = *self.magnitude.get(at)?;
+            /*~ proof { lemma_magnitude_reads_one_more(self.magnitude@, at as int); } ~*/
+            magnitude = magnitude.checked_mul(256)?.checked_add(i128::from(byte))?;
+            at = at.checked_add(1)?;
+        }
+        /*~ proof { assert(self.magnitude@.subrange(0, at as int) =~= self.magnitude@); } ~*/
+        if !self.negative {
+            return Some(magnitude);
+        }
+        if magnitude == 0 {
+            return None;
+        }
+        0_i128.checked_sub(magnitude)
     }
 }
 

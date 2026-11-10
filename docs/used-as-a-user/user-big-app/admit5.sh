@@ -2,7 +2,7 @@
 # admit5.sh <app>...: each app through the generator and the real admission on the binaries in $B (built2 by default), each timed.
 cd ~/user-big-app; root=$HOME/wt/user-big-app; b=${B:-$HOME/user-big-app/built2}; o=${O:-5}
 export PATH=$HOME/.cargo/bin:$PATH
-tools=$HOME/opt/solvers:$(cd $root && dirname $(rustup which rustc)):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$PATH
+tools=$HOME/opt/solvers:$(cd $root && dirname $(rustup which rustc)):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$root/target/debug:$PATH
 mkdir -p s$o st$o
 for name in "$@"; do
   echo "==== $name"

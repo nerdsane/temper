@@ -58,3 +58,8 @@ scenario=cause_is_in_every_request seed=1 commit=2de9acf12874aa3942c7bab2c97298d
 A fire under the faults, renamed to say it leaves out a bad disk and with a full disk taken in, at a commit that takes its behaviour out: a fire's cause reads as a request. The commit after next puts it back.
 
 scenario=a_fire_is_decided_under_every_fault_but_a_bad_disk seed=1 commit=77da65ae61567417b62aa33a8d1baefa9d99f295 assertion=transition 256: Note-stamped on node 2: NoteStamp by alice is in its log at 2, and nothing that policy lets through asked it
+
+Sesh, decision 134: "I think it gets the person's roles." `a_grant_gives_only_what_it_names` held that an agent acting for an owner is no owner and that an agent holds a grant named by its own id. Now an agent of each holder holds what its person holds, and an agent a grant names by its own id holds nothing. At the commit below the door's change for the ruling is taken out for that one commit, and it comes back byte for byte at the next.
+
+scenario=a_grant_gives_only_what_it_names seed=0 commit=c018d8542f130d766cf6331e09f86cb3b1514a34 assertion=transition 210: agent-of-rita moving ByRole on desk-0 must end as Applied, and it answered Refused { reason: PolicyRefused }
+scenario=a_grant_gives_only_what_it_names seed=1 commit=c018d8542f130d766cf6331e09f86cb3b1514a34 assertion=transition 112: agent-of-rita moving ByRole on desk-0 must end as Applied, and it answered Refused { reason: PolicyRefused }

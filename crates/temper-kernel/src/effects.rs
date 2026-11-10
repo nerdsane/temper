@@ -5,7 +5,8 @@
 //! A node-local task, off any handler, carries an effect out by asking its actor through the seam: [`EffectAsk`] is
 //! all it can ask, and the machine decides each answer here, from the log it folds in that transaction. The reply a
 //! gate let go to [`EffectAsk::Begin`] is the go-ahead, so only the node that journaled a start sends that attempt,
-//! once. One effect of a log is in flight at a time, and the next waits as what its own commit stored, in log order.
+//! once. One effect of a record is in flight at a time, and its next waits as what its own commit stored, in log
+//! order. Each record of an actor has a slot of its own, so a child's call goes while its parent's hangs (S-WORK-07).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -307,7 +308,7 @@ pub enum AttemptHeard {
 /// from the log it folds, so a repeat finds its step already taken and changes nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EffectAsk {
-    /// What the actor's first effect with no outcome needs next. This writes nothing.
+    /// What the first effect with no outcome of each record of the actor needs next. This writes nothing.
     Next,
     /// Journal the start of this attempt. Only the holder of this epoch may. It answers with a [`GoAhead`].
     Begin { key: String, attempt: u32, epoch: u64 },
@@ -515,16 +516,14 @@ impl EffectAsk {
     }
 }
 
-/// What an actor's first effect with no outcome needs next, as [`EffectAsk::Next`] answers it.
+/// What a record's first effect with no outcome needs next, as [`EffectAsk::Next`] answers it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EffectWork {
-    /// No effect waits, so this node has nothing to do here until it hears of a commit.
-    Idle,
     /// The next step waits for its time, and the actor's wake-up keeps it.
     Later,
     /// The next attempt may begin.
     Begin { key: String, attempt: u32 },
-    /// This attempt has a start and no end, and whoever asked is running nothing of this actor's.
+    /// This attempt has a start and no end, so whoever asked, if it is running nothing of this record's, closes it.
     Close { key: String, attempt: u32 },
     /// This attempt's unknown goes to its destination's status query, a GET of this path.
     Query {
@@ -539,29 +538,28 @@ pub enum EffectWork {
     RunModule { key: String, module: Name, input: Value },
 }
 
-/// The answer to [`EffectAsk::Next`]: the holder that answered and what comes next.
+/// The answer to [`EffectAsk::Next`]: the holder that answered, and for each record with an effect waiting, in the
+/// order of its first such effect, what comes next, or while a module call waits, that call alone. None at all means
+/// nothing waits, so the node has nothing to do here until it hears of a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Working {
     pub epoch: u64,
-    pub work: EffectWork,
+    pub slots: Vec<(OpaqueId, EffectWork)>,
 }
 
-impl Working {
-    pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
-        let mut out = Vec::new();
-        put_number(self.epoch, &mut out);
-        match &self.work {
-            EffectWork::Idle => out.push(b'i'),
+impl EffectWork {
+    fn put(&self, out: &mut Vec<u8>) -> Result<(), MachineError> {
+        match self {
             EffectWork::Later => out.push(b'l'),
             EffectWork::Begin { key, attempt } => {
                 out.push(b'b');
-                put_text(key, &mut out)?;
-                put_number(u64::from(*attempt), &mut out);
+                put_text(key, out)?;
+                put_number(u64::from(*attempt), out);
             }
             EffectWork::Close { key, attempt } => {
                 out.push(b'c');
-                put_text(key, &mut out)?;
-                put_number(u64::from(*attempt), &mut out);
+                put_text(key, out)?;
+                put_number(u64::from(*attempt), out);
             }
             EffectWork::Query {
                 key,
@@ -571,39 +569,36 @@ impl Working {
                 deadline,
             } => {
                 out.push(b'q');
-                put_text(key, &mut out)?;
-                put_number(u64::from(*attempt), &mut out);
-                put_text(destination.as_str(), &mut out)?;
-                put_text(path, &mut out)?;
-                put_number(deadline.0, &mut out);
+                put_text(key, out)?;
+                put_number(u64::from(*attempt), out);
+                put_text(destination.as_str(), out)?;
+                put_text(path, out)?;
+                put_number(deadline.0, out);
             }
             EffectWork::RunModule { key, module, input } => {
                 out.push(b'r');
-                put_text(key, &mut out)?;
-                put_text(module.as_str(), &mut out)?;
-                write_value(input, &mut out)?;
+                put_text(key, out)?;
+                put_text(module.as_str(), out)?;
+                write_value(input, out)?;
             }
         }
-        Ok(out)
+        Ok(())
     }
 
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
-        let mut reader = Reader::over(bytes);
-        let epoch = reader.number()?;
-        let work = match reader.byte()? {
-            b'i' => EffectWork::Idle,
+    fn read(reader: &mut Reader<'_>) -> Result<Self, MachineError> {
+        Ok(match reader.byte()? {
             b'l' => EffectWork::Later,
             b'b' => EffectWork::Begin {
                 key: reader.text()?,
-                attempt: read_attempt(&mut reader)?,
+                attempt: read_attempt(reader)?,
             },
             b'c' => EffectWork::Close {
                 key: reader.text()?,
-                attempt: read_attempt(&mut reader)?,
+                attempt: read_attempt(reader)?,
             },
             b'q' => EffectWork::Query {
                 key: reader.text()?,
-                attempt: read_attempt(&mut reader)?,
+                attempt: read_attempt(reader)?,
                 destination: reader.name()?,
                 path: reader.text()?,
                 deadline: Milliseconds(reader.number()?),
@@ -611,7 +606,7 @@ impl Working {
             b'r' => EffectWork::RunModule {
                 key: reader.text()?,
                 module: reader.name()?,
-                input: read_value(&mut reader)?,
+                input: read_value(reader)?,
             },
             _ => {
                 return Err(InputError::Malformed {
@@ -619,9 +614,32 @@ impl Working {
                 }
                 .into());
             }
-        };
+        })
+    }
+}
+
+impl Working {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
+        let mut out = Vec::new();
+        put_number(self.epoch, &mut out);
+        put_count(self.slots.len(), &mut out);
+        for (record, work) in &self.slots {
+            put_text(record.as_str(), &mut out)?;
+            work.put(&mut out)?;
+        }
+        Ok(out)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        let mut reader = Reader::over(bytes);
+        let epoch = reader.number()?;
+        let mut slots = Vec::new();
+        for _ in 0..reader.number()? {
+            let record = reader.id()?;
+            slots.push((record, EffectWork::read(&mut reader)?));
+        }
         reader.finished()?;
-        Ok(Self { epoch, work })
+        Ok(Self { epoch, slots })
     }
 }
 
@@ -712,7 +730,8 @@ pub(crate) struct WaitingEffect {
     pub(crate) retry_at: Option<u64>,
 }
 
-/// The effects of a log with no outcome yet, in the order their commits ask them. Only the first is in flight.
+/// The effects of a log with no outcome yet, in the order their commits ask them. Of each record, only the first is
+/// in flight, and the rest wait behind it, so a record's stuck call delays only its own effects.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct EffectsSoFar {
     waiting: Vec<WaitingEffect>,
@@ -807,27 +826,40 @@ impl WaitingEffect {
 }
 
 impl EffectsSoFar {
-    /// The effect in flight, or next to go.
-    pub(crate) fn first(&self) -> Option<&WaitingEffect> {
-        self.waiting.first()
+    /// Some effect waits.
+    pub(crate) fn waits(&self) -> bool {
+        !self.waiting.is_empty()
     }
 
-    /// The effect this key names, while it is the one in flight.
-    pub(crate) fn in_flight(&self, key: &str) -> Option<&WaitingEffect> {
-        self.first().filter(|effect| effect.asked.key == key)
-    }
-
-    /// What the first of them needs next.
-    pub(crate) fn next_work(&self, now: u64, app: &App) -> EffectWork {
-        self.first().map_or(EffectWork::Idle, |effect| {
-            effect.work(now, destination_named(app, &effect.asked.destination))
+    /// Each record's effect in flight, or next to go: the first of that record's, in log order.
+    fn firsts(&self) -> impl Iterator<Item = &WaitingEffect> {
+        self.waiting.iter().enumerate().filter_map(|(place, effect)| {
+            let before = self.waiting.get(..place).unwrap_or_default();
+            let ahead = before.iter().any(|one| one.asked.record == effect.asked.record);
+            (!ahead).then_some(effect)
         })
     }
 
-    /// When the actor wakes behind these, if any waits.
+    /// The effect this key names, while it is its record's one in flight.
+    pub(crate) fn in_flight(&self, key: &str) -> Option<&WaitingEffect> {
+        self.firsts().find(|effect| effect.asked.key == key)
+    }
+
+    /// What each record's first effect needs next, by its record.
+    pub(crate) fn next_work(&self, now: u64, app: &App) -> Vec<(OpaqueId, EffectWork)> {
+        self.firsts()
+            .map(|effect| {
+                let work = effect.work(now, destination_named(app, &effect.asked.destination));
+                (effect.asked.record.clone(), work)
+            })
+            .collect()
+    }
+
+    /// When the actor wakes behind these, if any waits: the soonest any record's first effect needs it.
     pub(crate) fn wake_at(&self, app: &App) -> Option<u64> {
-        let effect = self.first()?;
-        Some(effect.wake_at(destination_named(app, &effect.asked.destination)))
+        self.firsts()
+            .map(|effect| effect.wake_at(destination_named(app, &effect.asked.destination)))
+            .min()
     }
 
     /// Folds in what one commit, at this time, asks and journals.
@@ -855,9 +887,13 @@ impl EffectsSoFar {
                 continue;
             };
             if let EffectEntry::Outcome { .. } = entry {
-                self.waiting.remove(place);
-                // What comes next starts its wait now.
-                if let Some(next) = self.waiting.first_mut() {
+                let ended = self.waiting.remove(place);
+                // What comes next of its record starts its wait now.
+                let next = self
+                    .waiting
+                    .iter_mut()
+                    .find(|one| one.asked.record == ended.asked.record);
+                if let Some(next) = next {
                     next.moved_at = time;
                 }
                 continue;

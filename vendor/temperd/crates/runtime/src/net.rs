@@ -307,9 +307,7 @@ impl Transport {
         }
     }
     fn is_current(&self, peer: u64, generation: u64) -> bool {
-        self.links
-            .get(&peer)
-            .is_some_and(|l| l.generation() == generation)
+        current(&self.links, peer, generation)
     }
 
     /// The server never answers this, so it ends only when the connection does.
@@ -381,10 +379,12 @@ impl Transport {
             sequence: envelope.sequence,
         };
         spawn::task(&self.handle(), async move {
-            report(match call(channel, SEND_PATH, envelope).await {
-                Ok(answer) => Report::Answered { id, answer },
-                Err(_) => Report::Broke { peer, generation },
-            });
+            report(call_ended(
+                peer,
+                generation,
+                id,
+                call(channel, SEND_PATH, envelope).await,
+            ));
         });
     }
 
@@ -393,6 +393,22 @@ impl Transport {
             // Its connection has gone if this fails, and the sender already knows.
             let _ = reply.send(answer);
         }
+    }
+}
+
+/// A report about a connection that has since gone is not news.
+fn current(links: &BTreeMap<u64, Link>, peer: u64, generation: u64) -> bool {
+    links
+        .get(&peer)
+        .is_some_and(|l| l.generation() == generation)
+}
+
+/// A failed call counts as broken whatever its status says, because a call that failed may have
+/// run. Only a failed `connect` proves nothing did.
+fn call_ended(peer: u64, generation: u64, id: WireId, result: Result<Answer, Status>) -> Report {
+    match result {
+        Ok(answer) => Report::Answered { id, answer },
+        Err(_) => Report::Broke { peer, generation },
     }
 }
 
@@ -477,5 +493,92 @@ impl tower_service::Service<http::Request<Body>> for Service {
                 _ => Status::unimplemented("no such call").into_http(),
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use std::task::{Context, Poll, Waker};
+
+    const ID: WireId = WireId {
+        sender: Process { node: 1, boot: 1 },
+        sequence: 1,
+    };
+
+    #[test]
+    fn every_failed_call_counts_as_broken_whatever_its_status() {
+        for code in [
+            tonic::Code::Ok,
+            tonic::Code::Cancelled,
+            tonic::Code::Unknown,
+            tonic::Code::InvalidArgument,
+            tonic::Code::DeadlineExceeded,
+            tonic::Code::NotFound,
+            tonic::Code::AlreadyExists,
+            tonic::Code::PermissionDenied,
+            tonic::Code::ResourceExhausted,
+            tonic::Code::FailedPrecondition,
+            tonic::Code::Aborted,
+            tonic::Code::OutOfRange,
+            tonic::Code::Unimplemented,
+            tonic::Code::Internal,
+            tonic::Code::Unavailable,
+            tonic::Code::DataLoss,
+            tonic::Code::Unauthenticated,
+        ] {
+            let report = call_ended(2, 3, ID, Err(Status::new(code, "failed")));
+            assert!(
+                matches!(
+                    report,
+                    Report::Broke {
+                        peer: 2,
+                        generation: 3
+                    }
+                ),
+                "{code:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_report_about_an_older_connection_is_not_news() {
+        let links = BTreeMap::from([(2, Link::Opening(5))]);
+        assert!(current(&links, 2, 5));
+        assert!(!current(&links, 2, 4), "an older connection to this peer");
+        assert!(!current(&links, 3, 5), "a peer with no connection");
+    }
+
+    fn service(queued: u64, reports: Arc<Mutex<Vec<Report>>>) -> Service {
+        Service {
+            report: Arc::new(move |report| reports.lock().unwrap().push(report)),
+            next_stream: Arc::new(AtomicU64::new(0)),
+            queued: Arc::new(AtomicU64::new(queued)),
+            queue_limit: 2,
+            largest: usize::MAX,
+        }
+    }
+
+    #[test]
+    fn an_arrival_past_the_queue_limit_is_refused_and_never_reaches_the_core() {
+        let mut context = Context::from_waker(Waker::noop());
+
+        let reports = Arc::new(Mutex::new(vec![]));
+        let mut arrival = Arrival(service(2, reports.clone()));
+        let mut answer = arrival.call(Request::new(Envelope::default()));
+        let Poll::Ready(Ok(answer)) = answer.as_mut().poll(&mut context) else {
+            panic!("an arrival past the limit waited");
+        };
+        assert_eq!(answer.into_inner(), (&RefuseReason::Overloaded).into());
+        assert!(reports.lock().unwrap().is_empty());
+        assert_eq!(arrival.0.queued.load(Ordering::Relaxed), 2);
+
+        let reports = Arc::new(Mutex::new(vec![]));
+        let mut arrival = Arrival(service(1, reports.clone()));
+        let mut answer = arrival.call(Request::new(Envelope::default()));
+        assert!(answer.as_mut().poll(&mut context).is_pending());
+        assert_eq!(reports.lock().unwrap().len(), 1);
+        assert_eq!(arrival.0.queued.load(Ordering::Relaxed), 2);
     }
 }

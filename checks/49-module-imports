@@ -7,7 +7,15 @@
 # modules from Rust (S-MODULE-03) is not there yet.
 # covers = ["S-MODULE-01"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/module-host", "tools/module-compile", "crate:temper-ir", "crate:temper-wasm", ".cargo"]
 set -euo pipefail
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
 # Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.
@@ -16,7 +24,7 @@ cargo build -q --locked -p temper-ir -p temper-wasm || exit 2
 cargo build -q --locked --manifest-path tools/module-compile/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}/module-compile" || exit 2
 target="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)"
 # Exit 1 means a promise is broken, so a build that fails has to say something else.
-rustc --edition 2024 --cap-lints allow -o "$built/imports" -L "dependency=$target/deps" \
+rustc --edition 2024 --cap-lints allow -o "$built/imports" -L "dependency=${CARGO_BUILD_BUILD_DIR:-$target/..}/debug/deps" \
     --extern "temper_ir=$target/libtemper_ir.rlib" \
     --extern "temper_wasm=$target/libtemper_wasm.rlib" \
     checks/module-host/imports.rs || exit 2

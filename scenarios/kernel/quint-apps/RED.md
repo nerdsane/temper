@@ -139,3 +139,19 @@ scenario=a_quint_message_reaches_another_actor seed=1 commit=58198536840a98d2bb8
 The same, with the scenario as `cargo fmt` writes it, at a merge with main that holds what the scenarios crate shares now. The next commit but one puts the router back.
 
 scenario=a_quint_message_reaches_another_actor seed=1 commit=cf2f99a53563dc23417516c78d9f7b3133c7fcde assertion=transition 2018: 3 errands were sent to Desk-d1 and no message landed: the logs hold only {Name("open_desk"), Name("send"), Name("tidy")}
+
+## Red of a personal value by an undeclared door
+
+The sheet showed the flow as not declared, and nothing refused it.
+
+scenario=a_personal_value_leaves_only_by_a_declared_door seed=0 commit=cfe28386685879c13b4596348f14c97b1f49e199 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
+
+Again on the merge commit below, since `watching.rs`, which these scenarios share, changed on main for policy first while this waited, before the code.
+
+scenario=a_personal_value_leaves_only_by_a_declared_door seed=0 commit=e6b7545b7c099895f8a75a54e8383e535e1c6de1 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
+
+Again on main as it stood when this was ready to land, since `running.rs` and `table_workload.rs`, which these scenarios share, changed on main while it waited: at the commit below the loader's door checks leave out the personal flows', for that one commit, and the commit after this line puts the call back byte for byte (decision 106). The run's state at that commit records seeds 0, 1 and 2 failing on an assertion. Its printed lines were lost with the connection, so the assertion below is the scenario's one sentence for that failure, as the runs above printed it.
+
+scenario=a_personal_value_leaves_only_by_a_declared_door seed=0 commit=9e9a5beb50892e0ae6904a311c18312fb8ac0ca8 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
+scenario=a_personal_value_leaves_only_by_a_declared_door seed=1 commit=9e9a5beb50892e0ae6904a311c18312fb8ac0ca8 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
+scenario=a_personal_value_leaves_only_by_a_declared_door seed=2 commit=9e9a5beb50892e0ae6904a311c18312fb8ac0ca8 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that

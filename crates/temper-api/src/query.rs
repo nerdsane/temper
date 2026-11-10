@@ -9,12 +9,13 @@
 use temper_ir::kinds::App;
 use temper_ir::kinds::record::{Field, Record, STAMP_NAMES};
 use temper_ir::limits::{
-    Count, DepthLeft, EXPAND_ITEMS, EXPAND_LEVELS, FILTER_TERMS, HISTORY_PAGE, Levels, PAGE_ROWS, RECURSION,
+    Amount, Count, DepthLeft, EXPAND_ITEMS, EXPAND_LEVELS, FILTER_TERMS, HISTORY_PAGE, Levels, Limit, PAGE_ROWS,
+    RECURSION,
 };
 use temper_ir::values::{Name, Type};
 
 use crate::ApiAnswer;
-use crate::refusal::{Status, refused_naming};
+use crate::refusal::{Status, refused_naming, refused_past};
 use crate::route::decoded;
 
 /// What a record's row holds besides its declared fields, which is indexed with no declaration, as its status is
@@ -29,6 +30,8 @@ pub const TOP: &str = "$top";
 pub const COUNT: &str = "$count";
 pub const EXPAND: &str = "$expand";
 const CURSOR: &str = "$skiptoken";
+/// The one option of a range of commits: the position it starts at.
+const FROM: &str = "from";
 /// The one option of a proposal: run the gate, journal nothing, move no pointer (S-VERIFY-01).
 pub const CHECK_ONLY: &str = "check_only";
 
@@ -44,9 +47,14 @@ fn bad_value(name: &str) -> ApiAnswer {
     refused_naming(Status::Malformed, "bad_query_value", name)
 }
 
-/// This option went past the limit its code says.
-fn past_limit(code: &str, name: &str) -> ApiAnswer {
-    refused_naming(Status::Malformed, code, name)
+/// A cursor no list issued.
+fn invalid_cursor() -> ApiAnswer {
+    refused_naming(Status::Malformed, "invalid_cursor", CURSOR)
+}
+
+/// This option went past this limit, which its code says.
+fn past_limit<A: Amount>(code: &str, name: &str, limit: Limit<A>) -> ApiAnswer {
+    refused_past(Status::Malformed, code, Some(name), limit)
 }
 
 /// A request's options, each once, as its text says them.
@@ -70,6 +78,15 @@ impl Options {
             given.push((name, value));
         }
         Ok(Self { given })
+    }
+
+    /// Where a range starts, its one option, which is its first if it says none.
+    pub fn position_from(&self) -> Result<u64, ApiAnswer> {
+        self.only(&[FROM])?;
+        match self.value(FROM) {
+            Some(text) => text.parse().map_err(|_| bad_value(FROM)),
+            None => Ok(0),
+        }
     }
 
     /// That it holds no option at all, the first being what is refused.
@@ -117,7 +134,7 @@ impl PageAsked {
     pub fn of(options: &Options) -> Result<Self, ApiAnswer> {
         options.only(&[TOP, CURSOR])?;
         let after = match options.value(CURSOR) {
-            Some(text) => Some(text.parse().map_err(|_| past_limit("invalid_cursor", CURSOR))?),
+            Some(text) => Some(text.parse().map_err(|_| invalid_cursor())?),
             None => None,
         };
         let most = match options.value(TOP) {
@@ -128,7 +145,7 @@ impl PageAsked {
             return Err(bad_value(TOP));
         }
         if HISTORY_PAGE.within(Count(most)).is_err() {
-            return Err(past_limit("top_past_its_limit", TOP));
+            return Err(past_limit("top_past_its_limit", TOP, HISTORY_PAGE));
         }
         Ok(Self { after, most })
     }
@@ -174,12 +191,12 @@ impl ListAsk {
         options.only(LIST_OPTIONS)?;
         // No list has issued a cursor, so no cursor is one it issued.
         if options.value(CURSOR).is_some() {
-            return Err(past_limit("invalid_cursor", CURSOR));
+            return Err(invalid_cursor());
         }
         if let Some(top) = options.value(TOP) {
             let rows = top.parse::<u64>().map_err(|_| bad_value(TOP))?;
             if PAGE_ROWS.within(Count(rows)).is_err() {
-                return Err(past_limit("top_past_its_limit", TOP));
+                return Err(past_limit("top_past_its_limit", TOP, PAGE_ROWS));
             }
         }
         if !matches!(options.value(COUNT), None | Some(WORD_TRUE | WORD_FALSE)) {
@@ -315,7 +332,7 @@ fn comparisons_of(text: &str) -> Result<Vec<Comparison>, ApiAnswer> {
     }
     let terms = u64::try_from(reader.found.len()).unwrap_or(u64::MAX);
     if FILTER_TERMS.within(Count(terms)).is_err() {
-        return Err(past_limit("filter_past_its_bounds", FILTER));
+        return Err(past_limit("filter_past_its_bounds", FILTER, FILTER_TERMS));
     }
     Ok(reader.found)
 }
@@ -453,7 +470,7 @@ fn expansions_within(
     let below = depth.deeper().map_err(|_| bad_value(EXPAND))?;
     let this_level = Levels(level.0.saturating_add(1));
     if EXPAND_LEVELS.within(this_level).is_err() {
-        return Err(past_limit("expand_past_its_bounds", EXPAND));
+        return Err(past_limit("expand_past_its_bounds", EXPAND, EXPAND_LEVELS));
     }
     let mut found = Vec::new();
     loop {
@@ -513,7 +530,7 @@ fn options_below(
                 }
                 let items = digits.trim().parse::<u64>().map_err(|_| bad_value(EXPAND))?;
                 if EXPAND_ITEMS.within(Count(items)).is_err() {
-                    return Err(past_limit("expand_past_its_bounds", EXPAND));
+                    return Err(past_limit("expand_past_its_bounds", EXPAND, EXPAND_ITEMS));
                 }
             }
             other => return Err(unknown_option(other)),

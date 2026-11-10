@@ -132,10 +132,11 @@ const ONE_UNSAFE_PINNED_MANIFEST: &str = "checks/one-unsafe-call/Cargo.toml.line
 /// Where a Rust file of v2's own lives, and nowhere under these holds `unsafe` but that one file.
 const OWN_CODE: [&str; 3] = ["crates", "scenarios", "tools"];
 /// The crate whose source says which engine an artefact is for, with the manifests that pin that engine and the two locks.
-const ENGINE_PIN_FILE: &str = "crates/temper-wasm/src/lib.rs";
+const ENGINE_PIN_FILE: &str = "crates/temper-module-engine/src/lib.rs";
 const ENGINE_PIN_NAME: &str = "ENGINE_PIN";
-const ENGINE_MANIFESTS: [&str; 3] = [
+const ENGINE_MANIFESTS: [&str; 4] = [
     "crates/temper-wasm/Cargo.toml",
+    "crates/temper-module-engine/Cargo.toml",
     "crates/temper-module-load/Cargo.toml",
     "tools/module-compile/Cargo.toml",
 ];
@@ -146,6 +147,9 @@ const APPROVED_PACKAGES: &str = "tools/temper-v2/src/outside-packages.txt";
 /// wasmtime's features that bring a compiler. A package has one set of features across the root workspace, so if any crate
 /// there turned one on, `temper-serve` would link the compiler too.
 const COMPILER_FEATURES: [&str; 2] = ["cranelift", "winch"];
+/// What those features bring, and all that wasmtime brings of a compiler.
+const COMPILER_PACKAGES: [&str; 2] = ["wasmtime-internal-cranelift", "wasmtime-internal-winch"];
+const WASMTIME: &str = "wasmtime";
 const THE_COMPILING_PROGRAM: &str = "temper-module-compile";
 
 struct Classes {
@@ -907,7 +911,23 @@ impl Graph {
                     .any(|k| k.get("kind").str() != Some("dev"))
             });
             let linked = linked.filter_map(|dep| dep.get("pkg").str().map(str::to_string));
-            graph.edges.insert(id, linked.collect());
+            // cargo's graph lists what a weak feature might bring, as wasmtime's `wasmtime-cranelift?/component-model`
+            // does, though nothing builds it. Sesh, on this edit for when `temper-serve` links modules: "all yes". What
+            // that node's own features turn on still counts, and `one-unsafe-call` fails if a root crate turns one on.
+            let features = node.get("features").arr();
+            let compiler_on = features
+                .iter()
+                .any(|one| one.str().is_some_and(|word| COMPILER_FEATURES.contains(&word)));
+            let names = &graph.names;
+            let is_wasmtime = names.get(&id).is_some_and(|name| name == WASMTIME);
+            let linked = linked.filter(|dep| {
+                let brought = names
+                    .get(dep)
+                    .is_some_and(|name| COMPILER_PACKAGES.contains(&name.as_str()));
+                compiler_on || !is_wasmtime || !brought
+            });
+            let linked: Vec<String> = linked.collect();
+            graph.edges.insert(id, linked);
         }
         graph
     }

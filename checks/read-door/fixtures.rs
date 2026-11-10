@@ -56,7 +56,7 @@ const ACTOR: &str = "order-1";
 const AN_ACTORS_NAME: &str = "t00000000000000000000000000000001-a00000000000000000000000000000001-order-1";
 /// The part that makes the line's id, and what the kernel's one way of making a child's id makes of it.
 const THE_LINE: &str = "a";
-const THE_LINES_ID: &str = "7:order-1a";
+const THE_LINES_ID: &str = "order-1.a";
 /// The input that names the line: a reference the caller sets.
 const WHICH_LINE: &str = "line";
 /// A guard's sentence, which says nothing of what it read.
@@ -563,7 +563,7 @@ fn compile(target: &str, built: &str, source: &str) -> Result<(bool, String), St
     let out = Command::new("rustc")
         .args(["--edition", "2024", "--crate-type", "lib", "--emit=metadata", "--crate-name", "case"])
         .arg("-L")
-        .arg(format!("dependency={target}/deps"))
+        .arg(format!("dependency={}", deps_of(target)))
         .arg("--extern")
         .arg(format!("temper_kernel={target}/libtemper_kernel.rlib"))
         .arg("--extern")
@@ -618,4 +618,9 @@ fn main() -> ExitCode {
         println!("read-door: {line}");
     }
     ExitCode::FAILURE
+}
+
+/// Where the crates this links compiled: the tree's shared build directory when the check names one, or beside them.
+fn deps_of(target: &str) -> String {
+    std::env::var("CARGO_BUILD_BUILD_DIR").map_or_else(|_| format!("{target}/deps"), |dir| format!("{dir}/debug/deps"))
 }

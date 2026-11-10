@@ -307,7 +307,10 @@ fn a_database_sqlite_wrote_and_the_reference_encoded_restores_and_opens() {
         let file = ChangeFile::decode(include_bytes!("vectors/real.ltx")).unwrap();
         let mut db = bed.restored(&[file]).unwrap();
         db.begin().unwrap();
-        let rows = db.txn().unwrap().sql("SELECT name FROM fruit WHERE id = 7");
+        let rows = db
+            .txn()
+            .unwrap()
+            .sql("SELECT name FROM fruit WHERE id = 7", &[]);
         assert_eq!(rows.unwrap(), [[Value::Text("pear7".into())]]);
         db.rollback().unwrap();
     });
@@ -357,19 +360,20 @@ fn a_handler_cannot_make_the_database_shrink() {
         let first = pass(&mut db, 1, true).unwrap();
         db.begin().unwrap();
         let mut t = db.txn().unwrap();
-        t.sql("PRAGMA auto_vacuum=FULL").unwrap();
-        t.sql("CREATE TABLE big(x)").unwrap();
-        t.sql("INSERT INTO big VALUES (zeroblob(200000))").unwrap();
+        t.sql("PRAGMA auto_vacuum=FULL", &[]).unwrap();
+        t.sql("CREATE TABLE big(x)", &[]).unwrap();
+        t.sql("INSERT INTO big VALUES (zeroblob(200000))", &[])
+            .unwrap();
         db.commit().unwrap();
         let grown = pass(&mut db, 2, false).unwrap();
         assert!(grown.db_pages > first.db_pages);
 
         db.begin().unwrap();
         let mut t = db.txn().unwrap();
-        t.sql("DELETE FROM big").unwrap();
-        t.sql("PRAGMA incremental_vacuum").unwrap();
-        assert!(t.sql("VACUUM").is_err());
-        t.sql("DROP TABLE big").unwrap();
+        t.sql("DELETE FROM big", &[]).unwrap();
+        t.sql("PRAGMA incremental_vacuum", &[]).unwrap();
+        assert!(t.sql("VACUUM", &[]).is_err());
+        t.sql("DROP TABLE big", &[]).unwrap();
         db.commit().unwrap();
         let emptied = pass(&mut db, 3, false).unwrap();
         assert_eq!(emptied.db_pages, grown.db_pages);
@@ -491,9 +495,9 @@ fn an_actors_own_sql_cannot_touch_what_capture_relies_on() {
         let mut db = bed.fresh();
         db.begin().unwrap();
         let mut t = db.txn().unwrap();
-        t.sql("CREATE TABLE mine(x)").unwrap();
-        t.sql("INSERT INTO mine VALUES (1)").unwrap();
-        assert_eq!(t.sql("SELECT x FROM mine").unwrap().len(), 1);
+        t.sql("CREATE TABLE mine(x)", &[]).unwrap();
+        t.sql("INSERT INTO mine VALUES (1)", &[]).unwrap();
+        assert_eq!(t.sql("SELECT x FROM mine", &[]).unwrap().len(), 1);
         for bad in [
             "SELECT * FROM _temperd_kv",
             "DELETE FROM _temperd_meta",
@@ -505,7 +509,7 @@ fn an_actors_own_sql_cannot_touch_what_capture_relies_on() {
             "COMMIT",
             "ROLLBACK",
         ] {
-            assert!(t.sql(bad).is_err(), "{bad}");
+            assert!(t.sql(bad, &[]).is_err(), "{bad}");
         }
         // A rejected statement leaves the handler running, and the library's own tables work.
         t.put(b"k", b"v").unwrap();
@@ -514,9 +518,55 @@ fn an_actors_own_sql_cannot_touch_what_capture_relies_on() {
         db.begin().unwrap();
         db.txn()
             .unwrap()
-            .sql("INSERT INTO mine VALUES (2)")
+            .sql("INSERT INTO mine VALUES (2)", &[])
             .unwrap();
         assert_eq!(db.commit().unwrap(), 2);
+    });
+}
+
+#[test]
+fn bound_values_stay_values_and_keep_the_guards() {
+    both(|bed| {
+        let mut db = bed.fresh();
+        db.begin().unwrap();
+        let mut t = db.txn().unwrap();
+        t.sql("CREATE TABLE mine(id INTEGER, name TEXT)", &[])
+            .unwrap();
+        // Text that would be SQL if it were pasted in.
+        let hostile = "x'); DROP TABLE mine; --";
+        t.sql(
+            "INSERT INTO mine VALUES (?1, ?2)",
+            &[Value::Integer(7), Value::Text(hostile.into())],
+        )
+        .unwrap();
+        assert_eq!(
+            t.sql("SELECT name FROM mine WHERE id = ?1", &[Value::Integer(7)])
+                .unwrap(),
+            [[Value::Text(hostile.into())]]
+        );
+        // The wrong number of values is an error, either way.
+        assert!(t.sql("SELECT ?1, ?2", &[Value::Integer(1)]).is_err());
+        assert!(t.sql("SELECT 1", &[Value::Integer(1)]).is_err());
+        // A value cannot name a table, so the guard on reserved tables still decides.
+        assert!(
+            t.sql("SELECT * FROM _temperd_kv WHERE key = ?1", &[Value::Null])
+                .is_err()
+        );
+        t.sql("INSERT INTO mine VALUES (?1, NULL)", &[Value::Integer(8)])
+            .unwrap();
+        assert_eq!(db.commit().unwrap(), 1);
+        // A bound write on a read-only context is still refused.
+        let (mut writer, _capturer) = db.split();
+        let mut reader = writer.reader();
+        assert!(
+            reader
+                .sql("INSERT INTO mine VALUES (?1, NULL)", &[Value::Integer(9)])
+                .is_err()
+        );
+        assert_eq!(
+            reader.sql("SELECT COUNT(*) FROM mine", &[]).unwrap(),
+            [[Value::Integer(2)]]
+        );
     });
 }
 
@@ -789,7 +839,7 @@ fn an_actors_own_sql_cannot_touch_the_timer_tables() {
             "SELECT * FROM _temperd_wake",
             "UPDATE _temperd_wake SET current = 'x'",
         ] {
-            assert!(txn.sql(statement).is_err(), "{statement}");
+            assert!(txn.sql(statement, &[]).is_err(), "{statement}");
         }
         db.rollback().unwrap();
     });

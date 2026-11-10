@@ -27,7 +27,7 @@ def merged_name(stage):
         return "cargo_test"
     if stage.startswith("messaging_models"):
         return "messaging_models"
-    if stage in ("determinism_all_targets", "determinism_default", "spawn_forms", "determinism"):
+    if stage in ("determinism_all_targets", "determinism_actor", "determinism_default", "spawn_forms", "determinism"):
         return "determinism"
     return stage
 
@@ -80,7 +80,7 @@ def record(run):
         path = os.path.join(run, name)
         if merged_name(stage) == "cargo_test":
             found.setdefault("cargo_test", []).extend(test_lines(path))
-        elif stage in ("clippy", "determinism_all_targets", "determinism_default", "determinism", "fmt", "opt_outs", "spawn_forms"):
+        elif stage in ("clippy", "determinism_all_targets", "determinism_actor", "determinism_default", "determinism", "fmt", "opt_outs", "spawn_forms"):
             found.setdefault(merged_name(stage), []).extend(l for l in log_lines(stage, path) if l.startswith(("forms=", "error")))
         else:
             for line in log_lines(stage, path):

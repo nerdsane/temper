@@ -17,6 +17,8 @@
 # run/corpus-latest.
 # covers = ["S-VERIFY-04"]
 # route = "budget"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/explorer", "proofs/lean/explorer", "crate:temper-admission", "crate:temper-check", "crate:temper-io", "crate:temper-ir", "crate:temper-step", "version:valgrind", ".cargo", "outside:/home/user/opt/tlaplus-1.8.0", "outside:/home/user/opt/bin/tlc", "outside:/usr/local/sdkman/candidates/java/current"]
 set -uo pipefail
 # Exit 1 means a promise is broken, so whatever can't even start has to say something else.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"

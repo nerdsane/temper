@@ -10,8 +10,10 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::hash::{bytes_of_hex, hex_of};
-use crate::limits::{CALIBRATION_VERSION, PROOF_CHECKER_VERSION};
+use crate::limits::{CALIBRATION_VERSION, PROOF_CHECKER_VERSION, VERIFIER_VERSION};
 use crate::values::OpaqueId;
+
+/*~ data { ~*/
 
 /// The versions a verdict is keyed by, beside the bundle's hash. A pinned solver is not one: a solver only
 /// proposes and a stored proof still stands, so the solver set goes in the basis (S-EVOLVE-12).
@@ -25,12 +27,14 @@ pub struct Versions {
     pub calibration: u64,
 }
 
+/*~ } ~*/
+
 /// This release's versions. A serving node links no verifier, so it reads here what admission is keyed by.
-/// Moving any of them but the reviewer's re-admits every app in the background (S-EVOLVE-12). The
-/// reviewer's is 0 until module review lands, and until then a bundle naming modules is refused.
+/// Moving any of them but the reviewer's re-admits every app in the background (S-EVOLVE-12). The reviewer's says
+/// which review contract this release speaks, and each answer also keeps the version of the reviewer that gave it.
 pub const THIS_RELEASE: Versions = Versions {
     kernel: 1,
-    verifier: 1,
+    verifier: VERIFIER_VERSION.value().0,
     proof_checker: PROOF_CHECKER_VERSION.value().0,
     reviewer: 0,
     calibration: CALIBRATION_VERSION.value().0,
@@ -155,6 +159,132 @@ pub struct Basis {
     pub steps_not_run: Vec<String>,
 }
 
+/// What a reviewer answered of one module (S-VERIFY-08).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReviewAnswer {
+    Pass,
+    /// Final for its proposal, with the reasons that go back to the proposer.
+    Reject {
+        reasons: Vec<String>,
+    },
+}
+
+/// One answer as admission's verdict record keeps it, so replay and background re-admission never ask again, whichever
+/// reviewer version is configured (S-VERIFY-08).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredReview {
+    /// The module's name in its contract.
+    pub module: String,
+    /// The hash of what the reviewer was given, in hex.
+    pub input_hash: String,
+    /// The version of the reviewer that answered: for Jev, its model and question-set versions.
+    pub reviewer: String,
+    pub answer: ReviewAnswer,
+}
+
+/// Why the review step refused a bundle, as a type (S-VERIFY-08).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReviewRefusal {
+    /// The configured reviewer rejected this module.
+    Rejected { module: String },
+    /// No reviewer is configured, and a bundle with modules needs one.
+    NoReviewerConfigured,
+    /// The configured reviewer gave no answer on this module.
+    ReviewerNotReachable { module: String },
+}
+
+impl StoredReview {
+    /// `<module> <input hash> <reviewer> pass`, or `reject` and its reasons, as one record line holds it. A reviewer's
+    /// version and reasons are its own text, which may hold anything, so they go in hex.
+    fn value(&self) -> Result<String, NoText> {
+        for word in [&self.module, &self.input_hash] {
+            if word.is_empty() || word.contains(' ') {
+                return Err(NoText::NotOneWord { value: word.clone() });
+            }
+        }
+        let reviewer = hex_of(self.reviewer.as_bytes());
+        let mut value = format!("{} {} {reviewer} ", self.module, self.input_hash);
+        match &self.answer {
+            ReviewAnswer::Pass => value.push_str(PASS),
+            ReviewAnswer::Reject { reasons } => {
+                value.push_str(REJECT);
+                for reason in reasons {
+                    value.push(' ');
+                    value.push_str(&hex_of(reason.as_bytes()));
+                }
+            }
+        }
+        Ok(value)
+    }
+
+    fn read(value: &str) -> Option<StoredReview> {
+        let text_of = |hex: &str| String::from_utf8(bytes_of_hex(hex)?).ok();
+        let mut words = value.split(' ');
+        let module = words.next()?.to_string();
+        let input_hash = words.next()?.to_string();
+        let reviewer = text_of(words.next()?)?;
+        let answer = match words.next()? {
+            PASS => ReviewAnswer::Pass,
+            REJECT => ReviewAnswer::Reject {
+                reasons: words.by_ref().map(text_of).collect::<Option<_>>()?,
+            },
+            _ => return None,
+        };
+        words.next().is_none().then_some(StoredReview {
+            module,
+            input_hash,
+            reviewer,
+            answer,
+        })
+    }
+}
+
+impl ReviewRefusal {
+    fn value(&self) -> Result<String, NoText> {
+        let named = |word: &str, module: &str| {
+            if module.is_empty() || module.contains(' ') {
+                return Err(NoText::NotOneWord {
+                    value: module.to_string(),
+                });
+            }
+            Ok(format!("{word} {module}"))
+        };
+        match self {
+            ReviewRefusal::Rejected { module } => named(REJECTED, module),
+            ReviewRefusal::NoReviewerConfigured => Ok(NO_REVIEWER.to_string()),
+            ReviewRefusal::ReviewerNotReachable { module } => named(NOT_REACHABLE, module),
+        }
+    }
+
+    fn read(value: &str) -> Option<ReviewRefusal> {
+        match value.split_once(' ') {
+            None if value == NO_REVIEWER => Some(ReviewRefusal::NoReviewerConfigured),
+            Some((REJECTED, module)) if !module.contains(' ') => Some(ReviewRefusal::Rejected {
+                module: module.to_string(),
+            }),
+            Some((NOT_REACHABLE, module)) if !module.contains(' ') => Some(ReviewRefusal::ReviewerNotReachable {
+                module: module.to_string(),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// How a record says a review's answer and why the step refused.
+const PASS: &str = "pass";
+const REJECT: &str = "reject";
+const REJECTED: &str = "rejected";
+const NO_REVIEWER: &str = "no-reviewer-configured";
+const NOT_REACHABLE: &str = "reviewer-not-reachable";
+
+/// What the review step made of a bundle's modules (S-VERIFY-08).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModuleReviews {
+    /// Each answer a reviewer gave, under its version and the input hash.
+    pub answers: Vec<StoredReview>,
+    pub refused: Option<ReviewRefusal>,
+}
+
 /// One journaled verdict on a whole bundle.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerdictRecord {
@@ -173,6 +303,11 @@ pub struct VerdictRecord {
     /// What this verdict admits, as the IR's canonical bytes of the one loader's `App`, which is what a node decodes and
     /// serves, so it serves only what a verdict named (S-EVOLVE-08). A verdict that admits nothing has none.
     pub stored: Option<Vec<u8>>,
+    /// What the review step made of the bundle's modules (S-VERIFY-08).
+    pub review: ModuleReviews,
+    /// What this verdict lets a node run of each module, by the hash of what admission compiled, so a node loads nothing
+    /// else (C-15). Each is `<the module's name> <that hash, in hex>`.
+    pub modules: Vec<String>,
 }
 
 /// `value` from `<word> <value>`.
@@ -247,6 +382,7 @@ impl VerdictRecord {
             ("step-not-run", &basis.steps_not_run),
             ("sheet", &self.sheet),
             ("published", &self.published),
+            ("module", &self.modules),
         ];
         for (word, values) in lists {
             for value in values {
@@ -256,13 +392,22 @@ impl VerdictRecord {
         if let Some(stored) = &self.stored {
             line(&mut text, "stored", &hex_of(stored))?;
         }
+        for answer in &self.review.answers {
+            line(&mut text, "review-answer", &answer.value()?)?;
+        }
+        if let Some(refused) = &self.review.refused {
+            line(&mut text, "review-refused", &refused.value()?)?;
+        }
         text.push_str("end\n");
         Ok(text)
     }
 
-    /// Whether this verdict lets a bundle be served: no gate step refused it and no rule is rejected.
+    /// Whether this verdict lets a bundle be served: no gate step refused it, its review refused nothing and no rule is
+    /// rejected.
     pub fn is_admitting(&self) -> bool {
-        self.refused_at.is_none() && !self.rules.iter().any(|rule| rule.outcome.is_rejected())
+        self.refused_at.is_none()
+            && self.review.refused.is_none()
+            && !self.rules.iter().any(|rule| rule.outcome.is_rejected())
     }
 
     /// The rules this verdict rejected.
@@ -298,6 +443,8 @@ impl VerdictRecord {
             sheet: Vec::new(),
             published: Vec::new(),
             stored: None,
+            review: ModuleReviews::default(),
+            modules: Vec::new(),
         };
         let mut whole = false;
         for line in lines {
@@ -335,7 +482,10 @@ impl VerdictRecord {
                 "step-not-run" => basis.steps_not_run.push(value.to_string()),
                 "sheet" => record.sheet.push(value.to_string()),
                 "published" => record.published.push(value.to_string()),
+                "module" => record.modules.push(value.to_string()),
                 "stored" => record.stored = Some(bytes_of_hex(value)?),
+                "review-answer" => record.review.answers.push(StoredReview::read(value)?),
+                "review-refused" => record.review.refused = Some(ReviewRefusal::read(value)?),
                 _ => return None,
             }
         }

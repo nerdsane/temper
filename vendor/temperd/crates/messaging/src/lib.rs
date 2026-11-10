@@ -35,6 +35,9 @@ pub struct Local {
     pub room: bool,
 }
 
+/// What `SendError::Unknown` says when the caller's own `wait_ms` ended the wait with an attempt out.
+pub const CALLER_LIMIT: &str = "the caller's time limit";
+
 /// How a send ended, when it ended with no reply.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SendError {

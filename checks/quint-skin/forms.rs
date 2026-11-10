@@ -376,8 +376,8 @@ fn what_quint_stands_in_for(table: &TransitionTable, worked: &ActorRecords, answ
         (&["digest"], "mark", text(DIGEST_OF_ABC)),
         (&["created_at"], "born", time(1000)),
         (&["updated_at"], "moved", time(1000)),
-        // The parent's id with its length before it, and the part, as a child's opaque id is written.
-        (&["child_id"], "kid", sums_id("1:rx")),
+        // The parent's id, a dot and the part, as a child's opaque id is written.
+        (&["child_id"], "kid", sums_id("r.x")),
         (&["field"], "field_is", number(10)),
         (&["with"], "with_is", number(3)),
     ];

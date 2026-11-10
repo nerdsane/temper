@@ -1264,6 +1264,17 @@ fn names_a_key_or_secret(said: &[String]) -> bool {
     (any_of(said, &KEY_WORDS) || any_of(said, &["secret", "secrets"])) && !said.iter().any(|word| reads(word))
 }
 
+/// Where `generate` draws at random: a name in one of these crates (Sesh, decision 143, item 8). Anywhere else it makes
+/// something of what it was given, as a key pair made from a seed is, and says nothing of where its bytes come from.
+const GENERATES_AT_RANDOM: [&[&str]; 4] = [&["rand"], &["getrandom"], &["uuid"], &["ring", "rand"]];
+
+/// Is this name, as the compiler resolved it, in a crate whose `generate` draws at random?
+fn in_a_random_crate(name: &str) -> bool {
+    let path = name.trim_start_matches(|c: char| matches!(c, '<' | '&' | ':' | ' '));
+    let parts: Vec<&str> = path.split("::").collect();
+    GENERATES_AT_RANDOM.iter().any(|from| parts.starts_with(from))
+}
+
 /// Does this name say a random value, past what a literal says?
 fn says_randomness(name: &str) -> bool {
     let said = words(name);
@@ -1271,7 +1282,8 @@ fn says_randomness(name: &str) -> bool {
         word.starts_with("rand")
             || word.ends_with("rng")
             || NONCES.contains(&word.as_str())
-            || matches!(word.as_str(), "entropy" | "generate" | "getrandom" | "uuid")
+            || matches!(word.as_str(), "entropy" | "getrandom" | "uuid")
+            || (word == "generate" && in_a_random_crate(name))
     };
     // `gen_bytes` makes one, and `next_gen` counts.
     !is_literal(name) && (said.first().is_some_and(|first| first == "gen") || said.iter().any(is_random))

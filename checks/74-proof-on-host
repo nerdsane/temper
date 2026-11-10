@@ -17,6 +17,8 @@
 # under the hash of what it read, and only a change runs Verus again.
 # covers = ["S-CLUSTER-05", "C-11"]
 # route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["models/kernel/verus/on-host", "version:verus"]
 set -uo pipefail
 
 proofs=models/kernel/verus/on-host

@@ -27,23 +27,15 @@ use temper_ir::values::{Name, Type, Value};
 pub use temper_kernel::module_call::FailedCall;
 use temper_kernel::module_call::{CallLimits, DeclaredInputs, ModuleEnded};
 use temper_kernel::scope::{AppScope, Scoped};
+pub use temper_module_engine::ENGINE_PIN;
 use temper_module_load::{NotLoaded, load_what_was_named};
 use wasmtime::component::{InstancePre, Linker, Val, WasmList};
-use wasmtime::{Config, Engine, ModuleVersionStrategy, ResourceLimiter, Store, StoreContextMut, Trap};
+use wasmtime::{Config, Engine, ResourceLimiter, Store, StoreContextMut, Trap};
 
 use crate::imports::{DEBUG_MESSAGE, ImportRefused};
 
 /// What a component exports for the kernel to call.
 pub const THE_CALL: &str = "call";
-
-/// What an artefact is compiled for, written into each one and compared when a node loads it, so a node refuses what any
-/// other engine made. It says the engine's version, which `=36.0.20` in this crate's manifest and in
-/// `tools/module-compile`'s pins, and `checks/49-one-unsafe-call` holds these three and both locks to the same one. The
-/// number moves whenever what the two engines share or what only the compiler reads changes, so old artefacts stop loading.
-pub const ENGINE_PIN: &str = "temper-v2 engine 1 on wasmtime 36.0.20";
-/// The one machine a module is compiled for. Naming it turns off guessing at the processor of the machine that compiles, so
-/// one module compiles to one artefact wherever it does (S-MODULE-03), and no node's processor can be short of what it needs.
-const ENGINE_TARGET: &str = "x86_64-unknown-linux-gnu";
 
 /// Why a host could not be made, a component not read, or not linked. Each is a refusal of the module, never a call.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -185,23 +177,9 @@ impl DeadlineClock {
     }
 }
 
-/// What the engine that compiles a module at admission and the engine that runs it on a node must agree on: its units are
-/// deterministic, since it charges instructions, and it takes no SIMD, relaxed or not, which on this target would need
-/// processor features the compiler is told of only by an `unsafe` setting. So the same call on the same module runs the same
-/// on any node. The compiler's engine adds what only a compiler reads, NaN canonicalisation among it.
+/// The settings both engines share, as the one crate the compiler links says them.
 pub fn engine_settings() -> Result<Config, LoadRefused> {
-    let refused = |error: wasmtime::Error| LoadRefused::Engine(error.to_string());
-    let mut settings = Config::new();
-    settings
-        .consume_fuel(true)
-        .epoch_interruption(true)
-        .wasm_relaxed_simd(false)
-        .wasm_simd(false)
-        .module_version(ModuleVersionStrategy::Custom(ENGINE_PIN.to_owned()))
-        .map_err(refused)?
-        .target(ENGINE_TARGET)
-        .map_err(refused)?;
-    Ok(settings)
+    temper_module_engine::engine_settings().map_err(LoadRefused::Engine)
 }
 
 /// The one engine and the one linker. What a module may import is the same for every app.
@@ -336,7 +314,9 @@ pub struct AppModulesRefused {
 /// Every module of one app a node runs, each loaded from what a verdict named, reached only through that app's handle. A
 /// module the app's contracts declare with no artefact, or with one that does not load, leaves the app with none (C-15).
 pub struct AppModules {
-    loaded: BTreeMap<Name, (ModuleContract, LoadedModule)>,
+    /// The app's contracts as its bundle declares them, copied whole and never changed here (S-EVOLVE-08).
+    contracts: Vec<ModuleContract>,
+    loaded: BTreeMap<Name, LoadedModule>,
 }
 
 impl Scoped for AppModules {
@@ -356,15 +336,24 @@ impl AppModules {
             let module = host
                 .load(app, contract, &Hash(artefact.named), &artefact.bytes)
                 .map_err(refused)?;
-            loaded.insert(contract.name.clone(), (contract.clone(), module));
+            loaded.insert(contract.name.clone(), module);
         }
-        Ok(Self { loaded })
+        Ok(Self {
+            contracts: app.module_contracts.clone(),
+            loaded,
+        })
+    }
+
+    /// Whether this app declares no module.
+    pub fn is_empty(&self) -> bool {
+        self.loaded.is_empty()
     }
 
     /// One call of this module on what its asking commit stored, and what it ran. Its inputs are gathered here, so a call
     /// that can't start from them is refused by name and nothing runs (S-MODULE-04).
     pub fn run(&self, module: &Name, stored: &Value) -> (ModuleEnded, Count) {
-        let Some((contract, loaded)) = self.loaded.get(module) else {
+        let contract = self.contracts.iter().find(|contract| contract.name == *module);
+        let (Some(contract), Some(loaded)) = (contract, self.loaded.get(module)) else {
             return (ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0));
         };
         let inputs = match DeclaredInputs::of_stored(contract, stored) {

@@ -193,7 +193,8 @@ impl Txn for HandlerTxn<'_> {
     /// A name a machine writes is bare, and the handle says what it sits under.
     fn send(&mut self, to: &str, id: u64, body: Vec<u8>) {
         if let Ok(scope) = &self.scope {
-            self.ctx.send(name_under(scope, to), id, body);
+            // Only a hook's context refuses a send, and a start's `StartTxn` never comes here.
+            self.ctx.send(name_under(scope, to), id, body).ok();
         }
     }
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError> {

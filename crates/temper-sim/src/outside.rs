@@ -9,8 +9,19 @@
 //!
 //! Its faults come from the seed: a step waits some turns of the scheduler, a reply comes in pieces, and
 //! now and then a name, a connection or a read fails.
+//!
+//! A peer whose first bytes open a TLS handshake answers as a real TLS server: rustls's own, with a certificate
+//! made from the seed, signed by this world's one authority, which the client is told to trust, unless a
+//! scenario says it shows another ([`Shown`]) or cuts the handshake ([`Cut`]). The client runs rustls's own client
+//! over this network, as a node does over its sockets (decision 143, item 12), so what verifies a certificate
+//! and a name is the same code in both. The one difference: a node's rustls runs ring's provider with the
+//! operator's randomness, and here every random byte is the seed's, so ring's key exchange, which draws its own,
+//! is swapped for a P-256 exchange whose secret the seed draws ([`SeededP256`]). Ring's suites, its signature
+//! checks and its keys are the node's.
 
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use core::sync::atomic::{AtomicU64, Ordering};
+use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::future::Future;
@@ -18,11 +29,28 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 
-use temper_io::net::{NetError, Network, Pending, Protection, Stream};
+use p256::elliptic_curve::point::AffineCoordinates as _;
+use p256::elliptic_curve::sec1::ToSec1Point as _;
+use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, PKCS_ED25519, SerialNumber};
+use rustls::crypto::{
+    ActiveKeyExchange, CryptoProvider, GetRandomFailed, SecureRandom, SharedSecret, SupportedKxGroup,
+};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, UnixTime};
+use rustls::server::{ClientHello, NoServerSessionStorage, ResolvesServerCert, UnbufferedServerConnection};
+use rustls::sign::CertifiedKey;
+use rustls::time_provider::TimeProvider;
+use rustls::unbuffered::{ConnectionState, EncodeError, EncryptError, InsufficientSizeError};
+use rustls::{NamedGroup, PeerMisbehaved, RootCertStore, ServerConfig};
+use temper_egress::client::World;
+use temper_io::net::{Network, Pending, Stream};
 use temper_ir::limits::Milliseconds;
 use temperd_dst::Schedule;
 
 use crate::Trace;
+
+/// Why a connection was not made, as a scenario reads it from what the door hands back: the scenarios link no I/O crate
+/// of their own.
+pub use temper_io::net::{CertificateRefused, NetError};
 
 /// One step in this many fails, by the seed.
 const FAULT_ODDS: usize = 96;
@@ -86,12 +114,34 @@ pub enum Turn {
     Break,
 }
 
-/// One dial: where it was asked to go, and what was asked of it. Failed dials count, since a dial is
-/// already the door's decision.
+/// What a TLS peer at an address shows a handshake (S-DOOR-08), as a scenario sets it. A peer no scenario set shows
+/// [`Shown::Good`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// Signed by the authority this world's clients trust, naming the host dialled, and inside its time.
+    Good,
+    /// Signed by an authority no client here trusts.
+    Untrusted,
+    /// Signed and naming the host dialled, but its time ended a second before [`Outside::shows`] was called, since a
+    /// certificate's times are whole seconds.
+    Expired,
+    /// Signed and inside its time, but naming this host instead.
+    OtherName(String),
+}
+
+/// How a TLS peer at an address ends every handshake, as a scenario scripts it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cut {
+    /// It closes the connection once it has read the client's first flight.
+    Closes,
+    /// It reads the client's first flight and never answers it.
+    Stalls,
+}
+
+/// One dial: where it was asked to go. Failed dials count, since a dial is already the door's decision.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dial {
     pub address: SocketAddr,
-    pub tls_name: Option<String>,
 }
 
 /// One whole request, as the peer that got it read it.
@@ -99,6 +149,7 @@ pub struct Dial {
 pub struct Heard {
     /// What the connection really reached.
     pub reached: SocketAddr,
+    /// The name the client's TLS asked this peer for, if the request came over TLS and named one.
     pub tls_name: Option<String>,
     pub method: String,
     pub target: String,
@@ -140,16 +191,24 @@ struct State {
     dials: Vec<Dial>,
     heard: Vec<Heard>,
     faults: u64,
+    /// What a TLS peer at an address shows, and when a scenario said so.
+    shown: BTreeMap<IpAddr, (Shown, u64)>,
+    cuts: BTreeMap<IpAddr, Cut>,
+    /// Handshakes that ended before they finished, by the seed or a script.
+    handshakes_cut: u64,
 }
 
 /// The outside world of one run. A clone is the same world.
 #[derive(Clone)]
-pub struct Outside(Arc<Mutex<State>>);
+pub struct Outside {
+    world: Arc<Mutex<State>>,
+    tls: Arc<Tls>,
+}
 
 impl Outside {
     #[must_use]
     pub fn new(seed: u64) -> Self {
-        Self(Arc::new(Mutex::new(State {
+        let world = Arc::new(Mutex::new(State {
             rng: Schedule::stream(seed, "outside"),
             trace: Trace(0xcbf2_9ce4_8422_2325),
             names: BTreeMap::new(),
@@ -166,11 +225,18 @@ impl Outside {
             dials: vec![],
             heard: vec![],
             faults: 0,
-        })))
+            shown: BTreeMap::new(),
+            cuts: BTreeMap::new(),
+            handshakes_cut: 0,
+        }));
+        Self {
+            world,
+            tls: Arc::new(Tls::new(seed)),
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.world.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// `host` answers these from now on, one list each time it is asked, the last for ever after.
@@ -212,6 +278,7 @@ impl Outside {
     /// The run's clock has reached this. Only a run calls this, on every transition.
     pub fn tell_time(&self, now_ms: u64) {
         self.state().now_ms = now_ms;
+        self.tls.draws.now_ms.store(now_ms, Ordering::SeqCst);
     }
 
     /// A connection dialled to `dialled` really reaches `reached`, as something on the path might do.
@@ -235,6 +302,27 @@ impl Outside {
     #[must_use]
     pub fn faults(&self) -> u64 {
         self.state().faults
+    }
+
+    /// What a TLS peer at this address shows every handshake from now on.
+    pub fn shows(&self, address: IpAddr, shown: Shown) {
+        let mut state = self.state();
+        let at = state.now_ms;
+        state.trace.absorb(&("shows", address, &shown, at));
+        state.shown.insert(address, (shown, at));
+    }
+
+    /// How a TLS peer at this address ends every handshake from now on.
+    pub fn cuts(&self, address: IpAddr, cut: Cut) {
+        let mut state = self.state();
+        state.trace.absorb(&("cuts", address, cut));
+        state.cuts.insert(address, cut);
+    }
+
+    /// How many handshakes have ended before they finished so far, by the seed or a script.
+    #[must_use]
+    pub fn handshakes_cut(&self) -> u64 {
+        self.state().handshakes_cut
     }
 
     /// This address is an operator's object store, off every node, as the store that holds blob bytes is
@@ -419,21 +507,9 @@ impl Network for Outside {
         later(waits, ending)
     }
 
-    fn open<'a>(
-        &'a self,
-        address: SocketAddr,
-        protection: Protection<'a>,
-        _within: Milliseconds,
-    ) -> Pending<'a, Box<dyn Stream>> {
+    fn open<'a>(&'a self, address: SocketAddr, _within: Milliseconds) -> Pending<'a, Box<dyn Stream>> {
         let mut state = self.state();
-        let tls_name = match protection {
-            Protection::Plain => None,
-            Protection::Tls { server_name } => Some(server_name.to_owned()),
-        };
-        let dial = Dial {
-            address,
-            tls_name: tls_name.clone(),
-        };
+        let dial = Dial { address };
         state.trace.absorb(&dial);
         state.dials.push(dial);
         let (waits, fails) = state.draw();
@@ -441,14 +517,21 @@ impl Network for Outside {
             Err(NetError::Refused)
         } else {
             let reached = state.diverted.get(&address.ip()).copied().unwrap_or(address.ip());
+            let shown = state.shown.get(&reached).cloned().unwrap_or((Shown::Good, 0));
+            let cut = state.cuts.get(&reached).copied();
             Ok(Box::new(Connection {
                 outside: self.clone(),
                 reached: SocketAddr::new(reached, address.port()),
-                tls_name,
+                tls_name: None,
                 inbound: vec![],
                 outbound: vec![],
                 answers_at: None,
                 broken: false,
+                far: None,
+                began: false,
+                shown,
+                cut,
+                stalled: false,
             }))
         };
         later(waits, ending)
@@ -459,16 +542,87 @@ impl Network for Outside {
 struct Connection {
     outside: Outside,
     reached: SocketAddr,
+    /// The name the client's TLS asked for, once its handshake has said one.
     tls_name: Option<String>,
+    /// What the peer has of a request, in plain bytes.
     inbound: Vec<u8>,
+    /// What the peer has sent that the client has not read, as the wire carries it.
     outbound: Vec<u8>,
     /// The simulated time the peer's answer comes at, if it takes any.
     answers_at: Option<u64>,
     /// The peer read a request, and the connection then broke.
     broken: bool,
+    /// The peer's TLS, once the client's first bytes opened a handshake.
+    far: Option<Far>,
+    /// Some byte has come from the client.
+    began: bool,
+    /// What this peer shows a handshake, and when a scenario said so, as it stood at the dial.
+    shown: (Shown, u64),
+    cut: Option<Cut>,
+    /// The peer read the client's first flight and answers nothing more.
+    stalled: bool,
 }
 
 impl Connection {
+    /// What the client sent reaches the peer: through its TLS if the client opened a handshake.
+    fn arrived(&mut self, bytes: &[u8], state: &mut State) {
+        if !self.began {
+            self.began = true;
+            if bytes.first() == Some(&HANDSHAKE_RECORD) {
+                self.far = Far::serving(&self.outside.tls, &self.shown, self.reached);
+                if self.far.is_none() {
+                    self.broken = true;
+                }
+            }
+        }
+        let Some(finished) = self.far.as_ref().map(Far::finished) else {
+            self.inbound.extend_from_slice(bytes);
+            self.peer_reads(state);
+            return;
+        };
+        if let (false, Some(cut)) = (finished, self.cut) {
+            match cut {
+                Cut::Closes => self.broken = true,
+                Cut::Stalls => self.stalled = true,
+            }
+            state.handshakes_cut = state.handshakes_cut.saturating_add(1);
+            self.far = None;
+            return;
+        }
+        let Some(far) = &mut self.far else {
+            return;
+        };
+        far.incoming.extend_from_slice(bytes);
+        let read = far.read(&mut self.outbound, &mut self.inbound);
+        let name = if far.finished() { far.name() } else { None };
+        if read.is_err() {
+            self.broken = true;
+            return;
+        }
+        if name.is_some() {
+            self.tls_name = name;
+        }
+        self.peer_reads(state);
+    }
+
+    /// Whether a handshake is under way on this connection.
+    fn handshaking(&self) -> bool {
+        self.far.as_ref().is_some_and(|far| !far.finished())
+    }
+
+    /// The peer's answer, as the wire carries it: sealed and then closed in TLS's own words if the request came
+    /// over TLS.
+    fn answer_with(&mut self, plain: Vec<u8>) {
+        match &mut self.far {
+            Some(far) => {
+                if far.seal(&plain, &mut self.outbound).is_err() {
+                    self.broken = true;
+                }
+            }
+            None => self.outbound = plain,
+        }
+    }
+
     /// If all of a request is here, the peer reads it and writes its answer.
     fn peer_reads(&mut self, state: &mut State) {
         let Some(request) = whole_request(&self.inbound, self.reached, self.tls_name.as_deref()) else {
@@ -476,12 +630,13 @@ impl Connection {
         };
         self.inbound.clear();
         if state.object_stores.contains(&self.reached.ip()) {
-            self.outbound = state.store_takes(&request);
+            let reply = state.store_takes(&request);
+            self.answer_with(reply);
         } else {
             match state.turn_of(self.reached, &request.target) {
-                Turn::Answer(answer) => self.outbound = reply_bytes(&answer),
+                Turn::Answer(answer) => self.answer_with(reply_bytes(&answer)),
                 Turn::AnswerAfter(after_ms, answer) => {
-                    self.outbound = reply_bytes(&answer);
+                    self.answer_with(reply_bytes(&answer));
                     self.answers_at = Some(state.now_ms.saturating_add(after_ms));
                 }
                 Turn::Break => self.broken = true,
@@ -502,10 +657,12 @@ impl Stream for Connection {
         let mut state = outside.state();
         let (waits, fails) = state.draw();
         let ending = if fails {
+            if self.handshaking() {
+                state.handshakes_cut = state.handshakes_cut.saturating_add(1);
+            }
             Err(NetError::Closed)
         } else {
-            self.inbound.extend_from_slice(bytes);
-            self.peer_reads(&mut state);
+            self.arrived(bytes, &mut state);
             Ok(())
         };
         state.trace.absorb(&("send", self.reached, bytes.len(), &ending));
@@ -517,6 +674,10 @@ impl Stream for Connection {
         let mut state = outside.state();
         if self.broken {
             return later(0, Err(NetError::Closed));
+        }
+        if self.stalled {
+            let gives_up_at = state.now_ms.saturating_add(within.0);
+            return at_time(outside.clone(), gives_up_at, Err(NetError::TimedOut));
         }
         if let Some(at) = self.answers_at {
             let gives_up_at = state.now_ms.saturating_add(within.0);
@@ -534,6 +695,9 @@ impl Stream for Connection {
         }
         let (waits, fails) = state.draw();
         let ending = if fails {
+            if self.handshaking() {
+                state.handshakes_cut = state.handshakes_cut.saturating_add(1);
+            }
             Err(NetError::TimedOut)
         } else {
             let most = state.rng.choose(LARGEST_PIECE).saturating_add(1);
@@ -593,4 +757,399 @@ fn reply_bytes(answer: &Answer) -> Vec<u8> {
     let mut bytes = head.into_bytes();
     bytes.extend_from_slice(answer.body.as_bytes());
     bytes
+}
+
+// ---- the simulated world's TLS ----
+
+/// The first byte of a TLS handshake's record, which is how a peer tells a client that opened one.
+const HANDSHAKE_RECORD: u8 = 0x16;
+/// Where this world's calendar starts: a run's time 0 is 1 January 2026, 00:00 UTC, in seconds since 1970.
+const CALENDAR_STARTS_S: i64 = 1_767_225_600;
+/// A day, in seconds, which a good certificate's time starts before the run's does.
+const A_DAY_S: i64 = 86_400;
+/// How long a good certificate lasts past the start of the run, in seconds: ten years.
+const GOOD_FOR_S: i64 = 3_650 * A_DAY_S;
+/// What comes before an Ed25519 key's 32 bytes in its PKCS #8 form (RFC 8410).
+const ED25519_PKCS8: [u8; 16] = [
+    0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
+];
+
+/// The randomness and the clock of this world's TLS. They sit apart from the world's lock, since a far side's
+/// rustls draws on them while one of its steps holds that.
+struct Draws {
+    rng: Mutex<Schedule>,
+    now_ms: AtomicU64,
+}
+
+impl std::fmt::Debug for Draws {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Draws")
+    }
+}
+
+impl Draws {
+    fn fill(&self, into: &mut [u8]) {
+        let mut rng = self.rng.lock().unwrap_or_else(PoisonError::into_inner);
+        for byte in into {
+            *byte = u8::try_from(rng.choose(256)).unwrap_or(0);
+        }
+    }
+
+    fn key(&self) -> [u8; 32] {
+        let mut key = [0; 32];
+        self.fill(&mut key);
+        key
+    }
+}
+
+/// Every random byte rustls asks for here, from the seed.
+#[derive(Debug)]
+struct Seeded(Arc<Draws>);
+
+impl SecureRandom for Seeded {
+    fn fill(&self, into: &mut [u8]) -> Result<(), GetRandomFailed> {
+        self.0.fill(into);
+        Ok(())
+    }
+}
+
+/// The one way this world's TLS differs from a node's (decision 143, item 12): ring's key exchange draws its own
+/// randomness, past the provider's, so here P-256's exchange is made with the `p256` crate and its secret is drawn
+/// from the seed. It is the group rustls's standard provider offers by the same name.
+#[derive(Debug)]
+struct SeededP256(Arc<Draws>);
+
+impl SupportedKxGroup for SeededP256 {
+    fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, rustls::Error> {
+        // A draw at or past the curve's order is no key, and is drawn again: about once in 2^32 draws.
+        loop {
+            if let Ok(secret) = p256::SecretKey::from_slice(&self.0.key()) {
+                let public = secret.public_key().to_sec1_point(false).as_bytes().to_vec();
+                return Ok(Box::new(P256Exchange { secret, public }));
+            }
+        }
+    }
+
+    fn name(&self) -> NamedGroup {
+        NamedGroup::secp256r1
+    }
+}
+
+struct P256Exchange {
+    secret: p256::SecretKey,
+    public: Vec<u8>,
+}
+
+impl ActiveKeyExchange for P256Exchange {
+    fn complete(self: Box<Self>, peer: &[u8]) -> Result<SharedSecret, rustls::Error> {
+        let peer = p256::PublicKey::from_sec1_bytes(peer).map_err(|_| PeerMisbehaved::InvalidKeyShare)?;
+        let shared = (peer.to_projective() * *self.secret.to_nonzero_scalar()).to_affine();
+        Ok(SharedSecret::from(shared.x().as_slice()))
+    }
+
+    fn pub_key(&self) -> &[u8] {
+        &self.public
+    }
+
+    fn group(&self) -> NamedGroup {
+        NamedGroup::secp256r1
+    }
+}
+
+/// This world's calendar: the run's clock, from where the calendar starts.
+#[derive(Debug)]
+struct Calendar(Arc<Draws>);
+
+impl TimeProvider for Calendar {
+    fn current_time(&self) -> Option<UnixTime> {
+        let start_ms = u64::try_from(CALENDAR_STARTS_S).ok()?.checked_mul(1_000)?;
+        let now_ms = start_ms.checked_add(self.0.now_ms.load(Ordering::SeqCst))?;
+        Some(UnixTime::since_unix_epoch(Duration::from_millis(now_ms)))
+    }
+}
+
+/// An authority of this world: what signs a peer's certificate.
+struct Authority {
+    params: CertificateParams,
+    key: KeyPair,
+    certificate: CertificateDer<'static>,
+}
+
+impl Authority {
+    fn made(draws: &Draws, name: &str) -> Option<Self> {
+        let key = ed25519_key(draws.key())?;
+        let mut params = CertificateParams::default();
+        params.distinguished_name.push(DnType::CommonName, name);
+        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        params.not_before = at_second(CALENDAR_STARTS_S.checked_sub(A_DAY_S)?)?;
+        params.not_after = at_second(CALENDAR_STARTS_S.checked_add(GOOD_FOR_S)?)?;
+        params.serial_number = Some(SerialNumber::from(1_u64));
+        let certificate = params.self_signed(&key).ok()?.der().clone();
+        Some(Self {
+            params,
+            key,
+            certificate,
+        })
+    }
+}
+
+/// What this world's TLS runs on: the seed's randomness, the run's clock, ring's provider with its one swap, and
+/// two authorities, the one a client here trusts and one no client does.
+struct Tls {
+    draws: Arc<Draws>,
+    crypto: Arc<CryptoProvider>,
+    trusted: Option<Authority>,
+    stranger: Option<Authority>,
+}
+
+impl Tls {
+    fn new(seed: u64) -> Self {
+        let draws = Arc::new(Draws {
+            rng: Mutex::new(Schedule::stream(seed, "tls")),
+            now_ms: AtomicU64::new(0),
+        });
+        // rustls holds a provider's exchange and randomness for as long as the process runs, and here there is one
+        // world a run, so each is made once a world and kept.
+        let exchange: &'static dyn SupportedKxGroup = Box::leak(Box::new(SeededP256(draws.clone())));
+        let random: &'static dyn SecureRandom = Box::leak(Box::new(Seeded(draws.clone())));
+        let crypto = Arc::new(CryptoProvider {
+            kx_groups: vec![exchange],
+            secure_random: random,
+            ..rustls::crypto::ring::default_provider()
+        });
+        let trusted = Authority::made(&draws, "the simulated world's authority");
+        let stranger = Authority::made(&draws, "an authority no client trusts");
+        Self {
+            draws,
+            crypto,
+            trusted,
+            stranger,
+        }
+    }
+
+    /// A certificate for `name`, as `shown` says, with its key.
+    fn certificate_for(&self, name: &str, shown: &(Shown, u64)) -> Option<Arc<CertifiedKey>> {
+        let (shown, at_ms) = shown;
+        let signer = match shown {
+            Shown::Untrusted => self.stranger.as_ref()?,
+            Shown::Good | Shown::Expired | Shown::OtherName(_) => self.trusted.as_ref()?,
+        };
+        let named = match shown {
+            Shown::OtherName(other) => other.clone(),
+            Shown::Good | Shown::Untrusted | Shown::Expired => name.to_owned(),
+        };
+        let ends_s = match shown {
+            Shown::Expired => {
+                let at_s = i64::try_from(at_ms / 1_000).ok()?;
+                CALENDAR_STARTS_S.checked_add(at_s)?.checked_sub(1)?
+            }
+            Shown::Good | Shown::Untrusted | Shown::OtherName(_) => CALENDAR_STARTS_S.checked_add(GOOD_FOR_S)?,
+        };
+        let secret = self.draws.key();
+        let key = ed25519_key(secret)?;
+        let mut params = CertificateParams::new(vec![named.clone()]).ok()?;
+        params.distinguished_name.push(DnType::CommonName, named);
+        params.not_before = at_second(CALENDAR_STARTS_S.checked_sub(A_DAY_S)?)?;
+        params.not_after = at_second(ends_s)?;
+        params.serial_number = Some(SerialNumber::from(2_u64));
+        let issuer = Issuer::from_params(&signer.params, &signer.key);
+        let certificate = params.signed_by(&key, &issuer).ok()?.der().clone();
+        let signing = self
+            .crypto
+            .key_provider
+            .load_private_key(PrivateKeyDer::Pkcs8(pkcs8_of(secret)))
+            .ok()?;
+        Some(Arc::new(CertifiedKey::new(vec![certificate], signing)))
+    }
+}
+
+/// An Ed25519 key from its 32 bytes, as rcgen signs with it.
+fn ed25519_key(secret: [u8; 32]) -> Option<KeyPair> {
+    KeyPair::from_pkcs8_der_and_sign_algo(&pkcs8_of(secret), &PKCS_ED25519).ok()
+}
+
+fn pkcs8_of(secret: [u8; 32]) -> PrivatePkcs8KeyDer<'static> {
+    let mut der = ED25519_PKCS8.to_vec();
+    der.extend_from_slice(&secret);
+    PrivatePkcs8KeyDer::from(der)
+}
+
+fn at_second(unix_s: i64) -> Option<time::OffsetDateTime> {
+    time::OffsetDateTime::from_unix_timestamp(unix_s).ok()
+}
+
+/// What a peer shows each handshake: a certificate for the name the client asked for, or for the address it
+/// reached if it asked for none, as a scenario said. It keeps the name asked for, which is what the peer heard.
+#[derive(Debug)]
+struct Shows {
+    tls: Arc<Tls>,
+    shown: (Shown, u64),
+    reached: IpAddr,
+    asked: Mutex<Option<String>>,
+}
+
+impl ResolvesServerCert for Shows {
+    fn resolve(&self, hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        let asked = hello.server_name().map(str::to_owned);
+        let name = asked.clone().unwrap_or_else(|| self.reached.to_string());
+        *self.asked.lock().unwrap_or_else(PoisonError::into_inner) = asked;
+        self.tls.certificate_for(&name, &self.shown)
+    }
+}
+
+impl std::fmt::Debug for Tls {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Tls")
+    }
+}
+
+/// A peer's side of one TLS connection: rustls's own server, through its unbuffered API, as a TLS server is.
+struct Far {
+    session: UnbufferedServerConnection,
+    shows: Arc<Shows>,
+    /// What came from the client and rustls has not read.
+    incoming: Vec<u8>,
+    finished: bool,
+}
+
+impl Far {
+    fn serving(tls: &Arc<Tls>, shown: &(Shown, u64), reached: SocketAddr) -> Option<Self> {
+        let shows = Arc::new(Shows {
+            tls: tls.clone(),
+            shown: shown.clone(),
+            reached: reached.ip(),
+            asked: Mutex::new(None),
+        });
+        let mut config = ServerConfig::builder_with_details(tls.crypto.clone(), Arc::new(Calendar(tls.draws.clone())))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .ok()?
+            .with_no_client_auth()
+            .with_cert_resolver(shows.clone());
+        config.send_tls13_tickets = 0;
+        config.session_storage = Arc::new(NoServerSessionStorage {});
+        let session = UnbufferedServerConnection::new(Arc::new(config)).ok()?;
+        Some(Self {
+            session,
+            shows,
+            incoming: vec![],
+            finished: false,
+        })
+    }
+
+    fn finished(&self) -> bool {
+        self.finished
+    }
+
+    fn name(&self) -> Option<String> {
+        self.shows.asked.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// rustls reads what came: what it writes back goes on the wire, and what it opens is the request's.
+    fn read(&mut self, wire: &mut Vec<u8>, plain: &mut Vec<u8>) -> Result<(), rustls::Error> {
+        loop {
+            let status = self.session.process_tls_records(&mut self.incoming);
+            let discard = status.discard;
+            let goes_on = match status.state {
+                Err(error) => Err(error),
+                Ok(ConnectionState::ReadTraffic(mut traffic)) => {
+                    while let Some(Ok(record)) = traffic.next_record() {
+                        plain.extend_from_slice(record.payload);
+                    }
+                    Ok(true)
+                }
+                Ok(ConnectionState::EncodeTlsData(mut encoding)) => {
+                    let wrote = written(wire, |room| match encoding.encode(room) {
+                        Ok(count) => Ok(count),
+                        Err(EncodeError::InsufficientSize(InsufficientSizeError { required_size })) => {
+                            Err(Some(required_size))
+                        }
+                        Err(EncodeError::AlreadyEncoded) => Err(None),
+                    });
+                    Ok(wrote)
+                }
+                Ok(ConnectionState::TransmitTlsData(sending)) => {
+                    sending.done();
+                    Ok(true)
+                }
+                Ok(ConnectionState::WriteTraffic(_)) => {
+                    self.finished = true;
+                    Ok(false)
+                }
+                Ok(ConnectionState::ReadEarlyData(mut early)) => {
+                    while let Some(Ok(record)) = early.next_record() {
+                        plain.extend_from_slice(record.payload);
+                    }
+                    Ok(true)
+                }
+                Ok(_) => Ok(false),
+            };
+            let rest = self.incoming.split_off(discard.min(self.incoming.len()));
+            self.incoming = rest;
+            if !goes_on? {
+                return Ok(());
+            }
+        }
+    }
+
+    /// An answer, sealed, and then TLS's own word that nothing more comes, onto the wire.
+    fn seal(&mut self, plain: &[u8], wire: &mut Vec<u8>) -> Result<(), ()> {
+        let status = self.session.process_tls_records(&mut self.incoming);
+        let discard = status.discard;
+        let sealed = match status.state {
+            Ok(ConnectionState::WriteTraffic(mut traffic)) => {
+                written(wire, |room| traffic.encrypt(plain, room).map_err(too_small))
+                    && written(wire, |room| traffic.queue_close_notify(room).map_err(too_small))
+            }
+            Ok(_) | Err(_) => false,
+        };
+        let rest = self.incoming.split_off(discard.min(self.incoming.len()));
+        self.incoming = rest;
+        if sealed { Ok(()) } else { Err(()) }
+    }
+}
+
+fn too_small(error: EncryptError) -> Option<usize> {
+    match error {
+        EncryptError::InsufficientSize(InsufficientSizeError { required_size }) => Some(required_size),
+        EncryptError::EncryptExhausted => None,
+    }
+}
+
+/// What `write` writes onto the end of `wire`, given as much room as it says it needs. Says whether it wrote.
+fn written(wire: &mut Vec<u8>, mut write: impl FnMut(&mut [u8]) -> Result<usize, Option<usize>>) -> bool {
+    let needed = match write(&mut []) {
+        Ok(_) => return true,
+        Err(Some(needed)) => needed,
+        Err(None) => return false,
+    };
+    let at = wire.len();
+    wire.resize(at.saturating_add(needed), 0);
+    match write(wire.get_mut(at..).unwrap_or_default()) {
+        Ok(count) => {
+            wire.truncate(at.saturating_add(count));
+            true
+        }
+        Err(_) => {
+            wire.truncate(at);
+            false
+        }
+    }
+}
+
+impl World for Outside {
+    fn crypto(&self) -> Arc<CryptoProvider> {
+        self.tls.crypto.clone()
+    }
+
+    fn calendar(&self) -> Arc<dyn TimeProvider> {
+        Arc::new(Calendar(self.tls.draws.clone()))
+    }
+
+    fn authorities(&self) -> RootCertStore {
+        let mut trusted = RootCertStore::empty();
+        if let Some(authority) = &self.tls.trusted {
+            let _ = trusted.add(authority.certificate.clone());
+        }
+        trusted
+    }
 }

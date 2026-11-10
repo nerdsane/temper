@@ -6,6 +6,7 @@ use temper_ir::errors::LimitReached;
 
 use crate::lexer::TokenKind;
 use crate::syntax::Location;
+/*@ use crate::syntax::location_at; @*/
 
 /*@ verus! { @*/
 
@@ -16,19 +17,16 @@ pub struct ParseError {
     pub kind: ParseErrorKind,
 }
 
-/*@ } @*/
-
 impl ParseError {
-    /// A refusal at this byte of the file.
-    pub(crate) fn at(text: &str, offset: usize, kind: ParseErrorKind) -> Self {
+    /// A refusal at this byte of the file with these bytes.
+    pub(crate) fn at(bytes: &[u8], offset: usize, kind: ParseErrorKind) -> Self /*@ named refusal @*/
+    /*@ ensures refusal.location == location_at(bytes@, offset as int), refusal.kind == kind, @*/ {
         Self {
-            location: Location::of(text, offset),
+            location: Location::at(bytes, offset),
             kind,
         }
     }
 }
-
-/*@ verus! { @*/
 
 /// What the parser wanted where it stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

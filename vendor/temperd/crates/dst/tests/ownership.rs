@@ -401,6 +401,42 @@ fn a_409_does_what_a_conflict_does_on_claims_handoffs_give_ups_leases_and_probes
     }
 }
 
+// Execution answers for an actor it holds, so no run reaches this. The core still must not write.
+#[test]
+fn a_give_up_for_an_actor_this_node_holds_writes_nothing() {
+    let mut bucket = MemoryBucket::default();
+    let now = Now::default();
+    let mut core = Ownership::new(Process { node: 1, boot: 1 }, "a");
+    settle(&mut bucket, &mut core, now, Event::Start);
+    let notices = settle(&mut bucket, &mut core, now, Event::Claim(A.into()));
+    let Some(Effect::Restore(activation)) = notices.first().cloned() else {
+        panic!("no restore: {notices:?}");
+    };
+    let (owner, etag) = bucket
+        .execute(&Operation::get(owner_key(A)))
+        .object::<Owner>()
+        .unwrap()
+        .unwrap();
+    let give_up = Event::GiveUp {
+        actor: A.into(),
+        etag,
+        epoch: owner.epoch,
+    };
+    let notices = settle(&mut bucket, &mut core, now, give_up);
+    assert!(
+        matches!(
+            notices.as_slice(),
+            [Effect::GaveUp {
+                result: temperd_ownership::GiveUpResult::Changed,
+                ..
+            }]
+        ),
+        "{notices:?}"
+    );
+    let holder = bucket.peek::<Owner>(&owner_key(A)).unwrap().holder;
+    assert_eq!(holder, Some(activation.holder));
+}
+
 // A handoff must not give the actor up while a change is not durable, or while
 // a reply has not passed its check. The harness's executor never asks that
 // early, so this drives the core directly.

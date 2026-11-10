@@ -2,7 +2,6 @@
 //! every answer and every commit row to what each caller's move must end as, on every transition, whatever the faults
 //! do. Each kind of caller walks every move once with no fault drawn, and then the seed draws them again under faults.
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
 
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
@@ -247,11 +246,10 @@ impl Decides {
     }
 }
 
-static POLICED_APP: OnceLock<Result<App, String>> = OnceLock::new();
-
-/// `POLICED`, as the one loader reads it.
-pub fn policed_app() -> &'static Result<App, String> {
-    POLICED_APP.get_or_init(|| loaded(POLICED))
+/// `POLICED`, as the one loader reads it. It is read again each time and kept in nothing that outlives a run: the same
+/// text is the same app.
+pub fn policed_app() -> Result<App, String> {
+    loaded(POLICED)
 }
 
 /// The machine of `POLICED` under its door, as a host makes one.
@@ -260,9 +258,7 @@ pub struct Policed;
 impl MakesMachine for Policed {
     type Machine = MoveMachine;
     fn machine() -> MoveMachine {
-        let served = policed_app()
-            .clone()
-            .expect("a scenario reads the app before any machine is made");
+        let served = policed_app().expect("a scenario reads the app before any machine is made");
         machine_for(served, Authority::default(), POLICY_WORK.value())
     }
 }

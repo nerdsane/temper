@@ -54,8 +54,14 @@ impl Ownership {
             }
             (p, r) => {
                 self.hit(P::StartupProbeFailed);
+                // A 409 does what a conflict does, here too in what the stop says.
+                let told = if matches!(r, Response::Contended) {
+                    Response::Conflict
+                } else {
+                    r
+                };
                 self.stop(format!(
-                    "S3 startup conditional-write probe failed: {p:?} was told {r:?}"
+                    "S3 startup conditional-write probe failed: {p:?} was told {told:?}"
                 ));
             }
         }
@@ -97,6 +103,7 @@ impl Ownership {
                     now.wall_ms.saturating_add(self.timing.lease_ms)
                 },
                 revoked: self.revoked,
+                actor_types: self.actor_types.clone(),
             },
             expires_mono: now.mono_ms.saturating_add(self.timing.lease_ms),
             renew_at: now.mono_ms.saturating_add(self.timing.renew_ms),
@@ -255,5 +262,76 @@ impl Ownership {
         }
         self.adopt_what_waited(now);
         self.sweeps(now);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a lease looked like before it listed actor types, on the wire.
+    #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+    struct EarlierLease {
+        address: String,
+        loaded_actors: usize,
+        holder: Process,
+        revision: u64,
+        expires_ms: u64,
+        revoked: bool,
+    }
+
+    fn earlier() -> EarlierLease {
+        EarlierLease {
+            address: "a".into(),
+            loaded_actors: 2,
+            holder: Process { node: 3, boot: 4 },
+            revision: 5,
+            expires_ms: 6,
+            revoked: false,
+        }
+    }
+    fn this(actor_types: Vec<String>) -> Lease {
+        Lease {
+            address: "a".into(),
+            loaded_actors: 2,
+            holder: Process { node: 3, boot: 4 },
+            revision: 5,
+            expires_ms: 6,
+            revoked: false,
+            actor_types,
+        }
+    }
+
+    #[test]
+    fn a_lease_from_an_older_library_reads_as_listing_nothing() {
+        let bytes = serde_json::to_vec(&earlier()).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Lease>(&bytes).unwrap(),
+            this(vec![])
+        );
+    }
+
+    #[test]
+    fn a_lease_listing_nothing_is_the_same_bytes_as_before() {
+        assert_eq!(
+            serde_json::to_vec(&this(vec![])).unwrap(),
+            serde_json::to_vec(&earlier()).unwrap()
+        );
+    }
+
+    #[test]
+    fn an_older_library_reads_a_lease_with_a_list() {
+        let bytes = serde_json::to_vec(&this(vec!["account".into()])).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<EarlierLease>(&bytes).unwrap(),
+            earlier()
+        );
+    }
+
+    #[test]
+    fn a_list_comes_back_as_it_went() {
+        let lease = this(vec!["account".into(), "order".into()]);
+        let bytes = serde_json::to_vec(&lease).unwrap();
+        assert_eq!(serde_json::from_slice::<Lease>(&bytes).unwrap(), lease);
     }
 }

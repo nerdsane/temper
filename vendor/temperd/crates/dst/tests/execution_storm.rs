@@ -65,8 +65,6 @@ const NEVER_TAKEN: [&str; 19] = [
     "ownership: epoch exhausted",
     "ownership: handler observed a regressing TXID",
     "ownership: eviction refused, not idle",
-    // Rare, not unreachable: 4 of 2,000 seeds take it. See `soak-execution`.
-    "ownership: handoff write conflicted",
     "ownership: give-up asked of a node not live",
     "ownership: give-up asked for an actor it holds",
     "ownership: give-up write conflicted",
@@ -74,6 +72,8 @@ const NEVER_TAKEN: [&str; 19] = [
     "ownership: unknown give-up write had landed",
     "ownership: give-up read-back retried",
     "ownership: give-up write could not be confirmed",
+    // Rare, not unreachable: 4 of 2,000 seeds take it. See `soak-execution`.
+    "ownership: handoff write conflicted",
     "storage: listing held an unknown name",
     "storage: a listed object was gone",
     "storage: a file waited behind an upload",

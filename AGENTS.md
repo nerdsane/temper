@@ -33,6 +33,7 @@ DST is the TigerBeetle VOPR and FoundationDB standard:
 - **Randomized workloads from the seed.**
 - **Checks inside each node.** SPEC's and the model's invariants are checked on every state transition, and each trace is validated against the formal model.
 - **Exact replay.** A failing seed replays exactly and becomes a regression scenario.
+- **The node as it ships.** The simulator may vary only the timing numbers decisions 121 and 124 list, each range including the real node's value; otherwise it runs the node exactly as `temper-serve` builds it.
 
 It is not unit tests, mocks of kernel components, a second scheduler or a test-only reimplementation of any logic, integration tests against real services, end-to-end tests of a deployment, a seeded Tokio test, or faults returned as errors and switched off before a restart. v1's simulator made exactly these mistakes. Don't repeat them.
 

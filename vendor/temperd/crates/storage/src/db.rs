@@ -1102,15 +1102,18 @@ impl Txn<'_> {
             .map_err(text)
     }
 
-    /// Run the actor's own statement. Returns the rows it produced.
+    /// Run the actor's own statement, with `values` bound to its parameters in order, so a
+    /// message's contents never become SQL. Returns the rows it produced.
     /// Rejected if it touches reserved tables, changes the journal mode, attaches a
-    /// database, loads an extension or tries to end the handler's transaction.
-    pub fn sql(&mut self, statement: &str) -> Result<Vec<Vec<Value>>> {
+    /// database, loads an extension, tries to end the handler's transaction, or has a
+    /// different number of parameters than `values`.
+    pub fn sql(&mut self, statement: &str, values: &[Value]) -> Result<Vec<Vec<Value>>> {
         self.usable()?;
         self.db.guarded.store(true, Ordering::Relaxed);
         let result = run_sql(
             &self.db.connection,
             statement,
+            values,
             &mut self.db.wrote,
             self.read_only,
         );
@@ -1122,6 +1125,7 @@ impl Txn<'_> {
 fn run_sql(
     c: &Connection,
     statement: &str,
+    values: &[Value],
     wrote: &mut bool,
     read_only: bool,
 ) -> Result<Vec<Vec<Value>>> {
@@ -1131,7 +1135,9 @@ fn run_sql(
     }
     *wrote |= !query.readonly();
     let columns = query.column_count();
-    let mut rows = query.query([]).map_err(text)?;
+    let mut rows = query
+        .query(rusqlite::params_from_iter(values))
+        .map_err(text)?;
     let mut out = vec![];
     while let Some(row) = rows.next().map_err(text)? {
         let mut cells = vec![];

@@ -13,7 +13,7 @@ use temper_sim::{Failure, Sim};
 
 const ACTOR: &str = "large";
 const ROWS: u64 = 5_000;
-const PAGE: usize = 64;
+const PAGE: usize = 100;
 /// What a read may go through beyond the rows it gives, to find where the page ends.
 const SLACK: u64 = 2;
 

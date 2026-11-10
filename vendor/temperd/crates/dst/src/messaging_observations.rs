@@ -7,14 +7,13 @@
 //! bucket and every load to quiet between its choices, which makes a lookup, a load or a write of the
 //! record one step, as they are in the model. The journal can say nothing about two of those racing.
 //! `models/messaging_observations.qnt` lists what else a journal cannot express.
-use super::exec::{self, ExecTuning, JobKind, Op};
+use super::exec::{ExecTuning, JobKind, Op, SimActor};
 use super::messaging::MessagingTuning;
 use super::{Cluster, Schedule, Step, Tuning};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use temperd_execution::Outcome;
 use temperd_execution::RefuseReason;
-use temperd_execution::actor::Actor;
 use temperd_execution::core::Stage as ExecStage;
 use temperd_execution::engine::{Done, Output as EngineOutput, Work};
 use temperd_messaging::core::{SendView, Stage, Target};
@@ -182,7 +181,7 @@ impl MessagingJournal {
             .find(|(_, s)| **s == sequence)
             .map(|(m, _)| *m)
     }
-    fn views<A: Actor>(&self, c: &Cluster<A>) -> BTreeMap<u64, SendView> {
+    fn views<A: SimActor>(&self, c: &Cluster<A>) -> BTreeMap<u64, SendView> {
         let Some(core) = c
             .nodes
             .get(&SENDER)
@@ -196,12 +195,12 @@ impl MessagingJournal {
             .filter_map(|(m, s)| Some((*m, core.send_view(*s)?)))
             .collect()
     }
-    pub(super) fn record_step<A: Actor>(&mut self, c: &mut Cluster<A>, step: &Step) -> Result {
+    pub(super) fn record_step<A: SimActor>(&mut self, c: &mut Cluster<A>, step: &Step) -> Result {
         self.steps = c.trace.len() + 1;
         self.run_step(c, step)
             .map_err(|e| format!("step {} {step:?}: {e}", self.steps))
     }
-    fn run_step<A: Actor>(&mut self, c: &mut Cluster<A>, step: &Step) -> Result {
+    fn run_step<A: SimActor>(&mut self, c: &mut Cluster<A>, step: &Step) -> Result {
         let before = self.views(c);
         let answered = match step {
             Step::NetAnswer(stream) => c.net.answers.get(stream).cloned(),
@@ -287,7 +286,7 @@ impl MessagingJournal {
             }
         }
     }
-    fn before_step<A: Actor>(&mut self, c: &Cluster<A>, step: &Step) {
+    fn before_step<A: SimActor>(&mut self, c: &Cluster<A>, step: &Step) {
         match step {
             Step::Send {
                 node: SENDER,
@@ -475,7 +474,7 @@ impl MessagingJournal {
             _ => {}
         }
     }
-    fn read_log<A: Actor>(
+    fn read_log<A: SimActor>(
         &mut self,
         c: &Cluster<A>,
         log: &[(u64, Output)],
@@ -501,7 +500,7 @@ impl MessagingJournal {
                     }
                 }
                 Output::Received(message) => {
-                    let (id, _) = exec::read_body(&message.body)?;
+                    let (id, _) = A::read_program(&message.body)?;
                     if !is_model(id) {
                         continue;
                     }
@@ -639,7 +638,7 @@ impl MessagingJournal {
         );
     }
     /// A node decided this message never runs here.
-    fn refused<A: Actor>(
+    fn refused<A: SimActor>(
         &mut self,
         c: &Cluster<A>,
         m: u64,
@@ -684,7 +683,7 @@ impl MessagingJournal {
     }
     /// The record's epoch rose and no load came of it: Rust claims before a hook fails, and the
     /// model does not. The record still names the node, which is an eviction after a claim.
-    fn claim_without_a_holder<A: Actor>(&mut self, c: &Cluster<A>) {
+    fn claim_without_a_holder<A: SimActor>(&mut self, c: &Cluster<A>) {
         let (n, epoch) = c.record_now(ACTOR);
         if epoch > self.told_epoch {
             self.told_epoch = epoch;
@@ -720,7 +719,7 @@ impl MessagingJournal {
                 .map(|(key, _)| *key)
         })
     }
-    fn gave_up<A: Actor>(
+    fn gave_up<A: SimActor>(
         &mut self,
         c: &Cluster<A>,
         node: u64,
@@ -961,13 +960,13 @@ impl MessagingJournal {
     }
     /// What each node's Execution shows now.
     /// A lease that has run out, read the way any other node reads it.
-    fn lease_gone<A: Actor>(c: &Cluster<A>, node: u64) -> bool {
+    fn lease_gone<A: SimActor>(c: &Cluster<A>, node: u64) -> bool {
         let now = c.nodes.get(&SENDER).map_or(0, |h| h.now().wall_ms);
         c.bucket
             .peek::<Lease>(&lease_key(node))
             .is_none_or(|lease| lease.expires_ms <= now)
     }
-    fn leases_ran_out<A: Actor>(&mut self, c: &Cluster<A>) {
+    fn leases_ran_out<A: SimActor>(&mut self, c: &Cluster<A>) {
         let lapsing: Vec<u64> = self.lapsing.iter().copied().collect();
         for n in lapsing {
             if Self::lease_gone(c, n) {
@@ -1000,7 +999,7 @@ impl MessagingJournal {
             }
         }
     }
-    fn look_at_nodes<A: Actor>(&mut self, c: &Cluster<A>) {
+    fn look_at_nodes<A: SimActor>(&mut self, c: &Cluster<A>) {
         self.leases_ran_out(c);
         let (holder, epoch) = c.record_now(ACTOR);
         if epoch > self.told_epoch
@@ -1117,7 +1116,7 @@ fn why_of(reason: &RefuseReason) -> (&'static str, u64) {
     }
 }
 
-impl<A: Actor> Cluster<A> {
+impl<A: SimActor> Cluster<A> {
     /// The record as it stands in the bucket: the node it names, and its epoch.
     #[must_use]
     pub fn record_now(&self, actor: &str) -> (u64, u64) {
@@ -1180,12 +1179,7 @@ impl Tour {
             close_retry_ms: 0,
             hook_limit_ms: 1 << 40,
             log_limit_frames: 1 << 40,
-            scanner: false,
-            wake_limit: None,
-            scan_ms: None,
-            seam: false,
-            start_after_snapshot: false,
-            waits_for_its_lease: false,
+            ..ExecTuning::default()
         }))?;
         c.step(Step::UseRouter(Some(MessagingTuning {
             refusal_limit: 3,

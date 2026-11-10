@@ -267,7 +267,7 @@ mod tests {
             }
         }
         fn check(slot: Arc<temperd_storage::local::Slot>) {
-            let ctx = Ctx::handler("a".into(), 1, slot, Arc::default());
+            let ctx = Ctx::handler("a".into(), 1, slot, 0, Arc::new(()), Arc::default());
             must_be_send(&start(Nothing, Arc::default(), vec![], ctx));
         }
         let _ = check;

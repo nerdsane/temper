@@ -1,0 +1,149 @@
+#!/bin/bash
+# A real run of outside effects: tools/first-run/outside.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys>
+# From a checkout with temper-serve and temper-admission built, as tools/first-run/run.sh says.
+# Bucket, admission and node are separate processes. A move asks an outside call, the node's own work carries it out through
+# the door, and how it ended is the next move on the record. It asks example.com, the name kept for such examples, for its
+# front page, and something there on a port that takes nothing. With OUTSIDE_ON_THIS_MACHINE set it asks nothing off this
+# machine, which is what checks/44-serve-outside runs.
+set -u
+root=$(cd "$(dirname "$0")/../.." && pwd)
+built=${CARGO_TARGET_DIR:-$root/target}/debug
+base=$1 endpoint=$2 bucket=$3 bucket_keys=$4
+# Admission's pinned tools, where a workspace keeps them, with the toolchain's own rustc and not what stands in for it.
+tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
+token="python3 -I $root/tools/first-run/token.py"
+spec=$root/docs/first-run/outside.qnt
+port=${FIRST_RUN_PORT:-18090}
+url=http://127.0.0.1:$port
+mkdir -p "$base/keys" "$base/data" "$base/out" "$base/stores"
+# A node holds files open for each actor, and a shell's default of 1,024 is past about 75 actors.
+ulimit -n "$(ulimit -Hn)"
+keys=$base/keys
+chmod 700 "$keys"
+pid=
+
+umask 077
+openssl rand -hex 32 >"$keys/root"
+read -r ox oy < <($token key "$keys/operator.pem")
+read -r sx sy < <($token key "$keys/site.pem")
+operator=https://operator.first-run.invalid/ site=https://site.first-run.invalid/
+printf '%s\nk1\n%s\n%s\n' "$operator" "$ox" "$oy" >"$keys/operator-issuer"
+$token sign "$keys/operator.pem" k1 "$operator" platform operator >"$keys/platform.token"
+$token sign "$keys/site.pem" k1 "$site" records subject-ann >"$keys/ann.token"
+"$root/tools/first-run/node-keys.sh" "$keys"
+umask 022
+
+start_node() {
+    "$built/temper-serve" --listen ":$port" --bucket-endpoint "$endpoint" --bucket "$bucket" \
+        --bucket-keys "$bucket_keys" --node 1 --data "$base/data" --root-key "$keys/root" \
+        --platform-issuer "$keys/operator-issuer" --messaging ":$((port + 1))" --node-authority "$keys/node-authority.pem" \
+        --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" "$@" >>"$base/out/node.log" 2>&1 &
+    pid=$!
+    echo "\$ temper-serve --listen :$port --bucket-endpoint $endpoint --bucket $bucket --data $base/data $*  # pid $pid"
+}
+wait_for_life() {
+    for _ in $(seq 1 900); do
+        [ "$(grep -c 'listening on' "$base/out/node.log")" -ge "$1" ] && return 0
+        kill -0 "$pid" 2>/dev/null || { echo "the node exited"; tail -n 20 "$base/out/node.log"; exit 1; }
+        sleep 0.2
+    done
+    echo "the node did not come up"; exit 1
+}
+n=0
+call() { # <who> <method> <path> [file holding the body]
+    local who=$1 method=$2 path=$3 body=${4:-} conf="$keys/curl.conf" args=()
+    n=$((n + 1))
+    { [ "$who" = none ] || printf 'header = "Authorization: Bearer %s"\n' "$(cat "$keys/$who.token")"; } >"$conf"
+    if [ "$method" = POST ]; then
+        args=(-X POST -H "Idempotency-Key: outside-run-$n" --data-binary "@${body:-/dev/null}")
+    fi
+    code=$(curl -sS --max-time 120 --config "$conf" -o "$base/out/said" -w '%{http_code}' "${args[@]}" "$url$path")
+    echo "\$ curl -X $method $url$path  # as $who"
+    echo "$code $(cat "$base/out/said")"
+}
+said() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p" "$base/out/said"; }
+body() { printf '%s' "$1" >"$base/out/body"; echo "$base/out/body"; }
+# The record until its phase is this, or a minute.
+phase_of() { # <record path> <phase>
+    for _ in $(seq 1 120); do
+        { printf 'header = "Authorization: Bearer %s"\n' "$(cat "$keys/ann.token")"; } >"$keys/curl.conf"
+        curl -sS --max-time 20 --config "$keys/curl.conf" -o "$base/out/said" "$url$1"
+        grep -q "$2" "$base/out/said" && { echo "reached $2: $(cat "$base/out/said")"; return 0; }
+        sleep 0.5
+    done
+    echo "NOT reached $2: $(cat "$base/out/said")"
+    return 1
+}
+
+start_node
+wait_for_life 1
+call platform POST /tenants "$(body '{}')"
+tenant=$(said tenant)
+[ -n "$tenant" ] || { echo "no tenant: this needs a bucket no earlier run used"; kill -9 "$pid"; exit 1; }
+call platform POST "/tenants/$tenant/issuers" "$(body "{\"issuer\":\"$site\",\"audience\":\"records\",\"keys\":[{\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"$sx\",\"y\":\"$sy\"}],\"signs_people_in\":true}")"
+call ann POST /apps "$(body '{"readable_name":"notes"}')"
+app=$(said app)
+[ -n "$app" ] || { echo "no app"; kill -9 "$pid"; exit 1; }
+width() { printf '%32s' "$1" | tr ' ' 0; }
+prefix="t$(width "$tenant")-a$(width "$app")-"
+
+store=$base/stores/$prefix
+echo "\$ temper-admission --bundle docs/first-run/outside.qnt --store $store"
+PATH=$tools "$built/temper-admission" --bundle "$spec" --store "$store" | tee "$base/out/admission"
+echo "exit ${PIPESTATUS[0]}"
+hash=$(sed -n 's/^admission: admitted \([0-9a-f]*\):.*/\1/p' "$base/out/admission")
+[ -n "$hash" ] || { kill -9 "$pid"; exit 1; }
+
+echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
+start_node --app "$prefix" "$hash" "$store/$hash"
+wait_for_life 2
+call ann POST "/apps/$app/bundles" "$spec"
+failed=0
+
+# The door refuses a name that answers on loopback, and that takes the record down its refused path.
+inner="/apps/$app/tdata/Note('inner')"
+call ann POST "$inner/App.write" "$(body '{"says":"goes to the door"}')"
+call ann POST "$inner/App.tell_inside" "$(body '{}')"
+phase_of "$inner" TellRefused || failed=1
+
+if [ -n "${OUTSIDE_ON_THIS_MACHINE:-}" ]; then
+    # What needs no far side: a node that dies with a call asked, and comes back to the same refusal.
+    after="/apps/$app/tdata/Note('after')"
+    call ann POST "$after/App.write" "$(body '{"says":"outlives its node"}')"
+    call ann POST "$after/App.tell_inside" "$(body '{}')"
+    echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
+    start_node --app "$prefix" "$hash" "$store/$hash"
+    wait_for_life 3
+    phase_of "$after" TellRefused || failed=1
+    echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
+    rm -f "$keys/curl.conf"
+    exit $failed
+fi
+
+# A real answer from a real far side takes the record down its applied path.
+far="/apps/$app/tdata/Note('far')"
+call ann POST "$far/App.write" "$(body '{"says":"goes outside"}')"
+call ann POST "$far/App.tell" "$(body '{}')"
+phase_of "$far" Told || failed=1
+
+# A far side that takes nothing holds a socket far past what its destination declares: three seconds, then unknown,
+# which at most once makes final.
+nowhere="/apps/$app/tdata/Note('nowhere')"
+call ann POST "$nowhere/App.write" "$(body '{"says":"goes nowhere"}')"
+call ann POST "$nowhere/App.tell_nowhere" "$(body '{}')"
+phase_of "$nowhere" TellUnknown || failed=1
+curl -sS --max-time 20 --config "$keys/curl.conf" "$url$nowhere" | sed 's/.*"created":\([0-9]*\).*"updated":\([0-9]*\).*/asked to ended, with the write: \1 to \2/'
+echo
+
+# The node dies as soon as a move that asks a call is answered, and what it had yet to do it does when it comes back.
+after="/apps/$app/tdata/Note('after')"
+call ann POST "$after/App.write" "$(body '{"says":"outlives its node"}')"
+call ann POST "$after/App.tell" "$(body '{}')"
+echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
+start_node --app "$prefix" "$hash" "$store/$hash"
+wait_for_life 3
+phase_of "$after" Told || failed=1
+
+echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
+rm -f "$keys/curl.conf"
+exit $failed

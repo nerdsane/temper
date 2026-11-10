@@ -8,6 +8,8 @@
 # clippy to skip, the release build keeps its overflow checks, and no profile or package turns them off.
 # covers = ["C-03"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "checks/crates.txt", "clippy.toml", ".clippy.toml", ".cargo", "tools/temper-v2/src/structure/app_input.rs", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/structure/rustc-with-mir", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT

@@ -27,7 +27,7 @@ pub const POINTER_KEY: &[u8] = b"pointer";
 pub use temperd_storage::db::{GAVE_UP_PREFIX, GiveUp as GiveUpRecord};
 pub use temperd_storage::failure::{Failure, FailureKind};
 pub use temperd_timers::TimerChange;
-pub use temperd_timers::names::parse_entry_key;
+pub use temperd_timers::names::{parse_entry_key, parse_entry_key_of};
 
 /// One setting of one timer, which a failed firing's retry run has to find again.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,6 +89,11 @@ pub struct Outgoing {
     pub to: String,
     pub id: MessageId,
     pub body: Vec<u8>,
+    /// How long its handler may run. Execution only carries this, and Messaging passes it on.
+    pub limit_ms: Option<u64>,
+    /// What the sending node keeps and Messaging hands back when the message ends. It stays on that
+    /// node, in memory, so a crash loses it along with the message. Execution only carries this.
+    pub kept: Option<Vec<u8>>,
 }
 
 /// How a message that reached a handler ended.
@@ -121,6 +126,11 @@ pub enum RefuseReason {
     Overloaded,
     /// This node has no file descriptors left. Nothing produces this yet. See `docs/messaging.md`.
     OutOfFiles,
+    /// This node stays the owner and its release lacks this message, so the sender waits for it to upgrade.
+    WrongRelease,
+    /// This node is not the owner and will not become it, because its release lacks the actor type or the message. The
+    /// sender goes to another node.
+    CannotRun,
 }
 
 /// How a handler's future ended.

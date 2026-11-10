@@ -10,10 +10,14 @@
 # Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["C-14"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/paths-nothing-else-runs", "checks/quint-skin", "crate:temper-admission", "crate:temper-api", "crate:temper-check", "crate:temper-host", "crate:temper-ir", "crate:temper-kernel", "crate:temper-quint-parser", "crate:temper-step", ".cargo"]
 set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT
 libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
 mkdir -p "$libs" || exit 2
 crates=(temper-admission temper-api temper-check temper-host temper-ir temper-kernel temper-quint-parser temper-step)
 packages=()
@@ -22,7 +26,7 @@ for crate in "${crates[@]}"; do
     packages+=(-p "$crate")
     externs+=(--extern "${crate//-/_}=$libs/debug/lib${crate//-/_}.rlib")
 done
-CARGO_TARGET_DIR="$libs" cargo build -q --locked "${packages[@]}" || exit 2
-rustc --edition 2024 -o "$built/paths" -L "dependency=$libs/debug/deps" "${externs[@]}" \
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked "${packages[@]}" || exit 2
+rustc --edition 2024 -o "$built/paths" -L "dependency=$shared/debug/deps" "${externs[@]}" \
     checks/paths-nothing-else-runs/paths.rs || exit 2
 "$built/paths" "$built"

@@ -140,7 +140,7 @@ const NO_EVOLUTION: [Said; 18] = [
 ];
 
 /// Crates that read words of a language or a wire, none an app chose, each with what it reads.
-const READS_ITS_OWN_WORDS: [(&str, &str); 10] = [
+const READS_ITS_OWN_WORDS: [(&str, &str); 11] = [
     ("temper-quint-parser", "the words of the Quint it parses"),
     ("temper-quint", "the library's forms and operators, by the words its skin defines"),
     ("temper-admission", "what its solvers and tools print, and its own command line"),
@@ -150,6 +150,7 @@ const READS_ITS_OWN_WORDS: [(&str, &str); 10] = [
     ("temper-api", "the words of HTTP and the OData subset"),
     ("temper-policy", "the words of Cedar"),
     ("temper-wasm", "the names a module's interface defines"),
+    ("temper-module-engine", "the names of what a module may import"),
     ("temper-serve", "its own command line and settings"),
 ];
 
@@ -166,10 +167,13 @@ const READS_ITS_OWN_TEXT: [(&str, &str); 9] = [
     ("crates/temper-step/src/terms.rs", "the words of SMT-LIB, the solvers' own language"),
 ];
 
-/// Functions of the kernel, by name, that read what the kernel itself calls an actor, each with what it reads. Only that
-/// function: the rest of its file reads no text (decision 99).
-const READS_ITS_OWN_ACTOR: [(&str, &str); 1] =
-    [("is_control_actor", "what the kernel calls the actor that holds an app's control log")];
+/// Functions of the kernel, by name, that read what the kernel itself calls an actor or a row, each with what it reads.
+/// Only that function: the rest of its file reads no text (decisions 99 and 109).
+const READS_ITS_OWN_NAME: [(&str, &str); 3] = [
+    ("is_control_actor", "what the kernel calls the actor that holds an app's control log"),
+    ("state_of", "the same, to say how an app stands by what that actor's start came to"),
+    ("tail_from", "the one row the kernel's read model keeps, which no app can name"),
+];
 
 /// Where SMT-LIB's own words mean what they say there: a datatype's selector, a proof rule named dual. No
 /// other file may say them.
@@ -238,6 +242,9 @@ const CONVERSIONS: [&str; 18] = [
 
 /// The runtime's crates a kernel crate may depend on: what runs a handler, and the name of what it holds.
 const RUNTIME_CRATES: [&str; 2] = ["temperd-execution", "temperd-ownership"];
+/// The serving program, which starts a real node on a real bucket, and the two crates of the runtime that takes beside
+/// those (Sesh, decision 109: "all yes"). Every other kernel crate stays with those two.
+const RUNS_A_NODE: (&str, [&str; 2]) = ("temper-serve", ["temperd-runtime", "temperd-s3"]);
 /// What of the runtime's handler context reads, and is `Txn`'s to call with the key it was handed.
 const RUNTIME_READS: [&str; 2] = ["get", "list_page"];
 /// What else of it could read: a read that takes no key from `Txn`, or a way round `Txn` itself.
@@ -313,8 +320,8 @@ fn keyed_on_a_literal(program: &Program, mir: &Mir) -> Vec<String> {
     for body in &mir.bodies {
         let files = mir.files_of(body);
         let own_text = |file: &String| READS_ITS_OWN_TEXT.iter().any(|(prefix, _)| file.starts_with(prefix));
-        let own_actor = mir.krate == "temper-kernel" && READS_ITS_OWN_ACTOR.iter().any(|(name, _)| *name == body.short);
-        let own_words = whole_crate || own_actor || (!files.is_empty() && files.iter().all(own_text));
+        let own_name = mir.krate == "temper-kernel" && READS_ITS_OWN_NAME.iter().any(|(name, _)| *name == body.short);
+        let own_words = whole_crate || own_name || (!files.is_empty() && files.iter().all(own_text));
         for call in &body.calls {
             let makes_a_name = call.qualifier_is("Name") && call.method == "parse";
             if !makes_a_name && !COMPARING.contains(&call.method.as_str()) {
@@ -691,7 +698,8 @@ fn ways_into_the_runtime(ws: &Workspace, kernel: &[&Crate]) -> Result<Vec<String
         }
         for dependency in package.get("dependencies").arr() {
             let depends_on = dependency.get("name").str().unwrap_or_default();
-            if depends_on.starts_with("temperd") && !RUNTIME_CRATES.contains(&depends_on) {
+            let runs_a_node = name == RUNS_A_NODE.0 && RUNS_A_NODE.1.contains(&depends_on);
+            if depends_on.starts_with("temperd") && !RUNTIME_CRATES.contains(&depends_on) && !runs_a_node {
                 broken.push(format!(
                     "{name} depends on {depends_on}: a kernel crate reaches what the runtime stores only through a handler"
                 ));

@@ -59,6 +59,7 @@ REMOVALS = [
     (TWO, "IGNORE_FULL_FLAG", "waitOnlyWithFlag", "only a message with the flag may wait for room"),
     (TWO, "WAIT_FIRST", "waitOnlyWhenAllFull", "a send asks for the wait only when no node shows room"),
     (TWO, "STOP_KEEPS_SENDS", "stopEndsSends", "a stopping node ends the sends it started"),
+    (TWO, "DRAIN_STAYS_HERE", "drainedSendLeaves", "a send its own stopping node refused goes to another node"),
 ]
 # (model, witness, the scenario that covers it if search misses it)
 WITNESSES = [
@@ -84,6 +85,7 @@ WITNESSES = [
     (TWO, "witnessDrainedCaller", "drainCallerEndsTest"),
     (TWO, "witnessDrainedHandlerOk", "drainHandlerGetsThroughTest"),
     (TWO, "witnessDrainedHandlerOut", "drainHandlerRunsOutTest"),
+    (TWO, "witnessLeftOwnDrain", "drainHandlerLeavesTest"),
     (TWO, "witnessStaleLease", "staleLeaseRefusedTest"),
     (TWO, "witnessBothSendersFull", "twoSendersOneNodeTest"),
 ]

@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode, Stdio};
 
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
@@ -40,6 +40,9 @@ const SAMPLES: [(&str, &[&str]); 5] = [
     ),
 ];
 const SEEDS: u64 = 12;
+/// How many of a sample's walks Quint makes at once. Each is still read in the order of its seed, and none past the
+/// first that fails, so what this finds is what one walk at a time would find.
+const WALKS_AT_ONCE: usize = 4;
 const STEPS: usize = 40;
 /// So few moves compared would say nothing of the step.
 const MOVES_AT_LEAST: u64 = 100;
@@ -207,7 +210,7 @@ fn id_of_path(path: &[Json]) -> Option<OpaqueId> {
     let mut parts = path.iter().map(Json::text);
     let mut id = parts.next()??.to_string();
     for part in parts {
-        id = format!("{}:{id}{}", id.len(), part?);
+        id = format!("{id}.{}", part?);
     }
     Some(OpaqueId::new(id))
 }
@@ -754,23 +757,50 @@ fn walk_sample(root: &Path, built: &Path, (sample, modules): (&str, &[&str]), co
     let file = dir.join("spec.qnt");
     fs::write(&file, &spec.text).map_err(|why| why.to_string())?;
     fs::write(dir.join("temper.qnt"), temper_quint::library::TEXT).map_err(|why| why.to_string())?;
-    for seed in 1..=SEEDS {
-        let trace = dir.join(format!("walk-{seed}.itf.json"));
-        let ran = Command::new("quint")
-            .args(["run", "--backend=typescript", "--mbt", "--max-samples=1", "--verbosity=0"])
-            .arg(format!("--main={}", spec.main))
-            .arg(format!("--max-steps={STEPS}"))
-            .arg(format!("--seed={seed}"))
-            .arg(format!("--out-itf={}", trace.display()))
-            .arg(&file)
-            .current_dir(&dir)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|why| format!("quint: {why}"))?;
-        if !trace.exists() {
-            return Err(format!("{sample}: Quint wrote no walk at seed {seed}: {}", String::from_utf8_lossy(&ran.stderr)));
+    let seeds: Vec<u64> = (1..=SEEDS).collect();
+    for some in seeds.chunks(WALKS_AT_ONCE) {
+        let mut started: Vec<(u64, std::io::Result<Child>)> = some
+            .iter()
+            .map(|&seed| {
+                let trace = dir.join(format!("walk-{seed}.itf.json"));
+                let child = Command::new("quint")
+                    .args(["run", "--backend=typescript", "--mbt", "--max-samples=1", "--verbosity=0"])
+                    .arg(format!("--main={}", spec.main))
+                    .arg(format!("--max-steps={STEPS}"))
+                    .arg(format!("--seed={seed}"))
+                    .arg(format!("--out-itf={}", trace.display()))
+                    .arg(&file)
+                    .current_dir(&dir)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn();
+                (seed, child)
+            })
+            .collect();
+        started.reverse();
+        while let Some((seed, child)) = started.pop() {
+            let read = child
+                .and_then(Child::wait_with_output)
+                .map_err(|why| format!("quint: {why}"))
+                .and_then(|ran| {
+                    let trace = dir.join(format!("walk-{seed}.itf.json"));
+                    if !trace.exists() {
+                        return Err(format!("{sample}: Quint wrote no walk at seed {seed}: {}", String::from_utf8_lossy(&ran.stderr)));
+                    }
+                    walk(&spec, &trace, count).map_err(|why| format!("{sample} seed {seed} {why}"))
+                });
+            if let Err(why) = read {
+                // What one at a time would not have started yet is stopped, and nothing it said is read.
+                for (_, child) in started.iter_mut() {
+                    if let Ok(child) = child {
+                        child.kill().ok();
+                        child.wait().ok();
+                    }
+                }
+                return Err(why);
+            }
         }
-        walk(&spec, &trace, count).map_err(|why| format!("{sample} seed {seed} {why}"))?;
     }
     Ok(())
 }

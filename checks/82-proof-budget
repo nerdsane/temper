@@ -12,6 +12,8 @@
 # on real apps, it prints as not yet. Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["B-04"]
 # route = "budget"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/explorer", "proofs/budget", "proofs/checker", "checks/admission-binary", "scenarios/kernel/quint-apps/texts", "checks/kernel-generic", "checks/quint-skin", "crate:temper-admission", "crate:temper-check", "crate:temper-io", "crate:temper-ir", "crate:temper-step", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
 set -uo pipefail
 tools="${TEMPER_V2_SOLVERS:-}"
 if [ -z "$tools" ]; then

@@ -23,6 +23,8 @@ use crate::platform::part_in;
 const SCHEME: &str = "bearer";
 const ALGORITHM: &str = "ES256";
 const CURVE: &str = "P-256";
+/// What an issuer's URL starts with, on this wire.
+const ISSUER_SCHEME: &str = "https://";
 /// base64url's letters, each at the value it writes.
 const BASE64URL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -94,6 +96,11 @@ impl Presented {
 /// Text compared by its letters, under a word the caller names.
 fn same_text(text: &str, wanted: &str) -> bool {
     text == wanted
+}
+
+/// What follows this word of the wire, if it starts with it.
+fn after_text<'a>(text: &'a str, wanted: &str) -> Option<&'a str> {
+    text.strip_prefix(wanted)
 }
 
 /// What this `Authorization` header's value presents, if it is the form one takes at all.
@@ -194,6 +201,20 @@ pub fn is_a_key_set(value: &Value) -> bool {
     let mut kids = BTreeSet::new();
     keys.iter()
         .all(|key| kid_of(key).is_some_and(|kid| kids.insert(kid)) && verifying_key_in(key).is_some())
+}
+
+/// Whether this text is an issuer: an https URL with a host, and no credentials, query or fragment, as OpenID Connect
+/// says of an `iss`, and no space or backslash, which no reader of a URL takes the same way (S-AUTH-02).
+pub(crate) fn is_an_issuer(text: &str) -> bool {
+    let Some(rest) = after_text(text, ISSUER_SCHEME) else {
+        return false;
+    };
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let starts_a_host = |letter: char| letter.is_ascii_alphanumeric() || letter == '[';
+    let in_a_host = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '-' | '.' | ':' | '[' | ']');
+    let in_a_path =
+        |letter: char| !letter.is_whitespace() && !letter.is_control() && !matches!(letter, '?' | '#' | '\\');
+    host.starts_with(starts_a_host) && host.chars().all(in_a_host) && path.chars().all(in_a_path)
 }
 
 /// The id and the point of one key, if the record holds those on the one curve and nothing else: no more of a key

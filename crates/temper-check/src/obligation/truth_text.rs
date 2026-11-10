@@ -137,6 +137,28 @@ pub open spec fn texts_of(items: Seq<&str>) -> Seq<Seq<char>> {
 }
 @*/
 
+/// How many letters this text holds, which is never all a `usize` can count in a text as short as an opening.
+fn letters_of(text: &str) -> usize /*@ named count @*/
+/*@
+    requires
+        text@.len() < usize::MAX,
+    ensures
+        count == text@.len(),
+@*/ {
+    let mut count: usize = 0;
+    for _letter in /*@ it: @*/ text.chars()
+    /*@
+        invariant
+            it.seq() == text@,
+            text@.len() < usize::MAX,
+            count == it.index@,
+    @*/
+    {
+        count = count.saturating_add(1);
+    }
+    count
+}
+
 /// What is between these letters and this text's end, if it opens with them and closes a list.
 fn inside(one: &str, opening: &str, letters: usize) -> Option<String> /*@ named under @*/
 /*@
@@ -216,7 +238,7 @@ pub fn not_text(one: &str) -> String /*@ named text @*/
     }
     // What is under one `not` is one term, since `one` is.
     /*@ proof { reveal_strlit("(not "); } @*/
-    if let Some(under) = inside(one, "(not ", 5) {
+    if let Some(under) = inside(one, "(not ", letters_of("(not ")) {
         return under;
     }
     let mut text = "(not ".to_string();
@@ -626,7 +648,7 @@ pub fn literal_number(text: &str) -> Option<i128> /*@ named number @*/
         },
 @*/ {
     /*@ proof { reveal_strlit("(- "); } @*/
-    if let Some(negative) = inside(text, "(- ", 3) {
+    if let Some(negative) = inside(text, "(- ", letters_of("(- ")) {
         let value = number_in_word_of(negative.as_str())?;
         return 0i128.checked_sub(value);
     }
@@ -655,29 +677,60 @@ fn digit_character(digit: u128) -> char /*@ named letter @*/
     }
 }
 
-/// Writes a number not below zero in decimal digits.
+/// Writes a number not below zero in decimal digits: the digits past the first gathered from the last, then all of them in
+/// order, with no call to itself.
 fn push_decimal(number: u128, out: &mut String)
 /*@
     ensures
         final(out)@ == old(out)@ + decimal_of(number as nat),
-    decreases number,
 @*/
 {
-    if number >= 10 {
-        push_decimal(number / 10, out);
-    }
-    /*@ let ghost before = out@; @*/
-    out.push(digit_character(number % 10));
+    let mut rest = number;
+    let mut after: Vec<char> = Vec::new();
+    while rest / 10 > 0
     /*@
-    proof {
-        if number >= 10 {
-            assert(out@ =~= old(out)@ + decimal_of(number as nat));
-        } else {
-            assert(number % 10 == number);
-            assert(out@ =~= old(out)@ + decimal_of(number as nat));
-        }
-    }
+        invariant
+            decimal_of(number as nat) == decimal_of(rest as nat) + after@,
+        decreases rest,
     @*/
+    {
+        /*@ let ghost (was, held) = (rest, after@); @*/
+        let digit = digit_character(rest % 10);
+        after.insert(0, digit);
+        rest /= 10;
+        /*@
+        proof {
+            assert(was >= 10);
+            assert((rest as nat) == (was as nat) / 10);
+            assert(((was % 10) as nat) == (was as nat) % 10);
+            assert(decimal_of(was as nat) == decimal_of(rest as nat).push(digit));
+            assert(after@ =~= seq![digit] + held);
+            assert(decimal_of(rest as nat) + after@ =~= decimal_of(rest as nat).push(digit) + held);
+        }
+        @*/
+    }
+    /*@ proof { assert(rest < 10); } @*/
+    let first = digit_character(rest);
+    /*@ proof { assert(decimal_of(rest as nat) =~= seq![first]); } @*/
+    out.push(first);
+    let mut at: usize = 0;
+    while at < after.len()
+    /*@
+        invariant
+            at <= after@.len(),
+            decimal_of(number as nat) == seq![first] + after@,
+            out@ == old(out)@ + seq![first] + after@.take(at as int),
+        decreases after@.len() - at,
+    @*/
+    {
+        if let Some(digit) = after.get(at) {
+            /*@ let ghost before = out@; @*/
+            out.push(*digit);
+            /*@ proof { assert(after@.take(at + 1) =~= after@.take(at as int).push(*digit)); } @*/
+        }
+        at = at.saturating_add(1);
+    }
+    /*@ proof { assert(after@.take(after@.len() as int) =~= after@); } @*/
 }
 
 /// A number as the text of a literal.

@@ -16,8 +16,8 @@ publish = false
 unsafe_code = "forbid"
 
 [dependencies]
-temper-ir = { path = "../../crates/temper-ir" }
-temper-wasm = { path = "../../crates/temper-wasm" }
+temper-module-engine = { path = "../../crates/temper-module-engine" }
+sha2 = { version = "=0.10.9", default-features = false }
 wasmtime = { version = "=36.0.20", default-features = false, features = ["component-model", "cranelift", "runtime", "std", "wat"] }
 
 # As the root workspace builds what it depends on: a module compiles in milliseconds, and each check compiles dozens.

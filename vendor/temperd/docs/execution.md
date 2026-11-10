@@ -191,35 +191,35 @@ Log growth, 6,000 writes at full speed in release. The limit chosen is 1,024 fra
 
 | Bug | Group | Written | Storm | Soak | Model-based | Journals | Real threads | Opt-out check | Linter |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| A failed handler's changes commit | Rule removals in Rust | 7 | 3 |  | 7 | 0 |  |  |  |
-| A handler's error leaves without waiting for durability or a check | Rule removals in Rust | 10 | 3 |  | 13 | 5 |  |  |  |
+| A failed handler's changes commit | Rule removals in Rust | 8 | 3 |  | 7 | 0 |  |  |  |
+| A handler's error leaves without waiting for durability or a check | Rule removals in Rust | 11 | 3 |  | 13 | 5 |  |  |  |
 | An actor with held replies counts as idle | Rule removals in Rust | 2 | 0 | Yes | 12 | 1 |  |  |  |
 | An actor with waiting messages counts as idle | Rule removals in Rust | 1 | 0 | 0 | 0 | 0 |  |  |  |
-| A refused close still asks for its idle timer | Rule removals in Rust | 1 | 1 |  | 0 | 0 |  |  |  |
+| A refused close still asks for its idle timer | Rule removals in Rust | 1 | 0 | Yes | 0 | 0 |  |  |  |
 | A deadline after the return still asks for a timer | Rule removals in Rust | 1 | 3 |  | 0 | 0 |  |  |  |
-| A log reset that cannot run yet still asks for a timer | Rule removals in Rust | 0 | 3 |  | 0 | 0 |  |  |  |
+| A log reset that cannot run yet still asks for a timer | Rule removals in Rust | 0 | 1 |  | 0 | 0 |  |  |  |
 | A batch of replies leaves in reverse order | Rule removals in Rust | 1 | 0 | 0 | 0 | 0 |  |  |  |
 | A reply that arrives during a check leaves with that check | Rule removals in Rust | 5 | 3 |  | 5 | 0 |  |  |  |
 | A handler past its limit that returned OK keeps its sends | Rule removals in Rust | 0 | 1 |  | 0 | 0 |  |  |  |
 | A failed handler's actor takes the next message with no rebuild | Rule removals in Rust | 8 | 3 |  | 13 | 1 |  |  |  |
 | A node loads past its limit | Rule removals in Rust | 5 | 3 |  | 21 | 9 |  |  |  |
-| A node loads any number at once | Rule removals in Rust | 3 | 3 |  | 30 | 9 |  |  |  |
+| A node loads any number at once | Rule removals in Rust | 3 | 2 |  | 30 | 9 |  |  |  |
 | Handlers start however long the log is | Rule removals in Rust | 3 | 1 |  | 2 | 1 |  |  |  |
-| A second handler starts while one runs | Rule removals in Rust | 14 | 3 |  | 3 | 0 |  |  |  |
+| A second handler starts while one runs | Rule removals in Rust | 21 | 3 |  | 3 | 0 |  |  |  |
 | A reply's check starts before its file is stored | Rule removals in Rust | 51 | 3 |  | 37 | 20 |  |  |  |
-| A reload starts beside leftover work | Rule removals in Rust | 5 | 1 |  | 1 | 0 |  |  |  |
+| A reload starts beside leftover work | Rule removals in Rust | 6 | 1 |  | 1 | 0 |  |  |  |
 | A routed actor's waiting messages disappear | Rule removals in Rust | 1 | 2 |  | 0 | 0 |  |  |  |
 | A handler's sends leave at its commit | Rule removals in Rust | 4 | 3 |  | 15 | 20 |  |  |  |
 | A check passes whatever the owner record says | Rule removals in Rust | 7 | 2 |  | 5 | 4 |  |  |  |
 | A message that may have run is refused, so its sender sends it again | Rule removals in Rust | 5 | 3 |  | 5 | 2 |  |  |  |
-| A failed check still lets held sends out | Rule removals in Rust | 1 | 2 |  | 1 | 3 |  |  |  |
+| A failed check still lets held sends out | Rule removals in Rust | 1 | 3 |  | 1 | 3 |  |  |  |
 | The engine gives Node the wrong ticket number | Engine joins | 22 | 3 |  | 40 | 2 |  |  |  |
-| The engine does not tell Execution about an Unload | Engine joins | 3 | 1 |  | 5 | 1 |  |  |  |
+| The engine does not tell Execution about an Unload | Engine joins | 3 | 2 |  | 5 | 1 |  |  |  |
 | A held reply waits for the commit before its own | Engine joins | 20 | 3 |  | 37 | 20 |  |  |  |
-| A second capture starts while one is in flight | Engine joins | 0 | 1 |  | 0 | 13 |  |  |  |
+| A second capture starts while one is in flight | Engine joins | 0 | 1 |  | 1 | 13 |  |  |  |
 | A handler's panic is not caught | Rust only | 4 | 3 |  | 0 | 0 |  |  |  |
 | A handler past its limit is not cancelled | Rust only | 2 | 1 |  | 3 | 0 |  |  |  |
-| The engine's own disk work does not hold a reload back | Rust only | 1 | 1 |  | 0 | 0 |  |  |  |
+| The engine's own disk work does not hold a reload back | Rust only | 1 | 0 | 0 | 0 | 0 |  |  |  |
 | Only the actor at the front of the queue counts as waiting for room | Rust only | 3 | 0 | 0 | 0 | 0 |  |  |  |
 | A commit from before a fence finishes whichever handler runs now | Rust only | 1 | 0 | 0 | 0 | 0 |  |  |  |
 | An activation hook can write | Rust only | 21 | 3 |  | 39 | 6 |  |  |  |
@@ -233,7 +233,7 @@ Log growth, 6,000 writes at full speed in release. The limit chosen is 1,024 fra
 | Any number of messages may wait for the core thread | Runtime | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | A steady stream of results keeps timers from running | Runtime | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 
-Of the 41 bugs, written tests caught 31, storms 27, model-based tests 20 and journals 16. Nothing caught `commit-on-core`. Written tests alone caught `evict-with-mailbox`, `gate-reorder`, `waiters-front-only`, `stale-committed`, `ctx-after-fence`, `fixed-request-limit`. Storms alone caught `wakeup-past-blocked-reset`, `keep-failed-sends`. The real-thread test alone caught `pass-holds-writer`, `acquire-parses-locked`, `no-queue-limit`, `starved-timers`. The opt-out check alone caught `opt-out-outside`. The linter alone caught `spawn-outside`.
+These rows ran at `ec92879`, on a 16-core machine with two other planted-bug scripts beside this one, at a load of 22 to 32. Of the 41 bugs, written tests caught 31, storms 25, model-based tests 21 and journals 16, and the soak caught 2 of the bugs the storms missed. Nothing caught `commit-on-core`: in that run two real-thread tests failed on it, `a_capture_leaves_the_writer_lock_free` and `a_large_commit_leaves_the_core_thread_free`, and in two more runs of that bug alone, at a load of about 3.5, nothing noticed it. Its row records those two quiet runs. Whether those two tests fail under that load with no bug planted is untested either way. Written tests alone caught `evict-with-mailbox`, `reload-beside-tracked-work`, `waiters-front-only`, `stale-committed`, `ctx-after-fence`, `fixed-request-limit`. Storms alone caught `wakeup-past-blocked-reset`, `keep-failed-sends`. The real-thread test alone caught `pass-holds-writer`, `acquire-parses-locked`, `no-queue-limit`, `starved-timers`. The opt-out check alone caught `opt-out-outside`. The linter alone caught `spawn-outside`.
 
 Two rule removals have no bug here. `WAIT_FOR_ANSWER` has no Rust form, because `Ctx` has no call that waits for an answer. `SEND_BEFORE_DURABLE` is the same bug as `send-early` in Rust.
 
@@ -253,6 +253,6 @@ The same person chose the bugs and wrote the tests, so these rates are not an es
 - **Model-based exclusions:** the driver leaves out a lost claim on a node whose peers look dead, a commit failure, a failed check on a closing actor, the order of several waiters, and time jumps while an upload is out.
 - **Storage's request limit:** a limit that scales with a file's size means a lost read can take about 67 s to notice. A retried upload is not cancelled on the client.
 - **One lease expiry:** a 128 MiB commit lost its lease once on a loaded machine, before the bucket's runtime split in two. All later runs passed, and the cause is unproven.
-- **A commit on the core thread:** the planted bug `commit-on-core` passes every test, because a commit writes little on a healthy disk, and no test slows a real disk.
+- **A commit on the core thread:** the planted bug `commit-on-core` passes every test on a quiet machine, because a commit writes little on a healthy disk, and no test slows a real disk.
 - **Not built:** delivery between nodes, typed handlers, durable sends and durable timers.
 - **Coverage:** every result covers only the executions it explored. None proves a property for all schedules.

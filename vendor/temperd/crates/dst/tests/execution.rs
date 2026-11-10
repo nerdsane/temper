@@ -4,6 +4,7 @@
 use temperd_dst::exec::{ExecTuning, HookMode, Op};
 use temperd_dst::{Cluster, Schedule, Step, Tuning};
 use temperd_execution::core::{Stage, View};
+use temperd_ownership::LEASE_MS;
 
 const A: &str = "account-42";
 const ONE: u64 = 1;
@@ -322,6 +323,39 @@ fn f6_a_failed_check_fails_held_replies_and_drops_held_sends() {
     assert_eq!(ended(&c, 2), Some(Ended::Unknown));
     assert!(!c.coverage.contains("a send left with its change"));
     assert!(c.coverage.contains("check fenced an owner"));
+}
+
+/// A node past its lease that has had no timer step, so it has not stopped and still serves what it
+/// holds. A peer has taken the actor. A handler that changes nothing has no commit, and it and its
+/// send still wait for an ownership check, which fails.
+#[test]
+fn f6_past_expiry_a_handler_that_changes_nothing_cannot_reply_or_send_after_a_takeover() {
+    let (mut c, _) = cluster(ExecTuning::default(), &[ONE, TWO]);
+    send(&mut c, ONE, A, 1, &[Op::Write]);
+    settle(&mut c, ONE);
+    assert_eq!(ended(&c, 1), Some(Ended::Reply));
+    // Time passes with only the peer's timers running.
+    pass(&mut c, TWO, LEASE_MS + 1);
+    assert!(c.live(ONE), "no timer step, so it has not stopped");
+    assert_eq!(c.next_wakeup_ms(ONE), Some(0), "its lease has expired");
+    send(&mut c, TWO, A, 2, &[Op::Read]);
+    settle(&mut c, TWO);
+    assert_eq!(c.audit.call(2).unwrap().reply(), Some(&[1][..]));
+
+    let to_b = |id| Op::Send { to: "b".into(), id };
+    send(&mut c, ONE, A, 3, &[Op::Read, to_b(90)]);
+    settle(&mut c, ONE);
+    assert_eq!(ended(&c, 3), Some(Ended::Unknown));
+    assert!(c.audit.call(3).unwrap().reply().is_none());
+    assert!(!c.coverage.contains("a send left with its change"));
+    assert!(c.coverage.contains("check fenced an owner"));
+    assert!(c.live(ONE), "the check did this, not the lease");
+
+    // The same program on the node that holds the actor does both, so the program can send.
+    send(&mut c, TWO, A, 4, &[Op::Read, to_b(91)]);
+    settle(&mut c, TWO);
+    assert_eq!(ended(&c, 4), Some(Ended::Reply));
+    assert!(c.coverage.contains("a send left with its change"));
 }
 
 // ---- F7: a blocked handler ----

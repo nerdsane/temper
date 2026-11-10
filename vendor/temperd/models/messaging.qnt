@@ -38,6 +38,7 @@ module messaging {
   // retries: waits this send's budget has paid for.
   // changes: how many times the record or a lease changed during this send, capped at the limit.
   // fullAt: the node that last refused this send for lack of room, until the world changes.
+  // roomRefused: every node that refused this send for lack of room. Nothing clears it, not even a wait.
   // failedAt: the node whose open just failed, until a lookup decides.
   // endedAt: the attempt count when a send with a caller had to end at once, or -1.
   // helper: a client asked for a budget through the retry helper, so this send has a caller and a budget.
@@ -45,9 +46,10 @@ module messaging {
   type Send = { st: str, hasCaller: bool, target: int, attempt: int, refusals: int, waits: int,
     retries: int, opens: int, failedAt: int, mayWait: bool, outcome: str,
     changes: int, capacity: int, fullAt: int, bounced: bool, endedAt: int,
-    helper: bool, heardFull: bool, heardHook: bool }
+    helper: bool, heardFull: bool, heardHook: bool, roomRefused: Set[int], sawNewAddress: bool }
+  // old: this node number's connection reaches a process that a later one replaced, with its port still open.
   type State = { owner: int, epoch: int, leased: int -> bool, up: int -> bool, holds: int -> int,
-    room: int -> bool, conn: int -> bool, route: int, attempts: (int, int) -> Attempt,
+    room: int -> bool, conn: int -> bool, old: int -> bool, route: int, attempts: (int, int) -> Attempt,
     sends: int -> Send, handled: int -> int, order: List[int], claims: Set[(int, int)], mut: str }
   var s: State
 
@@ -56,9 +58,9 @@ module messaging {
   pure val noSend: Send = { st: "idle", hasCaller: true, target: 0, attempt: 0, refusals: 0, waits: 0,
     retries: 0, opens: 0, failedAt: 0, mayWait: false, outcome: "none",
     changes: 0, capacity: 0, fullAt: 0, bounced: false, endedAt: -1,
-    helper: false, heardFull: false, heardHook: false }
+    helper: false, heardFull: false, heardHook: false, roomRefused: Set(), sawNewAddress: false }
   pure val initial: State = { owner: 0, epoch: 0, leased: NODES.mapBy(_ => true), up: NODES.mapBy(_ => true),
-    holds: NODES.mapBy(_ => 0), room: NODES.mapBy(_ => true), conn: NODES.mapBy(_ => false), route: 0,
+    holds: NODES.mapBy(_ => 0), room: NODES.mapBy(_ => true), conn: NODES.mapBy(_ => false), old: NODES.mapBy(_ => false), route: 0,
     attempts: tuples(MSGS, ATTEMPTS).mapBy(_ => noAttempt), sends: MSGS.mapBy(_ => noSend),
     handled: MSGS.mapBy(_ => 0), order: [], claims: Set(), mut: "NONE" }
   action init = s' = initial
@@ -79,6 +81,7 @@ module messaging {
   action init_FULL_WAITS_WITHOUT_BUDGET = s' = { ...initial, mut: "FULL_WAITS_WITHOUT_BUDGET" }
   action init_FULL_ENDS_HELPER = s' = { ...initial, mut: "FULL_ENDS_HELPER" }
   action init_HOOK_WAITS = s' = { ...initial, mut: "HOOK_WAITS" }
+  action init_KEEP_OLD_CONNECTION = s' = { ...initial, mut: "KEEP_OLD_CONNECTION" }
 
   def c(m) = s.sends.get(m)
   def k(m, a) = s.attempts.get((m, a))
@@ -135,7 +138,7 @@ module messaging {
   // Every waiter on this connection ends its wait. Frames already read can still run.
   pure def breakWaiters(st: State, n: int): State = {
     // Decision 2: a failed connection ends a route.
-    val st1 = { ...st, conn: st.conn.set(n, false), route: if (st.route == n) 0 else st.route }
+    val st1 = { ...st, conn: st.conn.set(n, false), old: st.old.set(n, false), route: if (st.route == n) 0 else st.route }
     val st2 = MSGS.fold(st1, (t, m) => {
       val y = t.sends.get(m)
       val x = t.attempts.get((m, y.attempt))
@@ -150,6 +153,10 @@ module messaging {
         setAttempt(t, p._1, p._2, { ...x, st: "gone" }) else t })
   }
   action breakConn(n) = all { n != SENDER, s.conn.get(n), s' = breakWaiters(s, n) }
+  // A new process takes this node number at a new address, and the old one keeps its port open and refuses. Only a race script
+  // takes this step, because it is outside `step`: the whole-model searches keep their reach and their limits.
+  action replaceProcess(n) = all { n != SENDER, s.conn.get(n), not(s.old.get(n)), MSGS.forall(m => not(c(m).sawNewAddress)),
+    s' = { ...s, old: s.old.set(n, true), holds: s.holds.set(n, 0) } }
   // A frame that was on the connection when it broke, and never got read.
   action dropWire(m, a) = { val x = k(m, a)
     all { x.st == "wire", not(s.conn.get(x.node)), x.node != SENDER, s' = setAttempt(s, m, a, { ...x, st: "gone" }) } }
@@ -187,6 +194,10 @@ module messaging {
         s' = { ...setSend(s, m, neverRan({ ...z, endedAt: y.attempt })), route: 0 }
       else if (stuck)
         s' = { ...setSend(s, m, waitOrEnd({ ...z, endedAt: if (callerOnly(y)) y.attempt else -1 }, s.mut)), route: named }
+      // The lease names another address than this connection reaches. The connection goes, with what waits on it, as in a break.
+      else if (s.old.get(named)) {
+        val st1 = if (s.mut == "KEEP_OLD_CONNECTION") s else breakWaiters(s, named)
+        s' = { ...setSend(st1, m, { ...z, st: "open", failedAt: 0, sawNewAddress: true }), route: named } }
       else
         s' = { ...setSend(s, m, { ...z, st: "open", failedAt: 0 }), route: named } } }
   // The message goes on an open connection, or on one this step opens.
@@ -194,7 +205,9 @@ module messaging {
     all { y.st == "open", y.attempt < LOOP_CAP, t == SENDER or s.conn.get(t) or s.up.get(t),
       val a = y.attempt + 1
       s' = { ...setAttempt(setSend(s, m, { ...y, st: "wait", attempt: a, opens: 0 }), m, a,
-          { ...noAttempt, st: "wire", node: t, mayWait: y.mayWait }),
+          // The old process refuses, as a stopped node does.
+          if (s.old.get(t)) { ...noAttempt, st: "refused", why: "fenced", node: t }
+          else { ...noAttempt, st: "wire", node: t, mayWait: y.mayWait }),
         conn: if (t == SENDER) s.conn else s.conn.set(t, true) } } }
   // The connection could not be opened, so nothing left. This is a proof. The route goes, and one
   // fresh lookup comes before any error.
@@ -299,7 +312,8 @@ module messaging {
       val n = y.refusals + 1
       val cap = if (x.why == "capacity") y.capacity + 1 else y.capacity
       // Sent back to a node that just refused for lack of room, with nothing changed since.
-      val z = { ...y, bounced: y.bounced or (x.why == "moved" and y.fullAt != 0 and x.to == y.fullAt) }
+      val full = if (x.why == "capacity") y.roomRefused.union(Set(x.node)) else y.roomRefused
+      val z = { ...y, bounced: y.bounced or (x.why == "moved" and y.fullAt != 0 and x.to == y.fullAt), roomRefused: full }
       if (y.st != "wait" or y.attempt != a) s' = st1
       // A refusal that has to wait: the actor may be free moments later.
       else if (x.why == "fenced") {
@@ -327,16 +341,17 @@ module messaging {
         s' = { ...setSend(st1, m, { ...z, st: "open", target: x.to, refusals: n }), route: x.to }
       // The wait for room was the last resort.
       else if (x.mayWait) s' = setSend(st1, m, neverRan({ ...z, refusals: n, capacity: cap }))
-      // The sender picks a node whose lease shows room. The lease can be stale.
-      else if (NODES.exists(q => q != x.node and s.room.get(q)))
-        all { p != x.node, s.room.get(p),
+      // The sender picks a node whose lease shows room and that has not refused it for room. The lease can be stale.
+      else if (NODES.exists(q => not(full.contains(q)) and s.room.get(q)))
+        all { not(full.contains(p)), s.room.get(p),
           s' = { ...setSend(st1, m, { ...z, st: "open", target: p, refusals: n, capacity: cap }), route: 0 } }
-      // No node shows room, so the sender sends once more and lets the message wait.
-      else s' = { ...setSend(st1, m, { ...z, st: "open", target: p, refusals: n, capacity: cap, mayWait: true }), route: 0 } } }
-  // The pick written runs use: the lowest node showing room, or else the node that refused.
+      // No such node, so the sender sends once more to the node that refused last and lets the message wait.
+      else all { p == x.node,
+        s' = { ...setSend(st1, m, { ...z, st: "open", target: p, refusals: n, capacity: cap, mayWait: true }), route: 0 } } } }
+  // The pick written runs use: the lowest node showing room that has not refused for room, or else the node that refused last.
   def pick(a0: int, m: int): int = {
     val n = k(m, a0).node
-    val shown = NODES.filter(q => q != n and s.room.get(q))
+    val shown = NODES.filter(q => q != n and not(c(m).roomRefused.contains(q)) and s.room.get(q))
     if (shown.size() == 0) n else shown.fold(99, (b, q) => if (q < b) q else b)
   }
   action refusalArrive(m, a) = refusalArriveAt(m, a, pick(a, m))
@@ -414,10 +429,12 @@ module messaging {
   val recordOutlivesHolder = NODES.forall(n => s.holds.get(n) == 0 or s.epoch > s.holds.get(n) or s.owner == n)
   // Only a claim raises the epoch, which storage's reuse check counts on.
   val everyEpochClaimed = s.epoch == 0 or NODES.exists(n => s.claims.contains((s.epoch, n)))
+  // A send that has read the new address does not go out on the connection to the old one.
+  val newAddressNewConnection = MSGS.forall(m => not(c(m).sawNewAddress and c(m).st == "open" and s.old.get(c(m).target)))
   val safety = atMostOnce and oneLiveCopy and refusedNeverRan and retryMeansNotRun and okMeansHandled
     and waitHasLifeline and attemptsBounded and ranOnOwner and refusalsNeedAMove and noBounce
     and callerEndsAtOnce and budgetBounded and recordOutlivesHolder and everyEpochClaimed
-    and fullEndsWithoutBudget and helperWaitsOutFull and hookEndsAtOnce
+    and fullEndsWithoutBudget and helperWaitsOutFull and hookEndsAtOnce and newAddressNewConnection
 
   // ---- Witnesses, each false in some reachable state ----
   val witnessErrorAndRan = not(MSGS.exists(m => c(m).outcome == "unknown" and s.handled.get(m) == 1))

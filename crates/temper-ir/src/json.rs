@@ -309,8 +309,22 @@ pub fn from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value
 /// can tell apart.
 fn some_of_an_option(ty: &Type) -> Option<(&Name, &Type)> {
     ty.left_out_value()?;
-    let Type::Sum(variants) = ty else {
-        return None;
+    let variants = match ty {
+        Type::Sum(variants) => variants,
+        Type::Bool
+        | Type::Int
+        | Type::Text
+        | Type::Time
+        | Type::Milliseconds
+        | Type::Blob
+        | Type::Record(_)
+        | Type::List(_)
+        | Type::Set(_)
+        | Type::Map(..)
+        | Type::Id(_)
+        | Type::ForeignId(_)
+        | Type::User
+        | Type::Principal => return None,
     };
     let (some, held) = variants.iter().find(|(name, _)| name.as_str() == "Some")?;
     let held = held.as_ref()?;

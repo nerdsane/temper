@@ -20,7 +20,7 @@ echo "run directory $base"
 
 # ---- each app as an author's try: the pilot's one try, then the same generator's whole form, which is what gets proposed ----
 fill=${CARGO_TARGET_DIR:-$root/target}/checks/83-authoring-pilot/authoring-pilot/fill
-tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$PATH
+tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
 try() { # <name> <authored file>
     echo "\$ checks/authoring-pilot/admit < $2"
     checks/authoring-pilot/admit <"$2" | sed 's/[0-9a-f]\{64\}/<hash>/g; s#/tmp/[^ ]*#<scratch>#g'

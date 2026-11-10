@@ -31,12 +31,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gate_jobs import cores
 
 ROOT = Path(__file__).resolve().parents[1]
-CRATES = """temperd-probe temperd-ownership temperd-storage temperd-simdisk temperd-timers temperd-execution temperd-dst
-temperd-s3 temperd-loopback temperd-runtime temperd-messaging""".split()
-# Test files whose tests use real threads and real time.
-TIMED = {"real_threads", "messaging", "tonic_behaviour", "node_start", "node_listing"}
-TIMED_CRATE = "temperd-runtime"
-TIMED_BUILD = ["-p", TIMED_CRATE, *(flag for target in sorted(TIMED) for flag in ("--test", target)), "--profile", "timed"]
+CRATES = """temperd-probe temperd-ownership temperd-storage temperd-simdisk temperd-execution temperd-dst
+temperd-s3 temperd-loopback temperd-runtime temperd-messaging temperd-timers temperd temperd-testing""".split()
+# Test files whose tests use real threads and real time, by crate.
+TIMED = {
+    "temperd-runtime": {"real_threads", "messaging", "tonic_behaviour", "node_start", "node_listing"},
+    "temperd": {"transfer", "real_threads", "design_example"},
+    "temperd-testing": {"outside"},
+}
+
+
+def timed_build(crate):
+    return ["-p", crate, *(flag for target in sorted(TIMED[crate]) for flag in ("--test", target)), "--profile", "timed"]
 
 
 def build(flags):
@@ -50,7 +56,9 @@ def build(flags):
         message = json.loads(line)
         if message.get("reason") == "compiler-artifact" and message.get("executable") and message["profile"]["test"]:
             target = message["target"]
-            crate = message["package_id"].split("#")[-1].split("@")[0].rsplit("/", 1)[-1]
+            # A package named as its folder is has an id with no name in it: ".../crates/temperd#0.1.0".
+            place, _, fragment = message["package_id"].partition("#")
+            crate = fragment.split("@")[0] if "@" in fragment else place.rsplit("/", 1)[-1]
             folder = next(d for d in Path(target["src_path"]).parents if (d / "Cargo.toml").exists())
             found.append((crate, target["kind"][0], target["name"], message["executable"], str(folder)))
     return found
@@ -100,13 +108,14 @@ def main():
     if a.lane != "timed":
         targets += build([flag for crate in crates for flag in ("-p", crate)])
     if a.lane != "free":
-        targets += [(*t, "timed") for t in build(TIMED_BUILD)]
+        for crate in TIMED:
+            targets += [(*t, "timed") for t in build(timed_build(crate))]
     print(f"built in {time.monotonic() - began:.0f}s", flush=True)
     began = time.monotonic()
     tests, ignored = [], []
     for crate, kind, target, executable, cwd, *timed in targets:
         lane = "timed" if timed else "free"
-        if not timed and crate == TIMED_CRATE and target in TIMED:
+        if not timed and target in TIMED.get(crate, ()):
             continue
         tests += [(crate, kind, target, executable, cwd, name, lane) for name in listed(executable, cwd)]
         ignored += [(crate, kind, target, name) for name in listed(executable, cwd, ignored=True)]

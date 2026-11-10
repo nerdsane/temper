@@ -5,14 +5,18 @@
 # part of it for every push, which no agent can yet reach through a real node, since a node runs no outside effect.
 # covers = ["S-DOOR-10"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-ir", "crate:temper-kernel", "crate:temper-io", "crate:temper-egress", ".cargo"]
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
 sed -e '1,/^# ---- the program ----$/d' "$0" >"$built/key_places.rs"
-CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-ir -p temper-kernel -p temper-io -p temper-egress || exit 2
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$built/target}"
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-ir -p temper-kernel -p temper-io -p temper-egress || exit 2
 debug="$built/target/debug"
-links=(-L "dependency=$debug/deps")
+links=(-L "dependency=$shared/debug/deps")
 for name in temper_egress temper_io temper_ir temper_kernel; do
     links+=(--extern "$name=$debug/lib$name.rlib")
 done
@@ -137,7 +141,14 @@ fn doors() -> Vec<Door> {
     vec![
         endpoint("api", "api.declared.example"),
         endpoint("other", "other.declared.example"),
-        Door::KeyHandle(KeyHandle::in_header(name("in_header"), api(), "x-token", "Bearer ")),
+        key(
+            "in_header",
+            KeyPlace::HeaderOf {
+                destination: api(),
+                header: "x-token".into(),
+                prefix: "Bearer ".into(),
+            },
+        ),
         key(
             "as_password",
             KeyPlace::BasicPasswordOf {

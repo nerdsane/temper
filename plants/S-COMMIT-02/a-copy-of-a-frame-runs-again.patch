@@ -2,22 +2,23 @@ check: a_copied_frame_changes_no_answer
 why: S-COMMIT-02: answer_to_a_copy is gone, so a frame that arrives twice runs twice, and a copy can commit a move its caller was told was refused, or failed because it never ran.
 
 diff --git a/vendor/temperd/crates/messaging/src/core.rs b/vendor/temperd/crates/messaging/src/core.rs
-index a1acff09..ac9eeb64 100644
+index 714ca131f..884139c3a 100644
 --- a/vendor/temperd/crates/messaging/src/core.rs
 +++ b/vendor/temperd/crates/messaging/src/core.rs
-@@ -6,9 +6,9 @@
+@@ -6,10 +6,10 @@
  //! ends the send with the unknown error.
  use crate::{
      Config, Local, NeverRan, SendError, WireId,
 -    wire::{Answer, Copied, Envelope, Refusal, answer, envelope},
 +    wire::{Answer, Envelope, Refusal, answer, envelope},
  };
--use std::collections::{BTreeMap, BTreeSet, VecDeque};
-+use std::collections::{BTreeMap, BTreeSet};
- use temperd_execution::{Message, MessageId, Outcome, RefuseReason, parse_entry_key};
- use temperd_ownership::{
-     GiveUpResult, Lease, Now, Owner, Process, Request, RequestId, lease_key, owner_key,
-@@ -22,8 +22,6 @@ pub use probe::Probe;
+ use std::{
+-    collections::{BTreeMap, BTreeSet, VecDeque},
++    collections::{BTreeMap, BTreeSet},
+     sync::Arc,
+ };
+ use temperd_execution::{
+@@ -27,8 +27,6 @@ pub use probe::Probe;
  
  /// Where each lease lives. Listing this finds every node.
  const LEASE_PREFIX: &str = "nodes/";
@@ -26,7 +27,7 @@ index a1acff09..ac9eeb64 100644
  
  #[derive(Clone, Debug)]
  pub enum Event {
-@@ -313,14 +311,6 @@ struct Arrival {
+@@ -310,14 +308,6 @@ struct Arrival {
      stage: ArrivalStage,
  }
  
@@ -41,7 +42,7 @@ index a1acff09..ac9eeb64 100644
  /// A lookup in progress. It serves everything here, and every message that joins it.
  #[derive(Debug, Default)]
  struct Lookup {
-@@ -394,9 +384,6 @@ pub struct Messaging {
+@@ -412,9 +402,6 @@ pub struct Messaging {
      lookups: BTreeMap<String, Lookup>,
      reads: BTreeMap<RequestId, (u64, Read)>,
      arrivals: BTreeMap<MessageId, Arrival>,
@@ -51,7 +52,7 @@ index a1acff09..ac9eeb64 100644
      held: usize,
      /// Messages waiting for a fresh `Local`, with what the lookup said.
      asking: BTreeMap<String, Vec<(MessageId, Option<OwnRecord>)>>,
-@@ -431,8 +418,6 @@ impl Messaging {
+@@ -452,8 +439,6 @@ impl Messaging {
              lookups: BTreeMap::new(),
              reads: BTreeMap::new(),
              arrivals: BTreeMap::new(),
@@ -60,7 +61,7 @@ index a1acff09..ac9eeb64 100644
              held: 0,
              asking: BTreeMap::new(),
              giving: BTreeMap::new(),
-@@ -1482,10 +1467,6 @@ impl Messaging {
+@@ -1672,10 +1657,6 @@ impl Messaging {
          Some(a)
      }
      fn arrived(&mut self, now: Now, stream: u64, envelope: Envelope, local: Local) {
@@ -68,10 +69,10 @@ index a1acff09..ac9eeb64 100644
 -            self.out.push(Effect::Respond { stream, answer });
 -            return;
 -        }
-         // A frame with no body, or a kind this build does not run, ends at once at the sender.
-         let Some(payload) = Payload::arrived(envelope.kind, &envelope.actor) else {
-             self.reached.hit(Probe::ArrivalWithNoBody);
-@@ -1521,56 +1502,6 @@ impl Messaging {
+         // A frame with no body, or a wake whose entry is not this actor's, ends at once at the sender.
+         // A wake's cleanup deletes any key it names but the actor's current, so a frame may name only
+         // this actor's.
+@@ -1728,56 +1709,6 @@ impl Messaging {
              self.join_lookup(now, &actor, None, Some(id));
          }
      }
@@ -125,6 +126,6 @@ index a1acff09..ac9eeb64 100644
 -        }
 -        self.frames_read.entry(process).or_default()
 -    }
-     /// The message waits until this node's write of the record has ended.
-     fn hold_behind_write(&mut self, _now: Now, actor: &str, id: MessageId) {
-         self.reached.hit(Probe::HeldBehindWrite);
+     /// A message for an actor this node holds goes to Execution, unless this release has no handler for it. This node stays the
+     /// owner, so the sender waits.
+     fn hand_over_held(&mut self, now: Now, id: MessageId, lacks: Option<Lack>) {

@@ -364,7 +364,7 @@ impl LogSoFar {
         for one in self.pending.values() {
             next = next.min(ms_of(&one.at)?.saturating_add(message_ends_unknown_after().0));
         }
-        if self.effects.first().is_some() || self.calls.first().is_some() {
+        if self.effects.waits() || self.calls.first().is_some() {
             let again = now_ms.saturating_add(EFFECT_WAKE_AFTER.value().0);
             next = next.min(self.wake_due.filter(|due| *due > now_ms).unwrap_or(again));
         }
@@ -405,7 +405,7 @@ impl MoveMachine {
                 break;
             }
         }
-        let left = log.pending.len() > 1 || log.effects.first().is_some() || log.calls.first().is_some();
+        let left = log.pending.len() > 1 || log.effects.waits() || log.calls.first().is_some();
         if let Some(one) = past_its_bound {
             self.end_message(log, &one, MessageEnded::Unknown, txn)?;
             return set_wake(left.then_some(now_ms), txn);

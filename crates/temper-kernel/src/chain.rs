@@ -45,6 +45,32 @@ pub(crate) fn head_before(position: u64, txn: &mut impl Txn) -> Result<Vec<u8>, 
     Ok(head_at(before, txn)?.unwrap_or_default())
 }
 
+/// Where a log stands in what it answers: the position the answer reflects and the head there, which a platform log's and
+/// a control actor's say after their replies, for an owner's tool to keep as it keeps a move's (S-LOG-07).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeadNamed {
+    pub position: u64,
+    pub head: Vec<u8>,
+}
+
+/// Says after this answer where its log stands.
+pub(crate) fn naming_head_at(position: u64, answer: &mut Vec<u8>, txn: &mut impl Txn) -> Result<(), MachineError> {
+    write_u64(position, answer);
+    put_bytes(&head_at(position, txn)?.unwrap_or_default(), answer)?;
+    Ok(())
+}
+
+/// What comes after a reply: where its log stands, if it says, and then nothing.
+pub(crate) fn head_named_after(reader: &mut Reader<'_>) -> Result<Option<HeadNamed>, InputError> {
+    if reader.finished().is_ok() {
+        return Ok(None);
+    }
+    let position = reader.number()?;
+    let head = reader.bytes()?;
+    reader.finished()?;
+    Ok(Some(HeadNamed { position, head }))
+}
+
 /// One entry as the owner-only read gives it: its position, its previous hash and its bytes as stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {

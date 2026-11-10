@@ -174,3 +174,66 @@ So `pages`, which the pilot counts as passed in 3 sessions of 3, never escalates
 ### The apps and the script
 
 `authoring-pilot/description.txt` is my app's description, `books.qnt` the app as I wrote it, with its marked parts empty for the generator, and `books-rules.qnt` the same with its rule. `pages-readable.qnt` is the pilot's `pages` with one statement added. `use.sh` is the script of the run, from the root of a checkout with both programs built, with docker and the bucket's image: `bash docs/used-as-a-user/authoring-pilot/use.sh docs/used-as-a-user/authoring-pilot/books.qnt docs/used-as-a-user/authoring-pilot/books-rules.qnt`. It keeps its run under `~/user-authoring-pilot/`.
+
+## small-checker (S-VERIFY-03)
+
+9 November 2026, on `workspace-temper-v2-10`: at `bb889c80` (main's `882c2bb7` with only this folder added), 20:45 to 20:53 UTC, load 105 to 135 on 16 threads; at `47fc665a`, main merged in, from 22:21, load 56; and at `348fb6df`, the same with `gauge-div` and Quint's answer added, from 22:30, load 33. Every answer the runs share was the same in each, each bundle's hash, verdicts and bounds included, but `gauge-mod`'s hash, as its comment changed between them.
+
+**What the unit added, and its way in.** The proof language's terms, the rule table and the small checker, the only judge of a `proven` verdict. Nothing names the checker from outside: a person meets it through `temper-admission` on a bundle with rules, whose rule step goes explorer, cvc5, then the checker, with Z3 as a second opinion (`docs/NOT-WIRED.md`, the row "S-VERIFY-03, S-VERIFY-04, ... | real apps through the gate's rule step, which `temper-admission`'s `main` reaches by `judge_rules`"), and through what a node then does under that verdict. Ethos, Logos and the mutation corpus run only at the gate (the row "C-06, ... `checks/43-small-checker` | plants, proofs and coverage, not wiring"). So what was used is each rule's verdict, its basis, and a real node under it over HTTP.
+
+**How it ran.** `small-checker/use.sh` through `ws-run`, on the pattern of `tools/first-run/run.sh` and `with-rules.sh`: a SeaweedFS bucket in docker by the digest `tools/first-run/run.sh` pins, keys made for the run in files and never printed, a node with `--stores` and no app, a tenant, an issuer and an app per bundle, each bundle's marked part written by `checks/authoring-pilot/fill.rs`, `temper-admission` into each app's own store while the node ran, then each owner's deploy and moves on the same node. The apps were written for this: a `Gauge` whose `tick` adds one to `ticks`, sets `lag` to `lead` and adds one to `lead`, and in `gauge-mod` and `gauge-div` takes one from `x`.
+
+### What admission said
+
+| Bundle | Rule | What it is | Verdict | Its bound |
+|---|---|---|---|---|
+| `gauge`, admitted, exit 0 in 5.9 to 24.7 s | `ticks_never_negative`, `ticks >= 0` | true, by induction | `proven` | explored to depth 51: 2577 states, 15000 moves tried; cvc5 6496 z3 8748 checker 47; ran out of states per rule |
+| | `lag_never_negative`, `lag >= 0` | true, but not by induction on itself alone | `runtime-enforced` | the same search; cvc5 6132 z3 0 checker 0 |
+| | `under_500_ticks`, `ticks < 500` | false at the 500th tick, past the search's depth | `runtime-enforced` | the same search; cvc5 6165 z3 0 checker 0 |
+| `gauge-false`, refused, exit 1: `a verdict for every rule: rejected under_3_ticks` | `under_3_ticks`, `ticks < 3`, and `gauge`'s three | false at the 3rd tick | `rejected-false`; the three as in `gauge` | depth 4, 16 states, and `false, on this run: [Request { action: Name("start"), record: OpaqueId(s0, 2), input: {} }, ...]`, start and three ticks. The other three: depth 9, 35 states, `ran out of nothing` |
+| `gauge-pair`, refused | `two_under_1000`, `every_two(.., (one, other) => one.ticks + other.ticks < 1000)`, and `gauge`'s three | across two records; past any search's reach, and kept true by `under_500_ticks` at run time | `rejected-needs-coordination`; the three as in `gauge` | depth 20, 1745 states, ran out of states per rule; cvc5 7771 z3 0 checker 0 |
+| `gauge-mod`, refused | `remainder_never_negative`, `ticks <= 100 or x % 2 >= 0` | false at the 101st tick | `rejected-false` | depth 102, 2704 states; the run: start and 101 ticks |
+| | `halves_round_down`, `ticks <= 100 or (x / 2) * 2 <= x` | false at the 101st tick, on that same run | `runtime-enforced` | depth 125, 3756 states, 15000 moves tried; cvc5 0 z3 0 checker 0; ran out of states per rule |
+| `gauge-div`, refused | `halves_round_down` alone | the same | `rejected-false` | depth 102, 2704 states; the run: start and 101 ticks |
+| `gauge` again, into a store of its own | | | `admitted 80e67809...` | the verdict the same bytes as the first, sha256 `895a99ccb38093b9...` |
+
+The pinned Quint, 0.33.0, says `-101 / 2` is `-50` and `-101 % 2` is `-1`, so both rules of `gauge-mod` are false at the 101st tick in Quint as in the step.
+
+Each verdict file (10 to 23.6 KB) holds `kernel 1`, `verifier 1`, `proof-checker 6`, `reviewer 0`, `budget 4`; each tool with its version and sha256 (`cvc5 1.4.2`, `z3 4.15.4`, `verus 0.2026.10.26`, `rustc 1.99.1`); eleven `trusted-base` lines, the last "the small checker's Rust, until C-12's Verus proof of it lands"; four `not-yet-proven` lines (that the checker's Rust applies exactly the rule table, the translation, the step, the explorer's search), each saying what is proved and by which check and what is left; one `bound` per rule; what step didn't run; and the policy sheet, each rule with its verdict.
+
+### Over HTTP, on the node that ran all along
+
+| Tried | Answer |
+|---|---|
+| `POST /apps/<gauge>/bundles` | `200 {"bundle":"80e67809...","position":3,"nodes_confirmed":true}` |
+| The same for `gauge-false`, `gauge-pair`, `gauge-mod`, `gauge-div` | `422 {"code":"refused_by_admission","why":"a verdict for every rule: rejected under_3_ticks"}`, and the same naming `two_under_1000`, `remainder_never_negative`, `halves_round_down` |
+| `start` on each of those four apps | `422 {"code":"no_bundle"}` |
+| `Gauge('one')` of `gauge`: `start`, then 499 `tick`s one after another | 500 times `200`; the read: `"position":499`, `"ticks":499,"lag":498,"lead":499` |
+| The 500th `tick`, twice | `422 {"code":"rule_broken","why":"A gauge ticks fewer than 500 times.","refused_by":{"kind":"rule","rule":"under_500_ticks","sentence":"A gauge ticks fewer than 500 times."},"would_pass":{"kind":"another_state"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the rule under_500_ticks, which says: ..."}` each; the node's log `said Refused { reason: RuleBroken { rule: Name("under_500_ticks"), ... } }` twice; the read still 499 at position 499 |
+| `stop`, then the read | `200` at position 500, `"phase":"Stopped","ticks":499` |
+| `Gauge('two')`: `start`, `tick` | `200`, `200`; `"ticks":1` |
+
+### Right
+
+Each rule got one verdict. `proven` came only where the checker did work, and Z3 was asked only there. Two rules no proof reached, each inside one actor and neither shown false, were `runtime-enforced`, and the one of them that is false at the 500th tick was refused at run time on exactly that move, naming the rule, as S-VERIFY-06's plant has it. A run found decided its rule, and a rule across two records that nothing covers was refused at install, with no warning. Every refused bundle stayed off the node. A search that stopped was printed as a bound, and admission again gave the same bytes.
+
+### Wrong
+
+**One rule, two verdicts, and the run that breaks it printed beside the wrong one.** `halves_round_down` alone is `rejected-false` on a run of 102 moves. Beside `remainder_never_negative`, which comes first in the file and which the same state breaks, it is `runtime-enforced`, its bound saying the search went to depth 125 and found nothing, while the verdict file prints that very run of 102 moves, under the other rule. SPEC's S-VERIFY-03 says a run found decides the rule and runtime-enforced is never one a search showed false, and S-VERIFY-04 that a coverage claim is exactly true. My reading, from outside only: once a state breaks one rule, the search goes no further from it for any rule, so a second rule that state breaks is never charged with it. `gauge-false` reads the same way: beside `under_3_ticks`, the other three rules' searches end at depth 9 on 35 states, `ran out of nothing`, where alone they go to depth 51 and run out of states. So far it is seen only in bundles that are refused anyway, but there each other rule's verdict and bound can be wrong, and an author who fixes the false rule finds the next one false only on the next admission.
+
+### What has no way in
+
+- **A refusal's suggested fix.** No verdict line and no 422 carries one: `rejected-false` gives its run, and `rejected-needs-coordination` says nothing of an entity group. `docs/NOT-WIRED.md` names it: the row `Problem::suggestion`, "The gate prints a refusal with no suggestion", unit first-path, and `suggested_fix` in the row "A rule's verdict from real solvers and the small checker", units first-path and small-checker.
+- **A liveness rule, and an agent's helper facts or proof steps.** `docs/` shows only `rule(every(..))`, `every_pair` and `every_two`, and says nothing of a leads-to or of how a helper is given. `promises/held.txt`'s S-VERIFY-03 row holds both as not yet ("a liveness rule, which no question reads yet, so none is proven", "the agent's helper facts through admission's order"). `docs/NOT-WIRED.md` names neither.
+- **The kernel facts a verdict assumes.** SPEC asks for them in every verdict's basis, with their strength today; no verdict here names any. `promises/held.txt` holds it ("a verdict's kernel facts"); `docs/NOT-WIRED.md` doesn't name it.
+- **Ethos, Logos, the mutation corpus, Z3's counterexample check.** At the gate, by design.
+
+### What `docs/` doesn't say
+
+- That a node now needs `--messaging`, `--node-authority`, `--node-certificate` and `--node-key`, with `tools/first-run/node-keys.sh` to make the last three. At `81e383f0` this script, which started its node as `tools/first-run/with-rules.sh` did at `882c2bb7`, stopped there: `serve: will not serve: usage: every flag but --app, --stores, --vault-store and --overdue-fires is needed`. Main's `run.sh` and `with-rules.sh` pass them now, and `docs/FIRST-RUN.md`'s "Again, by hand" names none of them.
+- What a rule may be written as: which forms, operators and aggregates the loader takes, and which the prover takes (`halves_round_down` and `remainder_never_negative` went to no solver, cvc5 0). These apps took their forms from the apps under `docs/used-as-a-user/`.
+- What a verdict's words mean: `runtime-enforced` checked on every move, `ran out of states per rule`, a search's depth per rule and per bundle, and what `rejected-needs-coordination` asks a person to do. A run is printed in Rust's debug form, a record as `OpaqueId(s0, 2)`.
+
+### The apps and the script
+
+`small-checker/gauge.qnt`, `gauge-false.qnt`, `gauge-pair.qnt`, `gauge-mod.qnt` and `gauge-div.qnt` are the apps as written, their marked parts empty for the generator, and `small-checker/use.sh` the script of the last run. From the root of a checkout, with docker and the bucket's image: `bash docs/used-as-a-user/small-checker/use.sh`. It builds what it runs, and keeps its run under `~/user-small-checker/`.

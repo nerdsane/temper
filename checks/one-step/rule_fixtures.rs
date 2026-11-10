@@ -9,8 +9,12 @@
 //! corpus until the skin and the corpus land.
 //!
 //! Each of those moves also goes through the real actor machine, over rows behind its transaction, the one
-//! thing this program stands in for. A request is answered with the rule's name and writes nothing, and a
-//! kernel move commits a row holding its cause and its typed outcome and changes no record. A move that
+//! thing this program stands in for, each by the path its cause takes on a node: a request through the seam, a
+//! fire as its arming's timer, and an intent, a message, a module's answer and an effect's answer from the commit
+//! that left it, stored in the log (`delivered.rs`). A request is answered with the rule's name and writes
+//! nothing, and a kernel move commits a row holding its cause and its typed outcome, sends nothing of its own and
+//! changes no record. Only a move that some commit of the actor's could have left reaches it: no commit of an
+//! actor that holds nothing left it an intent or a call. A move that
 //! commits lands exactly the records `step` returns for it, and moves in a row, from no record at all, read
 //! what the ones before them landed, so a group's rule holds on the machine and not only in the step. A move
 //! whose action is on a child, which a parent's intent may name, meets every rule of the child's group. And
@@ -22,7 +26,9 @@
 
 #[path = "../one-door/under_the_door.rs"]
 mod under_the_door;
+mod delivered;
 
+use delivered::{FixtureLog, INSTRUCTIONS, MODULE, SENDER, deliver_follow_on};
 use under_the_door::under_the_door;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
@@ -35,7 +41,7 @@ use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::rule::{HelperFact, ProofStep, Rule, RuleForm};
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::Milliseconds;
+use temper_ir::limits::{Count, Milliseconds};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_ir::views::{Shown, View, ViewWriter};
@@ -43,8 +49,10 @@ use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving, WrittenRecord,
     fire_key,
 };
+use temper_kernel::effects::{AttemptEnd, EffectEntry, EffectOutcome, WAKE_TIMER};
 use temper_kernel::journal::JournalWriter;
-use temper_kernel::log::log_key;
+use temper_kernel::log::{LOG_PREFIX, log_key};
+use temper_kernel::module_call::{ModuleEnded, ModuleEntry};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::interpret::Refusal;
 use temper_step::rule_checks::Reads;
@@ -64,9 +72,11 @@ const EARLIER: i128 = 1_000;
 /// The action named on the commit row that holds a fixture's records.
 const SEEDED_BY: &str = "SeedRecords";
 /// The id of `acct`'s child named `first`: the count of its parent's id, the parent's id, then its part.
-const FIRST_ENTRY: &str = "4:acctfirst";
+const FIRST_ENTRY: &str = "acct.first";
 /// The key a fixture's moves come with.
 const A_KEY: &str = "a fixture's key";
+/// The key of a move that keeps a rule, after the same move broke it.
+const KEPT_KEY: &str = "a fixture's other key";
 /// The bundle a fixture's moves run under.
 const BUNDLE: &str = "a fixture's bundle";
 /// The position of the control actor's log a fixture's moves run under.
@@ -729,7 +739,10 @@ fn run_breach(table: &TransitionTable, breach: &Breach, broken: &mut Vec<String>
 #[derive(Clone, Default, PartialEq)]
 struct Rows {
     rows: BTreeMap<Vec<u8>, Vec<u8>>,
-    left: usize,
+    /// Whom each send went to, in order.
+    sent: Vec<String>,
+    /// Each timer set or cancelled, by name, in order.
+    timers: Vec<String>,
 }
 
 impl Txn for Rows {
@@ -760,18 +773,33 @@ impl Txn for Rows {
         Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
     }
 
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {
-        self.left += 1;
+    fn send(&mut self, to: &str, _id: u64, _body: Vec<u8>) {
+        self.sent.push(to.to_string());
     }
 
-    fn set_timer(&mut self, _name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
-        self.left += 1;
+    fn set_timer(&mut self, name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
+        self.timers.push(name.to_string());
         Ok(())
     }
 
-    fn cancel_timer(&mut self, _name: &str) -> Result<(), MachineError> {
-        self.left += 1;
+    fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError> {
+        self.timers.push(name.to_string());
         Ok(())
+    }
+}
+
+impl FixtureLog for Rows {
+    fn next_position(&self) -> u64 {
+        u64::try_from(self.rows.keys().filter(|key| key.starts_with(LOG_PREFIX)).count()).unwrap_or(u64::MAX)
+    }
+
+    fn store(&mut self, commit: &CommitRecord) -> Result<(), MachineError> {
+        self.rows.insert(log_key(commit.position), commit.to_row()?);
+        Ok(())
+    }
+
+    fn commit_at(&self, position: u64) -> Result<CommitRecord, MachineError> {
+        commit_at(self, position)
     }
 }
 
@@ -814,17 +842,17 @@ fn rows_holding(held: &Held) -> Result<Rows, MachineError> {
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
     };
-    rows.put(&log_key(0), &seed.to_row()?)?;
+    rows.store(&seed)?;
     Ok(rows)
 }
 
-fn request_of(breach: &Breach, keys: &[(&str, Value)]) -> MoveRequest {
+fn request_of(breach: &Breach, keys: &[(&str, Value)], key: &str) -> MoveRequest {
     MoveRequest {
         action: name(breach.action),
         record: OpaqueId::new(breach.record.to_string()),
         input: keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect(),
         principal: someone(),
-        key: A_KEY.to_string(),
+        key: key.to_string(),
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
     }
@@ -837,14 +865,11 @@ fn serving() -> Serving {
     }
 }
 
-/// What must be in the log before a move under this cause can reach the machine: a fire's arming, in a commit at
-/// the log's next position that writes nothing, due by now, since a delivery with no arming fires nothing. A fire
-/// commits under the key its arming stored, here the one every other cause's move comes with.
-fn arm_a_fire(cause: Cause, rows: &mut Rows) -> Result<(), MachineError> {
-    if cause != Cause::TimerFire {
-        return Ok(());
-    }
-    let position = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX);
+/// What a fire needs in the log before it can reach the machine: its arming, in a commit at the log's next position
+/// that writes nothing, due by now, since a delivery with no arming fires nothing. A fire commits under the key its
+/// arming stored, here the one every other cause's move comes with. Comes back with that commit's position.
+fn arm_a_fire(rows: &mut Rows) -> Result<u64, MachineError> {
+    let position = rows.next_position();
     let due = Time(Int::from_i128(NOW));
     let arming = CommitRecord {
         position,
@@ -877,21 +902,47 @@ fn arm_a_fire(cause: Cause, rows: &mut Rows) -> Result<(), MachineError> {
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
     };
-    rows.put(&log_key(position), &arming.to_row()?)
+    rows.store(&arming)?;
+    Ok(position)
 }
 
-/// One move as its cause reaches the machine: a request and a timer's fire through the seam, the commit before it
-/// having armed that fire (`arm_a_fire`), and any other cause through what its delivery will call.
+/// The machines a fixture's moves run on: the actor's own, and another of the same app, whose actor sends it messages.
+struct Machines {
+    own: MoveMachine,
+    sender: MoveMachine,
+}
+
+fn machines(table: &TransitionTable) -> Machines {
+    Machines {
+        own: under_the_door(table.clone(), serving()),
+        sender: under_the_door(table.clone(), serving()),
+    }
+}
+
+/// Can a move under this cause reach an actor that holds these? Any can reach one that holds a record. One that holds
+/// nothing has committed no move, so nothing of its own left it an intent, a module call or an outside effect.
+fn reaches(cause: Cause, held: &Held) -> bool {
+    !held.is_empty() || matches!(cause, Cause::Request | Cause::TimerFire | Cause::Message)
+}
+
+/// One move as its cause reaches the machine, and the position its commit fills, or would have: a request through the
+/// seam, a timer's fire as the timer the commit before it armed (`arm_a_fire`), and any other cause from the commit that
+/// left it, by the machine's own path for that cause (`deliver_follow_on`).
 fn deliver(
-    machine: &mut MoveMachine,
+    machines: &mut Machines,
+    table: &TransitionTable,
     request: &MoveRequest,
     cause: Cause,
     rows: &mut Rows,
-) -> Result<MoveReply, MachineError> {
+) -> Result<(MoveReply, u64), MachineError> {
     match cause {
-        Cause::Request => MoveReply::from_bytes(&machine.handle(&request.to_bytes()?, rows)?),
+        Cause::Request => {
+            let position = rows.next_position();
+            let reply = MoveReply::from_bytes(&machines.own.handle(&request.to_bytes()?, rows)?)?;
+            Ok((reply, position))
+        }
         Cause::TimerFire => {
-            let armed_at = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX).saturating_sub(1);
+            let armed_at = arm_a_fire(rows)?;
             let fire = MoveRequest {
                 key: fire_key(armed_at, &name(FIRE)),
                 ..request.clone()
@@ -902,15 +953,20 @@ fn deliver(
                 attempt: 0,
                 payload: fire.to_bytes()?,
             };
-            machine.on_timer(&timer, rows)?;
+            machines.own.on_timer(&timer, rows)?;
             // A timer has nobody to answer, so what became of it is in its row.
-            let position = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX).saturating_sub(1);
+            let position = rows.next_position().saturating_sub(1);
             let commit = commit_at(rows, position)?;
-            Ok(commit.refused.map_or(MoveReply::Applied { position }, |reason| MoveReply::Refused { reason }))
+            let reply = commit.refused.map_or(MoveReply::Applied { position }, |reason| MoveReply::Refused { reason });
+            Ok((reply, position))
         }
-        Cause::IntentDelivery | Cause::Message | Cause::ModuleAnswer | Cause::EffectAnswer => {
-            machine.run_move(request, cause, rows)
-        }
+        Cause::IntentDelivery | Cause::Message | Cause::ModuleAnswer | Cause::EffectAnswer => deliver_follow_on(
+            (&mut machines.own, &mut machines.sender),
+            (table.app(), &serving()),
+            request,
+            cause,
+            rows,
+        ),
     }
 }
 
@@ -946,9 +1002,77 @@ fn breach_on_the_machine(table: &TransitionTable, breach: &Breach, broken: &mut 
     refused_on_the_machine(table, breach, &broke(breach.rule), broken)
 }
 
-/// A request hears why through its reply's bytes and writes nothing, a kernel move under every cause
-/// journals its cause and its typed outcome and changes no record, and the move short of it commits, after
-/// such a refusal too, with exactly the records `step` returns for it.
+/// The row a refused kernel move under this cause journals at this position: its cause and why, the key and the cause
+/// its delivery carried, what it journals of the call it answers, and nothing written, left or asked. The chain head it
+/// names is the log's, and an answer's key is the one the kernel makes of its call's, both read from the row.
+fn refusal_row(cause: Cause, at: u64, request: &MoveRequest, wanted: &RefusedFor, journaled: &CommitRecord) -> CommitRecord {
+    let caused_by = match cause {
+        Cause::TimerFire | Cause::IntentDelivery | Cause::ModuleAnswer => at.checked_sub(1),
+        // The commit that asked it, before the one that journaled its attempt's start.
+        Cause::EffectAnswer => at.checked_sub(2),
+        Cause::Request | Cause::Message => None,
+    };
+    let key = match cause {
+        Cause::ModuleAnswer | Cause::EffectAnswer => journaled.key.clone(),
+        Cause::Request | Cause::TimerFire | Cause::IntentDelivery | Cause::Message => {
+            CommitKey::Kernel(request.key.clone().into_bytes())
+        }
+    };
+    let answer: BTreeMap<Name, Value> = request.input.iter().map(|(key, value)| (name(key), value.clone())).collect();
+    let module_journal = (cause == Cause::ModuleAnswer).then(|| ModuleEntry {
+        key: request.key.clone(),
+        module: name(MODULE),
+        ended: ModuleEnded::Answered(Some(Value::Record(answer.into()))),
+        instructions: Count(INSTRUCTIONS),
+    });
+    let effect_journal = if cause == Cause::EffectAnswer {
+        vec![
+            EffectEntry::Ended {
+                key: request.key.clone(),
+                attempt: 1,
+                end: AttemptEnd::Answered,
+                retry_at: None,
+            },
+            EffectEntry::Outcome {
+                key: request.key.clone(),
+                outcome: EffectOutcome::Answered,
+            },
+        ]
+    } else {
+        Vec::new()
+    };
+    CommitRecord {
+        position: at,
+        action: request.action.clone(),
+        cause: CommitCause::Move(cause),
+        principal: someone(),
+        commit_time: Time(Int::from_i128(NOW)),
+        written: Vec::new(),
+        key,
+        params_digest: Vec::new(),
+        bundle: BUNDLE.to_string(),
+        control_position: CONTROL_POSITION,
+        platform_positions: Vec::new(),
+        follow_ons: Vec::new(),
+        follow_on_keys: Vec::new(),
+        next_due: None,
+        trace_context: Vec::new(),
+        refused: Some(wanted.clone()),
+        fired: (cause == Cause::TimerFire).then(|| name(FIRE)),
+        caused_by,
+        message_outcome: None,
+        claims: Vec::new(),
+        asked_effects: Vec::new(),
+        effect_journal,
+        previous_hash: journaled.previous_hash.clone(),
+        asked_modules: Vec::new(),
+        module_journal: module_journal.into_iter().collect(),
+    }
+}
+
+/// A request hears why through its reply's bytes and writes nothing, a kernel move under every cause that can reach
+/// the actor journals its cause and its typed outcome, sends nothing but a message's answer and changes no record,
+/// and the move short of it commits, after such a refusal too, with exactly the records `step` returns for it.
 fn refused_on_the_machine(
     table: &TransitionTable,
     breach: &Breach,
@@ -957,18 +1081,16 @@ fn refused_on_the_machine(
 ) -> Result<(), MachineError> {
     let held = records_of(&(breach.actor)());
     let before = rows_holding(&(breach.actor)())?;
-    let breaking = request_of(breach, &breach.breaks);
-    let keeping = request_of(breach, &breach.keeps);
-    let mut machine = under_the_door(table.clone(), serving());
+    let breaking = request_of(breach, &breach.breaks, A_KEY);
+    // A key of its own: a receiver answers a message whose key it holds from that key's entry, as a repeat.
+    let keeping = request_of(breach, &breach.keeps, KEPT_KEY);
+    let mut machines = machines(table);
     let refused = MoveReply::Refused { reason: wanted.clone() };
     let action = breach.action;
     let rule = breach.rule;
-    for cause in EVERY_CAUSE {
+    for cause in EVERY_CAUSE.into_iter().filter(|cause| reaches(*cause, &(breach.actor)())) {
         let mut rows = before.clone();
-        arm_a_fire(cause, &mut rows)?;
-        let ready = rows.rows.len();
-        let next = u64::try_from(ready).unwrap_or(u64::MAX);
-        let reply = deliver(&mut machine, &breaking, cause, &mut rows)?;
+        let (reply, at) = deliver(&mut machines, table, &breaking, cause, &mut rows)?;
         if reply != refused {
             broken.push(format!("{action} under {cause:?} must break {rule} on the machine, and answered {reply:?}"));
         }
@@ -977,45 +1099,21 @@ fn refused_on_the_machine(
                 broken.push(format!("{action}'s refused request wrote something"));
             }
         } else {
-            let journaled = commit_at(&rows, next)?;
-            let wanted_row = CommitRecord {
-                position: next,
-                action: breaking.action.clone(),
-                cause: CommitCause::Move(cause),
-                principal: someone(),
-                commit_time: Time(Int::from_i128(NOW)),
-                written: Vec::new(),
-                key: CommitKey::Kernel(A_KEY.as_bytes().to_vec()),
-                params_digest: Vec::new(),
-                bundle: BUNDLE.to_string(),
-                control_position: CONTROL_POSITION,
-                platform_positions: Vec::new(),
-                follow_ons: Vec::new(),
-                follow_on_keys: Vec::new(),
-                next_due: None,
-                trace_context: Vec::new(),
-                refused: Some(wanted.clone()),
-                fired: (cause == Cause::TimerFire).then(|| name(FIRE)),
-                caused_by: (cause == Cause::TimerFire).then(|| next.saturating_sub(1)),
-                message_outcome: None,
-                claims: Vec::new(),
-                asked_effects: Vec::new(),
-                effect_journal: Vec::new(),
-                previous_hash: journaled.previous_hash.clone(),
-                asked_modules: Vec::new(),
-                module_journal: Vec::new(),
-            };
+            let journaled = commit_at(&rows, at)?;
+            let wanted_row = refusal_row(cause, at, &breaking, wanted, &journaled);
             if journaled != wanted_row {
                 broken.push(format!("{action}'s refused move under {cause:?} journaled {journaled:?}"));
             }
-            if rows.rows.len() != ready + 1 || rows.left != before.left {
+            // A receiver answers the message's sender, and an effect's attempt keeps the actor's one wake-up.
+            let answered: Vec<String> = (cause == Cause::Message).then(|| SENDER.to_string()).into_iter().collect();
+            let only_kernel_timers = rows.timers.iter().all(|timer| timer == WAKE_TIMER);
+            let rows_in_the_log = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX);
+            if rows.next_position() != at + 1 || rows_in_the_log != at + 1 || rows.sent != answered || !only_kernel_timers {
                 broken.push(format!("{action}'s refused move under {cause:?} did more than journal its outcome"));
             }
         }
         // What it keeps commits, at the log's next position after what it journaled, on the same records.
-        arm_a_fire(cause, &mut rows)?;
-        let after = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX);
-        let reply = deliver(&mut machine, &keeping, cause, &mut rows)?;
+        let (reply, after) = deliver(&mut machines, table, &keeping, cause, &mut rows)?;
         if reply != (MoveReply::Applied { position: after }) {
             broken.push(format!("{action} under {cause:?} keeps {rule} on the machine, and answered {reply:?}"));
         }
@@ -1034,6 +1132,7 @@ fn refused_on_the_machine(
 
 /// Moves in a row on the machine, from no record at all, each with the rule it must break if any. Each folds
 /// what the ones before it landed, so the group's rule reads a child a move spawned and a child a move changed.
+/// The first, on an actor that holds nothing, comes by request under a cause that can't reach such an actor.
 fn moves_in_a_row(table: &TransitionTable, cause: Cause, broken: &mut Vec<String>) -> Result<(), MachineError> {
     const OVER_THE_LIMIT: Option<&str> = Some("entries_within_limit");
     let entry = |part: &str, amount| vec![("part", Value::Text(part.to_string().into())), ("amount", int(amount))];
@@ -1046,7 +1145,7 @@ fn moves_in_a_row(table: &TransitionTable, cause: Cause, broken: &mut Vec<String
         ("AddEntry", entry("second", 60), None),
         ("ChangeEntry", entry("first", 41), OVER_THE_LIMIT),
     ];
-    let mut machine = under_the_door(table.clone(), serving());
+    let mut machines = machines(table);
     let mut rows = Rows::default();
     // What the actor holds by the step alone, one move's records after another's, with no row in it.
     let mut held: Held = Vec::new();
@@ -1060,17 +1159,17 @@ fn moves_in_a_row(table: &TransitionTable, cause: Cause, broken: &mut Vec<String
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
         };
-        arm_a_fire(cause, &mut rows)?;
-        let position = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX);
-        let reply = deliver(&mut machine, &request, cause, &mut rows)?;
-        let outcome = step(table, &records_of(&held), &the_move(table, action, account_id().as_str(), &keys, cause));
+        let this_cause = if reaches(cause, &held) { cause } else { Cause::Request };
+        let (reply, position) = deliver(&mut machines, table, &request, this_cause, &mut rows)?;
+        let one = the_move(table, action, account_id().as_str(), &keys, this_cause);
+        let outcome = step(table, &records_of(&held), &one);
         match (breaks, outcome) {
             (None, StepOutcome::Applied(moved)) => {
                 let landed = written_by(&moved);
                 let committed = commit_at(&rows, position)?;
                 if reply != (MoveReply::Applied { position }) || committed.written != landed {
                     broken.push(format!(
-                        "{action} in a row under {cause:?} answered {reply:?} and landed {committed:?}, and the step left {landed:?}"
+                        "{action} in a row under {this_cause:?} answered {reply:?} and landed {committed:?}, and the step left {landed:?}"
                     ));
                 }
                 held.extend(landed.into_iter().map(|written| (written.record, written.id, written.fields)));
@@ -1078,11 +1177,11 @@ fn moves_in_a_row(table: &TransitionTable, cause: Cause, broken: &mut Vec<String
             (Some(rule), StepOutcome::Refused(_)) => {
                 let wanted = MoveReply::Refused { reason: broke(rule) };
                 if reply != wanted {
-                    broken.push(format!("{action} in a row under {cause:?} must break {rule}, and answered {reply:?}"));
+                    broken.push(format!("{action} in a row under {this_cause:?} must break {rule}, and answered {reply:?}"));
                 }
             }
             (wanted, outcome) => broken.push(format!(
-                "{action} in a row under {cause:?} must break {wanted:?}, and the step gave {outcome:?}"
+                "{action} in a row under {this_cause:?} must break {wanted:?}, and the step gave {outcome:?}"
             )),
         }
     }
@@ -1412,9 +1511,9 @@ fn a_view_reaches_no_commit_row(broken: &mut Vec<String>) {
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
     };
-    let mut machine = under_the_door(TransitionTable::new(accounts()), serving());
-    match deliver(&mut machine, &open, Cause::Request, &mut rows) {
-        Ok(MoveReply::Applied { position: 0 }) => {}
+    let table = TransitionTable::new(accounts());
+    match deliver(&mut machines(&table), &table, &open, Cause::Request, &mut rows) {
+        Ok((MoveReply::Applied { position: 0 }, 0)) => {}
         other => broken.push(format!("the first move beside a view answered {other:?}")),
     }
 }

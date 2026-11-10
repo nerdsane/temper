@@ -1,5 +1,5 @@
 //! Reusable schedules: written ones, seeded takeovers and seeded storms.
-use super::exec::{ExecTuning, HookMode, JobKind, Op};
+use super::exec::{ExecTuning, HookMode, JobKind, Op, SimActor};
 use super::{Call, Cluster, Ended, IoId, Operation, Schedule, Step, Tuning, stream_seed};
 use temperd_execution::core::Stage;
 use temperd_ownership::{LEASE_MS, OwnerLookup, owner_key};
@@ -10,12 +10,14 @@ mod messaging;
 mod quiet;
 mod swarm;
 mod tours;
-pub(crate) use execution::{block_steps, disk_error_steps, executor_steps, revive_steps};
-pub use execution::{exec_recover, exec_storm, exec_storm_part};
+pub use execution::{
+    admitting, block_steps, disk_error_steps, exec_recover, exec_storm, exec_storm_part,
+    executor_steps, revive_steps,
+};
 pub use messaging::{
     messaging_recover, messaging_storm, messaging_storm_part, messaging_tuning_for,
 };
-pub use swarm::{ExecKind, MessagingKind, StormKind, Swarm, TimerKind};
+pub use swarm::{ExecKind, Kind, MessagingKind, StormKind, Swarm, TimerKind, WakeKind};
 pub use tours::{
     evict_and_reuse, listing_gap, pipeline_tour, read_during_check, restart_after_eviction,
     superseded_owner, tour,
@@ -431,7 +433,7 @@ fn gap_in_listing(c: &mut Cluster, actor: &str, rng: &mut Schedule) -> Result<()
 }
 
 /// Damage an upload on its way.
-pub(crate) fn damage_steps(c: &Cluster) -> Vec<Step> {
+pub fn damage_steps<A: SimActor>(c: &Cluster<A>) -> Vec<Step> {
     c.operations()
         .filter(|(_, op, applied)| {
             !applied
@@ -448,7 +450,7 @@ pub(crate) fn damage_steps(c: &Cluster) -> Vec<Step> {
 }
 
 /// Run a listing that has been in flight since before an object landed, without it.
-pub(crate) fn hiding_steps(c: &Cluster, rng: &mut Schedule) -> Vec<Step> {
+pub fn hiding_steps<A: SimActor>(c: &Cluster<A>, rng: &mut Schedule) -> Vec<Step> {
     c.operations()
         .filter(|(_, _, applied)| !applied)
         .filter_map(|(id, _, _)| {
@@ -516,7 +518,7 @@ fn client_steps(c: &Cluster, next_call: u64, rng: &mut Schedule) -> Vec<Step> {
 }
 
 /// Fire a due timer, or else move time to the earliest wakeup of a running node.
-pub(crate) fn timer_steps(c: &Cluster) -> Vec<Step> {
+pub fn timer_steps<A: SimActor>(c: &Cluster<A>) -> Vec<Step> {
     let wakeups: Vec<_> = NODES
         .into_iter()
         .filter(|n| c.booted(*n) && !c.paused(*n))
@@ -545,7 +547,11 @@ pub(crate) fn timer_steps(c: &Cluster) -> Vec<Step> {
 ///
 /// A process that stopped serving is always restarted, as a supervisor would. Other
 /// crashes, power losses and pauses happen only where the seed's swarm turns them on.
-pub(crate) fn node_steps<K>(c: &Cluster, swarm: &Swarm<K>, rng: &mut Schedule) -> Vec<Step> {
+pub fn node_steps<K, A: SimActor>(
+    c: &Cluster<A>,
+    swarm: &Swarm<K>,
+    rng: &mut Schedule,
+) -> Vec<Step> {
     let any_paused = swarm.nodes.iter().any(|n| c.paused(*n));
     let node = swarm.nodes[rng.choose(swarm.nodes.len())];
     let die = |rng: &mut Schedule| {
@@ -572,7 +578,11 @@ pub(crate) fn node_steps<K>(c: &Cluster, swarm: &Swarm<K>, rng: &mut Schedule) -
     }
 }
 
-pub(crate) fn skew_steps<K>(c: &Cluster, swarm: &Swarm<K>, rng: &mut Schedule) -> Vec<Step> {
+pub fn skew_steps<K, A: SimActor>(
+    c: &Cluster<A>,
+    swarm: &Swarm<K>,
+    rng: &mut Schedule,
+) -> Vec<Step> {
     let widest = swarm.max_skew_ms;
     let span = usize::try_from(2 * widest + 1).expect("a skew fits in usize");
     swarm

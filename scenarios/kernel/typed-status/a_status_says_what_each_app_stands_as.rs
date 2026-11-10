@@ -5,7 +5,9 @@
 //! reported its commit as unknown (L2-197). Here the platform, and no one else, reads through the kernel's API the list
 //! of apps and one typed status for each: its id and readable name, whether it is asleep, starting, serving or ready,
 //! the bundle it serves, its next due time and the commit of each node holding its actors, with the nodes and whether
-//! the cluster is durable. Reading it wakes no app, and nothing else answers for an app's health.
+//! the cluster is durable. Reading it wakes no app, and nothing else answers for an app's health. Making an app is a
+//! move of its control actor, which takes its maker as its first owner (S-POLICY-09), so a new app reads ready until
+//! its idle time has passed, and asleep from then on.
 use super::world::{App, IDLE_MS, NODES, REMINDER_MS, ROLLED, Stop, World, commit_of, get, ran, refused_as};
 use crate::Ending;
 use temper_kernel::start::StartStatus;
@@ -34,6 +36,33 @@ fn holders(world: &World, app: &App) -> Vec<u64> {
             .any(|actor| actor.starts_with(&app.prefix) && !matches!(node.start_status(actor), StartStatus::Starting))
     };
     nodes.iter().filter(holds).map(temper_sim::NodeView::id).collect()
+}
+
+/// Just made: its control actor has taken its maker as its first owner (S-POLICY-09), so it is ready, under no bundle
+/// and no timer, held where its control actor is, and its maker is its one owner, so her taking her own ownership is
+/// refused as the last owner's.
+fn just_made(world: &mut World, app: &App, readable: &str, maker: &str, credential: &str) -> Result<(), Stop> {
+    let status = world.app_status(app)?;
+    status.is_in_state(
+        "ready",
+        &format!("{readable}, just made, whose control actor took its first owner"),
+    )?;
+    if status.says("readable_name").as_deref() != Some(readable)
+        || !status.holds("bundle", "null")
+        || !status.holds("next_due_ms", "null")
+        || !status.holds("failed_actors", "[]")
+    {
+        return Err(format!("{readable} is new, and reads {}", status.body).into());
+    }
+    held_by(&status, &holders(world, app), readable)?;
+    let body = format!(r#"{{"subject":"subject-{maker}","ownership":true}}"#);
+    let take = world.post(&format!("/apps/{}/grants/take", app.id), Some(credential), &body);
+    refused_as(
+        &world.http(&take)?,
+        422,
+        "last_owner",
+        &format!("{maker} taking her own ownership of {readable}, which she made"),
+    )
 }
 
 fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
@@ -83,10 +112,14 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
     )?;
 
     let notes = world.app_by(&ann_tenant, &ann, "notes")?;
+    just_made(world, &notes, "notes", "ann", &ann)?;
     let quiet = world.app_by(&ann_tenant, &ann, "quiet")?;
+    just_made(world, &quiet, "quiet", "ann", &ann)?;
     let other = world.app_by(&bea_tenant, &bea, "elsewhere")?;
+    just_made(world, &other, "elsewhere", "bea", &bea)?;
 
-    // Made and nothing else: each listed, asleep, serving nothing.
+    // Made and nothing else, past its idle time: each listed, asleep, serving nothing.
+    world.goes_idle()?;
     let all = world.status()?;
     for (app, readable) in [(&notes, "notes"), (&quiet, "quiet"), (&other, "elsewhere")] {
         let status = all.app(app)?;

@@ -11,12 +11,12 @@ authored=$1 base=$2
 image=docker.io/chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
 target=${CARGO_TARGET_DIR:-$root/target}
 built=$target/debug
-tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$PATH
+tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
 token="python3 -I $root/tools/first-run/token.py"
 mkdir -p "$base/keys" "$base/data" "$base/out" "$base/stores" "$base/bucket" "$base/secrets"
 keys=$base/keys out=$base/out
 chmod 700 "$keys" "$base/secrets"
-cargo build -q --locked -p temper-serve -p temper-admission -p temper-check -p temper-ir || exit 2
+cargo build -q --locked -p temper-serve -p temper-admission -p temper-check -p temper-ir -p temper-sim || exit 2
 rustc --edition 2024 -o "$out/fill" -L "dependency=$built/deps" --extern "temper_check=$built/libtemper_check.rlib" \
     --extern "temper_ir=$built/libtemper_ir.rlib" "$root/checks/authoring-pilot/fill.rs" || exit 2
 

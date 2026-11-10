@@ -120,35 +120,52 @@ fn not_compiled(run: &mut Run<Moves>, bundle: &str) -> Result<(), Failure> {
     Ok(())
 }
 
+/// How many times a caller asks again when a door's listing found no connection.
+const DOOR_ASKS: usize = 16;
+/// What a caller is told when a door's listing found no connection, which says nothing of what is there, so it may ask
+/// again (R-7).
+const NO_CONNECTION: &str = "NeverRan(NoConnection)";
+
 /// Through the door, as a caller with no idea what is held: a move only the deployed bundle declares, of an actor with
-/// no files, gets past the door and commits under that bundle.
+/// no files, gets past the door and commits under that bundle. The door's first listing is lost on its way to the bucket,
+/// as a fault of the network can lose one, and the caller asks again.
 fn at_the_door(run: &mut Run<Moves>) -> Result<(), Failure> {
     let begun = actor_of(STORED_APP, "begun-at-the-door");
     let body = move_body("Begin", &begun, "begun-once");
-    let since = run.checks.tally.ended.len();
-    run.sim.call(NODE, &begun, &body, &mut run.checks)?;
-    run.settle()?;
-    let mut waited = 0;
-    loop {
-        let ended: Vec<&Ended> = run.checks.tally.ended.iter().skip(since).collect();
-        let heard = ended.iter().find(|one| one.actor == begun).map(|one| one.reply.clone());
-        match heard {
-            Some(Ok(reply)) => {
-                return match MoveReply::from_bytes(&reply) {
-                    Ok(MoveReply::Applied { .. }) => Ok(()),
-                    other => run.fail(format!(
-                        "a move only {FROM_THE_STORE} declares was answered {other:?} at the door of an actor with no files"
-                    )),
-                };
+    run.sim.fail_listings(true);
+    for _ in 0..DOOR_ASKS {
+        let since = run.checks.tally.ended.len();
+        run.sim.call(NODE, &begun, &body, &mut run.checks)?;
+        run.sim.fail_listings(false);
+        run.settle()?;
+        let mut waited = 0;
+        let said = loop {
+            let ended: Vec<&Ended> = run.checks.tally.ended.iter().skip(since).collect();
+            let heard = ended.iter().find(|one| one.actor == begun).map(|one| one.reply.clone());
+            match heard {
+                Some(Ok(reply)) => {
+                    return match MoveReply::from_bytes(&reply) {
+                        Ok(MoveReply::Applied { .. }) => Ok(()),
+                        other => run.fail(format!(
+                            "a move only {FROM_THE_STORE} declares was answered {other:?} at the door of an actor with no files"
+                        )),
+                    };
+                }
+                Some(Err(said)) => break said,
+                None if waited < 30 => {
+                    waited += 1;
+                    run.pass(1_000)?;
+                }
+                None => return run.fail("a move at the door was never answered"),
             }
-            Some(Err(said)) => return run.fail(format!("a move at the door was told {said}")),
-            None if waited < 30 => {
-                waited += 1;
-                run.pass(1_000)?;
-            }
-            None => return run.fail("a move at the door was never answered"),
+        };
+        if said != NO_CONNECTION {
+            return run.fail(format!("a move at the door was told {said}"));
         }
     }
+    run.fail(format!(
+        "a move at the door was asked {DOOR_ASKS} times and no listing ended"
+    ))
 }
 
 fn script(run: &mut Run<Moves>) -> Result<(), Failure> {

@@ -5,14 +5,13 @@
 //! with a waker that does nothing, because the schedule decides when each one runs.
 use super::{Cluster, Step, replay};
 use serde::{Deserialize, Serialize};
-use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use temper_sdk::determinism::{Clock, Config, scope};
-use temperd_execution::actor::{Actor, Ctx, Timer};
+use temperd_execution::actor::{Actor, Ctx, Release, Shared, Timer};
 use temperd_execution::core::Stage;
 use temperd_execution::engine::{Done, Engine, Input as EngineInput, Output, Work};
 use temperd_execution::run::{self, Finished, Panicked};
@@ -56,8 +55,6 @@ pub enum Op {
     Spill,
     /// Choose what the activation hook does from now on. Saved like any other write.
     SetHook(HookMode),
-    /// The message's whole body, for an actor that is not the test actor.
-    Body(Vec<u8>),
     /// Set a timer. `setting` names this setting everywhere the audit looks.
     SetTimer {
         name: String,
@@ -72,6 +69,9 @@ pub enum Op {
     CancelTimer {
         name: String,
     },
+    /// What a type that writes no programs takes in place of one: the bytes of its message. See
+    /// [`SimActor::WRITES_PROGRAMS`].
+    Raw(Vec<u8>),
 }
 
 /// What a timer of the test actor carries.
@@ -98,12 +98,13 @@ struct Body {
     ops: Vec<Op>,
 }
 
-/// What a handler of the test actor returns.
+/// What a handler's reply tells the audit.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct ReplyBody {
-    view: Vec<u64>,
+pub struct ReplyBody {
+    /// The log as this handler saw it.
+    pub view: Vec<u64>,
     /// The instance's memory differed from what the database held.
-    mismatch: bool,
+    pub mismatch: bool,
 }
 
 const HOOK_KEY: &[u8] = b"hook/mode";
@@ -121,6 +122,110 @@ async fn outside_call() {
         }
     })
     .await;
+}
+
+/// What the simulator needs of an actor type beyond running it. A schedule speaks in programs and
+/// the audit in logs, so each type says what those are in its own bytes. Everything else about a
+/// run, from a future's polls to what the audit reads in the bucket, is the same for every type.
+pub trait SimActor: Actor + std::fmt::Debug {
+    /// Its handlers and timers do what a schedule's program says, so the audit can hold them to
+    /// it: a timer's payload is a `TimerPayload`, and a program names each message its handler
+    /// sends. A type whose handlers decide for themselves says no. A schedule then gives it its
+    /// message as one `Op::Raw`, the audit takes [`Self::sent_by`]'s word for who sent what, and
+    /// the cluster keeps [`Cluster::ends`] for whoever runs its nodes.
+    const WRITES_PROGRAMS: bool = true;
+    /// The audit holds this type to what holds for any actor, and to nothing it would have to read
+    /// from a message or a reply. A type that writes no programs but says who sent what is not this.
+    const OPAQUE: bool = false;
+    /// For a type that writes no programs: which message's handler sent this message. None for a
+    /// message a timer's firing sent, which no call stands behind.
+    #[must_use]
+    fn sent_by(out: u64, shared: &temperd_execution::actor::Shared) -> Option<u64> {
+        let _ = (out, shared);
+        None
+    }
+    /// The message that carries a schedule's program.
+    fn program_body(id: u64, ops: &[Op]) -> Vec<u8>;
+    /// The ID and the program in such a message.
+    fn read_program(body: &[u8]) -> Result<(u64, Vec<Op>), String>;
+    /// What this type's reply to such a message tells the audit.
+    fn read_reply(reply: &[u8]) -> Result<ReplyBody, String>;
+    /// The log this instance holds in memory, for the audit to compare with what is saved, if
+    /// this type holds one.
+    fn memory(&self) -> Option<&[u64]>;
+    /// The activation hook managed to write, which it must not be able to do.
+    fn hook_wrote(&self) -> bool;
+}
+
+/// Any actor, as the simulator runs it with nothing of its own to say. A type made by a crate that
+/// can't name this one, because it ships and this harness does not, comes here. The audit reads
+/// none of its messages, replies, payloads or memory, and holds it to what holds for any actor.
+pub struct Opaque<A>(pub A);
+
+impl<A> std::fmt::Debug for Opaque<A> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Opaque")
+    }
+}
+
+impl<A: Actor> Actor for Opaque<A> {
+    type Given = A::Given;
+    async fn activate(given: &Self::Given, ctx: &mut Ctx) -> Result<Self, String> {
+        A::activate(given, ctx).await.map(Self)
+    }
+    fn said_at_start(&self) -> Vec<u8> {
+        self.0.said_at_start()
+    }
+    async fn handle(
+        &mut self,
+        given: &Self::Given,
+        message: Vec<u8>,
+        ctx: &mut Ctx,
+    ) -> Result<Vec<u8>, String> {
+        self.0.handle(given, message, ctx).await
+    }
+    async fn on_timer(
+        &mut self,
+        given: &Self::Given,
+        ctx: &mut Ctx,
+        timer: Timer,
+    ) -> Result<(), String> {
+        self.0.on_timer(given, ctx, timer).await
+    }
+    async fn on_give_up(
+        &mut self,
+        given: &Self::Given,
+        ctx: &mut Ctx,
+        timer: Timer,
+    ) -> Result<(), String> {
+        self.0.on_give_up(given, ctx, timer).await
+    }
+    fn fire_pace(&self) -> Option<temperd_execution::FirePace> {
+        self.0.fire_pace()
+    }
+    fn release(shared: &Shared) -> Option<Arc<dyn Release>> {
+        A::release(shared)
+    }
+}
+
+impl<A: Actor> SimActor for Opaque<A> {
+    const WRITES_PROGRAMS: bool = false;
+    const OPAQUE: bool = true;
+    fn program_body(id: u64, ops: &[Op]) -> Vec<u8> {
+        program_body(id, ops)
+    }
+    fn read_program(_body: &[u8]) -> Result<(u64, Vec<Op>), String> {
+        Err("this actor's messages are its own".into())
+    }
+    fn read_reply(_reply: &[u8]) -> Result<ReplyBody, String> {
+        Err("this actor's replies are its own".into())
+    }
+    fn memory(&self) -> Option<&[u64]> {
+        None
+    }
+    fn hook_wrote(&self) -> bool {
+        false
+    }
 }
 
 /// The test actor. Its memory mirrors the log it saved, which is what lets the audit see
@@ -191,7 +296,7 @@ impl Actor for TestActor {
                 Op::WriteLog => self.log = ctx.with(|txn| replay::write_log(txn, id))?,
                 Op::Read => mismatch |= ctx.with(replay::read_log)? != self.log,
                 Op::Await => outside_call().await,
-                Op::Send { to, id } => ctx.send(to, id, program_body(id, &[Op::Write])),
+                Op::Send { to, id } => ctx.send(to, id, program_body(id, &[Op::Write]))?,
                 Op::Error => {
                     self.log.push(id);
                     return Err(format!("handler {id} failed"));
@@ -212,12 +317,31 @@ impl Actor for TestActor {
                     let bytes = serde_json::to_vec(&mode).map_err(|e| e.to_string())?;
                     ctx.put(HOOK_KEY, &bytes)?;
                 }
-                Op::Body(_) => return Err("the test actor takes programs".into()),
                 Op::SetTimer { .. } | Op::CancelTimer { .. } => set_or_cancel(ctx, &op)?,
+                Op::Raw(_) => return Err("the test actor runs programs, not bytes".into()),
             }
         }
         let view = ctx.with(replay::read_log)?;
         serde_json::to_vec(&ReplyBody { view, mismatch }).map_err(|e| e.to_string())
+    }
+}
+
+impl SimActor for TestActor {
+    fn program_body(id: u64, ops: &[Op]) -> Vec<u8> {
+        program_body(id, ops)
+    }
+    fn read_program(body: &[u8]) -> Result<(u64, Vec<Op>), String> {
+        let Body { id, ops } = serde_json::from_slice(body).map_err(|e| e.to_string())?;
+        Ok((id, ops))
+    }
+    fn read_reply(reply: &[u8]) -> Result<ReplyBody, String> {
+        serde_json::from_slice(reply).map_err(|e| e.to_string())
+    }
+    fn memory(&self) -> Option<&[u64]> {
+        Some(&self.log)
+    }
+    fn hook_wrote(&self) -> bool {
+        self.hook_wrote
     }
 }
 
@@ -259,28 +383,10 @@ fn note_replaced(ctx: &mut Ctx, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// This instance, if it is the test actor. Only it can tell the audit what it holds.
-fn test_actor<A: Actor>(instance: &A) -> Option<&TestActor> {
-    (instance as &dyn Any).downcast_ref()
-}
-/// The harness is running the test actor, whose messages and rows the audit can read.
-pub(super) fn is_test_actor<A: Actor>() -> bool {
-    TypeId::of::<A>() == TypeId::of::<TestActor>()
-}
-/// The ID and the program in a message for the test actor.
-pub(super) fn read_body(body: &[u8]) -> Result<(u64, Vec<Op>), String> {
-    let Body { id, ops } = serde_json::from_slice(body).map_err(|e| e.to_string())?;
-    Ok((id, ops))
-}
-/// The history a handler of the test actor returned.
-pub(super) fn read_reply(body: &[u8]) -> Result<Vec<u64>, String> {
-    let reply: ReplyBody = serde_json::from_slice(body).map_err(|e| e.to_string())?;
-    Ok(reply.view)
-}
 /// A message for the test actor.
 #[must_use]
 pub fn program_body(id: u64, ops: &[Op]) -> Vec<u8> {
-    if let [Op::Body(body)] = ops {
+    if let [Op::Raw(body)] = ops {
         return body.clone();
     }
     serde_json::to_vec(&Body {
@@ -380,7 +486,7 @@ impl ExecTuning {
 type Handler<A> = Pin<Box<dyn Future<Output = Result<Finished<A>, Panicked>> + Send>>;
 type Hook<A> = Pin<Box<dyn Future<Output = Result<Result<A, String>, Panicked>> + Send>>;
 
-enum TaskBody<A> {
+enum TaskBody<A: SimActor> {
     Handler {
         /// None for a timer's firing.
         message: Option<u64>,
@@ -393,7 +499,7 @@ enum TaskBody<A> {
 }
 
 /// A live future.
-struct Task<A> {
+struct Task<A: SimActor> {
     actor: String,
     activation: Activation,
     slot: Arc<Slot>,
@@ -405,7 +511,7 @@ struct Task<A> {
     cancelled: bool,
     polls: u64,
 }
-impl<A> std::fmt::Debug for Task<A> {
+impl<A: SimActor> std::fmt::Debug for Task<A> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Task")
             .field("actor", &self.actor)
@@ -497,7 +603,8 @@ struct Finishing {
 }
 
 /// One node's executor state. It dies with the node.
-pub(super) struct Exec<A> {
+#[derive(Debug)]
+pub(super) struct Exec<A: SimActor> {
     tasks: BTreeMap<u64, Task<A>>,
     jobs: BTreeMap<u64, Job>,
     /// Results waiting to reach the engine, in order for each piece of work.
@@ -516,6 +623,8 @@ pub(super) struct Exec<A> {
     sent_from: BTreeSet<String>,
     /// How many times each actor's load has failed here.
     failed_loads: BTreeMap<String, u64>,
+    /// With a router, the message each of Execution's names stands for here.
+    pub(super) names: BTreeMap<u64, u64>,
     /// The entries each ticket retires when it passes its check.
     retiring: BTreeMap<u64, Vec<String>>,
     /// The entry each run took a name for.
@@ -529,10 +638,8 @@ pub(super) struct Exec<A> {
     nothing_due: BTreeSet<u64>,
     /// Library runs out, for what they did at their commit.
     library: BTreeMap<u64, LibraryRun>,
-    /// With a router, the message each of Execution's names stands for here.
-    pub(super) names: BTreeMap<u64, u64>,
 }
-impl<A> Default for Exec<A> {
+impl<A: SimActor> Default for Exec<A> {
     fn default() -> Self {
         Self {
             tasks: BTreeMap::new(),
@@ -556,15 +663,7 @@ impl<A> Default for Exec<A> {
         }
     }
 }
-impl<A> std::fmt::Debug for Exec<A> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Exec")
-            .field("tasks", &self.tasks)
-            .field("jobs", &self.jobs)
-            .finish_non_exhaustive()
-    }
-}
-impl<A> Exec<A> {
+impl<A: SimActor> Exec<A> {
     fn report(&mut self, work: u64, done: Done) {
         self.reports.entry(work).or_default().push_back(done);
     }
@@ -621,7 +720,7 @@ pub struct Outstanding {
     pub reports: Vec<u64>,
 }
 
-impl<A: Actor> Cluster<A> {
+impl<A: SimActor> Cluster<A> {
     // ---- What a schedule can look at ----
 
     /// The work a node's executor has not finished.
@@ -644,6 +743,10 @@ impl<A: Actor> Cluster<A> {
     #[must_use]
     pub fn engine(&self, node: u64) -> Option<&Engine> {
         self.nodes.get(&node)?.node.engine()
+    }
+    #[must_use]
+    pub fn router(&self, node: u64) -> Option<&temperd_messaging::router::Router> {
+        self.nodes.get(&node)?.node.router()
     }
     /// The handler or hook future for a piece of work belongs to this message.
     #[must_use]
@@ -726,7 +829,7 @@ impl<A: Actor> Cluster<A> {
             EngineInput::Receive(Message {
                 id,
                 actor,
-                body: program_body(id, program),
+                body: A::program_body(id, program),
                 limit_ms,
                 may_wait_for_room: true,
             }),
@@ -852,6 +955,11 @@ impl<A: Actor> Cluster<A> {
     /// The actor this future is for.
     #[must_use]
     pub fn task_actor(&self, node: u64, work: u64) -> Option<String> {
+        self.task_actor_name(node, work)
+    }
+    /// The actor a live future belongs to, by upstream's name for it.
+    #[must_use]
+    pub fn task_actor_name(&self, node: u64, work: u64) -> Option<String> {
         Some(self.nodes.get(&node)?.exec.tasks.get(&work)?.actor.clone())
     }
     /// It runs or is about to, with neither its thread held nor an outside call to wait on.
@@ -1545,10 +1653,15 @@ impl<A: Actor> Cluster<A> {
                 Output::WakeRefused { .. } => {
                     self.coverage.insert("a wake was refused");
                 }
-                Output::WakeMoved { actor, node: to } => {
+                Output::WakeMoved {
+                    actor, node: to, ..
+                } => {
                     self.coverage
                         .insert("a wake was routed to the actor's owner");
                     self.wake_routes.insert(actor, to);
+                }
+                Output::WakeTaken { .. } => {
+                    self.coverage.insert("a wake reached a loaded actor");
                 }
                 Output::EntryTaken { work, key } => {
                     let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
@@ -1572,19 +1685,29 @@ impl<A: Actor> Cluster<A> {
             RefuseReason::LoadFailed => "a message refused by a failed hook",
             RefuseReason::Overloaded => "a message refused as overloaded",
             RefuseReason::OutOfFiles => "a message refused for lack of files",
+            RefuseReason::WrongRelease => "a message refused for a release that lacks it",
+            RefuseReason::CannotRun => "a message refused by a node that cannot run it",
         };
         self.coverage.insert(path);
+        if let Some(sent) = self.sends.sent.get_mut(&message) {
+            sent.refusals.push(reason.clone());
+        }
         self.audit.refused(message)
     }
     fn delivered(&mut self, node: u64, from: &str, message: Outgoing) -> Result<(), String> {
         self.coverage.insert("a send left with its change");
-        if self.audit.opaque {
+        if A::OPAQUE {
             let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
             let (process, runs) = (h.node.process(), h.exec.sent_by.get_mut(&message.id));
             self.audit
                 .delivered_opaque(process, from, message.id, runs)?;
+            self.audit.delivered(node, from, message.id)?;
+        } else if A::WRITES_PROGRAMS {
+            self.audit.delivered(node, from, message.id)?;
+        } else if let Some(by) = A::sent_by(message.id, &self.shared) {
+            self.audit.sends(message.id, by);
+            self.audit.delivered(node, from, message.id)?;
         }
-        self.audit.delivered(node, from, message.id)?;
         let routed = self
             .nodes
             .get(&node)
@@ -1624,12 +1747,16 @@ impl<A: Actor> Cluster<A> {
                 let actor = activation.actor.clone();
                 match h.local.slot(&actor) {
                     Ok(slot) => {
+                        let now_ms = h.now().wall_ms;
+                        let shared = h.shared.clone();
                         let future = Box::pin(run::activate::<A>(
                             h.given.clone(),
                             Ctx::hook(
                                 actor.clone(),
                                 activation.epoch,
                                 slot.clone(),
+                                now_ms,
+                                shared,
                                 h.board.clone(),
                             ),
                         ));
@@ -1805,16 +1932,21 @@ impl<A: Actor> Cluster<A> {
         self.audit_turns_message(node, &actor)?;
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         // What the audit needs before the handler can change anything.
-        let saved = slot.call(true, replay::read_log)?;
+        let saved = if A::WRITES_PROGRAMS {
+            slot.call(true, replay::read_log)?
+        } else {
+            vec![]
+        };
         let instance = h.exec.instances.remove(&actor);
         let live = h
             .exec
             .tasks
             .values()
             .any(|t| t.actor == actor && matches!(t.body, TaskBody::Handler { .. }));
+        // An instance of a type that holds no log has nothing to differ from what is saved.
         let memory = instance
             .as_ref()
-            .map(|i| test_actor(i).map_or_else(|| saved.clone(), |test| test.log.clone()));
+            .map(|i| i.memory().map_or_else(|| saved.clone(), <[u64]>::to_vec));
         self.audit
             .handler_started(id, live, memory.as_deref(), &saved)?;
         self.coverage.insert("a handler started");
@@ -1849,6 +1981,8 @@ impl<A: Actor> Cluster<A> {
             actor.clone(),
             activation.epoch,
             slot.clone(),
+            h.now().wall_ms,
+            h.shared.clone(),
             h.board.clone(),
         );
         let future = Box::pin(run::start(instance, h.given.clone(), message.body, ctx));
@@ -1968,10 +2102,13 @@ impl<A: Actor> Cluster<A> {
                     instance,
                     h.given.clone(),
                     row.clone(),
+                    // The time that made this timer due, as production gives it.
                     Ctx::handler(
                         actor.clone(),
                         activation.epoch,
                         slot.clone(),
+                        now_ms,
+                        h.shared.clone(),
                         h.board.clone(),
                     ),
                 ));
@@ -2061,11 +2198,10 @@ impl<A: Actor> Cluster<A> {
         // A wake takes no mailbox place, and nor does a timer.
         for actor in core.actors() {
             let waiting = core.view(actor).map_or_else(Vec::new, |v| v.mailbox);
-            // With a router, a mailbox holds Execution's own names for messages.
-            let client_id = |id: u64| h.exec.names.get(&id).copied().unwrap_or(id);
+            let caller_of = |id: &u64| *h.exec.names.get(id).unwrap_or(id);
             if let Some(id) = waiting
                 .iter()
-                .find(|id| !self.audit.opaque && self.audit.call(client_id(**id)).is_none())
+                .find(|id| !A::OPAQUE && self.audit.call(caller_of(id)).is_none())
             {
                 violations.push(format!(
                     "{actor}'s mailbox holds {id}, which no caller sent"
@@ -2178,7 +2314,7 @@ enum PollOutput<A> {
     Hook(Result<Result<A, String>, Panicked>),
 }
 
-fn drop_cancelled<A>(exec: &mut Exec<A>, work: u64, task: Task<A>) {
+fn drop_cancelled<A: SimActor>(exec: &mut Exec<A>, work: u64, task: Task<A>) {
     match task.body {
         TaskBody::Handler {
             message, future, ..
@@ -2219,7 +2355,7 @@ fn drop_cancelled<A>(exec: &mut Exec<A>, work: u64, task: Task<A>) {
 }
 
 /// A handler's future finished. Returns what the audit should hear about.
-fn finish_handler<A: Actor>(
+fn finish_handler<A: SimActor>(
     exec: &mut Exec<A>,
     work: u64,
     task: Task<A>,
@@ -2250,8 +2386,8 @@ fn finish_handler<A: Actor>(
             }
             change = ctx.take_change();
             exec.parked.insert(work, (task.actor, instance));
-            if let Some(message) = message.filter(|_| is_test_actor::<A>()) {
-                match serde_json::from_slice::<ReplyBody>(&reply) {
+            if let Some(message) = message.filter(|_| !A::OPAQUE) {
+                match A::read_reply(&reply) {
                     Ok(body) => {
                         if body.mismatch {
                             violation = Some(format!(
@@ -2260,7 +2396,7 @@ fn finish_handler<A: Actor>(
                         }
                         exec.views.insert(message, body.view);
                     }
-                    Err(e) => violation = Some(e.to_string()),
+                    Err(e) => violation = Some(e),
                 }
             }
             (RunResult::Ok(reply), sends)
@@ -2282,7 +2418,7 @@ fn finish_handler<A: Actor>(
 }
 
 /// An activation hook's future finished. Returns what the audit should hear about.
-fn finish_hook<A: Actor>(
+fn finish_hook<A: SimActor>(
     exec: &mut Exec<A>,
     work: u64,
     task: Task<A>,
@@ -2291,7 +2427,7 @@ fn finish_hook<A: Actor>(
     let activation = task.activation;
     match output {
         Ok(Ok(instance)) => {
-            let wrote = test_actor(&instance).is_some_and(|test| test.hook_wrote);
+            let wrote = instance.hook_wrote();
             match run::read_change(&task.slot) {
                 Ok(change) => {
                     let said = instance.said_at_start();

@@ -8,8 +8,13 @@ use crate::{
     Config, Local, NeverRan, SendError, WireId,
     wire::{Answer, Copied, Envelope, Refusal, answer, envelope},
 };
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use temperd_execution::{Message, MessageId, Outcome, RefuseReason, parse_entry_key};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    sync::Arc,
+};
+use temperd_execution::{
+    Message, MessageId, Outcome, RefuseReason, actor::Release, parse_entry_key_of,
+};
 use temperd_ownership::{
     GiveUpResult, Lease, Now, Owner, Process, Request, RequestId, lease_key, owner_key,
     store::{Operation, Response},
@@ -41,12 +46,26 @@ pub enum Event {
         retry_ms: Option<u64>,
         local: Local,
     },
-    /// A scan found this entry due, for an actor Execution does not have ready here. The wake goes
-    /// where a message for the actor would go, and nobody waits to hear how it ended.
+    /// A scan found a wake entry due for an actor not loaded here. A wake takes the send loop, with
+    /// placement, and has no caller, no budget and no wait for room. The next scan does the retrying.
     Wake {
         actor: String,
         entry: String,
         local: Local,
+    },
+    /// A wake this node handed over has reached its actor, loaded or claimed here.
+    WakeTaken {
+        actor: String,
+    },
+    /// A wake this node handed over could not load its actor.
+    WakeRefused {
+        actor: String,
+    },
+    /// A wake this node handed over found the actor's record naming another node.
+    WakeMoved {
+        actor: String,
+        node: u64,
+        address: String,
     },
     Timer,
     /// A bucket read for a lookup or for the leases finished.
@@ -121,13 +140,15 @@ pub enum Effect {
     },
     /// Hand a message to Execution.
     Receive(Message),
-    /// Hand a wake to Execution, whose load answers nobody. So `Router`, which can see whether this
-    /// node admits anything, answers with [`Event::Reply`] or [`Event::Refuse`] under this name. A
-    /// reply says only that the wake got here, since Execution may yet refuse the load.
+    /// Hand a wake to this node's timers, which load the actor if they need to.
     Wake {
-        message: MessageId,
         actor: String,
         entry: String,
+    },
+    /// How a wake ended. Any ending but a loaded actor drops it, and a later scan sends it again.
+    WakeEnded {
+        actor: String,
+        result: Result<Vec<u8>, SendError>,
     },
     /// This wake met a peer's waiting limit and never left this node, so the scan need not back off.
     WakeNotSent {
@@ -209,40 +230,12 @@ impl Stage {
     }
 }
 
-/// What a send carries, and what an arrival holds until Execution can take it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Payload {
-    Body(Vec<u8>),
-    /// A wake's entry. It ends as soon as Execution has it, with no handler's reply to wait for.
-    Wake(String),
-}
-
-impl Payload {
-    fn kind(&self) -> envelope::Kind {
-        match self {
-            Self::Body(body) => envelope::Kind::Body(body.clone()),
-            Self::Wake(entry) => envelope::Kind::Wake(entry.clone().into_bytes()),
-        }
-    }
-    /// What arrived, if it is something this build runs. An entry that names another actor, or no
-    /// entry at all, is not, because a wake's cleanup deletes any key it names but the actor's current.
-    fn arrived(kind: Option<envelope::Kind>, actor: &str) -> Option<Self> {
-        match kind? {
-            envelope::Kind::Body(body) => Some(Self::Body(body)),
-            envelope::Kind::Wake(entry) => String::from_utf8(entry)
-                .ok()
-                .filter(|entry| parse_entry_key(entry).is_some_and(|name| name.actor == actor))
-                .map(Self::Wake),
-        }
-    }
-}
-
 /// A send in progress.
 #[derive(Debug)]
 struct Send {
     call: u64,
     actor: String,
-    payload: Payload,
+    body: Vec<u8>,
     limit_ms: Option<u64>,
     wait_until_ms: Option<u64>,
     has_caller: bool,
@@ -250,6 +243,8 @@ struct Send {
     budget_until_ms: Option<u64>,
     /// The client asked for this budget through the retry helper.
     helper: bool,
+    /// This carries a wake, and `body` holds the entry's key.
+    wake: bool,
     next_delay_ms: u64,
     stage: Stage,
     target: Option<Target>,
@@ -265,6 +260,14 @@ struct Send {
     looked: bool,
     /// Execution has a slot for the actor, so the message needs no lookup.
     held_here: bool,
+    /// This node has no such actor type or is shutting down, and the send went straight to the picker with no further refusal.
+    skipped_here: bool,
+    /// This node refused this send as shutting down, so a free actor has to go to another node.
+    leaving: bool,
+    /// Nodes that refused this send because they cannot run it, since its last wait.
+    cannot: BTreeSet<u64>,
+    /// Nodes that refused this send for lack of room.
+    full: BTreeSet<u64>,
 }
 
 /// What a test can see of a send.
@@ -299,9 +302,11 @@ enum ArrivalStage {
 struct Arrival {
     origin: Origin,
     actor: String,
-    payload: Payload,
+    body: Vec<u8>,
     limit_ms: Option<u64>,
     may_wait: bool,
+    /// This carries a wake, and `body` holds the entry's key.
+    wake: bool,
     stage: ArrivalStage,
 }
 
@@ -325,6 +330,26 @@ struct Lookup {
 struct Giving {
     first: MessageId,
     later: Vec<MessageId>,
+    /// What the first message hears once the record names nobody.
+    reason: RefuseReason,
+}
+
+/// What this node's release lacks for a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lack {
+    ActorType,
+    Message,
+}
+
+/// What the picker found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Pick {
+    /// The capable node showing the most room.
+    Room(Target),
+    /// Capable nodes exist. None shows room, or each has refused for lack of it, so the message may wait on this one.
+    NoRoom(Target),
+    /// No node can run this, as far as this copy of the leases shows.
+    NoNode,
 }
 
 #[derive(Debug)]
@@ -348,6 +373,7 @@ struct Shown {
     address: String,
     loaded: usize,
     expires_ms: u64,
+    actor_types: Vec<String>,
 }
 
 /// Counts a storm reads. Nothing in the core acts on them.
@@ -373,6 +399,8 @@ pub struct Counts {
 pub struct Messaging {
     process: Process,
     config: Config,
+    /// What this node's release can run. None says nothing, and every message goes through.
+    release: Option<Arc<dyn Release>>,
     next_sequence: u64,
     next_read: u64,
     next_message: MessageId,
@@ -391,6 +419,9 @@ pub struct Messaging {
     /// Messages waiting for a fresh `Local`, with what the lookup said.
     asking: BTreeMap<String, Vec<(MessageId, Option<OwnRecord>)>>,
     giving: BTreeMap<String, Giving>,
+    /// Wakes handed over and waiting to hear how they ended, by actor. Timers and Execution speak of
+    /// the actor and not of one wake, so what they say answers every wake for it.
+    wakes: BTreeMap<String, Vec<MessageId>>,
     leases: Vec<Shown>,
     leases_until_ms: u64,
     leases_reading: bool,
@@ -409,6 +440,7 @@ impl Messaging {
         Self {
             process,
             config,
+            release: None,
             next_sequence: 0,
             next_read: 0,
             next_message: 0,
@@ -425,6 +457,7 @@ impl Messaging {
             held: 0,
             asking: BTreeMap::new(),
             giving: BTreeMap::new(),
+            wakes: BTreeMap::new(),
             leases: vec![],
             leases_until_ms: 0,
             leases_reading: false,
@@ -448,6 +481,21 @@ impl Messaging {
             out: vec![],
         }
     }
+    /// What this node's release can run, from now on.
+    pub fn set_release(&mut self, release: Arc<dyn Release>) {
+        self.release = Some(release);
+    }
+    /// What this node's release lacks for a message. It reads the address and the message's name.
+    fn lacks(&self, actor: &str, body: &[u8], wake: bool) -> Option<Lack> {
+        let release = self.release.as_ref()?;
+        if !release.runs(actor) {
+            Some(Lack::ActorType)
+        } else if !wake && !release.knows(actor, body) {
+            Some(Lack::Message)
+        } else {
+            None
+        }
+    }
     /// The rare branches this core has taken.
     pub fn probes(&self) -> impl Iterator<Item = Probe> + '_ {
         self.reached.iter()
@@ -459,9 +507,9 @@ impl Messaging {
     }
     /// The wakes on their way from this node, each by its actor and its entry.
     pub fn wakes_out(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.sends.values().filter_map(|send| match &send.payload {
-            Payload::Wake(entry) => Some((send.actor.as_str(), entry.as_str())),
-            Payload::Body(_) => None,
+        self.sends.values().filter_map(|send| {
+            let entry = send.wake.then(|| std::str::from_utf8(&send.body).ok())??;
+            Some((send.actor.as_str(), entry))
         })
     }
     #[must_use]
@@ -541,33 +589,28 @@ impl Messaging {
                 retry_ms,
                 local,
             } => self.send(
-                now,
-                call,
-                actor,
-                Payload::Body(body),
-                limit_ms,
-                wait_ms,
-                has_caller,
-                retry_ms,
-                local,
+                now, call, actor, body, limit_ms, wait_ms, has_caller, retry_ms, local,
             ),
-            // A stopped node has nobody to send for, and the entry is still in the bucket.
             Event::Wake {
                 actor,
                 entry,
                 local,
-            } if !self.stopped => self.send(
-                now,
-                0,
+            } => self.wake(now, actor, entry, local),
+            Event::WakeTaken { actor } => self.wake_answer(now, &actor, &Answer::wake_taken()),
+            // Nothing ran, and the record may say something else by now.
+            Event::WakeRefused { actor } => {
+                self.reached.hit(Probe::WakeRefused);
+                self.wake_answer(now, &actor, &(&RefuseReason::Fenced).into());
+            }
+            Event::WakeMoved {
                 actor,
-                Payload::Wake(entry),
-                None,
-                None,
-                false,
-                None,
-                local,
-            ),
-            Event::Wake { .. } => {}
+                node,
+                address,
+            } => {
+                self.reached.hit(Probe::WakeMoved);
+                let reason = RefuseReason::Moved { node, address };
+                self.wake_answer(now, &actor, &(&reason).into());
+            }
             Event::Timer => self.timer(now),
             Event::Completed(id, response) => self.completed(now, id, response),
             Event::GaveUp { actor, result } => self.gave_up(now, &actor, result),
@@ -597,7 +640,7 @@ impl Messaging {
                     self.answer(now, a.origin, (&reason).into());
                 }
             }
-            Event::Stop => self.stop(),
+            Event::Stop => self.stop(now),
         }
         std::mem::take(&mut self.out)
     }
@@ -610,7 +653,7 @@ impl Messaging {
         now: Now,
         call: u64,
         actor: String,
-        payload: Payload,
+        body: Vec<u8>,
         limit_ms: Option<u64>,
         wait_ms: Option<u64>,
         has_caller: bool,
@@ -630,7 +673,7 @@ impl Messaging {
             }
             return;
         }
-        if matches!(&payload, Payload::Body(body) if body.len() > self.config.max_message_bytes) {
+        if body.len() > self.config.max_message_bytes {
             self.reached.hit(Probe::SendTooLarge);
             self.out.push(Effect::Finish {
                 call,
@@ -646,42 +689,92 @@ impl Messaging {
             .checked_add(1)
             .expect("message sequence exhausted");
         let sequence = self.next_sequence;
-        // A send with no waiter has the budget, and a client can ask for one through the helper. A
-        // wake has none: whatever would make it wait ends it, and the scan's backoff is its retry.
-        let budget_ms = match payload {
-            Payload::Body(_) => retry_ms.or((!has_caller).then_some(self.config.handler_budget_ms)),
-            Payload::Wake(_) => None,
+        // A send with no waiter has the budget, and a client can ask for one through the helper.
+        let budget_ms = retry_ms.or((!has_caller).then_some(self.config.handler_budget_ms));
+        let send = Send {
+            call,
+            actor,
+            body,
+            limit_ms,
+            wait_until_ms: wait_ms.map(|w| now.mono_ms.saturating_add(w)),
+            has_caller,
+            budget_until_ms: budget_ms.map(|b| now.mono_ms.saturating_add(b)),
+            helper: retry_ms.is_some(),
+            wake: false,
+            next_delay_ms: self.config.first_delay_ms,
+            stage: Stage::Resolving,
+            target: None,
+            attempts: 0,
+            refusals: 0,
+            retries: 0,
+            opens: 0,
+            failed_at: None,
+            may_wait: false,
+            own: None,
+            looked: false,
+            held_here: local.holds,
+            skipped_here: false,
+            leaving: false,
+            cannot: BTreeSet::new(),
+            full: BTreeSet::new(),
         };
-        let target = if local.holds {
+        self.begin(now, sequence, send);
+    }
+    /// A wake is a small frame of the node's own, so the limit on a message's size does not apply.
+    fn wake(&mut self, now: Now, actor: String, entry: String, local: Local) {
+        if self.stopped {
+            self.reached.hit(Probe::SendWhileStopped);
+            self.out.push(Effect::WakeEnded {
+                actor,
+                result: Err(SendError::NeverRan(NeverRan::Refused(
+                    RefuseReason::ShuttingDown,
+                ))),
+            });
+            return;
+        }
+        self.next_sequence = self
+            .next_sequence
+            .checked_add(1)
+            .expect("message sequence exhausted");
+        let sequence = self.next_sequence;
+        let send = Send {
+            call: 0,
+            actor,
+            body: entry.into_bytes(),
+            limit_ms: None,
+            wait_until_ms: None,
+            has_caller: false,
+            budget_until_ms: None,
+            helper: false,
+            wake: true,
+            next_delay_ms: self.config.first_delay_ms,
+            stage: Stage::Resolving,
+            target: None,
+            attempts: 0,
+            refusals: 0,
+            retries: 0,
+            opens: 0,
+            failed_at: None,
+            may_wait: false,
+            own: None,
+            looked: false,
+            held_here: local.holds,
+            skipped_here: false,
+            leaving: false,
+            cannot: BTreeSet::new(),
+            full: BTreeSet::new(),
+        };
+        self.begin(now, sequence, send);
+    }
+    fn begin(&mut self, now: Now, sequence: u64, mut send: Send) {
+        let actor = send.actor.clone();
+        let target = if send.held_here {
             Some(Target::Here)
         } else {
             self.routes.get(&actor).cloned()
         };
-        self.sends.insert(
-            sequence,
-            Send {
-                call,
-                actor: actor.clone(),
-                payload,
-                limit_ms,
-                wait_until_ms: wait_ms.map(|w| now.mono_ms.saturating_add(w)),
-                has_caller,
-                budget_until_ms: budget_ms.map(|b| now.mono_ms.saturating_add(b)),
-                helper: retry_ms.is_some(),
-                next_delay_ms: self.config.first_delay_ms,
-                stage: Stage::Resolving,
-                target: target.clone(),
-                attempts: 0,
-                refusals: 0,
-                retries: 0,
-                opens: 0,
-                failed_at: None,
-                may_wait: false,
-                own: None,
-                looked: false,
-                held_here: local.holds,
-            },
-        );
+        send.target.clone_from(&target);
+        self.sends.insert(sequence, send);
         if target.is_some() {
             self.go(now, sequence);
         } else {
@@ -706,27 +799,28 @@ impl Messaging {
                 let waiting = self.peer_waiting.get(&node).copied().unwrap_or(0);
                 // A wake can wait for a later scan, and a caller cannot. So wakes stop at half, and a
                 // backlog of them leaves callers the other half.
-                let limit = match y.payload {
-                    Payload::Body(_) => self.config.peer_waiting_limit,
-                    Payload::Wake(_) => self.config.peer_waiting_limit.div_ceil(2),
+                let limit = if y.wake {
+                    self.config.peer_waiting_limit.div_ceil(2)
+                } else {
+                    self.config.peer_waiting_limit
                 };
                 if waiting >= limit {
                     self.counts.over_peer_limit += 1;
                     self.reached.hit(Probe::PeerLimitReached);
-                    if let Payload::Wake(entry) = &y.payload {
-                        let entry = entry.clone();
+                    if y.wake {
+                        let entry = String::from_utf8_lossy(&y.body).into_owned();
                         self.out.push(Effect::WakeNotSent { entry });
                     }
                     self.finish(sequence, Err(SendError::NeverRan(NeverRan::TooManyWaiting)));
                     return;
                 }
-                self.addresses.insert(node, address.clone());
                 match self.conns.get(&node) {
                     Some(Conn::Open) => self.transmit(sequence, node, address),
                     Some(Conn::Opening { .. }) => {
                         self.set_stage(sequence, Stage::Opening { peer: node });
                     }
                     None => {
+                        self.addresses.insert(node, address.clone());
                         self.conns.insert(
                             node,
                             Conn::Opening {
@@ -775,7 +869,11 @@ impl Messaging {
             wants_reply: true,
             limit_ms: y.limit_ms,
             may_wait_for_room: y.may_wait,
-            kind: Some(y.payload.kind()),
+            kind: Some(if y.wake {
+                envelope::Kind::Wake(y.body.clone())
+            } else {
+                envelope::Kind::Body(y.body.clone())
+            }),
             attempt: y.attempts,
         }
     }
@@ -810,8 +908,13 @@ impl Messaging {
         let held_here = std::mem::take(&mut y.held_here);
         let looked = std::mem::take(&mut y.looked);
         let own = y.own.take();
-        let (actor, payload, limit_ms, may_wait) =
-            (y.actor.clone(), y.payload.clone(), y.limit_ms, y.may_wait);
+        let (actor, body, limit_ms, may_wait, wake) = (
+            y.actor.clone(),
+            y.body.clone(),
+            y.limit_ms,
+            y.may_wait,
+            y.wake,
+        );
         self.set_stage(
             sequence,
             Stage::Waiting {
@@ -821,13 +924,20 @@ impl Messaging {
         let id = self.new_arrival(
             Origin::Here(sequence),
             actor.clone(),
-            payload,
+            body,
             limit_ms,
             may_wait,
+            wake,
         );
+        let lacks = self
+            .arrivals
+            .get(&id)
+            .and_then(|a| self.lacks(&actor, &a.body, wake));
         if self.giving.contains_key(&actor) {
             self.hold_behind_write(now, &actor, id);
-        } else if held_here || may_wait {
+        } else if held_here {
+            self.hand_over_held(now, id, lacks);
+        } else if may_wait && lacks.is_none() {
             self.hand_over(id);
         } else if looked {
             self.ask_local(&actor, id, own);
@@ -842,13 +952,16 @@ impl Messaging {
             return;
         };
         self.left_peer(&y.stage);
-        // Nobody waits for a wake, and it can be lost: its entry is still in the bucket.
-        if matches!(y.payload, Payload::Wake(_)) {
+        if y.wake {
             if result.is_err() {
                 self.counts.wakes_ended += 1;
             } else {
                 self.counts.wakes_delivered += 1;
             }
+            self.out.push(Effect::WakeEnded {
+                actor: y.actor,
+                result,
+            });
             return;
         }
         if !y.has_caller && result.is_err() {
@@ -997,11 +1110,49 @@ impl Messaging {
         }
     }
     fn send_found(&mut self, now: Now, sequence: u64, found: &Found) {
+        let Some(actor) = self.sends.get(&sequence).map(|y| y.actor.clone()) else {
+            return;
+        };
+        let runs_here = self.lacks(&actor, &[], true).is_none();
         let Some(y) = self.sends.get_mut(&sequence) else {
             return;
         };
-        let actor = y.actor.clone();
         let target = match found {
+            // Nothing names this node, so it has nothing to give up and no reason to spend a refusal on itself.
+            Found::Free { own: None } if !runs_here || y.leaving => {
+                self.reached.hit(if y.leaving {
+                    Probe::LeftStoppingNode
+                } else {
+                    Probe::SkippedOwnNode
+                });
+                y.skipped_here = true;
+                y.cannot.insert(self.process.node);
+                self.routes.remove(&actor);
+                // A node it could not open is no use to this send, and nothing else stops it picking that node for ever.
+                if let Some(failed) = y.failed_at.take() {
+                    y.cannot.insert(failed);
+                }
+                if y.opens >= self.config.open_limit {
+                    self.reached.hit(Probe::FailedOpenSameAnswer);
+                    if Self::ends_now(y) {
+                        self.reached.hit(Probe::FailedOpenEndedSend);
+                        self.finish(sequence, Err(SendError::NeverRan(NeverRan::NoConnection)));
+                    } else {
+                        y.cannot.clear();
+                        y.target = None;
+                        self.wait_or_end(now, sequence);
+                    }
+                    return;
+                }
+                self.set_stage(
+                    sequence,
+                    Stage::Placing {
+                        refused: Target::Here,
+                    },
+                );
+                self.place(now);
+                return;
+            }
             Found::Named { node, address } => Target::Peer {
                 node: *node,
                 address: address.clone(),
@@ -1036,6 +1187,15 @@ impl Messaging {
             self.finish(sequence, Err(SendError::NeverRan(NeverRan::NoConnection)));
             return;
         }
+        // The lease names another address than the open connection reaches, so that connection is to an older process. Only a
+        // lookup says so, because a route or a copy of the leases can be older than the connection.
+        if let Target::Peer { node, address } = &target
+            && self.conns.get(node) == Some(&Conn::Open)
+            && self.addresses.get(node) != Some(address)
+        {
+            self.reached.hit(Probe::AddressChanged);
+            self.broke(now, *node);
+        }
         match target {
             Target::Peer { .. } => {
                 self.routes.insert(actor, target);
@@ -1058,15 +1218,17 @@ impl Messaging {
 
     fn opened(&mut self, _now: Now, peer: u64) {
         self.conns.insert(peer, Conn::Open);
-        let address = self.addresses.get(&peer).cloned().unwrap_or_default();
-        let opening: Vec<u64> = self
+        let opening: Vec<(u64, String)> = self
             .sends
             .iter()
             .filter(|(_, y)| y.stage == Stage::Opening { peer })
-            .map(|(sequence, _)| *sequence)
+            .filter_map(|(sequence, y)| match &y.target {
+                Some(Target::Peer { address, .. }) => Some((*sequence, address.clone())),
+                _ => None,
+            })
             .collect();
-        for sequence in opening {
-            self.transmit(sequence, peer, address.clone());
+        for (sequence, address) in opening {
+            self.transmit(sequence, peer, address);
         }
     }
     /// Nothing left on this connection, which is a proof. The route goes, and one fresh lookup
@@ -1178,6 +1340,8 @@ impl Messaging {
             }
             RefuseReason::AtCapacity => {
                 y.refusals += 1;
+                y.full
+                    .insert(refused_target.node().unwrap_or(self.process.node));
                 self.routes.remove(&actor);
                 if y.refusals >= self.config.refusal_limit || y.may_wait {
                     if y.refusals >= self.config.refusal_limit {
@@ -1200,8 +1364,39 @@ impl Messaging {
                 );
                 self.place(now);
             }
-            // The actor may be free moments later, so these are the refusals that have to wait.
-            RefuseReason::Fenced | RefuseReason::ShuttingDown | RefuseReason::Overloaded => {
+            // This node will not run it, so another has to. The limit of three is the only thing that ends this.
+            RefuseReason::CannotRun => {
+                self.reached.hit(Probe::CannotRunHeard);
+                y.refusals += 1;
+                y.cannot
+                    .insert(refused_target.node().unwrap_or(self.process.node));
+                self.routes.remove(&actor);
+                if y.refusals >= self.config.refusal_limit {
+                    self.counts.refusal_limit_ended += 1;
+                    self.reached.hit(Probe::RefusalLimitReached);
+                    self.finish(
+                        sequence,
+                        Err(SendError::NeverRan(NeverRan::Refused(reason))),
+                    );
+                    return;
+                }
+                self.set_stage(
+                    sequence,
+                    Stage::Placing {
+                        refused: refused_target,
+                    },
+                );
+                self.place(now);
+            }
+            // The actor may be free moments later, so these are the refusals that have to wait. An owner on an older release
+            // may be the only node allowed to run the actor, and it may upgrade.
+            RefuseReason::Fenced
+            | RefuseReason::ShuttingDown
+            | RefuseReason::Overloaded
+            | RefuseReason::WrongRelease => {
+                if reason == RefuseReason::WrongRelease {
+                    self.reached.hit(Probe::WrongReleaseHeard);
+                }
                 self.routes.remove(&actor);
                 y.target = None;
                 if Self::ends_now(y) {
@@ -1212,6 +1407,13 @@ impl Messaging {
                     );
                 } else {
                     self.reached.hit(Probe::WaitingRefusalDrewBudget);
+                    // A node shutting down will not take this later in the budget, so the picker skips it, and this one's own
+                    // refusal sends a free actor to another node. The refusal came before any claim or handler.
+                    if reason == RefuseReason::ShuttingDown {
+                        y.cannot
+                            .insert(refused_target.node().unwrap_or(self.process.node));
+                        y.leaving |= refused_target == Target::Here;
+                    }
                     self.wait_or_end(now, sequence);
                 }
             }
@@ -1287,6 +1489,7 @@ impl Messaging {
                 address: lease.address,
                 loaded: lease.loaded_actors,
                 expires_ms: lease.expires_ms,
+                actor_types: lease.actor_types,
             }),
             Ok(None) => {}
             Err(_) => self.leases_failed = true,
@@ -1307,30 +1510,55 @@ impl Messaging {
         }
         self.place_waiting(now);
     }
-    /// The node showing the most room, other than the one that refused. A lease can be old, so this
-    /// node may refuse too, which costs one more refusal.
-    fn pick(&self, now: Now, refused: &Target) -> Option<Target> {
-        let refused_node = refused.node().unwrap_or(self.process.node);
-        self.leases
-            .iter()
-            .filter(|l| l.node != refused_node && l.expires_ms > now.wall_ms)
-            .filter(|l| l.loaded < self.config.loaded_limit)
-            .max_by_key(|l| {
-                (
-                    self.config.loaded_limit - l.loaded,
-                    std::cmp::Reverse(l.node),
-                )
-            })
-            .map(|l| {
-                if l.node == self.process.node {
-                    Target::Here
-                } else {
-                    Target::Peer {
-                        node: l.node,
-                        address: l.address.clone(),
-                    }
+    /// Keep the nodes that can run this, skip every node that refused it, and take the most room. A lease can be old, so this
+    /// node may refuse too, which costs one more refusal. It also says what it left out, for the probes.
+    fn pick(&self, now: Now, refused: &Target, y: &Send) -> (Pick, [bool; 3]) {
+        let actor_type = self.release.as_ref().map(|r| r.type_of(&y.actor));
+        let listed = |l: &Shown| {
+            l.actor_types.is_empty()
+                || actor_type.is_none_or(|t| l.actor_types.iter().any(|listed| listed == t))
+        };
+        let shown_room = |l: &Shown| l.loaded < self.config.loaded_limit;
+        let live = || self.leases.iter().filter(|l| l.expires_ms > now.wall_ms);
+        let left_out = [
+            live().any(|l| !listed(l)),
+            live().any(|l| listed(l) && y.cannot.contains(&l.node)),
+            live().any(|l| listed(l) && y.full.contains(&l.node) && shown_room(l)),
+        ];
+        let capable = || live().filter(|l| listed(l) && !y.cannot.contains(&l.node));
+        let most_room = |l: &&Shown| {
+            (
+                self.config.loaded_limit.saturating_sub(l.loaded),
+                std::cmp::Reverse(l.node),
+            )
+        };
+        let target = |l: &Shown| {
+            if l.node == self.process.node {
+                Target::Here
+            } else {
+                Target::Peer {
+                    node: l.node,
+                    address: l.address.clone(),
                 }
-            })
+            }
+        };
+        let room = capable()
+            .filter(|l| !y.full.contains(&l.node) && shown_room(l))
+            .max_by_key(most_room);
+        let pick = if let Some(l) = room {
+            Pick::Room(target(l))
+        } else if !y
+            .cannot
+            .contains(&refused.node().unwrap_or(self.process.node))
+        {
+            // That node refused for lack of room, so it can run this. It is where the last send goes.
+            Pick::NoRoom(refused.clone())
+        } else if let Some(l) = capable().max_by_key(most_room) {
+            Pick::NoRoom(target(l))
+        } else {
+            Pick::NoNode
+        };
+        (pick, left_out)
     }
     fn place_waiting(&mut self, now: Now) {
         let placing: Vec<(u64, Target)> = self
@@ -1342,12 +1570,25 @@ impl Messaging {
             })
             .collect();
         for (sequence, refused) in placing {
-            let pick = self.pick(now, &refused);
+            let Some(y) = self.sends.get(&sequence) else {
+                continue;
+            };
+            let (pick, left_out) = self.pick(now, &refused, y);
+            for (hit, probe) in left_out.into_iter().zip([
+                Probe::PickLeftOutType,
+                Probe::PickLeftOutRefused,
+                Probe::PickLeftOutFull,
+            ]) {
+                if hit {
+                    self.reached.hit(probe);
+                }
+            }
             let Some(y) = self.sends.get_mut(&sequence) else {
                 continue;
             };
+            let never_ran = |reason| Err(SendError::NeverRan(NeverRan::Refused(reason)));
             match pick {
-                Some(target) => {
+                Pick::Room(target) => {
                     self.reached.hit(if target == Target::Here {
                         Probe::PickedThisNode
                     } else {
@@ -1355,11 +1596,36 @@ impl Messaging {
                     });
                     y.target = Some(target);
                 }
+                // A wake does not wait for room. The next scan sends it again.
+                Pick::NoRoom(_) if y.wake => {
+                    self.reached.hit(Probe::WakeFoundNoRoom);
+                    self.finish(sequence, never_ran(RefuseReason::AtCapacity));
+                    continue;
+                }
                 // No node shows room, so the sender sends once more and lets the message wait.
-                None => {
+                Pick::NoRoom(target) => {
                     self.reached.hit(Probe::NoNodeShowedRoom);
                     y.may_wait = true;
-                    y.target = Some(refused);
+                    y.target = Some(target);
+                }
+                Pick::NoNode if y.wake => {
+                    self.reached.hit(Probe::WakeFoundNoCapable);
+                    self.finish(sequence, never_ran(RefuseReason::CannotRun));
+                    continue;
+                }
+                Pick::NoNode if Self::ends_now(y) => {
+                    self.reached.hit(Probe::NoCapableEnded);
+                    self.finish(sequence, never_ran(RefuseReason::CannotRun));
+                    continue;
+                }
+                // A new node may be restarting, or missing from this copy. A wait is also what lets a node that refused upgrade,
+                // so each gets another chance after it, and the limit of three still holds.
+                Pick::NoNode => {
+                    self.reached.hit(Probe::NoCapableWaited);
+                    y.cannot.clear();
+                    y.target = None;
+                    self.wait_or_end(now, sequence);
+                    continue;
                 }
             }
             self.go(now, sequence);
@@ -1372,9 +1638,10 @@ impl Messaging {
         &mut self,
         origin: Origin,
         actor: String,
-        payload: Payload,
+        body: Vec<u8>,
         limit_ms: Option<u64>,
         may_wait: bool,
+        wake: bool,
     ) -> MessageId {
         self.next_message = self
             .next_message
@@ -1386,9 +1653,10 @@ impl Messaging {
             Arrival {
                 origin,
                 actor,
-                payload,
+                body,
                 limit_ms,
                 may_wait,
+                wake,
                 stage: ArrivalStage::Held,
             },
         );
@@ -1408,14 +1676,25 @@ impl Messaging {
             self.out.push(Effect::Respond { stream, answer });
             return;
         }
-        // A frame with no body, or a kind this build does not run, ends at once at the sender.
-        let Some(payload) = Payload::arrived(envelope.kind, &envelope.actor) else {
-            self.reached.hit(Probe::ArrivalWithNoBody);
-            self.out.push(Effect::Respond {
-                stream,
-                answer: (&RefuseReason::LoadFailed).into(),
-            });
-            return;
+        // A frame with no body, or a wake whose entry is not this actor's, ends at once at the sender.
+        // A wake's cleanup deletes any key it names but the actor's current, so a frame may name only
+        // this actor's.
+        let (body, wake) = match envelope.kind {
+            Some(envelope::Kind::Body(body)) => (body, false),
+            Some(envelope::Kind::Wake(entry))
+                if std::str::from_utf8(&entry)
+                    .is_ok_and(|entry| parse_entry_key_of(entry, &envelope.actor).is_some()) =>
+            {
+                (entry, true)
+            }
+            _ => {
+                self.reached.hit(Probe::ArrivalWithNoBody);
+                self.out.push(Effect::Respond {
+                    stream,
+                    answer: (&RefuseReason::LoadFailed).into(),
+                });
+                return;
+            }
         };
         if !local.holds && self.held >= self.config.arrival_limit {
             self.counts.over_arrival_limit += 1;
@@ -1431,14 +1710,19 @@ impl Messaging {
         let id = self.new_arrival(
             Origin::Stream(stream),
             actor.clone(),
-            payload,
+            body,
             envelope.limit_ms,
             envelope.may_wait_for_room,
+            wake,
         );
         if writing {
             self.hold_behind_write(now, &actor, id);
         } else if local.holds {
-            self.hand_over(id);
+            let lacks = self
+                .arrivals
+                .get(&id)
+                .and_then(|a| self.lacks(&actor, &a.body, wake));
+            self.hand_over_held(now, id, lacks);
         } else {
             self.join_lookup(now, &actor, None, Some(id));
         }
@@ -1493,6 +1777,16 @@ impl Messaging {
         }
         self.frames_read.entry(process).or_default()
     }
+    /// A message for an actor this node holds goes to Execution, unless this release has no handler for it. This node stays the
+    /// owner, so the sender waits.
+    fn hand_over_held(&mut self, now: Now, id: MessageId, lacks: Option<Lack>) {
+        if lacks.is_some() {
+            self.reached.hit(Probe::WrongReleaseRefused);
+            self.refuse_arrival(now, id, &RefuseReason::WrongRelease);
+        } else {
+            self.hand_over(id);
+        }
+    }
     /// The message waits until this node's write of the record has ended.
     fn hold_behind_write(&mut self, _now: Now, actor: &str, id: MessageId) {
         self.reached.hit(Probe::HeldBehindWrite);
@@ -1542,27 +1836,65 @@ impl Messaging {
             let Some(a) = self.arrivals.get(&id) else {
                 continue;
             };
+            let may_wait = a.may_wait;
+            let lacks = self.lacks(actor, &a.body, a.wake);
             if self.giving.contains_key(actor) {
                 self.hold_behind_write(now, actor, id);
-            } else if local.holds || local.room || a.may_wait {
+            } else if let Some(lacks) = lacks {
+                self.refuse_for_release(now, actor, id, lacks, local, own);
+            } else if local.holds || local.room || may_wait {
                 self.hand_over(id);
             } else if let Some(own) = own {
                 // A full node still named by the record gives it up before it refuses.
-                self.reached.hit(Probe::GiveUpAsked);
-                self.giving.insert(
-                    actor.to_owned(),
-                    Giving {
-                        first: id,
-                        later: vec![],
-                    },
-                );
-                self.out.push(Effect::GiveUp {
-                    actor: actor.to_owned(),
-                    etag: own.etag,
-                    epoch: own.epoch,
-                });
+                self.give_up(actor, id, own, RefuseReason::AtCapacity);
             } else {
                 self.refuse_arrival(now, id, &RefuseReason::AtCapacity);
+            }
+        }
+    }
+    fn give_up(&mut self, actor: &str, id: MessageId, own: OwnRecord, reason: RefuseReason) {
+        self.reached.hit(Probe::GiveUpAsked);
+        self.giving.insert(
+            actor.to_owned(),
+            Giving {
+                first: id,
+                later: vec![],
+                reason,
+            },
+        );
+        self.out.push(Effect::GiveUp {
+            actor: actor.to_owned(),
+            etag: own.etag,
+            epoch: own.epoch,
+        });
+    }
+    /// Refuse before any claim or handler, for a reason that says what the sender should do. A node that stays the owner makes
+    /// it wait. Any other sends it to the picker, and a node the record names first gives up what it could never run.
+    fn refuse_for_release(
+        &mut self,
+        now: Now,
+        actor: &str,
+        id: MessageId,
+        lacks: Lack,
+        local: Local,
+        own: Option<OwnRecord>,
+    ) {
+        match (lacks, own) {
+            (Lack::ActorType, Some(own)) if !local.holds => {
+                self.reached.hit(Probe::CannotRunGaveUp);
+                self.give_up(actor, id, own, RefuseReason::CannotRun);
+            }
+            (Lack::Message, Some(_)) => {
+                self.reached.hit(Probe::WrongReleaseRefused);
+                self.refuse_arrival(now, id, &RefuseReason::WrongRelease);
+            }
+            _ if local.holds => {
+                self.reached.hit(Probe::WrongReleaseRefused);
+                self.refuse_arrival(now, id, &RefuseReason::WrongRelease);
+            }
+            _ => {
+                self.reached.hit(Probe::CannotRunRefused);
+                self.refuse_arrival(now, id, &RefuseReason::CannotRun);
             }
         }
     }
@@ -1573,7 +1905,7 @@ impl Messaging {
         match result {
             GiveUpResult::Stored => {
                 self.reached.hit(Probe::GiveUpStored);
-                self.refuse_arrival(now, giving.first, &RefuseReason::AtCapacity);
+                self.refuse_arrival(now, giving.first, &giving.reason);
                 for id in giving.later {
                     self.join_lookup(now, actor, None, Some(id));
                 }
@@ -1604,21 +1936,29 @@ impl Messaging {
             self.held -= 1;
         }
         a.stage = ArrivalStage::WithExecution;
-        let actor = a.actor.clone();
-        self.out.push(match &mut a.payload {
-            Payload::Body(body) => Effect::Receive(Message {
-                id,
-                actor,
-                body: std::mem::take(body),
-                limit_ms: a.limit_ms,
-                may_wait_for_room: a.may_wait,
-            }),
-            Payload::Wake(entry) => Effect::Wake {
-                message: id,
-                actor,
-                entry: std::mem::take(entry),
-            },
-        });
+        if a.wake {
+            let actor = a.actor.clone();
+            let entry = String::from_utf8_lossy(&std::mem::take(&mut a.body)).into_owned();
+            self.wakes.entry(actor.clone()).or_default().push(id);
+            self.out.push(Effect::Wake { actor, entry });
+            return;
+        }
+        let message = Message {
+            id,
+            actor: a.actor.clone(),
+            body: std::mem::take(&mut a.body),
+            limit_ms: a.limit_ms,
+            may_wait_for_room: a.may_wait,
+        };
+        self.out.push(Effect::Receive(message));
+    }
+    /// How every wake handed over for this actor ended.
+    fn wake_answer(&mut self, now: Now, actor: &str, answer: &Answer) {
+        for id in self.wakes.remove(actor).unwrap_or_default() {
+            if let Some(a) = self.remove_arrival(id) {
+                self.answer(now, a.origin, answer.clone());
+            }
+        }
     }
     fn answer(&mut self, now: Now, origin: Origin, answer: Answer) {
         match origin {
@@ -1665,7 +2005,7 @@ impl Messaging {
                 // Only an attempt that is out can have run.
                 let result = if matches!(y.stage, Stage::Waiting { .. }) {
                     self.reached.hit(Probe::CallerLimitWithAttemptOut);
-                    SendError::Unknown("the caller's time limit".into())
+                    SendError::Unknown(crate::CALLER_LIMIT.into())
                 } else {
                     self.reached.hit(Probe::CallerLimitNoAttemptOut);
                     SendError::NeverRan(NeverRan::NoConnection)
@@ -1680,8 +2020,15 @@ impl Messaging {
             }
         }
     }
-    fn stop(&mut self) {
+    fn stop(&mut self, now: Now) {
         self.stopped = true;
+        // Execution answers for its messages. A stopping node's timers forget their waiting wakes,
+        // so nothing else would answer these.
+        let answer: Answer = (&RefuseReason::ShuttingDown).into();
+        let actors: Vec<String> = self.wakes.keys().cloned().collect();
+        for actor in actors {
+            self.wake_answer(now, &actor, &answer);
+        }
         let sequences: Vec<u64> = self.sends.keys().copied().collect();
         for sequence in sequences {
             let Some(y) = self.sends.get(&sequence) else {

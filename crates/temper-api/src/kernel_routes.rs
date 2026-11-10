@@ -200,7 +200,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         method: GET,
         path: "/apps/{app}/$sheet",
         operation: "read_sheet",
-        principal: "anyone of the app's tenant, who reads what the app publishes; its owner reads all of it",
+        principal: "anyone of the app's tenant reads what it publishes; its owners and its approver read all of it",
         takes_key: false,
         body: RouteBody::Nothing,
         options: &[],

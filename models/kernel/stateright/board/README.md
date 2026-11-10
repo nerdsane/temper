@@ -43,6 +43,8 @@ It follows `Pointers` in `temper_host::pointers`, with `ControlRequest` and `Han
 
 **F-2. Under the simulator's driver, a stale reply can clear what the node wants.** A node asks for the pointer again after `ASK_LASTS_MS`, so under the simulator two asks can be out, and `node_calls` lets a late reply count. `heard_while_asking` is one flag, which the first reply clears, so the second reply, also from before the deploy, sets `wants` to none and nothing asks again. The row then stays behind until something else asks. Shortest run at size `two-asks`: 21 steps. A real node can't reach it, since `temper-serve` waits for each ask, and `node.ask` drops a late reply. So the simulator's driver can do what a node's can't, which is the first of the AGENTS.md pathologies, and it's what to fix there: one ask out at a time, or a memory per ask, as this model holds with `each_ask_remembers_what_it_is_from_before`.
 
+**F-3 and F-4, from the walk against the code.** The code settles an older life only when someone asks for an answer, in every life, and its control actor tells its node the head on every request. The model's first life is settled from its start, and its node hears only a deploy, an ask for an answer and a start that waits. Each is the code waiting longer or reading sooner, and nothing this model holds breaks. `RESULTS.md` has both.
+
 ## What it leaves out
 
 - **More than one node.** That is `barrier-on-host`, and `temper_host::pointers` says "for one node". What stops a takeover to a node whose row is older than the actor's last commit, which S-CLUSTER-02 forbids ("never one older than its actor's last commit records"), is for it and not here.
@@ -53,9 +55,14 @@ It follows `Pointers` in `temper_host::pointers`, with `ControlRequest` and `Han
 
 ## How the code is tied
 
-The steps are named for `temper_host::pointers`, `ControlRequest` and `HandlerTxn`'s `OnNode`, and `crates/temper-host/src/pointers.rs` names `open_work_is_read_after_the_row_moves` and `each_ask_remembers_what_it_is_from_before` where it keeps them. `checks/models-of-the-rest/ties.txt` names the scenario that holds the program to each rule that has one. `models/board-tie` walks this model's control steps against the real control actor, so `only_an_admitted_bundle_deploys`, `a_deploy_commits_only_from_its_parent` and `a_start_with_no_end_ends_unknown` can't drift from `control.rs`. Nothing walks the rest, so a rule of the row or the drain can drift from the code without failing anything but those scenarios.
+The steps are named for `temper_host::pointers`, `ControlRequest` and `HandlerTxn`'s `OnNode`, and `crates/temper-host/src/pointers.rs` names `open_work_is_read_after_the_row_moves` and `each_ask_remembers_what_it_is_from_before` where it keeps them. `checks/models-of-the-rest/ties.txt` names the scenario that holds the program to each rule that has one. Two walks hold the code to this model's own source, in `checks/79-models-of-the-rest`:
 
-F-1 and F-2 are fixed in the code: the row moves on one turn and what is open is read on the next, and an ask's reply says what it is from before. The simulator's driver now runs a node's handlers between a turn and its work, so `a_handler_between_a_turn_and_its_row_is_in_the_drain` goes red on F-1. No scenario holds F-2, since a second ask out takes a first ask's reply held for 30 s.
+- `models/board-tie` walks the control steps against the real control actor, so `only_an_admitted_bundle_deploys`, `a_deploy_commits_only_from_its_parent` and `a_start_with_no_end_ends_unknown` can't drift from `control.rs`.
+- `models/board-row-tie` walks the node's steps against the real `Pointers::turn`, a handler's start against `ServedMachine::can_serve` and an ask for the answer against the control actor's `AnswerOf`, with the node's board between them as rows in memory. The two must agree on what the row names, what is drained, what each handler serves under, when the barrier passes and when a deploy is answered. It holds `a_start_waits_for_the_nodes_first_read`, `a_later_reply_never_moves_the_row_back`, `open_work_is_read_after_the_row_moves`, `the_answer_waits_for_the_drain`, `the_answer_waits_for_the_older_life`, `an_answer_reads_the_barrier_row`, `a_position_heard_while_asking_stays_wanted` and `each_ask_remembers_what_it_is_from_before`.
+
+Nothing walks `the_row_moves_only_after_the_reply_check` or `a_restore_stops_at_the_first_snapshot`: the reply check and the restore are the runtime's, and no code of ours keeps them. `models/board-row-tie/README.md` says where the code and this model differ (F-3 and F-4 in `RESULTS.md`), and what the walk does with each.
+
+F-1 and F-2 are fixed in the code: the row moves on one turn and what is open is read on the next, and an ask's reply says what it is from before. `models/board-row-tie` puts handlers between a turn that moves the row and the row's move, and finds them in the code's drain. The simulator's driver now runs a node's handlers between a turn and its work, so `a_handler_between_a_turn_and_its_row_is_in_the_drain` goes red on F-1. No scenario holds F-2, since a second ask out takes a first ask's reply held for 30 s.
 
 ## Runs
 

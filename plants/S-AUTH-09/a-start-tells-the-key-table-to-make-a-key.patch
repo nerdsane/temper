@@ -25,7 +25,7 @@ index c06bda2b..caa39656 100644
  
 @@ -3191,6 +3202,7 @@ impl ActorMachine for MoveMachine {
      /// other record unless no commit there wrote one (S-CLUSTER-06), and any answer shows the door works (S-CLUSTER-03).
-     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), NotRecovered> {
          self.load_bundle(running)?;
 +        let _ = ready_the_table(txn.now());
          let actor = match running {

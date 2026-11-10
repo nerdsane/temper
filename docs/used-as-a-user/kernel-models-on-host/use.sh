@@ -51,7 +51,7 @@ echo "the bucket's writes settled after $i tries"
 echo "bucket $bucket at $endpoint, SeaweedFS by digest"
 
 # ---- keys made for this run, as tools/first-run/run.sh makes them ----
-tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$PATH
+tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
 token="python3 -I $root/tools/first-run/token.py"
 keys=$base/keys
 chmod 700 "$keys"

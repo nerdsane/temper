@@ -305,6 +305,9 @@ fn keepalive_ends_a_call_when_the_network_stalls() {
     });
 }
 
+/// How long one round of the racing cuts may wait for its call. A round takes well under a second.
+const ROUND_LIMIT: Duration = Duration::from_secs(120);
+
 /// Thousands of calls racing cuts. Tonic never sent one twice in these runs, and each failed call
 /// may have run, which is what the sender is told.
 #[test]
@@ -336,11 +339,20 @@ fn calls_racing_cuts_were_not_sent_twice() {
                 tokio::select! {
                     () = started => proxy.cut(),
                     result = &mut task => ended = Some(result),
+                    () = tokio::time::sleep(ROUND_LIMIT) => {
+                        panic!("round {round}: the call neither started nor ended in {ROUND_LIMIT:?}")
+                    }
                 }
             }
+            // A call has no deadline of its own, so a round that waits this long fails by name
+            // and does not hang.
             let result = match ended {
                 Some(result) => result,
-                None => task.await,
+                None => tokio::time::timeout(ROUND_LIMIT, task)
+                    .await
+                    .unwrap_or_else(|_| {
+                        panic!("round {round}: the call had no end in {ROUND_LIMIT:?}")
+                    }),
             }
             .unwrap();
             let until = time::monotonic() + Duration::from_millis(1);

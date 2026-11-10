@@ -119,7 +119,7 @@ const DEFINITIONS: &str = r#"
 (define-fun id_named ((record String) (id Held)) Held (id_of_record record (text_part id)))
 (define-fun child_id ((parent Held) (part Held)) Held
   (id_of_record (id_record parent)
-    (str.++ (str.from_int (str.len (id_text parent))) ":" (id_text parent) (text_part part))))
+    (str.++ (id_text parent) "." (text_part part))))
 "#;
 
 /// The functions a solver is told nothing of, so a term that holds one is no sample.

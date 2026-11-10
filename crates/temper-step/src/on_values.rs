@@ -1059,7 +1059,9 @@ fn any_gives<S, F: FnMut(&mut S, &Value) -> Step<Value>>(
     @*/
     {
         /*@ let ghost before = at as int; @*/
-        let item = &items[at];
+        let Some(item) = items.get(at) else {
+            return Err(StepError::NoSuchPosition);
+        };
         let answer = body(side, item)?;
         let holds = as_bool(&answer, operation)?;
         /*@
@@ -1295,7 +1297,9 @@ fn made_of_each<S, F: FnMut(&mut S, &Value) -> Step<Value>>(
     @*/
     {
         /*@ let ghost before = at as int; let ghost held = made@; @*/
-        let item = &items[at];
+        let Some(item) = items.get(at) else {
+            return Err(StepError::NoSuchPosition);
+        };
         let one = body(side, item)?;
         /*@ let ghost gave = one; @*/
         made.push(one);
@@ -1348,7 +1352,9 @@ fn those_kept<S, F: FnMut(&mut S, &Value) -> Step<Value>>(
     @*/
     {
         /*@ let ghost before = at as int; let ghost held = kept@; @*/
-        let item = &items[at];
+        let Some(item) = items.as_slice().get(at) else {
+            return Err(StepError::NoSuchPosition);
+        };
         let answer = body(side, item)?;
         if as_bool(&answer, "filter")? {
             kept.push(copy_of(item));
@@ -1410,7 +1416,9 @@ fn fold_of<S, F: FnMut(&mut S, &Value, &Value) -> Step<Value>>(
     @*/
     {
         /*@ let ghost before = at as int; let ghost was = total; @*/
-        let item = &items[at];
+        let Some(item) = items.get(at) else {
+            return Err(StepError::NoSuchPosition);
+        };
         let next = body(side, &total, item)?;
         /*@
         proof {
@@ -1882,7 +1890,7 @@ impl ValueSide for OnValues<'_> {
         Err(StepError::NoMatchingArm)
     }
 
-    /// The id type's one constructor, `OpaqueId::child`. No code reads an id back into its parts.
+    /// The id type's one way of making a child's, `OpaqueId::child`, which refuses a part that can't be read back from the right.
     fn child_id(&mut self, parent: &Value, part: &Value) -> Step<Value> {
         let Value::Id { record, id } = parent else {
             return wrong_type("a child's parent id");

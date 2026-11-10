@@ -23,7 +23,12 @@
 # every file of every kernel crate.
 # covers = ["S-AUTH-09"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "checks/crates.txt", ".cargo", "tools/temper-v2/src/structure/no_issuer.rs", "tools/temper-v2/src/structure/real_calls.rs", "tools/temper-v2/src/structure/rustc-with-mir", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs"]
 set -euo pipefail
+# Its MIR build goes in a directory of this check's own: in a run's shared one, another check's ordinary build
+# of a binary can relink the copy above `deps/` to a file with no MIR beside it, between this build and its read.
+export CARGO_TARGET_DIR="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
 # Exit 1 means a rule is broken, so a build that fails has to say something else.

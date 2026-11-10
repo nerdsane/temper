@@ -42,6 +42,14 @@ module messaging_mbt_scenarios {
     .then(arrives(1, 2)).then(refusals(1, 2)).then(forcedTransmit(1)).then(hereArrives(1, 3)).then(runs(1, 3)).then(forcedHere(1, 3))
     .then(ended(1, "ok")))
 
+  // Node 3 refuses for room, a wait passes, and node 1 refuses for room. Node 3 shows room by then and is still skipped,
+  // because a wait does not clear the nodes that refused for room, so the last send goes to node 1 and may wait.
+  run aWaitKeepsTheNodesThatRefusedForRoomTest = mbtInit.then(roomChanges(1).then(roomChanges(3)).then(sendsWithBudget(1)).then(lookups(1))
+    .then(forcedTransmit(1)).then(hereArrives(1, 1)).then(forcedHere(1, 1)).then(opens(1)).then(lapses(2)).then(arrives(1, 2)).then(refusals(1, 2))
+    .then(roomChanges(1)).then(claims(1)).then(evicts(1)).then(roomChanges(1)).then(roomChanges(3)).then(roomChanges(2))
+    .then(delayEnds(1)).then(lookups(1)).then(opens(1)).then(arrives(1, 3)).then(givesUp(1, 3)).then(refusals(1, 3))
+    .then(forcedTransmit(1)).then(all { assert(c(1).target == 1 and c(1).mayWait), idle }))
+
   // ---- Waiting for room ----
   run noRoomAnywhere = roomChanges(1).then(roomChanges(2)).then(roomChanges(3))
   run waitsForRoom(m: int): bool = noRoomAnywhere.then(sends(m, true)).then(lookups(m))

@@ -28,6 +28,10 @@ use crate::Ending;
 
 /// A seed's run: enough moves for its faults to land among them, and through a recovery of what they left.
 pub const STEPS: usize = 4_000;
+/// How many more runs of [`STEPS`] a seed's schedule goes on for, faults and all, while a run hasn't yet reached what its
+/// scenario needs of the faults. Seed 36 at f69445b1 drew sixteen faults in its first run and none that brings a holder
+/// back, so no log a caller had a head of was ever restored, and its run said nothing of a chain through a recovery.
+const MOST_MORE_RUNS: usize = 3;
 /// How many ordinary moves come between two draws for a fault, so that a log grows between them.
 const WORK_BETWEEN_FAULTS: usize = 3;
 /// In ten thousand transitions, what leaves a holder's tail lost or takes its actor from it, beside the seed's other faults.
@@ -559,8 +563,25 @@ impl Chained {
     }
 }
 
-/// A seed's run, and what a scenario holds of what it reached.
-pub fn a_run(seed: u64, holds: fn(&Sim<Items>, &Reached) -> Result<(), String>) -> Ending {
+/// The seed's schedule goes on, faults and all, a run's steps at a time and for at most [`MOST_MORE_RUNS`] more, until the
+/// run has reached what its scenario needs of the faults. A seed whose first run already has goes no further.
+fn on_until(sim: &mut Sim<Items>, checks: &mut Chained, enough: fn(&Reached) -> bool) -> Result<(), Failure> {
+    for _ in 0..MOST_MORE_RUNS {
+        if enough(&checks.reached) {
+            break;
+        }
+        sim.run_for(STEPS, checks)?;
+    }
+    Ok(())
+}
+
+/// A seed's run, and what a scenario holds of what it reached. `enough` is what the run has to have reached before its
+/// faults end, and `holds` what the scenario holds of all it reached.
+pub fn a_run(
+    seed: u64,
+    enough: fn(&Reached) -> bool,
+    holds: fn(&Sim<Items>, &Reached) -> Result<(), String>,
+) -> Ending {
     let mut checks = Chained::default();
     let mut sim = match Sim::<Items>::start(seed, under_faults(), &mut checks) {
         Ok(sim) => sim,
@@ -568,6 +589,7 @@ pub fn a_run(seed: u64, holds: fn(&Sim<Items>, &Reached) -> Result<(), String>) 
     };
     let went = sim
         .run(&mut checks)
+        .and_then(|()| on_until(&mut sim, &mut checks, enough))
         .and_then(|()| sim.quiet(&mut checks))
         .and_then(|()| checks.a_last_read_names_the_end(&mut sim, seed))
         .and_then(|()| checks.an_owner_walks_every_log(&mut sim, seed))

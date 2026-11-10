@@ -14,7 +14,7 @@ use temper_sim::{Failure, Options};
 
 const ACCOUNT: &str = "named";
 /// The id a child made of `ACCOUNT` and this part has.
-const CHILD: &str = "5:namedp";
+const CHILD: &str = "named.p";
 
 #[derive(Debug, Default)]
 struct NoRule;

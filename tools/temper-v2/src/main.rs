@@ -115,11 +115,19 @@ const TREE_UNCHANGED: &str = "tree-unchanged";
 pub const IN_BOX: &str = "TEMPER_V2_IN_BOX";
 /// Set while a plant's check runs, so a check can't start plants of its own.
 pub const IN_PLANT: &str = "TEMPER_V2_IN_PLANT";
+/// Set for each check: where the checks of this tree share their builds (`shared_build`).
+pub const SHARED_BUILD: &str = "TEMPER_V2_SHARED_BUILD";
+/// Set by whoever runs the checks to keep each check's builds in its own directory, as before the shared one.
+const OWN_BUILDS: &str = "TEMPER_V2_OWN_BUILDS";
 /// Set by the gate: a run of many seeds ends at the first one that fails, since the line is stopped by then.
 pub const STOP_AT_RED: &str = "TEMPER_V2_STOP_AT_RED";
+/// How this runner starts a check: in a scope of its own or not, in the tree's root, with only `INHERITED` from the
+/// environment, its exit read as its answer. A pass kept for a check's inputs holds it too (`kept.rs`), so a change
+/// to how a check is started, scoped or judged takes a new word here, and every kept pass goes.
+pub(crate) const RUNNER: &str = "1";
 /// All that a check or a build inherits. Any other variable stays out: one could swap the tool a
 /// script runs, lower every lint (`RUSTFLAGS`) or wrap the compiler (`RUSTC_WRAPPER`).
-const INHERITED: [&str; 27] = [
+pub(crate) const INHERITED: [&str; 27] = [
     "PATH",
     "HOME",
     "USER",
@@ -378,7 +386,21 @@ pub fn run_boxed(tree: &Path, script: &Path, boxed: bool) -> io::Result<std::pro
         clean_env(&mut c);
         c
     };
+    if env::var_os(OWN_BUILDS).is_none() {
+        cmd.env(SHARED_BUILD, shared_build(tree));
+    }
     cmd.current_dir(tree).stdin(Stdio::null()).output()
+}
+
+/// Where the checks of one tree build what they share: the tree's own target directory, which checks/10-build builds,
+/// named as the cargo build directory (`CARGO_BUILD_BUILD_DIR`) of a check's builds of the workspace's crates, while
+/// the check keeps its own target directory for what it links and runs. So a crate and every dependency of it compile
+/// once a tree for every check that builds it with the same features, where each check's own directory compiled them
+/// again. It is no cache: cargo compiles into it as into any build directory, and holds it locked while it does, so
+/// the builds of checks beside each other take turns. A check that builds with flags or a compiler of its own does
+/// not take it, and a plant's run never has it.
+fn shared_build(tree: &Path) -> PathBuf {
+    tree.join(env::var_os("CARGO_TARGET_DIR").map_or_else(|| PathBuf::from("target"), PathBuf::from))
 }
 
 /// Re-runs this very command inside one scope and ends with its exit code, unless it is in one.
@@ -407,11 +429,25 @@ fn run_checks(tree: &Path, stop_at_red: bool) -> Result<Vec<CheckRun>> {
     run_part(tree, stop_at_red, &Part::Every)
 }
 
+/// What the scenarios binary is built from: a diff that touches one of these changes what checks/60-dst runs.
+const SCENARIOS_BUILT_FROM: [&str; 7] = [
+    "crates/",
+    "vendor/",
+    "scenarios/",
+    "Cargo.lock",
+    "Cargo.toml",
+    ".cargo/",
+    "rust-toolchain.toml",
+];
+
 /// Which of the checks a run takes. Only `check` can ask for less than every one, and the gate never does.
 enum Part {
     Every,
     Only(Vec<String>),
     Skip(Vec<String>),
+    /// The checks whose inputs, as their kept keys hold them, the diff from this base to HEAD touches, and every
+    /// check that keeps no pass by its inputs: what a landing must check again.
+    TouchedBy(String),
 }
 
 impl Part {
@@ -427,13 +463,14 @@ impl Part {
             [] => Ok(Part::Every),
             ["--only", list] => Ok(Part::Only(names(list)?)),
             ["--skip", list] => Ok(Part::Skip(names(list)?)),
-            _ => Err("usage: temper-v2 check [--only a,b | --skip a,b]".to_string()),
+            ["--touched-by", base] => Ok(Part::TouchedBy(base.to_string())),
+            _ => Err("usage: temper-v2 check [--only a,b | --skip a,b | --touched-by <base>]".to_string()),
         }
     }
 
     fn names(&self) -> &[String] {
         match self {
-            Part::Every => &[],
+            Part::Every | Part::TouchedBy(_) => &[],
             Part::Only(names) | Part::Skip(names) => names,
         }
     }
@@ -453,7 +490,7 @@ impl Part {
         }
         let named = |script: &PathBuf| self.names().iter().any(|pattern| is(pattern, &name_of(script)));
         let chosen: Vec<PathBuf> = match self {
-            Part::Every => scripts,
+            Part::Every | Part::TouchedBy(_) => scripts,
             Part::Only(_) => scripts.into_iter().filter(named).collect(),
             Part::Skip(_) => scripts.into_iter().filter(|script| !named(script)).collect(),
         };
@@ -463,12 +500,90 @@ impl Part {
         Ok(chosen)
     }
 
+    /// Which of this tree's scripts this run takes. `--touched-by` says which it took and why, and may take none.
+    fn choose_in(&self, tree: &Path, scripts: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
+        let Part::TouchedBy(base) = self else {
+            return self.choose(scripts);
+        };
+        let base = git(tree, &["rev-parse", "--verify", &format!("{base}^{{commit}}")])?;
+        let head = git(tree, &["rev-parse", "HEAD"])?;
+        let changed = git_paths(tree, &["diff", "--name-only", &base, &head])?;
+        // A change to how a check is started or how its pass is kept changes every key, so every check runs.
+        let runner = |at: &str| -> Option<String> {
+            let main = git(tree, &["show", &format!("{at}:tools/temper-v2/src/main.rs")]).ok()?;
+            let from = main.find("pub(crate) const RUNNER")?;
+            let to = from + main[from..].find("pub(crate) const INHERITED")?;
+            let end = to + main[to..].find("];")?;
+            Some(main[from..end].to_string())
+        };
+        let everything = changed.iter().any(|path| path == "tools/temper-v2/src/kept.rs")
+            || runner(&base).is_none()
+            || runner(&base) != runner(&head);
+        println!(
+            "touched-by {}: {} file(s) changed from it to {}",
+            &base[..12],
+            changed.len(),
+            &head[..12]
+        );
+        let mut chosen = Vec::new();
+        let mut left = 0;
+        let mut to_the_gate = Vec::new();
+        for script in scripts {
+            let name = script.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let why = match kept::inputs(tree, &head, &name, &script) {
+                // What it reads is not written down, so no diff can say it is touched: the gate's runs check it.
+                // The simulator keeps its answer by its binary's bytes, so a landing runs it when the diff touches
+                // what that binary is built from, and its 3 seeds then run as the gate's do.
+                kept::Inputs::NoLine if name == "60-dst" => changed
+                    .iter()
+                    .find(|file| SCENARIOS_BUILT_FROM.iter().any(|from| file.starts_with(from)))
+                    .map(|file| format!("the scenarios binary is built from {file}")),
+                kept::Inputs::NoLine | kept::Inputs::Unnamed => {
+                    to_the_gate.push(name);
+                    continue;
+                }
+                _ if everything => Some("how a check is started or kept changed".to_string()),
+                kept::Inputs::Paths(paths) => {
+                    let reads = |file: &String| {
+                        paths.iter().any(|path| {
+                            file == path
+                                || file
+                                    .strip_prefix(path.as_str())
+                                    .is_some_and(|rest| rest.starts_with('/'))
+                        })
+                    };
+                    let hits: Vec<&String> = changed.iter().filter(|file| reads(file)).collect();
+                    hits.first().map(|first| match hits.len() {
+                        1 => format!("it reads {first}"),
+                        more => format!("it reads {first} and {} more changed", more - 1),
+                    })
+                }
+            };
+            match why {
+                Some(why) => {
+                    println!("  takes {name}: {why}");
+                    chosen.push(script);
+                }
+                None => left += 1,
+            }
+        }
+        println!(
+            "touched-by: {} check(s) to run, {left} read nothing the diff touches, and {} with no reads line, or one \
+             this can't follow, are left to the gate's own runs: {}",
+            chosen.len(),
+            to_the_gate.len(),
+            to_the_gate.join(", ")
+        );
+        Ok(chosen)
+    }
+
     /// How a record says what this run left out.
     fn word(&self) -> String {
         match self {
             Part::Every => "every".to_string(),
             Part::Only(names) => format!("only:{}", names.join(",")),
             Part::Skip(names) => format!("skip:{}", names.join(",")),
+            Part::TouchedBy(base) => format!("touched-by:{base}"),
         }
     }
 }
@@ -496,7 +611,7 @@ fn run_part(tree: &Path, stop_at_red: bool, part: &Part) -> Result<Vec<CheckRun>
         .transpose()?;
     fs::remove_file(passed_file(&state_dir(tree)?, commit.as_deref().unwrap_or_default())).ok();
     let mut runs = Vec::new();
-    let scripts = part.choose(check_scripts(tree)?)?;
+    let scripts = part.choose_in(tree, check_scripts(tree)?)?;
     for batch in scripts.chunk_by(|a, b| runs_beside_others(a) && runs_beside_others(b)) {
         if tree_hash(tree)? != at_start {
             println!("  {TREE_UNCHANGED} ... FAIL: what the last check built or ran changed the tree");

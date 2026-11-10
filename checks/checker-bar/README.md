@@ -36,7 +36,10 @@ So the fair readings are these, and `compare.py` gives all of them:
 
 Multi-core: neither `bendtt` nor `bend --check-only` takes one file on many cores, though `bend`'s runtime uses a few of
 them. The most a process per file can give is `bend_chunks.py`: the bench in 16 files, each with its prelude, run at
-once. A single proof here takes one core, since one arena holds its terms: what runs at once is the proofs.
+once. A single proof here takes one core: a step states no conclusion, so each is worked out from its premises' in turn,
+and every term a step makes goes into the one arena the proof's later steps read, under the id its place in that arena
+gives it. Splitting one proof over threads would need an arena they share, which nothing here proves. What runs at once
+is the proofs, each in its own arena, and `agree` holds that 1 to 16 threads give the same answers.
 
 `temper_rules.py` is the other reading, on what Temper asks: the account, the order and the 30-state machine that the
 earlier trial wrote as Bend proofs, as questions, with cvc5's proofs through the translator. Bend's proofs there are an
@@ -45,30 +48,45 @@ of the state and the action, one fact each.
 
 ## What it said
 
-On this laptop (AMD Ryzen AI 7 PRO 350, 8 cores and 16 threads, under a load of about 25 from other work), on 9 November 2026,
-with Bend 2.0.39. Each is the least of a few runs of a whole process, one core being `taskset`, and instructions in user
-code. It says what these ran on and no more: run it again before reading a number as today's.
+On this laptop (AMD Ryzen AI 7 PRO 350, 8 cores and 16 threads, under a load of about 4 from other work), on 9 November 2026
+at about 20:00 UTC, with Bend 2.0.39, by `compare.py`. The checker is the one that finds a node of its arena by hashing it
+(`Index` in `crates/temper-step/src/terms.rs`), built at 7ecc913a on a workspace. Each is the least of a few runs of a
+whole process, one core being `taskset`, and instructions in user code. It says what these ran on and no more: run it again
+before reading a number as today's. Instructions don't move with load and the clock does: two runs an hour apart gave
+the order 1.9 ms and 4.6 ms.
 
 | `proofs_3200`: 17,074 cases | one core, ms | instructions | many cores, ms |
 |---|---|---|---|
-| small checker | 535 | 5.81e9 | 83, on 16 threads |
-| BendTT kernel, the proven one | 1,488 | 10.29e9 | 196, 16 files at once |
-| `bend --check-only`, the fast one, not proven | 4,961 | | 1,813, as it runs |
-| `bend --verdict`, both | | | 6,630, as it runs |
+| small checker | 449 | 5.51e9 | 70, on 16 threads |
+| BendTT kernel, the proven one | 946 | 10.29e9 | 201, 16 files at once |
+| `bend --check-only`, the fast one, not proven | 3,960 | | 1,630, as it runs |
+| `bend --verdict`, both | | | 3,506, as it runs |
 
-Each side's reading of definitions taken off: small checker 310 ms and 2.69e9, BendTT 939 ms and 4.51e9. The third
-reading above, our whole against Bend's theorems alone: 535 ms against 939 ms by the clock, and 5.81e9 against 4.51e9
-instructions, which it loses. Sizes 100, 400 and 1600 say the same.
+The three readings:
+
+1. Whole against whole: 449 ms against 946 ms, 5.51e9 against 10.29e9 instructions. It wins, by about twice.
+2. Theorems against proofs, each side's reading of definitions taken off: 230 ms and 2.52e9 against 431 ms and 4.51e9.
+   It wins, by 1.9 times by the clock and 1.8 in instructions. This is the fairest.
+3. Our whole against Bend's theorems alone: 449 ms against 431 ms, 5.51e9 against 4.51e9. It loses, by 4% and 22%.
+   Reading the questions alone is 219 ms and 2.99e9 of ours, a sixth of it SHA-256 naming each one.
+
+Sizes 100, 400 and 1600 say the same. On 16 threads it wins every size, by 2.9 times at 3200.
 
 | Temper's claims, one core | small checker, ms, instructions | BendTT kernel, ms, instructions | `bend --check-only`, ms |
 |---|---|---|---|
-| the account, 3 questions, cvc5's proofs | 3.7, 10.5e6 | 6.0, 10.7e6 | 444 |
-| the order, cvc5's proof | 3.0, 13.1e6 | 4.5, 8.0e6 | 391 |
-| the 30-state machine, cvc5's proof, 18,518 commands | 46.1, 318.6e6 | 24.5, 251.3e6 | 733 |
-| the 30-state machine, an agent's proof, 9,927 commands | 22.4, 196.8e6 | 24.5, 251.3e6 | 733 |
+| the account, 3 questions, cvc5's proofs | 2.2, 9.3e6 | 5.5, 10.7e6 | 339 |
+| the order, cvc5's proof | 4.6, 11.0e6 | 6.4, 8.0e6 | 367 |
+| the 30-state machine, cvc5's proof, 18,518 commands | 28.5, 240.4e6 | 22.2, 251.3e6 | 724 |
+| the 30-state machine, an agent's proof, 9,927 commands | 16.6, 167.4e6 | 22.2, 251.3e6 | 724 |
 
-So a solver's proof of the 30-state machine loses to Bend's kernel on one core: Bend's proof is an agent's and comes
-to 900 computations, and cvc5's is twice as long as one an agent would write.
+So on Temper's claims it wins the account both ways, the order by the clock and not in instructions, and cvc5's proof of
+the 30-state machine in instructions and not by the clock. Bend's proof there is an agent's, 900 computations, and cvc5's
+is twice as long as one an agent would write: the agent's proof against Bend's is the like-for-like, and it wins it both
+ways.
+
+Before the arena hashed its nodes, at 11c17197, the same run in the same hour gave 546 ms and 5.83e9 for `proofs_3200`, and
+35.7 ms and 315.7e6 for cvc5's proof of the 30-state machine: a node was found by a walk down a `BTreeMap`, which compared
+a node's list of parts at each step, and that was a quarter of the work. Every case gave the same answer before and after.
 
 ## Running it
 

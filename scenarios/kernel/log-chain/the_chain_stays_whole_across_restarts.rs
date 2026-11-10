@@ -29,6 +29,11 @@ fn holds(_: &temper_sim::Sim<super::chained::Items>, reached: &Reached) -> Resul
     Ok(())
 }
 
+/// A run goes on under the seed's faults until a holder has come back on a log a caller had a head of.
+fn enough(reached: &Reached) -> bool {
+    reached.restores_with_a_head >= LEAST_RESTORES_WITH_A_HEAD
+}
+
 pub fn run(seed: u64) -> Ending {
-    a_run(seed, holds)
+    a_run(seed, enough, holds)
 }

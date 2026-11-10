@@ -5,6 +5,8 @@
 # hashed, a bundle's own hash included. The library that version also versions is pinned by its digest.
 # covers = ["S-IR-03"]
 # route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates/temper-ir", "crates/temper-quint", "version:verus"]
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 built="$(mktemp -d)"

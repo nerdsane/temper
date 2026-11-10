@@ -79,8 +79,8 @@ const AUDITOR: &str = "auditor";
 const THE_PRICE: &str = "entry-price-canary";
 const THE_BOOK: &str = "book-1";
 /// What the kernel's one way of making a child's id makes of the book's id and a part.
-const ENTRY_SHOWN: &str = "6:book-1a";
-const ENTRY_HIDDEN: &str = "6:book-1b";
+const ENTRY_SHOWN: &str = "book-1.a";
+const ENTRY_HIDDEN: &str = "book-1.b";
 const ANN: &str = "ann";
 const BOB: &str = "bob";
 const BARB: &str = "barb";

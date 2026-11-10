@@ -7,6 +7,8 @@
 # open until the models' own checks, which are the rest of its route, have landed.
 # covers = ["C-11"]
 # route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["models/trace-tie", "models/kernel/stateright/log", "crate:temper-scenarios", "scenarios", "tracked::(glob)**/RED.md", ".cargo"]
 set -euo pipefail
 
 root="$PWD"

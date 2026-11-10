@@ -10,9 +10,14 @@ mod a_statement_of_a_record_not_there_holds_nothing;
 mod a_stranger_hears_one_answer_to_a_move;
 mod a_stranger_hears_one_answer_to_a_read;
 mod a_used_key_tells_a_stranger_nothing;
+mod an_agent_holds_its_persons_grants;
 mod world;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "an_agent_holds_its_persons_grants",
+        run: an_agent_holds_its_persons_grants::run,
+    },
     Entry {
         name: "a_stranger_hears_one_answer_to_a_move",
         run: a_stranger_hears_one_answer_to_a_move::run,

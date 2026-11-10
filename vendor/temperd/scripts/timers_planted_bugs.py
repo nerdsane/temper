@@ -25,7 +25,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import timers_conformance as tc
 import timers_seeds
-from planted_bugs import LIMIT, patch, replace
+from planted_bugs import LIMIT, NotBuilt, end_run, must_compile, patch, replace, run_group
 from storage_conformance import ROOT, generate
 
 TIMERS = "crates/timers/src/core.rs"
@@ -93,7 +93,7 @@ BUGS = [
     ]),
     (PLAN, "wake-in-mailbox", "A wake takes a mailbox place", [
         (CORE, "        s.woken = true;\n        if s.stage == Stage::Waiting {\n            self.enqueue(now_ms, &actor);\n        }\n",
-         "        s.woken = true;\n        s.mailbox.push_back(Message {\n            id: u64::MAX,\n            actor: actor.clone(),\n            body: vec![],\n            limit_ms: None,\n        });\n        if s.stage == Stage::Waiting {\n            self.enqueue(now_ms, &actor);\n        }\n"),
+         "        s.woken = true;\n        s.mailbox.push_back(Message {\n            id: u64::MAX,\n            actor: actor.clone(),\n            body: vec![],\n            limit_ms: None,\n            may_wait_for_room: true,\n        });\n        if s.stage == Stage::Waiting {\n            self.enqueue(now_ms, &actor);\n        }\n"),
     ]),
     (PLAN, "reconcile-beside-handler", "A reconcile runs while a handler runs", [
         (CORE, "        if s.stage != Stage::Ready || s.run.is_some() || s.log_full(&config) {\n",
@@ -188,10 +188,7 @@ class Copy:
         self.binary = self.root / "target" / "debug" / "temperd-dst"
 
     def run(self, *args, timeout=LIMIT):
-        try:
-            return subprocess.run(list(map(str, args)), cwd=self.root, env=self.env, capture_output=True, text=True, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            return None
+        return run_group(args, self.root, self.env, timeout)
 
     def cargo_test(self, *selection):
         p = self.run("cargo", "test", "--no-fail-fast", *selection)
@@ -200,6 +197,7 @@ class Copy:
             return f"no result in {LIMIT} s"
         if not p.returncode:
             return None
+        must_compile(p)
         failed = sorted({line.split()[1] for line in p.stdout.splitlines() if line.startswith("test ") and line.endswith("FAILED")})
         if failed:
             return f"{len(failed)}: {', '.join(failed[:4])}"
@@ -218,7 +216,7 @@ class Copy:
     def soak(self, seeds):
         build = self.run("cargo", "build", "--release", "-p", "temperd-dst", "--bins")
         if build is None or build.returncode:
-            return "the release build failed"
+            raise NotBuilt(build.stderr[-1500:] if build else "no result")
         p = self.run(self.root / "target" / "release" / "temperd-dst", "soak-timers", seeds, 2000, timeout=2 * LIMIT)
         if p is None:
             return f"no result in {2 * LIMIT} s"
@@ -285,7 +283,7 @@ class Copy:
     def gates(self, traces, out, soak_seeds):
         build = self.run("cargo", "build", "-p", "temperd-dst", "--bins")
         if build is None or build.returncode:
-            return {"build": build.stderr[-1500:] if build else "no result"}
+            raise NotBuilt(build.stderr[-1500:] if build else "no result")
         found = {
             "unit": self.unit(),
             "written": self.written(),
@@ -313,7 +311,7 @@ def main():
     p.add_argument("--workers", type=int, default=5)
     p.add_argument("--soak", type=int, default=1000)
     p.add_argument("--only", nargs="*")
-    p.add_argument("--check-patterns", action="store_true", help="only check that each bug still applies")
+    p.add_argument("--check-patterns", action="store_true", help="only check that each patch's text still matches, which says nothing about whether it compiles")
     args = p.parse_args()
     args.work = args.work.resolve()
     chosen = [b for b in BUGS if not args.only or b[1] in args.only]
@@ -324,7 +322,7 @@ def main():
     for name, old, _ in HARNESS:
         replace((ROOT / name).read_text(), old, "", name)
     if args.check_patterns:
-        print(f"all {len(chosen)} bugs apply")
+        print(f"all {len(chosen)} patches match; only a run shows that they compile")
         return
     args.work.mkdir(parents=True, exist_ok=True)
     schedule = traces(args.work)
@@ -334,6 +332,8 @@ def main():
         free.put(Copy(args.work, i))
     lock = threading.Lock()
     results = args.work / "results.jsonl"
+
+    not_built = []
 
     def record(entry):
         with lock:
@@ -357,6 +357,9 @@ def main():
             patch(copy.root, edits)
             found = copy.gates(schedule, args.work / f"journals-{slug}", args.soak)
             record({"group": group, "slug": slug, "what": what, "found": found})
+        except NotBuilt as e:
+            not_built.append(slug)
+            print(f"{slug} NOT MEASURED, it did not build:\n{e}", flush=True)
         finally:
             for name, text in originals.items():
                 (copy.root / name).write_text(text)
@@ -365,6 +368,7 @@ def main():
     baseline()
     with ThreadPoolExecutor(args.workers) as pool:
         list(pool.map(plant, chosen))
+    end_run(not_built, len(chosen))
 
 
 if __name__ == "__main__":

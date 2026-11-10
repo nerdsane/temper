@@ -1,14 +1,15 @@
 #!/bin/bash
 # The real run: tools/first-run/run.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys> [what ends the last life]
-# From a checkout with temper-serve and temper-admission built. Bucket, admission and node are separate processes. Every
+# From a checkout with temper-serve, temper-admission and temper-seeds built. Bucket, admission and node are separate processes. Every
 # key is made here, for this run, and nothing prints one. The last life ends by kill -9, or by the command named, after
 # which it waits for the node to end by itself.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 base=$1 endpoint=$2 bucket=$3 bucket_keys=$4 ends_last_life=${5:-}
 built=${CARGO_TARGET_DIR:-$root/target}/debug
-# Admission's pinned tools, where a workspace keeps them, with the toolchain's own rustc and not what stands in for it.
-tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$PATH
+# Admission's pinned tools, where a workspace keeps them, with the toolchain's own rustc and not what stands in for it, and
+# the seed program built beside admission, which the lock pins by admission's own source tree.
+tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
 token="python3 -I $root/tools/first-run/token.py"
 spec=$root/docs/first-run/spec.qnt
 port=${FIRST_RUN_PORT:-18080}
@@ -31,6 +32,7 @@ printf '%s\nk1\n%s\n%s\n' "$operator" "$ox" "$oy" >"$keys/operator-issuer"
 $token sign "$keys/operator.pem" k1 "$operator" platform operator >"$keys/platform.token"
 $token sign "$keys/site.pem" k1 "$site" records subject-ann >"$keys/ann.token"
 $token sign "$keys/site.pem" k1 "$site" records subject-ann first-run-agent >"$keys/agent.token"
+$token sign "$keys/site.pem" k1 "$site" records subject-dan first-run-agent >"$keys/stranger.token"
 $token sign "$keys/site.pem" k1 "$site" records subject-cara >"$keys/cara.token"
 $token sign "$keys/other.pem" k1 "$other" records subject-bea >"$keys/bea.token"
 "$root/tools/first-run/node-keys.sh" "$keys"
@@ -111,9 +113,14 @@ call agent POST "$record/App.amend" "$(body '{"says":"an agent may not"}')"
 call agent GET "$record"
 # A caller with no permit hears one answer of a record there and of one that isn't (Sesh, decision 99).
 never="/apps/$app/tdata/Note('never-written')"
-call agent POST "$record/App.write" "$(body '{"says":"an agent may not"}')"
-call agent POST "$never/App.write" "$(body '{"says":"an agent may not"}')"
+call stranger POST "$record/App.write" "$(body '{"says":"an agent of no one granted may not"}')"
+call stranger POST "$never/App.write" "$(body '{"says":"an agent of no one granted may not"}')"
 call agent GET "$never"
+# An agent acting for the owner holds the owner's grants (Sesh, decision 134): it makes a note, and closes none, since
+# no one has given the owner the closer role.
+by_an_agent="/apps/$app/tdata/Note('by-an-agent')"
+call agent POST "$by_an_agent/App.write" "$(body '{"says":"made by the owner'"'"'s agent"}')"
+call agent POST "$by_an_agent/App.close" "$(body '{}')"
 call bea POST "$record/App.amend" "$(body '{"says":"another tenant may not"}')"
 call platform POST "$record/App.amend" "$(body '{"says":"the platform may not"}')"
 call none POST "$record/App.amend" "$(body '{"says":"no one may not"}')"

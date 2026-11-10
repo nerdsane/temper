@@ -130,6 +130,8 @@ fn record_giving(app: &App, outcome: RuleOutcome) -> VerdictRecord {
         sheet: Vec::new(),
         published: Vec::new(),
         stored: None,
+        review: temper_ir::verdict_record::ModuleReviews::default(),
+        modules: Vec::new(),
     }
 }
 
@@ -433,6 +435,7 @@ fn what_an_author_writes_stays_where_it_goes(found: &mut Findings) -> Result<(),
         sheet: lines,
         published: sheet.published_lines(),
         stored: None,
+        modules: Vec::new(),
         ..record.clone()
     };
     let text = record_text(&journaled).map_err(|failure| format!("{failure:?}"))?;
@@ -856,6 +859,7 @@ fn owners_and_the_approver_read_it(found: &mut Findings) -> Result<(), String> {
         sheet: sheet.lines(),
         published: sheet.published_lines(),
         stored: None,
+        modules: Vec::new(),
         ..unjudged
     };
     found.check(

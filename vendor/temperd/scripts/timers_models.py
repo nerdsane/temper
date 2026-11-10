@@ -15,7 +15,9 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bounded_tlc
+from gate_jobs import cores, in_parallel
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
@@ -24,6 +26,9 @@ if not TARGET.is_absolute():
 WORK = TARGET / "timer-models"
 LIMIT_SECONDS = 300
 LIMIT_BYTES = 5 * bounded_tlc.GIB
+# Cores for one TLC run inside a gate. Alone, TLC takes every core. The largest of these searches has
+# 5,309 states.
+WORKERS = 4
 
 SCENARIOS = ["timer_firing_scenarios.qnt", "timer_entries_scenarios.qnt"]
 ENTRIES = "timer_entries_races.qnt"
@@ -49,7 +54,7 @@ SCAN_SWITCHES = ["SCANNER_NEVER_REPLACED", "SCAN_FROM_NOW", "DELETE_ENTRY_ON_WAK
 
 
 def scenarios():
-    for model in SCENARIOS:
+    def one(model):
         r = subprocess.run(
             ["quint", "test", f"models/{model}", "--max-samples=1", "--verbosity=1"],
             cwd=ROOT, capture_output=True, text=True, timeout=900,
@@ -57,7 +62,10 @@ def scenarios():
         log = r.stdout + r.stderr
         if r.returncode:
             sys.exit(f"{model} failed:\n{log[-4000:]}")
-        print(f"{model}: {re.search(r'(\d+) passing', log).group(1)} scenarios pass", flush=True)
+        return f"{model}: {re.search(r'(\d+) passing', log).group(1)} scenarios pass"
+
+    for line in in_parallel(one, SCENARIOS, per_item=1):
+        print(line, flush=True)
 
 
 def tlc(name, harness, flags):
@@ -67,8 +75,9 @@ def tlc(name, harness, flags):
     folder.mkdir(parents=True)
     for model in (ROOT / "models").glob("timer_*.qnt"):
         shutil.copy(model, folder)
-    command = ["quint", "verify", harness, *flags, "--backend=tlc", "--verbosity=3"]
-    code, stopped, seconds = bounded_tlc.run(command, folder, folder / "tlc.log", LIMIT_SECONDS, LIMIT_BYTES)
+    command = ["quint", "verify", harness, *flags, "--backend=tlc", "--verbosity=3", *bounded_tlc.worker_flags(folder, WORKERS)]
+    with cores(WORKERS):
+        code, stopped, seconds = bounded_tlc.run(command, folder, folder / "tlc.log", LIMIT_SECONDS, LIMIT_BYTES)
     if stopped:
         sys.exit(f"{name}: TLC was stopped because {stopped}")
     return code, (folder / "tlc.log").read_text(errors="replace"), seconds
@@ -79,19 +88,25 @@ def finished(log):
 
 
 def races():
-    for name, harness, init, step, invariant in RACES:
+    def race(job):
+        name, harness, init, step, invariant = job
         code, log, seconds = tlc(name, harness, [f"--init={init}", f"--step={step}", f"--invariant={invariant}"])
         distinct = finished(log)
         if code:
             sys.exit(f"race {name}: expected no violation:\n{log[-4000:]}")
         if not distinct:
             sys.exit(f"race {name}: TLC did not finish its search:\n{log[-2000:]}")
-        print(f"race {name}: {distinct.group(1)} distinct states, no violation, {seconds:.0f}s", flush=True)
-    for name, harness, init, step, invariant in BROKEN:
+        return f"race {name}: {distinct.group(1)} distinct states, no violation, {seconds:.0f}s"
+
+    def removal(job):
+        name, harness, init, step, invariant = job
         code, log, seconds = tlc(f"removal {name}", harness, [f"--init={init}", f"--step={step}", f"--invariant={invariant}"])
         if code == 0 or "[violation]" not in log:
             sys.exit(f"removal {name}: expected TLC to report a violation:\n{log[-2000:]}")
-        print(f"removal {name}: TLC reports a violation of {invariant}, {seconds:.0f}s", flush=True)
+        return f"removal {name}: TLC reports a violation of {invariant}, {seconds:.0f}s"
+
+    for line in in_parallel(race, RACES) + in_parallel(removal, BROKEN):
+        print(line, flush=True)
 
 
 def scan():
@@ -100,12 +115,16 @@ def scan():
     if code or not distinct:
         sys.exit(f"timerFires: expected TLC to finish with no violation:\n{log[-4000:]}")
     print(f"scan protocol: timerFires holds, {distinct.group(1)} distinct states, {seconds:.0f}s", flush=True)
-    for name in SCAN_SWITCHES:
+
+    def removal(name):
         code, log, seconds = tlc(f"scan {name}", "timer_scan.qnt", [f"--init=init_{name}", "--temporal=timerFires"])
         if code == 0 or "[violation]" not in log:
             sys.exit(f"removal {name}: expected a run where the timer never fires:\n{log[-2000:]}")
         count = re.findall(r"([\d,]+) distinct states found", log)
-        print(f"removal {name}: TLC finds a fair run where the timer never fires, {count[-1]} distinct states, {seconds:.0f}s", flush=True)
+        return f"removal {name}: TLC finds a fair run where the timer never fires, {count[-1]} distinct states, {seconds:.0f}s"
+
+    for line in in_parallel(removal, SCAN_SWITCHES):
+        print(line, flush=True)
 
 
 def main():

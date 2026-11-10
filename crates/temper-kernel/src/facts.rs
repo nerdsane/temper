@@ -1,5 +1,6 @@
 //! What the logs the kernel runs hold, each part typed (S-DOOR-09, C-03): a platform log's facts (S-LOG-11), and a
-//! control actor's proposals, pointer and pending decisions (S-VERIFY-02, S-EVOLVE-03, S-POLICY-06).
+//! control actor's proposals, pointer and pending decisions (S-VERIFY-02, S-EVOLVE-03, S-POLICY-06). And what any
+//! commit holds of who asked: a caller's key and trace context.
 //!
 //! A grant on a control actor's log is one such fact too (S-POLICY-03).
 //!
@@ -18,6 +19,7 @@ use alloc::vec::Vec;
 
 use temper_ir::errors::InputError;
 use temper_ir::hash::Hash;
+use temper_ir::limits::IDEMPOTENCY_KEY;
 use temper_ir::scope::{AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 
@@ -32,7 +34,7 @@ use crate::platform::{
     Fields, PlatformRefusal, a_position, a_user, app_in, app_value, bad_input, fact, field, field_in, is_a_kind_list,
     is_set, journaled, pair_id, tenant_value,
 };
-use crate::presentation::{is_a_key_set, key_of_parts, parts_of_a_key};
+use crate::presentation::{is_a_key_set, is_an_issuer, key_of_parts, parts_of_a_key};
 use crate::refusal::Asked;
 
 /// The text of one line a value holds: not blank, within an id's length and with no control character.
@@ -60,18 +62,65 @@ pub(crate) fn line_in(value: &Value) -> Result<OpaqueId, PlatformRefusal> {
     one_line(value).ok_or_else(|| bad_input("this input must be one line of text, within an id's length"))
 }
 
-/// Whether this text is an issuer: an https URL with a host, and no credentials, query or fragment, as OpenID Connect
-/// says of one (S-AUTH-02), and no space or backslash, which no reader of a URL takes the same way.
-fn is_an_issuer(text: &str) -> bool {
-    let Some(rest) = text.strip_prefix("https://") else {
-        return false;
+/// A caller's idempotency key (S-COMMIT-03): one line of any alphabet, not blank, within its own bound. Anything else
+/// is refused like a missing one, and only this makes the key a commit keeps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CallerKey(OpaqueId);
+
+impl CallerKey {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let bytes = u64::try_from(text.len()).ok()?;
+        if bytes > IDEMPOTENCY_KEY.value().0 || text.trim().is_empty() {
+            return None;
+        }
+        OpaqueId::parse(text).ok().map(Self)
+    }
+
+    pub(crate) fn text(&self) -> String {
+        self.0.to_string()
+    }
+}
+
+/// What a W3C traceparent of the one version this reads looks like, each `x` a lower-case hex digit.
+const TRACEPARENT: &str = "00-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-xxxxxxxxxxxxxxxx-xx";
+
+/// Whether this is a traceparent, whose trace and parent ids are neither all zeros, as W3C says.
+fn is_a_traceparent(text: &str) -> bool {
+    let fits = |(letter, shape): (char, char)| {
+        if shape == 'x' {
+            matches!(letter, '0'..='9' | 'a'..='f')
+        } else {
+            letter == shape
+        }
     };
-    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let starts_a_host = |letter: char| letter.is_ascii_alphanumeric() || letter == '[';
-    let in_a_host = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '-' | '.' | ':' | '[' | ']');
-    let in_a_path =
-        |letter: char| !letter.is_whitespace() && !letter.is_control() && !matches!(letter, '?' | '#' | '\\');
-    host.starts_with(starts_a_host) && host.chars().all(in_a_host) && path.chars().all(in_a_path)
+    let all_zeros = |part: &str| part.chars().all(|letter| letter == '0');
+    let mut parts = text.split('-');
+    let ids = (parts.nth(1), parts.next());
+    text.len() == TRACEPARENT.len()
+        && text.chars().zip(TRACEPARENT.chars()).all(fits)
+        && matches!(ids, (Some(trace), Some(parent)) if !all_zeros(trace) && !all_zeros(parent))
+}
+
+/// The W3C trace context of the request behind a commit: nothing a commit holds of one has not been read by this.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TraceContext(OpaqueId);
+
+impl TraceContext {
+    /// A request's trace context, if it sent a traceparent. One that is not is ignored, as W3C's Trace Context says a
+    /// receiver does with a traceparent it can't parse, so the request starts a trace of its own and none of what came
+    /// goes in its commit.
+    pub(crate) fn of(bytes: &[u8]) -> Option<Self> {
+        let text = core::str::from_utf8(bytes).ok()?;
+        if !is_a_traceparent(text) {
+            return None;
+        }
+        OpaqueId::parse(text).ok().map(Self)
+    }
+
+    /// What a commit holds of it, which is nothing if there is none.
+    pub(crate) fn held(trace: Option<Self>) -> Vec<u8> {
+        trace.map_or_else(Vec::new, |one| one.0.to_string().into_bytes())
+    }
 }
 
 /// Who issues credentials, as a checked URL.
@@ -450,6 +499,12 @@ pub(crate) enum Fact {
     Grant(GrantRow),
 }
 
+/// One of the kernel's own words for what its own logs hold, as a name. No app declares anything on these logs, and no
+/// decision here keys on one of these from anything an app chose.
+fn word_of(word: &str) -> Result<Name, InputError> {
+    Name::parse(word)
+}
+
 /// What a record's fields hold, by each field's name.
 fn fields_of<const N: usize>(pairs: [(&str, Value); N]) -> Result<Fields, InputError> {
     let mut fields = BTreeMap::new();
@@ -576,7 +631,7 @@ impl Fact {
             }
             Self::Grant(row) => (GRANT, id_of_position(row.at)?, row.fields()?),
         };
-        Ok((Name::parse(kind)?, id, fields))
+        Ok((word_of(kind)?, id, fields))
     }
 }
 
@@ -626,10 +681,10 @@ impl Binding {
             (field::MANAGES_APPS, Value::Bool(self.manages_apps)),
         ])?;
         if let Some(kinds) = &self.agent_kinds {
-            fields.insert(Name::parse(field::AGENT_KINDS)?, kinds.value());
+            fields.insert(word_of(field::AGENT_KINDS)?, kinds.value());
         }
         if let Some(app) = self.app {
-            fields.insert(Name::parse(field::APP)?, app_value(app));
+            fields.insert(word_of(field::APP)?, app_value(app));
         }
         Ok(fields)
     }
@@ -642,16 +697,16 @@ impl Person {
             (field::ISSUER, text_of(&self.issuer.0)),
         ])?;
         if let Some(sealed) = &self.sealed_subject {
-            fields.insert(Name::parse(field::SEALED_SUBJECT)?, text_of(&sealed.0));
+            fields.insert(word_of(field::SEALED_SUBJECT)?, text_of(&sealed.0));
         }
         if let Some(first) = &self.first_id {
-            fields.insert(Name::parse(field::FIRST_ID)?, Value::User(first.clone()));
+            fields.insert(word_of(field::FIRST_ID)?, Value::User(first.clone()));
         }
         if let Some(generation) = self.generation {
-            fields.insert(Name::parse(field::GENERATION)?, number(generation));
+            fields.insert(word_of(field::GENERATION)?, number(generation));
         }
         if self.revoked {
-            fields.insert(Name::parse(field::REVOKED)?, Value::Bool(true));
+            fields.insert(word_of(field::REVOKED)?, Value::Bool(true));
         }
         Ok(fields)
     }
@@ -668,7 +723,7 @@ impl Registered {
             (field::ACTORS, text_of(&self.actors)),
         ])?;
         if self.retired {
-            fields.insert(Name::parse(field::RETIRED)?, Value::Bool(true));
+            fields.insert(word_of(field::RETIRED)?, Value::Bool(true));
         }
         Ok(fields)
     }

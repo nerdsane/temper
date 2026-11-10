@@ -6,7 +6,7 @@ use std::fs;
 
 use temper_admission::explore_app::AppOnTheStep;
 use temper_admission::gate::{STEPS, verdict_with};
-use temper_admission::proof_budget::{ProofBudget, ProofStore, RuleQuestions, prove_app};
+use temper_admission::proof_budget::{ProofBudget, ProofStore, RuleQuestions, prove_app, prove_app_on};
 use temper_admission::rules::{RulesJudged, explore_rules, judge_rules, judge_rules_under, questions_of};
 use temper_admission::solvers::Tools;
 use temper_check::checker::text::read_question;
@@ -276,7 +276,10 @@ fn a_rule_stopped_short_is_runtime_enforced(tools: &Tools, log: &mut Log) -> Res
     let judged = judge(TALLIES, tools)?;
     log.check(
         judged.defect.is_none(),
-        format!("a feeder's message, with a path for how it ends, is no defect: {:?}", judged.defect),
+        format!(
+            "a feeder's message, with a path for how it ends, is no defect: {:?}",
+            judged.defect
+        ),
     );
     log.check(
         judged.rules.len() == 2
@@ -355,7 +358,10 @@ fn the_gate_writes_each_verdict(tools: &Tools, log: &mut Log) -> Result<(), Stri
     // 115), and no other.
     log.check(
         first.is_admitting() && first.refused_at.is_none(),
-        format!("and it is admitted, a first version with no module: {:?}", first.refused_at),
+        format!(
+            "and it is admitted, a first version with no module: {:?}",
+            first.refused_at
+        ),
     );
     let not_landed: Vec<String> = STEPS
         .iter()
@@ -374,7 +380,10 @@ fn the_gate_writes_each_verdict(tools: &Tools, log: &mut Log) -> Result<(), Stri
             bound.starts_with("the evolution check against stored records: a first version")
                 && bound.contains("read at no log position")
         }),
-        format!("its basis says what the evolution check compared: {:?}", first.basis.bounds),
+        format!(
+            "its basis says what the evolution check compared: {:?}",
+            first.basis.bounds
+        ),
     );
     let lamps = spec_of(LAMPS)?;
     let record = verdict_with(lamps.as_bytes(), Vec::new(), tools);
@@ -384,6 +393,12 @@ fn the_gate_writes_each_verdict(tools: &Tools, log: &mut Log) -> Result<(), Stri
             .as_deref()
             .is_some_and(|step| step.starts_with("a verdict for every rule: rejected")),
         format!("a rejected rule refuses at this step, by name: {:?}", record.refused_at),
+    );
+    log.check(
+        record.refused_at.as_deref().is_some_and(|step| {
+            step.contains("(rejected-false: ") && step.contains("change the rule, or the moves that break it")
+        }),
+        format!("and it says which of the three it is and what would fix it: {:?}", record.refused_at),
     );
     log.check(
         record
@@ -531,7 +546,38 @@ fn what_has_no_form_is_never_proven(tools: &Tools, log: &mut Log) -> Result<(), 
     Ok(())
 }
 
+/// Each rule proved on its own thread and taken in the app's order is what one rule after another proves, field by field.
+fn proofs_side_by_side_are_proofs_in_turn(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    for path in [LAMPS, ALL_PROVEN, EVERY_OPERATOR] {
+        let app = app_of(path)?;
+        let questions: Vec<RuleQuestions> = questions_of(&app, temper_check::obligation::Asking::OnePerRule)
+            .into_iter()
+            .filter(|(_, why)| why.is_none())
+            .map(|(question, _)| question)
+            .collect();
+        let in_turn = prove_app(tools, &questions, &ProofBudget::CALIBRATED, &mut ProofStore::default())
+            .map_err(|failure| format!("{path}: {failure:?}"))?;
+        let side_by_side = prove_app_on(
+            tools,
+            &questions,
+            &ProofBudget::CALIBRATED,
+            &mut ProofStore::default(),
+            true,
+        )
+        .map_err(|failure| format!("{path}: {failure:?}"))?;
+        log.check(
+            side_by_side == in_turn,
+            format!(
+                "{path}: {} rules proved side by side, as one after another",
+                questions.len()
+            ),
+        );
+    }
+    Ok(())
+}
+
 pub fn run(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    proofs_side_by_side_are_proofs_in_turn(tools, log)?;
     what_has_no_form_is_never_proven(tools, log)?;
     each_rule_ends_as_written(tools, log)?;
     names_a_solver_keeps_are_renamed(log)?;

@@ -820,7 +820,7 @@ pub fn records_before() -> ActorRecords {
     .into_iter()
     .map(|(field, value)| (name(field), value))
     .collect();
-    let child_id = OpaqueId::new(format!("{}:{STORED_ID}kept", STORED_ID.len()));
+    let child_id = OpaqueId::new(format!("{STORED_ID}.kept"));
     ActorRecords::new()
         .with_stored(&name(RECORD), &OpaqueId::new(STORED_ID.to_owned()), fields_above_zero)
         .with_stored(&name(CHILD), &child_id, child_fields)

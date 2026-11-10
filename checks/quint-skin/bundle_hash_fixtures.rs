@@ -2,7 +2,9 @@
 //!
 //! The hash moves with everything a spec's text holds, each verdict names the hash it was reached on, and a node
 //! serves no other bundle under it. A route is only ever what the bundle declares: a record type a spec calls
-//! `Route` is a record, and makes none. The script builds this against the real crates.
+//! `Route` is a record, and makes none. What a node serves under a verdict is what that verdict holds, read through
+//! the IR's one decoder as what the loader made (`served_from_the_verdict.rs`). The script builds this against the
+//! real crates.
 
 use std::fs;
 use std::path::Path;
@@ -17,6 +19,9 @@ use temper_ir::limits::Milliseconds;
 use temper_ir::verdict_record::{Basis, THIS_RELEASE, VerdictKey, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load};
 use temper_quint::{Reason, Refusal};
+
+#[path = "served_from_the_verdict.rs"]
+mod served_from_the_verdict;
 
 const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
@@ -144,7 +149,9 @@ fn main() -> ExitCode {
         Err(why) => broken.push(format!("a record called Route is refused: {why}")),
     }
 
-    println!("bundle-hash: not yet: the lowered IR's bytes in the hash, and the IR's one decoder, which wait on S-IR-03's encoder of the whole App");
+    broken.extend(served_from_the_verdict::served_is_what_the_loader_made(&CEILINGS));
+
+    println!("bundle-hash: not yet: the lowered IR's bytes in the hash, which waits on a route that proposes a bundle's canonical bytes, since a route can't lower a spec and the control actor holds a verdict to the hash its proposal named");
     println!("bundle-hash: not yet: an approval and a deploy naming the hash and applying to no other, which wait on S-POLICY-05's approvals and S-EVOLVE-03's deploy move");
     if broken.is_empty() {
         println!("bundle-hash: fixtures ok");
@@ -180,6 +187,8 @@ fn verdicts_name_the_hash(spec: &str, other_spec: &str, broken: &mut Vec<String>
         sheet: Vec::new(),
         published: Vec::new(),
         stored: None,
+        review: temper_ir::verdict_record::ModuleReviews::default(),
+        modules: Vec::new(),
     };
     let records = [admitting];
     if !matches!(decide_load(&one, &THIS_RELEASE, &records), Load::Serve { .. }) {

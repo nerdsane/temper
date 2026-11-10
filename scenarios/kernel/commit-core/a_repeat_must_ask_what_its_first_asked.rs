@@ -14,8 +14,8 @@ use temper_sim::{Failure, Options};
 
 const ACCOUNT: &str = "keyed";
 /// The ids of two children of `ACCOUNT`, by the id type's one constructor.
-const FIRST_CHILD: &str = "5:keyeda";
-const SECOND_CHILD: &str = "5:keyedb";
+const FIRST_CHILD: &str = "keyed.a";
+const SECOND_CHILD: &str = "keyed.b";
 
 #[derive(Debug, Default)]
 struct NoRule;

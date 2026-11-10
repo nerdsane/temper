@@ -19,6 +19,8 @@
 # plant has to move a result to be caught. A stopped search is no result, never a pass.
 # covers = ["C-11", "S-CLUSTER-05"]
 # route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/models-on-host-every-rule", "models/kernel/stateright", "version:python3", ".cargo"]
 
 import os
 import re
@@ -47,7 +49,7 @@ def build(crate, copy, target):
     package = re.search(r'^name = "(.*)"', manifest.read_text(), re.M)[1]
     built = subprocess.run(
         ["cargo", "build", "--release", "--offline", "--locked", "-q", "--manifest-path", str(manifest)],
-        env=dict(os.environ, CARGO_TARGET_DIR=target),
+        env=dict(os.environ, CARGO_TARGET_DIR=target, CARGO_BUILD_BUILD_DIR=os.environ.get("TEMPER_V2_SHARED_BUILD", target)),
         capture_output=True,
         text=True,
     )
