@@ -786,6 +786,1005 @@ proof fn chain_starts_with_a_primary(tokens: Seq<Token>, floor: TypeBinding, sta
     }
 }
 
+/// What a link joins on to: a function's argument, or an operator's only one.
+spec fn left_of(read: Type) -> Type {
+    match read.kind {
+        TypeKind::Function { argument, result: _ } => *argument,
+        TypeKind::Operator { arguments, result: _ } => arguments@[0],
+        _ => read,
+    }
+}
+
+/// What a link holds after it: the result.
+spec fn right_of(read: Type) -> Type {
+    match read.kind {
+        TypeKind::Function { argument: _, result } => *result,
+        TypeKind::Operator { arguments: _, result } => *result,
+        _ => read,
+    }
+}
+
+/// How tightly the link a type is read by holds: `->` for a function, `=>` for an operator.
+spec fn link_binding(read: Type) -> TypeBinding {
+    match read.kind {
+        TypeKind::Function { argument: _, result: _ } => TypeBinding::Function,
+        _ => TypeBinding::Operator,
+    }
+}
+
+/// A chain read to `end` whose last link is at `link`: a chain before it, and after it the type the link holds.
+spec fn linked_at(tokens: Seq<Token>, floor: TypeBinding, start: int, link: int, end: int, read: Type) -> bool {
+    &&& 0 <= start < link < end <= tokens.len()
+    &&& read.span == span_over(tokens, start, end)
+    &&& match read.kind {
+        TypeKind::Function { argument, result } => kind_in(tokens, link) == TokenKind::Arrow
+            && type_tightness(TypeBinding::Function) >= type_tightness(floor)
+            && type_chain_reads(tokens, floor, start, link, *argument)
+            && type_reads(tokens, TypeBinding::Function, link + 1, end, *result),
+        TypeKind::Operator { arguments, result } => arguments@.len() == 1 && kind_in(tokens, link) == TokenKind::FatArrow
+            && type_tightness(TypeBinding::Operator) >= type_tightness(floor)
+            && type_chain_reads(tokens, floor, start, link, arguments@[0])
+            && type_reads(tokens, TypeBinding::Operator, link + 1, end, *result),
+        _ => false,
+    }
+}
+
+/// `node`, read from `start` to `at`, is on the left spine of the chain `read` read to `end`: it is that chain, or is
+/// on the spine of what the chain's last link joins on to.
+spec fn on_spine(tokens: Seq<Token>, floor: TypeBinding, start: int, at: int, node: Type, end: int, read: Type) -> bool
+    decreases end - at,
+{
+    if at == end {
+        node == read
+    } else {
+        at < end && exists|link: int| at <= link < end && #[trigger] linked_at(tokens, floor, start, link, end, read)
+            && on_spine(tokens, floor, start, at, node, link, left_of(read))
+    }
+}
+
+/// A chain linked at `link`: its parts, and that the floor lets a chain go on there.
+proof fn link_parts(tokens: Seq<Token>, floor: TypeBinding, start: int, link: int, end: int, read: Type)
+    requires
+        linked_at(tokens, floor, start, link, end, read),
+    ensures
+        type_chain_reads(tokens, floor, start, link, left_of(read)),
+        type_reads(tokens, link_binding(read), link + 1, end, right_of(read)),
+        type_link(kind_in(tokens, link)) == Some(link_binding(read)),
+        type_goes_on_at(tokens, floor, link),
+{
+}
+
+/// A chain that is no reading before any link has a last link.
+proof fn chain_linked(tokens: Seq<Token>, floor: TypeBinding, start: int, end: int, read: Type) -> (link: int)
+    requires
+        type_chain_reads(tokens, floor, start, end, read),
+        !primary_type_reads(tokens, start, end, read),
+    ensures
+        linked_at(tokens, floor, start, link, end, read),
+{
+    match read.kind {
+        TypeKind::Function { argument, result } => choose|link: int| start < link < end
+            && #[trigger] kind_in(tokens, link) == TokenKind::Arrow
+            && type_tightness(TypeBinding::Function) >= type_tightness(floor)
+            && type_chain_reads(tokens, floor, start, link, *argument)
+            && type_reads(tokens, TypeBinding::Function, link + 1, end, *result),
+        TypeKind::Operator { arguments, result } => choose|link: int| start < link < end
+            && #[trigger] kind_in(tokens, link) == TokenKind::FatArrow
+            && type_tightness(TypeBinding::Operator) >= type_tightness(floor)
+            && type_chain_reads(tokens, floor, start, link, arguments@[0])
+            && type_reads(tokens, TypeBinding::Operator, link + 1, end, *result),
+        _ => 0,
+    }
+}
+
+/// A chain's reading before any link is on its spine, at the bottom.
+proof fn spine_bottom(tokens: Seq<Token>, floor: TypeBinding, start: int, end: int, read: Type) -> (bottom: (int, Type))
+    requires
+        type_chain_reads(tokens, floor, start, end, read),
+    ensures
+        start < bottom.0 <= end,
+        primary_type_reads(tokens, start, bottom.0, bottom.1),
+        on_spine(tokens, floor, start, bottom.0, bottom.1, end, read),
+    decreases end - start,
+{
+    if primary_type_reads(tokens, start, end, read) {
+        assert(on_spine(tokens, floor, start, end, read, end, read));
+        (end, read)
+    } else {
+        let link = chain_linked(tokens, floor, start, end, read);
+        link_parts(tokens, floor, start, link, end, read);
+        let (at, bottom) = spine_bottom(tokens, floor, start, link, left_of(read));
+        assert(on_spine(tokens, floor, start, at, bottom, end, read));
+        (at, bottom)
+    }
+}
+
+/// Above a node on a chain's spine short of its end, the next node up links it on, right after it.
+proof fn spine_step<'t>(tokens: Seq<Token>, floor: TypeBinding, start: int, at: int, node: Type<'t>, end: int, read: Type<'t>) -> (next: (int, Type<'t>))
+    requires
+        on_spine(tokens, floor, start, at, node, end, read),
+        at < end,
+    ensures
+        at < next.0 <= end,
+        on_spine(tokens, floor, start, next.0, next.1, end, read),
+        linked_at(tokens, floor, start, at, next.0, next.1),
+        left_of(next.1) == node,
+    decreases end - at,
+{
+    let link = choose|link: int| at <= link < end && #[trigger] linked_at(tokens, floor, start, link, end, read)
+        && on_spine(tokens, floor, start, at, node, link, left_of(read));
+    assert(on_spine(tokens, floor, start, end, read, end, read));
+    if link == at {
+        assert(on_spine(tokens, floor, start, at, node, at, left_of(read)));
+        (end, read)
+    } else {
+        let (next_end, next) = spine_step(tokens, floor, start, at, node, link, left_of(read));
+        assert(on_spine(tokens, floor, start, next_end, next, end, read));
+        (next_end, next)
+    }
+}
+
+/// Two chains linked at one token, to one end, by alike parts, are alike.
+proof fn links_alike(tokens: Seq<Token>, floor: TypeBinding, start: int, link: int, end: int, one: Type, other: Type)
+    requires
+        linked_at(tokens, floor, start, link, end, one),
+        linked_at(tokens, floor, start, link, end, other),
+        same_type(left_of(one), left_of(other)),
+        same_type(right_of(one), right_of(other)),
+    ensures
+        same_type(one, other),
+{
+    match (one.kind, other.kind) {
+        (TypeKind::Operator { arguments: a, result: _ }, TypeKind::Operator { arguments: b, result: _ }) => {
+            assert forall|item: int| 0 <= item < a@.len() implies same_type(#[trigger] a@[item], b@[item]) by {
+                assert(item == 0);
+            }
+        },
+        _ => {},
+    }
+}
+
+/// A type reads one way: two readings asked for one floor from one token stop at one token, and are the same tree
+/// but for the text of their names, which is the file's at each name's span.
+proof fn one_type(tokens: Seq<Token>, floor: TypeBinding, start: int, end1: int, one: Type, end2: int, other: Type)
+    requires
+        type_reads(tokens, floor, start, end1, one),
+        type_reads(tokens, floor, start, end2, other),
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 10int, 0int,
+{
+    type_takes_a_token(tokens, floor, start, end1, one);
+    if end1 <= end2 {
+        let node = chain_prefix(tokens, floor, start, end1, one, end2, other);
+        assert(on_spine(tokens, floor, start, end1, node, end2, other));
+    } else {
+        chain_prefix(tokens, floor, start, end2, other, end1, one);
+    }
+}
+
+/// Two chains asked for one floor from one token: the one that ends first is alike to a node on the other's spine,
+/// and if it ends short of the other, the floor lets a link go on where it ends.
+proof fn chain_prefix<'t>(tokens: Seq<Token>, floor: TypeBinding, start: int, end1: int, one: Type<'t>, end2: int, other: Type<'t>) -> (node: Type<'t>)
+    requires
+        type_chain_reads(tokens, floor, start, end1, one),
+        type_chain_reads(tokens, floor, start, end2, other),
+        end1 <= end2,
+    ensures
+        on_spine(tokens, floor, start, end1, node, end2, other),
+        same_type(one, node),
+        end1 < end2 ==> type_goes_on_at(tokens, floor, end1),
+    decreases tokens.len() - start, 9int, end1 - start,
+{
+    if primary_type_reads(tokens, start, end1, one) {
+        let (at, bottom) = spine_bottom(tokens, floor, start, end2, other);
+        primary_alike(tokens, start, end1, one, at, bottom);
+        if end1 < end2 {
+            let (next_end, next) = spine_step(tokens, floor, start, end1, bottom, end2, other);
+            link_parts(tokens, floor, start, end1, next_end, next);
+        }
+        bottom
+    } else {
+        let link = chain_linked(tokens, floor, start, end1, one);
+        link_parts(tokens, floor, start, link, end1, one);
+        let below = chain_prefix(tokens, floor, start, link, left_of(one), end2, other);
+        let (next_end, next) = spine_step(tokens, floor, start, link, below, end2, other);
+        link_parts(tokens, floor, start, link, next_end, next);
+        type_takes_a_token(tokens, link_binding(one), link + 1, end1, right_of(one));
+        one_type(tokens, link_binding(one), link + 1, end1, right_of(one), next_end, right_of(next));
+        links_alike(tokens, floor, start, link, end1, one, next);
+        if end1 < end2 {
+            let (after_end, after) = spine_step(tokens, floor, start, end1, next, end2, other);
+            link_parts(tokens, floor, start, end1, after_end, after);
+        }
+        next
+    }
+}
+
+/// A reading before any link reads one way.
+proof fn primary_alike(tokens: Seq<Token>, start: int, end1: int, one: Type, end2: int, other: Type)
+    requires
+        primary_type_reads(tokens, start, end1, one),
+        primary_type_reads(tokens, start, end2, other),
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 8int, 0int,
+{
+    let first = kind_in(tokens, start);
+    assert(primary_type_kind_reads(tokens, start, end1, one.kind));
+    assert(primary_type_kind_reads(tokens, start, end2, other.kind));
+    if first == TokenKind::LeftParen {
+        assert(parenthesized_type_reads(tokens, start, end1, one.kind));
+        assert(parenthesized_type_reads(tokens, start, end2, other.kind));
+        paren_alike(tokens, start, end1, one, end2, other);
+    } else if first == TokenKind::LeftBrace {
+        assert(record_type_reads(tokens, start, end1, one.kind));
+        assert(record_type_reads(tokens, start, end2, other.kind));
+        record_alike(tokens, start, end1, one, end2, other);
+    } else if name_kind(first) || reserved_kind(first) {
+        assert(named_type_reads(tokens, start, end1, one.kind));
+        assert(named_type_reads(tokens, start, end2, other.kind));
+        named_alike(tokens, start, end1, one, end2, other);
+    }
+}
+
+// ---- lists ----
+
+/// A bracket that ends a list of types: no comma, and no type starts with it.
+spec fn closes_a_list(kind: TokenKind) -> bool {
+    kind == TokenKind::RightParen || kind == TokenKind::RightBracket
+}
+
+/// The first of some types with commas between them, as many as `count`, read from where they start, and where
+/// more come after them, a comma and then a type.
+proof fn between_take(tokens: Seq<Token>, start: int, end: int, items: Seq<Type>, count: int) -> (stop: int)
+    requires
+        types_between(tokens, start, end, items),
+        1 <= count <= items.len(),
+    ensures
+        types_between(tokens, start, stop, items.take(count)),
+        count == items.len() ==> stop == end,
+        count < items.len() ==> start < stop < end && kind_in(tokens, stop) == TokenKind::Comma
+            && starts_a_type(kind_in(tokens, stop + 1)),
+    decreases items.len(),
+{
+    if count == items.len() {
+        assert(items.take(count) =~= items);
+        end
+    } else {
+        let comma = choose|comma: int| start < comma < end && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && types_between(tokens, start, comma, items.drop_last())
+            && type_reads(tokens, TypeBinding::Any, comma + 1, end, items.last());
+        if count == items.len() - 1 {
+            assert(items.take(count) =~= items.drop_last());
+            assert(type_chain_reads(tokens, TypeBinding::Any, comma + 1, end, items.last()));
+            chain_starts_with_a_primary(tokens, TypeBinding::Any, comma + 1, end, items.last());
+            comma
+        } else {
+            let stop = between_take(tokens, start, comma, items.drop_last(), count);
+            assert(items.drop_last().take(count) =~= items.take(count));
+            stop
+        }
+    }
+}
+
+/// Types listed after a bracket start right after it, with a type.
+proof fn listed_first(tokens: Seq<Token>, open: int, close: int, items: Seq<Type>)
+    requires
+        types_listed(tokens, open, close, items, true),
+    ensures
+        items.len() >= 1,
+        starts_a_type(kind_in(tokens, open + 1)),
+{
+    let end = if types_between(tokens, open + 1, close, items) { close } else { close - 1 };
+    assert(types_between(tokens, open + 1, end, items));
+    let stop = between_take(tokens, open + 1, end, items, 1);
+    assert(items.take(1)[0] == items[0]);
+    assert(type_reads(tokens, TypeBinding::Any, open + 1, stop, items.take(1)[0]));
+    assert(type_chain_reads(tokens, TypeBinding::Any, open + 1, stop, items.take(1)[0]));
+    chain_starts_with_a_primary(tokens, TypeBinding::Any, open + 1, stop, items.take(1)[0]);
+}
+
+/// One type between brackets is a list of one.
+proof fn one_listed(tokens: Seq<Token>, open: int, close: int, item: Type) -> (items: Seq<Type>)
+    requires
+        0 <= open,
+        type_reads(tokens, TypeBinding::Any, open + 1, close, item),
+    ensures
+        types_listed(tokens, open, close, items, true),
+        items.len() == 1,
+        items[0] == item,
+{
+    type_takes_a_token(tokens, TypeBinding::Any, open + 1, close, item);
+    let items = seq![item];
+    assert(items[0] == item);
+    assert(types_between(tokens, open + 1, close, items));
+    items
+}
+
+/// Types with commas between them, as many on each side, from one token: they end at one token and are alike, item
+/// by item.
+proof fn between_same(tokens: Seq<Token>, start: int, end1: int, items1: Seq<Type>, end2: int, items2: Seq<Type>)
+    requires
+        types_between(tokens, start, end1, items1),
+        types_between(tokens, start, end2, items2),
+        items1.len() == items2.len(),
+    ensures
+        end1 == end2,
+        forall|item: int| 0 <= item < items1.len() ==> same_type(#[trigger] items1[item], items2[item]),
+    decreases tokens.len() - start + 1, 4int, items1.len() as int,
+{
+    if items1.len() == 1 {
+        assert(type_reads(tokens, TypeBinding::Any, start, end1, items1[0]));
+        assert(type_reads(tokens, TypeBinding::Any, start, end2, items2[0]));
+        type_takes_a_token(tokens, TypeBinding::Any, start, end1, items1[0]);
+        one_type(tokens, TypeBinding::Any, start, end1, items1[0], end2, items2[0]);
+    } else {
+        let comma1 = choose|comma: int| start < comma < end1 && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && types_between(tokens, start, comma, items1.drop_last())
+            && type_reads(tokens, TypeBinding::Any, comma + 1, end1, items1.last());
+        let comma2 = choose|comma: int| start < comma < end2 && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && types_between(tokens, start, comma, items2.drop_last())
+            && type_reads(tokens, TypeBinding::Any, comma + 1, end2, items2.last());
+        between_same(tokens, start, comma1, items1.drop_last(), comma2, items2.drop_last());
+        type_takes_a_token(tokens, TypeBinding::Any, comma1 + 1, end1, items1.last());
+        one_type(tokens, TypeBinding::Any, comma1 + 1, end1, items1.last(), end2, items2.last());
+        assert forall|item: int| 0 <= item < items1.len() implies same_type(#[trigger] items1[item], items2[item]) by {
+            if item < items1.len() - 1 {
+                assert(items1.drop_last()[item] == items1[item]);
+                assert(items2.drop_last()[item] == items2[item]);
+            }
+        }
+    }
+}
+
+/// Types listed from one bracket, each list closed by a bracket that ends a list: they close at one bracket and are
+/// alike, item by item.
+proof fn list_alike(tokens: Seq<Token>, open: int, close1: int, items1: Seq<Type>, close2: int, items2: Seq<Type>)
+    requires
+        types_listed(tokens, open, close1, items1, true),
+        types_listed(tokens, open, close2, items2, true),
+        closes_a_list(kind_in(tokens, close1)),
+        closes_a_list(kind_in(tokens, close2)),
+    ensures
+        close1 == close2,
+        items1.len() == items2.len(),
+        forall|item: int| 0 <= item < items1.len() ==> same_type(#[trigger] items1[item], items2[item]),
+    decreases tokens.len() - open, 5int, 0int,
+{
+    let end1 = if types_between(tokens, open + 1, close1, items1) { close1 } else { close1 - 1 };
+    let end2 = if types_between(tokens, open + 1, close2, items2) { close2 } else { close2 - 1 };
+    assert(types_between(tokens, open + 1, end1, items1));
+    assert(types_between(tokens, open + 1, end2, items2));
+    if items1.len() <= items2.len() {
+        let stop = between_take(tokens, open + 1, end2, items2, items1.len() as int);
+        between_same(tokens, open + 1, end1, items1, stop, items2.take(items1.len() as int));
+        if items1.len() == items2.len() {
+            assert(items2.take(items1.len() as int) =~= items2);
+        }
+    } else {
+        let stop = between_take(tokens, open + 1, end1, items1, items2.len() as int);
+        between_same(tokens, open + 1, end2, items2, stop, items1.take(items2.len() as int));
+    }
+}
+
+// ---- parentheses ----
+
+/// `'(' arguments ')' '=>' type` from the `(` at `start`, its `)` at `close`.
+spec fn operator_closes_at(tokens: Seq<Token>, start: int, close: int, end: int, kind: TypeKind) -> bool {
+    match kind {
+        TypeKind::Operator { arguments, result } => start < close && close + 1 < end
+            && kind_in(tokens, close) == TokenKind::RightParen && kind_in(tokens, close + 1) == TokenKind::FatArrow
+            && operator_arguments_read(tokens, start, close, arguments@)
+            && type_reads(tokens, TypeBinding::Any, close + 2, end, *result),
+        _ => false,
+    }
+}
+
+/// What a `(` at `start` opens where it is no operator's: `()`, a tuple, or one type in parentheses, up to the `)`
+/// before `end`, with no `=>` after it.
+spec fn parenthesized_alone(tokens: Seq<Token>, start: int, end: int, kind: TypeKind) -> bool {
+    kind_in(tokens, end - 1) == TokenKind::RightParen && kind_in(tokens, end) != TokenKind::FatArrow && {
+        ||| kind is Unit && end == start + 2
+        ||| kind matches TypeKind::Tuple(items) && items@.len() >= 2 && types_listed(tokens, start, end - 1, items@, true)
+        ||| type_reads(tokens, TypeBinding::Any, start + 1, end - 1, Type { kind, span: span_over(tokens, start + 1, end - 1) })
+    }
+}
+
+/// Where an operator's `)` is, if a `(` at `start` reads as an operator's, and else that it reads as no operator's.
+proof fn operator_close(tokens: Seq<Token>, start: int, end: int, kind: TypeKind) -> (close: int)
+    requires
+        parenthesized_type_reads(tokens, start, end, kind),
+    ensures
+        0 <= start,
+        start + 1 < end,
+        operator_closes_at(tokens, start, close, end, kind) || parenthesized_alone(tokens, start, end, kind),
+{
+    match kind {
+        TypeKind::Operator { arguments, result } => if exists|close: int| start < close && close + 1 < end
+            && #[trigger] kind_in(tokens, close) == TokenKind::RightParen
+            && kind_in(tokens, close + 1) == TokenKind::FatArrow
+            && operator_arguments_read(tokens, start, close, arguments@)
+            && type_reads(tokens, TypeBinding::Any, close + 2, end, *result) {
+            choose|close: int| start < close && close + 1 < end
+                && #[trigger] kind_in(tokens, close) == TokenKind::RightParen
+                && kind_in(tokens, close + 1) == TokenKind::FatArrow
+                && operator_arguments_read(tokens, start, close, arguments@)
+                && type_reads(tokens, TypeBinding::Any, close + 2, end, *result)
+        } else {
+            0
+        },
+        _ => 0,
+    }
+}
+
+/// The types a `(` holds where it is a tuple or one type in parentheses, listed up to its `)`.
+proof fn parenthesized_items(tokens: Seq<Token>, start: int, end: int, kind: TypeKind) -> (items: Seq<Type>)
+    requires
+        0 <= start,
+        parenthesized_alone(tokens, start, end, kind),
+        !(kind is Unit && end == start + 2),
+    ensures
+        types_listed(tokens, start, end - 1, items, true),
+        kind matches TypeKind::Tuple(listed) && listed@ == items && items.len() >= 2
+            || items.len() == 1 && items[0] == (Type { kind, span: span_over(tokens, start + 1, end - 1) }),
+{
+    let listed = match kind {
+        TypeKind::Tuple(listed) => listed@,
+        _ => seq![],
+    };
+    if kind is Tuple && listed.len() >= 2 && types_listed(tokens, start, end - 1, listed, true) {
+        listed
+    } else {
+        one_listed(tokens, start, end - 1, Type { kind, span: span_over(tokens, start + 1, end - 1) })
+    }
+}
+
+/// A `(` read as an operator's is read as no other parenthesis: that one's `)` would be the operator's, with the `=>`
+/// after it.
+proof fn operator_alone(tokens: Seq<Token>, start: int, close: int, end1: int, kind1: TypeKind, end2: int, kind2: TypeKind)
+    requires
+        0 <= start,
+        operator_closes_at(tokens, start, close, end1, kind1),
+        parenthesized_alone(tokens, start, end2, kind2),
+    ensures
+        false,
+    decreases tokens.len() - start, 6int, 0int,
+{
+    let arguments = match kind1 {
+        TypeKind::Operator { arguments, result: _ } => arguments@,
+        _ => seq![],
+    };
+    assert(operator_arguments_read(tokens, start, close, arguments));
+    if arguments.len() > 0 {
+        listed_first(tokens, start, close, arguments);
+    }
+    if !(kind2 is Unit && end2 == start + 2) {
+        let items = parenthesized_items(tokens, start, end2, kind2);
+        listed_first(tokens, start, end2 - 1, items);
+        if arguments.len() > 0 {
+            list_alike(tokens, start, close, arguments, end2 - 1, items);
+        }
+    }
+}
+
+/// Two operators' readings of one `(` are alike.
+proof fn operators_alike(tokens: Seq<Token>, start: int, close1: int, end1: int, one: Type, close2: int, end2: int, other: Type)
+    requires
+        0 <= start,
+        one.span == span_over(tokens, start, end1),
+        other.span == span_over(tokens, start, end2),
+        operator_closes_at(tokens, start, close1, end1, one.kind),
+        operator_closes_at(tokens, start, close2, end2, other.kind),
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 6int, 0int,
+{
+    match (one.kind, other.kind) {
+        (TypeKind::Operator { arguments: a, result: r }, TypeKind::Operator { arguments: b, result: q }) => {
+            assert(operator_arguments_read(tokens, start, close1, a@));
+            assert(operator_arguments_read(tokens, start, close2, b@));
+            if a@.len() > 0 {
+                listed_first(tokens, start, close1, a@);
+            }
+            if b@.len() > 0 {
+                listed_first(tokens, start, close2, b@);
+            }
+            if a@.len() > 0 && b@.len() > 0 {
+                list_alike(tokens, start, close1, a@, close2, b@);
+            }
+            assert(close1 == close2);
+            type_takes_a_token(tokens, TypeBinding::Any, close1 + 2, end1, *r);
+            one_type(tokens, TypeBinding::Any, close1 + 2, end1, *r, end2, *q);
+        },
+        _ => {},
+    }
+}
+
+/// Two readings of one `(` as no operator's are alike.
+proof fn parens_alone_alike(tokens: Seq<Token>, start: int, end1: int, one: Type, end2: int, other: Type)
+    requires
+        0 <= start,
+        one.span == span_over(tokens, start, end1),
+        other.span == span_over(tokens, start, end2),
+        parenthesized_alone(tokens, start, end1, one.kind),
+        parenthesized_alone(tokens, start, end2, other.kind),
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 6int, 0int,
+{
+    let unit1 = one.kind is Unit && end1 == start + 2;
+    let unit2 = other.kind is Unit && end2 == start + 2;
+    if !unit1 && !unit2 {
+        let items1 = parenthesized_items(tokens, start, end1, one.kind);
+        let items2 = parenthesized_items(tokens, start, end2, other.kind);
+        list_alike(tokens, start, end1 - 1, items1, end2 - 1, items2);
+        if items1.len() == 1 {
+            assert(same_type(items1[0], items2[0]));
+        }
+    } else if !unit1 {
+        let items1 = parenthesized_items(tokens, start, end1, one.kind);
+        listed_first(tokens, start, end1 - 1, items1);
+    } else if !unit2 {
+        let items2 = parenthesized_items(tokens, start, end2, other.kind);
+        listed_first(tokens, start, end2 - 1, items2);
+    }
+}
+
+/// What a `(` opens reads one way.
+proof fn paren_alike(tokens: Seq<Token>, start: int, end1: int, one: Type, end2: int, other: Type)
+    requires
+        one.span == span_over(tokens, start, end1),
+        other.span == span_over(tokens, start, end2),
+        parenthesized_type_reads(tokens, start, end1, one.kind),
+        parenthesized_type_reads(tokens, start, end2, other.kind),
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 7int, 0int,
+{
+    let close1 = operator_close(tokens, start, end1, one.kind);
+    let close2 = operator_close(tokens, start, end2, other.kind);
+    let operator1 = operator_closes_at(tokens, start, close1, end1, one.kind);
+    let operator2 = operator_closes_at(tokens, start, close2, end2, other.kind);
+    if operator1 && operator2 {
+        operators_alike(tokens, start, close1, end1, one, close2, end2, other);
+    } else if operator1 {
+        operator_alone(tokens, start, close1, end1, one.kind, end2, other.kind);
+    } else if operator2 {
+        operator_alone(tokens, start, close2, end2, other.kind, end1, one.kind);
+    } else {
+        parens_alone_alike(tokens, start, end1, one, end2, other);
+    }
+}
+
+// ---- records ----
+
+/// How a row with fields ends after them, at `after`: at its `}`, with a comma, or with `'|' identifier`.
+spec fn row_ends(tokens: Seq<Token>, after: int, close: int, rest: Option<Name>) -> bool {
+    ||| rest is None && close == after
+    ||| rest is None && close == after + 1 && kind_in(tokens, after) == TokenKind::Comma
+    ||| close == after + 2 && kind_in(tokens, after) == TokenKind::Pipe
+        && (rest matches Some(variable) && identifier_reads(tokens, after + 1, variable))
+}
+
+/// Where a row's fields end.
+proof fn fields_end(tokens: Seq<Token>, open: int, close: int, fields: Seq<RowField>, rest: Option<Name>) -> (after: int)
+    requires
+        row_reads(tokens, open, close, fields, rest),
+        fields.len() > 0,
+    ensures
+        fields_between(tokens, open + 1, after, fields),
+        row_ends(tokens, after, close, rest),
+{
+    if rest is None && fields_between(tokens, open + 1, close, fields) {
+        close
+    } else if rest is None && open + 1 < close && kind_in(tokens, close - 1) == TokenKind::Comma
+        && fields_between(tokens, open + 1, close - 1, fields) {
+        close - 1
+    } else {
+        close - 2
+    }
+}
+
+/// A field starts with its label, a name.
+proof fn field_starts(tokens: Seq<Token>, start: int, end: int, field: RowField)
+    requires
+        field_reads(tokens, start, end, field),
+    ensures
+        name_kind(kind_in(tokens, start)) || reserved_kind(kind_in(tokens, start)),
+        start < end,
+{
+    let label = choose|label: QualifiedName| #[trigger] the_qualified_name(tokens, start, label) && field.label == label.first
+        && start < qualified_end(start, label) < end
+        && kind_in(tokens, qualified_end(start, label)) == TokenKind::Colon
+        && type_reads(tokens, TypeBinding::Any, qualified_end(start, label) + 1, end, field.field_type);
+    assert(identifier_reads(tokens, start, label.first));
+}
+
+/// The first of some fields with commas between them, as many as `count`, read from where they start, and where
+/// more come after them, a comma and then a name.
+proof fn fields_take(tokens: Seq<Token>, start: int, end: int, fields: Seq<RowField>, count: int) -> (stop: int)
+    requires
+        fields_between(tokens, start, end, fields),
+        1 <= count <= fields.len(),
+    ensures
+        fields_between(tokens, start, stop, fields.take(count)),
+        count == fields.len() ==> stop == end,
+        count < fields.len() ==> start < stop < end && kind_in(tokens, stop) == TokenKind::Comma
+            && (name_kind(kind_in(tokens, stop + 1)) || reserved_kind(kind_in(tokens, stop + 1))),
+    decreases fields.len(),
+{
+    if count == fields.len() {
+        assert(fields.take(count) =~= fields);
+        end
+    } else {
+        let comma = choose|comma: int| start < comma < end && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && fields_between(tokens, start, comma, fields.drop_last())
+            && field_reads(tokens, comma + 1, end, fields.last());
+        if count == fields.len() - 1 {
+            assert(fields.take(count) =~= fields.drop_last());
+            field_starts(tokens, comma + 1, end, fields.last());
+            comma
+        } else {
+            let stop = fields_take(tokens, start, comma, fields.drop_last(), count);
+            assert(fields.drop_last().take(count) =~= fields.take(count));
+            stop
+        }
+    }
+}
+
+/// Fields start with a name.
+proof fn fields_first(tokens: Seq<Token>, start: int, end: int, fields: Seq<RowField>)
+    requires
+        fields_between(tokens, start, end, fields),
+    ensures
+        name_kind(kind_in(tokens, start)) || reserved_kind(kind_in(tokens, start)),
+{
+    let stop = fields_take(tokens, start, end, fields, 1);
+    assert(fields.take(1)[0] == fields[0]);
+    assert(field_reads(tokens, start, stop, fields.take(1)[0]));
+    field_starts(tokens, start, stop, fields.take(1)[0]);
+}
+
+/// A field reads one way.
+proof fn field_alike(tokens: Seq<Token>, start: int, end1: int, one: RowField, end2: int, other: RowField)
+    requires
+        field_reads(tokens, start, end1, one),
+        field_reads(tokens, start, end2, other),
+    ensures
+        end1 == end2,
+        one.label.span == other.label.span,
+        same_type(one.field_type, other.field_type),
+    decreases tokens.len() - start, 3int, 0int,
+{
+    let label1 = choose|label: QualifiedName| #[trigger] the_qualified_name(tokens, start, label) && one.label == label.first
+        && start < qualified_end(start, label) < end1
+        && kind_in(tokens, qualified_end(start, label)) == TokenKind::Colon
+        && type_reads(tokens, TypeBinding::Any, qualified_end(start, label) + 1, end1, one.field_type);
+    let label2 = choose|label: QualifiedName| #[trigger] the_qualified_name(tokens, start, label) && other.label == label.first
+        && start < qualified_end(start, label) < end2
+        && kind_in(tokens, qualified_end(start, label)) == TokenKind::Colon
+        && type_reads(tokens, TypeBinding::Any, qualified_end(start, label) + 1, end2, other.field_type);
+    names_alike(tokens, start, label1, label2);
+    type_takes_a_token(tokens, TypeBinding::Any, qualified_end(start, label1) + 1, end1, one.field_type);
+    one_type(tokens, TypeBinding::Any, qualified_end(start, label1) + 1, end1, one.field_type, end2, other.field_type);
+}
+
+/// Fields with commas between them, as many on each side, from one token: they end at one token and are alike,
+/// field by field.
+proof fn fields_same(tokens: Seq<Token>, start: int, end1: int, fields1: Seq<RowField>, end2: int, fields2: Seq<RowField>)
+    requires
+        fields_between(tokens, start, end1, fields1),
+        fields_between(tokens, start, end2, fields2),
+        fields1.len() == fields2.len(),
+    ensures
+        end1 == end2,
+        forall|field: int| 0 <= field < fields1.len() ==> (#[trigger] fields1[field]).label.span == fields2[field].label.span
+            && same_type(fields1[field].field_type, fields2[field].field_type),
+    decreases tokens.len() - start + 1, 4int, fields1.len() as int,
+{
+    if fields1.len() == 1 {
+        assert(field_reads(tokens, start, end1, fields1[0]));
+        assert(field_reads(tokens, start, end2, fields2[0]));
+        field_starts(tokens, start, end1, fields1[0]);
+        field_alike(tokens, start, end1, fields1[0], end2, fields2[0]);
+    } else {
+        let comma1 = choose|comma: int| start < comma < end1 && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && fields_between(tokens, start, comma, fields1.drop_last())
+            && field_reads(tokens, comma + 1, end1, fields1.last());
+        let comma2 = choose|comma: int| start < comma < end2 && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && fields_between(tokens, start, comma, fields2.drop_last())
+            && field_reads(tokens, comma + 1, end2, fields2.last());
+        fields_same(tokens, start, comma1, fields1.drop_last(), comma2, fields2.drop_last());
+        field_starts(tokens, comma1 + 1, end1, fields1.last());
+        field_alike(tokens, comma1 + 1, end1, fields1.last(), end2, fields2.last());
+        assert forall|field: int| 0 <= field < fields1.len() implies (#[trigger] fields1[field]).label.span
+            == fields2[field].label.span && same_type(fields1[field].field_type, fields2[field].field_type) by {
+            if field < fields1.len() - 1 {
+                assert(fields1.drop_last()[field] == fields1[field]);
+                assert(fields2.drop_last()[field] == fields2[field]);
+            }
+        }
+    }
+}
+
+/// A row between braces from one `{`, each closed by a `}`, reads one way.
+proof fn row_alike(
+    tokens: Seq<Token>,
+    open: int,
+    close1: int,
+    fields1: Seq<RowField>,
+    rest1: Option<Name>,
+    close2: int,
+    fields2: Seq<RowField>,
+    rest2: Option<Name>,
+)
+    requires
+        row_reads(tokens, open, close1, fields1, rest1),
+        row_reads(tokens, open, close2, fields2, rest2),
+        kind_in(tokens, close1) == TokenKind::RightBrace,
+        kind_in(tokens, close2) == TokenKind::RightBrace,
+    ensures
+        close1 == close2,
+        fields1.len() == fields2.len(),
+        forall|field: int| 0 <= field < fields1.len() ==> (#[trigger] fields1[field]).label.span == fields2[field].label.span
+            && same_type(fields1[field].field_type, fields2[field].field_type),
+        match (rest1, rest2) {
+            (Some(x), Some(y)) => x.span == y.span,
+            (None, None) => true,
+            _ => false,
+        },
+    decreases tokens.len() - open, 5int, 0int,
+{
+    if fields1.len() > 0 && fields2.len() > 0 {
+        let after1 = fields_end(tokens, open, close1, fields1, rest1);
+        let after2 = fields_end(tokens, open, close2, fields2, rest2);
+        if fields1.len() <= fields2.len() {
+            let stop = fields_take(tokens, open + 1, after2, fields2, fields1.len() as int);
+            fields_same(tokens, open + 1, after1, fields1, stop, fields2.take(fields1.len() as int));
+            if fields1.len() == fields2.len() {
+                assert(fields2.take(fields1.len() as int) =~= fields2);
+            }
+        } else {
+            let stop = fields_take(tokens, open + 1, after1, fields1, fields2.len() as int);
+            fields_same(tokens, open + 1, after2, fields2, stop, fields1.take(fields2.len() as int));
+        }
+    } else if fields1.len() > 0 {
+        let after1 = fields_end(tokens, open, close1, fields1, rest1);
+        fields_first(tokens, open + 1, after1, fields1);
+    } else if fields2.len() > 0 {
+        let after2 = fields_end(tokens, open, close2, fields2, rest2);
+        fields_first(tokens, open + 1, after2, fields2);
+    }
+}
+
+/// What a `{` opens reads one way.
+proof fn record_alike(tokens: Seq<Token>, start: int, end1: int, one: Type, end2: int, other: Type)
+    requires
+        one.span == span_over(tokens, start, end1),
+        other.span == span_over(tokens, start, end2),
+        record_type_reads(tokens, start, end1, one.kind),
+        record_type_reads(tokens, start, end2, other.kind),
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 7int, 0int,
+{
+    match (one.kind, other.kind) {
+        (TypeKind::Record(a), TypeKind::Record(b)) => {
+            row_alike(tokens, start, end1 - 1, a.fields@, a.rest, end2 - 1, b.fields@, b.rest);
+        },
+        _ => {},
+    }
+}
+
+// ---- names ----
+
+/// The name a type read from a name starts with, where it is one: a named type's, or an application's.
+spec fn name_in(kind: TypeKind) -> Option<QualifiedName> {
+    match kind {
+        TypeKind::Named(name) => Some(name),
+        TypeKind::Application { constructor, arguments: _ } => Some(constructor),
+        _ => None,
+    }
+}
+
+/// Where the name a type read from a name starts with ends.
+spec fn name_end(start: int, kind: TypeKind) -> int {
+    match name_in(kind) {
+        Some(name) => qualified_end(start, name),
+        None => start + 1,
+    }
+}
+
+/// Two names read from one token, each as far as the grammar reads it, are the same parts of the file.
+proof fn names_alike(tokens: Seq<Token>, start: int, one: QualifiedName, other: QualifiedName)
+    requires
+        the_qualified_name(tokens, start, one),
+        the_qualified_name(tokens, start, other),
+    ensures
+        same_qualified_name(one, other),
+        qualified_end(start, one) == qualified_end(start, other),
+{
+    assert(qualified_name_reads(tokens, start, other));
+}
+
+/// A name with no `::` after its first part is that part alone.
+proof fn name_alone(tokens: Seq<Token>, start: int, name: QualifiedName)
+    requires
+        qualified_name_reads(tokens, start, name),
+        kind_in(tokens, start + 1) != TokenKind::DoubleColon,
+    ensures
+        name.rest@.len() == 0,
+{
+    if name.rest@.len() > 0 {
+        assert(later_part_reads(tokens, start, name.rest@, 0));
+    }
+}
+
+/// Types read from one name: the names they start with end at one token, and where both have a qualified name, those
+/// are the same parts of the file.
+proof fn name_ends_alike(tokens: Seq<Token>, start: int, end1: int, kind1: TypeKind, end2: int, kind2: TypeKind)
+    requires
+        named_type_reads(tokens, start, end1, kind1),
+        named_type_reads(tokens, start, end2, kind2),
+    ensures
+        name_end(start, kind1) == name_end(start, kind2),
+        match (name_in(kind1), name_in(kind2)) {
+            (Some(one), Some(other)) => same_qualified_name(one, other),
+            _ => true,
+        },
+{
+    match (name_in(kind1), name_in(kind2)) {
+        (Some(one), Some(other)) => names_alike(tokens, start, one, other),
+        (Some(one), None) => name_alone(tokens, start, one),
+        (None, Some(other)) => name_alone(tokens, start, other),
+        (None, None) => {},
+    }
+}
+
+/// Types read from one name with a `(` after it: each is the name alone, wrongly applied, and they end at one `)`.
+proof fn named_wrongly_applied_alike(tokens: Seq<Token>, start: int, end1: int, one: Type, end2: int, other: Type)
+    requires
+        one.span == span_over(tokens, start, end1),
+        other.span == span_over(tokens, start, end2),
+        named_type_reads(tokens, start, end1, one.kind),
+        named_type_reads(tokens, start, end2, other.kind),
+        name_end(start, one.kind) == name_end(start, other.kind),
+        kind_in(tokens, name_end(start, one.kind)) == TokenKind::LeftParen,
+        match (name_in(one.kind), name_in(other.kind)) {
+            (Some(a), Some(b)) => same_qualified_name(a, b),
+            _ => true,
+        },
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 6int, 0int,
+{
+    match (one.kind, other.kind) {
+        (TypeKind::Named(a), TypeKind::Named(b)) => {
+            let args1 = choose|arguments: Seq<Type>| 0 < #[trigger] arguments.len()
+                && types_listed(tokens, qualified_end(start, a), end1 - 1, arguments, false);
+            let args2 = choose|arguments: Seq<Type>| 0 < #[trigger] arguments.len()
+                && types_listed(tokens, qualified_end(start, b), end2 - 1, arguments, false);
+            assert(types_listed(tokens, qualified_end(start, a), end1 - 1, args1, true));
+            assert(types_listed(tokens, qualified_end(start, a), end2 - 1, args2, true));
+            list_alike(tokens, qualified_end(start, a), end1 - 1, args1, end2 - 1, args2);
+        },
+        _ => {},
+    }
+}
+
+/// Types read from one name with a `[` after it: `Set[T]`, `List[T]`, or `T[...]` for the rest, alike.
+proof fn named_applied_alike(tokens: Seq<Token>, start: int, end1: int, one: Type, end2: int, other: Type)
+    requires
+        one.span == span_over(tokens, start, end1),
+        other.span == span_over(tokens, start, end2),
+        named_type_reads(tokens, start, end1, one.kind),
+        named_type_reads(tokens, start, end2, other.kind),
+        name_end(start, one.kind) == name_end(start, other.kind),
+        kind_in(tokens, name_end(start, one.kind)) == TokenKind::LeftBracket,
+        match (name_in(one.kind), name_in(other.kind)) {
+            (Some(a), Some(b)) => same_qualified_name(a, b),
+            _ => true,
+        },
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 6int, 0int,
+{
+    let open = name_end(start, one.kind);
+    match (one.kind, other.kind) {
+        (TypeKind::Set(a), TypeKind::Set(b)) => {
+            type_takes_a_token(tokens, TypeBinding::Any, start + 2, end1 - 1, *a);
+            one_type(tokens, TypeBinding::Any, start + 2, end1 - 1, *a, end2 - 1, *b);
+        },
+        (TypeKind::List(a), TypeKind::List(b)) => {
+            type_takes_a_token(tokens, TypeBinding::Any, start + 2, end1 - 1, *a);
+            one_type(tokens, TypeBinding::Any, start + 2, end1 - 1, *a, end2 - 1, *b);
+        },
+        (TypeKind::Application { constructor: _, arguments: a }, TypeKind::Application { constructor: _, arguments: b }) => {
+            assert(types_listed(tokens, open, end1 - 1, a@, true));
+            assert(types_listed(tokens, open, end2 - 1, b@, true));
+            list_alike(tokens, open, end1 - 1, a@, end2 - 1, b@);
+        },
+        (TypeKind::Set(a), TypeKind::Application { constructor: _, arguments: b }) => {
+            let items = one_listed(tokens, start + 1, end1 - 1, *a);
+            assert(types_listed(tokens, open, end2 - 1, b@, true));
+            list_alike(tokens, start + 1, end1 - 1, items, end2 - 1, b@);
+        },
+        (TypeKind::List(a), TypeKind::Application { constructor: _, arguments: b }) => {
+            let items = one_listed(tokens, start + 1, end1 - 1, *a);
+            assert(types_listed(tokens, open, end2 - 1, b@, true));
+            list_alike(tokens, start + 1, end1 - 1, items, end2 - 1, b@);
+        },
+        (TypeKind::Application { constructor: _, arguments: a }, TypeKind::Set(b)) => {
+            let items = one_listed(tokens, start + 1, end2 - 1, *b);
+            assert(types_listed(tokens, open, end1 - 1, a@, true));
+            list_alike(tokens, start + 1, end1 - 1, a@, end2 - 1, items);
+        },
+        (TypeKind::Application { constructor: _, arguments: a }, TypeKind::List(b)) => {
+            let items = one_listed(tokens, start + 1, end2 - 1, *b);
+            assert(types_listed(tokens, open, end1 - 1, a@, true));
+            list_alike(tokens, start + 1, end1 - 1, a@, end2 - 1, items);
+        },
+        _ => {},
+    }
+}
+
+/// A type read from a name reads one way.
+proof fn named_alike(tokens: Seq<Token>, start: int, end1: int, one: Type, end2: int, other: Type)
+    requires
+        one.span == span_over(tokens, start, end1),
+        other.span == span_over(tokens, start, end2),
+        named_type_reads(tokens, start, end1, one.kind),
+        named_type_reads(tokens, start, end2, other.kind),
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 7int, 0int,
+{
+    name_ends_alike(tokens, start, end1, one.kind, end2, other.kind);
+    let after = name_end(start, one.kind);
+    if kind_in(tokens, after) == TokenKind::LeftParen {
+        named_wrongly_applied_alike(tokens, start, end1, one, end2, other);
+    } else if kind_in(tokens, after) == TokenKind::LeftBracket {
+        named_applied_alike(tokens, start, end1, one, end2, other);
+    } else {
+        match (name_in(one.kind), name_in(other.kind)) {
+            (Some(_), Some(_)) => {},
+            (Some(a), None) => name_alone(tokens, start, a),
+            (None, Some(b)) => name_alone(tokens, start, b),
+            (None, None) => {},
+        }
+    }
+}
+
+/// No reading of a type asked for `floor` from `start` ends elsewhere than `end` or is another tree than `read`, but
+/// for the text of its names.
+spec fn no_other_type(tokens: Seq<Token>, floor: TypeBinding, start: int, end: int, read: Type) -> bool {
+    forall|other_end: int, other: Type| #[trigger] type_reads(tokens, floor, start, other_end, other)
+        ==> other_end == end && same_type(read, other)
+}
+
+/// So a type read is the only reading.
+proof fn read_one_way(tokens: Seq<Token>, floor: TypeBinding, start: int, end: int, read: Type)
+    requires
+        type_reads(tokens, floor, start, end, read),
+    ensures
+        no_other_type(tokens, floor, start, end, read),
+{
+    assert forall|other_end: int, other: Type| #[trigger] type_reads(tokens, floor, start, other_end, other)
+        implies other_end == end && same_type(read, other) by {
+        one_type(tokens, floor, start, end, read, other_end, other);
+    }
+}
+
 /// Whatever reads an item, where nothing is promised of it.
 spec fn any_reading<T>() -> spec_fn(Seq<Token>, int, int, T) -> bool {
     |tokens: Seq<Token>, start: int, end: int, read: T| true
@@ -2841,6 +3840,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         ensures
             keeps_on(*old(self), *final(self)),
             !tail ==> (read matches Ok(one) ==> type_read(old(self).tokens@, floor, old(self).position as int, final(self).position as int, one)),
+            !tail ==> (read matches Ok(one) ==> no_other_type(old(self).tokens@, floor, old(self).position as int, final(self).position as int, one)),
         decreases
             depth.levels(), 0nat,
     @*/ {
@@ -3236,6 +4236,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 Err(reached) => return Err(self.too_deep(reached)),
             };
         }
+        /*@ proof { if !tail { read_one_way(tokens, floor, from, self.position as int, left); } } @*/
         Ok(left)
     }
 
