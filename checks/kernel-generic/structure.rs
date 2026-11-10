@@ -198,6 +198,14 @@ const READS_ITS_OWN_NAME: [(&str, &str); 3] = [
     ("tail_from", "the one row the kernel's read model keeps, which no app can name"),
 ];
 
+/// Whom `READS_ITS_OWN_NAME` lets read its own words: a crate, a function's name, and whether it may. Only that name in
+/// the kernel may: the same name in another crate, and the function beside it, still may not.
+const READS_ITS_OWN_NAME_CASES: [(&str, &str, bool); 3] = [
+    ("temper-kernel", "name_at_the_door", true),
+    ("temper-api", "name_at_the_door", false),
+    ("temper-kernel", "door_name_of", false),
+];
+
 /// Where SMT-LIB's own words mean what they say there: a datatype's selector, a proof rule named dual. No
 /// other file may say them.
 const SMT_WORDS: ([&str; 2], [&str; 2]) = (["selector", "dual"], ["crates/temper-check/src/checker/", "crates/temper-step/src/terms.rs"]);
@@ -318,6 +326,11 @@ fn kernel_crates(ws: &Workspace) -> Vec<&Crate> {
 // ---- generic ----
 
 fn generic() -> Result<Vec<String>> {
+    for (krate, function, may) in READS_ITS_OWN_NAME_CASES {
+        if reads_its_own_name(krate, function) != may {
+            return Err(format!("{function} in {krate} reads its own name: {}, and it may: {may}", !may));
+        }
+    }
     let ws = workspace()?;
     let kernel = kernel_crates(&ws);
     let mut broken = words_said(&ws, &kernel, &DROPPED)?;
@@ -343,7 +356,7 @@ fn keyed_on_a_literal(program: &Program, mir: &Mir) -> Vec<String> {
     for body in &mir.bodies {
         let files = mir.files_of(body);
         let own_text = |file: &String| READS_ITS_OWN_TEXT.iter().any(|(prefix, _)| file.starts_with(prefix));
-        let own_name = mir.krate == "temper-kernel" && READS_ITS_OWN_NAME.iter().any(|(name, _)| *name == body.short);
+        let own_name = reads_its_own_name(&mir.krate, &body.short);
         let own_words = whole_crate || own_name || (!files.is_empty() && files.iter().all(own_text));
         for call in &body.calls {
             let makes_a_name = call.qualifier_is("Name") && call.method == "parse";
@@ -374,6 +387,11 @@ fn keyed_on_a_literal(program: &Program, mir: &Mir) -> Vec<String> {
     found.sort();
     found.dedup();
     found
+}
+
+/// Is this a function of the kernel that `READS_ITS_OWN_NAME` names?
+fn reads_its_own_name(krate: &str, function: &str) -> bool {
+    krate == "temper-kernel" && READS_ITS_OWN_NAME.iter().any(|(name, _)| *name == function)
 }
 
 /// Is one side of this comparison a `Name`, or what a `Name` gave?
