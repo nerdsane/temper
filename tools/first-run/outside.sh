@@ -10,7 +10,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 built=${CARGO_TARGET_DIR:-$root/target}/debug
 base=$1 endpoint=$2 bucket=$3 bucket_keys=$4
 # Admission's pinned tools, where a workspace keeps them, with the toolchain's own rustc and not what stands in for it.
-tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$PATH
+tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
 token="python3 -I $root/tools/first-run/token.py"
 spec=$root/docs/first-run/outside.qnt
 port=${FIRST_RUN_PORT:-18090}

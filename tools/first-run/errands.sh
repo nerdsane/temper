@@ -9,7 +9,7 @@ set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 base=$1 endpoint=$2 bucket=$3 bucket_keys=$4
 built=${CARGO_TARGET_DIR:-$root/target}/debug
-tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$PATH
+tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
 token="python3 -I $root/tools/first-run/token.py"
 spec=$root/docs/first-run/errands.qnt
 port=${FIRST_RUN_PORT:-18070}
