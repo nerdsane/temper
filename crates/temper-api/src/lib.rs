@@ -236,7 +236,7 @@ enum Job {
     WriteVaultKey {
         key: u64,
         app: AppId,
-        handle: Name,
+        handle: String,
         expected: u64,
         user: Option<OpaqueId>,
     },
@@ -1632,6 +1632,10 @@ impl Api {
             } => {
                 let Some(log) = caller.tenant_log().map(str::to_owned) else {
                     return not_allowed();
+                };
+                // What can be no declared name names no key, as the log would say of a handle no app declares.
+                let Ok(handle) = Name::parse(&handle) else {
+                    return done(refused(Status::NotFound, "no_such"));
                 };
                 let mut input = vec![
                     (field::APP.to_owned(), app_value(app)),
