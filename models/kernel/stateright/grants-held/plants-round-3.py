@@ -90,7 +90,11 @@ PLANTS = [
     Plant(
         "anyone-answers-a-role-ask",
         "check",
-        [(M, "other => other.is_a_person() && (owner_powers(other) || held.roles.contains(&other)),", "other => other.is_a_person(),")],
+        # Re-anchored (models-round4) onto the person branch as F4's rule rewrote it: the same wrong change.
+        [(M, """                    other => {
+                        let erased = self.has("an_erased_person_answers_nothing") && held.erased.contains(&other);
+                        other.is_a_person() && (owner_powers(other) || (held.roles.contains(&other) && !erased))
+                    }""", "                    other => other.is_a_person(),")],
         "S-POLICY-05 (its planted variant: one that holds no grant gives a permission), S-POLICY-03: the door lets any person, "
         "with no grant at all, answer a pending ask for the role, so a member can give itself the role",
         DOOR,
