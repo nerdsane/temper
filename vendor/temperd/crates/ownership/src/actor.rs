@@ -91,7 +91,7 @@ impl Ownership {
         );
     }
     fn change_owner(&mut self, now: Now, c: Change, condition: Condition) {
-        let op = Operation::json(owner_key(&c.actor), condition, &c.target);
+        let op = owner_write(&c.actor, condition, &c.target);
         self.send(now, op, Pending::OwnerWrite(c));
     }
     pub(super) fn owner_write(&mut self, now: Now, c: Change, r: Response) {
@@ -196,7 +196,7 @@ impl Ownership {
                 holder: None,
                 epoch,
             };
-            let op = Operation::json(owner_key(&actor), Condition::Matches(etag), &target);
+            let op = owner_write(&actor, Condition::Matches(etag), &target);
             self.send(now, op, Pending::GiveUpWrite { actor, target });
             return;
         };

@@ -1189,6 +1189,30 @@ fn one_scan_sends_wakes_up_to_the_limit_and_later_scans_send_the_rest() {
 }
 
 #[test]
+fn a_wake_that_never_left_goes_again_on_the_next_scan_and_one_that_left_waits() {
+    let mut r = Rig::with(Config::default());
+    r.win();
+    let keys = [other_key("a", NINE), other_key("b", NINE)];
+    r.now = NINE;
+    let list = sends(&r.step(Event::ScanNow))[0].0;
+    assert_eq!(wakes(&r.answer(list, listing(&keys))), keys);
+    r.step(Event::WakeNotSent {
+        entry: keys[1].clone(),
+    });
+    // The next scan, sooner than any backoff: the one that left waits, and the other goes.
+    r.now = NINE + 1_000;
+    let list = sends(&r.step(Event::ScanNow))[0].0;
+    assert_eq!(
+        wakes(&r.answer(list, listing(&keys))),
+        vec![keys[1].clone()]
+    );
+    // From there it backs off as any wake that left does.
+    r.now = NINE + 2_000;
+    let list = sends(&r.step(Event::ScanNow))[0].0;
+    assert!(wakes(&r.answer(list, listing(&keys))).is_empty());
+}
+
+#[test]
 fn an_entry_found_again_backs_off_doubling_to_its_cap_and_does_not_count_against_the_limit() {
     let mut r = Rig::with(Config {
         wake_limit: 1,

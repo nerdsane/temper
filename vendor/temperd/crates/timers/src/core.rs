@@ -71,6 +71,12 @@ pub enum Event {
     },
     /// The node refused to load the actor. The entry stays, and a later scan tries again.
     LoadRefused(String),
+    /// A wake for this entry never left this node, so it has not failed and owes no backoff. The next
+    /// scan sends it as if for the first time. An entry waiting out a backoff beside it does not stand
+    /// in its way then, as it would if the two came due together on every scan.
+    WakeNotSent {
+        entry: String,
+    },
     /// Run one scan now, regardless of time.
     ScanNow,
 }
@@ -150,6 +156,8 @@ enum Pending {
     List,
     ScannerRead,
     ScannerWrite(ScannerRecord),
+    /// The read of an entry whose actor's segment is shortened, for the name its body holds.
+    Named(String),
 }
 
 #[derive(Debug, Default)]
@@ -257,10 +265,10 @@ impl Timers {
         let Some(earliest) = change.earliest_ms else {
             return false;
         };
-        let Some(current) = change.current.as_deref().and_then(names::parse_entry_key) else {
+        let Some(minute_ms) = change.current.as_deref().and_then(names::entry_minute) else {
             return false;
         };
-        current.minute_ms <= now.wall_ms && current.minute_ms < names::minute_of(earliest)
+        minute_ms <= now.wall_ms && minute_ms < names::minute_of(earliest)
     }
     /// Delay until the next [`Event::Timer`] has something to do. Sample both clocks again after
     /// waking or resuming.
@@ -362,6 +370,9 @@ impl Timers {
                 self.reached.hit(Probe::LoadRefused);
                 self.waiting_wakes.remove(&actor);
             }
+            Event::WakeNotSent { entry } => {
+                self.rewakes.remove(&entry);
+            }
             Event::ScanNow => self.start_listing(now),
         }
     }
@@ -406,6 +417,7 @@ impl Timers {
             Pending::List => self.listed(now, response),
             Pending::ScannerRead => self.scanner_read(now, response),
             Pending::ScannerWrite(record) => self.scanner_written(now, record, &response),
+            Pending::Named(entry) => self.named(entry, &response),
         }
     }
     fn timer(&mut self, now: Now) {
@@ -451,7 +463,10 @@ impl Timers {
     // ---- Each loaded actor ----
     fn loaded(&mut self, now: Now, activation: Activation, change: TimerChange) {
         let actor = activation.actor.clone();
-        let current = change.current.as_deref().and_then(names::parse_entry_key);
+        let current = change
+            .current
+            .as_deref()
+            .and_then(|key| names::parse_entry_key_of(key, &actor));
         match self.actors.get_mut(&actor) {
             // A rebuild of this activation keeps the counter, because names must not repeat.
             Some(a) if a.activation == activation => {
@@ -490,7 +505,10 @@ impl Timers {
             Some(a) if a.activation == *activation => {
                 a.earliest_ms = change.earliest_ms;
                 a.planned_ms = None;
-                a.current = change.current.as_deref().and_then(names::parse_entry_key);
+                a.current = change
+                    .current
+                    .as_deref()
+                    .and_then(|key| names::parse_entry_key_of(key, &activation.actor));
                 true
             }
             _ => false,
@@ -541,7 +559,7 @@ impl Timers {
         let old = change.current.clone();
         let old_minute = old
             .as_deref()
-            .and_then(names::parse_entry_key)
+            .and_then(|key| names::parse_entry_key_of(key, &activation.actor))
             .map(|name| name.minute_ms);
         let Some(earliest) = change.earliest_ms else {
             // No timers remain, so the commit clears the current entry and the check retires it.
@@ -602,7 +620,11 @@ impl Timers {
         );
     }
     fn send_entry(&mut self, now: Now, put: EntryPut) {
-        let operation = Operation::put(put.key.clone(), Condition::Absent, vec![]);
+        let operation = Operation::put(
+            put.key.clone(),
+            Condition::Absent,
+            names::entry_body(&put.actor),
+        );
         self.send(now, operation, Pending::Entry(put));
     }
     fn entry_answered(&mut self, now: Now, put: EntryPut, response: &Response) {
@@ -697,6 +719,26 @@ impl Timers {
         self.scan.next_at = now.mono_ms.saturating_add(self.config.scan_ms);
         self.send(now, Operation::list(names::PREFIX, None), Pending::List);
     }
+    /// A wake of this entry's actor, once its name is known.
+    fn wake(&mut self, now: Now, actor: Option<String>, entry: String) {
+        match actor {
+            Some(actor) => self.out.push(Effect::Wake { actor, entry }),
+            None => self.send(now, Operation::get(entry.clone()), Pending::Named(entry)),
+        }
+    }
+    /// An entry's body, read for the name of its actor. A read that said nothing wakes nobody, and the
+    /// next scan finds the entry again.
+    fn named(&mut self, entry: String, response: &Response) {
+        let Response::Found { bytes, .. } = response else {
+            return;
+        };
+        let actor = String::from_utf8(bytes.clone()).ok();
+        if let Some(actor) =
+            actor.filter(|actor| names::parse_entry_key_of(&entry, actor).is_some())
+        {
+            self.out.push(Effect::Wake { actor, entry });
+        }
+    }
     fn listed(&mut self, now: Now, response: Response) {
         let Response::Listed { keys, next } = response else {
             // The next scan tries again from the oldest key.
@@ -707,11 +749,18 @@ impl Timers {
         for key in keys {
             self.forget_before(&key);
             self.scan.cursor = Some(key.clone());
-            let Some(name) = names::parse_entry_key(&key) else {
-                self.reached.hit(Probe::SkippedKey);
-                continue;
+            // An entry whose actor's segment is shortened names its actor in its body, which is read before the wake.
+            let (minute_ms, actor) = match names::parse_entry_key(&key) {
+                Some(name) => (name.minute_ms, Some(name.actor)),
+                None => match names::shortened_entry_minute(&key) {
+                    Some(minute_ms) => (minute_ms, None),
+                    None => {
+                        self.reached.hit(Probe::SkippedKey);
+                        continue;
+                    }
+                },
             };
-            if name.minute_ms > now.wall_ms {
+            if minute_ms > now.wall_ms {
                 self.reached.hit(Probe::StoppedAtNotDue);
                 self.scan.listing = false;
                 return;
@@ -728,10 +777,7 @@ impl Timers {
                             wait,
                         },
                     );
-                    self.out.push(Effect::Wake {
-                        actor: name.actor,
-                        entry: key,
-                    });
+                    self.wake(now, actor, key);
                 }
                 None => {
                     if self.scan.sent >= self.config.wake_limit {
@@ -748,10 +794,7 @@ impl Timers {
                             wait,
                         },
                     );
-                    self.out.push(Effect::Wake {
-                        actor: name.actor,
-                        entry: key,
-                    });
+                    self.wake(now, actor, key);
                 }
             }
         }

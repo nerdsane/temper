@@ -1230,11 +1230,28 @@ impl<A: SimActor> Cluster<A> {
             .map(|(key, _)| key.to_owned())
             .collect()
     }
-    /// The actor a key's `actors/<segment>` names: the segment read back as `actor_segment` wrote it. What is being
-    /// written there says nothing more of it.
+    /// The first page of a listing under this prefix, as the bucket answers a request for it now. What a node's door
+    /// reads before anything claims an actor (`temperd_runtime::node::Node::has_files`).
     #[must_use]
-    pub fn actor_in_key(&self, prefix: &str, _written: Option<&[u8]>) -> Option<String> {
+    pub fn first_page(&self, prefix: &str) -> Response {
+        self.bucket.list_page(prefix, None)
+    }
+    /// The actor a key's `actors/<segment>` names: the segment read back as `actor_segment` wrote it, or for a
+    /// shortened one, which names it only by a digest, the name its owner record holds: the record being written, if
+    /// this is its write, or else the bucket's.
+    #[must_use]
+    pub fn actor_in_key(&self, prefix: &str, written: Option<&[u8]>) -> Option<String> {
         let segment = prefix.strip_prefix("actors/")?;
+        if temperd_ownership::is_shortened(segment) {
+            let key = format!("{prefix}/owner.json");
+            let stored = || {
+                self.bucket
+                    .under(&key)
+                    .find(|(at, _)| *at == key)
+                    .map(|(_, bytes)| bytes)
+            };
+            return temperd_ownership::named_in(segment, written.or_else(stored)?);
+        }
         let mut bytes = vec![];
         let mut rest = segment.bytes();
         while let Some(byte) = rest.next() {
@@ -1251,9 +1268,9 @@ impl<A: SimActor> Cluster<A> {
     #[must_use]
     pub fn actors_under(&self, start: &str) -> Vec<String> {
         let start = actor_prefix(start);
-        let records = self.bucket.under(&start).filter_map(|(key, _)| {
+        let records = self.bucket.under(&start).filter_map(|(key, bytes)| {
             let segment = key.strip_prefix("actors/")?.strip_suffix("/owner.json")?;
-            Some(segment.to_owned())
+            temperd_ownership::named_in(segment, bytes)
         });
         records.collect()
     }

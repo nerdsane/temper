@@ -229,6 +229,7 @@ async fn one_call(endpoint: Endpoint, body: Vec<u8>) -> String {
         limit_ms: None,
         may_wait_for_room: true,
         kind: Some(envelope::Kind::Body(body)),
+        attempt: 0,
     };
     let called = grpc
         .unary(

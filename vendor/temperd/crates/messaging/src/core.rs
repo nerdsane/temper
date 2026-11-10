@@ -6,13 +6,15 @@
 //! ends the send with the unknown error.
 use crate::{
     Config, Local, NeverRan, SendError, WireId,
-    wire::{Answer, Envelope, Refusal, answer, envelope},
+    wire::{Answer, Copied, Envelope, Refusal, answer, envelope},
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
 };
-use temperd_execution::{Message, MessageId, Outcome, RefuseReason, actor::Release};
+use temperd_execution::{
+    Message, MessageId, Outcome, RefuseReason, actor::Release, parse_entry_key_of,
+};
 use temperd_ownership::{
     GiveUpResult, Lease, Now, Owner, Process, Request, RequestId, lease_key, owner_key,
     store::{Operation, Response},
@@ -25,6 +27,8 @@ pub use probe::Probe;
 
 /// Where each lease lives. Listing this finds every node.
 const LEASE_PREFIX: &str = "nodes/";
+/// How many boots of one node keep the frames read of them. An older boot keeps only a line above all of them.
+const BOOTS_REMEMBERED: usize = 4;
 
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -145,6 +149,10 @@ pub enum Effect {
     WakeEnded {
         actor: String,
         result: Result<Vec<u8>, SendError>,
+    },
+    /// This wake met a peer's waiting limit and never left this node, so the scan need not back off.
+    WakeNotSent {
+        entry: String,
     },
     /// Tell the code that sent this message how it ended.
     Finish {
@@ -302,6 +310,14 @@ struct Arrival {
     stage: ArrivalStage,
 }
 
+/// The frames this process has read from one sending process, each by its sequence and attempt.
+#[derive(Debug, Default)]
+struct FramesRead {
+    frames: BTreeSet<(u64, u32)>,
+    /// Frames at or below this are no longer remembered.
+    forgotten: Option<(u64, u32)>,
+}
+
 /// A lookup in progress. It serves everything here, and every message that joins it.
 #[derive(Debug, Default)]
 struct Lookup {
@@ -392,6 +408,9 @@ pub struct Messaging {
     lookups: BTreeMap<String, Lookup>,
     reads: BTreeMap<RequestId, (u64, Read)>,
     arrivals: BTreeMap<MessageId, Arrival>,
+    frames_read: BTreeMap<Process, FramesRead>,
+    /// The boots of each node that still keep their frames, the first read first.
+    boots_read: BTreeMap<u64, VecDeque<u64>>,
     held: usize,
     /// Messages waiting for a fresh `Local`, with what the lookup said.
     asking: BTreeMap<String, Vec<(MessageId, Option<OwnRecord>)>>,
@@ -429,6 +448,8 @@ impl Messaging {
             lookups: BTreeMap::new(),
             reads: BTreeMap::new(),
             arrivals: BTreeMap::new(),
+            frames_read: BTreeMap::new(),
+            boots_read: BTreeMap::new(),
             held: 0,
             asking: BTreeMap::new(),
             giving: BTreeMap::new(),
@@ -770,9 +791,20 @@ impl Messaging {
             Target::Here => self.attempt_here(now, sequence),
             Target::Peer { node, address } => {
                 let waiting = self.peer_waiting.get(&node).copied().unwrap_or(0);
-                if waiting >= self.config.peer_waiting_limit {
+                // A wake can wait for a later scan, and a caller cannot. So wakes stop at half, and a
+                // backlog of them leaves callers the other half.
+                let limit = if y.wake {
+                    self.config.peer_waiting_limit.div_ceil(2)
+                } else {
+                    self.config.peer_waiting_limit
+                };
+                if waiting >= limit {
                     self.counts.over_peer_limit += 1;
                     self.reached.hit(Probe::PeerLimitReached);
+                    if y.wake {
+                        let entry = String::from_utf8_lossy(&y.body).into_owned();
+                        self.out.push(Effect::WakeNotSent { entry });
+                    }
                     self.finish(sequence, Err(SendError::NeverRan(NeverRan::TooManyWaiting)));
                     return;
                 }
@@ -836,6 +868,7 @@ impl Messaging {
             } else {
                 envelope::Kind::Body(y.body.clone())
             }),
+            attempt: y.attempts,
         }
     }
     /// Only on a connection the core has seen open.
@@ -1249,6 +1282,8 @@ impl Messaging {
             }
             Some(answer::Kind::Unknown(e)) => self.finish(sequence, Err(SendError::Unknown(e))),
             Some(answer::Kind::Refused(r)) => self.refused(now, sequence, &r),
+            // The frame it copies answers for itself, or its connection breaks.
+            Some(answer::Kind::Copy(_)) => {}
             // An answer that says nothing proves nothing.
             None => {
                 self.reached.hit(Probe::AnswerSaidNothing);
@@ -1626,10 +1661,19 @@ impl Messaging {
         Some(a)
     }
     fn arrived(&mut self, now: Now, stream: u64, envelope: Envelope, local: Local) {
-        // A frame with no body, or a wake that names no entry, ends at once at the sender.
+        if let Some(answer) = self.answer_to_a_copy(&envelope) {
+            self.out.push(Effect::Respond { stream, answer });
+            return;
+        }
+        // A frame with no body, or a wake whose entry is not this actor's, ends at once at the sender.
+        // A wake's cleanup deletes any key it names but the actor's current, so a frame may name only
+        // this actor's.
         let (body, wake) = match envelope.kind {
             Some(envelope::Kind::Body(body)) => (body, false),
-            Some(envelope::Kind::Wake(entry)) if std::str::from_utf8(&entry).is_ok() => {
+            Some(envelope::Kind::Wake(entry))
+                if std::str::from_utf8(&entry)
+                    .is_ok_and(|entry| parse_entry_key_of(entry, &envelope.actor).is_some()) =>
+            {
                 (entry, true)
             }
             _ => {
@@ -1671,6 +1715,56 @@ impl Messaging {
         } else {
             self.join_lookup(now, &actor, None, Some(id));
         }
+    }
+    /// A frame is one try at a send, so it runs once, or a caller told it was refused, or that it
+    /// never ran, could still have its message run. This notes a frame and comes back with nothing the
+    /// first time, or with what to say to one that must not run: a copy of one read before, whatever
+    /// became of it, or one too old to tell from a copy. A sender's new try is a new frame, and so is
+    /// a caller's own retry, which is a new send.
+    fn answer_to_a_copy(&mut self, envelope: &Envelope) -> Option<Answer> {
+        let process = Process {
+            node: envelope.sender_node,
+            boot: envelope.sender_boot,
+        };
+        let frame = (envelope.sequence, envelope.attempt);
+        let remembered = self.config.frames_remembered;
+        let read = self.frames_of(process);
+        if read.forgotten.is_some_and(|line| frame <= line) {
+            let why = "this frame is too old to tell from a copy".to_owned();
+            return Some(Answer {
+                kind: Some(answer::Kind::Unknown(why)),
+            });
+        }
+        if !read.frames.insert(frame) {
+            return Some(Answer {
+                kind: Some(answer::Kind::Copy(Copied {})),
+            });
+        }
+        if read.frames.len() > remembered {
+            read.forgotten = read.frames.pop_first();
+        }
+        None
+    }
+    /// What this process has read of a sending process. A boot read for the first time pushes out the one of its
+    /// node first read longest ago, since a boot's number is fresh and says nothing of its age. That one has stopped,
+    /// and only a copy of its can still come, so it keeps a line above all it ever sent: forgetting it outright would
+    /// let that copy run as a frame never read.
+    fn frames_of(&mut self, process: Process) -> &mut FramesRead {
+        if !self.frames_read.contains_key(&process) {
+            let boots = self.boots_read.entry(process.node).or_default();
+            boots.push_back(process.boot);
+            if boots.len() > BOOTS_REMEMBERED
+                && let Some(boot) = boots.pop_front()
+            {
+                let node = process.node;
+                let only_a_line = FramesRead {
+                    frames: BTreeSet::new(),
+                    forgotten: Some((u64::MAX, u32::MAX)),
+                };
+                self.frames_read.insert(Process { node, boot }, only_a_line);
+            }
+        }
+        self.frames_read.entry(process).or_default()
     }
     /// A message for an actor this node holds goes to Execution, unless this release has no handler for it. This node stays the
     /// owner, so the sender waits.

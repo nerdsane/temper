@@ -47,6 +47,10 @@ pub enum Input {
         actor: String,
         entry: String,
     },
+    /// A wake this node's scan found never left this node. See [`Output::Wake`].
+    WakeNotSent {
+        entry: String,
+    },
     /// Load this actor with no message and no entry to do it.
     Load {
         actor: String,
@@ -481,6 +485,7 @@ impl Engine {
             Input::Wake { actor, entry } => {
                 self.tell_timers(TimerEvent::WakeArrived { actor, entry })
             }
+            Input::WakeNotSent { entry } => self.tell_timers(TimerEvent::WakeNotSent { entry }),
             Input::Load { actor } => self.tell_core(Event::WakeLoad(actor)),
             Input::Scan => self.tell_timers(TimerEvent::ScanNow),
             Input::Owner(event) => self.tell_node(NodeInput::Owner(event)),

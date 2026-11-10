@@ -19,10 +19,21 @@ impl LocalFiles for SimFiles {
             .write_if_room(path, bytes)
             .map_err(|said| Failure::new(temperd_storage::failure::FailureKind::DiskRefused, said))
     }
-    fn create_dir_all(&self, _path: &str) -> Result<(), Failure> {
-        Ok(())
+    /// Nothing to make, since this disk holds paths and no directories, but a path a real disk
+    /// refuses is refused here.
+    fn create_dir_all(&self, path: &str) -> Result<(), Failure> {
+        if temperd_simdisk::takes_name(path) {
+            Ok(())
+        } else {
+            Err(temperd_simdisk::NAME_TOO_LONG.into())
+        }
     }
+    /// A path a real disk refuses is refused here before anything is spent, as the OS refuses it
+    /// before it touches a file: `remove_dir_all` hears `ENAMETOOLONG`, which is no `NotFound`.
     fn remove_all(&self, path: &str) -> Result<(), Failure> {
+        if !temperd_simdisk::takes_name(path) {
+            return Err(temperd_simdisk::NAME_TOO_LONG.into());
+        }
         if !self.0.spend_write() {
             return Err("the disk failed".into());
         }

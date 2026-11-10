@@ -65,7 +65,7 @@ impl Timers {
                     }
                 }
                 Pending::List => lists += 1,
-                Pending::Entry(_) | Pending::Delete => {}
+                Pending::Entry(_) | Pending::Delete | Pending::Named(_) => {}
             }
         }
         if reads != usize::from(self.electing) {
@@ -126,7 +126,7 @@ impl Timers {
                 return Err(format!("{actor}'s current entry names {}", current.actor));
             }
             if let Some((_, key)) = &a.open {
-                let Some(name) = crate::names::parse_entry_key(key) else {
+                let Some(name) = crate::names::parse_entry_key_of(key, actor) else {
                     return Err(format!("{actor} holds an entry that does not parse: {key}"));
                 };
                 if name.actor != *actor

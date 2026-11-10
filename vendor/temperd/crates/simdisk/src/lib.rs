@@ -36,6 +36,19 @@ const UNIX_EPOCH_JULIAN_MS: i64 = 210_866_760_000_000;
 const DAY_MS: f64 = 86_400_000.0;
 /// The default VFS's name. It supplies SQLite's random seed and nothing else.
 const DEFAULT_VFS: &str = "temperd-simdisk";
+/// The longest name a real file system gives one part of a path, in bytes: Linux's `NAME_MAX`,
+/// which ext4, XFS and tmpfs all hold to. A longer part is refused as the OS refuses it, so nothing
+/// reaches this disk that a node's real disk would never hold (DST findings 61).
+pub const NAME_MAX: usize = 255;
+/// What the OS says of a path with a part past [`NAME_MAX`].
+pub const NAME_TOO_LONG: &str = "File name too long (os error 36)";
+
+/// Whether a real disk takes this path: no part of it past [`NAME_MAX`].
+#[must_use]
+pub fn takes_name(path: &str) -> bool {
+    path.split('/').all(|part| part.len() <= NAME_MAX)
+}
+
 #[derive(Clone, Debug, Default)]
 struct File {
     current: Vec<u8>,
@@ -355,6 +368,9 @@ impl SimDisk {
     /// Replace a file, durably, as `std::fs::write` would: if it does not all fit, what fits stays
     /// and this fails with what the OS says.
     pub fn write_if_room(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        if !takes_name(path) {
+            return Err(NAME_TOO_LONG.to_owned());
+        }
         let mut state = self.inner.lock();
         if state.full {
             state.refused_writes += 1;
@@ -942,6 +958,10 @@ unsafe extern "C" fn v_open(
         };
         let exists = state.files.contains_key(&path);
         if !exists && flags & ffi::SQLITE_OPEN_CREATE == 0 {
+            return ffi::SQLITE_CANTOPEN;
+        }
+        // A real disk's open of a path with a part past its limit fails, and SQLite reads that so.
+        if !takes_name(&path) {
             return ffi::SQLITE_CANTOPEN;
         }
         if !exists && !spend_write(&mut state) {
