@@ -350,6 +350,108 @@ spec fn word_at(bytes: Seq<u8>, start: int, end: int) -> Option<Seq<u8>> {
 }
 @*/
 
+/*@
+// ---- the grammar ----
+//
+// What Quint's grammar reads the tokens as, form by form, as relations on the file's tokens: a form read from one token
+// to another, and the tree it is read as. Each holds a tree by where its parts are in the file, their spans, and not by
+// their text, which is the file's at that span (`Spelling::slice`).
+
+/// The kind of the token at this index: past the last one, that token's.
+spec fn kind_in(tokens: Seq<Token>, at: int) -> TokenKind {
+    if 0 <= at < tokens.len() { tokens[at].kind } else { TokenKind::End }
+}
+
+/// Where a token is in the file.
+spec fn span_of(token: Token) -> Span {
+    Span { start: token.start, end: token.end }
+}
+
+/// A word Quint reads as a name: `LOW_ID`, `CAP_ID`, and `Set`, `List`, `from` and `as` (`keywordAsID`).
+spec fn name_kind(kind: TokenKind) -> bool {
+    kind == TokenKind::LowerName || kind == TokenKind::UpperName || kind == TokenKind::SetWord
+        || kind == TokenKind::ListWord || kind == TokenKind::From || kind == TokenKind::As
+}
+
+/// A reserved word, which Quint's grammar reads where a name goes and complains of (`reserved`).
+spec fn reserved_kind(kind: TokenKind) -> bool {
+    kind == TokenKind::And || kind == TokenKind::Or || kind == TokenKind::Iff || kind == TokenKind::Implies
+        || kind == TokenKind::LeadsTo || kind == TokenKind::Match || kind == TokenKind::Import
+        || kind == TokenKind::Export
+}
+
+/// `identifier : LOW_ID | CAP_ID | keywordAsID | reserved`: the token at this index reads as this name.
+spec fn identifier_reads(tokens: Seq<Token>, at: int, name: Name) -> bool {
+    &&& 0 <= at < tokens.len()
+    &&& name_kind(tokens[at].kind) || reserved_kind(tokens[at].kind)
+    &&& name.span == span_of(tokens[at])
+}
+
+/// One part after a qualified name's first, read from `start`: a `::` and the identifier after it.
+spec fn later_part_reads(tokens: Seq<Token>, start: int, rest: Seq<Name>, part: int) -> bool {
+    &&& kind_in(tokens, start + 2 * part + 1) == TokenKind::DoubleColon
+    &&& identifier_reads(tokens, start + 2 * part + 2, rest[part])
+}
+
+/// `qualId : identifier ('::' identifier)*`: from `start`, the first part and then each of the rest, two tokens on
+/// past a `::`.
+spec fn parts_read(tokens: Seq<Token>, start: int, first: Name, rest: Seq<Name>) -> bool {
+    &&& identifier_reads(tokens, start, first)
+    &&& forall|part: int| 0 <= part < rest.len() ==> #[trigger] later_part_reads(tokens, start, rest, part)
+}
+
+/// The tokens from `start` read as this qualified name.
+spec fn qualified_name_reads(tokens: Seq<Token>, start: int, name: QualifiedName) -> bool {
+    parts_read(tokens, start, name.first, name.rest@)
+}
+
+/// The token just past a qualified name read from `start`.
+spec fn qualified_end(start: int, name: QualifiedName) -> int {
+    start + 2 * name.rest@.len() + 1
+}
+
+/// Two names are the same parts of the file, part by part.
+spec fn same_qualified_name(one: QualifiedName, other: QualifiedName) -> bool {
+    &&& one.rest@.len() == other.rest@.len()
+    &&& one.first.span == other.first.span
+    &&& forall|part: int| 0 <= part < one.rest@.len() ==> (#[trigger] one.rest@[part]).span == other.rest@[part].span
+}
+
+/// A qualified name reads one way. Its `('::' identifier)*` goes on at each `::`, so a reading stops only where no `::`
+/// comes next, and of two such readings from one token neither can stop short of the other: at the token past the
+/// shorter, the longer has a `::`.
+proof fn one_qualified_name(tokens: Seq<Token>, start: int, one: QualifiedName, other: QualifiedName)
+    requires
+        qualified_name_reads(tokens, start, one),
+        qualified_name_reads(tokens, start, other),
+        kind_in(tokens, qualified_end(start, one)) != TokenKind::DoubleColon,
+        kind_in(tokens, qualified_end(start, other)) != TokenKind::DoubleColon,
+    ensures
+        same_qualified_name(one, other),
+        qualified_end(start, one) == qualified_end(start, other),
+{
+    if one.rest@.len() < other.rest@.len() {
+        assert(later_part_reads(tokens, start, other.rest@, one.rest@.len() as int));
+    }
+    if other.rest@.len() < one.rest@.len() {
+        assert(later_part_reads(tokens, start, one.rest@, other.rest@.len() as int));
+    }
+    assert forall|part: int| 0 <= part < one.rest@.len() implies (#[trigger] one.rest@[part]).span == other.rest@[part].span by {
+        assert(later_part_reads(tokens, start, one.rest@, part));
+        assert(later_part_reads(tokens, start, other.rest@, part));
+    }
+}
+
+/// The tokens from `start` read as this qualified name, which stops where the grammar does, and no other reading that
+/// stops there is other parts of the file.
+spec fn the_qualified_name(tokens: Seq<Token>, start: int, name: QualifiedName) -> bool {
+    &&& qualified_name_reads(tokens, start, name)
+    &&& kind_in(tokens, qualified_end(start, name)) != TokenKind::DoubleColon
+    &&& forall|other: QualifiedName| #[trigger] qualified_name_reads(tokens, start, other)
+        && kind_in(tokens, qualified_end(start, other)) != TokenKind::DoubleColon ==> same_qualified_name(name, other)
+}
+@*/
+
 /// What `t._n` names by the name at these bytes of the file: `_1` to `_99`, with no leading zero. Bytes outside the
 /// file are no name, and name no item.
 fn tuple_item(bytes: &[u8], start: usize, end: usize) -> Option<u32> /*@ named item @*/
@@ -438,7 +540,7 @@ fn qualifier_of(kind: TokenKind) -> Option<Qualifier> /*@ named found @*/
 }
 
 fn is_name(kind: TokenKind) -> bool /*@ named is_one @*/
-/*@ ensures is_one ==> kind != TokenKind::End, @*/
+/*@ ensures is_one ==> kind != TokenKind::End, is_one == name_kind(kind), @*/
 {
     matches!(
         kind,
@@ -452,7 +554,7 @@ fn is_name(kind: TokenKind) -> bool /*@ named is_one @*/
 }
 
 fn is_reserved(kind: TokenKind) -> bool /*@ named is_one @*/
-/*@ ensures is_one ==> kind != TokenKind::End, @*/
+/*@ ensures is_one ==> kind != TokenKind::End, is_one == reserved_kind(kind), @*/
 {
     matches!(
         kind,
@@ -735,6 +837,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             self.well(),
         ensures
             token.kind == self.kind_of(index as int),
+            index < self.tokens@.len() ==> token == self.tokens@[index as int],
     @*/ {
         match self.tokens.get(index) {
             Some(token) => *token,
@@ -756,7 +859,13 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
     }
 
     fn token(&self) -> Token /*@ named token @*/
-    /*@ requires self.well(), ensures token.kind == self.here(), @*/ {
+    /*@
+        requires
+            self.well(),
+        ensures
+            token.kind == self.here(),
+            self.position < self.tokens@.len() ==> token == self.tokens@[self.position as int],
+    @*/ {
         self.token_at(self.position)
     }
 
@@ -777,6 +886,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         ensures
             keeps_on(*old(self), *final(self)),
             old(self).position < old(self).tokens@.len() ==> moved_past(*old(self), *final(self)),
+            old(self).position < old(self).tokens@.len() ==> final(self).position == old(self).position + 1,
     @*/
     {
         self.position = after(self.position);
@@ -791,6 +901,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             keeps_on(*old(self), *final(self)),
             found == (old(self).here() == kind),
             found && kind != TokenKind::End ==> moved_past(*old(self), *final(self)),
+            found && kind != TokenKind::End ==> final(self).position == old(self).position + 1,
             !found ==> final(self).position == old(self).position,
      @*/ {
         let found = self.kind() == kind;
@@ -831,7 +942,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
 
     /// What Quint complains of once it has read a form, at this token. The reading goes on.
     fn fault(&mut self, token: usize, kind: ParseErrorKind)
-    /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/
+    /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), final(self).position == old(self).position, @*/
     {
         self.faults.push(self.fail_at(token, kind));
     }
@@ -1136,7 +1247,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
 
     // ---- names ----
 
-    fn name_of(&self, token: Token) -> Name<'text> {
+    fn name_of(&self, token: Token) -> Name<'text> /*@ named name @*/
+    /*@ ensures name.span == span_of(token), @*/ {
         Name {
             text: self.text_of(token),
             span: Span {
@@ -1146,8 +1258,16 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
     }
 
-    fn identifier(&mut self) -> Result<Name<'text>, Refusal>
-/*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
+    /// `identifier`: one name, or a reserved word read as one and complained of.
+    fn identifier(&mut self) -> Result<Name<'text>, Refusal> /*@ named read @*/
+    /*@
+        requires
+            old(self).well(),
+        ensures
+            keeps_on(*old(self), *final(self)),
+            read matches Ok(name) ==> identifier_reads(old(self).tokens@, old(self).position as int, name)
+                && final(self).position == old(self).position + 1,
+    @*/ {
         let token = self.token();
         if is_reserved(token.kind) {
             self.fault(self.position, ParseErrorKind::ReservedName(token.kind));
@@ -1158,26 +1278,66 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(self.name_of(token))
     }
 
-    fn qualified_name(&mut self) -> Result<QualifiedName<'text>, Refusal>
-/*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
+    /// `qualId`: a name with any `::` qualifiers, as far as they go.
+    fn qualified_name(&mut self) -> Result<QualifiedName<'text>, Refusal> /*@ named read @*/
+    /*@
+        requires
+            old(self).well(),
+        ensures
+            keeps_on(*old(self), *final(self)),
+            read matches Ok(name) ==> the_qualified_name(old(self).tokens@, old(self).position as int, name)
+                && final(self).position == qualified_end(old(self).position as int, name)
+                && final(self).here() != TokenKind::DoubleColon,
+    @*/ {
         let first = self.identifier()?;
         let mut rest = Vec::new();
         loop
         /*@
             invariant
                 keeps_on(*old(self), *self),
+                parts_read(old(self).tokens@, old(self).position as int, first, rest@),
+                self.position == old(self).position + 2 * rest@.len() + 1,
             ensures
                 keeps_on(*old(self), *self),
+                parts_read(old(self).tokens@, old(self).position as int, first, rest@),
+                self.position == old(self).position + 2 * rest@.len() + 1,
+                self.here() != TokenKind::DoubleColon,
             decreases
                 self.left(),
         @*/
         {
+            /*@ let ghost colon = self.position as int; @*/
             if !self.accept(TokenKind::DoubleColon) {
                 break;
             }
+            /*@ let ghost before = rest@; @*/
+            /*@ assert(kind_in(old(self).tokens@, colon) == TokenKind::DoubleColon); @*/
             rest.push(self.identifier()?);
+            /*@
+            proof {
+                let start = old(self).position as int;
+                assert(colon == start + 2 * before.len() + 1);
+                assert forall|part: int| 0 <= part < rest@.len() implies #[trigger] later_part_reads(old(self).tokens@, start, rest@, part) by {
+                    if part < before.len() {
+                        assert(rest@[part] == before[part]);
+                        assert(later_part_reads(old(self).tokens@, start, before, part));
+                    }
+                }
+            }
+            @*/
         }
-        Ok(QualifiedName { first, rest })
+        let name = QualifiedName { first, rest };
+        /*@
+        proof {
+            let (tokens, start) = (old(self).tokens@, old(self).position as int);
+            assert(kind_in(tokens, qualified_end(start, name)) != TokenKind::DoubleColon);
+            assert forall|other: QualifiedName| #[trigger] qualified_name_reads(tokens, start, other)
+                && kind_in(tokens, qualified_end(start, other)) != TokenKind::DoubleColon implies same_qualified_name(name, other) by {
+                one_qualified_name(tokens, start, name, other);
+            }
+        }
+        @*/
+        Ok(name)
     }
 
     /// A name that can't take a qualifier: a field, a variant label.
