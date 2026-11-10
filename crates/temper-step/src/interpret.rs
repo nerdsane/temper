@@ -1631,24 +1631,67 @@ pub open spec fn plans<T>(declared: FollowOn, planned: Planned<T>) -> bool {
     }
 }
 
-/// What a move left, of what its action declares, in order: each a plan of a declared follow-on, every one that
-/// names no statuses among them, and one right after a `WhenLeft` only if the move left its record in one of those
-/// statuses, which `decides_as` says. A `WhenLeft` plans nothing of its own (S-COMMIT-01, S-WORK-01, S-WORK-08).
-pub open spec fn plans_in_order<T>(declared: Seq<FollowOn>, planned: Seq<Planned<T>>) -> bool
+/// Whether this declared follow-on is a condition on the one after it, and nothing to carry out itself: a `WhenLeft`
+/// on the status the move leaves.
+pub open spec fn is_a_condition(declared: FollowOn) -> bool {
+    declared is WhenLeft
+}
+
+/// What a move left, of what its action declares, in order and no other: a plan of each declared follow-on that
+/// stands under no condition, a plan of each one right after a condition exactly where `kept` holds at its place, and
+/// nothing of a condition itself. Which places a move keeps is `kept_by`'s: where the condition before it held on that
+/// move (S-COMMIT-01, S-WORK-01, S-WORK-08).
+pub open spec fn plans_in_order<T>(declared: Seq<FollowOn>, kept: Seq<bool>, planned: Seq<Planned<T>>) -> bool
     decreases declared.len(),
 {
     if declared.len() == 0 {
         planned.len() == 0
     } else {
-        let last = declared.last();
+        let at = declared.len() - 1;
         let rest = declared.drop_last();
-        let planned_it = planned.len() > 0 && plans(last, planned.last()) && plans_in_order(rest, planned.drop_last());
-        if last is WhenLeft {
-            plans_in_order(rest, planned)
-        } else if rest.len() > 0 && rest.last() is WhenLeft {
-            planned_it || plans_in_order(rest, planned)
+        if is_a_condition(declared[at]) || (at > 0 && is_a_condition(declared[at - 1]) && !kept[at]) {
+            plans_in_order(rest, kept, planned)
         } else {
-            planned_it
+            &&& planned.len() > 0
+            &&& plans(declared[at], planned.last())
+            &&& plans_in_order(rest, kept, planned.drop_last())
+        }
+    }
+}
+
+/// None of these declared follow-ons is a condition.
+pub open spec fn no_condition_in(declared: Seq<FollowOn>) -> bool {
+    forall|at: int| 0 <= at < declared.len() ==> !is_a_condition(#[trigger] declared[at])
+}
+
+/// One plan of each of these declared follow-ons, in order, and no other.
+pub open spec fn one_for_one<T>(declared: Seq<FollowOn>, planned: Seq<Planned<T>>) -> bool {
+    &&& planned.len() == declared.len()
+    &&& forall|at: int| 0 <= at < declared.len() ==> plans(declared[at], #[trigger] planned[at])
+}
+
+/// With no condition among them, what a move leaves in order is one plan of each, whatever it keeps.
+pub proof fn lemma_no_condition_plans_each<T>(declared: Seq<FollowOn>, kept: Seq<bool>, planned: Seq<Planned<T>>)
+    requires
+        no_condition_in(declared),
+        plans_in_order(declared, kept, planned),
+    ensures
+        one_for_one(declared, planned),
+    decreases declared.len(),
+{
+    if declared.len() > 0 {
+        let at = declared.len() - 1;
+        let rest = declared.drop_last();
+        assert(!is_a_condition(declared[at]));
+        assert forall|i: int| 0 <= i < rest.len() implies !is_a_condition(#[trigger] rest[i]) by {
+            assert(rest[i] == declared[i]);
+        }
+        lemma_no_condition_plans_each(rest, kept, planned.drop_last());
+        assert forall|i: int| 0 <= i < declared.len() implies plans(declared[i], #[trigger] planned[i]) by {
+            if i < at {
+                assert(rest[i] == declared[i]);
+                assert(planned.drop_last()[i] == planned[i]);
+            }
         }
     }
 }
@@ -2217,6 +2260,64 @@ pub closed spec fn kept_at<S: ValueSide>(
     }
 }
 
+/// Whether a move that leaves these records keeps the declared follow-on at this place of its action's, as the move's
+/// operations answer: one right after a `WhenLeft` exactly where `kept_at` says the status the move leaves its record
+/// in is among those it names, and every other one.
+pub closed spec fn keeps<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    action: Action,
+    given_id: S::Term,
+    next: Tables<S::Term>,
+    at: int,
+) -> bool {
+    match first_record(app.records@, action.record) {
+        Some(record) => match answers(Asked::IdOf(action.record, given_id)) {
+            Some(id) => kept_at::<S>(answers, record, action, id, next, at) == Some(true),
+            None => true,
+        },
+        None => true,
+    }
+}
+
+/// Which of the first `count` places of its action's follow-ons that move keeps, in order: `keeps` at each.
+pub closed spec fn kept_by<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    action: Action,
+    given_id: S::Term,
+    next: Tables<S::Term>,
+    count: nat,
+) -> Seq<bool>
+    decreases count,
+{
+    if count == 0 {
+        Seq::empty()
+    } else {
+        kept_by::<S>(answers, app, action, given_id, next, (count - 1) as nat)
+            .push(keeps::<S>(answers, app, action, given_id, next, count - 1))
+    }
+}
+
+proof fn lemma_kept_by_keeps_each<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    action: Action,
+    given_id: S::Term,
+    next: Tables<S::Term>,
+    count: nat,
+)
+    ensures
+        kept_by::<S>(answers, app, action, given_id, next, count).len() == count,
+        forall|at: int| 0 <= at < count
+            ==> #[trigger] kept_by::<S>(answers, app, action, given_id, next, count)[at] == keeps::<S>(answers, app, action, given_id, next, at),
+    decreases count,
+{
+    if count > 0 {
+        lemma_kept_by_keeps_each::<S>(answers, app, action, given_id, next, (count - 1) as nat);
+    }
+}
+
 /// What the first `count` declared follow-ons leave, as what each means: each one that names no statuses, and each
 /// right after a `WhenLeft` only where the status the move leaves is one it names, in order (S-WORK-01, S-COMMIT-05).
 pub closed spec fn follows_as<S: ValueSide>(
@@ -2610,12 +2711,22 @@ pub fn transition<S: ValueSide>(
     ensures
         final(side).answers() == old(side).answers(),
         decided matches Ok(Decided::Applied(moved)) ==> {
-            // Whatever the move leaves for after its commit is what its action declares: each one, in
-            // order, and no other, but one after a `WhenLeft` where the move left its record in no status that
-            // names (S-COMMIT-01, S-WORK-01, S-WORK-08). That a follow-on may be left out so is decision 146's item
-            // 16, which Sesh approved: "a follow-on may depend on the status its move leaves, which the step
-            // computes". So no timer of a move is lost here.
-            &&& plans_in_order(action.follow_ons@, moved.follow_ons@)
+            // Whatever the move leaves for after its commit is what its action declares: each one, in order, and
+            // no other, the one right after a `WhenLeft` exactly when the move leaves its record in one of the
+            // statuses it names, as `kept_by` reads the move, and nothing of a `WhenLeft` itself (S-COMMIT-01,
+            // S-WORK-01, S-WORK-08; decision 146 item 16: "a follow-on may depend on the status its move leaves,
+            // which the step computes"). So no timer of a move is lost here.
+            &&& plans_in_order(
+                action.follow_ons@,
+                kept_by::<S>(old(side).answers(), *app, *action, *given_id, moved.next, action.follow_ons@.len()),
+                moved.follow_ons@,
+            )
+            // With no `WhenLeft` among them, that is one plan of each declared follow-on, in order.
+            &&& no_condition_in(action.follow_ons@) ==> {
+                &&& moved.follow_ons@.len() == action.follow_ons@.len()
+                &&& forall|at: int| 0 <= at < action.follow_ons@.len()
+                    ==> plans(action.follow_ons@[at], #[trigger] moved.follow_ons@[at])
+            }
             // And every record it wrote is known: its own, and what each effect names.
             &&& has_written(moved.written@, action.record)
             &&& forall|at: int| 0 <= at < action.effects@.len()
@@ -2822,8 +2933,8 @@ pub fn transition<S: ValueSide>(
         }
     }
     let mut follow_ons = Vec::new();
-    // Whether the follow-on at hand is one the move leaves: not when a `WhenLeft` right before it names no status the
-    // move leaves its record in.
+    // Whether the follow-on at hand is one the move leaves: exactly when no `WhenLeft` stands right before it, or the
+    // one that does names the status the move leaves its record in.
     let mut kept = true;
     for follow_on in /*@ it: @*/ action.follow_ons.iter()
     /*@
@@ -2844,7 +2955,11 @@ pub fn transition<S: ValueSide>(
             *on.id == id,
             *on.frame == frame,
             on.depth == depth,
-            plans_in_order(action.follow_ons@.take(it.index@ as int), follow_ons@),
+            plans_in_order(
+                action.follow_ons@.take(it.index@ as int),
+                kept_by::<S>(answers, *app, *action, *given_id, writes.next, action.follow_ons@.len()),
+                follow_ons@,
+            ),
             kept_at::<S>(answers, *record, *action, id, writes.next, it.index@ as int) == Some(kept),
             follows_as::<S>(answers, *app, *record, *action, id, frame, writes.next, depth.levels(), it.index@ as nat, follow_ons@),
     @*/
@@ -2856,8 +2971,20 @@ pub fn transition<S: ValueSide>(
             assert(action.follow_ons@[at] == *follow_on);
             assert(action.follow_ons@.take(at + 1).drop_last() =~= action.follow_ons@.take(at));
             assert(action.follow_ons@.take(at + 1).last() == action.follow_ons@[at]);
+            assert(action.follow_ons@.take(at + 1)[at] == action.follow_ons@[at]);
             if at > 0 {
                 assert(action.follow_ons@.take(at).last() == action.follow_ons@[at - 1]);
+                assert(action.follow_ons@.take(at + 1)[at - 1] == action.follow_ons@[at - 1]);
+            }
+            // The place this one stands at is kept exactly when the move keeps it.
+            assert(first_record(app.records@, action.record) == Some(*record));
+            assert(answers(Asked::IdOf(action.record, *given_id)) == Some(id));
+            lemma_kept_by_keeps_each::<S>(answers, *app, *action, *given_id, writes.next, action.follow_ons@.len());
+            assert(keeps::<S>(answers, *app, *action, *given_id, writes.next, at) == (kept_at::<S>(answers, *record, *action, id, writes.next, at) == Some(true)));
+            assert(kept_by::<S>(answers, *app, *action, *given_id, writes.next, action.follow_ons@.len())[at] == kept);
+            // Left out only right after a `WhenLeft`.
+            if !kept {
+                assert(0 < at && is_a_condition(action.follow_ons@[at - 1]));
             }
         }
         @*/
@@ -2886,7 +3013,16 @@ pub fn transition<S: ValueSide>(
             }
         }
     }
-    /*@ proof { assert(action.follow_ons@.take(action.follow_ons@.len() as int) =~= action.follow_ons@); } @*/
+    /*@
+    proof {
+        assert(action.follow_ons@.take(action.follow_ons@.len() as int) =~= action.follow_ons@);
+        if no_condition_in(action.follow_ons@) {
+            lemma_no_condition_plans_each(
+                action.follow_ons@, kept_by::<S>(answers, *app, *action, *given_id, writes.next, action.follow_ons@.len()), follow_ons@,
+            );
+        }
+    }
+    @*/
     Ok(Decided::Applied(Transition {
         next: writes.next,
         written: writes.written,
