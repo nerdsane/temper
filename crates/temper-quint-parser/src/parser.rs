@@ -739,6 +739,53 @@ spec fn same_type(one: Type, other: Type) -> bool
     }
 }
 
+/// A token a type can start with.
+spec fn starts_a_type(kind: TokenKind) -> bool {
+    kind == TokenKind::IntType || kind == TokenKind::StrType || kind == TokenKind::BoolType || kind == TokenKind::LeftParen
+        || kind == TokenKind::LeftBrace || name_kind(kind) || reserved_kind(kind)
+}
+
+/// A chain of types starts with a reading before any link, and if it goes on, its first link comes right after
+/// that reading, where the floor lets it go on.
+proof fn chain_starts_with_a_primary(tokens: Seq<Token>, floor: TypeBinding, start: int, end: int, read: Type)
+    requires
+        type_chain_reads(tokens, floor, start, end, read),
+    ensures
+        exists|first_end: int, first: Type| #[trigger] primary_type_reads(tokens, start, first_end, first)
+            && (first_end == end && first == read || first_end < end && type_goes_on_at(tokens, floor, first_end)),
+        starts_a_type(kind_in(tokens, start)),
+    decreases end - start,
+{
+    if primary_type_reads(tokens, start, end, read) {
+        assert(primary_type_kind_reads(tokens, start, end, read.kind));
+    } else {
+        let argument = match read.kind {
+            TypeKind::Function { argument, result: _ } => *argument,
+            TypeKind::Operator { arguments, result: _ } => arguments@[0],
+            _ => read,
+        };
+        let link = choose|link: int| start < link < end && #[trigger] kind_in(tokens, link) == match read.kind {
+            TypeKind::Function { argument: _, result: _ } => TokenKind::Arrow,
+            _ => TokenKind::FatArrow,
+        } && type_chain_reads(tokens, floor, start, link, argument)
+            && type_reads(tokens, match read.kind {
+                TypeKind::Function { argument: _, result: _ } => TypeBinding::Function,
+                _ => TypeBinding::Operator,
+            }, link + 1, end, match read.kind {
+                TypeKind::Function { argument: _, result } => *result,
+                TypeKind::Operator { arguments: _, result } => *result,
+                _ => read,
+            });
+        chain_starts_with_a_primary(tokens, floor, start, link, argument);
+        let (first_end, first) = choose|first_end: int, first: Type| #[trigger] primary_type_reads(tokens, start, first_end, first)
+            && (first_end == link && first == argument || first_end < link && type_goes_on_at(tokens, floor, first_end));
+        if first_end == link {
+            assert(type_goes_on_at(tokens, floor, link));
+        }
+        assert(primary_type_reads(tokens, start, first_end, first));
+    }
+}
+
 /// Whatever reads an item, where nothing is promised of it.
 spec fn any_reading<T>() -> spec_fn(Seq<Token>, int, int, T) -> bool {
     |tokens: Seq<Token>, start: int, end: int, read: T| true
