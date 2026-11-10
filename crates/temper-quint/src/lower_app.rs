@@ -1714,10 +1714,10 @@ impl<'p, 'a> Reading<'p, 'a> {
         if let Some(items) = list_items(expr) {
             for item in items {
                 let follow_on = self.read_follow(module, item, env, below.child())?;
-                if when.under.is_empty() {
-                    continue;
-                }
                 if when.under != when.all {
+                    if when.under.is_empty() {
+                        continue;
+                    }
                     out.push(FollowOn::WhenLeft {
                         statuses: when.under.iter().cloned().collect(),
                     });
