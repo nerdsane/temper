@@ -1829,6 +1829,13 @@ impl<M: MakesMachine> Sim<M> {
         rotted
     }
 
+    /// Until when this node's disk stays full, as the run timed its fill, if it is full: a script that frees a disk
+    /// waits for this, as the watcher holds a full disk to its time.
+    #[must_use]
+    pub fn disk_full_until(&self, node: u64) -> Option<u64> {
+        self.full.get(&node).copied()
+    }
+
     /// What the operator's configuration names from now on, for the nodes that boot after this.
     pub fn configure_operator(&mut self, operator: OperatorConfig) {
         self.options.operator = operator;
@@ -2830,6 +2837,7 @@ impl<M: MakesMachine> Sim<M> {
             }
             Step::Shutdown(n) => self.note_shutdown(*n),
             Step::FillDisk(n, room) => self.note_fill(*n, *room),
+            Step::FreeDisk(n) => self.note_fill(*n, None),
             _ => {}
         }
     }
