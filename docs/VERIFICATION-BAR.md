@@ -5,8 +5,10 @@ accurate existing ones, and faster than fastest existing", and "needs to win acr
 multi core. And obviously they need to be correct first and then fast". He named the tools to beat: Bend for the proof
 checker, and Stateright and TLC, "the typescript version" (`tla-ts`), for the explorer.
 
-**Where it stands: not met.** On accuracy nothing here found a wrong answer from ours. On speed ours wins some rows on one
-core and loses others, and it has no multi-core search yet, so it loses every many-core row.
+**Where it stands: not met.** On accuracy nothing here found a wrong answer from ours. On one core, against Stateright on the
+same step, main's search wins `registry:8`, `shop:3:3` and `shop:4:2` and loses `calls:3:3` by 8%; tpp is faster than both on
+`shop` and `calls`. At 8 threads, with `explorer-speed`'s many-core search, which is not on main yet, ours wins `registry:8` and loses
+`shop` and `calls` to Stateright. On the real apps, admission at 8 threads is no faster than at 1.
 
 This file holds public results only. The private ports were measured on the laptop, by app id and counts, and those stay
 under `work/`. Every number here is from a run on the laptop, under `nice -n 5`, on a machine other agents were loading, so
@@ -26,11 +28,39 @@ To run them again:
 
 ### What ran, on one core and on eight
 
+**On a workspace, loaded host.** workspace-temper-v2-8, 16 CPUs, a Xeon at 2.5 GHz with about half the laptop's speed on one core,
+22:18 to 22:30 UTC on 9 November, held from new runs while older ones finished, so its 1-minute load was 3.5 to 8.6 throughout. Each
+cell is the least of 3 runs, in seconds, with the load at that run's start beside it; every run reached the states below. Main's search
+is main at the time (one thread), "many-core" is `explorer-speed`'s search at d3dd7393b, not on main, and every binary was built on a
+workspace. TLC's times include starting its JVM; tla-ts's are its own.
+
+| | `registry:8` | `shop:3:3` | `shop:4:2` | `calls:3:3` |
+|---|---|---|---|---|
+| main, 1 thread | 0.433 (8.6) | 1.991 (5.7) | 9.08 (6.3) | 6.79 (7.2) |
+| Stateright, 1 | 0.606 (7.2) | 1.989 (5.4) | 8.95 (6.6) | 5.75 (7.7) |
+| TLC, 1 worker | 3.27 (7.2) | 1.92 (5.2) | 5.37 (5.6) | 22.0 (4.7) |
+| tpp, 1 | 0.909 (8.1) | 0.433 (6.2) | 1.78 (5.4) | 8.79 (3.8) |
+| tla-ts, 1 | 1.96 (6.8) | 1.41 (4.9) | 5.42 (5.7) | 28.9 (3.5) |
+| many-core, 8 threads | 0.143 (8.6) | 0.983 (7.0) | 4.42 (5.4) | 3.24 (5.5) |
+| many-core, 16 | 0.168 (8.6) | 0.858 (5.4) | 3.74 (5.7) | 3.17 (5.2) |
+| Stateright, 8 | 0.430 (7.2) | 0.846 (5.2) | 3.73 (6.0) | 2.22 (7.3) |
+| Stateright, 16 | 0.465 (7.3) | 0.682 (5.2) | 3.03 (6.2) | 2.92 (7.2) |
+| TLC, 8 | 1.68 (7.7) | 1.35 (4.9) | 2.43 (5.5) | 6.62 (4.2) |
+| TLC, 16 | 1.69 (7.7) | 1.33 (5.1) | 2.24 (5.0) | 5.45 (4.9) |
+| tpp, 8 | 0.160 (7.7) | 0.099 (5.7) | 0.353 (4.4) | 1.60 (3.5) |
+| tpp, 16 | 0.172 (7.3) | 0.104 (5.1) | 0.398 (5.0) | 1.75 (4.6) |
+| tla-ts, 8 | 1.23 (7.0) | 1.07 (4.9) | 1.91 (5.5) | 5.92 (3.9) |
+| tla-ts, 16 | 1.76 (7.3) | 1.42 (5.1) | 2.60 (5.0) | 6.14 (5.5) |
+
+On one core main's search beats Stateright on `registry:8` by 29%, ties it on `shop`, and loses `calls:3:3` by 18%; it beats TLC and
+tla-ts on `registry:8` and `calls:3:3` and loses `shop:4:2` to both by 1.7 times; tpp beats it on `registry:8` and both `shop` shapes, by
+4.6 and 5.1 times on `shop`, and ours beats tpp on `calls:3:3`. On many cores tpp wins every shape.
+
 Each row is one search under one rule across records, all reaching the same number of distinct states, by the same depth.
 `shop` runs through the real step, with the rule read by the real interpreter, and `registry` and `calls` are step functions
 written by hand. TLC, tpp and tla-ts read a TLA+ module of their own, and `shop` is read from `shop_exact.tla`.
 Stateright drives the same step through the same `offered_moves`. `hand` is Stateright on a model written for it. Ours has no
-many-core search yet, so that column is empty, which is a loss on every row.
+many-core search on main, so its 8-thread cells are empty here, and the next table measures `explorer-speed`'s.
 
 | Shape | States | Ours | ours, renaming | Stateright | hand | tpp | tla-ts | TLC |
 |---|---|---|---|---|---|---|---|---|
@@ -47,12 +77,49 @@ Those are the build that landed with this file, one after the other within minut
 at 69 MB against Stateright's 42 MB, TLC's 381 MB and tpp's 23 MB, and ours on `calls:3:3` at 606 MB against 154 MB, 2,331 MB and
 512 MB.
 
+Many cores, `explorer-speed`'s search at d3dd7393b, which is that branch's and not yet main's, beside Stateright on the same step, at
+one and at 8 threads. Built on a workspace and run on the laptop, 16 threads, at 19:07 to 19:13 UTC on 9 November with its 1-minute
+load at 3.2 to 4.7: the least of 3 runs, ours and Stateright's in the same window, every run reaching the states above.
+
+Main's own search on one core, at fa20fdce8 with the shared refused runs, beside Stateright, built on a workspace and run on the laptop at
+19:26 UTC with its 1-minute load at 2.4 to 2.8 on 16 threads, the least of 3: `registry:8` 0.150 s against 0.219, `shop:3:3` 0.849 against
+0.899, `shop:4:2` 4.73 against 4.80, `calls:3:3` 2.69 against 2.49. So on one core ours wins three of the four, by 31%, 6% and 1.5%, and
+loses `calls` by 8%.
+
+| Shape | Ours, 1 | Ours, 8 | Stateright, 1 | Stateright, 8 | At 1 | At 8 |
+|---|---|---|---|---|---|---|
+| `registry:8` | 0.16 s | 0.066 s | 0.24 s | 0.17 s | ours wins | ours wins, 2.5 times |
+| `shop:3:3` | 0.84 s | 0.40 s | 0.86 s | 0.35 s | ours by 3% | ours loses by 17% |
+| `shop:4:2` | 4.52 s | 1.97 s | 4.52 s | 1.56 s | a tie | ours loses by 26% |
+| `calls:3:3` | 4.38 s | 1.51 s | 2.51 s | 0.96 s | ours loses | ours loses, 1.6 times |
+
+That branch has neither the shared refused runs nor the run each shares with the last, so its `calls` is 13,955 instructions per
+generated state where main's is now 7,186. On one core ours and Stateright scale alike; at 8 ours goes 2.2 to 2.9 times faster and
+Stateright 1.4 to 2.9. Where ours waits on one thread, measured on `shop:4:2` at 8: of 2.32 s, the workers' share 1.72 s, putting what
+they made into the store in level order (`take_made`) 0.47 s, and on `calls:3:3` building the refused runs 1.00 s of 2.22 s. Those two
+are what is left to share out.
+
+On the 113 private ports through admission's real path (`judge_rules_on`, wired over that branch), one port at a time on the laptop at
+load 3 to 11: all 342 rules' verdicts and searches the same at 1, 2, 4, 8 and 16 threads, run one search after another or side by side,
+and no faster: all ports' admission 11.0 s at 1 thread one after another, 11.3 to 14.2 s side by side at 1 to 16. Proofs are 6 to 8 s of
+it and run one after another, and a search on more threads got slower, which points at what the searches of one app share.
+
 Ours with the renaming shortcut, which is what admission runs, reaches fewer states: 3,486 of `shop:3:3`, 9,400 of `shop:4:2`
 and 49,970 of `calls:3:3`. On `registry:8` it can't rename 8 records within its limit, so it reaches them all. No other tool here
 ran with symmetry, so that column compares no like with like, and it gave the same answer as ours without it on every rule that
-finished on both. On `calls` ours also builds and replays a run for each refused send it keeps, 233,497 of them on `calls:3:2`,
-which no other tool does. On `calls:3:2` the search's own code is 53% of its instructions, against 33% on `registry:8`, and that
-cost was not separated further.
+finished on both.
+
+`calls` is where ours loses most to Stateright, and most of that is work no other tool does: a report keeps a run for each refused send,
+790,560 of them on `calls:3:3`, and shows each real by replaying every move of it through the step. A scratch build with that loop
+skipped took 3,244 instructions per generated state against Stateright's 5,359, and 3.2 s against 4.4 s in the same minutes, so the
+search itself is not what loses there. The loop stays, as a report's run must be real. First each run read what it shares with the
+last one instead of working it out again, 1.67 levels a run instead of 9: 14,807 instructions per generated state to 9,781, with
+every move still replayed. Then, by Sesh's "3 yes" (decision 116), a prefix two runs share replays once, and a run is shown real as
+a copy of a move is that move, which `renamings_are_lawful` asks: 9,781 to 7,186, against Stateright's 5,577. Every one of the
+15,942 refused runs of the search suite and the 9,311 of the follow-ons came out the same, in order, as did each checker defect. A scratch build held each run to one worked out
+from nothing, on at least 15,948 runs of the search suite and 9,311 of the follow-ons, and none differed. The wall times in the table
+above are from before that; on the build after it, in the same minutes on the loaded laptop, ours took 6.8 to 10.9 s and Stateright
+3.3 to 5.8 s on one core.
 
 Read by row, on one core and with no renaming:
 
@@ -66,12 +133,13 @@ Read by row, on one core and with no renaming:
 
 | Shape | Ours, instructions per generated state | Stateright on the same step | Ours, bytes of heap per state |
 |---|---|---|---|
-| `registry:8` | 4,308 | 5,279 | 84 |
-| `shop:3:3` | 18,629 | 20,440 | 921 |
-| `shop:4:2` | 20,140 | 21,443 | 1,113 |
-| `calls:3:3` | 14,807 | 5,359 | 440 |
+| `registry:8` | 4,463 | 5,425 | 84 |
+| `shop:3:3` | 19,470 | 21,414 | 921 |
+| `shop:4:2` | 21,046 | 22,473 | 1,113 |
+| `calls:3:3` | 9,781 | 5,577 | 496 |
 
-Stateright on the same step is the same step, so it gains by what follows as much as ours does.
+Stateright on the same step is the same step, so it gains by what follows as much as ours does. Those counts are of the build that
+lands the run each refused send shares with the last, on main of 9 November at about 17:45 UTC.
 
 ### D64, a model of a log and its failover
 
@@ -157,52 +225,63 @@ The step reads the move and the records of its own actor and nothing else, and e
 principal, so what it said it says again, and that is the one thing that makes a real move cheap. It runs no second meaning:
 the step still decides each first time, and `same_states.rs` holds each saved refusal to the step.
 
+What these tables are worth, measured: with the step from before them grafted onto today's main, the same states cost 164,773
+instructions per generated state on `shop:3:3` and 155,127 on `shop:3:2`, 8 to 9 times what they cost now. With names and text owned
+instead of shared, `shop:3:3` costs 30,786 and `shop:4:2` 33,648, about 1.65 times. Two checks read what such a table is.
+`checks/45-app-input` and `checks/48-scope` read `Name` and `Text` as plain values, by item and by what each holds, by Sesh's "3 yes"
+(decision 112), and `checks/48-scope` skips its holder rule for `crates/temper-admission/src/explore_app.rs` alone, with its static
+rule still reading that file, by his "1 2 3 all yes" (decision 113), as `Name` sits in a table of one search's, which goes when the
+search does.
+
 ## The proof checker
 
-On the public questions in `proofs/checker/questions`, by `proof-bar`, each proof as cvc5 1.4.2 wrote it, with Ethos under
-`--require-proof-of-false`, since without it Ethos says correct of a proof cut short.
+On the public questions in `proofs/checker/questions`, by `proof-bar` at 7ecc913a, each proof as cvc5 1.4.2 wrote it, with
+Ethos under `--require-proof-of-false`, since without it Ethos says correct of a proof cut short.
 
-| 25 questions | |
+| 38 questions | |
 |---|---|
-| cvc5 said unsat, sat, unknown | 20, 3, 2 |
-| ours accepted, of the 19 it could read | 18 |
-| Ethos and Logos accepted | 19 of 19 |
+| cvc5 said unsat, sat, unknown | 33, 3, 2 |
+| ours accepted, of the 32 it could read | 31 |
+| Ethos and Logos accepted | 32 of 32 |
 | accepted by ours and not by Ethos | 0 |
-| Z3 on what ours accepted | agrees on all 18 |
+| Z3 on what ours accepted | agrees on all 31 |
 
-The one gap in that table is `budget_with_multiplication`, refused at a `let`, whose proof uses `to_int` and rationals, which
-the small checker's arithmetic doesn't hold. It is written down as expected in `proofs/checker/manifest.txt`. Of the private
-ports, the same comparison and its counts are in `work/`.
+`uses_a_real_number` is a real number, which no part of the checker reads, as `proofs/checker/manifest.txt` expects. The one
+gap is `square_is_never_negative`, refused at `arith_mult_sign`, a sign of a product of unknowns, which the table has no row
+of: the manifest has it as not yet. `budget_with_multiplication`, refused before at a `let` of `to_int`, is accepted: the
+translator writes cvc5's steps over real numbers in integers, by `int_geq_scaled` and `int_eq_scaled`.
 
-On the seven public sample apps that load (`checks/explorer/gate_apps`, `checks/quint-skin/apps`, `docs/first-run` and the
-others), 17 questions: cvc5 proved 7, ours accepted 5, and Ethos and Logos accepted all 7. The two ours refuses are both gaps:
-`quant-merge-prenex` on `lamps`, which has no row, and an `aci_norm` step that fails its side condition. Ours accepted none that
-Ethos refused.
+On the public sample apps that give questions (`checks/explorer/gate_apps`, `checks/admission-binary`, `checks/one-meaning`,
+`checks/kernel-generic/registry`), 16 questions: cvc5 proved 6, ours accepted 5, and Ethos and Logos accepted all 6. The one
+ours refuses is on `lamps`, at `quant-miniscope-or`, a quantifier over an `or` split into one for each disjunct, which has
+no row. Before `quant-merge-prenex` had a row, that proof was refused earlier, at it. Ours accepted none that Ethos refused.
 
-Broken proofs: 4,510 mutants of the 18 accepted proofs, every one refused by ours. Of 239 of those handed to Ethos, Ethos also
-refused all of them.
+Broken proofs: 5,649 mutants of the 31 accepted public proofs, every one refused by ours. Of 418 of those handed to Ethos,
+Ethos said correct of one, with two arguments swapped. Of the sample apps' 1,407, ours accepted one, a proof cut down to a
+question's own fact `false`, which refutes the question, as `mutation.rs` doesn't expect: nothing false was accepted.
 
-| Per accepted proof, public | p50 | p95 | largest |
+| Per accepted proof, public questions | p50 | p95 | largest |
 |---|---|---|---|
-| ours, translate and check | 0.43 ms | 2.86 ms | 2.86 ms |
-| ours, instructions | 4.2 M | 13.2 M | 13.2 M |
-| Ethos, own process | 42.2 ms | 125.5 ms | 125.5 ms |
-| Ethos, instructions | 212 M | 251 M | 251 M |
-| Logos, own process | 5.8 ms | 87.8 ms | 87.8 ms |
-| Logos, instructions | 9.9 M | 86.7 M | 86.7 M |
-
-Of the mutants of the sample apps' proofs, 1,041 of them, ours accepted 2. Both are proofs cut down to a question's own fact
-`false`, as `mutation.rs` doesn't expect, and that refutes the question: nothing false was accepted. On the private ports it found
-the same kind, and one more: a step of `arith-elim-leq` under the next row's name, `arith-leq-norm`, where the same conclusion
-follows and Z3 agrees with each step. So those are faults in what the mutants assume, as `mutation.rs` says such a one would be.
+| ours, translate and check | 0.13 ms | 0.74 ms | 0.81 ms |
+| ours, instructions | 2.2 M | 10.8 M | 10.8 M |
+| Ethos, own process | 20.1 ms | 26.4 ms | 31.7 ms |
+| Ethos, instructions | 204 M | 251 M | 251 M |
+| Logos, own process | 3.2 ms | 8.5 ms | 9.7 ms |
+| Logos, instructions | 6.7 M | 83.7 M | 86.7 M |
 
 Ours runs in process and each of those starts a process. Ethos reads cvc5's rule files each run, and no proof took it under about
-200 M instructions. The largest proof here is 528 commands.
+200 M instructions. The largest public proof is 528 commands. Of the private ports, the same comparison and its counts are in
+`work/`: there, every proof Ethos accepts ours accepts too.
 
-**Bend: no number on the same work yet.** Bend's own benches are inductive proofs over data types that Bend checks by
-reduction, and the small checker has no induction and no function that reduces. So a like-for-like needs one claim stated in
-both, which `checker-accuracy` has now. The bench alone, on this laptop today, for scale and no comparison: `proofs_3200`, 8.3 MB
-of kernel input, BendTT's kernel 1.54 s and Bend's fast checker 4.5 s, on a loaded machine.
+**Bend: the same work, in `checks/checker-bar`.** Bend checks dependent types by reduction and ours checks the steps of a
+refutation, so `checks/checker-bar` writes Bend's own bench, `proofs_<n>`, as questions with the same rewrites, and Temper's
+claims that an earlier trial proved in Bend as questions, and its README says how comparable each reading is. On this laptop,
+9 November, at 7ecc913a: on `proofs_3200`, 17,074 cases, ours 449 ms and 5.51e9 instructions on one core against the BendTT
+kernel's 946 ms and 10.29e9, and 230 ms against 431 ms with each side's reading of definitions taken off, which is the fairest
+reading; on 16 threads 70 ms against BendTT's 201 ms in 16 files at once. It loses the least favourable reading, our whole
+against Bend's theorems alone, 449 ms against 431 ms. On Temper's 30-state machine, an agent's proof against Bend's agent's
+proof, 16.6 ms and 167e6 instructions against 22.2 ms and 251e6; cvc5's proof, twice as long, takes fewer instructions than
+Bend's, 240e6, and more time, 28.5 ms.
 
 ## What a verdict says is not yet proven
 
@@ -217,8 +296,9 @@ what ran:
   What that rests on is in the trusted base.
 - **The translation.** `checks/49-lean-translation` proves valid questions mean the rule holds in Lean's model of the IR,
   `checks/49-lean-link` that an accepted proof makes a question valid, and `checks/49-core-proofs` which moves each question asks
-  about and what it asks. Left: that `sorted_terms.rs` writes each operation's meaning as its text, and that Lean's model is the
-  Rust step, which `checks/49-lean-meaning` only samples.
+  about and what it asks, and what `sorted_terms.rs` writes for a literal truth or a number an `i128` holds, arithmetic, a
+  comparison, a negation, a moment a wait later, two moments apart, a count left and a truth's `not`. Left: that it writes each other operation's meaning as its text, that each
+  method calls in its line what is proved, and that Lean's model is the Rust step, which `checks/49-lean-meaning` only samples.
 - **The step.** `checks/49-core-proofs` proves what one action decides and what each check reads, in terms of its operations, and
   `integers.rs`'s arithmetic. Left: what each other operation gives, in `on_values.rs`, `on_terms.rs` and `sorted_terms.rs`.
 - **The explorer's search.** `checks/49-lean-explorer` proves the search and its shortcuts for any step function, and

@@ -41,7 +41,7 @@ impl Messaging {
         if y.refusals >= self.config.refusal_limit {
             return Err(format!("{} refusals and still going", y.refusals));
         }
-        if y.may_wait && y.refusals == 0 {
+        if y.may_wait && y.refusals == 0 && !y.skipped_here {
             return Err("may wait with no refusal".into());
         }
         match &y.stage {
@@ -74,7 +74,7 @@ impl Messaging {
                 budget => return Err(format!("the budget ends at {budget:?}")),
             },
             Stage::Placing { .. } => {
-                if y.refusals == 0 {
+                if y.refusals == 0 && !y.skipped_here {
                     return Err("picks a node with no refusal".into());
                 }
                 if !self.leases_reading {
@@ -174,11 +174,40 @@ impl Messaging {
                 self.held
             ));
         }
+        self.validate_wakes()?;
         for (actor, giving) in &self.giving {
             let first = self.arrivals.get(&giving.first).map(|a| a.actor.as_str());
             if first != Some(actor.as_str()) {
                 return Err(format!("giving up {actor} for a message to {first:?}"));
             }
+        }
+        Ok(())
+    }
+
+    /// A wake with Execution is in the list for its actor, once, and nothing else is there.
+    fn validate_wakes(&self) -> Result<(), String> {
+        let mut listed = 0;
+        for (actor, ids) in &self.wakes {
+            for id in ids {
+                let a = self.arrivals.get(id);
+                let good = a.is_some_and(|a| {
+                    a.wake && a.actor == *actor && a.stage == ArrivalStage::WithExecution
+                });
+                if !good {
+                    return Err(format!("wake {id} for {actor} is {a:?}"));
+                }
+                listed += 1;
+            }
+        }
+        let with_execution = self
+            .arrivals
+            .values()
+            .filter(|a| a.wake && a.stage == ArrivalStage::WithExecution)
+            .count();
+        if with_execution != listed {
+            return Err(format!(
+                "{with_execution} wakes with Execution, and {listed} listed"
+            ));
         }
         Ok(())
     }

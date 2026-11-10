@@ -78,11 +78,28 @@ module messaging_placement_scenarios {
     .then(drainFinish(2)).then(backoffEnd(1)).then(lookup(1)).then(transmit(1)).then(arrive(1)).then(ranToEnd(1))
     .then(all { assert(g(1).outcome == "ok"), assert(s.owner.get(1) == 1), assert(g(1).drained), hold })
 
-  // A shutdown that outlasts the budget ends a handler's message with the never-ran error.
-  run drainHandlerRunsOutTest = init.then(drain(1)).then(send(1, false))
+  // A handler's message its own stopping node refused goes to another node, once, and runs there. A lookup first, in case the record
+  // named this node.
+  run drainHandlerLeavesTest = init.then(drain(1)).then(send(1, false))
     .then(lookup(1)).then(transmit(1)).then(arrive(1)).then(refusalArrive(1, 1)).then(backoffEnd(1))
+    .then(all { assert(leavesNow(1)), hold }).then(lookupLeaves(1, 2)).then(all { assert(g(1).target == 2), assert(drainedSendLeaves), hold })
+    .then(transmit(1)).then(arrive(1)).then(ranToEnd(1))
+    .then(all { assert(g(1).outcome == "ok"), assert(g(1).at == 2), assert(g(1).ran == 1), assert(s.owner.get(1) == 2), hold })
+  // The record still names the stopping node, so its handoff has not ended and the message waits. It cannot leave.
+  run drainNamedHereWaitsTest = init.then(send(1, true)).then(lookup(1)).then(transmit(1)).then(arrive(1)).then(ranToEnd(1))
+    .then(drain(1)).then(send(3, false)).then(s' = { ...s, owner: s.owner.set(2, 1) })
+    .then(lookup(3)).then(transmit(3)).then(arrive(3)).then(refusalArrive(3, 1)).then(backoffEnd(3))
+    .then(all { assert(not(leavesNow(3))), hold }).then(lookup(3)).then(all { assert(g(3).target == 1), assert(drainedSendLeaves), hold })
+  // With the rule removed it goes back to the node that refused it, for as long as its budget lasts.
+  run drainStaysHereTest = init_DRAIN_STAYS_HERE.then(drain(1)).then(send(1, false))
     .then(lookup(1)).then(transmit(1)).then(arrive(1)).then(refusalArrive(1, 1)).then(backoffEnd(1))
-    .then(lookup(1)).then(transmit(1)).then(arrive(1)).then(refusalArrive(1, 1))
+    .then(lookup(1)).then(all { assert(g(1).target == 1), assert(not(drainedSendLeaves)), hold })
+  // With no other live node, a shutdown that outlasts the budget ends a handler's message with the never-ran error.
+  action othersGone = init.then(crash(2)).then(expire(2)).then(crash(3)).then(expire(3))
+  run drainHandlerRunsOutTest = othersGone.then(drain(1)).then(send(1, false))
+    .then(lookup(1)).then(transmit(1)).then(arrive(1)).then(refusalArrive(1, 1)).then(backoffEnd(1))
+    .then(lookupLeaves(1, 2)).then(all { assert(g(1).st == "backoff"), hold }).then(backoffEnd(1))
+    .then(lookupLeaves(1, 2))
     .then(all { assert(g(1).outcome == "neverRan"), assert(g(1).retries == RETRY_LIMIT), assert(g(1).ran == 0), hold })
 
   // A node that is stopping holds on until what reached it has an answer.
@@ -106,7 +123,23 @@ module messaging_placement_scenarios {
   run crashEndsWaitsTest = init.then(send(1, true)).then(lookup(1)).then(transmit(1)).then(arrive(1)).then(crash(1))
     .then(all { assert(g(1).outcome == "unknown"), assert(g(1).ran == 1), hold })
 
+  // Nodes 1 and 2 are full, and the leases say otherwise. Node 1's refusal stays in the send's memory after node 2's, so the third try
+  // goes to node 3, and it can't go back to node 1.
+  action twoStaleFullNodes = s' = { ...s, nodes: NODES.mapBy(n => { ...nd(n), count: if (n == 3) 0 else 1 }) }
+  action refusedByTwo(start: bool): bool = start.then(twoStaleFullNodes)
+    .then(send(3, true)).then(lookup(3)).then(transmit(3)).then(arrive(3))
+    .then(refusalArrive(3, 2)).then(transmit(3)).then(arrive(3))
+    .then(all { assert(g(3).why == "capacity"), assert(g(3).at == 2), hold })
+  run noGoingBackToAFullNodeTest = refusedByTwo(init).then(refusalArrive(3, 1).fail())
+  run everyFullNodeIsSkippedTest = refusedByTwo(init)
+    .then(refusalArrive(3, 3)).then(transmit(3)).then(arrive(3)).then(ranToEnd(3))
+    .then(all { assert(g(3).outcome == "ok"), assert(g(3).full == Set(1, 2)), assert(g(3).refusals == 2), assert(refusedNodesSkipped), hold })
+
   // ---- Each rule removal ----
+  run pickLastOnlyTest = refusedByTwo(init_PICK_LAST_ONLY)
+    .then(refusalArrive(3, 1)).then(all { assert(not(refusedNodesSkipped)), hold })
+    .then(transmit(3)).then(arrive(3)).then(refusalArrive(3, 1))
+    .then(all { assert(g(3).outcome == "neverRan"), assert(g(3).ran == 0), assert(showsRoom(3)), hold })
   run noLoadedLimitTest = init_NO_LOADED_LIMIT
     .then(send(1, true)).then(lookup(1)).then(transmit(1)).then(arrive(1))
     .then(send(3, true)).then(lookup(3)).then(transmit(3)).then(arrive(3))
@@ -115,10 +148,10 @@ module messaging_placement_scenarios {
     .then(passEarly(1, 2)).then(transmit(1)).then(all { assert(not(noPassWithoutProof)), hold })
   run drainHoldsCallerTest = init_DRAIN_HOLDS_CALLER.then(drain(1)).then(send(1, true)).then(lookup(1)).then(transmit(1)).then(arrive(1)).then(refusalArrive(1, 1))
     .then(all { assert(g(1).st == "backoff"), assert(not(drainEnds)), hold })
-  run drainNoBudgetTest = init_DRAIN_NO_BUDGET.then(drain(1)).then(send(1, false))
+  run drainNoBudgetTest = othersGone.then(s' = { ...s, mut: "DRAIN_NO_BUDGET" }).then(drain(1)).then(send(1, false))
     .then(lookup(1)).then(transmit(1)).then(arrive(1)).then(refusalArrive(1, 1)).then(backoffEnd(1))
-    .then(lookup(1)).then(transmit(1)).then(arrive(1)).then(refusalArrive(1, 1)).then(backoffEnd(1))
-    .then(lookup(1)).then(transmit(1)).then(arrive(1)).then(refusalArrive(1, 1))
+    .then(lookupLeaves(1, 2)).then(backoffEnd(1))
+    .then(lookupLeaves(1, 2))
     .then(all { assert(not(drainEnds)), hold })
   run ignoreFullFlagTest = init_IGNORE_FULL_FLAG
     .then(send(1, true)).then(lookup(1)).then(transmit(1)).then(arrive(1))

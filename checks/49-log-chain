@@ -5,6 +5,8 @@
 # holds the code it runs on.
 # covers = ["S-LOG-07"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/log-chain", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", ".cargo"]
 set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT

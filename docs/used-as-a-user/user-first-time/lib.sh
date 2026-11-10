@@ -9,7 +9,7 @@ endpoint=http://127.0.0.1:28333
 bucket=$(cat "$run/bucket-name" 2>/dev/null || echo shelf-run3)
 keys=$run/keys
 token="python3 -I $root/tools/first-run/token.py"
-tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$PATH
+tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
 mkdir -p "$keys" "$run/data" "$run/out" "$run/stores" "$run/apps"
 chmod 700 "$keys"
 n_file=$run/out/n
@@ -32,9 +32,11 @@ body() { printf '%s' "$1" >"$run/out/body"; echo "$run/out/body"; }
 width() { printf '%32s' "$1" | tr ' ' 0; }
 start_node() { # [--app ...]
   ulimit -n "$(ulimit -Hn)"
+  [ -s "$keys/node.pem" ] || "$root/tools/first-run/node-keys.sh" "$keys"
   setsid nohup "$built/temper-serve" --listen ":$port" --bucket-endpoint "$endpoint" --bucket "$bucket" \
     --bucket-keys "$run/secrets/bucket-keys" --node 1 --data "$run/data" --root-key "$keys/root" \
-    --platform-issuer "$keys/operator-issuer" "$@" >>"$run/out/node.log" 2>&1 </dev/null &
+    --platform-issuer "$keys/operator-issuer" --messaging :0 --node-authority "$keys/node-authority.pem" --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" \
+    "$@" >>"$run/out/node.log" 2>&1 </dev/null &
   echo $! > "$run/out/node.pid"
 }
 wait_for_life() { # <how many listening lines>
