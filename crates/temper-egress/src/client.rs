@@ -343,8 +343,8 @@ pub trait World: Network {
 /// The kernel's one HTTP client.
 pub struct Client {
     network: Box<dyn Network>,
-    /// What every `https` connection is guarded by, or why none can be.
-    guard: Result<Arc<ClientConfig>, NetError>,
+    /// What every `https` connection is guarded by, a copy of it for each, or why none can be.
+    guard: Result<ClientConfig, NetError>,
 }
 
 impl Client {
@@ -420,9 +420,11 @@ impl Client {
         host: &str,
         bounds: Bounds,
     ) -> Result<Box<dyn Stream>, ClientError> {
-        let config = self.guard.clone().map_err(ClientError::NotConnected)?;
+        let Ok(settings) = &self.guard else {
+            return Err(ClientError::NotConnected(NetError::Handshake));
+        };
         let name = ServerName::try_from(host.to_owned()).map_err(|_| ClientError::NotConnected(NetError::Handshake))?;
-        let tls = UnbufferedClientConnection::new(config, name)
+        let tls = UnbufferedClientConnection::new(Arc::new(settings.clone()), name)
             .map_err(|error| ClientError::NotConnected(refused(&error)))?;
         let mut guarded = Guarded {
             stream,
@@ -445,14 +447,14 @@ fn guard_of(
     crypto: Arc<CryptoProvider>,
     calendar: Arc<dyn TimeProvider>,
     trusted: RootCertStore,
-) -> Result<Arc<ClientConfig>, NetError> {
+) -> Result<ClientConfig, NetError> {
     let mut config = ClientConfig::builder_with_details(crypto, calendar)
         .with_safe_default_protocol_versions()
         .map_err(|_| NetError::Handshake)?
         .with_root_certificates(trusted)
         .with_no_client_auth();
     config.resumption = Resumption::disabled();
-    Ok(Arc::new(config))
+    Ok(config)
 }
 
 /// Why rustls refused, as the network says it: a certificate it would not take, or anything else of TLS.

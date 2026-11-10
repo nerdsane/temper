@@ -226,9 +226,11 @@ async fn connect(&self, target: &Target, bounds: Bounds) -> Result<Box<dyn Strea
 
 /// The TLS every `https` connection gets, before any byte of a request.
 async fn guarded(&self, stream: Box<dyn Stream>, host: &str, bounds: Bounds) -> Result<Box<dyn Stream>, ClientError> {
-    let config = self.guard.clone().map_err(ClientError::NotConnected)?;
+    let Ok(settings) = &self.guard else {
+        return Err(ClientError::NotConnected(NetError::Handshake));
+    };
     let name = ServerName::try_from(host.to_owned()).map_err(|_| ClientError::NotConnected(NetError::Handshake))?;
-    let tls = UnbufferedClientConnection::new(config, name).map_err(|error| ClientError::NotConnected(refused(&error)))?;
+    let tls = UnbufferedClientConnection::new(Arc::new(settings.clone()), name).map_err(|error| ClientError::NotConnected(refused(&error)))?;
     let mut guarded = Guarded {
         stream,
         tls,
@@ -246,14 +248,14 @@ fn guard_of(
     crypto: Arc<CryptoProvider>,
     calendar: Arc<dyn TimeProvider>,
     trusted: RootCertStore,
-) -> Result<Arc<ClientConfig>, NetError> {
+) -> Result<ClientConfig, NetError> {
     let mut config = ClientConfig::builder_with_details(crypto, calendar)
         .with_safe_default_protocol_versions()
         .map_err(|_| NetError::Handshake)?
         .with_root_certificates(trusted)
         .with_no_client_auth();
     config.resumption = Resumption::disabled();
-    Ok(Arc::new(config))
+    Ok(config)
 }
 
 /// Refuses what is never a destination. An IPv4 address written as IPv6 is the IPv4 one.
