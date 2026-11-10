@@ -427,6 +427,21 @@ pub const MODULE_CALL_TABLE_CEILING: Limit<Count> = Limit::new(
     Reason::Attack("a module that grows its tables around its memory limit, until the node runs out of memory"),
 );
 
+/// What a component's call takes as flat values before it takes a pointer instead: the canonical ABI's own number, which
+/// the glue admission generates for a module must keep to (S-MODULE-02).
+pub const MODULE_FLAT_PARAMETERS: Limit<Count> = Limit::new(
+    "flat values a component's call takes",
+    Count(16),
+    Reason::Resource("what the component model's canonical ABI passes before it passes a pointer"),
+);
+
+/// How much of what Verus or rustc said of a module goes back to its proposer in a verdict (S-MODULE-08, S-MODULE-03).
+pub const MODULE_TOOL_SAID_CHARACTERS: Limit<Count> = Limit::new(
+    "characters of what a module's tools said, in its verdict",
+    Count(2_000),
+    Reason::Attack("a module whose errors fill a verdict record, which every node reads"),
+);
+
 /// The most bytes one debug message may hold, checked before any byte is copied (S-MODULE-09).
 pub const MODULE_DEBUG_MESSAGE_BYTES: Limit<Bytes> = Limit::new(
     "bytes of a single message to the debug function",
@@ -783,6 +798,13 @@ pub const CHECKER_STEPS_WHOLE_APP: Limit<Count> = Limit::new(
     "proof-checker steps over a whole app",
     Count(75_000),
     Reason::Spec("B-04: proof-checker steps, per app"),
+);
+
+/// How many seeds of the simulator every bundle runs on at admission, numbered from one: the fixed seed set.
+pub const SEEDS_AT_ADMISSION: Limit<Count> = Limit::new(
+    "seeds a bundle runs on at admission",
+    Count(8),
+    Reason::Spec("S-VERIFY-10: a failing seed in a fixed simulator seed set refuses a bundle"),
 );
 
 /// How many states one rule's search may explore.

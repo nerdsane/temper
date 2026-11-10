@@ -80,8 +80,8 @@ use crate::asked::{AskedAnswer, AskedMove};
 use crate::chain::{CommitRange, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
-    GrantedMove, KeyChanges, WhoHolds, actor_of_record, claim_commit_key, claim_id, give_up_message, is_actor_of,
-    key_changes, names_a_registry,
+    GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_of_record, claim_commit_key, claim_id, give_up_message,
+    is_actor_of, key_changes, names_a_registry,
 };
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::effects::{
@@ -455,6 +455,8 @@ pub struct NeededClaim {
     pub holder: String,
     /// The record type and unique key it is a value of, which a conflict names.
     pub record: Name,
+    /// The record the move gives the value to, which its holder actor keeps with the claim.
+    pub id: OpaqueId,
     pub key: Name,
     pub slot: Slot,
 }
@@ -561,13 +563,28 @@ impl From<Refusal> for RefusedFor {
     }
 }
 
+/*@ verus! { @*/
+
+/*@
+/// Whether a caller refused for this hears how far its log has come: not when the policy stopped it or couldn't
+/// decide, since that says nothing but what the policy says (Sesh, decision 99).
+pub open spec fn says_how_far(reason: RefusedFor) -> bool {
+    !(reason is PolicyRefused || reason is EngineError)
+}
+@*/
+
 impl RefusedFor {
     /// Does a caller refused for this hear how far its log has come? Not when the policy stopped it or couldn't decide:
     /// that says nothing but what the policy says (Sesh, decision 99).
-    pub(crate) const fn says_how_far_its_log_is(&self) -> bool {
+    pub(crate) const fn says_how_far_its_log_is(&self) -> bool /*@ named says @*/
+    /*@ ensures says == says_how_far(*self), @*/ {
         !matches!(self, Self::PolicyRefused | Self::EngineError { .. })
     }
+}
 
+/*@ } @*/
+
+impl RefusedFor {
     pub(crate) fn write(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         let (tag, name, text, sentence) = match self {
             Self::UndeclaredAction => (b'u', None, None, None),
@@ -597,6 +614,7 @@ impl RefusedFor {
                     put_text(one.claim.as_str(), out)?;
                     put_text(&one.holder, out)?;
                     put_text(one.record.as_str(), out)?;
+                    put_text(one.id.as_str(), out)?;
                     put_text(one.key.as_str(), out)?;
                     put_bytes(&one.slot.0, out)?;
                 }
@@ -666,6 +684,7 @@ impl RefusedFor {
                         claim: ClaimId::of_digest(reader.text()?),
                         holder: reader.text()?,
                         record: reader.name()?,
+                        id: reader.id()?,
                         key: reader.name()?,
                         slot: Slot(reader.bytes()?),
                     });
@@ -2330,15 +2349,8 @@ impl MoveMachine {
             return Ok(None);
         };
         let digest = params_digest(&request.record, &request.input)?;
-        Ok(Some(
-            if entry.fingerprint == fingerprint(&request.action, &digest, &request.principal)? {
-                entry.receipt(Mark::Replayed)
-            } else {
-                MoveReply::Refused {
-                    reason: RefusedFor::KeyConflict,
-                }
-            },
-        ))
+        let same = entry.fingerprint == fingerprint(&request.action, &digest, &request.principal)?;
+        Ok(Some(entry.heard_by(same)))
     }
 
     /// What the policy says of this request, if it would stop it first, for a refusal about to say something of its log
@@ -2596,6 +2608,7 @@ impl MoveMachine {
                 }),
                 holder: given.holder.clone(),
                 record: given.record.clone(),
+                id: given.id.clone(),
                 key: given.key.clone(),
                 slot: given.slot.clone(),
             })
@@ -3273,8 +3286,18 @@ impl MoveMachine {
         Ok(answer)
     }
 
-    /// Which of this actor's records holds a value a conflict is over, if the door lets its caller read that record: a value
-    /// is named only to one who may read what holds it (S-COMMIT-04, S-READ-01). It writes nothing.
+    /// Which record of which actor holds this slot now, as this holder actor's log says: what a conflict asks first, so
+    /// that it asks that one record's actor (S-COMMIT-04). It writes nothing.
+    fn run_who_claimed(&self, asked: &WhoClaimed, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        self.is_for_me(&asked.holder, "a question of who holds a value")?;
+        let log = LogSoFar::read(self.table.app(), txn)?;
+        Ok(WhoClaimed::answer_to_bytes(log.claims.holder_of(&asked.slot))?)
+    }
+
+    /// Whether the record a value's registry actor named holds that value now, in what the door lets the caller read of
+    /// it: its id if so, and none if the door lets the caller read none of the record or not the key's fields, since
+    /// naming it would say what those fields hold (S-READ-01). The registry keeps each value to one record (S-COMMIT-04),
+    /// so no other record of this actor is read. It writes nothing.
     fn run_who_holds(&self, asked: &WhoHolds, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let now = log.commit_time(txn.now());
@@ -3284,19 +3307,14 @@ impl MoveMachine {
         };
         let declared = self.table.app().record(&asked.record);
         let keys = declared.map_or(&[][..], |record| record.alternate_ids.as_slice());
-        let stored = |id: &OpaqueId| log.stored(&asked.record, id);
-        let holds_it =
-            |id: &&OpaqueId| stored(id).is_some_and(|one| keys.iter().any(|key| asked.holds_it(key, &one.fields)));
-        let may_read = |id: &&OpaqueId| {
-            stored(id).is_some_and(|one| {
-                matches!(
-                    AuthorizedRead::mint(one, &asked.principal, at, self.door.as_ref()),
-                    Minted::Read(_)
-                )
-            })
+        let Some(stored) = log.stored(&asked.record, &asked.id) else {
+            return Ok(WhoHolds::answer_to_bytes(None)?);
         };
-        let holder = log.records.ids_of(&asked.record).find(holds_it).filter(may_read);
-        Ok(WhoHolds::answer_to_bytes(holder)?)
+        let Minted::Read(read) = AuthorizedRead::mint(stored, &asked.principal, at, self.door.as_ref()) else {
+            return Ok(WhoHolds::answer_to_bytes(None)?);
+        };
+        let holds = keys.iter().any(|key| asked.holds_it(key, read.fields()));
+        Ok(WhoHolds::answer_to_bytes(holds.then_some(&asked.id))?)
     }
 
     /// A range of this actor's commits, for one of its app's owners: each one's bytes as stored and its previous hash,
@@ -3493,6 +3511,7 @@ impl MoveMachine {
                 let fact = ClaimFact::Claimed {
                     claim: claim.clone(),
                     claiming: asked.claiming.clone(),
+                    id: asked.id.clone(),
                     slot: asked.slot.clone(),
                 };
                 let at = log.next_position;
@@ -3818,6 +3837,7 @@ impl ActorMachine for MoveMachine {
             Some(b'o') => self.hear(request, txn),
             Some(b'h') => self.run_history(&HistoryRequest::from_bytes(request)?, txn),
             Some(b'n') => self.run_who_holds(&WhoHolds::from_bytes(request)?, txn),
+            Some(b'l') => self.run_who_claimed(&WhoClaimed::from_bytes(request)?, txn),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 naming_its_head(&reply, reply.to_bytes(None)?, txn)
