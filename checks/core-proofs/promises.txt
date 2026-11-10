@@ -53,5 +53,5 @@ d52182cf07f8cf0e2144e49f877e2d73918e74666dfdf007d2785b12785cfee7  crates/temper-
 2c83803f9f68c424ac55c156f6d359058ef354bb1f267e9cdef8b1ddf576a8cd  crates/temper-quint/src/types.rs
 a652b0648036c13a4fa169d6dc07a926a575dd0b44b4a27a48d6fdb19a1d4d42  crates/temper-quint-parser/src/error.rs
 bfe1639259fd8ea3b9425fe8d0be5ddbfc75c613606641ee2e3bbc283e9b077b  crates/temper-quint-parser/src/lexer.rs
-1edbd6244c3ce0a614205e90609bc6fd89fe0d3f9805025c0957b08db9b07f05  crates/temper-quint-parser/src/parser.rs
+8528bfde3418d3a23372348a1d10c20d55d8f6c582793749a5ca810f9c01a3a0  crates/temper-quint-parser/src/parser.rs
 78e59b7c039325526a31182c8fac7c8240f796e534d69e7e5399d724cb146e2f  crates/temper-quint-parser/src/syntax.rs

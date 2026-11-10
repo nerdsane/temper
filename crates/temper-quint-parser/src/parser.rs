@@ -4902,7 +4902,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         trailing: bool,
         mut item: I,
         /*@ Ghost(reads): Ghost<spec_fn(Seq<Token>, int, int, T) -> bool>, @*/
-        /*@ Ghost(first): Ghost<spec_fn(Seq<Token>, Map<usize, usize>, Map<usize, usize>, int, int, Result<T, Refusal>) -> bool>, @*/
+        /*@ Ghost(first): Ghost<spec_fn(Seq<Token>, Map<usize, usize>, Map<usize, usize>, u64, u64, int, int, Result<T, Refusal>) -> bool>, @*/
     ) -> Result<Vec<T>, Refusal> /*@ named read @*/
 /*@
         requires
@@ -4913,7 +4913,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             forall|parser: &mut Self, out: Result<T, Refusal>| item.ensures((parser,), out) ==> (out matches Ok(one)
                 ==> reads((*parser).tokens@, (*parser).position as int, (*final(parser)).position as int, one)),
             forall|parser: &mut Self, out: Result<T, Refusal>| item.ensures((parser,), out) ==> first((*parser).tokens@,
-                (*parser).taken@, (*final(parser)).taken@, (*parser).position as int, (*final(parser)).position as int, out),
+                (*parser).taken@, (*final(parser)).taken@, (*parser).readings_left, (*final(parser)).readings_left,
+                (*parser).position as int, (*final(parser)).position as int, out),
         ensures
             keeps_on(*old(self), *final(self)),
             close != TokenKind::End && close != TokenKind::Comma ==> (read matches Ok(items) ==> {
@@ -4922,6 +4923,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 &&& listed_up_to(reads, old(self).tokens@, old(self).position as int, final(self).position - 1, items@, trailing)
             }),
             first_keeps(first) ==> keeps_taken(*old(self), *final(self)),
+            first_same(first) ==> final(self).taken@ == old(self).taken@,
             first_keeps(first) ==> (close != TokenKind::End && close != TokenKind::Comma ==> (read matches Ok(items)
                 ==> (once_stretch(old(self).tokens@, old(self).position as int, final(self).position as int)
                 ==> listed_up_to(first_reads(first, old(self).taken@), old(self).tokens@, old(self).position as int,
@@ -4944,9 +4946,11 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     &&& comma_list(reads, old(self).tokens@, old(self).position as int, self.position - 1, items@)
                 },
                 forall|parser: &mut Self, out: Result<T, Refusal>| item.ensures((parser,), out) ==> first((*parser).tokens@,
-                    (*parser).taken@, (*final(parser)).taken@, (*parser).position as int, (*final(parser)).position as int, out),
+                    (*parser).taken@, (*final(parser)).taken@, (*parser).readings_left, (*final(parser)).readings_left,
+                    (*parser).position as int, (*final(parser)).position as int, out),
                 first_keeps(first) ==> (once_stretch(old(self).tokens@, old(self).position as int, self.position as int)
                     ==> self.taken@ == old(self).taken@),
+                first_same(first) ==> self.taken@ == old(self).taken@,
                 first_keeps(first) ==> (close != TokenKind::End && close != TokenKind::Comma && items@.len() > 0
                     ==> (once_stretch(old(self).tokens@, old(self).position as int, self.position - 1)
                     ==> comma_list(first_reads(first, old(self).taken@), old(self).tokens@, old(self).position as int,
@@ -4958,6 +4962,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             /*@ let ghost before = items@; @*/
             /*@ let ghost at = self.position as int; @*/
             /*@ let ghost taken_before = self.taken@; @*/
+            /*@ let ghost left_before = self.readings_left; @*/
             /*@ proof { once_split(old(self).tokens@, old(self).position as int, at); } @*/
             items.push(item(self)?);
             /*@
@@ -4987,8 +4992,14 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 } else {
                     assert(items@[0] == items@.last());
                 }
+                if first_same(first) {
+                    assert(first(tokens, taken_before, self.taken@, left_before, self.readings_left, at, self.position as int,
+                        Ok(items@.last())));
+                    assert(self.taken@ == old(self).taken@);
+                }
                 if first_keeps(first) && once_stretch(tokens, start, self.position as int) {
-                    assert(first(tokens, taken_before, self.taken@, at, self.position as int, Ok(items@.last())));
+                    assert(first(tokens, taken_before, self.taken@, left_before, self.readings_left, at, self.position as int,
+                        Ok(items@.last())));
                     assert(taken_before == old(self).taken@);
                     assert(self.taken@ == old(self).taken@);
                     assert(first_reads(first, old(self).taken@)(tokens, at, self.position as int, items@.last()));
@@ -5740,6 +5751,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             old(self).well(),
         ensures
             keeps_on(*old(self), *final(self)),
+            final(self).taken@ == old(self).taken@,
             !tail ==> (read matches Ok(one) ==> type_read(old(self).tokens@, floor, old(self).position as int, final(self).position as int, one)),
             !tail ==> (read matches Ok(one) ==> no_other_type(old(self).tokens@, floor, old(self).position as int, final(self).position as int, one)),
         decreases
@@ -5750,7 +5762,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         /*@ let ghost from = self.position as int; @*/
         /*@ let ghost types = |tokens: Seq<Token>, start: int, end: int, one: Type<'text>| type_read(tokens, TypeBinding::Any, start, end, one); @*/
         /*@ let ghost t = types; @*/
-        /*@ let ghost n = any_firsts::<Type<'text>>(); @*/
+        /*@ let ghost n = same_firsts::<Type<'text>>(); @*/
+        /*@ proof { same_firsts_keep::<Type<'text>>(); } @*/
         /*@ proof { assert(brackets_close(tokens)); assert(tokens.len() <= usize::MAX); } @*/
         let below = match depth.deeper() {
             Ok(below) => below,
@@ -5784,6 +5797,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     old(parser).well(),
                 ensures
                     keeps_on(*old(parser), *final(parser)),
+                    final(parser).taken@ == old(parser).taken@,
                     out matches Ok(one) ==> type_read(old(parser).tokens@, TypeBinding::Any, old(parser).position as int,
                         final(parser).position as int, one),
             @*/
@@ -5873,9 +5887,11 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         levels == depth.levels(),
                         tokens == self.tokens@,
                         0 <= from,
+                        self.taken@ == old(self).taken@,
                     ensures
                         keeps_on(*old(self), *self),
                         tokens == self.tokens@,
+                        self.taken@ == old(self).taken@,
                         self.position > from + 1,
                         kind_in(tokens, self.position - 1) == TokenKind::RightBrace,
                         row_reads(tokens, from, self.position - 1, fields@, rest),
@@ -5965,6 +5981,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     old(parser).well(),
                 ensures
                     keeps_on(*old(parser), *final(parser)),
+                    final(parser).taken@ == old(parser).taken@,
                     out matches Ok(one) ==> type_read(old(parser).tokens@, TypeBinding::Any, old(parser).position as int,
                         final(parser).position as int, one),
             @*/
@@ -5998,7 +6015,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         false,
                         any_type,
                         /*@ Ghost(types), @*/
-                        /*@ Ghost(any_firsts()), @*/
+                        /*@ Ghost(same_firsts()), @*/
                     )?;
                     /*@ let ghost close = self.position - 1; @*/
                     /*@ let ghost read_arguments = arguments@; @*/
@@ -6085,9 +6102,11 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 start == tokens[from].start,
                 !tail ==> type_chain_reads(tokens, floor, from, self.position as int, left),
                 !tail ==> well_bracketed(kinds_of(tokens), from, self.position as int),
+                self.taken@ == old(self).taken@,
             ensures
                 keeps_on(*old(self), *self),
                 tokens == self.tokens@,
+                self.taken@ == old(self).taken@,
                 !tail ==> type_chain_reads(tokens, floor, from, self.position as int, left),
                 !tail ==> well_bracketed(kinds_of(tokens), from, self.position as int),
                 !type_goes_on_at(tokens, floor, self.position as int),
@@ -6156,6 +6175,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             keeps_on(*old(self), *final(self)),
             !tail ==> takes,
             final(self).position == old(self).position,
+            final(self).taken@ == old(self).taken@,
     @*/ {
         !tail || (self.reading(open, 1) == 0) == arguments_first
     }
@@ -6170,6 +6190,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             final(self).position == old(self).position,
             written == TokenKind::LowerName && name.rest@.len() == 0 ==> kind == TypeKind::Variable(name.first),
             !(written == TokenKind::LowerName && name.rest@.len() == 0) ==> kind == TypeKind::Named(name),
+            final(self).taken@ == old(self).taken@,
     @*/ {
         let variable = if written == TokenKind::LowerName {
             name.as_plain().copied()
@@ -6193,6 +6214,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             keeps_on(*old(self), *final(self)),
             read matches Ok(variable) ==> identifier_reads(old(self).tokens@, old(self).position as int, variable)
                 && final(self).position == old(self).position + 1,
+            final(self).taken@ == old(self).taken@,
     @*/ {
         let token = self.position;
         let variable = self.identifier()?;
@@ -7895,8 +7917,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             forall|parser: &mut Self, out: Result<Expr<'text>, Refusal>| item.ensures((parser,), out) ==> (out matches Ok(one)
                 ==> expr_item((*parser).tokens@, (*parser).position as int, (*final(parser)).position as int, one)),
             forall|parser: &mut Self, out: Result<Expr<'text>, Refusal>| item.ensures((parser,), out)
-                ==> expr_firsts()((*parser).tokens@, (*parser).taken@, (*final(parser)).taken@, (*parser).position as int,
-                    (*final(parser)).position as int, out),
+                ==> expr_firsts()((*parser).tokens@, (*parser).taken@, (*final(parser)).taken@, (*parser).readings_left,
+                    (*final(parser)).readings_left, (*parser).position as int, (*final(parser)).position as int, out),
         ensures
             keeps_on(*old(self), *final(self)),
             read matches Ok(kind) ==> (kind matches ExprKind::Call { operator: called, arguments } && called == operator
@@ -10450,38 +10472,61 @@ proof fn comma_lists_grow<T>(tokens: Seq<Token>, start: int, comma: int, end: in
 
 /// A reading of an item call, from the readings taken before it and after it, that keeps them wherever the item read
 /// once.
-spec fn first_keeps<T>(first: spec_fn(Seq<Token>, Map<usize, usize>, Map<usize, usize>, int, int, Result<T, Refusal>) -> bool)
+spec fn first_keeps<T>(first: spec_fn(Seq<Token>, Map<usize, usize>, Map<usize, usize>, u64, u64, int, int, Result<T, Refusal>) -> bool)
     -> bool {
-    forall|tokens: Seq<Token>, before: Map<usize, usize>, after: Map<usize, usize>, start: int, end: int,
-        out: Result<T, Refusal>| #[trigger] first(tokens, before, after, start, end, out)
+    forall|tokens: Seq<Token>, before: Map<usize, usize>, after: Map<usize, usize>, left: u64, left_after: u64, start: int,
+        end: int, out: Result<T, Refusal>| #[trigger] first(tokens, before, after, left, left_after, start, end, out)
         ==> (once_stretch(tokens, start, end) ==> after == before)
 }
 
+/// A reading of an item call that leaves the readings taken as they were, whatever it reads.
+spec fn first_same<T>(first: spec_fn(Seq<Token>, Map<usize, usize>, Map<usize, usize>, u64, u64, int, int, Result<T, Refusal>) -> bool)
+    -> bool {
+    forall|tokens: Seq<Token>, before: Map<usize, usize>, after: Map<usize, usize>, left: u64, left_after: u64, start: int,
+        end: int, out: Result<T, Refusal>| #[trigger] first(tokens, before, after, left, left_after, start, end, out)
+        ==> after == before
+}
+
 /// The items such a reading reads, under the readings taken where their list starts.
-spec fn first_reads<T>(first: spec_fn(Seq<Token>, Map<usize, usize>, Map<usize, usize>, int, int, Result<T, Refusal>) -> bool,
+spec fn first_reads<T>(first: spec_fn(Seq<Token>, Map<usize, usize>, Map<usize, usize>, u64, u64, int, int, Result<T, Refusal>) -> bool,
     taken: Map<usize, usize>) -> spec_fn(Seq<Token>, int, int, T) -> bool {
-    |tokens: Seq<Token>, start: int, end: int, read: T| first(tokens, taken, taken, start, end, Ok(read))
+    |tokens: Seq<Token>, start: int, end: int, read: T| exists|left: u64, left_after: u64|
+        #[trigger] first(tokens, taken, taken, left, left_after, start, end, Ok(read))
 }
 
 /// Whatever an item call does, where nothing is promised of it.
-spec fn any_firsts<T>() -> spec_fn(Seq<Token>, Map<usize, usize>, Map<usize, usize>, int, int, Result<T, Refusal>) -> bool {
-    |tokens: Seq<Token>, before: Map<usize, usize>, after: Map<usize, usize>, start: int, end: int, out: Result<T, Refusal>|
-        true
+spec fn any_firsts<T>() -> spec_fn(Seq<Token>, Map<usize, usize>, Map<usize, usize>, u64, u64, int, int, Result<T, Refusal>) -> bool {
+    |tokens: Seq<Token>, before: Map<usize, usize>, after: Map<usize, usize>, left: u64, left_after: u64, start: int, end: int,
+        out: Result<T, Refusal>| true
+}
+
+/// An item call that leaves the readings taken as they were.
+spec fn same_firsts<T>() -> spec_fn(Seq<Token>, Map<usize, usize>, Map<usize, usize>, u64, u64, int, int, Result<T, Refusal>) -> bool {
+    |tokens: Seq<Token>, before: Map<usize, usize>, after: Map<usize, usize>, left: u64, left_after: u64, start: int, end: int,
+        out: Result<T, Refusal>| after == before
 }
 
 /// An item call that keeps the readings taken wherever it read once.
-spec fn frame_firsts<T>() -> spec_fn(Seq<Token>, Map<usize, usize>, Map<usize, usize>, int, int, Result<T, Refusal>) -> bool {
-    |tokens: Seq<Token>, before: Map<usize, usize>, after: Map<usize, usize>, start: int, end: int, out: Result<T, Refusal>|
-        once_stretch(tokens, start, end) ==> after == before
+spec fn frame_firsts<T>() -> spec_fn(Seq<Token>, Map<usize, usize>, Map<usize, usize>, u64, u64, int, int, Result<T, Refusal>) -> bool {
+    |tokens: Seq<Token>, before: Map<usize, usize>, after: Map<usize, usize>, left: u64, left_after: u64, start: int, end: int,
+        out: Result<T, Refusal>| once_stretch(tokens, start, end) ==> after == before
 }
 
 /// An expression read as an item: it keeps the readings taken wherever it read once, and what it reads is
 /// `expr_first_item` under the readings taken before it.
-spec fn expr_firsts<'t>() -> spec_fn(Seq<Token>, Map<usize, usize>, Map<usize, usize>, int, int, Result<Expr<'t>, Refusal>)
+spec fn expr_firsts<'t>() -> spec_fn(Seq<Token>, Map<usize, usize>, Map<usize, usize>, u64, u64, int, int, Result<Expr<'t>, Refusal>)
     -> bool {
-    |tokens: Seq<Token>, before: Map<usize, usize>, after: Map<usize, usize>, start: int, end: int,
-        out: Result<Expr<'t>, Refusal>| (once_stretch(tokens, start, end) ==> after == before)
+    |tokens: Seq<Token>, before: Map<usize, usize>, after: Map<usize, usize>, left: u64, left_after: u64, start: int,
+        end: int, out: Result<Expr<'t>, Refusal>| (once_stretch(tokens, start, end) ==> after == before)
         && (out matches Ok(one) ==> expr_first_item(tokens, before, start, end, one))
+}
+
+/// An item call that leaves the readings taken as they were does, and keeps them wherever it read once.
+proof fn same_firsts_keep<T>()
+    ensures
+        first_same(same_firsts::<T>()),
+        first_keeps(same_firsts::<T>()),
+{
 }
 
 /// An item call that keeps the readings taken keeps them.
