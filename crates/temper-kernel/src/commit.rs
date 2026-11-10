@@ -1505,39 +1505,45 @@ impl LogSoFar {
         let mut log = Self::default();
         for (_, row) in commit_rows(txn)? {
             let commit = CommitRecord::from_row(&row)?;
-            log.next_position = commit
-                .position
-                .checked_add(1)
-                .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
-            log.follow_work(&commit)?;
-            log.claims.fold(&commit.claims);
-            let changes = timer_changes(&commit.follow_ons)
-                .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
-            log.spend_arming(commit.fired.as_ref());
-            log.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
-            for written in &commit.written {
-                log.records = log
-                    .records
-                    .with_stored(&written.record, &written.id, under_this_bundle(app, written));
-                log.converts.remove(&(written.record.clone(), written.id.clone()));
-                for (at, converter) in app.converters.iter().enumerate() {
-                    if converter.record == written.record
-                        && converter.from_version.as_slice() == commit.bundle.as_bytes()
-                    {
-                        log.converts.insert((written.record.clone(), written.id.clone()), at);
-                    }
-                }
-                log.wrote
-                    .insert((written.record.clone(), written.id.clone()), commit.position);
-            }
-            log.seen.insert(commit.key.clone(), DedupEntry::of(&commit)?);
-            let time = seam_ms(&commit.commit_time).unwrap_or(0);
-            log.effects.fold(&commit, time);
-            log.calls.fold(&commit, time);
-            log.last_time = Some(commit.commit_time);
+            log.fold_commit(app, &commit)?;
         }
         log.wake_due = log.next_outside_wake(app);
         Ok(log)
+    }
+
+    /// What the next commit of the log leaves of the log so far. This is the one fold: a read of every row and a read
+    /// of the log's end each fold their commits through it, so what a commit stored means one thing to a move and to a
+    /// read (S-LOG-01, S-COMMIT-05). An error stops the fold.
+    fn fold_commit(&mut self, app: &App, commit: &CommitRecord) -> Result<(), MachineError> {
+        self.next_position = commit
+            .position
+            .checked_add(1)
+            .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
+        self.follow_work(commit)?;
+        self.claims.fold(&commit.claims);
+        let changes = timer_changes(&commit.follow_ons)
+            .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
+        self.spend_arming(commit.fired.as_ref());
+        self.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
+        for written in &commit.written {
+            let fields = under_this_bundle(app, written);
+            let records = core::mem::take(&mut self.records);
+            self.records = records.with_stored(&written.record, &written.id, fields);
+            self.converts.remove(&(written.record.clone(), written.id.clone()));
+            for (at, converter) in app.converters.iter().enumerate() {
+                if converter.record == written.record && converter.from_version.as_slice() == commit.bundle.as_bytes() {
+                    self.converts.insert((written.record.clone(), written.id.clone()), at);
+                }
+            }
+            self.wrote
+                .insert((written.record.clone(), written.id.clone()), commit.position);
+        }
+        self.seen.insert(commit.key.clone(), DedupEntry::of(commit)?);
+        let time = seam_ms(&commit.commit_time).unwrap_or(0);
+        self.effects.fold(commit, time);
+        self.calls.fold(commit, time);
+        self.last_time = Some(commit.commit_time.clone());
+        Ok(())
     }
 
     /// When the actor wakes behind what is pending off any handler, whichever of its effects and module calls wants it first.
@@ -1548,30 +1554,25 @@ impl LogSoFar {
         }
     }
 
-    /// What these commits, the end of the log, say of one record, if any of them wrote it: its last value and where
-    /// the log ends, which is all a read takes. A read is told nothing of a record they don't hold, since only a fold
-    /// of every row can say it is absent (S-COMMIT-02).
+    /// What these commits, the end of the log, say of one record, if any of them wrote it: the one fold of them, whose
+    /// record and end of the log are all a read takes. Past those it holds only what these commits say, so it answers
+    /// a read and decides no move. A read is told nothing of a record they don't hold, since only a fold of every row
+    /// can say it is absent (S-COMMIT-02).
     fn of_one_record(
         app: &App,
         tail: &[CommitRecord],
         record: &Name,
         id: &OpaqueId,
     ) -> Result<Option<Self>, MachineError> {
-        let mut log = Self::default();
-        let mut holds_it = false;
-        for commit in tail {
-            log.next_position = commit
-                .position
-                .checked_add(1)
-                .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
-            let of_it = |written: &&WrittenRecord| written.record == *record && written.id == *id;
-            for written in commit.written.iter().filter(of_it) {
-                log.records = log.records.with_stored(record, id, under_this_bundle(app, written));
-                holds_it = true;
-            }
-            log.last_time = Some(commit.commit_time.clone());
+        let mut written = tail.iter().flat_map(|commit| &commit.written);
+        if !written.any(|one| one.record == *record && one.id == *id) {
+            return Ok(None);
         }
-        Ok(holds_it.then_some(log))
+        let mut log = Self::default();
+        for commit in tail {
+            log.fold_commit(app, commit)?;
+        }
+        Ok(Some(log))
     }
 
     /// A fire spends its timer's arming before anything its move arms, which may be that timer again. Comes
