@@ -186,7 +186,7 @@ pub fn take_requests<R: Send + 'static>(
             NetError::TimedOut => ErrorKind::TimedOut,
             NetError::Closed => ErrorKind::ConnectionAborted,
             NetError::Refused => ErrorKind::ConnectionRefused,
-            NetError::NoSuchName | NetError::NoTls => ErrorKind::Other,
+            NetError::NoSuchName | NetError::NoTls | NetError::Certificate(_) | NetError::Handshake => ErrorKind::Other,
         },
     })
 }
