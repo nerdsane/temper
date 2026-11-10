@@ -6,6 +6,8 @@ A model not on the `small` crate (the on-host models) has its own `judge` in its
 
 ## In short
 
+`on-host/claims` and `on-host/messages` were still running when this landed; they follow in a file of their own.
+
 | Model | Runs (plants, controls, probes) | Plants not caught that leave a promise unguarded | Other |
 |---|---:|---|---|
 | `on-host/log` | 18 | none | 2 explained; 2 runs at the memory cap, each plant caught at `small` |
