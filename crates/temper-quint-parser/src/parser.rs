@@ -38,7 +38,7 @@ use temper_ir::errors::LimitReached;
 use temper_ir::limits::{Below, Count, DepthLeft, QUINT_TOKENS_READ_AGAIN, RECURSION};
 
 use crate::error::{ParseError, ParseErrorKind, Wanted};
-use crate::lexer::{Group, OfTheFile, Token, TokenKind, read_tokens};
+use crate::lexer::{Group, OfTheFile, Token, TokenKind, in_range, read_tokens};
 /*@ use crate::lexer::{ends_with_its_end, file_reads_as, letters_refuse}; @*/
 /*@ use crate::syntax::location_at; @*/
 use crate::syntax::{
@@ -364,25 +364,25 @@ fn tuple_item(bytes: &[u8], start: usize, end: usize) -> Option<u32> /*@ named i
     if start > end || end > bytes.len() {
         return None;
     }
-    let length = end - start;
+    let length = end.wrapping_sub(start);
     if length != 2 && length != 3 {
         return None;
     }
     /*@ proof { let word = bytes@.subrange(start as int, end as int); assert(word[0] == bytes@[start as int]); assert(word[1] == bytes@[start + 1]); if length == 3 { assert(word[2] == bytes@[start + 2]); } } @*/
     let mark = bytes[start];
-    let first = bytes[start + 1];
-    if mark != b'_' || first < b'1' || first > b'9' {
+    let first = bytes[start.wrapping_add(1)];
+    if mark != b'_' || !in_range(first, b'1', b'9') {
         return None;
     }
-    let first = (first - b'0') as u32;
+    let first = u32::from(first.wrapping_sub(b'0'));
     if length == 2 {
         return Some(first);
     }
-    let ones = bytes[start + 2];
-    if ones < b'0' || ones > b'9' {
+    let ones = bytes[start.wrapping_add(2)];
+    if !in_range(ones, b'0', b'9') {
         return None;
     }
-    Some(first * 10 + (ones - b'0') as u32)
+    Some(first.wrapping_mul(10).wrapping_add(u32::from(ones.wrapping_sub(b'0'))))
 }
 
 /// Does the name at these bytes of the file start with a lower-case letter? Bytes outside the file are no name, and
@@ -401,8 +401,7 @@ fn starts_lower_case(bytes: &[u8], start: usize, end: usize) -> bool /*@ named l
         return false;
     }
     /*@ proof { assert(bytes@.subrange(start as int, end as int)[0] == bytes@[start as int]); } @*/
-    let first = bytes[start];
-    first >= b'a' && first <= b'z'
+    in_range(bytes[start], b'a', b'z')
 }
 
 /// The token after this one. A token's index can't reach `usize::MAX`: it indexes a list in memory.
