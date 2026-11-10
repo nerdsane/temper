@@ -6,15 +6,19 @@ Writes OUTDIR/<stage>.log and appends a line per stage to OUTDIR/stages.jsonl.
 """
 import json, os, subprocess, sys, time
 ROOT = os.getcwd()
-CR = "-p temperd-probe -p temperd-ownership -p temperd-storage -p temperd-simdisk -p temperd-execution -p temperd-dst -p temperd-s3 -p temperd-loopback -p temperd-runtime -p temperd-messaging"
+CR = "-p temperd-probe -p temperd-ownership -p temperd-storage -p temperd-simdisk -p temperd-timers -p temperd-execution -p temperd-dst -p temperd-s3 -p temperd-loopback -p temperd-runtime -p temperd-messaging"
+ACTOR = "-p temperd -p temperd-testing -p temperd-macros"
 STAGES = [
- ("fmt", f"cargo fmt {CR} -- --check"),
- ("clippy", f"cargo clippy {CR} --all-targets -- -D warnings"),
+ ("fmt", f"cargo fmt {CR} {ACTOR} -- --check"),
+ ("clippy", f"cargo clippy {CR} {ACTOR} --all-targets -- -D warnings"),
  ("opt_outs", "bash scripts/check_opt_outs.sh"),
  ("determinism_all_targets", f"cargo determinism check {CR} --all-targets"),
+ ("determinism_actor", f"cargo determinism check {ACTOR}"),
  ("determinism_default", "cargo determinism check"),
  ("spawn_forms", "forms=$(cd scripts/spawn_forms && cargo determinism check 2>&1 | grep -c '^error: call to nondeterministic' || true); echo forms=$forms; [ \"$forms\" = 15 ]"),
- ("cargo_test", f"cargo test {CR} -- --test-threads=1"),
+ ("api_compile_tests", "python3 scripts/api_compile_tests.py"),
+ ("api_models", "python3 scripts/api_models.py --only scenarios,races"),
+ ("cargo_test", "python3 scripts/run_tests.py"),
  ("conformance", "python3 scripts/conformance.py check"),
  ("storage_models", "python3 scripts/storage_models.py"),
  ("storage_conformance", "python3 scripts/storage_conformance.py"),
@@ -24,6 +28,9 @@ STAGES = [
  ("messaging_controls", "python3 scripts/messaging_controls.py --protocol-samples 5000 --seeds 4 --json {out}/messaging_controls.json"),
  ("messaging_refinement", "python3 scripts/messaging_refinement.py"),
  ("messaging_conformance", "python3 scripts/messaging_conformance.py"),
+ ("timers_models", "python3 scripts/timers_models.py"),
+ ("timers_conformance", "python3 scripts/timers_conformance.py"),
+ ("actor_conformance", "python3 scripts/actor_conformance.py"),
 ]
 def cpu():
     v = list(map(int, open('/proc/stat').readline().split()[1:9]))
