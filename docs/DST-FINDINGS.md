@@ -901,5 +901,5 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** the DST audit (dst-fix-prod), reading `Sim::call` beside `temper-serve`'s `Shell::ask`.
 - **Wrong:** `Sim::call` handed `at_the_door` the cluster's `elapsed_ms`, while a real node's door reads `Node::now_ms`, its own wall clock, and a handler in the simulator reads its own node's. So a skewed clock never reached a door: one let through a first move its node's clock had put past its guard, and the actor it started refused the move on that clock, having been claimed for nothing.
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
-- **Fixed:** 8488b837, on main at 14b6cb57. The start and grants turns still read the cluster's clock, which stays open.
+- **Fixed:** 8488b837, on main at 14b6cb57. The start and grants turns read the cluster's clock until ebd168ea1, which hands them their node's, as `Node::now_ms` is on a real node: red at 9e9fa2a67, `a_node_asks_its_grants_again_by_its_own_clock` seeds 0 to 3, a node that asked its grants again after the wait passed on the cluster's clock and before it did on its own.
 
