@@ -13,7 +13,7 @@ use super::desk::{
 use crate::Ending;
 use temper_ir::values::Value;
 use temper_kernel::commit::MoveRequest;
-use temper_kernel::refusal::{RefusedBy, WouldPass};
+use temper_kernel::refusal::{RefusedBy, WouldLetThrough};
 use temper_sim::{Failure, Options};
 
 const TICKETS: [&str; 3] = ["t0", "t1", "t2"];
@@ -51,7 +51,7 @@ fn the_same_in_every_state(run: &mut Script<Served>) -> Result<(), Failure> {
     }
     // Whoever may make the move hears what the state says.
     let told = run.refused(&bob, "Hold", ticket, vec![])?;
-    let statuses = WouldPass::Statuses {
+    let statuses = WouldLetThrough::Statuses {
         statuses: vec![name("Open")],
     };
     if told.would_pass != statuses {
