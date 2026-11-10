@@ -176,14 +176,24 @@ fn under_the_seeds_faults(run: &mut Script<Served>, ticket: &str) -> Result<(), 
         refused(refused_by, WouldPass::InputItsSchemaTakes)
     };
     let asks = [
-        (ticket, "Open", again, refused(RefusedBy::Sources { action: name("Open") }, WouldPass::AnAbsentRecord)),
+        (
+            ticket,
+            "Open",
+            again,
+            refused(RefusedBy::Sources { action: name("Open") }, WouldPass::AnAbsentRecord),
+        ),
         (
             "never-opened",
             "Pay",
             vec![],
             refused(RefusedBy::Sources { action: name("Pay") }, WouldPass::ARecordThatExists),
         ),
-        (ticket, "Nope", vec![], refused(RefusedBy::Undeclared { action: name("Nope") }, WouldPass::Nothing)),
+        (
+            ticket,
+            "Nope",
+            vec![],
+            refused(RefusedBy::Undeclared { action: name("Nope") }, WouldPass::Nothing),
+        ),
         ("fresh", "Open", unknown, input_of("extra", InputProblem::Undeclared)),
         ("fresh", "Open", wrong, input_of("note", InputProblem::WrongType)),
     ];

@@ -468,7 +468,9 @@ impl Scenario for Ear {
                 MoveReply::from_bytes(reply),
                 Ok(MoveReply::Applied { .. } | MoveReply::Replayed { .. })
             ) {
-                return Err(format!("{drawn:?} must be refused under the seed's faults, and it applied"));
+                return Err(format!(
+                    "{drawn:?} must be refused under the seed's faults, and it applied"
+                ));
             }
             if let Some(told) = event.refusal()
                 && told != *wanted

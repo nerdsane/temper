@@ -11,11 +11,11 @@ use super::desk::{
     AGENT, BOB, CAROL, Drawn, REVIEWER, RITA, STAFF, Script, Served, TICKET, VISIT_NUMBER, anonymous, carols_agent,
     could_not_start, id, int, name, one_node, person, read_request,
 };
-use temper_ir::kinds::principal::Principal;
-use temper_ir::values::Value;
 use crate::Ending;
 use temper_ir::kinds::policy::{GroupRef, RoleRef, Who};
 use temper_ir::kinds::principal::CallerKind;
+use temper_ir::kinds::principal::Principal;
+use temper_ir::values::Value;
 use temper_kernel::refusal::{Asked, HowToAsk, Passes, RefusedBy, TypedRefusal, WouldPass};
 use temper_sim::{Failure, Schedule};
 
@@ -70,8 +70,20 @@ fn script(run: &mut Script<Served>, ticket: &str) -> Result<(), Failure> {
         record: id(ticket),
     };
 
-    refused_as(run, &mut held, (&carol, "Hold", ticket), vec![], &refused(who_may_hold(), file(hold())))?;
-    refused_as(run, &mut held, (&agent, "Hold", ticket), vec![], &refused(who_may_hold(), file(hold())))?;
+    refused_as(
+        run,
+        &mut held,
+        (&carol, "Hold", ticket),
+        vec![],
+        &refused(who_may_hold(), file(hold())),
+    )?;
+    refused_as(
+        run,
+        &mut held,
+        (&agent, "Hold", ticket),
+        vec![],
+        &refused(who_may_hold(), file(hold())),
+    )?;
     // No answer could reach an anonymous caller, so asking isn't offered.
     let wanted = refused(who_may_hold(), HowToAsk::NoDecisionHelps);
     refused_as(run, &mut held, (&nobody, "Hold", ticket), vec![], &wanted)?;
