@@ -2935,7 +2935,6 @@ fn left_in<S: ValueSide>(
     @*/
     {
         /*@ let ghost at = it.index@ as int; @*/
-        /*@ let ghost so_far = items@; @*/
         let one = side.variant(status, None)?;
         items.push(one);
         /*@
@@ -2943,7 +2942,6 @@ fn left_in<S: ValueSide>(
             assert(statuses@[at] == *status);
             assert(statuses@.take(at + 1).drop_last() =~= statuses@.take(at));
             assert(statuses@.take(at + 1).last() == statuses@[at]);
-            assert(items@ =~= so_far.push(one));
         }
         @*/
     }
