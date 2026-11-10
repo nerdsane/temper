@@ -5,7 +5,8 @@
 //! for an ask's end for as long as the ask's limit, and then says a handler may have run, and an answer that comes after
 //! reaches no one. The one node that holds a record throughout asks the start of an effect's attempt while its disk
 //! writes nothing for longer than that limit, so the start's commit, and its answer, come only after it. By the limit
-//! the work has heard that the ask may have run, and the answer that came later never reaches it.
+//! the work has heard that the ask may have run, and the answer that came later never reaches it: the start's ask ends
+//! once, and what the work asks of the record next is not the end of the attempt a go-ahead would have sent.
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -49,10 +50,13 @@ fn said(ended: &[Ended]) -> String {
 struct Asks {
     /// Each ask out, by its body, and when it was asked.
     out: BTreeMap<Vec<u8>, u64>,
-    /// The start's ask: its body, when it was asked, and the node that held the record then.
-    start: Option<(Vec<u8>, u64, Option<u64>)>,
-    /// How each ask of the start ended.
+    /// The start's ask: its body, when it was asked, the node that held the record then, and its attempt.
+    start: Option<(Vec<u8>, u64, Option<u64>, u32)>,
+    /// How each ask of the start ended, each end heard, the first and any after it.
     start_ended: Vec<Ended>,
+    /// What the work asked of the record first once the start's ask had ended, and whether it was the end of that start's
+    /// attempt, which only a step that had its go-ahead asks.
+    next_after: Option<(bool, String)>,
 }
 
 /// The world's ledger, which hears and judges everything as in every other script here, and beside it what the outside
@@ -76,14 +80,27 @@ impl Timing<'_> {
                     return;
                 };
                 asks.out.entry(body.clone()).or_insert(now);
-                if matches!(asked, EffectAsk::Begin { .. }) && asks.start.is_none() {
+                if !asks.start_ended.is_empty() && asks.next_after.is_none() {
+                    let begun = asks.start.as_ref().map(|(.., attempt)| *attempt);
+                    let ends_it = matches!(&asked, EffectAsk::End { attempt, .. } if Some(*attempt) == begun);
+                    asks.next_after = Some((ends_it, format!("{asked:?}")));
+                }
+                if let EffectAsk::Begin { attempt, .. } = asked
+                    && asks.start.is_none()
+                {
                     let nodes = world.nodes();
                     let holder = nodes.iter().find(|node| node.actors().iter().any(|one| one == RECORD));
-                    asks.start = Some((body.clone(), now, holder.map(NodeView::id)));
+                    asks.start = Some((body.clone(), now, holder.map(NodeView::id), attempt));
                 }
             }
             Event::Answered { body, .. } | Event::NotAnswered { body, .. } => {
-                let Some(at) = asks.out.remove(body) else {
+                asks.out.remove(body);
+                let Some(at) = asks
+                    .start
+                    .as_ref()
+                    .filter(|(start, ..)| start == body)
+                    .map(|(_, at, ..)| *at)
+                else {
                     return;
                 };
                 let after_ms = now.saturating_sub(at);
@@ -94,9 +111,7 @@ impl Timing<'_> {
                     },
                     _ => Ended::Answered(after_ms),
                 };
-                if asks.start.as_ref().is_some_and(|(start, ..)| start == body) {
-                    asks.start_ended.push(ended);
-                }
+                asks.start_ended.push(ended);
             }
             _ => {}
         }
@@ -154,7 +169,7 @@ fn script(run: &mut Run) -> Going<()> {
             held(&seen)
                 .start
                 .as_ref()
-                .is_some_and(|(_, _, on)| of_the_disk(step, *on))
+                .is_some_and(|(_, _, on, _)| of_the_disk(step, *on))
         };
         let mut timing = Timing {
             ledger: &mut run.ledger,
@@ -163,7 +178,10 @@ fn script(run: &mut Run) -> Going<()> {
         run.sim.pass_where(TICK_MS, |step| !stalled(step), &up, &mut timing)?;
         waited += TICK_MS;
     }
-    let (asked_at, holder) = held(&asks).start.as_ref().map_or((0, None), |(_, at, on)| (*at, *on));
+    let (asked_at, holder) = held(&asks)
+        .start
+        .as_ref()
+        .map_or((0, None), |(_, at, on, _)| (*at, *on));
     let deaths = run.sim.deaths();
     let mut left = asked_at
         .saturating_add(DISK_STALLS_MS)
@@ -201,6 +219,14 @@ fn script(run: &mut Run) -> Going<()> {
         format!(
             "the outside work's ask of the start ended {}, so an answer reached it after its limit",
             said(&ended)
+        )
+    })?;
+    let next = held(&asks).next_after.clone();
+    holds(next.as_ref().is_some_and(|(ends_it, _)| !ends_it), || {
+        format!(
+            "after its ask of the start ended may-have-run, what the outside work asked of {RECORD} next was {:?}: it went \
+             on as if the start's late answer had reached it",
+            next.as_ref().map(|(_, asked)| asked.as_str())
         )
     })?;
     holds(run.sim.deaths() == deaths && holder.is_some(), || {
