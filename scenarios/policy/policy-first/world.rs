@@ -579,17 +579,16 @@ impl<M: MakesMachine> Script<M> {
 
     /// One call to the actor, past the node's door, which must be answered.
     pub fn call(&mut self, actor: &str, body: &[u8]) -> Result<Event, Failure> {
-        self.answered(Way::Shell, actor, body).map(|(answered, _)| answered)
+        self.answered(Way::Shell, actor, body)
     }
 
     /// One call through the node's door, which lists an unloaded actor's files before anything claims it.
     pub fn at_the_door(&mut self, actor: &str, body: &[u8]) -> Result<Event, Failure> {
-        self.answered(Way::Door, actor, body).map(|(answered, _)| answered)
+        self.answered(Way::Door, actor, body)
     }
 
-    /// The answer to this request, as the scenarios' one client asks it (decision 164 (h)), and whether it was sent
-    /// again under its key after a try that may have run.
-    fn answered(&mut self, way: Way, actor: &str, body: &[u8]) -> Result<(Event, bool), Failure> {
+    /// The answer to this request, as the scenarios' one client asks it (decision 164 (h)).
+    fn answered(&mut self, way: Way, actor: &str, body: &[u8]) -> Result<Event, Failure> {
         let ask = Ask {
             way,
             is: Is::of(body),
@@ -599,7 +598,7 @@ impl<M: MakesMachine> Script<M> {
         let asked = client::ask(&mut self.sim, &mut self.ear, ask)?;
         let at = if way == Way::Door { " at the door" } else { "" };
         match asked.ended {
-            Some(answered @ Event::Answered { .. }) => Ok((answered, asked.sent_again_unknown)),
+            Some(answered @ Event::Answered { .. }) => Ok(answered),
             other => self.fail(format!("{actor} was asked{at} and ended in {other:?}")),
         }
     }
@@ -687,8 +686,7 @@ impl<M: MakesMachine> Script<M> {
         self.call(case, &body)
     }
 
-    /// This move commits, and this is the key it committed under. Asked again under its key after a try that may have
-    /// run, it is told the first receipt (S-COMMIT-03).
+    /// This move commits, and this is the key it committed under.
     pub fn applies(
         &mut self,
         who: &Principal,
@@ -700,10 +698,9 @@ impl<M: MakesMachine> Script<M> {
         let body = request
             .to_bytes()
             .or_else(|why| self.fail(format!("a move has no form: {why:?}")))?;
-        let (answered, sent_again_unknown) = self.answered(Way::Shell, case, &body)?;
+        let answered = self.call(case, &body)?;
         match reply_of(&answered) {
             Some(MoveReply::Applied { .. }) => Ok(request.key),
-            Some(MoveReply::Replayed { .. }) if sent_again_unknown => Ok(request.key),
             other => self.fail(format!(
                 "{} moving {action} on {case} must apply, and it answered {other:?}",
                 who.id().as_str()

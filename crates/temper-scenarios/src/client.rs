@@ -16,7 +16,7 @@
 //!   commit's own checks still catch a move applied twice.
 //!
 //! Every other answer goes back as it came. Its bound is a node's own promise to the caller of an ask, temperd's
-//! `Node::ask`: it goes on asking for [`ASK_WITHIN_MS`] of the run's clock from its first try, and hears how its last
+//! `Node::ask`: it goes on asking for [`ASK_WITHIN_MS`] of the run's clock from when it is asked, and hears how its last
 //! try ended within [`HEAR_ITS_END_MS`] more, or has heard nothing, which may have run. Between one try and the next it
 //! waits as a node's messaging waits between goes, its first delay doubling up to its longest. What it says came of a
 //! write is its last try's end, or nothing; of a read, the last end it heard of any try. The request goes in by
@@ -117,11 +117,6 @@ pub struct Ask<'a> {
 pub struct Asked {
     /// How its last try ended, if anything was heard of it.
     pub ended: Option<Event>,
-    /// How many times it was asked.
-    pub tries: usize,
-    /// A try before the last may have run, as it was told or as it heard nothing, so the client sent the same body
-    /// again under its key, and a receipt it hears now may be S-COMMIT-03's first one.
-    pub sent_again_unknown: bool,
 }
 
 /// Asks, and asks again only as this module says a real client may, for as long as a node promises its caller, and
@@ -134,11 +129,7 @@ pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: 
         awaited: ask.body,
         ended: None,
     };
-    let mut asked = Asked {
-        ended: None,
-        tries: 0,
-        sent_again_unknown: false,
-    };
+    let mut asked = Asked { ended: None };
     let goes = MessagingConfig::default();
     let mut delay_ms = goes.first_delay_ms;
     let mut tried = None;
@@ -151,7 +142,6 @@ pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: 
         };
         tried = Some(node);
         hearing.ended = None;
-        asked.tries += 1;
         send(sim, &mut hearing, node, &ask)?;
         sim.drive(&mut hearing, |_| true, |_| false)?;
         run_until(sim, &mut hearing, heard_by, |_, hearing| hearing.ended.is_some())?;
@@ -178,17 +168,11 @@ pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: 
                 if then_ms == now_ms || then_ms >= asking_until {
                     return Ok(asked);
                 }
-                asked.sent_again_unknown |= may_have_run(this_try.as_ref());
                 break;
             }
         }
     }
     Ok(asked)
-}
-
-/// It may have run, as it was told or as it heard nothing.
-fn may_have_run(ended: Option<&Event>) -> bool {
-    ended.is_none_or(|ended| matches!(ended.call_ended(), Some((_, CallEnded::MayHaveRun))))
 }
 
 /// The seed's schedule runs, one transition at a time, until `done` holds, the run's clock reaches `until_ms`, or the
