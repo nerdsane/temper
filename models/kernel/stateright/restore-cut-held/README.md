@@ -1,12 +1,18 @@
-# The restore-cut model
+# The restore-cut-held model
 
-S-LOG-12's move-back: a restore across an app's actors takes each at the latest it committed by then, moved back as far as needed so that no actor keeps a move resting on what another actor's restored log never sent, granted or reached. No other model reads this. It is checked to a stated size and proves nothing for any size.
+`../restore-cut` with what the second independent plant round (`../plant-round-2/RESULTS-2.md`, `## restore-cut`, RX-1) found, beside it as C-11's default puts anything new. `../restore-cut` is unchanged. What it holds: S-LOG-12's move-back. A restore across an app's actors takes each at the latest it committed by then, moved back as far as needed so that no actor keeps a move resting on what another actor's restored log never sent, granted or reached. It is checked to a stated size and proves nothing for any size.
 
 ## What it is
 
-Actors commit, and any commit can rest on a position of another actor's log, which stands for a message, a claim's grant or a control position alike. Copies go out one actor at a time, so they aren't one moment. A loss of the store can come at any state, so each property asks what a restore then would hold.
+As `../restore-cut`: actors commit, and any commit can rest on a position of another actor's log. Copies go out one actor at a time, so they aren't one moment. A loss of the store can come at any state, so each property asks what a restore then would hold. `restore` moves each actor back in a loop. `greatest_cut` in `props.rs` works out what that should be by trying every cut.
 
-`restore` moves each actor back in a loop until nothing kept rests on what wasn't kept. `greatest_cut` in `props.rs` works out what that should be by trying every cut, with no loop of moving back, so the two can differ.
+What changed, for RX-1. In `../restore-cut`, what a copy holds was measured only against the copy itself. `a_loss_costs_at_most_one_interval_of_moves` reads each copy's age, and `a_restore_keeps_all_that_the_move_back_allows` measures the restore against the copies' own `log_to`. So a copy that dropped its newest entry, or was recorded and not stored, lost moves from before the last copy, and every property held. Here:
+
+- a ghost, `log_at_copy`, holds how long each actor's log was when its copy was last taken. `RestoreCut::observe` sets it after every step, from any change to a copy, whatever branch made it;
+- `each_copy_holds_its_actors_log_as_it_stood_when_taken` reads the ghost. It is the round's stronger form, and covers commits in the copy's own tick;
+- `a_copy_reaches_every_move_before_it_was_taken` is the round's probe as proposed: every commit made at a tick before the copy lies within it;
+- `a_loss_loses_only_the_moves_of_the_last_interval` is S-LOG-12's words read off the logs: every commit made more than one interval ago is in its actor's copy;
+- a rule, `a_copy_holds_its_actors_whole_log`, whose removal is a copy that leaves out the newest entry, so the race shows the new property is what reads it.
 
 ## Promises and what fails without each rule
 
@@ -18,21 +24,24 @@ Actors commit, and any commit can rest on a position of another actor's log, whi
 | `copies_go_out_at_the_stated_interval` | S-LOG-12 | `a_loss_costs_at_most_one_interval_of_moves` |
 | `a_restore_destroys_each_listed_key_first` | S-LOG-12, S-LOG-08 | `no_restore_brings_back_an_erased_value` |
 | `a_restore_builds_a_new_app` | S-LOG-12, B-01 | `the_live_log_only_grows` |
+| `a_copy_holds_its_actors_whole_log` (new, RX-1) | S-LOG-12 | `each_copy_holds_its_actors_log_as_it_stood_when_taken` |
 
-The rules are the author's own. No plant agent has tried this model.
+The first six are the author's. One witness is new, `a_copy_holds_a_commit_of_its_own_tick`: a copy that holds what only the stronger property reads.
 
 ## What it leaves out
 
-What a commit rests on is one thing per commit, where a real one can rest on several, a claim and a control position at once. An export. The re-pin of an app that imported the old one. A chosen time earlier than the last copy, which is the same cut from older copies. The keys' own copies are `erasure`'s and `no_restore_brings_back_an_erased_value` reads only the list.
+As `../restore-cut`: a commit resting on several things, an export, the re-pin of an importing app, and a chosen time earlier than the last copy. The round's RX-2 is not taken up here. That finding was argued, not run: `no_restore_brings_back_an_erased_value` reads the rule, not the state, since the keys' own copies are `erasure`'s. `../erasure-held` holds the restore of a key at the seam the two share.
 
 ## How the code is tied
 
-Nothing on `main` restores (`docs/NOT-WIRED.md`: `tenant_bucket_prefix`, `app_bucket_prefix`, unit `restore-and-export`), so nothing is tied. `restore` is written to be read against that unit's move-back, and no scenario under S-LOG-12 exists yet.
+Nothing on `main` restores (`docs/NOT-WIRED.md`, unit `restore-and-export`), so nothing is tied.
 
 ## Runs
 
 ```sh
 cargo run --release --offline --locked -- check             # three actors, four commits
 cargo run --release --offline --locked -- check --size=erasure
+cargo run --release --offline --locked -- check --size=small
 cargo run --release --offline --locked -- races
+python3 -I plants.py   # the round's plants; on a workspace
 ```

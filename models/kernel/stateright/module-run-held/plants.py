@@ -41,8 +41,14 @@ SENDS_AFTER_THE_END = (M, '                if Self::final_of(s).is_some() && sel
                        "")
 SENDS_TO_THE_REMOVED = (M, '                if s.destination_removed && self.has("the_door_decides_each_send_under_what_its_node_adopted") {',
                         '                if false && s.destination_removed && self.has("the_door_decides_each_send_under_what_its_node_adopted") {')
-ANSWERS_AGAIN = (M, "                if s.answered.iter().filter(|p| **p == place).count() >= received {",
-                 "                if false && s.answered.iter().filter(|p| **p == place).count() >= received {")
+# The whole of this model's answer-once step out, so no count of answers grows without bound.
+ANSWERS_AGAIN = (M, """                let received = s.sent.iter().filter(|(p, _, _)| *p == place).count();
+                if s.answered.iter().filter(|p| **p == place).count() >= received {
+                    return None;
+                }
+                next.answered.push(place);
+                next.answered.sort();
+""", "")
 
 PLANTS = [
     Plant("control", "check --size=everything", [], "no plant"),
