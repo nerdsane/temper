@@ -91,3 +91,16 @@ The shortest runs, in this model's steps:
 ## Not run
 
 The ties (`models/grants-tie` walks `../grants`, not this model); `races` at any size but each rule's own; any plant at `long` or at two lapses; a cycles check, which `a_change_every_node_has_adopted_can_be_answered` stands in for: it says the answer can go once its nodes have the change, not that every run reaches that point. This model's additions were written by the agent that reran the round's plants on it, so its own rules and properties have had no independent plant round.
+
+## Plant round 3 (10 November)
+
+**Readings from plant round 3 (`RESULTS-round-3.md`).** Four things this model doesn't read, each shown by a run:
+
+- **F1.** An approver's call is kept by position only, so after a lost tail one decision id names two asks, and with the call sent before its ask lands the approver's answer about one ask commits to the other (7 steps, `default` TAILS_LOST=1). S-POLICY-10 sends "the decision's id and content hash". Proposed: a ghost of each call's position and ask, and `each_approver_answer_answers_the_ask_it_was_sent`; it holds with no plant and catches the plant.
+- **F2.** Nothing says a node holding its lease catches up: with reads served from a node's own copy no change is ever answered and every property holds (S-POLICY-04: a change "applies to every move and read decided after it is answered, on any node"). Proposed: `a_node_holding_its_lease_can_catch_up`, read through `next_state` as G-6's is; it holds with no plant and catches the plant in 2 steps.
+- **F3.** With no plant, the approver is called about an ownership ask (3 steps); S-POLICY-10 sends such a request "only to an owner". Proposed: no `AskApprover` for an ownership ask, and `no_ask_about_the_owners_goes_to_the_approver`.
+- **F4.** With no plant, an erased person answers by a role they hold (8 steps, `long`): the door's and `each_approval_was_a_persons_or_the_approvers`' role half don't read erasure (S-POLICY-09: "a pseudonym no one can act as"). Proposed: `an_erased_person_makes_no_move`, and the role half reading erasure.
+
+And a reading for Sesh: `each_change_of_owners_was_a_current_owners` counts only a person's own move, while G-3 to G-5 count an agent acting for an owner (decision 134). Whether changing the owners is reserved for a person decides which is right.
+
+F3 and F4 against the code (read, not run): on `main` neither has a path, since no move answers a pending decision and nothing calls an approver (`crates/temper-kernel/src/control.rs:12-13`), and a pending decision asks only a move or a read. On the approvals unit's branch `work/approvals-build`, `route_of` sends the approver no ownership or approver ask (`approvals.rs:1310-1329`), and only a current owner answers (`approvals.rs:1541`), so the model's role-holder answer is wider than that code.
