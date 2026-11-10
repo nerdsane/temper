@@ -28,3 +28,8 @@ scenario=a_first_version_is_compared_with_nothing_stored seed=1 commit=9002c77b9
 
 scenario=an_owner_by_grant_deploys_and_one_taken_does_not seed=0 commit=808985454f30ccd088ab26b0512c813f8b96ad2e assertion=ann made the app and her ownership was taken, and her deploy answered 200 {"bundle":"ec33238976e6c7f0c6da10657aa8da3492519066401c7a0dc08ceb76a0696414","position":5,"nodes_confirmed":true,"chain_head":"15560a8add7b17d755d6872c05f7dbe262d55707ddf8cffd5c3ca92c014ad430"}
 scenario=an_owner_by_grant_deploys_and_one_taken_does_not seed=1 commit=808985454f30ccd088ab26b0512c813f8b96ad2e assertion=ann made the app and her ownership was taken, and her deploy answered 200 {"bundle":"ec33238976e6c7f0c6da10657aa8da3492519066401c7a0dc08ceb76a0696414","position":5,"nodes_confirmed":true,"chain_head":"62b0162e1ccef660f9dbb94853b2661571b85e1a69f0a0e88f822305de8486a6"}
+
+`each_log_names_its_head_on_a_receipt` again, once it keeps its heads under a type alias (clippy type_complexity), with a platform log's and a control actor's answers naming an empty head for one commit.
+
+scenario=each_log_names_its_head_on_a_receipt seed=0 commit=53fca71f71f39e01c9908f0254928b0e021e94fb assertion=a new tenant's answer should name the head of its log at its position, and got 200 {"tenant":"261c6b3e229663c314935bf7c4b2343d","log":"t261c6b3e229663c314935bf7c4b2343d-platform","position":1,"chain_head":""}
+scenario=each_log_names_its_head_on_a_receipt seed=1 commit=53fca71f71f39e01c9908f0254928b0e021e94fb assertion=a new tenant's answer should name the head of its log at its position, and got 200 {"tenant":"eaca29d548843eae4646f3be4859ff31","log":"teaca29d548843eae4646f3be4859ff31-platform","position":1,"chain_head":""}
