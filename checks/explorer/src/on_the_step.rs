@@ -674,7 +674,7 @@ fn request(action: &str, slot: usize, input: &[(&str, Value)]) -> AppMove {
     AppMove::Request {
         action: name(action),
         record: slot_id(slot),
-        input: input.iter().map(|(key, value)| (name(key), value.clone())).collect(),
+        input: std::sync::Arc::new(input.iter().map(|(key, value)| (name(key), value.clone())).collect()),
     }
 }
 
@@ -1195,7 +1195,7 @@ fn bounds_come_from_the_app(log: &mut Log) {
     let tried = |action: &str, amount: i128| AppMove::Request {
         action: name(action),
         record: slot_id(0),
-        input: [(name("by"), number(amount))].into(),
+        input: std::sync::Arc::new([(name("by"), number(amount))].into()),
     };
     let mut moves = Vec::new();
     let facts = inputs.facts();
