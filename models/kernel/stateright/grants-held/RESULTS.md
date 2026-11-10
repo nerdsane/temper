@@ -1,53 +1,93 @@
-# Results of the grants model
+# Results of grants-held
 
-Run on a workspace at commit `e8618871a`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
+Every run below ran on workspace-temper-v2-2 through `ws-run`, on 10 November 2026 between 03:32 and 03:44 UTC, at commit `038dc53fe` (this model as committed, with only `README.md` and this file changed since), with an address-space cap (`ulimit -v 12000000`) on a machine other work was sharing, so the seconds are only a guide. Every search ran to its end; none stopped. No check runs this model yet: its rows for `checks/models-of-the-rest/results.txt`, which would pin each word and state count of the five sizes and the races, change a check, so they wait for Sesh's words (`run/LANDING.md` rule 7) on branch `work/models-held-a-pins`.
 
-## Searches
+## With no plant, at `../grants`'s sizes
+
+Four threads each.
 
 | Arguments | States | Generated | Depth | Seconds | Properties | Witnesses not reached |
 |---|---:|---:|---:|---:|---|---|
-| `--size=default` | 32,187 | 49,163 | 10 | 1.0 | 11 hold | `a_node_decides_under_a_grant_it_has_adopted`, `a_change_is_answered_with_a_node_behind_it_lost` |
-| `--size=two-versions` | 44,213 | 68,135 | 10 | 1.0 | 11 hold | `a_node_decides_under_a_grant_it_has_adopted`, `a_change_is_answered_with_a_node_behind_it_lost` |
-| `--size=lost-tail` | 200 | 512 | 15 | 0.1 | 11 hold | `an_owner_gives_ownership_to_another`, `the_last_owner_is_erased`, `the_platform_records_a_new_owner`, `the_approver_gives_a_role`, `an_owner_answers_a_widening`, `a_change_is_answered_with_a_node_behind_it_lost` |
-| `--size=adoption` | 1,622 | 6,227 | 22 | 0.2 | 11 hold | `an_owner_gives_ownership_to_another`, `the_last_owner_is_erased`, `the_platform_records_a_new_owner`, `the_approver_gives_a_role`, `an_owner_answers_a_widening`, `a_change_is_answered_with_a_node_behind_it_lost` |
-| `--size=lease` | 7,688 | 35,303 | 22 | 0.1 | 11 hold | `an_owner_gives_ownership_to_another`, `the_last_owner_is_erased`, `the_platform_records_a_new_owner`, `the_approver_gives_a_role`, `an_owner_answers_a_widening` |
+| `--size=default` | 31,637 | 48,307 | 10 | 0.6 | 20 hold | `a_node_decides_under_a_grant_it_has_adopted`, `a_change_is_answered_with_a_node_behind_it_lost`, `a_change_is_answered`, `a_lease_comes_back` |
+| `--size=two-versions` | 43,445 | 66,936 | 10 | 0.7 | 20 hold | the same four |
+| `--size=lost-tail` | 200 | 512 | 15 | 0.0 | 20 hold | `an_owner_gives_ownership_to_another`, `the_last_owner_is_erased`, `the_platform_records_a_new_owner`, `the_approver_gives_a_role`, `an_owner_answers_a_widening`, `a_change_is_answered_with_a_node_behind_it_lost`, `a_lease_comes_back` |
+| `--size=adoption` | 1,622 | 6,227 | 22 | 0.1 | 20 hold | the same seven |
+| `--size=lease` | 15,944 | 71,607 | 23 | 0.4 | 20 hold | `an_owner_gives_ownership_to_another`, `the_last_owner_is_erased`, `the_platform_records_a_new_owner`, `the_approver_gives_a_role`, `an_owner_answers_a_widening` |
+| `--size=long` | 847,704 | | | | 20 hold | the four of `default` |
+| `--size=lease --set ENTRIES=3 --set LEASES_LOST=2 --set TAILS_LOST=1` | 1,747,198 | | | | 20 hold | the five of `lease` |
+
+The last two are the round's two controls with a bound lifted, run by the plants harness (its lines give no generated count or depth). Each witness `../grants` reaches at a size is reached here at it. The two new witnesses are unreached only where their size has nothing to reach: `default`, `two-versions` and `long` have no nodes, so nothing is answered, and only `lease` loses a lease.
+
+Against `../grants`: `default` and `two-versions` have fewer states (32,187 and 44,213 there), since an approver's answer now waits for its call; `lease` has about twice as many (7,688 there), for the ghost `NodeView::lapsed_at`, how long the log was when a lease ran out, which only `a_renewed_node_has_adopted_every_change_committed_meanwhile` reads; `lost-tail` and `adoption` are the same.
 
 ## Each rule taken out
 
-Each is the shortest run, one thread, at the size named. The README says what each rule is.
+`races`, one thread. 20 races, 0 not as required. Each is the shortest run to the first property its rule names.
 
-| Size | What fails | Steps | States searched |
-|---|---|---:|---:|
-| `default` | `each_change_of_owners_was_a_current_owners` | 2 | 318 |
-| `default` | `each_change_of_owners_was_a_current_owners` | 4 | 2,190 |
-| `default` | `a_live_app_has_an_owner_unless_its_last_was_erased` | 2 | 39 |
-| `default` | `each_change_of_owners_was_a_current_owners` | 4 | 4,083 |
-| `default` | `each_change_of_owners_was_a_current_owners` | 2 | 196 |
-| `default` | `no_one_gave_what_they_may_not_give` | 2 | 366 |
-| `default` | `each_approval_was_a_persons_or_the_approvers` | 4 | 4,362 |
-| `default` | `each_approval_was_a_persons_or_the_approvers` | 4 | 4,362 |
-| `default` | `each_approval_was_a_persons_or_the_approvers` | 6 | 21,783 |
-| `two-versions` | `each_approval_took_effect_on_what_it_was_shown` | 4 | 6,053 |
-| `default` | `each_approval_of_a_widening_was_an_owners_or_the_approvers` | 6 | 20,957 |
-| `default` | `each_change_of_owners_was_a_current_owners` | 4 | 4,942 |
-| `default` | `each_approval_was_a_persons_or_the_approvers` | 4 | 7,429 |
-| `default` | `the_approver_is_asked_nothing_it_has_answered` | 5 | 12,647 |
-| `lost-tail` | `what_a_node_decides_under_is_in_the_log` | 3 | 24 |
-| `adoption` | `a_nodes_position_never_goes_back` | 6 | 155 |
-| `adoption` | `no_node_decides_under_what_an_answered_change_replaced` | 3 | 19 |
-| `lease` | `no_node_decides_under_what_an_answered_change_replaced` | 7 | 598 |
-| `lease` | `no_node_decides_under_what_an_answered_change_replaced` | 6 | 313 |
+| Rule | Size | What fails | Steps | States searched |
+|---|---|---|---:|---:|
+| `only_an_owner_changes_the_owners` | `default` | `each_change_of_owners_was_a_current_owners` | 2 | 318 |
+| `no_kernel_rule_keys_on_a_role_called_owner` | `default` | `each_change_of_owners_was_a_current_owners` | 4 | 2,174 |
+| `the_last_owner_is_never_taken` | `default` | `a_live_app_has_an_owner_unless_its_last_was_erased` | 2 | 39 |
+| `only_the_platform_records_a_new_owner_after_the_last_is_erased` | `default` | `each_change_of_owners_was_a_current_owners` | 4 | 4,048 |
+| `the_platform_records_an_owner_only_then` | `default` | `each_change_of_owners_was_a_current_owners` | 2 | 196 |
+| `a_role_is_given_only_by_who_may_give_it` | `default` | `no_one_gave_what_they_may_not_give` | 2 | 366 |
+| `an_agent_never_approves` | `default` | `each_approval_was_a_persons_or_the_approvers` | 4 | 4,316 |
+| `a_follow_on_never_approves` | `default` | `each_approval_was_a_persons_or_the_approvers` | 4 | 4,316 |
+| `a_link_never_counts_toward_an_approval` | `default` | `each_approval_was_a_persons_or_the_approvers` | 6 | 21,317 |
+| `an_approval_is_bound_to_its_content` | `two-versions` | `each_approval_took_effect_on_what_it_was_shown` | 4 | 5,870 |
+| `a_widening_waits_for_an_owner_or_the_approver` | `default` | `each_approval_of_a_widening_was_an_owners_or_the_approvers` | 6 | 20,491 |
+| `an_ask_about_the_owners_goes_only_to_an_owner` | `default` | `each_change_of_owners_was_a_current_owners` | 5 | 13,722 |
+| `the_approver_answers_no_ask_of_its_own` | `default` | `each_approval_was_a_persons_or_the_approvers` | 5 | 18,694 |
+| `the_approver_answers_only_what_it_was_asked` (new) | `default` | `each_approver_answer_follows_its_call` | 4 | 4,507 |
+| `an_answer_is_journaled_once` | `default` | `the_approver_is_asked_nothing_it_has_answered` | 5 | 12,383 |
+| `only_what_is_in_the_log_decides` | `lost-tail` | `what_a_node_decides_under_is_in_the_log` | 3 | 24 |
+| `a_node_keeps_the_newest_it_heard` | `adoption` | `a_nodes_position_never_goes_back` | 6 | 155 |
+| `a_change_waits_for_every_node` | `adoption` | `no_node_decides_under_what_an_answered_change_replaced` | 3 | 19 |
+| `a_lease_comes_back_only_caught_up` | `lease` | `no_node_decides_under_what_an_answered_change_replaced` | 7 | 967 |
+| `a_node_with_no_lease_decides_nothing` | `lease` | `no_node_decides_under_what_an_answered_change_replaced` | 6 | 443 |
 
-19 rules taken out, 0 not as required.
+The two approver races that went through an answer of the approver's, `an_ask_about_the_owners_goes_only_to_an_owner` and `the_approver_answers_no_ask_of_its_own`, take one step more than in `../grants` (5, not 4), the call.
 
-## Walked against the code
+## The round's plants
 
-`models/grants-tie` walks this model's own source against the control actor and two nodes' `FollowedGrants` on `main`, in `checks/79-models-of-the-rest`. Run on a workspace at commit `baffc67c5`, 9 November 2026, in 46 s of wall clock on a shared machine, and again at `6a032f126`, once main's control actor answered on its node's rows, in 56 s, with the same line:
+`python3 -I plants.py`: each of `../plant-round-2/plants/grants.py`'s plants, as the same edit to a scratch copy, run by the round's harness (`plants.py` at `d566795cf` on `work/plant-round-2`), one thread unless the row says four, each failing property searched again for its shortest run. Every plant's text occurs once in this model as in `../grants`, so none had to be rewritten. Two runs are new: `the-approver-is-never-called-unguarded`, the round's plant with this model's new rule out as well, and `the-barrier-never-answers-adoption`, the same plant at `adoption`. The round's `+probe` rows aren't run: each probe is one of this model's own properties, so the plain plant reads it.
 
-```
-grants-tie: walks at [("default", 3000), ("long", 3000), ("lost-tail", 400), ("adoption", 400)], 82627 steps, 22600 rows landed, 8858 refusals, 4673 changes of owners, 6484 roles given, 85 last owners kept, 192 platform records refused, 311 refusals of a role called owner, 304 tails lost, 269 older answers heard, 10992 answers decided under, the model and the machine at one on each, and with each of the 6 rules taken out of the model a walk finds the machine keeping it
-```
+| Plant | Size | Caught by (shortest steps) | In `../grants` |
+|---|---|---|---|
+| `control`, `control-two-versions`, `control-lost-tail`, `control-adoption`, `control-lease` | each named | hold: 31,637, 43,445, 200, 1,622 and 15,944 states | hold |
+| `control-long` | `long`, four threads | holds, 847,704 states | holds |
+| `control-lease-bounds-lifted` | `lease` ENTRIES=3 LEASES_LOST=2 TAILS_LOST=1, four threads | holds, 1,747,198 states | holds |
+| `last-owner-counted-with-the-erased` | `default` | `no_move_takes_the_last_live_owner` (6), `a_live_app_loses_its_last_live_owner_only_to_an_erasure` (6) | NOT CAUGHT |
+| `a-member-deploys` | `default` | `each_deploy_was_an_owners` (2) | NOT CAUGHT |
+| `a-member-makes-a-link` | `default` | `each_link_change_was_an_owners` (2) | NOT CAUGHT |
+| `a-member-takes-a-role` | `default` | `each_role_taken_was_an_owners` (4) | NOT CAUGHT |
+| `the-approver-is-never-called` | `default` | NOT CAUGHT, and rightly (13,569 states; `the_approver_gives_a_role` not reached) | NOT CAUGHT |
+| `the-approver-is-never-called-unguarded` | `default`, without `the_approver_answers_only_what_it_was_asked` | `each_approver_answer_follows_its_call` (4) | (no such rule there) |
+| `approval-bound-to-the-content-at-its-ask` | `two-versions` | `each_approval_took_effect_on_what_it_was_shown` (6) | the same (6) |
+| `platform-records-an-owner-beside-one-live-owner` | `default` | `each_change_of_owners_was_a_current_owners` (2) | the same (2) |
+| `an-erased-owner-still-acts` | `default` | `each_change_of_owners_was_a_current_owners` (4), and seven more (4 to 6), three of them new | the same (4), and four more |
+| `a-lost-change-stays-in-the-doors-view` | `default` TAILS_LOST=1 | `each_change_of_owners_was_a_current_owners` (4), and ten more (4 to 6), five of them new | the same (4), and five more |
+| `fold-forgets-a-revocation` | `default` | `the_projection_is_what_the_log_says` (4) | NOT CAUGHT, explained |
+| `answer-counts-a-read-served-not-heard` | `adoption` | `no_node_decides_under_what_an_answered_change_replaced` (5) | the same (5) |
+| `renew-before-adopting-the-read-on-its-way` | `lease` | `a_renewed_node_has_adopted_every_change_committed_meanwhile` (5), `no_node_decides_under_what_an_answered_change_replaced` (8) | the second (8) |
+| `renew-one-change-behind` | `lease` | `a_renewed_node_has_adopted_every_change_committed_meanwhile` (4), `no_node_decides_under_what_an_answered_change_replaced` (7) | the second (7) |
+| `renew-caught-up-to-what-is-answered` | `lease` ENTRIES=3 | `a_renewed_node_has_adopted_every_change_committed_meanwhile` (4) | NOT CAUGHT, explained |
+| `hear-renews-a-lost-lease` | `lease` | `no_node_decides_under_what_an_answered_change_replaced` (8) | the same (8) |
+| `the-barrier-never-answers` | `lease` | `a_change_every_node_has_adopted_can_be_answered` (5) | no property; one witness unreached |
+| `the-barrier-never-answers-adoption` | `adoption` | `a_change_every_node_has_adopted_can_be_answered` (6) | not run there; the round notes its only witness of an answer is unreached at `adoption` anyway |
 
-The six are `only_an_owner_changes_the_owners`, `no_kernel_rule_keys_on_a_role_called_owner`, `the_last_owner_is_never_taken`, `the_platform_records_an_owner_only_then`, `a_role_is_given_only_by_who_may_give_it` and `a_node_keeps_the_newest_it_heard`. Each guard they stand for, taken out of `control.rs` or `grants.rs` on a scratch commit, made the walk exit 1 too. The tie's README has the line each printed, both ways.
+So every plant of the round that breaks a promise SPEC makes is caught by a property, with a run, and the one that isn't now breaks none.
 
-It found the model and the code at one on each rule it walks. They differ on two moves SPEC says nothing of, which the walk leaves out: a giving of what its holder already holds, which this model's door refuses as no change and the code writes as a second row, read back as the same holders, and the role given to a guest, whom the kernel has as a person and this model as a link alone. Neither is a finding against SPEC.
+**`the-approver-is-never-called` is not caught, and shouldn't be.** On `../grants` it was "the approver is never called, and its answers still commit". Here an answer can't commit without its call, so the same edit is an approver that never answers, and S-POLICY-10 allows that: a request the approver "fails to answer ... waits for an owner", and an owner may always answer. Nothing but the witness `the_approver_gives_a_role` moves, which would be enough for `checks/79-models-of-the-rest` to fail on it, a word that moved, once this model's rows are there. With the new rule out as well, `-unguarded`, it is the round's plant again, and fails in 4 steps: an ask, it lands, the approver's answer to it with no call, it lands.
+
+The shortest runs, in this model's steps:
+
+- `last-owner-counted-with-the-erased`: `GiveOwner { by: FirstOwner, to: SecondPerson }`, land, `Erased(FirstOwner)`, land, `TakeOwner { by: SecondPerson, from: SecondPerson }`, land. Two owners' rows, one live, and the live one is taken.
+- `fold-forgets-a-revocation`: `GiveRole { by: FirstOwner, to: FirstOwner }`, land, `TakeRole { by: FirstOwner, from: FirstOwner }`, land: `fold` still has the role and `read_back` doesn't.
+- `renew-caught-up-to-what-is-answered`: `GiveRole { by: FirstOwner, to: Member }`, `LoseLease(0)`, the role lands, `Renew(0)` at position 0 with the role committed while it was out and not yet answered.
+- `the-barrier-never-answers`: `GiveRole`, land, `Read(0)`, `Hear(0, 0)`, `LoseLease(1)`: node 0 has the change, node 1 has lost its lease, and `Answer(0)` still can't be taken.
+
+## Not run
+
+The ties (`models/grants-tie` walks `../grants`, not this model); `races` at any size but each rule's own; any plant at `long` or at two lapses; a cycles check, which `a_change_every_node_has_adopted_can_be_answered` stands in for: it says the answer can go once its nodes have the change, not that every run reaches that point. This model's additions were written by the agent that reran the round's plants on it, so its own rules and properties have had no independent plant round.

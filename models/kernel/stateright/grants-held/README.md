@@ -1,58 +1,48 @@
-# The grants model
+# The grants model, held to what its plants found
 
-An app's grants and owners, as entries of its control actor's log: who may give what, what an approval is bound to, who may approve, and what a node may decide under. That is S-POLICY-03, 04, 05, 09, 10 and 11. It is checked to a stated size and proves nothing for any size.
+`../grants` with what the second independent plant round (`../plant-round-2/RESULTS.md`, its findings G-1 to G-6) found that model doesn't read. It stands beside `../grants`, as C-11's default puts anything new: `../grants` is as it was, and its rows in `checks/models-of-the-rest/results.txt` and its tie are unchanged. It is checked to a stated size and proves nothing for any size.
 
-`isolation` has one owner rule and a revoke, in one atomic step, with no approvals. `claims` holds one spend per use of a budget. `barrier-on-host` holds when a change is answered. None of them says what a change may be, or who may make it.
+What it models is `../grants`'s: an app's grants and owners as entries of its control actor's log, nine callers, two nodes, a lost tail and a lapsed lease (S-POLICY-03, 04, 05, 09, 10 and 11). That README says what each caller is, how the door and the nodes are searched apart, and what it leaves out; all of it holds here. This one says what is new.
 
-## What it is
+## What is new
 
-Nine callers: two people who can become owners and a member, an agent acting for the first owner, a timer armed by that owner, the app's approver, a guest with only a link, the app, and the platform. Each move is one entry, which lands or is lost, and a node reads the log and decides under the position it heard. A decision a caller asks for is an entry too, answered by a person's move or by the approver's journaled answer.
+One rule, one ghost of the approver's calls read by a property, and properties for what the round found unguarded.
 
-`door` (`Grants::refuses`) is under test. `props.rs` walks the log one entry at a time and judges each on `fold` of what came before it. `fold` is shared with the door, so a mistake in what an entry means is on both sides, and it's kept to a line per entry so it can be read against SPEC.
+| Finding | SPEC | New here | What the round's plant does now |
+|---|---|---|---|
+| G-1. An approver's answer commits with no call to the approver | S-POLICY-10: a request "first goes to the app's approver", and "the answer is journaled" | rule `the_approver_answers_only_what_it_was_asked`: the kernel commits an approver's answer only to a decision in `approver_asked`, the decisions it has sent the approver; property `each_approver_answer_follows_its_call` | `../grants` fails it with no plant in, in 4 steps. Here it holds, and with the rule out it fails |
+| G-2. The last live owner can be taken once any owner was erased | S-POLICY-09: a change "never removes the last owner" | `no_move_takes_the_last_live_owner`: a move that takes a live owner leaves another; `a_live_app_loses_its_last_live_owner_only_to_an_erasure`: the step to no live owner is an erasure, not any move after some erasure | `last-owner-counted-with-the-erased` fails |
+| G-3. Nothing reads who moved the served version | S-POLICY-05; S-POLICY-10: the standing policy changes "only by an owner's move" | `each_deploy_was_an_owners` | `a-member-deploys` fails |
+| G-4. Nothing reads who made a link grant | S-POLICY-11: "a move that policy allows makes such a grant"; S-POLICY-03 | `each_link_change_was_an_owners`, giving and taking it back | `a-member-makes-a-link` fails |
+| G-5. Nothing reads who revoked a role | S-POLICY-03, S-POLICY-04 | `each_role_taken_was_an_owners` | `a-member-takes-a-role` fails |
+| G-6. Nothing says a change is ever answered | S-POLICY-04, S-CLUSTER-01: a change "is answered only once every node ... has adopted it or lost its lease" | `a_change_every_node_has_adopted_can_be_answered`, read through `next_state` as a step would be taken: once every node that may still decide has adopted a change, its answer can go; witness `a_change_is_answered` | `the-barrier-never-answers` fails, at `lease` and at `adoption` |
 
-The door and the nodes are searched apart: `default` and `two-versions` have no nodes and every caller, and `lost-tail`, `adoption` and `lease` have one simple change and nodes. Together the search of 16 million states stopped at 120 s, and it would say nothing more, since no rule here reads both.
+Two plants the round explained are caught too, since each breaks words SPEC says:
+
+- `fold-forgets-a-revocation`. The door and the properties share `fold`, so a mistake in the projection was on both sides. `read_back` says what the log says in other words, for each fact the last entry that speaks of it, and `the_projection_is_what_the_log_says` holds the two together at every point of the log (S-POLICY-04: the authority is "the projection of those committed entries"). `fold` is still what the door and the other properties read.
+- `renew-caught-up-to-what-is-answered`. S-POLICY-04: a node whose lease has run out decides nothing "until it has adopted every change committed meanwhile". `a_renewed_node_has_adopted_every_change_committed_meanwhile` reads a ghost set at `Renew`, from how long the log was at the lapse (`NodeView::lapsed_at`). The round showed the outcome it guards, that nothing is decided under an answered change's predecessor, holds without it here, since a change a node hasn't adopted can't be answered while it holds a lease; this property is SPEC's own words, and stronger. Witness `a_lease_comes_back` keeps it from holding for want of a renewal.
+
+Who counts as an owner's move in G-3 to G-5 is a current owner, or one acting for a current owner who holds that person's grants at the door: an agent acting for them (decision 134, S-POLICY-03's status) or a follow-on they armed, which acts as them (S-AUTH-07). That is SPEC's widest reading, so these properties fail only on a move no reading allows. The door here is narrower, as `../grants`'s is: it refuses an agent and a timer every owner's move. Approvals are narrower still (S-POLICY-05), and these properties don't judge one.
 
 ## Promises and what fails without each rule
 
-`grants-model rules` lists them, and `races` takes each out and prints the shortest run. All 19 are as required, each the author's own. No plant agent has tried this model.
+`grants-held-model rules` lists the 20 rules, `../grants`'s 19 and `the_approver_answers_only_what_it_was_asked`, and `races` takes each out and prints the shortest run. `../grants`'s README has the table of the 19; the new one is:
 
 | Rule | SPEC | What fails without it |
 |---|---|---|
-| `only_an_owner_changes_the_owners` | S-POLICY-09 | `each_change_of_owners_was_a_current_owners` |
-| `no_kernel_rule_keys_on_a_role_called_owner` | S-POLICY-09 | the same |
-| `the_last_owner_is_never_taken` | S-POLICY-09 | `a_live_app_has_an_owner_unless_its_last_was_erased` |
-| `only_the_platform_records_a_new_owner_after_the_last_is_erased` | S-POLICY-09 | `each_change_of_owners_was_a_current_owners` |
-| `the_platform_records_an_owner_only_then` | S-POLICY-09, S-AUTH-03 | the same |
-| `a_role_is_given_only_by_who_may_give_it` | S-POLICY-03 | `no_one_gave_what_they_may_not_give` |
-| `an_agent_never_approves`, `a_follow_on_never_approves`, `a_link_never_counts_toward_an_approval`, `the_approver_answers_no_ask_of_its_own` | S-POLICY-05, S-POLICY-11 | `each_approval_was_a_persons_or_the_approvers` |
-| `an_approval_is_bound_to_its_content` | S-POLICY-05 | `each_approval_took_effect_on_what_it_was_shown` |
-| `a_widening_waits_for_an_owner_or_the_approver` | S-POLICY-05, S-POLICY-10 | `each_approval_of_a_widening_was_an_owners_or_the_approvers` |
-| `an_ask_about_the_owners_goes_only_to_an_owner` | S-POLICY-10 | `each_change_of_owners_was_a_current_owners` |
-| `an_answer_is_journaled_once` | S-POLICY-10 | `the_approver_is_asked_nothing_it_has_answered` |
-| `only_what_is_in_the_log_decides` | S-POLICY-04 | `what_a_node_decides_under_is_in_the_log` |
-| `a_node_keeps_the_newest_it_heard` | S-POLICY-04 | `a_nodes_position_never_goes_back` |
-| `a_change_waits_for_every_node` | S-POLICY-04, S-CLUSTER-01 | `no_node_decides_under_what_an_answered_change_replaced` |
-| `a_lease_comes_back_only_caught_up` | S-CLUSTER-01, S-POLICY-04 | the same |
-| `a_node_with_no_lease_decides_nothing` | S-POLICY-04 | the same |
+| `the_approver_answers_only_what_it_was_asked` | S-POLICY-10 | `each_approver_answer_follows_its_call` |
 
-An early draft let a read begun before a lease was lost renew that lease: its position could be older than a change answered meanwhile, and the search showed a node deciding under the replaced grant. That is the draft's bug and not SPEC's, whose words are "only once it has adopted every change committed", and `a_lease_comes_back_only_caught_up` is the rule.
+## For the lead: G-1 and the code
 
-## What it leaves out
-
-- **The fence.** A lost entry is a lost tail, with no restore window. `claims` and the log model hold that, and a grant's commit is an ordinary move of the control actor.
-- **The barrier's own steps.** A node adopts or it has lost its lease. `barrier-on-host` holds what those are on a host that fences at the reply.
-- **Budgets on a grant, and expiry.** U-1 to U-4 under `claims` hold a use. No clock here.
-- **An envelope.** The approver may answer a role and a widening, and no ownership. What it may give past that, its kinds, classes and largest budget, isn't here.
-- **Raising in general.** S-POLICY-03 is proved per bundle, by `checks/49-no-raising`. A role is one role here, and an app's own action giving a grant by a library follow-on isn't a separate path.
-- **An answer's words,** how to revoke it, or how an owner is told.
+G-1 is a hole in `../grants` (it proposes `ByApprover` for any decision at any time), and it may be in the code too. On `main` nothing commits an approver's answer yet (`../grants`'s README: "nothing answers a pending decision yet and `approvals` is its own unit"). On that unit's branch, `exp/approvals-try3` (never pushed), `commit_answer` in `crates/temper-kernel/src/approvals.rs` takes the open attempt, the call, as an argument, so an answer there seems bound to a call; that was read in passing, not walked or tested. Whichever code lands, it is held to this model's `the_approver_answers_only_what_it_was_asked` only once a tie walks it, and none does yet.
 
 ## How the code is tied
 
-`models/grants-tie` compiles this model's own source and walks it against the code on `main`, in `checks/79-models-of-the-rest`: the control actor's `give`, `take`, `record_owner` and `ask_decision` in `crates/temper-kernel/src/control.rs`, read back by `owners_in`, `grants_in` and `pending_decisions`, and `FollowedGrants` in `crates/temper-kernel/src/grants.rs`, whose `heard` is `a_node_keeps_the_newest_it_heard`. It holds the code to six rules: `only_an_owner_changes_the_owners`, `no_kernel_rule_keys_on_a_role_called_owner`, `the_last_owner_is_never_taken`, `the_platform_records_an_owner_only_then`, `a_role_is_given_only_by_who_may_give_it` and `a_node_keeps_the_newest_it_heard`. Each taken out of this model, and each guard taken out of the code, fails it. Its README says what it doesn't reach and why.
-
-Of the other 13, 12 stand on code that isn't on `main`: `owner_erased` and `accept_diff` are on `work/grants-route` (`docs/NOT-WIRED.md`), nothing answers a pending decision yet and `approvals` is its own unit, no grant is a link's yet, and the barrier and a node's lease are `cluster-and-barrier`'s. The 13th, `only_what_is_in_the_log_decides`, is the host's fence at the reply, which no guard of ours makes. No scenario names a rule of this model. `docs/MODELS.md` says the same for each model.
+Not yet. `models/grants-tie` walks `../grants`'s own source, not this one's. The six rules it walks are unchanged here.
 
 ## Runs
+
+`RESULTS.md` has what each run found. No check runs this model yet: its rows for `checks/models-of-the-rest/results.txt` wait for Sesh's words on branch `work/models-held-a-pins`. On a workspace, never on the laptop:
 
 ```sh
 cargo run --release --offline --locked -- check                     # the door, every caller
@@ -61,4 +51,5 @@ cargo run --release --offline --locked -- check --size=adoption     # what two n
 cargo run --release --offline --locked -- check --size=lease        # and with a lapse
 cargo run --release --offline --locked -- check --size=lost-tail    # a commit that never lands
 cargo run --release --offline --locked -- races
+python3 -I plants.py                                                # the round's plants, aimed at this model
 ```
