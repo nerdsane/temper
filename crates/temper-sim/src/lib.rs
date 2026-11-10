@@ -1296,6 +1296,8 @@ pub struct Sim<M: MakesMachine> {
     next_call: u64,
     /// How many requests of the bucket the nodes' doors have made.
     door_asks: u64,
+    /// A scenario has said the next ask of the bucket a door makes is dropped on its way.
+    drop_a_doors_next_ask: bool,
     /// Each caller's message still out, by its call number.
     calls: BTreeMap<u64, Request>,
     /// What each message Execution knows by a name holds, by the process that named it and the actor it is
@@ -1461,6 +1463,7 @@ impl<M: MakesMachine> Sim<M> {
             transitions: 0,
             next_call: 0,
             door_asks: 0,
+            drop_a_doors_next_ask: false,
             calls: BTreeMap::new(),
             bodies: BTreeMap::new(),
             tickets: BTreeMap::new(),
@@ -1784,7 +1787,7 @@ impl<M: MakesMachine> Sim<M> {
         let actor = actor.to_owned();
         self.take(Step::ListFiles { node, sequence, actor }, scenario)?;
         let id = IoId::Door(RequestId { process, sequence });
-        if self.options.listings_fail {
+        if self.options.listings_fail || std::mem::take(&mut self.drop_a_doors_next_ask) {
             self.take(Step::Drop(id), scenario)?;
         }
         for _ in 0..DRIVE_STEPS {
@@ -1826,6 +1829,17 @@ impl<M: MakesMachine> Sim<M> {
     #[must_use]
     pub const fn listings_fail(&self) -> bool {
         self.options.listings_fail
+    }
+
+    /// The next ask of the bucket a door makes is dropped on its way, as one request a fault drew would be, and no other.
+    pub const fn drop_a_doors_next_ask(&mut self) {
+        self.drop_a_doors_next_ask = true;
+    }
+
+    /// How many times a node has gone down in this run, by a crash, a power loss or its loss for good.
+    #[must_use]
+    pub const fn deaths(&self) -> u64 {
+        self.deaths
     }
 
     /// Take one step exactly as written, a bare actor's name in it as the runtime holds that actor.
