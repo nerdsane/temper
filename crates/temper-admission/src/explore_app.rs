@@ -37,11 +37,12 @@ use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::sync::Arc;
 
+use temper_check::vacuity::inputs_nothing_reads;
 use temper_io::shared::{Once, Shared};
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, OutcomePaths, Sources};
-use temper_ir::kinds::expr::{BinaryOp, Expr, ManyOp};
+use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::limits::{
@@ -57,7 +58,7 @@ use temper_step::explore::{
 use temper_step::integers;
 use temper_step::interpret::{
     Planned, Refusal, Tables, actions_it_sends_to, actions_it_sends_to_input, compared_literals, reads_commit_time,
-    records_it_takes, tables_gone_through,
+    records_it_takes, set_members, tables_gone_through,
 };
 use temper_step::one_move::{ActorRecords, Move, Moved, StepOutcome, TransitionTable, rule_reads_true, step};
 use temper_step::rule_checks::Reads;
@@ -847,24 +848,10 @@ impl Compared {
             .iter()
             .flat_map(|action| &action.guard)
             .map(|require| &require.condition);
-        let mut pending: Vec<&Expr> = guards.chain(app.rules.iter().flat_map(rule_exprs)).collect();
-        while let Some(current) = pending.pop() {
-            if let Expr::Binary(BinaryOp::Contains, members, _) = current {
-                if let Expr::Literal(Value::Set(items)) = members.as_ref() {
-                    items.iter().for_each(|item| compared.note(item));
-                }
-                if let Expr::Literal(Value::List(items)) = members.as_ref() {
-                    items.iter().for_each(|item| compared.note(item));
-                }
-                if let Expr::Many(ManyOp::MakeSet | ManyOp::MakeList, items) = members.as_ref() {
-                    for item in items {
-                        if let Expr::Literal(value) = item {
-                            compared.note(value);
-                        }
-                    }
-                }
+        for expr in guards.chain(app.rules.iter().flat_map(rule_exprs)) {
+            for member in set_members(expr) {
+                compared.note(member);
             }
-            pending.extend(current.parts());
         }
         compared.settle();
         compared
@@ -1402,16 +1389,18 @@ impl AppOnTheStep {
         Self::built(app, &BTreeSet::new(), false)
     }
 
-    /// The app as the vacuity search drives it: each input named here, by its action's name and its own, takes one value,
-    /// since nothing reads it but to copy it where nothing reads it (`temper_check::vacuity::inputs_nothing_reads`), so
-    /// the search spends its budget on what can enable a move (Sesh, decision 153 (2)). The rules' searches try every value.
+    /// The app as the vacuity search drives it: each input nothing reads but to copy it where nothing reads it
+    /// ([`inputs_nothing_reads`], by its action's name and its own) takes one value, so the search spends its budget on
+    /// what can enable a move (Sesh, decision 153 (2)). The rules' searches try every value. The search works the set out
+    /// here, from the app, so its tables are made from nothing but the app (decision 113).
     ///
     /// Its inputs also take what the rules' searches leave out, since a move it never enables is refused as dead: each
     /// member of a set a guard asks an input to be in, and for an option or another sum, each variant with each payload
     /// its type is compared with (the five ports refused on 10 November whose first moves read `or_else(i.n, 0) >= 1`
     /// and `Set(..).contains(i.kind)`).
-    pub fn trying_one_value_of(app: App, one_value: &BTreeSet<(Name, Name)>) -> Self {
-        Self::built(app, one_value, true)
+    pub fn trying_one_value_of(app: App) -> Self {
+        let one_value = inputs_nothing_reads(&app);
+        Self::built(app, &one_value, true)
     }
 
     fn built(app: App, one_value: &BTreeSet<(Name, Name)>, widened: bool) -> Self {

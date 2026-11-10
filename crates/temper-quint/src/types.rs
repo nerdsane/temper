@@ -458,9 +458,9 @@ impl Unifier {
                 if self.occurs(*variable, other, below.child())? {
                     return Err(Clash::Reason(Reason::InfiniteType));
                 }
-                if *variable < self.types.len() {
-                    /*@ let ghost before = self.types@; @*/
-                    self.types[*variable] = Some(same_type(other));
+                /*@ let ghost before = self.types@; @*/
+                if let Some(bound) = self.types.get_mut(*variable) {
+                    *bound = Some(same_type(other));
                     /*@ proof { binding_keeps_a_rank(before, *variable as int, *other); } @*/
                 }
                 Ok(())
@@ -673,8 +673,8 @@ impl Unifier {
             final(self).types@ == old(self).types@,
     @*/
     {
-        if variable < self.tails.len() {
-            self.tails[variable] = Some(row);
+        if let Some(tail) = self.tails.get_mut(variable) {
+            *tail = Some(row);
         }
     }
 
