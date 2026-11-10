@@ -91,3 +91,21 @@ The shortest runs, in this model's steps:
 ## Not run
 
 The ties (`models/grants-tie` walks `../grants`, not this model); `races` at any size but each rule's own; any plant at `long` or at two lapses; a cycles check, which `a_change_every_node_has_adopted_can_be_answered` stands in for: it says the answer can go once its nodes have the change, not that every run reaches that point. This model's additions were written by the agent that reran the round's plants on it, so its own rules and properties have had no independent plant round.
+
+## The agent acting for an owner (Sesh, decision 164 (d), 10 November)
+
+The door, as `../grants`'s, gives the agent acting for the first owner that owner's powers while they own the app (`Who::holds_the_grants_of`); `each_change_of_owners_was_a_current_owners` and `no_one_gave_what_they_may_not_give` count its move as the owner's (`by_an_owner`); G-3 to G-5's `an_owners_move` is `by_an_owner` or the first owner's timer, as it was. Run on workspace-temper-v2-7 through `ws-run`, 10 November 2026, at `ea8fc5af0`, and the plants at `d1bebf68f` (the same model source). Every search ran to its end.
+
+| Arguments | States | Properties | Witnesses not reached |
+|---|---:|---|---|
+| `--size=default` | 68,399 | 20 hold | the four of before |
+| `--size=two-versions` | 94,755 | 20 hold | the same four |
+| `--size=lost-tail` | 200 | 20 hold | as before |
+| `--size=adoption` | 1,622 | 20 hold | as before |
+| `--size=lease` | 15,944 | 20 hold | as before |
+| `--size=long` (plants harness) | 2,373,925 | 20 hold | the four of `default` |
+| `--size=lease --set ENTRIES=3 --set LEASES_LOST=2 --set TAILS_LOST=1` (plants harness) | 1,747,198 | 20 hold | the five of `lease` |
+
+`races`: 20, 0 not as required. `plants.py`: every plant caught as the table above has it, by the same properties at the same lengths, and `the-approver-is-never-called` not caught, as before; only the state counts of the door's sizes moved.
+
+`plants-round-3.py` (`../plant-round-3/plants.py grants-held`, two at a time): every plant as `RESULTS-round-3.md` has it, but one. `an-agent-for-an-owner-adds-an-owner` is not caught now (68,399 states, every property holds): its edit gives the agent for a live owner the owner's power to add an owner, which is what the door does since decision 164 (d), so it changes nothing. That was the round's question for Sesh, answered. F1 to F4 stand as the round found them: `approver-called-about-an-ask-on-its-way` not caught (121,590 and 165,861 states before, now 281,532 and 388,471), `a-read-serves-the-nodes-own-copy` not caught, `reading-no-ask-about-the-owners-goes-to-the-approver` failing with no plant (3), and `reading-an-erased-person-makes-no-move` holding at `default` and failing at `long` (8).
