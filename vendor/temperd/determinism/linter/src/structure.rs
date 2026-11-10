@@ -8,6 +8,7 @@
 
 pub mod harness_reach;
 pub mod kernel_panic;
+pub mod pure_cache;
 pub mod second_implementation;
 pub mod suppression;
 pub mod target;
@@ -29,7 +30,7 @@ use rustc_session::lint::{Level, Lint};
 use rustc_span::{FileName, Span};
 
 use crate::path::DefinitionPath as _;
-use Rule::{ListedReach, NoPanic, NoSecondImplementation, NoSuppression, NoTests, NoWorld};
+use Rule::{ListedReach, NoPanic, NoSecondImplementation, NoStd, NoSuppression, NoTests, NoWorld};
 
 /// A crate that decides, and ships in a node. A list here is what a dependency may be
 /// called for, so a helper crate can't carry the world or the harness in.
@@ -39,6 +40,18 @@ const KERNEL: &[Rule] = &[
     ListedReach(&[]),
     NoSuppression,
     NoPanic,
+];
+/// The same, for a crate that builds with no operating system, as `checks/crates.txt` classes its core crates, and that
+/// links no `std`: nothing it runs can read a clock, a file, the network, randomness or input, so a scenario may cache
+/// what it makes of a constant for the whole process (Sesh, decision 164 (n)). `temper-kernel` is core too, and links
+/// the outside crates its row names, so it is not held to this.
+const CORE: &[Rule] = &[
+    NoTests,
+    NoWorld(&[]),
+    ListedReach(&[]),
+    NoSuppression,
+    NoPanic,
+    NoStd,
 ];
 /// The same, for the crate that seals and checks signatures, and what RustCrypto's AEAD and ES256 name in the types
 /// they hand back.
@@ -327,12 +340,12 @@ const TOOL: &[Rule] = &[NoTests, NoSecondImplementation, ListedReach(&[])];
 
 /// Which crate each rule holds in, by package name.
 static CRATES: &[(&str, &[Rule])] = &[
-    ("temper-ir", KERNEL),
-    ("temper-step", KERNEL),
-    ("temper-check", KERNEL),
+    ("temper-ir", CORE),
+    ("temper-step", CORE),
+    ("temper-check", CORE),
     ("temper-kernel", KERNEL_THAT_SEALS),
-    ("temper-quint", KERNEL),
-    ("temper-quint-parser", KERNEL),
+    ("temper-quint", CORE),
+    ("temper-quint-parser", CORE),
     ("temper-host", HOST),
     ("temper-api", KERNEL),
     ("temper-wasm", MODULE_HOST),
@@ -400,6 +413,10 @@ pub enum Rule {
     NoPanic,
     /// [`second_implementation`].
     NoSecondImplementation,
+    /// [`harness_reach`]: links nothing but `core`, `alloc` and crates held to this too, and holds no static whose
+    /// value can change, so nothing it runs reads anything but what it is handed and its constants. A scenario's
+    /// static may cache what it makes of a constant ([`pure_cache`]).
+    NoStd,
     /// [`suppression`].
     NoSuppression,
     /// [`test_code`].
@@ -472,7 +489,7 @@ impl SetUp for LintStore {
         self.register_group(true, "structure", None, lints().map(LintId::of).to_vec());
         self.register_late_pass(|_| Box::new(test_code::TestCode));
         self.register_late_pass(|_| Box::new(second_implementation::SecondImplementation));
-        self.register_late_pass(|_| Box::new(world_reach::WorldReach));
+        self.register_late_pass(|_| Box::new(world_reach::WorldReach::default()));
         self.register_late_pass(|_| Box::new(harness_reach::HarnessReach));
         self.register_late_pass(|_| Box::new(suppression::Suppression));
         self.register_late_pass(|_| Box::new(kernel_panic::KernelPanic));
@@ -499,6 +516,13 @@ fn lints() -> [&'static Lint; 8] {
 /// Whether the package being compiled is held to `rule`.
 fn holds(rule: Rule) -> bool {
     HERE.is_some_and(|rules| rules.contains(&rule))
+}
+
+/// Whether the crate compiled under this name is a package of the list held to [`NoStd`].
+fn held_to_no_std(compiled_name: &str) -> bool {
+    CRATES.iter().any(|(package, rules)| {
+        package.replace('-', "_") == compiled_name && rules.contains(&NoStd)
+    })
 }
 
 /// Where the package being compiled may reach, if it is held to [`ListedReach`].
@@ -598,8 +622,11 @@ fn definitions_in(held: Ty<'_>) -> impl Iterator<Item = DefId> + '_ {
 
 /// Every definition held by a value of the body being linted, and where it first shows:
 /// every expression and pattern has a type, so a value reached by a field, an operator or
-/// a `for` loop shows.
-fn held_in_body(cx: &LateContext<'_>) -> Vec<(DefId, HirId, Span)> {
+/// a `for` loop shows. What `passed` says of a place is left out there, and shows where next held.
+fn held_in_body(
+    cx: &LateContext<'_>,
+    passed: impl Fn(DefId, HirId) -> bool,
+) -> Vec<(DefId, HirId, Span)> {
     let results = cx.typeck_results();
     let mut held: Vec<(DefId, HirId, Span)> = Vec::new();
     for (local_id, value) in results.node_types().items_in_stable_order() {
@@ -608,7 +635,8 @@ fn held_in_body(cx: &LateContext<'_>) -> Vec<(DefId, HirId, Span)> {
             local_id,
         };
         for definition in definitions_in(*value) {
-            if !definition.is_local() && !held.iter().any(|(seen, ..)| *seen == definition) {
+            let first = !held.iter().any(|(seen, ..)| *seen == definition);
+            if !definition.is_local() && first && !passed(definition, hir_id) {
                 held.push((definition, hir_id, cx.tcx.hir_span(hir_id)));
             }
         }
