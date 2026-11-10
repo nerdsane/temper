@@ -229,10 +229,6 @@ impl Upload {
         self.without != Some(rule)
     }
 
-    pub fn store_has(s: &State, hash: Hash) -> bool {
-        s.named.contains(&hash) || s.unnamed.iter().any(|one| one.hash == hash)
-    }
-
     /// Whether the bytes a record's move names are still there for it: under their name, or under the unnamed prefix as its own
     /// upload left them.
     pub fn has_bytes(s: &State, record: u8, hash: Hash) -> bool {
