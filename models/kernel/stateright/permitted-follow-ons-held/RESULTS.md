@@ -68,3 +68,7 @@ What the round's findings come to here:
 ## Not run
 
 The ties (nothing is tied), any size above four grant changes, two owners or two members, a policy that changes between arming and fire, and a plant round by an agent that didn't write this model: this model's new parts are the round's own proposals, written in by an agent that wrote neither model, so a reader of its own is still owed.
+
+## Plant round 3 (10 November)
+
+**A reading from plant round 3 (`RESULTS-round-3.md`).** No property reads that a fire its armer may make passes: every admitted bundle has a declared path, so a door at fire that refuses wrongly (asking for another identity than the stored armer, reading another principal's grant, or keeping a denial past a grant given back) takes the path, journals the refusal, and every property holds. S-AUTH-06 proves the follow-on "permitted, for the identity it will act as", and S-AUTH-07's planted defect is a fire meeting another decision than it would have. The property `a_fire_its_armer_may_make_passes` (an armed record whose armer holds, at that moment, a grant the follow-on's statement lets, is moved by its fire to `Passed`, read through `next_state`) holds with no plant at every size and catches all three in 1 to 3 steps. Proposed as this model's seventh property; it needs no new rule, since the door as written keeps it.
