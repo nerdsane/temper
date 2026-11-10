@@ -13,9 +13,11 @@ set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT
 libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
 mkdir -p "$libs" || exit 2
-CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-egress -p temper-io -p temper-ir || exit 2
-rustc --edition 2024 -o "$built/calls" -L "dependency=$libs/debug/deps" \
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-egress -p temper-io -p temper-ir || exit 2
+rustc --edition 2024 -o "$built/calls" -L "dependency=$shared/debug/deps" \
     --extern "temper_egress=$libs/debug/libtemper_egress.rlib" \
     --extern "temper_io=$libs/debug/libtemper_io.rlib" \
     --extern "temper_ir=$libs/debug/libtemper_ir.rlib" \
