@@ -3263,7 +3263,8 @@ fn proved(function: &Function, files: &[(String, Vec<Defined>)]) -> Proved {
 /// line that says this is found. Sesh's decision 164 (m) let three shapes stand: a recursive function that takes
 /// `Below` when its own cycle holds a call of `DepthLeft::deeper` and Verus proves it ends, a wrapper's call to what it
 /// wraps, and a `split_at` that the same function returns before unless its test holds at that index, when Verus proves
-/// the function. Each has its near misses beside it, which stay lines.
+/// the function. Decision 164 (x) let a value of a number type carry no text into a key. Each has its near misses
+/// beside it, which stay lines.
 struct Case {
     what: &'static str,
     krate: &'static str,
@@ -3278,7 +3279,7 @@ struct Case {
 
 /// Each case that reads wrong, or none.
 fn cases() -> Result<()> {
-    let all: Vec<Case> = below_cases().into_iter().chain(split_cases()).chain(wrapper_cases()).collect();
+    let all: Vec<Case> = below_cases().into_iter().chain(split_cases()).chain(wrapper_cases()).chain(number_key_cases()).collect();
     let mut wrong = Vec::new();
     for case in &all {
         let functions = read_functions(Texts::Case { file: case.file, text: case.source }, &case.mir)?;
@@ -3291,7 +3292,8 @@ fn cases() -> Result<()> {
                 function.proved = proved(function, &files);
             }
         }
-        let found = judge_functions(case.krate, &functions, &BELOW_ON_TEMPER_IR);
+        let mut found = judge_functions(case.krate, &functions, &BELOW_ON_TEMPER_IR);
+        found.extend(text_to_the_store(case.krate, &functions, &mut Crossing::default()));
         if found.iter().any(|line| line.contains(case.line)) != case.found {
             let crate_is = if case.core { "a core crate" } else { "a kernel crate" };
             wrong.push(format!("{} (in {crate_is}) read as {found:?}", case.what));
@@ -3964,6 +3966,192 @@ fn {WRAPPER_IMPL}::peer::{{closure#0}}(_1: Pin<&mut {{async fn body of Guarded::
                 "Option<Box<Chain>>",
             ),
             "clone is recursive",
+            true,
+        ),
+    ]
+}
+
+const NUMBER_KEY_FILE: &str = "crates/temper-kernel/src/served.rs";
+
+/// A function that reads a reply out of the text it was asked, takes `lines` from it to the key `_7`, and puts a row
+/// there.
+fn reply_mir(lines: &str) -> String {
+    format!(
+        "fn handle_reply(_1: &mut T, _2: &str) -> Result<(), MachineError> {{
+    debug txn => _1;
+    debug asked => _2;
+    debug position => _11;
+    let mut _0: core::result::Result<(), errors::MachineError>;
+    let _3: served::Reply;
+    let _4: &u64;
+    let _5: u64;
+    let _6: std::vec::Vec<u8>;
+    let mut _7: &[u8];
+    let mut _8: &std::vec::Vec<u8>;
+    let mut _9: core::result::Result<(), errors::MachineError>;
+    let _10: core::result::Result<u64, core::num::ParseIntError>;
+    let _11: &std::string::String;
+    let _12: &served::Position;
+    let _13: &[u8];
+    let _14: core::option::Option<&u8>;
+    let _15: &u8;
+    let _16: u8;
+    let _17: [u8; 1];
+    let _18: std::string::String;
+    let _19: usize;
+
+    bb0: {{
+        _3 = Reply::read(copy _2) -> [return: bb1, unwind continue];
+    }}
+
+    bb1: {{
+        {lines}
+        _9 = <T as Txn>::put(copy _1, copy _7, const b\"\") -> [return: bb9, unwind continue];
+    }}
+
+    bb9: {{
+        return;
+    }}
+}}
+"
+    )
+}
+
+/// The key `_7` borrowed from the `Vec<u8>` in `_6`.
+const BORROWED_KEY: &str = "_8 = &_6;
+        _7 = <Vec<u8> as Deref>::deref(move _8) -> [return: bb3, unwind continue];
+    }
+
+    bb3: {";
+
+fn number_key_cases() -> Vec<Case> {
+    let case = |what, lines: String, found| Case {
+        what,
+        krate: "temper-kernel",
+        core: false,
+        file: NUMBER_KEY_FILE,
+        source: "",
+        mir: reply_mir(&lines),
+        line: "handle_reply hands text to the store, where two values can make one row",
+        found,
+    };
+    vec![
+        case(
+            "a key of a number read by reference out of a reply made from text",
+            format!(
+                "_4 = &(_3.1: u64);
+        _5 = copy (*_4);
+        _6 = log_key(move _5) -> [return: bb2, unwind continue];
+    }}
+
+    bb2: {{
+        {BORROWED_KEY}"
+            ),
+            false,
+        ),
+        case(
+            "a key of a number parsed from text",
+            format!(
+                "_10 = core::str::<impl str>::parse::<u64>(copy _2) -> [return: bb2, unwind continue];
+    }}
+
+    bb2: {{
+        _5 = move ((_10 as Ok).0: u64);
+        _6 = log_key(move _5) -> [return: bb4, unwind continue];
+    }}
+
+    bb4: {{
+        {BORROWED_KEY}"
+            ),
+            false,
+        ),
+        case(
+            "a key of the text's own bytes",
+            "_7 = core::str::<impl str>::as_bytes(copy _2) -> [return: bb2, unwind continue];
+    }
+
+    bb2: {"
+                .to_string(),
+            true,
+        ),
+        case(
+            "a key of text a local named for a number holds",
+            "_11 = &(_3.1: std::string::String);
+        _7 = String::as_bytes(copy _11) -> [return: bb2, unwind continue];
+    }
+
+    bb2: {"
+                .to_string(),
+            true,
+        ),
+        case(
+            "a key of text a type named for a number holds",
+            "_12 = &(_3.2: served::Position);
+        _7 = Position::as_bytes(copy _12) -> [return: bb2, unwind continue];
+    }
+
+    bb2: {"
+                .to_string(),
+            true,
+        ),
+        case(
+            "a key of a byte of the text",
+            "_13 = core::str::<impl str>::as_bytes(copy _2) -> [return: bb2, unwind continue];
+    }
+
+    bb2: {
+        _14 = core::slice::<impl [u8]>::first(copy _13) -> [return: bb4, unwind continue];
+    }
+
+    bb4: {
+        _15 = copy ((_14 as Some).0: &u8);
+        _16 = copy (*_15);
+        _17 = [move _16];
+        _7 = &_17 as &[u8] (PointerCoercion(Unsize, Implicit));"
+                .to_string(),
+            true,
+        ),
+        case(
+            "a key of text converted to a String and into bytes",
+            format!(
+                "_18 = <str as ToString>::to_string(copy _2) -> [return: bb2, unwind continue];
+    }}
+
+    bb2: {{
+        _6 = <String as Into<Vec<u8>>>::into(move _18) -> [return: bb4, unwind continue];
+    }}
+
+    bb4: {{
+        {BORROWED_KEY}"
+            ),
+            true,
+        ),
+        case(
+            "a key of a number joined with text",
+            format!(
+                "_4 = &(_3.1: u64);
+        _5 = copy (*_4);
+        _6 = join_key(move _5, copy _2) -> [return: bb2, unwind continue];
+    }}
+
+    bb2: {{
+        {BORROWED_KEY}"
+            ),
+            true,
+        ),
+        case(
+            "a key of text's length joined with that text",
+            format!(
+                "_19 = core::str::<impl str>::len(copy _2) -> [return: bb2, unwind continue];
+    }}
+
+    bb2: {{
+        _6 = join_key(move _19, copy _2) -> [return: bb4, unwind continue];
+    }}
+
+    bb4: {{
+        {BORROWED_KEY}"
+            ),
             true,
         ),
     ]
