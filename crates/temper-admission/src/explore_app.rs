@@ -1884,7 +1884,10 @@ impl AppOnTheStep {
             let assignments = if records.is_empty() {
                 Vec::new()
             } else {
-                self.assignments(instance, action, place).into_iter().map(Arc::new).collect()
+                self.assignments(instance, action, place)
+                    .into_iter()
+                    .map(Arc::new)
+                    .collect()
             };
             let mut moves = Vec::new();
             for record in &records {
