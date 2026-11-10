@@ -62,3 +62,9 @@ scenario=door_says_why_the_one_parse_refused seed=0 commit=c4b9f331f8f84508da023
 These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
 
 scenario=door_reads_a_path_as_its_far_side_would seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=asking for a call was refused: NoKey
+
+TLS on a declared https destination (S-DOOR-08), on the TLS surface with nothing behind it (5137b66e6): the far side answers in plain text, so a certificate it was set to show refuses nothing and the seed cuts no handshake.
+
+scenario=door_refuses_a_certificate_it_cannot_trust seed=0 commit=30afef224979146fa9680e4b19e68f042fac0df3 assertion=a far side showing a certificate Untrusted heard 1 requests
+
+scenario=a_cut_handshake_is_no_connection seed=0 commit=30afef224979146fa9680e4b19e68f042fac0df3 assertion=over 2000 calls the seed cut 0 handshakes: nothing tested
