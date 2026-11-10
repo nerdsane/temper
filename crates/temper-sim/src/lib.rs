@@ -3600,8 +3600,14 @@ impl<M: MakesMachine> Sim<M> {
     /// An asker whose node's life has ended went with it.
     fn asks_out_of_time(&mut self) -> Vec<Event> {
         let cluster = &self.cluster;
-        self.asks_out
-            .retain(|_, out| cluster.booted(out.node) && cluster.boots(out.node) == out.life);
+        let mut gone_late = vec![];
+        self.asks_out.retain(|call, out| {
+            let lives = cluster.booted(out.node) && cluster.boots(out.node) == out.life;
+            if !lives && out.late {
+                gone_late.push((*call, out.node));
+            }
+            lives
+        });
         let out_of_time = |out: &AskOut| {
             cluster.next_wakeup_ms(out.node) != Some(0) && ask::waited_out(out.asked_at_ms, cluster.mono_ms(out.node))
         };
@@ -3612,6 +3618,21 @@ impl<M: MakesMachine> Sim<M> {
             .map(|(call, out)| (*call, *out))
             .collect();
         let mut events = vec![];
+        // A caller whose answer came too late, and whose node then died, hears what a caller of a node that died hears.
+        // Its end came and was dropped, so the harness's send holds a result, and `callers_gone` would not tell it.
+        for (call, node) in gone_late {
+            if let Some(Request { actor, body }) = self.calls.remove(&call) {
+                events.push(Event::NotAnswered {
+                    node,
+                    call,
+                    actor,
+                    body,
+                    may_have_run: true,
+                    error: "the caller's node died".to_owned(),
+                    told: SendError::Unknown("the caller's node died".to_owned()),
+                });
+            }
+        }
         for (call, out) in due {
             self.asks_out.remove(&call);
             if out.late {
