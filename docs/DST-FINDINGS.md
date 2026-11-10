@@ -912,6 +912,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the scenarios' setup helper, `crates/temper-scenarios/src/grants.rs`.
 - **Fixed:** this push. Such an ask fails the script where it stands, and says so.
 
+## 112. A setup ask's waits ran no supervisor, so a node that had stopped was asked to the end
+
+- **Scenario:** `a_read_is_decided_for_who_asks` seeds 4, 7, 16, 25, 29, 34, 39, 41, 51, 55, 59, 60 and 77, and `reads_and_guards_go_through_the_door` seeds 4, 16 and 67, at bffec57d4 (fb8f5e625 on main), each failing on finding 111's "was asked 8 times through a door, with time passing between, and never answered". Seed 7 of the first and seed 4 of the second were traced, try by try, on a scratch commit never pushed (49ca70df).
+- **Found at:** bffec57d4, once finding 111 made an ask never answered fail where it stood. Before that, a seed like the first's seed 7 passed with its ask unanswered.
+- **Wrong:** `until_answered` waited between tries with `Sim::pass`, which moves work and timers along and supervises only on the seam. A node that a drawn fault left stopped, booted but shutting down, stayed that way through every wait, and as the first node up it was asked each time: six tries in a row heard `NeverRan(Refused(ShuttingDown))`. A real caller waits on a cluster whose supervisor goes on replacing what has stopped, as the seed's own schedule does.
+- **Where:** the scenarios' setup helper, `crates/temper-scenarios/src/grants.rs`, and `Sim::supervise_now` beside `Sim::pass`.
+- **Fixed:** this push. Each wait ends with the supervisor's turn, and the next try asks a node up.
+
 ## Not sure
 
 - **`one_handler_at_a_time`**, every seed from 0 to 199, first listed at fd857a42. A stalled node and its replacement each ran the same actor. No code changed: 3d5a9abc changed the promise to one handler per node. So the code or the promise may have been wrong, and the record doesn't say which.
