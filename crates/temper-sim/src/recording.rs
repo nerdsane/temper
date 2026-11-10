@@ -7,9 +7,9 @@
 //! is where it hears it: `Output::Respond` and `Output::Finish`, not only Execution's `Reply`.
 use crate::protocol::{Down, EpochRecord, Heard, Hold, Holder, LetGo, Load, ProtocolStep, ReadId, Says, Sent};
 use std::collections::{BTreeMap, BTreeSet};
+use temperd_dst::exec::SimActor;
 use temperd_dst::replay::{parse_file_key, rebuild_commit};
 use temperd_dst::{Cluster, Harm, IoId, Notice, Step};
-use temperd_execution::actor::Actor;
 use temperd_execution::engine::{Done, Output as EngineOutput, Work};
 use temperd_execution::{Outcome, Outgoing};
 use temperd_messaging::SendError;
@@ -153,7 +153,7 @@ fn says_result(result: &Result<Vec<u8>, SendError>) -> Option<Says> {
 }
 
 /// What this step is about to do, read before it runs.
-pub fn before_step<A: Actor>(step: &Step, cluster: &Cluster<A>) -> Before {
+pub fn before_step<A: SimActor>(step: &Step, cluster: &Cluster<A>) -> Before {
     let mut before = Before {
         landed: cluster.landed.len(),
         ..Before::default()
@@ -190,7 +190,7 @@ pub fn before_step<A: Actor>(step: &Step, cluster: &Cluster<A>) -> Before {
     before
 }
 
-fn at_the_store<A: Actor>(id: IoId, op: &Operation, cluster: &Cluster<A>) -> Option<AtTheStore> {
+fn at_the_store<A: SimActor>(id: IoId, op: &Operation, cluster: &Cluster<A>) -> Option<AtTheStore> {
     match (id, op) {
         (IoId::Core(request), Operation::Get { key }) => {
             let actor = actor_named(key.strip_suffix("/owner.json")?)?;
@@ -211,7 +211,7 @@ fn at_the_store<A: Actor>(id: IoId, op: &Operation, cluster: &Cluster<A>) -> Opt
 }
 
 /// What one area's files in the bucket add up to: the commit their own pages say they hold.
-fn commit_in_the_store<A: Actor>(cluster: &Cluster<A>, actor_prefix: &str, epoch: u64) -> Option<u64> {
+fn commit_in_the_store<A: SimActor>(cluster: &Cluster<A>, actor_prefix: &str, epoch: u64) -> Option<u64> {
     let prefix = format!("{actor_prefix}/e{epoch}/");
     let files: BTreeMap<u64, Vec<u8>> = cluster
         .stored_objects(&prefix)
@@ -223,7 +223,7 @@ fn commit_in_the_store<A: Actor>(cluster: &Cluster<A>, actor_prefix: &str, epoch
 /// A tool that starts an actor from an image writes straight to the bucket, as the holder of the first
 /// epoch would: it claims it, stores a snapshot as the area's first file, and leaves a record that names
 /// nobody, so the next claim takes the next epoch and restores from that file. It is no node.
-fn outside_did<A: Actor>(operations: &[Operation], cluster: &Cluster<A>, steps: &mut Vec<ProtocolStep>) {
+fn outside_did<A: SimActor>(operations: &[Operation], cluster: &Cluster<A>, steps: &mut Vec<ProtocolStep>) {
     let keys = || operations.iter().map(Operation::key);
     let Some(actor) = keys().find_map(|key| actor_named(key.strip_suffix("/owner.json")?)) else {
         return;
@@ -286,7 +286,7 @@ const fn found_of(owner: &Owner) -> EpochRecord {
 }
 
 impl Recording {
-    fn rows_of<A: Actor>(&self, node: u64, actor: &str, cluster: &Cluster<A>) -> Option<u64> {
+    fn rows_of<A: SimActor>(&self, node: u64, actor: &str, cluster: &Cluster<A>) -> Option<u64> {
         if self.damaged.contains(&node) {
             None
         } else {
@@ -296,7 +296,7 @@ impl Recording {
     /// The protocol steps of one step of the run: what the store did, then what the executor's report
     /// ended, then what the nodes said, in order. A node that dies does so after whatever it said on
     /// the way. A node that is no longer up has died, by whichever step took it.
-    pub fn steps_of<A: Actor>(
+    pub fn steps_of<A: SimActor>(
         &mut self,
         taken: &Step,
         before: Before,
@@ -376,7 +376,7 @@ impl Recording {
         self.returned.retain(|(on, _), _| *on != node);
     }
 
-    fn store_did<A: Actor>(store: AtTheStore, cluster: &Cluster<A>, steps: &mut Vec<ProtocolStep>) {
+    fn store_did<A: SimActor>(store: AtTheStore, cluster: &Cluster<A>, steps: &mut Vec<ProtocolStep>) {
         match store {
             AtTheStore::ReadsEpochRecord { request, actor } => {
                 let found = cluster.owner_of(&actor).as_ref().map(found_of);
@@ -444,7 +444,7 @@ impl Recording {
         }
     }
 
-    fn note<A: Actor>(
+    fn note<A: SimActor>(
         &mut self,
         node: u64,
         output: &EngineOutput,

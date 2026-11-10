@@ -9,6 +9,9 @@
 #   step left not run.
 # - dead-action.qnt, one move of which no state enables: refused at the vacuity step, naming the move and the bounds the
 #   explorer searched.
+# - many-inputs.qnt, every move of which is live, whose first move has 16,384 assignments of its switches, past what a
+#   search may try: admitted, its basis saying the vacuity of each move was not shown, since its search stopped at its
+#   budget before it covered its bounds (decision 153).
 # - unaffected-rule.qnt, whose rule reads only a field no move changes (L2-160): refused as vacuous, though its rule is
 #   proven, which is what a vacuous rule is.
 # - the seed program alone, on lamp.qnt: the same lines on a second run, and one seed run alone gives that seed's line,
@@ -25,8 +28,7 @@ dir=checks/vacuity-and-seeds
 target="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/85-vacuity-and-seeds}"
 built="$target/vacuity-and-seeds"
 mkdir -p "$built" || exit 2
-CARGO_TARGET_DIR="$target" cargo build -q --locked -p temper-admission -p temper-check -p temper-ir || exit 2
-CARGO_TARGET_DIR="$target" cargo build -q --locked -p temper-sim --bin temper-seeds || exit 2
+CARGO_TARGET_DIR="$target" cargo build -q --locked -p temper-admission -p temper-check -p temper-ir -p temper-sim || exit 2
 if [ ! -x "$built/fill" ] || [ "$target/debug/libtemper_check.rlib" -nt "$built/fill" ] || [ checks/authoring-pilot/fill.rs -nt "$built/fill" ]; then
     rustc --edition 2024 -o "$built/fill" -L "dependency=$target/debug/deps" \
         --extern "temper_check=$target/debug/libtemper_check.rlib" \
@@ -84,10 +86,19 @@ case "$first" in
     *) fail "dead-action.qnt was not refused for dim, with the bounds: $first" ;;
 esac
 
+said="$(admit many-inputs.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    "admission: admitted "*) echo "vacuity-and-seeds: many-inputs.qnt: admitted, its search stopping at its budget" ;;
+    *) fail "many-inputs.qnt, every move of which is live, was not admitted: $first" ;;
+esac
+grep -qE "^bound vacuity: vacuity not shown for fit: its search stopped at its budget: " <<<"$said" ||
+    fail "many-inputs.qnt's basis does not say the vacuity of fit was not shown"
+
 said="$(admit unaffected-rule.qnt)" || exit 2
 first="${said%%$'\n'*}"
 case "$first" in
-    *"refused "*": the vacuity and seed checks: rule maker_stays_blank is vacuous: "*"Lamp.maker"*)
+    *"refused "*": the vacuity and seed checks: rule maker_stays_blank is vacuous: "*"the field maker of a Lamp"*)
         echo "vacuity-and-seeds: unaffected-rule.qnt: refused as vacuous" ;;
     *) fail "unaffected-rule.qnt was not refused as vacuous: $first" ;;
 esac

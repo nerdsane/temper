@@ -64,7 +64,12 @@ impl Actor for Greeter {
     fn said_at_start(&self) -> Vec<u8> {
         self.word.as_bytes().to_vec()
     }
-    async fn handle(&mut self, _: &(), message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
+    async fn handle(
+        &mut self,
+        _: &Served,
+        message: Vec<u8>,
+        ctx: &mut Ctx,
+    ) -> Result<Vec<u8>, String> {
         let Ask::Note { row } = serde_json::from_slice(&message).map_err(|e| e.to_string())?;
         ctx.put(format!("noted/{row}").as_bytes(), b"1")?;
         Ok(self.word.as_bytes().to_vec())
@@ -161,6 +166,7 @@ impl Node {
                 self.finished
                     .insert(call, result.map_err(|e| format!("{e:?}")));
             }
+            Event::LeaseReady => {}
             Event::StartEnded { actor, ended, .. } => self.starts.push(StartEnded {
                 actor,
                 ended: ended.map_err(String::from),
@@ -302,6 +308,7 @@ impl World {
             storage: temperd_storage::Config::default(),
             threads: Threads::default(),
             record: false,
+            shared: Arc::new(()),
         }
     }
     fn node(&mut self, node: u64) -> &mut Node {

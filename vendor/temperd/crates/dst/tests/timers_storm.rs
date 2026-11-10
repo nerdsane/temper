@@ -64,20 +64,19 @@ const REACHED: [&str; 34] = [
 /// not parse), some would mean a bug (a regressing TXID), and some are only rare: a soak's report
 /// shows those. The list is exact, so a probe that starts or stops being taken fails the test.
 const NEVER_TAKEN: [&str; 22] = [
-    // A give-up comes only from Messaging, which a timer storm does not run.
+    "execution: commit failed",
+    "execution: load waited behind leftover work",
+    "ownership: epoch exhausted",
+    "ownership: eviction refused, not idle",
     "ownership: give-up asked for an actor it holds",
     "ownership: give-up asked of a node not live",
     "ownership: give-up read-back retried",
     "ownership: give-up write conflicted",
     "ownership: give-up write could not be confirmed",
     "ownership: give-up write outcome unknown",
-    "ownership: unknown give-up write had landed",
-    "execution: commit failed",
-    "execution: load waited behind leftover work",
-    "ownership: epoch exhausted",
-    "ownership: eviction refused, not idle",
     "ownership: handler observed a regressing TXID",
     "ownership: handoff write conflicted",
+    "ownership: unknown give-up write had landed",
     "ownership: lease record names another node",
     "ownership: peer lease names another node",
     "storage: a different file held the TXID",
