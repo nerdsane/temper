@@ -2635,7 +2635,6 @@ impl<M: MakesMachine> Sim<M> {
             FaultKind::StoreReplyLost => {
                 let mut steps = self.cluster.loss_steps();
                 steps.retain(|s| !self.crosses(s));
-                steps.retain(|s| !matches!(s, Step::Drop(IoId::Door(_)) | Step::Lose(IoId::Door(_))));
                 steps
             }
             // A disk starts to lose its syncs, and later the power fails with them lost.
