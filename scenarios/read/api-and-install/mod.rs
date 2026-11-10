@@ -8,6 +8,7 @@ mod a_read_takes_what_the_subset_lets_it;
 mod a_refusal_says_what_to_do_instead;
 mod a_request_says_what_it_was_built_for;
 mod an_app_is_described_from_what_it_serves;
+mod an_owner_by_grant_deploys_and_one_taken_does_not;
 mod authorize_answers_each_move_and_writes_nothing;
 mod each_log_names_its_head_on_a_receipt;
 mod what_is_outside_the_subset_is_refused_by_name;
@@ -17,6 +18,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "what_is_outside_the_subset_is_refused_by_name",
         run: what_is_outside_the_subset_is_refused_by_name::run,
+    },
+    Entry {
+        name: "an_owner_by_grant_deploys_and_one_taken_does_not",
+        run: an_owner_by_grant_deploys_and_one_taken_does_not::run,
     },
     Entry {
         name: "an_app_is_described_from_what_it_serves",
