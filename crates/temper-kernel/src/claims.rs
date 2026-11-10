@@ -569,11 +569,71 @@ pub(crate) fn name_to_send_to(me: &str, own_id: &str, app: &App, record: &Name, 
     }
 }
 
-/// What a conflict asks the actor that claimed a value: which of its records holds this value of this key now, of those the
-/// caller may read (S-READ-01). An actor holds a group, so its name says nothing of which, and the value's slot does.
+/// What a conflict asks a value's holder actor first: which record of which actor holds this slot now. The holder actor
+/// keeps each value to one record (S-COMMIT-04), so the conflict then asks that record's actor alone, whose door decides
+/// whether the caller hears it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WhoClaimed {
+    /// The bare name of the holder actor it asks.
+    pub holder: String,
+    pub slot: Slot,
+}
+
+impl WhoClaimed {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, InputError> {
+        let mut out = alloc::vec![b'l'];
+        put_text(&self.holder, &mut out)?;
+        put_bytes(&self.slot.0, &mut out)?;
+        Ok(out)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        let mut reader = Reader::over(bytes);
+        let b'l' = reader.byte()? else {
+            return Err(InputError::Malformed {
+                reading: "a question of who holds a value's kind",
+            }
+            .into());
+        };
+        let asked = Self {
+            holder: reader.text()?,
+            slot: Slot(reader.bytes()?),
+        };
+        reader.finished()?;
+        Ok(asked)
+    }
+
+    /// The holder actor's answer: the bare name of the actor whose claim holds the slot, and its record, if one does.
+    pub fn answer_to_bytes(by: Option<(&str, &OpaqueId)>) -> Result<Vec<u8>, InputError> {
+        let mut out = Vec::new();
+        if let Some((actor, id)) = by {
+            put_text(actor, &mut out)?;
+            write(id, &mut out)?;
+        }
+        Ok(out)
+    }
+
+    /// The actor and record its answer names, if it names one. An answer that doesn't read names no one.
+    pub fn answer_from_bytes(bytes: &[u8]) -> Option<(String, OpaqueId)> {
+        if bytes.is_empty() {
+            return None;
+        }
+        let mut reader = Reader::over(bytes);
+        let actor = reader.text().ok()?;
+        let id = reader.id().ok()?;
+        reader.finished().ok()?;
+        Some((actor, id))
+    }
+}
+
+/// What a conflict asks the actor that claimed a value: whether the record its registry actor named holds this value of
+/// this key now, in what the caller may read of that record (S-READ-01). The registry actor keeps each value to one record
+/// (S-COMMIT-04), so the actor looks at that record alone, and an actor's name, which may hold a group, says nothing of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WhoHolds {
     pub record: Name,
+    /// The record the registry actor named.
+    pub id: OpaqueId,
     pub key: Name,
     pub slot: Slot,
     pub principal: Principal,
@@ -583,6 +643,7 @@ impl WhoHolds {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'n'];
         write(&self.record, &mut out)?;
+        write(&self.id, &mut out)?;
         write(&self.key, &mut out)?;
         put_bytes(&self.slot.0, &mut out)?;
         write(&self.principal, &mut out)?;
@@ -599,6 +660,7 @@ impl WhoHolds {
         };
         let asked = Self {
             record: reader.name()?,
+            id: reader.id()?,
             key: reader.name()?,
             slot: Slot(reader.bytes()?),
             principal: reader.read()?,
@@ -612,7 +674,7 @@ impl WhoHolds {
         alternate.name == self.key && slot_of(alternate, fields).is_ok_and(|slot| slot.as_ref() == Some(&self.slot))
     }
 
-    /// What the actor's answer says: the record's id, if one the caller may read holds it.
+    /// What the actor's answer says: the record's id, if what the caller may read of it holds the value.
     pub fn answer_to_bytes(by: Option<&OpaqueId>) -> Result<Vec<u8>, InputError> {
         let mut out = Vec::new();
         if let Some(by) = by {
@@ -641,6 +703,8 @@ pub struct ClaimRequest {
     pub claiming: String,
     /// The bare name of the holder actor it asks, which that actor's later check says it comes from.
     pub holder: String,
+    /// The record of the claiming actor the move gives the value to, which a conflict over it names.
+    pub id: OpaqueId,
     pub slot: Slot,
     pub attempt: u64,
 }
@@ -651,6 +715,7 @@ impl ClaimRequest {
         put_text(self.claim.as_str(), &mut out)?;
         put_text(&self.claiming, &mut out)?;
         put_text(&self.holder, &mut out)?;
+        write(&self.id, &mut out)?;
         put_bytes(&self.slot.0, &mut out)?;
         write_u64(self.attempt, &mut out);
         Ok(out)
@@ -668,6 +733,7 @@ impl ClaimRequest {
             claim: ClaimId::of_digest(reader.text()?),
             claiming: reader.text()?,
             holder: reader.text()?,
+            id: reader.id()?,
             slot: Slot(reader.bytes()?),
             attempt: reader.number()?,
         };
@@ -872,10 +938,11 @@ impl ClaimWake {
 /// What one commit says of claims. All of it rides in the one commit record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClaimFact {
-    /// In a holder actor's log: this claim now holds this slot, for this actor's bare name.
+    /// In a holder actor's log: this claim now holds this slot, for this actor's bare name and its record of this id.
     Claimed {
         claim: ClaimId,
         claiming: String,
+        id: OpaqueId,
         slot: Slot,
     },
     /// In a holder actor's log: a record carries this claim, so the slot stays held by it.
@@ -895,10 +962,16 @@ pub enum ClaimFact {
 impl ClaimFact {
     pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
-            Self::Claimed { claim, claiming, slot } => {
+            Self::Claimed {
+                claim,
+                claiming,
+                id,
+                slot,
+            } => {
                 out.push(b'c');
                 put_text(claim.as_str(), out)?;
                 put_text(claiming, out)?;
+                write(id, out)?;
                 put_bytes(&slot.0, out)?;
             }
             Self::Bound { claim } => {
@@ -931,6 +1004,7 @@ impl ClaimFact {
             b'c' => Self::Claimed {
                 claim: ClaimId::of_digest(reader.text()?),
                 claiming: reader.text()?,
+                id: reader.id()?,
                 slot: Slot(reader.bytes()?),
             },
             b'b' => Self::Bound {
@@ -968,6 +1042,8 @@ pub fn claims_in(commit: &CommitRecord) -> Vec<ClaimFact> {
 pub(crate) struct Hold {
     claim: ClaimId,
     claiming: String,
+    /// The record of the claiming actor the value is for.
+    id: OpaqueId,
     bound: bool,
 }
 
@@ -995,7 +1071,12 @@ impl ClaimsSoFar {
     pub(crate) fn fold(&mut self, facts: &[ClaimFact]) {
         for fact in facts {
             match fact {
-                ClaimFact::Claimed { claim, claiming, slot } => {
+                ClaimFact::Claimed {
+                    claim,
+                    claiming,
+                    id,
+                    slot,
+                } => {
                     self.taken.insert(claim.clone());
                     self.slot_of.insert(claim.clone(), slot.clone());
                     self.holds.insert(
@@ -1003,6 +1084,7 @@ impl ClaimsSoFar {
                         Hold {
                             claim: claim.clone(),
                             claiming: claiming.clone(),
+                            id: id.clone(),
                             bound: false,
                         },
                     );
@@ -1058,6 +1140,11 @@ impl ClaimsSoFar {
         }
     }
 
+    /// The actor and the record of it that hold this slot now, by its claim, bound or not.
+    pub(crate) fn holder_of(&self, slot: &Slot) -> Option<(&str, &OpaqueId)> {
+        self.holds.get(slot).map(|hold| (hold.claiming.as_str(), &hold.id))
+    }
+
     /// The actor whose claim this is, while it holds its slot and no ruling has settled it.
     pub(crate) fn unsettled(&self, claim: &ClaimId) -> Option<&str> {
         let hold = self.holds.get(self.slot_of.get(claim)?)?;
@@ -1084,6 +1171,8 @@ impl ClaimsSoFar {
 pub(crate) struct KeyedSlot {
     pub(crate) holder: String,
     pub(crate) record: Name,
+    /// The record whose value it is.
+    pub(crate) id: OpaqueId,
     pub(crate) key: Name,
     pub(crate) slot: Slot,
 }
@@ -1149,12 +1238,14 @@ pub(crate) fn key_changes(
             let value = |slot| KeyedSlot {
                 holder: registry_actor(&one.record, &alternate.name),
                 record: one.record.clone(),
+                id: one.id.clone(),
                 key: alternate.name.clone(),
                 slot,
             };
             if let Some(slot) = now {
                 let given = value(slot);
-                if changes.gives.contains(&given) {
+                let same = |other: &KeyedSlot| other.holder == given.holder && other.slot == given.slot;
+                if changes.gives.iter().any(same) {
                     changes.twice = Some((alternate.name.clone(), one.id.clone()));
                 } else {
                     changes.gives.push(given);
@@ -1198,8 +1289,10 @@ enum Asked {
         record: Name,
         key: Name,
         slot: Slot,
-        by: String,
+        holder: String,
     },
+    /// The value's holder actor, asked which record holds the value now (S-COMMIT-04).
+    Locating { record: Name, key: Name, slot: Slot },
     /// The actor that holds the value, under the caller's own read door: a conflict names the record holding it only
     /// when the caller may read it (S-READ-01).
     Naming { key: Name },
@@ -1308,6 +1401,7 @@ impl ClaimedMove {
             claim: one.claim.clone(),
             claiming: self.actor.clone(),
             holder: one.holder.clone(),
+            id: one.id.clone(),
             slot: one.slot.clone(),
             attempt: self.attempt,
         };
@@ -1347,12 +1441,21 @@ impl ClaimedMove {
             ClaimAnswer::Granted => self.ask_holder(at.saturating_add(1)),
             // Another attempt's answer, about the slot when it was sent, says nothing to this one.
             ClaimAnswer::Taken { attempt, .. } if attempt != self.attempt => self.ask_holder(at),
-            ClaimAnswer::Taken { by, .. } => {
+            ClaimAnswer::Taken { .. } => {
                 let Some(one) = self.named.get(at) else {
                     return Err(MachineError(format!("an answer for no claim the task named, at {at}")));
                 };
                 let (record, key, slot) = (one.record.clone(), one.key.clone(), one.slot.clone());
-                self.ask_actor(Asked::Confirming { record, key, slot, by }, 0)
+                let holder = one.holder.clone();
+                self.ask_actor(
+                    Asked::Confirming {
+                        record,
+                        key,
+                        slot,
+                        holder,
+                    },
+                    0,
+                )
             }
             // The claim is gone, and its abandon moved the position, so the step runs again.
             ClaimAnswer::Released => self.ask_actor(Asked::Actor, 0),
@@ -1366,7 +1469,12 @@ impl ClaimedMove {
         match self.asked.clone() {
             Asked::Actor | Asked::Commit => self.heard_move(MoveReply::from_bytes(reply)?),
             Asked::Holder(at) => self.heard_claim(at, ClaimAnswer::from_bytes(reply)?),
-            Asked::Confirming { record, key, slot, by } => {
+            Asked::Confirming {
+                record,
+                key,
+                slot,
+                holder,
+            } => {
                 let reply = MoveReply::from_bytes(reply)?;
                 if !matches!(
                     reply,
@@ -1376,8 +1484,25 @@ impl ClaimedMove {
                 ) {
                     return Ok(TaskStep::Answer(reply));
                 }
+                let who = WhoClaimed {
+                    holder: holder.clone(),
+                    slot: slot.clone(),
+                };
+                let step = TaskStep::Ask {
+                    actor: holder,
+                    body: who.to_bytes()?,
+                    after_ms: 0,
+                };
+                self.asked = Asked::Locating { record, key, slot };
+                Ok(step)
+            }
+            Asked::Locating { record, key, slot } => {
+                let Some((by, id)) = WhoClaimed::answer_from_bytes(reply) else {
+                    return Ok(held(key, None));
+                };
                 let who = WhoHolds {
                     record,
+                    id,
                     key: key.clone(),
                     slot,
                     principal: self.request.principal.clone(),
@@ -1398,7 +1523,7 @@ impl ClaimedMove {
     /// conflict known and only who may be named missing, it names no one.
     pub fn not_heard(&mut self) -> TaskStep {
         match &self.asked {
-            Asked::Naming { key } => held(key.clone(), None),
+            Asked::Naming { key } | Asked::Locating { key, .. } => held(key.clone(), None),
             Asked::Actor | Asked::Holder(_) | Asked::Commit | Asked::Confirming { .. } => TaskStep::NoAnswer,
         }
     }
