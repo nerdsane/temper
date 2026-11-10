@@ -22,11 +22,12 @@ use temper_api::http::{Framing, frame, framed};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, Turn};
 use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
-use temper_egress::vault::Vault;
+use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::pointers::{Asked as AskedOfActor, NodeFacts, NodeWork, OpenWork, Pointers, Standing};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
 use temper_io::listen::{Reading, take_requests};
+use temper_io::shared::Shared;
 use temper_io::{ExitCode, IoFailure, arguments, failed, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
@@ -536,7 +537,7 @@ struct Shell {
     apps: Vec<NamedApp>,
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
-    vault: Option<Arc<Vault<RootKey>>>,
+    vault: Option<Arc<Vault<RootKey, ShellDraws>>>,
     /// What this node holds of each app's grants that a machine may be waiting on.
     followed: Vec<FollowedGrants>,
     /// What it follows of the grants of each app it found as it ran.
@@ -713,15 +714,42 @@ fn may_seal(asked: &[u8]) -> bool {
     PlatformRequest::from_bytes(asked).is_ok_and(|request| request.action == PlatformAction::WriteVaultKey)
 }
 
-/// The vault this node keeps on the operator's store, if it was told of one: under the root key, in the bucket's name.
-/// Its randomness is a digest of the root key's file, this node, this boot and how many came before it, since a program
-/// of ours reads no other source, and only who holds the root can work it out.
+/// The vault's randomness on this node: a digest of the root key's file, this node, this boot and how many came before
+/// it, since a program of ours reads no other source, and only who holds the root can work it out.
+struct ShellDraws {
+    seed: KeyBytes,
+    node: u64,
+    boot: u64,
+    count: Shared<u64>,
+}
+
+impl Draws for ShellDraws {
+    fn draw(&self) -> u64 {
+        let count = self.count.with(|count| {
+            *count = count.saturating_add(1);
+            *count
+        });
+        let mut framed = b"vault".to_vec();
+        framed.extend_from_slice(&self.seed);
+        framed.extend_from_slice(&self.node.to_be_bytes());
+        framed.extend_from_slice(&self.boot.to_be_bytes());
+        framed.extend_from_slice(&count.to_be_bytes());
+        let mut drawn = [0; size_of::<u64>()];
+        for (to, from) in drawn.iter_mut().zip(sha256(&framed).0) {
+            *to = from;
+        }
+        u64::from_be_bytes(drawn)
+    }
+}
+
+/// The vault this node keeps on the operator's store, if it was told of one: under the root key, in the bucket's name,
+/// with [`ShellDraws`] for its randomness.
 fn vault_of(
     settings: &Settings,
     seed: KeyBytes,
     (node, boot): (u64, u64),
     trusted: &Authorities,
-) -> Result<Option<Arc<Vault<RootKey>>>, WillNotServe> {
+) -> Result<Option<Arc<Vault<RootKey, ShellDraws>>>, WillNotServe> {
     let Some(store) = &settings.vault_store else {
         return Ok(None);
     };
@@ -730,20 +758,12 @@ fn vault_of(
         RootKey::from_configuration(KeyMaterial::from_bytes(seed)),
     )
     .map_err(|_| WillNotServe::Malformed("--bucket is no one segment"))?;
-    let mut count = 0_u64;
-    let draw = Box::new(move || {
-        count = count.saturating_add(1);
-        let mut framed = b"vault".to_vec();
-        framed.extend_from_slice(&seed);
-        framed.extend_from_slice(&node.to_be_bytes());
-        framed.extend_from_slice(&boot.to_be_bytes());
-        framed.extend_from_slice(&count.to_be_bytes());
-        let mut drawn = [0; size_of::<u64>()];
-        for (to, from) in drawn.iter_mut().zip(sha256(&framed).0) {
-            *to = from;
-        }
-        u64::from_be_bytes(drawn)
-    });
+    let draw = ShellDraws {
+        seed,
+        node,
+        boot,
+        count: Shared::new(0),
+    };
     let client = Client::on_this_host(trusted);
     let vault = Vault::new(client, store, table, draw)
         .map_err(|_| WillNotServe::Malformed("--vault-store is no URL the one parse takes"))?;
