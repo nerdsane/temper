@@ -27,7 +27,7 @@ use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::pointers::{Asked as AskedOfActor, NodeFacts, NodeWork, OpenWork, Pointers, Standing};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
 use temper_io::listen::{Reading, take_requests};
-use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
+use temper_io::{ExitCode, IoFailure, arguments, failed, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::{Hash, bundle_hash, bytes_of_hex, sha256};
@@ -68,7 +68,9 @@ enum WillNotServe {
     Usage(&'static str),
     File(&'static str, IoFailure),
     Malformed(&'static str),
-    Node,
+    /// The node did not start or run: what it was doing, and the kind of failure the system said.
+    Node(IoFailure),
+    ModuleHost,
     Listener(IoFailure),
 }
 
@@ -79,7 +81,8 @@ impl WillNotServe {
             Self::Usage(what) => format!("usage: {what}"),
             Self::File(what, failure) => format!("{what}: {} ({})", failure.doing, failure.kind),
             Self::Malformed(what) => String::from(*what),
-            Self::Node => String::from("the node did not start"),
+            Self::Node(failure) => format!("the node did not start: {} ({})", failure.doing, failure.kind),
+            Self::ModuleHost => String::from("the module host did not start"),
             Self::Listener(failure) => format!("the listener: {} ({})", failure.doing, failure.kind),
         }
     }
@@ -839,7 +842,8 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>) -> Result<(), WillNot
             }
         }
     })
-    .map_err(|_| WillNotServe::Node)
+    .map_err(failed("keeping its pointers"))
+    .map_err(WillNotServe::Node)
 }
 
 /// A cluster's first start: what the node asks its log when it boots, which records the issuer the operator named if
@@ -888,7 +892,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         key: read("the node's key", &settings.node_key)?.into_bytes(),
     };
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
-    let host = ModuleHost::new().map_err(|_| WillNotServe::Node)?;
+    let host = ModuleHost::new().map_err(|_| WillNotServe::ModuleHost)?;
     let (bundles, followed, outside_work) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api, &host)?;
     let mut given = Given::from(bundles);
     let mut learned = None;
@@ -915,7 +919,8 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         },
         given,
     )
-    .map_err(|_| WillNotServe::Node)?;
+    .map_err(failed("starting the node"))
+    .map_err(WillNotServe::Node)?;
     keep_the_pointers(&node)?;
     let boot = Node::<Hosted<PlatformMachine>>::now_ms();
     // The authorities every https call of this node trusts, read once (decision 143, item 12).
@@ -1007,6 +1012,7 @@ mod outside {
     use temper_egress::effects::{DoorCall, DoorCalling};
     use temper_host::Hosted;
     use temper_host::node_task::{AskFailed, Asking, NodeSeam, NodeWork, Running, Waiting};
+    use temper_io::failed;
     use temper_ir::hash::sha256;
     use temper_ir::kinds::door::Door;
     use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
@@ -1197,6 +1203,7 @@ mod outside {
                 app.work.turn(turn);
             }
         })
-        .map_err(|_| WillNotServe::Node)
+        .map_err(failed("running off its handlers"))
+        .map_err(WillNotServe::Node)
     }
 }
