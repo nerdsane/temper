@@ -87,7 +87,7 @@ pub const RULES: &[Rule] = &[
         name: "a_node_speaks_the_previous_release",
         entry: "S-CLUSTER-01, S-EVOLVE-04",
         says: "a node of the new release speaks the previous release's protocol",
-        breaks: &["every_two_running_nodes_can_talk", "every_two_running_nodes_share_a_protocol"],
+        breaks: &["every_two_running_nodes_share_a_protocol", "every_two_running_nodes_can_talk"],
         size: "default",
     },
     Rule {
@@ -101,7 +101,7 @@ pub const RULES: &[Rule] = &[
         name: "a_node_joins_by_a_journaled_move",
         entry: "S-CLUSTER-01, S-LOG-11",
         says: "a node joins only by a move the cluster's platform log holds",
-        breaks: &["each_member_has_a_journaled_join", "each_running_node_is_a_member"],
+        breaks: &["each_running_node_is_a_member", "each_member_has_a_journaled_join"],
         size: "join",
     },
 ];
