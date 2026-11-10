@@ -299,44 +299,34 @@ impl DoorRequest {
 }
 
 impl DoorReply {
-    pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+    /// The same end as its node would have heard it, which is how a journal spells it.
+    fn as_heard(&self) -> DoorHeard {
         match self {
-            Self::Answered { status, body } => {
-                out.push(b'a');
-                temper_ir::encoding::write_u64(u64::from(*status), out);
-                put_text(body, out)?;
-            }
-            Self::Failed { status } => {
-                out.push(b'f');
-                temper_ir::encoding::write_u64(u64::from(*status), out);
-            }
-            Self::Refused => out.push(b'r'),
-            Self::Unknown => out.push(b'u'),
+            Self::Answered { status, body } => DoorHeard::Answered {
+                status: *status,
+                body: body.as_bytes().to_vec(),
+            },
+            Self::Failed { status } => DoorHeard::Failed { status: *status },
+            Self::Refused => DoorHeard::Refused,
+            Self::Unknown => DoorHeard::Unknown,
         }
-        Ok(())
+    }
+
+    pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        self.as_heard().put(out)
     }
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
-        let status = |reader: &mut Reader<'_>| {
-            u16::try_from(reader.number()?).map_err(|_| InputError::Malformed {
-                reading: "a door call's status",
-            })
-        };
-        Ok(match reader.byte()? {
-            b'a' => Self::Answered {
-                status: status(reader)?,
-                body: reader.text()?,
+        Ok(match DoorHeard::read(reader)? {
+            DoorHeard::Answered { status, body } => Self::Answered {
+                status,
+                body: String::from_utf8(body).map_err(|_| InputError::Malformed {
+                    reading: "a door call's reply as text",
+                })?,
             },
-            b'f' => Self::Failed {
-                status: status(reader)?,
-            },
-            b'r' => Self::Refused,
-            b'u' => Self::Unknown,
-            _ => {
-                return Err(InputError::Malformed {
-                    reading: "a door call's reply",
-                });
-            }
+            DoorHeard::Failed { status } => Self::Failed { status },
+            DoorHeard::Refused => Self::Refused,
+            DoorHeard::Unknown => Self::Unknown,
         })
     }
 }
