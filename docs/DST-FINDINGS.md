@@ -582,6 +582,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the scenario.
 - **Fixed:** 599358fd, before it reached main: each record's digits start at 1, and its red was taken again, at 599358fd and then at d45e66b8.
 
+## 108. A scenario judged a node lost for good by what another node's door said
+
+- **Scenario:** `a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there` seed 1, trace `b5ef6c56b62ec5fd`, in the gate's per-commit part at 1762198d, ff9d9256, c2ed155c and aa644185, with `transition 1043: node 2 is cut off from the bucket, so no listing of nothing-1 can have ended, and its door told a read Some(Absent { reflects: Reflects { actor: "nothing-1", position: None } })`. At 0136937c, main just before the latest temperd landed, the same part passed it on seeds 0 to 2.
+- **Found at:** 29e686ab, the merge that brought the latest temperd to main. It fails there the same way, with the same trace. That merge changes neither `Sim::call` nor the scenario. The pinned runtime's new steps change what seed 1 draws, and so the seed now reaches this.
+- **Wrong:** round 1 found node 2 cut off and asked its door to read `nothing-1`. Node 2 was lost for good at 117,383 ms with that listing still out, so that ask was told nothing, which is right. The round's second ask was also of node 2, and it went to node 1, because `Sim::call` gives a call asked of a node lost for good to the first node up. Node 1 was not cut off, so its listing ended with no files and its "absent" was right. `says_nothing_of_it` then checked whether node 2 was cut off, not the node whose door answered. No door behind a cut said "absent". Prints on a build of 29e686ab that never lands (cd7eedc5 and 10507701) showed this: the cut on nodes 2 and 3 from 86,534 ms, node 2 lost and not returning at 117,383 ms, and the next call asked of node 2 going to node 1, whose listing went out and ended at 117,383 ms.
+- **Where:** the scenario, `scenarios/kernel/start-path/a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there.rs`, which only its writer may edit. It could judge the node that `Sim::call` gives the call to, or stop asking a node once it is lost for good.
+- **Fixed:** open.
+
 ## 87. The chain's floor met a seed that drew no fault that brings a holder back
 
 - **Scenario:** `the_chain_stays_whole_across_restarts` seed 36: "no holder came up on a log a caller had a head of: Reached { receipts: 145, repeats: 40, reads: 34, ranges: 34, walks: 298, restores_with_a_head: 0, tails_replaced: 0 }".
@@ -917,5 +925,5 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** the DST audit (dst-fix-prod), reading `Sim::call` beside `temper-serve`'s `Shell::ask`.
 - **Wrong:** `Sim::call` handed `at_the_door` the cluster's `elapsed_ms`, while a real node's door reads `Node::now_ms`, its own wall clock, and a handler in the simulator reads its own node's. So a skewed clock never reached a door: one let through a first move its node's clock had put past its guard, and the actor it started refused the move on that clock, having been claimed for nothing.
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
-- **Fixed:** 8488b837, on main at 14b6cb57. The start and grants turns still read the cluster's clock, which stays open.
+- **Fixed:** 8488b837, on main at 14b6cb57. The start and grants turns read the cluster's clock until ebd168ea1, which hands them their node's, as `Node::now_ms` is on a real node: red at 9e9fa2a67, `a_node_asks_its_grants_again_by_its_own_clock` seeds 0 to 3, a node that asked its grants again after the wait passed on the cluster's clock and before it did on its own.
 
