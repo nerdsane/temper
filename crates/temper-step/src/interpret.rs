@@ -2933,6 +2933,7 @@ fn left_in<S: ValueSide>(
     /*@
         invariant
             (*side).answers() == answers,
+            answers == old(side).answers(),
             variants_mean::<S>(answers, statuses@.take(it.index@ as int)) == Some(items@),
     @*/
     {
