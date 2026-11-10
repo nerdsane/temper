@@ -3,8 +3,8 @@
 // tells its desk, so `no_desk_hears` is false on a run the explorer finds, and no proof of it may stand: a reading that never
 // sent the message would leave every desk unheard. A nudge of a ticket no desk watches sends nothing and still happens, so
 // `an_unwatched_ticket_is_never_nudged` is false on a run too: a reading that sent the message with no id would stop that
-// nudge. Each nudge sends one message at most, so no run tells a ticket more often than it is nudged. It says nothing true of
-// any real help desk.
+// nudge. Each nudge sends one message at most, so no run tells a ticket more often than it is nudged; every way a message
+// ends has a path, so no run ends on a send with nowhere to go. It says nothing true of any real help desk.
 module desk_record {
   import temper.* from "./temper"
 
@@ -37,7 +37,7 @@ module ticket_record {
 
   type TicketId = Id
   type TicketStatus = Raised | Closed
-  type Row = { status: TicketStatus, watcher: Opt[desk_record::DeskId], nudged: int, told: int }
+  type Row = { status: TicketStatus, watcher: Opt[desk_record::DeskId], nudged: int, told: int, turned: int, lost: int }
   // A message is the move it asks of the desk, named as the desk's generated `Do` names it, so this is the desk's whole `Do`.
   type Msg = DoOpen_desk(NoInput) | DoHear(NoInput)
   type Ask = NoAsks
@@ -49,12 +49,15 @@ module ticket_record {
     { name: "watch", from: Statuses([Raised]) },
     { name: "nudge", from: Statuses([Raised]) },
     { name: "told", from: Statuses([Raised]) },
+    { name: "turned", from: Statuses([Raised]) },
+    { name: "lost", from: Statuses([Raised]) },
   ]
-  pure val told_paths: Paths = { applied: Some("told"), failed: None, unknown: None, refused: None }
+  // Every way a message may end goes somewhere, so a desk nobody opened refuses it onto a path of its own.
+  pure val told_paths: Paths = { applied: Some("told"), failed: Some("lost"), unknown: Some("lost"), refused: Some("turned") }
 
   pure def raise_guard(i: NoInput, c: Ctx): bool = true
   pure def raise_apply(i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
-    next: { status: Raised, watcher: None, nudged: 0, told: 0 },
+    next: { status: Raised, watcher: None, nudged: 0, told: 0, turned: 0, lost: 0 },
     follow: [],
   }
   pure def watch_guard(t: Row, i: WatchIn, c: Ctx): bool = true
@@ -67,13 +70,18 @@ module ticket_record {
   }
   pure def told_guard(t: Row, i: NoInput, c: Ctx): bool = require(not(by_request(c)), "A ticket hears how its message ended.")
   pure def told_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, told: t.told + 1 }, follow: [] }
+  pure def turned_guard(t: Row, i: NoInput, c: Ctx): bool = require(not(by_request(c)), "A ticket hears how its message ended.")
+  pure def turned_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, turned: t.turned + 1 }, follow: [] }
+  pure def lost_guard(t: Row, i: NoInput, c: Ctx): bool = require(not(by_request(c)), "A ticket hears how its message ended.")
+  pure def lost_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, lost: t.lost + 1 }, follow: [] }
 
   /// False: a ticket no desk watches may still be nudged, and its nudge sends nothing.
   val an_unwatched_ticket_is_never_nudged: bool = rule(
     every(ticket_record_rows, ticket => ticket.watcher != None or ticket.nudged == 0),
     "A ticket no desk watches is never nudged.",
   )
-  /// True: each nudge sends one message at most, and only its applied end tells the ticket.
+  /// True: each nudge sends one message at most, and only its applied end tells the ticket. A message to a desk nobody
+  /// opened is refused, and goes by its own path, which tells nothing.
   val told_at_most_once_a_nudge: bool = rule(
     every(ticket_record_rows, ticket => ticket.told <= ticket.nudged),
     "A ticket is told no more often than it is nudged.",
@@ -92,7 +100,7 @@ module if_any {
     {
       decide: Permit,
       who: CallerPerson,
-      what: MovesOf({ record: "Ticket", moves: ["raise", "watch", "nudge", "told"] }),
+      what: MovesOf({ record: "Ticket", moves: ["raise", "watch", "nudge", "told", "turned", "lost"] }),
       when: Always,
     },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Desk", fields: AllFields }), when: Always },

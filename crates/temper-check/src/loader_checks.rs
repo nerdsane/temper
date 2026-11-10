@@ -20,7 +20,7 @@ use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach,
     Route,
 };
-use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::expr::{Expr, MatchArm};
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Decision, Grantable, ReadFields, Statement, What, Who};
@@ -973,23 +973,25 @@ fn check_conditions(action: &Action, record: &Record) -> Result<(), LoaderRefusa
 }
 
 /// Whether this follow-on is a message to the record the payload of this variant of this value names: its receiver
-/// a match on that same value with one arm, of that variant, giving what it binds.
+/// a match on that same value with one arm, of that variant, giving what it binds. Any other follow-on is none.
 fn is_a_message_if_any(follow_on: &FollowOn, of: &Expr, variant: &Name) -> bool {
-    let FollowOn::Message {
-        to: Expr::Match { on, arms },
-        ..
-    } = follow_on
-    else {
-        return false;
+    let one_arm = |arms: &[MatchArm]| {
+        arms.len() == 1
+            && arms.iter().all(|arm| {
+                arm.variant == *variant
+                    && arm
+                        .bound
+                        .as_ref()
+                        .is_some_and(|bound| arm.body == Expr::Bound(bound.clone()))
+            })
     };
-    let [arm] = arms.as_slice() else {
-        return false;
-    };
-    let gives_what_it_binds = arm
-        .bound
-        .as_ref()
-        .is_some_and(|bound| arm.body == Expr::Bound(bound.clone()));
-    **on == *of && arm.variant == *variant && gives_what_it_binds
+    matches!(
+        follow_on,
+        FollowOn::Message {
+            to: Expr::Match { on, arms },
+            ..
+        } if **on == *of && one_arm(arms)
+    )
 }
 
 fn check_sources(action: &Action, record: &Record) -> Result<(), LoaderRefusal> {
