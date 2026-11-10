@@ -118,6 +118,39 @@ fn an_admission_ends_under_the_holder_that_began_it(_: &Board, s: &State) -> boo
     })
 }
 
+/// BH-R3-1, S-VERIFY-02 (a refused admission ends in a typed outcome), S-VERIFY-08 (a rejection is final for that proposal) and
+/// S-WORK-07 (a start has one end): each deploy in the control log follows its proposal's first end, and that end admitted it.
+/// `the_pointer_moves_only_to_an_admitted_bundle` asks only that some end before the deploy admitted it, so a proposal refused
+/// and then ended again as admitted passes that one, not this.
+fn a_deploy_follows_the_first_end_of_its_proposal(_: &Board, s: &State) -> bool {
+    s.control.log.iter().enumerate().all(|(i, entry)| match entry {
+        Entry::Deploy { bundle, .. } => {
+            let before = &s.control.log[..i];
+            let proposal = before.iter().find_map(|one| match one {
+                Entry::Propose { proposal, bundle: b, .. } if b == bundle => Some(*proposal),
+                _ => None,
+            });
+            let first_end = before.iter().find_map(|one| match one {
+                Entry::End { proposal: p, admitted, .. } if Some(*p) == proposal => Some(*admitted),
+                _ => None,
+            });
+            first_end == Some(true)
+        }
+        _ => true,
+    })
+}
+
+/// BH-R3-1, S-WORK-07: an admission's end is journaled once. No proposal has two ends in the control log, whatever they say.
+fn a_proposal_ends_once(_: &Board, s: &State) -> bool {
+    let ends = |proposal: u8| {
+        s.control.log.iter().filter(|entry| matches!(entry, Entry::End { proposal: p, .. } if *p == proposal)).count()
+    };
+    s.control.log.iter().all(|entry| match entry {
+        Entry::End { proposal, .. } => ends(*proposal) == 1,
+        _ => true,
+    })
+}
+
 pub fn all() -> Vec<Property<Board>> {
     vec![
         Property::always("each_move_runs_under_what_the_pointer_named", each_move_runs_under_what_the_pointer_named),
@@ -132,6 +165,8 @@ pub fn all() -> Vec<Property<Board>> {
         Property::always("an_admission_ends_under_the_holder_that_began_it", an_admission_ends_under_the_holder_that_began_it),
         Property::always("no_gap_while_a_deploy_waits_for_its_answer", no_gap_while_a_deploy_waits_for_its_answer),
         Property::always("no_move_replies_before_its_write_has_landed", no_move_replies_before_its_write_has_landed),
+        Property::always("a_deploy_follows_the_first_end_of_its_proposal", a_deploy_follows_the_first_end_of_its_proposal),
+        Property::always("a_proposal_ends_once", a_proposal_ends_once),
         Property::sometimes("a_move_commits_while_a_deploy_waits_for_its_answer", |_: &Board, s: &State| {
             let deployed = !Board::deployed_positions(s).is_empty();
             deployed && s.answered.is_empty() && s.actors.iter().any(|actor| !actor.log.is_empty())

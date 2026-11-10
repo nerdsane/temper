@@ -6,7 +6,9 @@
 //!
 //! `../entity-groups` is this model before the second plant round. What is new here: what records hold a value is read over every
 //! log (E-1), a move that meets a held value is read for leaving every record untouched (E-2), and a caller may name an id nobody
-//! made, which is refused as not found (E-3).
+//! made, which is refused as not found (E-3). From the third round (EG3-1 to EG3-5): a child made only by a parent that exists, a
+//! move changing only the record it names, a create or spawn onto a held id offered and refused with nothing written, a part `y`
+//! so a parent can make two children, and a send to an id nobody made, its landing refused as not found.
 
 use small::{Rule, Small};
 use stateright::{Model, Property};
@@ -54,6 +56,14 @@ pub struct State {
     pub gave_a_held_value: bool,
     /// Ghost: a request on an id nobody made was refused as not found.
     pub refused_not_found: bool,
+    /// Ghost (EG3-2): a request or a landing changed a record other than the one it named.
+    pub moved_another: bool,
+    /// Ghost (EG3-3): a create or spawn onto an id some record holds changed a log.
+    pub touched_an_existing_id: bool,
+    /// Ghost (EG3-3), for a witness: a create or spawn onto an id some record holds was refused.
+    pub refused_a_held_id: bool,
+    /// Ghost (EG3-5), for a witness: a message to an id nobody made was refused as not found where it landed.
+    pub message_refused_not_found: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -241,6 +251,10 @@ impl Model for EntityGroups {
             opened: vec![],
             gave_a_held_value: false,
             refused_not_found: false,
+            moved_another: false,
+            touched_an_existing_id: false,
+            refused_a_held_id: false,
+            message_refused_not_found: false,
         }]
     }
 
@@ -266,6 +280,8 @@ impl Model for EntityGroups {
         }
         for record in self.every_id() {
             if !Self::exists(s, &record) {
+                // EG3-5: a record's move may send to an id nobody made, as a caller may request one.
+                steps.push(Step::Send(record.clone()));
                 steps.push(Step::Request(record));
             }
         }
@@ -273,6 +289,30 @@ impl Model for EntityGroups {
 
     fn next_state(&self, s: &State, step: Step) -> Option<State> {
         let mut next = self.step(s, step.clone())?;
+        // EG3-2, S-COMMIT-02 and S-COMMIT-04: a request or a landing changes only the record it names, so one refused writes
+        // nothing at all. Every other record is compared across the step.
+        let named = match &step {
+            Step::Request(record) => Some(record.clone()),
+            Step::Land(at) => s.messages.get(*at).cloned(),
+            _ => None,
+        };
+        if let Some(named) = named {
+            let others = |st: &State| -> Vec<Held> {
+                st.logs.values().flatten().filter(|held| held.record != named).cloned().collect()
+            };
+            next.moved_another |= others(s) != others(&next);
+        }
+        // EG3-3, S-COMMIT-04: a create or spawn onto an id another record holds "is refused as a typed conflict ... and leaves
+        // every record untouched".
+        let onto_existing = match &step {
+            Step::Open(root) => Self::exists(s, &(Set::Parent, root.clone())),
+            Step::Spawn { parent, part, .. } => {
+                Self::exists(s, &(Set::Parent, parent.clone()))
+                    && self.child_id(parent, part).is_some_and(|id| Self::exists(s, &(Set::Child, id)))
+            }
+            _ => false,
+        };
+        next.touched_an_existing_id |= onto_existing && next.logs != s.logs;
         // S-COMMIT-04: a move that would give a record a value another record already holds is refused, and leaves every record
         // untouched. What holds a value is read from every log, not from the registry.
         if let Step::Spawn { value, .. } = step {
@@ -296,7 +336,9 @@ impl EntityGroups {
             Step::Open(root) => {
                 let record = (Set::Parent, root);
                 if Self::exists(s, &record) {
-                    return None;
+                    // EG3-3: a create onto an existing id is a step, refused as a typed conflict, and writes nothing.
+                    next.refused_a_held_id = true;
+                    return Some(next);
                 }
                 let actor = self.door(&record);
                 next.opened.push(record.1.clone());
@@ -312,7 +354,9 @@ impl EntityGroups {
                 let id = self.child_id(&parent, &part)?;
                 let record = (Set::Child, id.clone());
                 if s.logs.get(&actor).is_some_and(|log| log.iter().any(|held| held.record == record)) {
-                    return None;
+                    // EG3-3: a spawn onto an existing id is a step, refused as a typed conflict, and writes nothing.
+                    next.refused_a_held_id = true;
+                    return Some(next);
                 }
                 // The value goes through its registry first, and a conflict names who holds it to one who may read it.
                 if let Some(by) = s.registry.get(&value) {
@@ -346,7 +390,12 @@ impl EntityGroups {
                 let record = next.messages.remove(at);
                 let actor = self.sent_to(&record);
                 if !Self::moved(&mut next, &actor, &record) {
-                    next.missed = true;
+                    // EG3-5: a message to an id nobody made is refused as not found where it lands, as a request is.
+                    if Self::exists(s, &record) {
+                        next.missed = true;
+                    } else {
+                        next.message_refused_not_found = true;
+                    }
                 }
                 next.turns = s.turns;
             }
@@ -369,7 +418,8 @@ impl Small for EntityGroups {
             name: size.into(),
             turns: 4,
             roots: &["a", "a.b", "ab"],
-            parts: &["x", "b.x"],
+            // `y` beside `x`, so a parent can make two children and one value given twice inside a group can show (EG3-4).
+            parts: &["x", "y", "b.x"],
             values: 2,
         };
         let mut chosen = match size {

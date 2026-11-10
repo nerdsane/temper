@@ -26,6 +26,13 @@ fn at_most_one_sweep_a_window(_: &Upload, s: &State) -> bool {
     !s.swept_early
 }
 
+/// UR3-1 (plant round 3), S-READ-08: the sweep runs "at most once per window", read off a ghost of when each sweep ran, set in
+/// `next_state` from the clock. `at_most_one_sweep_a_window` reads `swept_early`, which the sweep's step sets from the same
+/// `last_sweep` its guard reads, so a sweep that keeps that time wrong (its cutoff, say) passes it and fails this.
+fn no_two_sweeps_in_one_window(_: &Upload, s: &State) -> bool {
+    !s.two_sweeps_in_a_window
+}
+
 fn bytes_no_commit_names_are_never_read(_: &Upload, s: &State) -> bool {
     !s.gave_unnamed_bytes
 }
@@ -80,6 +87,7 @@ pub fn all() -> Vec<Property<Upload>> {
         Property::always("named_bytes_stay_readable", named_bytes_stay_readable),
         Property::always("what_stands_under_a_name_has_a_commit", what_stands_under_a_name_has_a_commit),
         Property::always("at_most_one_sweep_a_window", at_most_one_sweep_a_window),
+        Property::always("no_two_sweeps_in_one_window", no_two_sweeps_in_one_window),
         Property::always("bytes_no_commit_names_are_never_read", bytes_no_commit_names_are_never_read),
         Property::always("a_committed_upload_can_be_read", a_committed_upload_can_be_read),
         Property::always("one_key_names_one_thing", one_key_names_one_thing),

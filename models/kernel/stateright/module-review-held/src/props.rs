@@ -53,6 +53,8 @@ fn a_bundle_no_reviewer_answered_is_refused_with_a_typed_reason(_: &ModuleReview
     })
 }
 
+/// S-VERIFY-01, S-WORK-07: an admission's end is the starting holder's. The ghost is set from the run's own word for its holder
+/// and, since MR-R3-3, from the journaled start too, so a run that takes the new holder's epoch at a crash is seen.
 fn an_admission_ends_under_the_holder_that_began_it(_: &ModuleReview, s: &State) -> bool {
     !s.ended_under_another_holder
 }
@@ -86,6 +88,35 @@ fn a_proposal_ends_unknown_only_once_its_holder_changed(_: &ModuleReview, s: &St
     !s.unknown_under_its_own_holder
 }
 
+/// MR-R3-1, S-VERIFY-08 and S-VERIFY-01: once this holder's run has an answer of each module, a deadline's silence included, and
+/// no ask in flight, it can end with a verdict. Read through `next_state`, as `board-held`'s "no gap" is, so a run that takes a
+/// silence for no answer and asks again for ever, which is never at rest and so passes `at_rest_every_proposal_has_ended`, fails
+/// here.
+fn a_fully_heard_admission_can_end(m: &ModuleReview, s: &State) -> bool {
+    s.proposals.iter().enumerate().all(|(p, one)| {
+        let Some(attempt) = &one.attempt else { return true };
+        let ready = one.standing == Standing::Started(attempt.life)
+            && attempt.life == s.life
+            && attempt.heard.iter().all(Option::is_some)
+            && attempt.asking.iter().all(Option::is_none);
+        !ready
+            || <ModuleReview as stateright::Model>::next_state(m, s, Step::End(p as u8))
+                .is_some_and(|t| matches!(t.proposals[p].standing, Standing::Judged(_)))
+    })
+}
+
+/// MR-R3-2, S-VERIFY-01: only a start with no end is journaled unknown. A proposal whose admission never began has had no
+/// admission run, and a bundle is refused only for a false or unproven claim or a failed gate step.
+fn a_proposal_ends_unknown_only_from_a_start(_: &ModuleReview, s: &State) -> bool {
+    !s.unknown_with_no_start
+}
+
+/// MR-R3-4, S-VERIFY-08 ("each answer is stored ... under the reviewer's version") with decision 157's reading (an answer counts
+/// under the reviewer version it was asked of).
+fn each_answer_is_stored_under_the_version_it_was_asked_of(_: &ModuleReview, s: &State) -> bool {
+    !s.answer_stored_off_its_ask
+}
+
 pub fn all() -> Vec<Property<ModuleReview>> {
     vec![
         Property::always("an_admitted_bundle_has_a_pass_on_each_module", an_admitted_bundle_has_a_pass_on_each_module),
@@ -106,6 +137,12 @@ pub fn all() -> Vec<Property<ModuleReview>> {
             a_readmission_refuses_what_the_new_verifiers_steps_refuse,
         ),
         Property::always("a_proposal_ends_unknown_only_once_its_holder_changed", a_proposal_ends_unknown_only_once_its_holder_changed),
+        Property::always("a_fully_heard_admission_can_end", a_fully_heard_admission_can_end),
+        Property::always("a_proposal_ends_unknown_only_from_a_start", a_proposal_ends_unknown_only_from_a_start),
+        Property::always(
+            "each_answer_is_stored_under_the_version_it_was_asked_of",
+            each_answer_is_stored_under_the_version_it_was_asked_of,
+        ),
         Property::sometimes("a_bundle_with_modules_is_admitted", |_: &ModuleReview, s: &State| {
             records(s).any(|(_, record)| record.verdict == Verdict::Admitted)
         }),
