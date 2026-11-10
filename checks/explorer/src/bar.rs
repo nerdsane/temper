@@ -322,6 +322,9 @@ pub fn run(shape: &str, rule: &str, tool: &str, threads: usize) -> Result<(), St
         "registry" => on(Registry, &counts, rule, tool, threads),
         "seats" => on(Seats, &counts, rule, tool, threads),
         "calls" => on(Calls { journal_only: true }, &counts, rule, tool, threads),
+        // The same machine with no sentence on a refused send: each makes the claim, and the report keeps one run of it
+        // for each action, where with sentences it keeps every one. Stateright keeps none, so this is the like for like.
+        "calls-plain" => on(Calls { journal_only: false }, &counts, rule, tool, threads),
         "shop" => on(on_step(Shop), &counts, rule, tool, threads),
         "carried" => on(on_step(Carried), &counts, rule, tool, threads),
         "heard" => on(on_step(Heard), &counts, rule, tool, threads),
@@ -455,6 +458,7 @@ pub fn phases(shape: &str, rule: &str, renaming: bool) -> Result<(), String> {
         "registry" => phases_of(Registry, &counts, rule, shortcut),
         "seats" => phases_of(Seats, &counts, rule, shortcut),
         "calls" => phases_of(Calls { journal_only: true }, &counts, rule, shortcut),
+        "calls-plain" => phases_of(Calls { journal_only: false }, &counts, rule, shortcut),
         "shop" => phases_of(on_step(Shop), &counts, rule, shortcut),
         "carried" => phases_of(on_step(Carried), &counts, rule, shortcut),
         "heard" => phases_of(on_step(Heard), &counts, rule, shortcut),
