@@ -1,24 +1,23 @@
 //! The door's one call function as a calling module sees it (S-MODULE-01, S-MODULE-02, S-MODULE-11): one form for every
-//! calling module, which the kernel gives it, with only its destinations taken from its contract.
-//!
-//! ```text
-//! variant door-destination { <each destination its contract declares, in order> }
-//! variant door-method { get, head, post, put, patch, delete }
-//! record door-request { destination: door-destination, method: door-method, path: string,
-//!                       headers: list<tuple<string, string>>, body: string }
-//! record door-answer { status: u64, body: string }
-//! variant door-reply { answered(door-answer), failed(u64), refused, unknown }
-//! import door-call: func(request: door-request) -> door-reply;
-//! ```
-//!
-//! Admission generates this for each calling module, and a component whose `door-call` is of any other form is refused
-//! when a node loads it, so the host's function only ever reads what the module could say.
+//! calling module, which the kernel gives it, with only its destinations taken from its contract. Admission generates it
+//! for each calling module, and a component whose `door-call` is of any other form is refused when a node loads it, so the
+//! host's function only ever reads what the module could say.
+
+// The form, in the interface language rustc's linker reads:
+//
+//   variant door-destination { <each destination its contract declares, in order> }
+//   variant door-method { get, head, post, put, patch, delete }
+//   record door-request { destination: door-destination, method: door-method, path: string,
+//                         headers: list<tuple<string, string>>, body: string }
+//   record door-answer { status: u64, body: string }
+//   variant door-reply { answered(door-answer), failed(u64), refused, unknown }
+//   import door-call: func(request: door-request) -> door-reply;
 
 use temper_ir::kinds::module::ModuleForm;
 use temper_ir::values::Name;
 use temper_kernel::module_call::{DoorMethod, DoorReply, DoorRequest};
 use wasmtime::Engine;
-use wasmtime::component::types::{ComponentFunc, ComponentItem, Type};
+use wasmtime::component::types::{ComponentFunc, ComponentItem, List, Record, Tuple, Type, Variant};
 use wasmtime::component::{Component, Val};
 
 use crate::imports::DOOR_CALL;
@@ -40,9 +39,60 @@ fn method_label(method: DoorMethod) -> String {
     method.word().to_ascii_lowercase()
 }
 
+/// What the door's form reads of one of a component's types: the parts it is made of, and anything else as no part of it.
+/// Each of the engine's cases is named, so one it gains is no part of the form until this names it.
+enum Part<'a> {
+    Text,
+    Unsigned,
+    List(&'a List),
+    Record(&'a Record),
+    Tuple(&'a Tuple),
+    Variant(&'a Variant),
+    NotOfTheForm,
+}
+
+fn part_of(ty: &Type) -> Part<'_> {
+    match ty {
+        Type::String => Part::Text,
+        Type::U64 => Part::Unsigned,
+        Type::List(list) => Part::List(list),
+        Type::Record(record) => Part::Record(record),
+        Type::Tuple(tuple) => Part::Tuple(tuple),
+        Type::Variant(variant) => Part::Variant(variant),
+        Type::Bool
+        | Type::S8
+        | Type::U8
+        | Type::S16
+        | Type::U16
+        | Type::S32
+        | Type::U32
+        | Type::S64
+        | Type::Float32
+        | Type::Float64
+        | Type::Char
+        | Type::Enum(_)
+        | Type::Option(_)
+        | Type::Result(_)
+        | Type::Flags(_)
+        | Type::Own(_)
+        | Type::Borrow(_)
+        | Type::Future(_)
+        | Type::Stream(_)
+        | Type::ErrorContext => Part::NotOfTheForm,
+    }
+}
+
+fn is_text(ty: &Type) -> bool {
+    matches!(part_of(ty), Part::Text)
+}
+
+fn is_unsigned(ty: &Type) -> bool {
+    matches!(part_of(ty), Part::Unsigned)
+}
+
 /// Is this variant's cases these labels, in order, none with a payload?
 fn is_named_cases(ty: &Type, labels: &[String]) -> bool {
-    let Type::Variant(variant) = ty else {
+    let Part::Variant(variant) = part_of(ty) else {
         return false;
     };
     let mut cases = variant.cases();
@@ -56,7 +106,7 @@ fn is_named_cases(ty: &Type, labels: &[String]) -> bool {
 
 /// Is this a record of these fields, in order, each of the type `of` says a field of its name is?
 fn is_record(ty: &Type, fields: &[&str], of: impl Fn(&str, &Type) -> bool) -> bool {
-    let Type::Record(record) = ty else {
+    let Part::Record(record) = part_of(ty) else {
         return false;
     };
     let mut held = record.fields();
@@ -67,17 +117,16 @@ fn is_record(ty: &Type, fields: &[&str], of: impl Fn(&str, &Type) -> bool) -> bo
 }
 
 fn is_string_pairs(ty: &Type) -> bool {
-    let Type::List(list) = ty else {
+    let Part::List(list) = part_of(ty) else {
         return false;
     };
-    let Type::Tuple(pair) = list.ty() else {
+    let item = list.ty();
+    let Part::Tuple(pair) = part_of(&item) else {
         return false;
     };
     let mut types = pair.types();
-    matches!(
-        (types.next(), types.next(), types.next()),
-        (Some(Type::String), Some(Type::String), None)
-    )
+    let both = types.next().is_some_and(|one| is_text(&one)) && types.next().is_some_and(|other| is_text(&other));
+    both && types.next().is_none()
 }
 
 fn is_request(ty: &Type, destinations: &[String]) -> bool {
@@ -89,13 +138,13 @@ fn is_request(ty: &Type, destinations: &[String]) -> bool {
             DESTINATION => is_named_cases(field, destinations),
             METHOD => is_named_cases(field, &methods),
             HEADERS => is_string_pairs(field),
-            _ => matches!(field, Type::String),
+            _ => is_text(field),
         },
     )
 }
 
 fn is_reply(ty: &Type) -> bool {
-    let Type::Variant(variant) = ty else {
+    let Part::Variant(variant) = part_of(ty) else {
         return false;
     };
     let mut cases = variant.cases();
@@ -104,12 +153,12 @@ fn is_reply(ty: &Type) -> bool {
         case.name == ANSWERED
             && case.ty.as_ref().is_some_and(|answer| {
                 is_record(answer, &[STATUS, BODY], |name, field| match name {
-                    STATUS => matches!(field, Type::U64),
-                    _ => matches!(field, Type::String),
+                    STATUS => is_unsigned(field),
+                    _ => is_text(field),
                 })
             })
     });
-    let failed = next().is_some_and(|case| case.name == FAILED && matches!(case.ty, Some(Type::U64)));
+    let failed = next().is_some_and(|case| case.name == FAILED && case.ty.as_ref().is_some_and(is_unsigned));
     let refused = next().is_some_and(|case| case.name == REFUSED && case.ty.is_none());
     let unknown = next().is_some_and(|case| case.name == UNKNOWN && case.ty.is_none());
     answered && failed && refused && unknown && next().is_none()

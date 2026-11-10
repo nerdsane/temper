@@ -196,7 +196,7 @@ fn door_call<'a>(
     mut call: StoreContextMut<'a, CallState>,
     parameters: &'a [Val],
     results: &'a mut [Val],
-) -> Box<dyn Future<Output = wasmtime::Result<()>> + Send + 'a> {
+) -> Box<dyn Future<Output = Result<(), wasmtime::Error>> + Send + 'a> {
     Box::new(async move {
         let left = call.get_fuel().unwrap_or(0);
         let Some(runs) = call.data_mut().door.as_mut() else {
