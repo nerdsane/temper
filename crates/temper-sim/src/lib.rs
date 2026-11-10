@@ -1798,6 +1798,11 @@ impl<M: MakesMachine> Sim<M> {
             if !engine.is_some_and(|engine| engine.node().process() == process) {
                 return Ok(None);
             }
+            // A scenario that says each listing fails drops each ask of it, the door's asks again too.
+            if self.options.listings_fail && self.cluster.unanswered(id) {
+                self.take(Step::Drop(id), scenario)?;
+                continue;
+            }
             self.scheduled_step(scenario)?;
         }
         Err(self.failure(format!("a listing was still out after {DRIVE_STEPS} steps")))
