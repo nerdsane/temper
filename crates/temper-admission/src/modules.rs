@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 
 use temper_check::gate::ModuleTools;
 use temper_io::{make_directories, run_verus_driver, run_with_input, write_text};
+use temper_ir::hash::Hash;
 use temper_ir::kinds::expr::{BinaryOp, Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::limits::{Count, MODULE_FLAT_PARAMETERS, MODULE_TOOL_SAID_CHARACTERS};
@@ -1146,7 +1147,7 @@ impl ModuleTools for ModuleBuilder {
         let finished = run_with_input(&tools.module_compile, &args, "")
             .map_err(|failure| format!("the module compiler could not run: {}", could_not(failure)))?;
         let hash = finished.output.trim().to_string();
-        let is_a_hash = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
+        let is_a_hash = Hash::of_hex(&hash).is_some();
         if finished.code != Some(0) || !is_a_hash {
             return Err(format!(
                 "the module compiler did not compile it: {}",

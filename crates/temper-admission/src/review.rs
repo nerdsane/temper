@@ -9,6 +9,7 @@
 
 use temper_check::checker::hash::sha256;
 use temper_check::gate::{ReviewAsk, Reviewer};
+use temper_ir::hash::Hash;
 use temper_ir::verdict_record::ReviewAnswer;
 
 /// What a verdict says of who answered, so no one reads it as a review.
@@ -35,8 +36,8 @@ impl StandInReviewer {
     /// The stand-in that also passes each source this text names: one sha256 in lowercase hex on each line, and nothing
     /// else, so a line that is no hash refuses the whole list.
     pub fn also_passing(text: &str) -> Result<Self, NotAList> {
-        let is_a_hash =
-            |line: &&str| line.len() == 64 && line.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+        // A sha256 in hex, as `Hash::hex` writes one: lowercase and whole.
+        let is_a_hash = |line: &&str| Hash::of_hex(line).is_some_and(|hash| hash.hex() == *line);
         let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
         if lines.is_empty() || !lines.iter().all(is_a_hash) {
             return Err(NotAList);
