@@ -862,7 +862,15 @@ impl Audit {
                 state.log
             ))?;
         }
-        // Taken out for one commit, for a red: a file's rows are not held to its owner's.
+        if self.opaque {
+            let rows = self.rows_at.get(slot).and_then(|r| r.get(&seq));
+            if rows != Some(&state.rows) {
+                self.reject(format!(
+                    "TXID {txid}'s rows hash to {:x}, and its owner's to {rows:x?} at commit {seq}",
+                    state.rows
+                ))?;
+            }
+        }
         let reported = self.reported.get(&(slot.clone(), txid)).copied();
         if reported != Some(seq) {
             self.reject(format!(
