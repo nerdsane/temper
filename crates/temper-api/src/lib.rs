@@ -42,7 +42,7 @@ use temper_ir::hash::{bundle_hash, sha256};
 use temper_ir::json::{Json, field_to_json, from_json, to_json};
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
-use temper_ir::kinds::principal::Principal;
+use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{
     Bytes, Count, DEPLOY_ANSWER_ASK_AGAIN, DEPLOY_ANSWER_ASKS, DepthLeft, IDEMPOTENCY_KEY, Limit,
     MOVES_ONE_AUTHORIZE_ASKS, PROPOSALS_OF_ONE_REQUEST, RECURSION, REQUEST_BODY,
@@ -58,7 +58,7 @@ use temper_kernel::chain::{CommitRange, HeadNamed, Link, links_from_reply};
 use temper_kernel::claims::{ClaimedMove, TaskStep, actor_at_the_door, created_id};
 use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPosition, RefusedFor};
 use temper_kernel::control::{
-    AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest, GrantAsked,
+    AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest, Grant, GrantAsked,
 };
 use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::history::{
@@ -415,6 +415,9 @@ enum At {
         bundle: Vec<u8>,
         check_only: bool,
         wait_ms: Option<u64>,
+    },
+    OwnersOfProposal {
+        proposing: Box<Proposing>,
     },
     PointerOfProposal {
         proposing: Box<Proposing>,
@@ -1638,24 +1641,16 @@ impl Api {
                 check_only,
                 wait_ms,
             } => {
-                let Some(log) = caller.tenant_log().map(str::to_owned) else {
-                    return not_allowed();
-                };
-                let asked = PlatformRequest {
-                    key: 0,
-                    action: PlatformAction::ReadAppToChange,
-                    input: vec![(field::APP.to_owned(), app_value(app))],
-                    principal: caller.principal.clone(),
-                    verified_under: caller.verified_under,
-                };
+                // Who may change the app is who owns it now, which its control actor's log says and the platform log
+                // doesn't (S-POLICY-09), so the control actor decides it on the proposal and the deploy.
                 let at = At::AppToChange {
-                    principal: caller.principal,
+                    principal: caller.principal.clone(),
                     key,
                     bundle,
                     check_only,
                     wait_ms,
                 };
-                Self::ask_log(&log, &asked, at)
+                Self::ask_its_log(&caller, app, at)
             }
             Job::Move {
                 app,
@@ -1819,6 +1814,7 @@ impl Api {
                 check_only,
                 wait_ms,
             } => Self::heard_app_to_change(platform_reply(reply), principal, key, bundle, check_only, wait_ms),
+            At::OwnersOfProposal { proposing } => Self::heard_owners_of_proposal(control_reply(reply), proposing),
             At::PointerOfProposal { proposing } => Self::heard_pointer_of_proposal(control_reply(reply), proposing),
             At::Proposed { proposing } => Self::heard_proposed(control_reply(reply), proposing),
             At::EndingAdmission { proposing } => Self::heard_admission(control_reply(reply), proposing),
@@ -2054,11 +2050,30 @@ impl Api {
         let control = proposing.control.clone();
         Self::ask_control(
             &control,
-            &ControlRequest::Pointer,
-            At::PointerOfProposal {
+            &ControlRequest::Grants,
+            At::OwnersOfProposal {
                 proposing: Box::new(proposing),
             },
         )
+    }
+
+    /// Only an owner now may propose or check, or an agent for one: who holds an ownership grant on the app's control
+    /// actor's log (S-POLICY-09), and never whoever made the app, if that is no longer so.
+    fn heard_owners_of_proposal(reply: Option<ControlReply>, proposing: Box<Proposing>) -> Turn {
+        let Some(ControlReply::Grants { grants, .. }) = reply else {
+            return done(unavailable());
+        };
+        let person = match proposing.principal.kind() {
+            CallerKind::Person => Some(proposing.principal.id()),
+            CallerKind::AgentForPerson => proposing.principal.acting_for(),
+            CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => None,
+        };
+        let owns = |grant: &Grant| grant.gives == Grantable::Ownership && Some(&grant.holder) == person;
+        if !grants.iter().any(owns) {
+            return not_allowed();
+        }
+        let control = proposing.control.clone();
+        Self::ask_control(&control, &ControlRequest::Pointer, At::PointerOfProposal { proposing })
     }
 
     /// Nothing is deployed at position zero, since a deploy follows its proposal in the log. A new version over what

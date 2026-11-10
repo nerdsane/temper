@@ -1070,7 +1070,7 @@ impl<G: FindsTables> Control<'_, G> {
         key: &str,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
-        if !may_change_the_app(principal) {
+        if !self.may_change(principal) {
             return Ok(ControlReply::Refused {
                 reason: ControlRefusal::Caller,
             });
@@ -1146,7 +1146,7 @@ impl<G: FindsTables> Control<'_, G> {
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
         let refused = |reason| Ok(ControlReply::Refused { reason });
-        if !may_change_the_app(principal) {
+        if !self.may_change(principal) {
             return refused(ControlRefusal::Caller);
         }
         let Some(typed_key) = CallerKey::parse(key) else {
@@ -1190,6 +1190,24 @@ impl<G: FindsTables> Control<'_, G> {
     /// Is this caller a current owner? A person, and only by a grant this log holds (S-POLICY-05, S-POLICY-09).
     fn is_owner(&self, principal: &Principal) -> bool {
         principal.kind() == CallerKind::Person && owners_in(&self.log.commits).contains(principal.id())
+    }
+
+    /// Who may propose or deploy: an owner now, as an ownership grant on this log names one, or an agent for one
+    /// (S-POLICY-09, S-EVOLVE-01), and never whoever made the app if that is no longer so. A log no owner was ever
+    /// recorded on, as a node's own scenarios run it, takes any person, as before owners were.
+    fn may_change(&self, principal: &Principal) -> bool {
+        let held = Held::of(&self.log.commits);
+        let ever_owned = held.grants.iter().any(|one| one.gives == Grantable::Ownership) || !held.erased.is_empty();
+        if !ever_owned {
+            return may_change_the_app(principal);
+        }
+        let person = match principal.kind() {
+            CallerKind::Person => Some(principal.id()),
+            CallerKind::AgentForPerson => principal.acting_for(),
+            CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => None,
+        };
+        let owners = owners_in(&self.log.commits);
+        person.is_some_and(|person| owners.contains(person) && !held.erased.contains(person))
     }
 
     fn is_erased(&self, person: &OpaqueId) -> bool {
