@@ -26,10 +26,10 @@ type Result<T = ()> = std::result::Result<T, String>;
 pub enum IoId {
     Core(RequestId),
     Storage(RequestId),
-    /// Wake entries and the scan, which only an `Engine` sends and hears.
-    Timers(RequestId),
     /// A lookup. The layer above this one reads its response, and it never reaches this node.
     Messaging(RequestId),
+    /// Wake entries and the scan, which only an `Engine` sends and hears.
+    Timers(RequestId),
     /// A read a node's door makes of the bucket, with no actor behind it. Whatever asked reads its response.
     Door(RequestId),
 }
@@ -163,6 +163,10 @@ impl Node {
     pub const fn process(&self) -> Process {
         self.ownership.process()
     }
+    /// The actor types this node's leases list from now on.
+    pub fn set_actor_types(&mut self, types: Vec<String>) {
+        self.ownership.set_actor_types(types);
+    }
     #[must_use]
     pub const fn ownership(&self) -> &Ownership {
         &self.ownership
@@ -216,9 +220,9 @@ impl Node {
             Input::Completed(IoId::Storage(id), r) => {
                 vec![Work::Storage(StorageEvent::Completed(id, r))]
             }
+            Input::Completed(IoId::Messaging(_) | IoId::Door(_), _) => vec![],
             // An `Engine` hands these to its Timers core, so they never come this far.
             Input::Completed(IoId::Timers(_), _) => vec![],
-            Input::Completed(IoId::Messaging(_) | IoId::Door(_), _) => vec![],
             Input::Installed {
                 activation,
                 reused,

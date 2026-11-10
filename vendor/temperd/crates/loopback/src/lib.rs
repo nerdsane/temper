@@ -36,8 +36,40 @@ pub struct Store {
     bucket: Arc<Mutex<MemoryBucket>>,
     log: Arc<Mutex<Vec<Logged>>>,
     hold_files: Arc<Option<watch::Sender<bool>>>,
+    delays: Arc<Mutex<Vec<Delay>>>,
+}
+/// How long the server takes over the requests this matches.
+#[derive(Clone, Debug)]
+struct Delay {
+    method: Option<&'static str>,
+    key_part: String,
+    ms: u64,
 }
 impl Store {
+    /// Requests of this method, or of any if `None`, whose key holds `key_part` wait this long
+    /// before anything happens to them. The first delay that matches counts.
+    pub fn delay(&self, method: Option<&'static str>, key_part: &str, ms: u64) {
+        self.delays.lock().unwrap().push(Delay {
+            method,
+            key_part: key_part.to_owned(),
+            ms,
+        });
+    }
+    pub fn no_delays(&self) {
+        self.delays.lock().unwrap().clear();
+    }
+    async fn wait_out_delay(&self, method: &str, key: &str) {
+        let ms = self
+            .delays
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|d| d.method.is_none_or(|m| m == method) && key.contains(&d.key_part))
+            .map_or(0, |d| d.ms);
+        if ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        }
+    }
     /// A store that can hold back uploads of an actor's files.
     #[must_use]
     pub fn holding() -> Self {
@@ -112,6 +144,7 @@ fn failure(status: StatusCode, code: &str) -> HttpResponse {
 }
 
 async fn read(State(store): State<Store>, Path((_, key)): Path<(String, String)>) -> HttpResponse {
+    store.wait_out_delay("GET", &key).await;
     store.note("GET", &key);
     let result = store.execute(&Operation::get(key));
     match result {
@@ -127,6 +160,7 @@ async fn write(
     body: Bytes,
 ) -> HttpResponse {
     store.wait_for_files(&key).await;
+    store.wait_out_delay("PUT", &key).await;
     store.note("PUT", &key);
     let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
     let condition = match (header("if-none-match"), header("if-match")) {
@@ -149,6 +183,7 @@ async fn remove(
     State(store): State<Store>,
     Path((_, key)): Path<(String, String)>,
 ) -> HttpResponse {
+    store.wait_out_delay("DELETE", &key).await;
     store.note("DELETE", &key);
     let result = store.execute(&Operation::delete(key));
     match result {
@@ -165,6 +200,7 @@ async fn list(
     assert_eq!(query.get("list-type").map(String::as_str), Some("2"));
     let prefix = query.get("prefix").cloned().unwrap_or_default();
     let token = query.get("continuation-token").cloned();
+    store.wait_out_delay("LIST", &prefix).await;
     store.note("LIST", &prefix);
     let result = store.execute(&Operation::list(prefix, token));
     let Response::Listed { keys, next } = result else {

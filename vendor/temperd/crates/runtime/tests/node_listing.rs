@@ -22,7 +22,7 @@ impl Actor for Echo {
     async fn activate(_: &(), _: &mut Ctx) -> Result<Self, String> {
         Ok(Self)
     }
-    async fn handle(&mut self, message: Vec<u8>, _: &mut Ctx) -> Result<Vec<u8>, String> {
+    async fn handle(&mut self, _: &(), message: Vec<u8>, _: &mut Ctx) -> Result<Vec<u8>, String> {
         Ok(message)
     }
 }

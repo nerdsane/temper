@@ -1,11 +1,10 @@
 //! What the simulator does for Messaging: the steps a schedule takes, and an audit of what each
 //! sender saw, which reads no state of the Messaging core.
-use super::exec::{self, Op};
+use super::exec::{self, Op, SimActor};
 use super::{Cluster, Harm, Runner};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use temperd_execution::RefuseReason;
-use temperd_execution::actor::Actor;
 use temperd_execution::engine::{Input as EngineInput, Output as EngineOutput, Work};
 use temperd_messaging::router::{Input, Output};
 use temperd_messaging::wire::answer;
@@ -97,6 +96,31 @@ impl Measures {
     }
 }
 
+/// How a message ended at its sender, for a type that writes no programs, whose node's owner has to
+/// do something about it. Execution and the core know nothing of what comes next.
+#[derive(Clone, Debug)]
+pub struct End {
+    /// The process that heard, which is on its node still when this is read after its step.
+    pub process: Process,
+    pub what: Ending,
+}
+/// See [`End`].
+#[derive(Clone, Debug)]
+pub enum Ending {
+    /// A message code on the node sent, under the ID `Step::Send` gave it.
+    Call {
+        id: u64,
+        result: Result<Vec<u8>, SendError>,
+    },
+    /// A message a handler sent, under the ID its `Outgoing` gave it.
+    Delivery {
+        from: String,
+        id: u64,
+        kept: Option<Vec<u8>>,
+        result: Result<Vec<u8>, SendError>,
+    },
+}
+
 /// What one sender saw of one message.
 #[derive(Clone, Debug)]
 pub struct Sent {
@@ -110,6 +134,10 @@ pub struct Sent {
     pub proofs: u32,
     /// Refusals only time can help with, which a budget pays for.
     pub waits: u32,
+    /// Each refusal Execution gave it, in order.
+    pub refusals: Vec<RefuseReason>,
+    /// Each refusal that came back to its sender over the network, in order.
+    pub heard: Vec<RefuseReason>,
     /// Where its attempts went, by the node that read them.
     pub nodes: BTreeSet<u64>,
     /// It ended, in the way the sender heard.
@@ -131,6 +159,8 @@ pub struct SendAudit {
     pub measures: Measures,
     /// Frames as nodes read them, for a schedule to compare with what ran.
     pub read_order: Vec<(u64, u64)>,
+    /// Wakes that went through a router and ended, each way.
+    pub wakes_ended: u64,
 }
 impl SendAudit {
     fn add(&mut self, id: u64, sent: Sent) {
@@ -149,6 +179,8 @@ impl SendAudit {
                 transmits: 0,
                 proofs: 0,
                 waits: 0,
+                refusals: vec![],
+                heard: vec![],
                 nodes: BTreeSet::new(),
                 result: None,
                 sender_died: false,
@@ -173,7 +205,7 @@ impl SendAudit {
     }
 }
 
-impl<A: Actor> Cluster<A> {
+impl<A: SimActor> Cluster<A> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn send(
         &mut self,
@@ -206,6 +238,8 @@ impl<A: Actor> Cluster<A> {
                 transmits: 0,
                 proofs: 0,
                 waits: 0,
+                refusals: vec![],
+                heard: vec![],
                 nodes: BTreeSet::new(),
                 result: None,
                 sender_died: false,
@@ -216,7 +250,7 @@ impl<A: Actor> Cluster<A> {
             Input::Send {
                 call: id,
                 actor,
-                body: exec::program_body(id, program),
+                body: A::program_body(id, program),
                 limit_ms,
                 wait_ms,
                 has_caller,
@@ -261,7 +295,7 @@ impl<A: Actor> Cluster<A> {
                     h.exec.names.insert(message.id, message.id);
                 }
                 Output::Received(message) => {
-                    let (id, program) = exec::read_body(&message.body)?;
+                    let (id, program) = A::read_program(&message.body)?;
                     let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
                     h.exec.names.insert(message.id, id);
                     let at = self.trace.len();
@@ -288,10 +322,43 @@ impl<A: Actor> Cluster<A> {
                             .insert("an answer was lost with its connection");
                     }
                 }
-                Output::Finish { call, result } => self.finished(call, result)?,
+                Output::Finish { call, result } => {
+                    if !A::WRITES_PROGRAMS {
+                        let process = self.process_of(node)?;
+                        self.ends.push(End {
+                            process,
+                            what: Ending::Call {
+                                id: call,
+                                result: result.clone(),
+                            },
+                        });
+                    }
+                    self.finished(call, result)?;
+                }
                 Output::DeliveryEnded {
-                    message, result, ..
-                } => self.finished(message, result)?,
+                    from,
+                    message,
+                    kept,
+                    result,
+                } => {
+                    if !A::WRITES_PROGRAMS {
+                        let process = self.process_of(node)?;
+                        self.ends.push(End {
+                            process,
+                            what: Ending::Delivery {
+                                from,
+                                id: message,
+                                kept: kept.clone(),
+                                result: result.clone(),
+                            },
+                        });
+                    }
+                    if let Some(kept) = kept {
+                        self.kept_back.push((message, kept));
+                    }
+                    self.finished(message, result)?;
+                }
+                Output::WakeEnded { result, .. } => self.wake_ended(&result),
             }
         }
         self.check_limits(node, &gone)
@@ -314,7 +381,7 @@ impl<A: Actor> Cluster<A> {
         let message = temperd_execution::Message {
             id: DIRECT | id,
             actor,
-            body: exec::program_body(id, program),
+            body: A::program_body(id, program),
             limit_ms: None,
             may_wait_for_room: true,
         };
@@ -390,6 +457,16 @@ impl<A: Actor> Cluster<A> {
             _ => Ok(()),
         }
     }
+    /// A wake promises nothing, so it reaches no sender's audit. The timer audit checks what it
+    /// is for, which is that every timer fires.
+    fn wake_ended(&mut self, result: &Result<Vec<u8>, SendError>) {
+        self.sends.wakes_ended += 1;
+        self.coverage.insert(match result {
+            Ok(_) => "a wake sent through the router reached its actor",
+            Err(SendError::NeverRan(_)) => "a wake sent through the router was refused",
+            Err(_) => "a wake sent through the router was lost",
+        });
+    }
     /// One wire ID for each message, and a new attempt only after a proof that the last one failed.
     fn transmitted(
         &mut self,
@@ -407,12 +484,13 @@ impl<A: Actor> Cluster<A> {
             Some(temperd_messaging::wire::envelope::Kind::Body(body)) => body,
             // A wake is no client's message. Nobody hears how it ends, so this audit has nothing to read.
             Some(temperd_messaging::wire::envelope::Kind::Wake(_)) => {
+                self.coverage.insert("a wake crossed the network");
                 self.coverage.insert("a wake crossed to another node");
                 return Ok(());
             }
             None => return Err("a frame with no body".into()),
         };
-        let (id, _) = exec::read_body(body)?;
+        let (id, _) = A::read_program(body)?;
         if let Some(other) = self.sends.wires.insert(wire, id)
             && other != id
         {
@@ -469,7 +547,7 @@ impl<A: Actor> Cluster<A> {
             Ok(body) => {
                 self.sends.ok += 1;
                 self.coverage.insert("a sender got a reply");
-                let view = exec::read_reply(body)?;
+                let view = A::read_reply(body)?.view;
                 let released = call
                     .and_then(super::audit::Call::reply)
                     .map(<[u64]>::to_vec);
@@ -529,7 +607,10 @@ impl<A: Actor> Cluster<A> {
                     ));
                 }
                 if let NeverRan::Refused(
-                    RefuseReason::Fenced | RefuseReason::ShuttingDown | RefuseReason::Overloaded,
+                    RefuseReason::Fenced
+                    | RefuseReason::ShuttingDown
+                    | RefuseReason::Overloaded
+                    | RefuseReason::WrongRelease,
                 ) = why
                     && has_caller
                     && !helper
@@ -710,12 +791,14 @@ impl<A: Actor> Cluster<A> {
         if let (Some(id), Some(reason)) = (id, &refused) {
             if let Some(sent) = self.sends.sent.get_mut(&id) {
                 sent.proofs += 1;
+                sent.heard.push(reason.clone());
                 if matches!(
                     reason,
                     RefuseReason::Fenced
                         | RefuseReason::ShuttingDown
                         | RefuseReason::Overloaded
                         | RefuseReason::MailboxFull
+                        | RefuseReason::WrongRelease
                 ) {
                     sent.waits += 1;
                 }
@@ -729,6 +812,8 @@ impl<A: Actor> Cluster<A> {
                 RefuseReason::LoadFailed => "a sender heard load failed",
                 RefuseReason::Overloaded => "a sender heard overloaded",
                 RefuseReason::OutOfFiles => "a sender heard out of files",
+                RefuseReason::WrongRelease => "a sender heard wrong release",
+                RefuseReason::CannotRun => "a sender heard cannot run",
             });
         }
         // A wake is the only frame with no client's ID.
@@ -754,7 +839,10 @@ impl<A: Actor> Cluster<A> {
         if let (Some(id), Some(reason)) = (id, refused)
             && matches!(
                 reason,
-                RefuseReason::Fenced | RefuseReason::ShuttingDown | RefuseReason::Overloaded
+                RefuseReason::Fenced
+                    | RefuseReason::ShuttingDown
+                    | RefuseReason::Overloaded
+                    | RefuseReason::WrongRelease
             )
             && let Some(sent) = self.sends.sent.get(&id)
             && sent.has_caller
