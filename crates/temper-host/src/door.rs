@@ -40,7 +40,7 @@ pub fn at_the_door<M: MakesMachine>(
     now_ms: u64,
 ) -> AtTheDoor {
     match has_files {
-        None => AtTheDoor::Unreadable(MachineError(String::from("the door's listing failed"))),
+        None => AtTheDoor::ListingFailed,
         Some(true) => AtTheDoor::ToTheActor,
         Some(false) => {
             let held = running.as_ref().ok();
