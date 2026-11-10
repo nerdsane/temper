@@ -244,3 +244,12 @@ scenario=a_message_reaches_a_child_of_another_group seed=1 commit=9071e878aeaa5e
 `any_id_names_one_actor` again, once it asked no bound of an actor's name's length, since a node names a long directory by its digest (finding 59), over main's code with nothing of this work's under `crates/`.
 
 scenario=any_id_names_one_actor seed=1 commit=f6ea6beb66d28d6e72099404611052e21f3dcc6e assertion=transition 891: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-plain, add_line at position 1: it wrote 5:plainl under an id that names no parent
+
+## A caller past the listener's limit
+
+`a_caller_past_the_cap_is_told_the_node_is_busy` ran through `temper-v2 dst` on workspace 8 at the commit below. That is the first commit where the simulator runs the listener a node runs, `take_connections`, on its own connections. The scenario failed on its own assertion on seeds 0 to 3. With 1,024 connections open and silent, a caller with a request was closed with nothing written, which is DST findings 79, seen first on a real socket. Decision 155 says it is owed a 503 `busy` naming the limit.
+
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=0 commit=f7cbab3bb8f23f15e8365da685a6a5403f47b626 assertion=a caller past 1024 silent connections should hear a 503 busy naming the limit, with when to ask again, and be closed, and heard "", its connection closed
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=1 commit=f7cbab3bb8f23f15e8365da685a6a5403f47b626 assertion=a caller past 1024 silent connections should hear a 503 busy naming the limit, with when to ask again, and be closed, and heard "", its connection closed
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=2 commit=f7cbab3bb8f23f15e8365da685a6a5403f47b626 assertion=a caller past 1024 silent connections should hear a 503 busy naming the limit, with when to ask again, and be closed, and heard "", its connection closed
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=3 commit=f7cbab3bb8f23f15e8365da685a6a5403f47b626 assertion=a caller past 1024 silent connections should hear a 503 busy naming the limit, with when to ask again, and be closed, and heard "", its connection closed
