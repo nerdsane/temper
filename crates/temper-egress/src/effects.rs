@@ -127,7 +127,10 @@ impl DoorCall {
     /// run's stored key and the call's place (S-MODULE-11). A request that names the key's own header, which only the
     /// kernel writes, has no call, and is refused with nothing sent.
     pub fn of_module_call(request: &DoorRequest, key: &str) -> Option<Self> {
-        let names_the_key = request.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case(KEY_HEADER));
+        let names_the_key = request
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(KEY_HEADER));
         if names_the_key {
             return None;
         }
@@ -154,9 +157,9 @@ impl DoorCall {
                     body,
                 },
                 AttemptHeard::Unknown => DoorHeard::Unknown,
-                AttemptHeard::Transient | AttemptHeard::Failed | AttemptHeard::Refused(_) => DoorHeard::Failed {
-                    status: reply.status,
-                },
+                AttemptHeard::Transient | AttemptHeard::Failed | AttemptHeard::Refused(_) => {
+                    DoorHeard::Failed { status: reply.status }
+                }
             },
             Some(Outcome::Refused(_)) => DoorHeard::Refused,
             Some(Outcome::Failed(_) | Outcome::Unknown(ClientError::Reply(InputError::Limit(_)))) => {

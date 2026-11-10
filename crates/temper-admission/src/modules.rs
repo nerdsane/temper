@@ -425,7 +425,10 @@ fn door_types(destinations: &[Name]) -> Vec<Declared> {
     vec![
         Declared::Sum {
             name: "DoorDestination".to_string(),
-            cases: destinations.iter().map(|one| (one.as_str().to_string(), None)).collect(),
+            cases: destinations
+                .iter()
+                .map(|one| (one.as_str().to_string(), None))
+                .collect(),
         },
         Declared::Sum {
             name: "DoorMethod".to_string(),
@@ -446,7 +449,10 @@ fn door_types(destinations: &[Name]) -> Vec<Declared> {
         },
         Declared::Record {
             name: "DoorAnswer".to_string(),
-            fields: vec![("status".to_string(), Shape::Unsigned), ("body".to_string(), Shape::Text)],
+            fields: vec![
+                ("status".to_string(), Shape::Unsigned),
+                ("body".to_string(), Shape::Text),
+            ],
         },
         Declared::Sum {
             name: "DoorReply".to_string(),

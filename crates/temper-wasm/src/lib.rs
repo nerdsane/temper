@@ -25,6 +25,7 @@ use std::future::Future;
 use temper_ir::hash::Hash;
 use temper_ir::kinds::App;
 use temper_ir::kinds::module::ModuleContract;
+use temper_ir::kinds::module::ModuleForm;
 use temper_ir::limits::{
     Bytes, Count, DepthLeft, MODULE_CALL_DEADLINE, MODULE_CALL_MEMORY_CEILING, MODULE_CALL_TABLE_CEILING,
     MODULE_DEADLINE_TICK, MODULE_DEBUG_BYTES_PER_CALL, MODULE_DEBUG_MESSAGE_BYTES, MODULE_DEBUG_MESSAGES_PER_CALL,
@@ -33,7 +34,6 @@ use temper_ir::limits::{
 use temper_ir::values::{Name, Type, Value};
 pub use temper_kernel::module_call::FailedCall;
 use temper_kernel::module_call::{CallLimits, DeclaredInputs, ModuleDoor, ModuleEnded, RunStopped};
-use temper_ir::kinds::module::ModuleForm;
 use temper_kernel::scope::{AppScope, Scoped};
 pub use temper_module_engine::ENGINE_PIN;
 use temper_module_load::{NotLoaded, load_what_was_named};
@@ -273,8 +273,14 @@ impl ModuleHost {
         waits.async_support(true);
         let calling = Engine::new(&waits).map_err(refused)?;
         let mut calling_linker = Linker::new(&calling);
-        calling_linker.root().func_wrap(DEBUG_MESSAGE, debug_message).map_err(refused)?;
-        calling_linker.root().func_new_async(DOOR_CALL, door_call).map_err(refused)?;
+        calling_linker
+            .root()
+            .func_wrap(DEBUG_MESSAGE, debug_message)
+            .map_err(refused)?;
+        calling_linker
+            .root()
+            .func_new_async(DOOR_CALL, door_call)
+            .map_err(refused)?;
         Ok(Self {
             engine,
             linker,
@@ -408,7 +414,11 @@ impl LoadedModule {
         })
     }
 
-    async fn run_waiting(&self, store: &mut Store<CallState>, inputs: &DeclaredInputs) -> Result<Option<Value>, FailedCall> {
+    async fn run_waiting(
+        &self,
+        store: &mut Store<CallState>,
+        inputs: &DeclaredInputs,
+    ) -> Result<Option<Value>, FailedCall> {
         let instance = self
             .pre
             .instantiate_async(&mut *store)
@@ -421,10 +431,12 @@ impl LoadedModule {
         let mut answer = [Val::Bool(false)];
         let before = store.get_fuel().map_err(|_| FailedCall::CouldNotCall)?;
         let called = call.call_async(&mut *store, &[input], &mut answer).await;
-        called.map_err(|error| match (failure(store, &error), store.get_fuel().map(|left| left < before)) {
-            (FailedCall::CouldNotCall, Ok(true)) => FailedCall::AnswerDidNotDecode,
-            (failed, _) => failed,
-        })?;
+        called.map_err(
+            |error| match (failure(store, &error), store.get_fuel().map(|left| left < before)) {
+                (FailedCall::CouldNotCall, Ok(true)) => FailedCall::AnswerDidNotDecode,
+                (failed, _) => failed,
+            },
+        )?;
         let [answer] = &answer;
         values::answer_of(answer, &self.answer).map_err(|_| FailedCall::AnswerDidNotDecode)
     }

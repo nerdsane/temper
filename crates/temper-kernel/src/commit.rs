@@ -2902,9 +2902,9 @@ impl MoveMachine {
             } => self
                 .door_call(position, log, (&key, place), (&request, epoch, instructions), txn)?
                 .to_bytes(),
-            EffectAsk::DoorEnded { key, place, heard } => {
-                self.door_call_ended(position, log, (&key, place), heard, txn)?.to_bytes()
-            }
+            EffectAsk::DoorEnded { key, place, heard } => self
+                .door_call_ended(position, log, (&key, place), heard, txn)?
+                .to_bytes(),
         }
     }
 
@@ -3039,9 +3039,7 @@ impl MoveMachine {
         let mut stored = Stored::at(key, commit_time, log.next_due());
         stored.door_journal = journal;
         stored.caused_by = Some(run.position);
-        let cause = CommitCause::Kernel(KernelCause::Move {
-            position: run.position,
-        });
+        let cause = CommitCause::Kernel(KernelCause::Move { position: run.position });
         let request = kernel_request(run.trace_context.clone())?;
         Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
         set_wake(log.wake_after_commit(false, time_ms), txn)

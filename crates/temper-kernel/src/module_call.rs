@@ -19,8 +19,8 @@ use temper_ir::kinds::action::{Action, OutcomePaths};
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
-    Bytes, Count, DepthLeft, EFFECT_WAKE_AFTER, Milliseconds, MODULE_CALL_INPUT_CEILING, MODULE_CALL_INSTRUCTIONS_CEILING,
-    MODULE_CALL_MEMORY_CEILING, MODULE_REPLY_JOURNALED, MODULE_RUN_CALLS_CEILING, RECURSION,
+    Bytes, Count, DepthLeft, EFFECT_WAKE_AFTER, MODULE_CALL_INPUT_CEILING, MODULE_CALL_INSTRUCTIONS_CEILING,
+    MODULE_CALL_MEMORY_CEILING, MODULE_REPLY_JOURNALED, MODULE_RUN_CALLS_CEILING, Milliseconds, RECURSION,
 };
 use temper_ir::schema::InputSource;
 use temper_ir::values::{Name, OpaqueId, Type, Value};

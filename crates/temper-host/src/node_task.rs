@@ -19,7 +19,9 @@ use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard}
 use temper_ir::limits::{Count, EFFECT_JOURNAL_ASKS, Milliseconds};
 use temper_ir::values::{Name, Value};
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
-use temper_kernel::module_call::{DoorAsking, DoorGoAhead, DoorHeard, DoorRequest, ModuleDoor, ModuleEnded, RunStopped};
+use temper_kernel::module_call::{
+    DoorAsking, DoorGoAhead, DoorHeard, DoorRequest, ModuleDoor, ModuleEnded, RunStopped,
+};
 
 /// An ask that found no answer. What it did is not known, so nothing reads it as having happened or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,8 +53,13 @@ pub trait NodeSeam: Send + Sync {
     /// Runs one call of this actor's app's module on what its asking commit stored, in a fresh instance, inside its limits
     /// (S-MODULE-04, S-MODULE-05, S-MODULE-09). A call can take as long as its deadline, so a node whose handlers it would hold
     /// up runs it on a thread of its own. A calling module's run makes its door calls through `door` (S-MODULE-11).
-    fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value, door: Box<dyn ModuleDoor>)
-    -> Running<'a>;
+    fn run_module<'a>(
+        &'a self,
+        actor: &'a str,
+        module: &'a Name,
+        input: &'a Value,
+        door: Box<dyn ModuleDoor>,
+    ) -> Running<'a>;
 }
 
 /// One step of one record's effect under way. A step that loses its way ends, and the next look finds where that
@@ -207,7 +214,9 @@ async fn one_step<S: NodeSeam + Clone + 'static>(
             };
             ask_again(seam, actor, &asked).await
         }
-        EffectWork::RunModule { key, module, input } => run_module(seam.clone(), actor, (key, module, input), epoch).await,
+        EffectWork::RunModule { key, module, input } => {
+            run_module(seam.clone(), actor, (key, module, input), epoch).await
+        }
     }
 }
 
@@ -275,7 +284,9 @@ impl<S: NodeSeam + Clone + 'static> ModuleDoor for RunsDoor<S> {
                 place,
                 heard,
             };
-            let said = ask_again(&self.seam, &self.actor, &ended).await.map_err(|_| RunStopped)?;
+            let said = ask_again(&self.seam, &self.actor, &ended)
+                .await
+                .map_err(|_| RunStopped)?;
             match DoorGoAhead::from_bytes(&said).map_err(|_| RunStopped)? {
                 DoorGoAhead::Reply(reply) => Ok(reply),
                 DoorGoAhead::Send { .. } | DoorGoAhead::Stop => Err(RunStopped),

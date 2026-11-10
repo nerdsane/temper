@@ -39,9 +39,11 @@ fn is_named_cases(ty: &Type, labels: &[String]) -> bool {
         return false;
     };
     let mut cases = variant.cases();
-    let all = labels
-        .iter()
-        .all(|label| cases.next().is_some_and(|case| case.name == label.as_str() && case.ty.is_none()));
+    let all = labels.iter().all(|label| {
+        cases
+            .next()
+            .is_some_and(|case| case.name == label.as_str() && case.ty.is_none())
+    });
     all && cases.next().is_none()
 }
 
@@ -51,10 +53,10 @@ fn is_record(ty: &Type, fields: &[&str], of: impl Fn(usize, &Type) -> bool) -> b
         return false;
     };
     let mut held = record.fields();
-    let all = fields.iter().enumerate().all(|(at, field)| {
-        held.next()
-            .is_some_and(|one| one.name == *field && of(at, &one.ty))
-    });
+    let all = fields
+        .iter()
+        .enumerate()
+        .all(|(at, field)| held.next().is_some_and(|one| one.name == *field && of(at, &one.ty)));
     all && held.next().is_none()
 }
 
