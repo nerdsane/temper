@@ -20,6 +20,7 @@ mod json;
 #[path = "../../tools/temper-v2/src/toml.rs"]
 mod toml;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
@@ -88,11 +89,13 @@ const MODULE_IN_TEXT: [&str; 5] = [
     concat!("0x00,", "0x61,0x73,0x6d"),
     concat!("[0,", "97,115,109"),
 ];
-/// The module build's own bytes (Sesh, decision 164 (r)): `checks/module-build/build.rs` tests that admission refuses
-/// a compiled module, so it writes a module's first four bytes, a backslash and a zero then `asm`, on these three
-/// lines, each exactly as it stands there: the compiled module a bundle may not hold and the raw bundle whose bytes
-/// aren't text (`nothing_else_builds`), and the header its walk of the tree looks for (`none_in_the_tree`). Each is
-/// split here so this file holds none of them whole. `own_bytes_alone` tries the scan on them and on each near miss.
+/// The module build's own bytes, the one exception to the text scans (Sesh, decision 164 (r), "Named exception"):
+/// `checks/module-build/build.rs` tests that admission refuses a compiled module, so it writes a module's first four
+/// bytes, a backslash and a zero then `asm`, on these three lines, each exactly as it stands there: the compiled module
+/// a bundle may not hold and the raw bundle whose bytes aren't text (`nothing_else_builds`), and the header its walk of
+/// the tree looks for (`none_in_the_tree`). In that one file, in the tree and in its history, the text scans read each
+/// of these lines, once, as empty (`without_own_bytes`), and all else as before. Each is split here so this file holds
+/// none of them whole. `own_bytes_alone` tries the scan on them and on each near miss, on every run.
 const MODULE_BUILD_OWN_BYTES: (&str, [&str; 3]) = (
     "checks/module-build/build.rs",
     [
@@ -431,10 +434,11 @@ fn built_kind(path: &str, bytes: &[u8]) -> Option<String> {
         return Some((*kind).to_string());
     }
     let holds = |text: &[u8], needle: &str| text.windows(needle.len()).any(|window| window == needle.as_bytes());
-    if holds(bytes, MODULE_IN_BASE64) {
+    let text = without_own_bytes(path, bytes);
+    if holds(&text, MODULE_IN_BASE64) {
         return Some("a WebAssembly module in base64".to_string());
     }
-    let squeezed: Vec<u8> = bytes
+    let squeezed: Vec<u8> = text
         .iter()
         .filter(|byte| !byte.is_ascii_whitespace())
         .map(u8::to_ascii_lowercase)
@@ -443,6 +447,27 @@ fn built_kind(path: &str, bytes: &[u8]) -> Option<String> {
         .iter()
         .find(|needle| holds(&squeezed, needle))
         .map(|needle| format!("a WebAssembly module written out as {needle}"))
+}
+
+/// What the text scans read of a file: all of it, but in the module build, each of its own lines, once and exactly as
+/// it stands there, as an empty line (Sesh, decision 164 (r)). A line that differs by a byte is read whole.
+fn without_own_bytes<'a>(path: &str, bytes: &'a [u8]) -> Cow<'a, [u8]> {
+    let (place, own) = MODULE_BUILD_OWN_BYTES;
+    if path != place {
+        return Cow::Borrowed(bytes);
+    }
+    let mut left = own.to_vec();
+    let lines: Vec<&[u8]> = bytes
+        .split(|byte| *byte == b'\n')
+        .map(|line| match left.iter().position(|own| own.as_bytes() == line) {
+            Some(at) => {
+                left.remove(at);
+                &b""[..]
+            }
+            None => line,
+        })
+        .collect();
+    Cow::Owned(lines.join(&b'\n'))
 }
 
 /// `built_kind` on the module build's own bytes, where they are, and on each near miss of them: the same bytes anywhere
