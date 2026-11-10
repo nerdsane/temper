@@ -188,6 +188,9 @@ fn debug_message(mut call: StoreContextMut<'_, CallState>, (message,): (WasmList
     Ok((true,))
 }
 
+/// What the door's function comes to for the engine: its reply written, or the error that ends the run where it waits.
+type DoorCallEnded = Result<(), wasmtime::Error>;
+
 /// The door's one call function, a calling module's other import (S-MODULE-01): it hands the request to the run's door and
 /// waits for the reply, which is what the run's journal holds of that call. A run told not to go on ends here, and so does
 /// a request its form can't say, which the form checked at load leaves none of. The deadline counts again from each reply,
@@ -196,7 +199,7 @@ fn door_call<'a>(
     mut call: StoreContextMut<'a, CallState>,
     parameters: &'a [Val],
     results: &'a mut [Val],
-) -> Box<dyn Future<Output = Result<(), wasmtime::Error>> + Send + 'a> {
+) -> Box<dyn Future<Output = DoorCallEnded> + Send + 'a> {
     Box::new(async move {
         let left = call.get_fuel().unwrap_or(0);
         let Some(runs) = call.data_mut().door.as_mut() else {
