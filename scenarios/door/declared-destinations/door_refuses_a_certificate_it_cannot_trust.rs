@@ -100,6 +100,12 @@ fn script(run: &mut Run) -> Going<()> {
     refused_for(run, Shown::Expired, "Expired")?;
     refused_for(run, Shown::OtherName("elsewhere.example".to_owned()), "OtherName")?;
 
+    answered_over_tls(run)?;
+    a_refusal_in_a_log(run)
+}
+
+/// A far side showing a good certificate gets the call, over TLS, under the name the destination declares.
+fn answered_over_tls(run: &mut Run) -> Going<()> {
     run.outside.shows(SECURE_ADDRESS, Shown::Good);
     for _ in 0..MOST_TRIES {
         let Some(ended) = call(run)? else {
@@ -123,6 +129,14 @@ fn script(run: &mut Run) -> Going<()> {
         }
     }
     Err(format!("over {MOST_TRIES} calls none to a far side showing a good certificate was answered").into())
+}
+
+/// Every run must get a refusal into a log, as every door scenario's does.
+fn a_refusal_in_a_log(run: &mut Run) -> Going<()> {
+    let refused = run.get("nothing_declares_this", "x")?;
+    holds(refused.refused().is_some(), || {
+        format!("a name no bundle declares was {}", refused.said())
+    })
 }
 
 pub fn run(seed: u64) -> Ending {

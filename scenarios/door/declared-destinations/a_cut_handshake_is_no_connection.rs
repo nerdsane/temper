@@ -118,6 +118,13 @@ fn script(run: &mut Run) -> Going<()> {
         format!("over {MOST_TRIES} calls none reached a handshake its far side closed")
     })?;
 
+    stalled(run, within)?;
+    a_refusal_in_a_log(run)
+}
+
+/// A far side that never answers the client's hello ends the call as not connected and timed out, once the step's time
+/// has passed on the run's clock.
+fn stalled(run: &mut Run, within: u64) -> Going<()> {
     run.outside.cuts(SECURE_ADDRESS, Cut::Stalls);
     for _ in 0..MOST_TRIES {
         let Some(ended) = call(run)? else {
@@ -136,6 +143,14 @@ fn script(run: &mut Run) -> Going<()> {
         }
     }
     Err(format!("over {MOST_TRIES} calls none reached a handshake its far side never answered").into())
+}
+
+/// Every run must get a refusal into a log, as every door scenario's does.
+fn a_refusal_in_a_log(run: &mut Run) -> Going<()> {
+    let refused = run.get("nothing_declares_this", "x")?;
+    holds(refused.refused().is_some(), || {
+        format!("a name no bundle declares was {}", refused.said())
+    })
 }
 
 pub fn run(seed: u64) -> Ending {
