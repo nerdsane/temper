@@ -109,6 +109,10 @@ pub enum Effect {
     },
     /// Load this actor, because a wake came for it.
     Load(String),
+    /// A wake has reached this actor, loaded on this node. It ends here.
+    WakeTaken(String),
+    /// A wake came before this node had a lease, so nothing here can load the actor.
+    WakeDropped(String),
     /// A wake came from an entry the actor's memory does not name. A `Cleanup` run decides.
     Cleanup {
         activation: Activation,
@@ -297,6 +301,11 @@ impl Timers {
         match event {
             Event::Stopped => self.stop(),
             event if self.live || matches!(event, Event::LeaseReady) => self.live_step(now, event),
+            // A sender is waiting to hear how this ended.
+            Event::WakeArrived { actor, .. } => {
+                self.reached.hit(Probe::WakeBeforeLease);
+                self.out.push(Effect::WakeDropped(actor));
+            }
             _ => {}
         }
         std::mem::take(&mut self.out)
@@ -690,6 +699,7 @@ impl Timers {
                 entry,
             });
         }
+        self.out.push(Effect::WakeTaken(actor));
     }
 
     // ---- The scan ----
