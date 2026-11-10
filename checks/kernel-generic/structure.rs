@@ -139,6 +139,29 @@ const NO_EVOLUTION: [Said; 18] = [
     said(&["old", "location"], "a v1 reader"),
 ];
 
+/// The admission gate's step that judges a proposed change against the records stored under the version it replaces
+/// (S-EVOLVE-02). S-EVOLVE-14 leaves admitting or refusing a change to the kernel, and forbids only logic that chooses
+/// what to change, which this step has none of. So its module may be called evolution: its own file by that name, and the
+/// word alone where its crate names the module. Any other name that says evolution, such as `evolution_record`, and a
+/// selector, a promotion step or any other word of `NO_EVOLUTION`, stays forbidden there too (Sesh, item 27).
+const JUDGES_A_CHANGE: (&str, &str, [&str; 2]) = (
+    "evolution",
+    "crates/temper-check/src/evolution.rs",
+    ["crates/temper-check/src/gate.rs", "crates/temper-check/src/lib.rs"],
+);
+
+/// What the old reading of the word misread, and what it must still find: a file, its text, and whether a line is due.
+const JUDGES_A_CHANGE_CASES: [(&str, &str, bool); 8] = [
+    ("crates/temper-check/src/evolution.rs", "pub fn compared_with() {}", false),
+    ("crates/temper-check/src/lib.rs", "pub mod evolution;", false),
+    ("crates/temper-check/src/gate.rs", "let found = evolution::compared_with(old, new);", false),
+    ("crates/temper-check/src/evolution.rs", "struct EvolutionRecord;", true),
+    ("crates/temper-check/src/evolution.rs", "fn promote() {}", true),
+    ("crates/temper-check/src/evolution.rs", "fn pick(selector: u8) {}", true),
+    ("crates/temper-check/src/gate.rs", "let evolution_step = 1;", true),
+    ("crates/temper-kernel/src/evolution.rs", "pub mod evolution;", true),
+];
+
 /// Crates that read words of a language or a wire, none an app chose, each with what it reads.
 const READS_ITS_OWN_WORDS: [(&str, &str); 11] = [
     ("temper-quint-parser", "the words of the Quint it parses"),
@@ -379,6 +402,12 @@ fn literals_of(program: &Program, body: &Body, argument: &str) -> Vec<String> {
 // ---- no-evolution ----
 
 fn no_evolution() -> Result<Vec<String>> {
+    for (shown, text, due) in JUDGES_A_CHANGE_CASES {
+        let found = said_in(shown, text, &NO_EVOLUTION);
+        if found.is_empty() == due {
+            return Err(format!("{shown} holding {text:?} gave {found:?}, and a line is due: {due}"));
+        }
+    }
     let ws = workspace()?;
     let kernel = kernel_crates(&ws);
     let mut broken = words_said(&ws, &kernel, &NO_EVOLUTION)?;
@@ -757,28 +786,7 @@ fn words_said(ws: &Workspace, kernel: &[&Crate], list: &[Said]) -> Result<Vec<St
             };
             files += 1;
             let shown = path.strip_prefix(&ws.root).unwrap_or(&path).display().to_string();
-            if let Some(said) = says(&words_of(&shown), list) {
-                broken.push(format!("{shown}: its path says {}", said.what));
-            }
-            let text = String::from_utf8_lossy(&bytes);
-            let speaks_smt = SMT_WORDS.1.iter().any(|prefix| shown.starts_with(prefix));
-            let is_said = |words: &[String]| {
-                says(words, list).filter(|said| !(speaks_smt && said.words.iter().all(|word| SMT_WORDS.0.contains(word))))
-            };
-            for token in scan(&text).tokens {
-                if let Some(said) = is_said(&words_of(&token)) {
-                    broken.push(format!("{shown}: the name {token} says {}", said.what));
-                }
-            }
-            for literal in string_literals(&text) {
-                // With a space in it, it says something to a person: a sentence is no name and no place.
-                if literal.text.contains(' ') {
-                    continue;
-                }
-                if let Some(said) = is_said(&words_of(&literal.text)) {
-                    broken.push(format!("{shown}: the literal {:?} says {}", literal.text, said.what));
-                }
-            }
+            broken.extend(said_in(&shown, &String::from_utf8_lossy(&bytes), list));
         }
     }
     if files == 0 {
@@ -787,6 +795,55 @@ fn words_said(ws: &Workspace, kernel: &[&Crate], list: &[Said]) -> Result<Vec<St
     broken.sort();
     broken.dedup();
     Ok(broken)
+}
+
+/// The first of these that these words say, as `says` reads it.
+fn says_any<'a>(words: &[String], of: &[&'a Said]) -> Option<&'a Said> {
+    of.iter().copied().find(|said| {
+        !said.words.is_empty()
+            && words
+                .windows(said.words.len())
+                .any(|run| run.iter().zip(said.words).all(|(word, wanted)| word == wanted))
+    })
+}
+
+/// What a file's path, names and literals say of these. Only the admission gate's own step may say evolution, and only
+/// as `JUDGES_A_CHANGE` says.
+fn said_in(shown: &str, text: &str, list: &[Said]) -> Vec<String> {
+    let (word, file, naming) = JUDGES_A_CHANGE;
+    let the_word = |said: &&Said| said.words == [word];
+    let but_the_word: Vec<&Said> = list.iter().filter(|said| !the_word(said)).collect();
+    let all: Vec<&Said> = list.iter().collect();
+    let mut broken = Vec::new();
+    let path_list = if shown == file { &but_the_word } else { &all };
+    if let Some(said) = says_any(&words_of(shown), path_list) {
+        broken.push(format!("{shown}: its path says {}", said.what));
+    }
+    let names_the_step = shown == file || naming.contains(&shown);
+    let speaks_smt = SMT_WORDS.1.iter().any(|prefix| shown.starts_with(prefix));
+    let is_said = |words: &[String]| {
+        let smt_alone = |said: &&Said| speaks_smt && said.words.iter().all(|one| SMT_WORDS.0.contains(one));
+        says_any(words, &all).filter(|said| !smt_alone(said)).map(|said| said.what)
+    };
+    for token in scan(text).tokens {
+        let words = words_of(&token);
+        if names_the_step && words == [word] {
+            continue;
+        }
+        if let Some(what) = is_said(&words) {
+            broken.push(format!("{shown}: the name {token} says {what}"));
+        }
+    }
+    for literal in string_literals(text) {
+        // With a space in it, it says something to a person: a sentence is no name and no place.
+        if literal.text.contains(' ') {
+            continue;
+        }
+        if let Some(what) = is_said(&words_of(&literal.text)) {
+            broken.push(format!("{shown}: the literal {:?} says {what}", literal.text));
+        }
+    }
+    broken
 }
 
 /// Which file holds a literal that is exactly a name v1 special-cased.
