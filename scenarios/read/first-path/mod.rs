@@ -2,6 +2,7 @@
 //! API to real platform logs and a real Quint app's actors, on real nodes, under the seed's faults.
 use crate::Entry;
 
+mod a_caller_no_statement_permits_reaches_nothing;
 mod a_caller_the_policy_refuses_hears_only_that;
 mod a_failed_commit_says_what_failed;
 mod a_path_names_the_record_it_moves;
@@ -62,6 +63,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_route_says_what_a_refusal_says",
         run: a_route_says_what_a_refusal_says::run,
+    },
+    Entry {
+        name: "a_caller_no_statement_permits_reaches_nothing",
+        run: a_caller_no_statement_permits_reaches_nothing::run,
     },
     Entry {
         name: "what_is_no_id_is_no_outage",
