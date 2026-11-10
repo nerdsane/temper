@@ -80,8 +80,8 @@ use crate::asked::{AskedAnswer, AskedMove};
 use crate::chain::{CommitRange, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
-    GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_of_record, claim_commit_key, claim_id, give_up_message, is_actor_of,
-    key_changes, names_a_registry,
+    GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_of_record, claim_commit_key, claim_id, give_up_message,
+    is_actor_of, key_changes, names_a_registry,
 };
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::effects::{
