@@ -961,6 +961,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
 - **Fixed:** this push. A drop the scenario asked for is taken once the request may cross, unless the bucket has answered it by then. With no cut, nothing changes.
 
+## 143. A skew past the largest signed wall clock overflowed the harness
+
+- **Scenario:** the live-updates unit's `a_time_off_the_calendar` (on its own branch), which skews a node's wall clock by `i64::MAX` milliseconds after the run's clock had moved on: "attempt to subtract with overflow" in `Step::SkewWall`, seeds 0 to 5. The cases `a_skew_past_the_largest_signed_wall_is_counted_and_comes_back` and `a_wall_clock_at_the_top_of_its_range_stays_there` in `vendor/temperd/crates/dst/tests/clock_skew.rs` show it alone.
+- **Found at:** the live-updates unit's trial on main's harness, 10 November.
+- **Wrong:** `Step::SkewWall` counted what it moved a clock by as `skewed as i64 - wall as i64`. A wall clock past `i64::MAX` milliseconds turns negative under `as`, so the subtraction overflowed and the run stopped where a node's clock had been asked to read past the calendar. The skew a restart keeps was added with a wrapping `fetch_add`, and `Cluster::advance` moved every wall clock with one too, so a clock a skew had put at the top of its range wrapped round to zero as time passed. No seed's own faults reach it: `temper-sim` draws a skew of at most `WIDEST_SKEW_MS` either way.
+- **Where:** the simulator, in the vendored harness, `vendor/temperd/crates/dst/src/lib.rs` and `crates/dst/src/conditions.rs`.
+- **Fixed:** this push. What a skew moved by is counted as an `i128` and saturates into an `i64`, the skew a restart keeps saturates, and time passing stops a wall clock at `u64::MAX`. A run whose clocks never came near the top goes as it did.
+
 ## Not sure
 
 - **`one_handler_at_a_time`**, every seed from 0 to 199, first listed at fd857a42. A stalled node and its replacement each ran the same actor. No code changed: 3d5a9abc changed the promise to one handler per node. So the code or the promise may have been wrong, and the record doesn't say which.
