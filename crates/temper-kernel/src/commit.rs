@@ -1518,22 +1518,7 @@ impl LogSoFar {
             for written in &commit.written {
                 log.records = log
                     .records
-                    .with_stored(&written.record, &written.id, {
-                        let mut fields = under_this_bundle(app, written);
-                        if let Some(action) = app.action(&commit.action) {
-                            for effect in &action.effects {
-                                if let temper_ir::kinds::action::Effect::Set {
-                                    field,
-                                    value: temper_ir::kinds::expr::Expr::Variant { name, payload: None },
-                                    ..
-                                } = effect
-                                {
-                                    fields.insert(field.clone(), Value::Sum { variant: name.clone(), payload: None });
-                                }
-                            }
-                        }
-                        fields
-                    });
+                    .with_stored(&written.record, &written.id, under_this_bundle(app, written));
                 log.converts.remove(&(written.record.clone(), written.id.clone()));
                 for (at, converter) in app.converters.iter().enumerate() {
                     if converter.record == written.record
@@ -1581,22 +1566,7 @@ impl LogSoFar {
                 .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
             let of_it = |written: &&WrittenRecord| written.record == *record && written.id == *id;
             for written in commit.written.iter().filter(of_it) {
-                log.records = log.records.with_stored(record, id, {
-                        let mut fields = under_this_bundle(app, written);
-                        if let Some(action) = app.action(&commit.action) {
-                            for effect in &action.effects {
-                                if let temper_ir::kinds::action::Effect::Set {
-                                    field,
-                                    value: temper_ir::kinds::expr::Expr::Variant { name, payload: None },
-                                    ..
-                                } = effect
-                                {
-                                    fields.insert(field.clone(), Value::Sum { variant: name.clone(), payload: None });
-                                }
-                            }
-                        }
-                        fields
-                    });
+                log.records = log.records.with_stored(record, id, under_this_bundle(app, written));
                 holds_it = true;
             }
             log.last_time = Some(commit.commit_time.clone());
