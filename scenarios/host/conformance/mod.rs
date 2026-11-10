@@ -18,6 +18,7 @@ mod lost_node_actors_are_taken_over;
 mod lost_ownership_is_signalled;
 mod node_local_ask_needs_no_network;
 mod one_handler_at_a_time_per_node;
+mod reclaim_restores_from_the_bucket;
 mod replaced_holder_late_write_may_return;
 mod replaced_holder_reply_and_sends_never_leave;
 mod restore_after_first_snapshot_excludes_replaced_work;
@@ -71,6 +72,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "restore_after_first_snapshot_excludes_replaced_work",
         run: restore_after_first_snapshot_excludes_replaced_work::run,
+    },
+    Entry {
+        name: "reclaim_restores_from_the_bucket",
+        run: reclaim_restores_from_the_bucket::run,
     },
     Entry {
         name: "timer_runs_with_no_faults_at_all",
