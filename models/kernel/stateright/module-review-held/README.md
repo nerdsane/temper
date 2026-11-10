@@ -19,6 +19,16 @@ The third independent round (`RESULTS-round-3.md`, `plants-round-3.py`) caught t
 
 Where a round-3 plant still holds, it can't act at that size: no crash at `two-reviewers` and `three`, no reviewer change at `three`, and the two verifiers' steps agree everywhere but `new-verifier-refuses`. The code holds none of the four misses (read at f793732b2): the control log has no separate start row, a proposal row is its start (`crates/temper-kernel/src/control.rs`, `HOLDER_EPOCH`), unknown is read, never written, `end_admission` writes only while a proposal still reads running, and the one reviewer on `main`, the stand-in, answers at once and stores the version it was asked under (`crates/temper-check/src/gate.rs`).
 
+
+## Plant round 4
+
+A fourth independent round wrote seven plants from this model's property list and SPEC rows alone (`RESULTS-round-4.md`). Six could be written here; four were caught as the model stood, and two weren't, each now read by a property:
+
+- **`an_ask_in_flight_ends_with_what_it_heard`**, through `next_state`: an ask in flight can always end at its deadline, and whatever ends it is what the run then holds, under the version asked (S-VERIFY-08, S-VERIFY-01). A run that drops a silence after a first answer and asks again for ever is never fully heard and never at rest, so neither `a_fully_heard_admission_can_end` nor `at_rest_every_proposal_has_ended` saw it.
+- **`an_admission_hears_each_module_itself`**, off a ghost of each live run's asks (`asked`, kept only for runs still going, so it adds no state): what a run holds of a module, it asked in that run. A pass taken from another proposal's record, another bundle's under one module name, can't admit anything at these sizes, where bundle 1 always fails its steps, but S-VERIFY-08's "under ... the input hash" rules it out.
+
+The seventh, a replaced holder's verdict landing after its unknown end, can't be written: `End` already refuses every end of a replaced run.
+
 What follows is `../module-review`'s README, with these in.
 
 S-VERIFY-08: module review is a required step of the install gate. A bundle with modules is admitted only with a pass from the configured reviewer on each module; a rejection refuses it with the reviewer's reasons and is final for that proposal, never passed by any approval, owner or agent; no reviewer configured or reachable refuses it with a typed reason; a pass never admits what a deterministic step refused; and each answer is stored in admission's verdict record, under the reviewer's version and the input hash, so replay and background re-admission never ask again, whichever reviewer version is configured. With S-VERIFY-01's start and end: admission is an outside attempt of the control actor's holder, so a start with no end ends unknown and the proposal is refused. `docs/MODELS.md` said S-VERIFY-08 had no model. It is checked to a stated size and proves nothing for any size.

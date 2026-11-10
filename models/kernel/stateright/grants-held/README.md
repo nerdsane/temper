@@ -39,6 +39,11 @@ F1 and F2 add a property each, and F1 a ghost, which adds no state. F3 and F4 ea
 
 In the code: approvals aren't on `main`; on `work/approvals-build` an answer is matched by a key made from the decision's id and the content its attempt journaled, and the approver is called only once that attempt's commit is confirmed (`crates/temper-kernel/src/approvals.rs` there), so F1 isn't there; F3 and F4 were read against it by plant round 3 and aren't either. F2's shape is on `main` across nodes, as `docs/NOT-WIRED.md`'s row "What a node hears of a grant's change" says (a node hears only of commits of what it holds, until the barrier carries a grant's change), so it is no new finding.
 
+
+## Plant round 4
+
+A fourth independent round wrote seven plants from this model's property list and SPEC rows alone (`RESULTS-round-4.md`). Four could be written here; three were caught as the model stood. The fourth, an owner's answer refused while the approver holds the ask, is read now by **`an_owner_may_always_answer_a_pending_ask`** (S-POLICY-10: "an owner may always approve or revoke directly"), off the steps the model offers, as G-6 reads an answer that can go: wherever an answer can be made, each pending ask has an answer some live owner may make. A widening to the content already live is left out, since no answer to it changes what serves. The other three need what this model leaves out: the approver's envelope, which neither grants model holds, work a node decides that lands later, and a decision store.
+
 ## Promises and what fails without each rule
 
 `grants-held-model rules` lists the 21 rules, `../grants`'s 19, `the_approver_answers_only_what_it_was_asked` and `an_erased_person_answers_nothing`, and `races` takes each out and prints the shortest run. `../grants`'s README has the table of the 19; the new ones are:
