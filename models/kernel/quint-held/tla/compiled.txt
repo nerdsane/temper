@@ -1,0 +1,10 @@
+# The sha256 of each Quint file under models/kernel/quint-held and of each module compiled from it, written by
+# `quint-held/check.py --compile` with Quint 0.33.0 and Apalache 0.62.1, and read by that runner.
+# Apalache.tla and Variants.tla are from that Apalache's jar (Apache License 2.0), since TLC doesn't ship them.
+kernel.qnt | 7874703496565322ec0f8e6b06bd46df506aa590a803476b1638844cb69b3418
+log.qnt | 88d2f039ca0ddb31db6433a4cdef49350964926d6845dfecc045cb4005b6e160
+timers.qnt | 704a2a4c1c195cbedbde203e8c102849b1d6f470b903546354d7bdf7952d0552
+tla/Apalache.tla | a9115b404e72c58fd085f81bc59cc918f8adac49feabfb57f8e285bc7ab5cfac
+tla/Variants.tla | d29b8c6b11703c69a0b930b2ef09aa3f16a82ef7a7b74aac276cdd9801f239b0
+tla/log.tla | 4053edf46e7d29672ff653d92e389f447c6301f81dbf1fd56b7ce496f8e775db
+tla/timers.tla | a6064a927851a0f3328d2ef6b7f27c2388e26df5b3ad6d279070715fced25fb5
