@@ -436,7 +436,11 @@ pub fn inputs_nothing_reads(app: &App) -> BTreeSet<(Name, Name)> {
     for action in &app.actions {
         let (set, picks) = effect_parts(action);
         let guards = action.guard.iter().map(|link| &link.condition);
-        let read_here = ExprReads::of(guards.chain(picks).chain(action.follow_ons.iter().flat_map(follow_on_exprs)));
+        let read_here = ExprReads::of(
+            guards
+                .chain(picks)
+                .chain(action.follow_ons.iter().flat_map(follow_on_exprs)),
+        );
         for key in action.input.keys.iter().map(|key| &key.name) {
             if read_here.inputs.contains(key) {
                 continue;
