@@ -1407,6 +1407,8 @@ pub struct Sim<M: MakesMachine> {
     asks_out: BTreeMap<u64, AskOut>,
     /// A fault drew this ask's answer to come too late for its asker.
     answer_lost_wanted: Option<u64>,
+    /// An asker is waiting out a lost answer, with time passing a tick at a time.
+    waiting_out_an_answer: bool,
     /// Each ask whose answer came too late for its asker, by a fault: whether its node was in its own recovery, and at
     /// which step of the harness's trace its asker heard so.
     answers_lost: Vec<(bool, usize)>,
@@ -1556,6 +1558,7 @@ impl<M: MakesMachine> Sim<M> {
             node_replies: vec![],
             asks_out: BTreeMap::new(),
             answer_lost_wanted: None,
+            waiting_out_an_answer: false,
             answers_lost: vec![],
             in_node_turn: false,
             when_a_row_moves: vec![],
@@ -1709,23 +1712,78 @@ impl<M: MakesMachine> Sim<M> {
     }
 
     /// This node's ask has its answer come too late for its asker: whenever its end comes, it reaches no one. Time
-    /// passes, with every node's timers running and its work done, until the asker has waited as long as Messaging's
-    /// ask says on its own node's clock and hears that a handler may have run, as a real node's `Node::ask` does. A node
-    /// that stalls or goes down meanwhile takes its asker's wait with it.
+    /// passes, a tick at a time with every node's timers running, its work done and a supervisor bringing back what is
+    /// down, and the seed's faults drawn on each transition of it as the schedule draws them, until the asker has waited
+    /// as long as Messaging's ask says on its own node's clock and hears that a handler may have run, as a real node's
+    /// `Node::ask` does. A node that stalls or goes down meanwhile takes its asker's wait with it. Another answer lost
+    /// meanwhile is only late: its asker hears so when its own time comes.
     fn lose_an_answer(&mut self, call: u64, scenario: &mut impl Scenario) -> Result<(), Failure> {
         let Some(out) = self.asks_out.get_mut(&call) else {
             return Ok(());
         };
         out.late = true;
+        if self.waiting_out_an_answer {
+            return Ok(());
+        }
         let (node, until) = (out.node, out.asked_at_ms.saturating_add(ask::HEARD_WITHIN_MS));
+        self.waiting_out_an_answer = true;
+        let went = self.wait_out_an_answer((call, node, until), scenario);
+        self.waiting_out_an_answer = false;
+        went
+    }
+    fn wait_out_an_answer(
+        &mut self,
+        (call, node, until): (u64, u64, u64),
+        scenario: &mut impl Scenario,
+    ) -> Result<(), Failure> {
         let nodes = self.options.nodes.clone();
         // Its node's due timers go first, so the wait may end a tick or two past its time.
-        for _ in 0..3 {
+        let most_ticks = (ask::HEARD_WITHIN_MS / TICK_MS).saturating_add(3);
+        for _ in 0..most_ticks {
             if !self.asks_out.contains_key(&call) || !self.up().contains(&node) {
                 break;
             }
-            let left = until.saturating_sub(self.cluster.mono_ms(node)).max(TICK_MS);
-            self.pass(left, &nodes, scenario)?;
+            for step in self.due_later() {
+                self.take(step, scenario)?;
+            }
+            let by = until.saturating_sub(self.cluster.mono_ms(node)).clamp(1, TICK_MS);
+            self.take(Step::Advance(by), scenario)?;
+            self.work_of_a_tick_under_faults(scenario)?;
+            for on in &nodes {
+                if self.cluster.booted(*on) && !self.cluster.paused(*on) && self.cluster.next_wakeup_ms(*on) == Some(0)
+                {
+                    self.take(Step::Timer(*on), scenario)?;
+                    self.work_of_a_tick_under_faults(scenario)?;
+                }
+            }
+            self.supervise(scenario)?;
+        }
+        Ok(())
+    }
+    /// What moves along in a tick while an asker waits out a lost answer: all of it, or while a disk is full as much as a
+    /// tick holds, with a fault drawn on each transition as the schedule draws them, faults that last ending in their time.
+    fn work_of_a_tick_under_faults(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        let most = if self.full.is_empty() {
+            DRIVE_STEPS
+        } else {
+            STEPS_IN_A_TICK_ON_A_FULL_DISK
+        };
+        for _ in 0..most {
+            let steps = self.work_steps();
+            if steps.is_empty() {
+                return Ok(());
+            }
+            let step = steps[self.pick.choose(steps.len())].clone();
+            self.take(step, scenario)?;
+            if let Some(fault) = self.sustained_step().or_else(|| self.drawn_fault()) {
+                self.take(fault, scenario)?;
+                if let Some((creeping, holder)) = self.creep_wanted.take() {
+                    self.creep(creeping, holder, scenario)?;
+                }
+                if let Some(other) = self.answer_lost_wanted.take() {
+                    self.lose_an_answer(other, scenario)?;
+                }
+            }
         }
         Ok(())
     }
