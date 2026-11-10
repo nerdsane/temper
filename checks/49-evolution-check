@@ -17,6 +17,8 @@
 # Exit 1 means a change was judged otherwise than the strand definition says. Anything else that stops this exits 2.
 # covers = ["S-EVOLVE-02"]
 # route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/evolution-check", "crate:temper-check", "crate:temper-ir", ".cargo"]
 set -uo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT

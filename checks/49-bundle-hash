@@ -6,13 +6,16 @@
 # own are values of their type: only those two build one, and only those two hold a mutable way to one, a list of one
 # or a field of one, so nothing changes or removes one at run time. Through the real loader, admission and load decision: the hash moves with the
 # spec's text, a comment included, with a module's named hash and with a parent; a verdict names it and a node serves
-# no other bundle under that verdict; and a route is only what the bundle's `doors` declare.
+# no other bundle under that verdict; a route is only what the bundle's `doors` declare; and the verdict that admits
+# a bundle, read back from its text, holds bytes that the IR crate's one decoder reads as exactly what the loader made.
 #
-# It prints what is not yet: the lowered IR's bytes in the hash and the IR's one decoder, which wait on S-IR-03's
-# encoder of the whole `App`, and an approval and a deploy naming the hash, which wait on those moves. promises/held.txt
-# holds this row until they land.
+# It prints what is not yet: the lowered IR's bytes in the hash, which waits on a route that proposes a bundle's
+# canonical bytes, since a route can't lower a spec, and an approval and a deploy naming the hash, which wait on those
+# moves. promises/held.txt holds this row until they land.
 # covers = ["S-EVOLVE-08"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/quint-skin", "checks/crates.txt", "crates", "vendor", ".cargo", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT

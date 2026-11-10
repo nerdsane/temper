@@ -130,4 +130,13 @@ module messaging_races {
   action epochInit = s' = epochState("NONE")
   action epochBroken = s' = epochState("GIVE_UP_RAISES_EPOCH")
   action epochStep = any { giveUp(1, 1), refusalArrive(1, 1), transmit(1), arrive(1, 2), start(1, 2), done }
+
+  // ---- A process replaced with its port open, beside a message waiting on it. The lookup replaces the connection, and the waiter ends. ----
+  pure def addressState(rule: str): State = {
+    val st = waiting(held(rule), 2, true, onWire)
+    setSend(st, 1, { ...noSend, st: "open", hasCaller: false, target: 1 }) }
+  action addressInit = s' = addressState("NONE")
+  action addressBroken = s' = addressState("KEEP_OLD_CONNECTION")
+  action addressStep = any { replaceProcess(1), transmit(1), refusalArrive(1, 1), backoffEnd(1), lookup(1), arrive(1, 2), start(1, 2),
+    arrive(2, 1), start(2, 1), finish(2, 1), release(2, 1), replyArrive(2, 1), done }
 }
