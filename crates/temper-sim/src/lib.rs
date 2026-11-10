@@ -66,12 +66,12 @@ use temper_kernel::{ActorMachine, MakesMachine, Row};
 use temper_wasm::{AppModules, ModuleHost};
 pub use temperd_dst::exec::JobKind;
 use temperd_dst::exec::{ExecTuning, Op};
+use temperd_dst::exec::{Opaque, SimActor};
 use temperd_dst::messaging::MessagingTuning;
 use temperd_dst::net::wake_sent;
 use temperd_dst::replay::parse_file_key;
 use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
 pub use temperd_dst::{IoId, Schedule, Step};
-use temperd_execution::actor::Actor;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind as AnswerKind;
@@ -864,7 +864,7 @@ trait Peek {
     fn stored_keys(&self, actor: &str) -> Vec<String>;
     fn board_rows(&self, node: u64) -> Vec<Row>;
 }
-impl<A: Actor> Peek for Cluster<A> {
+impl<A: SimActor> Peek for Cluster<A> {
     fn board_rows(&self, node: u64) -> Vec<Row> {
         Self::board_rows(self, node)
     }
@@ -1222,12 +1222,12 @@ const MOST_STEPS_BETWEEN_A_TURN: usize = 16;
 /// What a node's turn at its apps' pointers reads of the simulated node and bucket, by the same reads as the checks
 /// here. A listing and an owner read therefore take no step of their own and can't fail here. They only say when an
 /// answer may come, and nothing in them can make one come too soon but a read that says what the bucket does not hold.
-struct OnThisNode<'a, A: Actor> {
+struct OnThisNode<'a, A: SimActor> {
     cluster: &'a Cluster<A>,
     node: u64,
 }
 
-impl<A: Actor> NodeFacts for OnThisNode<'_, A> {
+impl<A: SimActor> NodeFacts for OnThisNode<'_, A> {
     fn now_ms(&self) -> u64 {
         self.cluster.elapsed_ms()
     }
@@ -1277,7 +1277,7 @@ impl<A: Actor> NodeFacts for OnThisNode<'_, A> {
 /// One run of one seed.
 #[derive(Debug)]
 pub struct Sim<M: MakesMachine> {
-    cluster: Cluster<Hosted<M>>,
+    cluster: Cluster<Opaque<Hosted<M>>>,
     seed: u64,
     options: Options,
     /// Each kind of choice has a stream of its own, so more of one moves no draw of another.
@@ -2467,7 +2467,7 @@ impl<M: MakesMachine> Sim<M> {
             node,
             actor: runtime_name(&request.actor),
             id: call,
-            program: vec![Op::Body(request.body)],
+            program: vec![Op::Raw(request.body)],
             limit_ms: None,
             wait_ms: None,
             has_caller: true,
@@ -2952,7 +2952,7 @@ impl<M: MakesMachine> Sim<M> {
                     node,
                     actor,
                     id: self.next_call,
-                    program: vec![Op::Body(body)],
+                    program: vec![Op::Raw(body)],
                     limit_ms: None,
                     wait_ms: None,
                     has_caller: true,
@@ -3145,7 +3145,7 @@ impl<M: MakesMachine> Sim<M> {
                 node,
                 actor: CLUSTER_LOG.to_owned(),
                 id: self.next_call,
-                program: vec![Op::Body(body)],
+                program: vec![Op::Raw(body)],
                 limit_ms: None,
                 wait_ms: None,
                 has_caller: true,
@@ -3241,7 +3241,7 @@ impl<M: MakesMachine> Sim<M> {
                     node,
                     actor: runtime_name(&control),
                     id: self.next_call,
-                    program: vec![Op::Body(body)],
+                    program: vec![Op::Raw(body)],
                     limit_ms: None,
                     wait_ms: None,
                     has_caller: true,

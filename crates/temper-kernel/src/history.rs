@@ -21,6 +21,7 @@ use crate::dedup::window_opens;
 use crate::log::{Reader, commit_rows, put_count, put_position, put_text, read_position, read_value, write_value};
 use crate::outcome::{CallEnded, FailureCode, Reflects, reflecting};
 use crate::read::AuthorizedRead;
+use crate::refusal::{TypedRefusal, put_told, read_told};
 use crate::{MachineError, Txn};
 
 /*@ data { @*/
@@ -155,10 +156,11 @@ impl HistoryOutcome {
 
 /*@ data { @*/
 
-/// What a machine replies to a request for a page, on the log as it stood in that handler. A page holds record data
-/// only as what [`AuthorizedRead::as_left_by`] gave it. The caller's side names the actor it asked.
+/// What a machine replies to a request for a page, on the log as it stood in that handler, with what a refused caller
+/// reads, which is an `Option<TypedRefusal>` ([`HistoryReply`]). A page holds record data only as what
+/// [`AuthorizedRead::as_left_by`] gave it. The caller's side names the actor it asked.
 #[derive(Debug)]
-pub(crate) enum HistoryReply {
+pub(crate) enum HistoryAnswer<R> {
     Page {
         moves: Vec<HistoryMove>,
         decided: u64,
@@ -167,15 +169,17 @@ pub(crate) enum HistoryReply {
         end_of_window: Option<EndOfWindow>,
     },
     /// The log holds no such record, and this is its last position, if it holds any.
-    Absent {
-        position: Option<u64>,
-    },
-    Refused,
+    Absent { position: Option<u64> },
+    /// With what a refused caller reads of why (S-POLICY-06), as a refused read says.
+    Refused { told: R },
     /// Why goes only to telemetry.
     Undecided,
 }
 
 /*@ } @*/
+
+/// What a machine replies to a request for a page.
+pub(crate) type HistoryReply = HistoryAnswer<Option<TypedRefusal>>;
 
 impl HistoryReply {
     pub(crate) fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
@@ -212,7 +216,10 @@ impl HistoryReply {
                 out.push(b'n');
                 put_position(*position, &mut out);
             }
-            Self::Refused => out.push(b'x'),
+            Self::Refused { told } => {
+                out.push(b'x');
+                put_told(told.as_ref(), &mut out)?;
+            }
             Self::Undecided => out.push(b'u'),
         }
         Ok(out)
@@ -265,7 +272,9 @@ impl HistoryReply {
             b'n' => Self::Absent {
                 position: read_position(&mut reader)?,
             },
-            b'x' => Self::Refused,
+            b'x' => Self::Refused {
+                told: read_told(&mut reader)?,
+            },
             b'u' => Self::Undecided,
             _ => return Err(malformed("a page's reply")),
         };
@@ -343,24 +352,24 @@ pub(crate) fn history_page(
 /// reflecting the position its read was decided at, so no error is ever said as an empty page, and whatever else ended
 /// the call is unavailable, which may be asked again. A refused caller hears no position, since how far a record's log
 /// has come is something of that record.
-pub(crate) open spec fn history_is_told<E>(
+pub(crate) open spec fn history_is_told<R, E>(
     actor: Seq<char>,
     ended: CallEnded<'_>,
-    heard: Option<Result<HistoryReply, E>>,
+    heard: Option<Result<HistoryAnswer<R>, E>>,
     told: HistoryOutcome,
 ) -> bool {
     match (ended, heard) {
-        (CallEnded::Replied(_), Some(Ok(HistoryReply::Page { moves, decided, next, reach, end_of_window }))) =>
+        (CallEnded::Replied(_), Some(Ok(HistoryAnswer::Page { moves, decided, next, reach, end_of_window }))) =>
             told matches HistoryOutcome::Page(page) && page.moves == moves && page.reflects.actor@ == actor
                 && page.reflects.position == Some(decided) && page.next == next && page.reach == reach
                 && page.end_of_window == end_of_window,
-        (CallEnded::Replied(_), Some(Ok(HistoryReply::Absent { position }))) =>
+        (CallEnded::Replied(_), Some(Ok(HistoryAnswer::Absent { position }))) =>
             told matches HistoryOutcome::Absent { reflects } && reflects.actor@ == actor && reflects.position == position,
-        (CallEnded::Replied(_), Some(Ok(HistoryReply::Refused))) =>
+        (CallEnded::Replied(_), Some(Ok(HistoryAnswer::Refused { .. }))) =>
             told matches HistoryOutcome::Refused { reflects } && reflects.actor@ == actor && reflects.position is None,
         _ => told matches HistoryOutcome::Unavailable { code, reflects } && reflects.actor@ == actor
             && reflects.position is None && code == match (ended, heard) {
-                (CallEnded::Replied(_), Some(Ok(HistoryReply::Undecided))) => FailureCode::PolicyEngine,
+                (CallEnded::Replied(_), Some(Ok(HistoryAnswer::Undecided))) => FailureCode::PolicyEngine,
                 (CallEnded::HandlerFailed, _) => FailureCode::Store,
                 _ => FailureCode::Runtime,
             },
@@ -369,12 +378,16 @@ pub(crate) open spec fn history_is_told<E>(
 @*/
 
 /// What the caller of a page hears, from how its call ended and what a reply, if there was one, reads as.
-fn outcome_of_history<E>(actor: &str, ended: CallEnded<'_>, heard: Option<Result<HistoryReply, E>>) -> HistoryOutcome /*@ named told @*/
+fn outcome_of_history<R, E>(
+    actor: &str,
+    ended: CallEnded<'_>,
+    heard: Option<Result<HistoryAnswer<R>, E>>,
+) -> HistoryOutcome /*@ named told @*/
 /*@ ensures history_is_told(actor@, ended, heard, told), @*/
 {
     let code = match ended {
         CallEnded::Replied(_) => match heard {
-            Some(Ok(HistoryReply::Page {
+            Some(Ok(HistoryAnswer::Page {
                 moves,
                 decided,
                 next,
@@ -389,17 +402,17 @@ fn outcome_of_history<E>(actor: &str, ended: CallEnded<'_>, heard: Option<Result
                     end_of_window,
                 });
             }
-            Some(Ok(HistoryReply::Absent { position })) => {
+            Some(Ok(HistoryAnswer::Absent { position })) => {
                 return HistoryOutcome::Absent {
                     reflects: reflecting(actor, position),
                 };
             }
-            Some(Ok(HistoryReply::Refused)) => {
+            Some(Ok(HistoryAnswer::Refused { .. })) => {
                 return HistoryOutcome::Refused {
                     reflects: reflecting(actor, None),
                 };
             }
-            Some(Ok(HistoryReply::Undecided)) => FailureCode::PolicyEngine,
+            Some(Ok(HistoryAnswer::Undecided)) => FailureCode::PolicyEngine,
             Some(Err(_)) | None => FailureCode::Runtime,
         },
         CallEnded::HandlerFailed => FailureCode::Store,
@@ -422,4 +435,15 @@ pub fn history_outcome(actor: &str, ended: CallEnded<'_>) -> HistoryOutcome {
         CallEnded::HandlerFailed | CallEnded::NeverRan | CallEnded::MayHaveRun => None,
     };
     outcome_of_history(actor, ended, heard)
+}
+
+/// What a refused page says its caller may read of why, if a page was refused (S-POLICY-06).
+pub fn refused_page_told(ended: CallEnded<'_>) -> Option<TypedRefusal> {
+    let CallEnded::Replied(reply) = ended else {
+        return None;
+    };
+    match HistoryReply::from_bytes(reply) {
+        Ok(HistoryReply::Refused { told }) => told,
+        Ok(HistoryReply::Page { .. } | HistoryReply::Absent { .. } | HistoryReply::Undecided) | Err(_) => None,
+    }
 }

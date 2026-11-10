@@ -34,7 +34,7 @@ pub struct Versions {
 /// reviewer's is 0 until module review lands, and until then a bundle naming modules is refused.
 pub const THIS_RELEASE: Versions = Versions {
     kernel: 1,
-    verifier: 1,
+    verifier: 2,
     proof_checker: PROOF_CHECKER_VERSION.value().0,
     reviewer: 0,
     calibration: CALIBRATION_VERSION.value().0,
