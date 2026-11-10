@@ -178,7 +178,7 @@ pub fn module_source_refusal(source: &str) -> Option<ModuleStepFailed> {
         Err(why) => return Some(why),
     };
     let escape = TRUST_ESCAPES.iter().find(|word| words.contains(**word))?;
-    Some(ModuleStepFailed::Names(*escape))
+    Some(ModuleStepFailed::Names(escape))
 }
 
 // ---- the types a contract declares, as Rust's and as the component's ----
