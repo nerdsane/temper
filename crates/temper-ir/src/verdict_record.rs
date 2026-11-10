@@ -10,7 +10,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::hash::{bytes_of_hex, hex_of};
-use crate::limits::{CALIBRATION_VERSION, PROOF_CHECKER_VERSION};
+use crate::limits::{CALIBRATION_VERSION, PROOF_CHECKER_VERSION, VERIFIER_VERSION};
 use crate::values::OpaqueId;
 
 /*~ data { ~*/
@@ -34,7 +34,7 @@ pub struct Versions {
 /// which review contract this release speaks, and each answer also keeps the version of the reviewer that gave it.
 pub const THIS_RELEASE: Versions = Versions {
     kernel: 1,
-    verifier: 2,
+    verifier: VERIFIER_VERSION.value().0,
     proof_checker: PROOF_CHECKER_VERSION.value().0,
     reviewer: 0,
     calibration: CALIBRATION_VERSION.value().0,

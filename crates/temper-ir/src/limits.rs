@@ -830,6 +830,15 @@ pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
     Reason::Spec("B-04: a verdict's key names the calibration it was worked out under"),
 );
 
+/// Which verifier this release's verdicts are made by, which a verdict's key names. It holds nothing back, and it is
+/// here since C-04 lets no other kernel file hold a number past 1. It moves with what the verifier decides (decision
+/// 140, S-EVOLVE-12), and moving it re-admits every app in the background.
+pub const VERIFIER_VERSION: Limit<Count> = Limit::new(
+    "version of the verifier",
+    Count(2),
+    Reason::Spec("S-EVOLVE-12: a verdict's key names the verifier it was worked out by"),
+);
+
 /// Which proof checker this release's verdicts are made by, which a verdict's key names. It holds nothing back,
 /// and it is here since C-04 lets no other kernel file hold a number past 1. It moves with what the checker
 /// accepts, and `small-checker-` with this number is what the checker calls itself.
