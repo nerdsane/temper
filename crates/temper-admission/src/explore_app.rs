@@ -2101,14 +2101,20 @@ impl ExploreStep for AppOnTheStep {
                     return None;
                 }
                 let place = self.action_place(&row.action);
-                (Some(place), Some(self.run(state, place, &row.record, &row.input, row.cause)))
+                (
+                    Some(place),
+                    Some(self.run(state, place, &row.record, &row.input, row.cause)),
+                )
             }
             AppMove::Fire { actor, row } => {
                 if state.timers.get(&(actor.clone(), row.timer.clone())) != Some(row) {
                     return None;
                 }
                 let place = self.action_place(&self.app().timer(&row.timer)?.fires);
-                (Some(place), Some(self.run(state, place, &row.record, &row.input, Cause::TimerFire)))
+                (
+                    Some(place),
+                    Some(self.run(state, place, &row.record, &row.input, Cause::TimerFire)),
+                )
             }
             AppMove::Answer { row, path, input } => {
                 if !state.answers.contains(row) {
