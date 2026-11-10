@@ -20,6 +20,9 @@ A model not on the `small` crate (the on-host models) has its own `judge` in its
 | `conversion` | 18 | CV-1 a version may drop a pending timer's action; CV-2 a fire or intent may run on a record not yet converted; CV-3 a conversion may apply another version's converter; CV-5 minor | CV-4: fails with no plant (version 1's `Ship` writes a state its converter merges away), for the author to read; 1 explained |
 | `other-apps` | 18 | OA-1 a refusal at the sender names no position; OA-2 nothing says a committed message ends; OA-3 a deleted sender keeps sending; OA-4 minor | 1 explained |
 | `platform` | 19 | PL-1 an id deleted may be given again; PL-2 the first start may record nothing; PL-3 a vault write on a stale read passes (the property reads a ghost) | |
+| `stream` | 26 | S-1 a reconnect that resumes one past, or an item lost on its way, passes (the property reads the holder's cursor, not what the client got); S-2 a wait may return an unconfirmed position; S-3 minor | |
+| `restore-cut` | 18 | RX-1 a copy that drops its newest entry, or is recorded but not stored, passes (a loss is measured against the copies' own claim) | RX-2 argued, not run: the erasure property reads the rule's own flag; 1 explained |
+| `erasure` | 17 | ER-2 an answer before the deletion is journaled passes | ER-1: fails with no plant (a restore between the erasure's commit and the key's listing keeps the key, and the erasure is then answered), for Sesh; 2 explained |
 
 ## on-host/log
 
@@ -393,3 +396,91 @@ S-LOG-11, S-AUTH-02, S-TENANT-09, S-DOOR-03 and S-CLUSTER-02: a pair claimed acr
 - **PL-3. A weakened compare-and-set is not caught.** With the guard accepting a read one version behind, a write on a stale read commits and `no_vault_write_loses_another` holds, because its ghost is set only in the branch where the rule is taken out (the README says so of this property). S-DOOR-03: vault keys "are written ... by compare-and-set". Proposed: set the ghost in every `VaultWrite` from `read != t.vault_version` before the guard, so the property reads the write, not the rule; the probe does that and catches the plant in 2 steps, and holds with no plant. `each_decision_names_the_position_it_read` has the same shape, and the model has no position for a weakened guard to get wrong, so no plant can reach it.
 
 Not run: `races`, `models/platform-tie`, and sizes past three tenants or three nodes and two rotations.
+
+## stream
+
+S-READ-06 (the stream and a wait, each decided at delivery), S-READ-05 (history pages), S-DOOR-13 (a streamed call's previews) and S-WORK-04 (a client's wait). The twelve rules and their races are the author's and are not counted again; `models/stream-tie` was not run. workspace-temper-v2-10, 10 November, 03:14 to 03:19 UTC, at `f1e62bd80` (this branch's `d566795cf` plus `plants/stream.py`), one thread. Each control's state count and unreached witnesses are the author's. A row marked `+probe` is the plant with the proposed property added in the scratch copy; `probes-hold` rows are the proposed properties on the model with no plant.
+
+| Plant | What it removes or weakens (SPEC row) | Size | Caught by (shortest steps) |
+|---|---|---|---|
+| `control`, `control-reconnect`, `control-pages`, `control-preview` | nothing | each named | holds: 4,794, 132, 772 and 48 states |
+| `control-bounds-lifted-reconnect` | lift a bound: two actors, revocations and a break together | `default` HOLDER_CHANGES=1 | holds, 19,176 states |
+| `control-bounds-lifted-pages` | lift a bound: three commits, three pages | `pages` COMMITS=3 PAGES=3 | holds, 5,638 states |
+| `control-bounds-lifted-preview` | lift a bound: three previews beside a commit | `preview` PREVIEWS=3 COMMITS=1 | holds, 704 states |
+| `probes-hold`, `probes-hold-reconnect`, `probes-hold-preview` | no plant: the three proposed properties | `default` HOLDER_CHANGES=1; `reconnect`; `preview` COMMITS=1 | hold: 20,992, 132 and 528 states |
+| `reconnect-resumes-one-past-its-position` | guard weakened, off by one: a reconnect with a position resumes one past it (S-READ-06) | `reconnect` | **NOT CAUGHT** (148 states); `+probe`: `probe_every_confirmed_item_reached_the_client_or_was_refused` (5) |
+| `an-item-is-lost-on-its-way` | message dropped: an item handed to the wire is lost, and the holder's cursor moves past it (S-READ-06) | `reconnect`; `default` | **NOT CAUGHT** (208 and 6,702 states); `+probe` at `reconnect`: the same property (4) |
+| `reconnect-resumes-from-the-start` | reorder: a reconnect with a position replays from the start | `reconnect` | `each_actors_items_come_in_its_log_order` (7) |
+| `a-record-is-decided-once-at-its-first-item` | SPEC's planted defect, per record: an actor's items are decided at its first item and never again (S-READ-06) | `default` | `no_item_leaves_after_an_answered_revocation` (11) |
+| `deliver-ahead-of-the-feed` | reorder: the holder delivers from the actor's log ahead of its feed (S-READ-06 "from its feeds", S-LOG-02) | `default` | `no_item_is_delivered_before_it_is_confirmed` (2) |
+| `a-new-holder-starts-unadopted` | message dropped: the stream's new holder serves without the revocation its node adopted (S-READ-06, S-POLICY-04) | `default` HOLDER_CHANGES=1 | `no_item_leaves_after_an_answered_revocation` (9) |
+| `wait-returns-an-unconfirmed-position` | guard weakened: a wait returns the actor's newest position, confirmed or not (S-WORK-04, S-LOG-02) | `default` | **NOT CAUGHT** (5,602 states); `+probe`: `probe_a_wait_returns_only_a_confirmed_position` (2) |
+| `a-preview-is-decided-once-at-the-first` | reorder: a call's previews are decided at the first and that decision kept (S-DOOR-13, S-READ-06) | `preview` | `no_preview_leaves_after_an_answered_revocation` (6) |
+| `relay-after-the-call-ended` | guard weakened: the door relays a preview after the call's attempt has ended (S-DOOR-13) | `preview` | **NOT CAUGHT** (48 states); `+probe`: `probe_no_preview_after_its_call_ended` (1) |
+| `a-page-is-decided-once-for-the-walk` | reorder: a history walk is decided at its first page and that kept (S-READ-05) | `pages` | `no_page_goes_out_after_an_answered_revocation` (9) |
+| `a-page-reads-one-past-its-decision` | bound off by one: a page holds a move one past its decision's position (S-READ-05) | `pages` | `no_page_runs_past_its_decision` (2) |
+
+**Findings.**
+
+- **S-1. What the client got is not read: `no_client_misses_an_item_untold` reads the holder's cursor.** Plants `reconnect-resumes-one-past-its-position` and `an-item-is-lost-on-its-way`. The README's rule: "a client that names a position hears everything after it"; S-READ-06: one actor's items come "in its log order", each naming "its actor and position". The property asks that at rest `seen[i] >= confirmed[i]`, and `seen` is the holder's cursor, which both plants move past an item the client never got; the model has one variable for the holder's cursor and the position the client names, so a holder that resumes from its own cursor rather than the client's cannot be told from a correct one. Proposed: a ghost `refused` of the items the door refused at delivery, and **`every_confirmed_item_reached_the_client_or_was_refused`**: with nothing left to do and the stream open, each confirmed item of each actor is in `delivered` or in `refused`. The probe caught the two plants in 5 and 4 steps and holds with no plant (20,992 and 132 states). The stronger fix is a step where the client's last received position lags the holder's cursor (items in flight at a break), so a resume from the client's position is what the model checks.
+- **S-2. A wait's answer is not held to a confirmed position.** Plant `wait-returns-an-unconfirmed-position`. S-WORK-04: a client waits "on a node-local task that hears each commit the actor it holds confirms"; S-READ-06: "a wait's answer is decided at the position it returns". `no_item_is_delivered_before_it_is_confirmed` reads only the stream's items, and `a_wait_answers_only_what_may_be_read_at_its_position` reads only the door, so a wait that answers with a commit the log has not confirmed passes. Proposed: **`a_wait_returns_only_a_confirmed_position`**: a wait's answer names a position no further than actor 0's confirmed commits. The probe caught it in 2 steps and holds with no plant.
+- **S-3 (minor, for the lead). A preview after its call's attempt ended passes.** Plant `relay-after-the-call-ended`. S-DOOR-13: the door "relays each decoded delta straight to the client", and journals "the attempt's end and one final decoded outcome with the move it feeds, so no rule, guard or replay ever reads a preview". No property reads a preview against the call's end, so a client can hear a preview after the final outcome. Proposed: **`no_preview_after_its_call_ended`**, a ghost set when a relay finds the call ended. The probe caught it in 1 step and holds with no plant (528 states). Whether SPEC promises this or only implies it is the lead's to say.
+
+Not run: `models/stream-tie`, `races`, more than one client or delivering node (the README leaves them out).
+
+## restore-cut
+
+S-LOG-12's restore from copies at a stated interval, each actor moved back as far as needed and no further, with S-LOG-08's destroyed-key list at the restore. The six rules and their races are the author's and are not counted again. workspace-temper-v2-10, 10 November, one thread (four for `control-bounds-lifted-time`): the first eight rows 03:20 to 03:23 UTC at `05b3ada1e`, the other ten 04:55 to 04:57 UTC at `46dda8a5b` (the two differ in this model's plants only by the fix to `restore-keeps-the-move-that-rests-on-nothing`, whose first form never ended its loop and stopped at the 20-minute limit, no result). Each control's state count and unreached witness are the author's. `+probe` and `probe-holds` rows as in `stream`.
+
+| Plant | What it removes or weakens (SPEC row) | Size | Caught by (shortest steps) |
+|---|---|---|---|
+| `control`, `control-erasure`, `control-small` | nothing | each named | holds: 431,394, 37,106 and 497 states |
+| `control-bounds-lifted-time` | lift a bound: a third tick | `default` MAX_TIME=3 | holds, 975,174 states |
+| `control-bounds-lifted-erasure` | lift a bound: four commits, a wider interval, three ticks | `erasure` COMMITS=4 INTERVAL=2 MAX_TIME=3 | holds, 2,379,598 states |
+| `probe-holds`, `probe-holds-erasure` | no plant: the proposed property | `default`; `erasure` INTERVAL=2 MAX_TIME=3 | holds: 431,394 and 163,822 states |
+| `restore-moves-back-in-one-pass` | bound: the move-back takes one pass over the actors, not as many as it needs ("moved back as far as needed") | `default` | `no_restored_move_rests_on_what_was_not_restored` (5), `a_restore_keeps_all_that_the_move_back_allows` (5) |
+| `restore-keeps-the-move-that-rests-on-nothing` | off by one: a move-back stops one past the move that rests on what wasn't restored | `default` | `no_restored_move_rests_on_what_was_not_restored` (3), `a_restore_keeps_all_that_the_move_back_allows` (3) |
+| `restore-keeps-a-move-resting-on-the-cut-itself` | guard weakened: a move resting on the position just past the other actor's cut is kept | `default` | `no_restored_move_rests_on_what_was_not_restored` (3), `a_restore_keeps_all_that_the_move_back_allows` (3) |
+| `restore-moves-back-to-the-last-offender-first` | reorder: within an actor the move-back lands on its last offending move first, then goes on | `default` | NOT CAUGHT, explained (431,394 states) |
+| `restore-reads-the-snapshot-on-one-actor` | SPEC's planted defect on one actor: its copy read to its snapshot, not its log (v1's stale restore) | `default` | `a_restore_keeps_all_that_the_move_back_allows` (3) |
+| `copy-drops-its-newest-entry` | message dropped: a copy leaves out the newest entry of the log it copies ("loses at most the moves since the last copy") | `default` | **NOT CAUGHT** (166,078 states); `+probe`: `probe_a_copy_reaches_every_move_before_it_was_taken` (3) |
+| `copy-recorded-but-not-stored` | message dropped: the last actor's copy is recorded as taken, and nothing new of its log is stored | `default` | **NOT CAUGHT** (275,293 states); `+probe`: the same property (3) |
+| `schedule-watches-one-actors-copy` | guard weakened: the copy schedule watches only the first actor's copy (SPEC's variant: copy less often than the interval) | `default` | `a_loss_costs_at_most_one_interval_of_moves` (3) |
+| `schedule-one-tick-late` | bound off by one: a copy may be one tick past the interval | `default` | `a_loss_costs_at_most_one_interval_of_moves` (2) |
+
+**Findings.**
+
+- **RX-1. What a copy holds is measured against itself.** Plants `copy-drops-its-newest-entry` and `copy-recorded-but-not-stored`. S-LOG-12: copies at a stated interval "so a loss beyond what S-LOG-02 survives loses at most the moves since the last copy and any a restore moves back", and a restore takes "each actor at the latest position it committed by then". `a_loss_costs_at_most_one_interval_of_moves` reads only each copy's age (`taken_at`), and `a_restore_keeps_all_that_the_move_back_allows` measures the restore against the greatest whole cut of the copies' own `log_to`, so a copy that holds less than its actor had committed when it was taken loses moves from before the last copy and every property holds. Proposed: **`a_copy_reaches_every_move_before_it_was_taken`**: for each actor, every commit made at a tick before its copy's `taken_at` lies within the copy's `log_to`. The probe caught both plants in 3 steps and holds with no plant (431,394 and 163,822 states). Stronger: a ghost of each actor's log length at the moment its copy was taken, read the same way, which also covers commits in the copy's own tick.
+- **RX-2 (argued, not run). `no_restore_brings_back_an_erased_value` reads the rule, not the state.** `reads_a_sealed_value_back` is false whenever `a_restore_destroys_each_listed_key_first` is in, so no plant but that rule's removal can fail it; the key table's copy and the destroyed-key list are not state here, as the README says ("the keys' own copies are `erasure`'s"). `erasure`'s ER-1 below shows a restore bringing a value back at the seam the two models share. Proposed: either leave the promise to `erasure` and say so in place of the property, or carry the list as state (an erasure adds to it, a copy takes the key table as it stands, a restore applies the list it reads) with the property reading what a restored sealed commit can be read with.
+- `restore-moves-back-to-the-last-offender-first` is explained: the move-back loops until nothing moves, so landing on a later offender first only takes another pass to reach the same cut.
+
+Not run: `races`, a restore at a chosen time earlier than the last copy, and an export (the README leaves them out).
+
+## erasure
+
+S-LOG-08's default line and S-TENANT-09's delete: the holder deletes the key's object, journals that, and answers once every node that may hold the key has dropped it or can no longer reply, and a restore destroys every listed key first (S-LOG-04, S-LOG-12). The seven rules and their races are the author's and are not counted again. workspace-temper-v2-10, 10 November, 04:57 to 04:59 UTC, at `46dda8a5b`, one thread. Each control's state count and unreached witness are the author's. `+probe` and `probe-*` rows as in `stream`.
+
+| Plant | What it removes or weakens (SPEC row) | Size | Caught by (shortest steps) |
+|---|---|---|---|
+| `control`, `control-loss`, `control-restore` | nothing | each named | holds: 37, 115 and 43 states |
+| `control-bounds-lifted` | lift a bound: three nodes, two lost | `loss` NODES=3 LOSSES=2 | holds, 793 states |
+| `control-bounds-lifted-restore` | lift a bound: a restore beside two nodes and a loss | `restore` NODES=2 LOSSES=1 | holds, 379 states |
+| `probe-the-journal-holds` | no plant: the proposed journal property | `loss` NODES=3 LOSSES=2 | holds, 793 states |
+| `probe-the-restore` | no plant: the proposed restore property | `restore` NODES=2 LOSSES=1 | **fails with no plant in:** `probe_no_restored_app_holds_the_value_once_the_erasure_is_answered` (6). ER-1 |
+| `answer-before-the-journal` | reorder: the answer comes once the object is deleted, before the deletion is journaled | `default` | **NOT CAUGHT** (38 states); `+probe`: `probe_the_answer_comes_after_the_deletion_is_journaled` (3) |
+| `the-key-is-listed-at-the-journal` | reorder: the key goes on the destroyed-key list when the deletion is journaled, not when the object goes (S-LOG-04) | `restore` | **NOT CAUGHT** (40 states); `+probe`: `probe_no_restored_app_holds_the_value_once_the_erasure_is_answered` (6) |
+| `answer-waits-only-for-reads-on-their-way` | guard weakened: the answer waits only for nodes with a read on its way, not every node holding the key | `default` | `no_reply_holds_the_value_after_the_answer` (7) |
+| `a-node-serves-a-value-it-kept` | guard weakened: a node decides a read with a value it decrypted and kept after its key went ("no reader returns those values") | `default` | `no_reply_holds_the_value_after_the_answer` (6) |
+| `a-lost-lease-comes-back` | bound lifted: a lapsed node gets its lease back as it was, key and read kept (S-CLUSTER-01, S-POLICY-04) | `loss` | `no_reply_holds_the_value_after_the_answer` (9) |
+| `the-restore-reads-the-list-in-its-copy` | message dropped: the restore reads the destroyed-key list in its copy, taken before the erasure, not the list as it stands | `restore` | `no_restore_brings_a_value_back` (6) |
+| `a-copy-after-the-commit` | bound lifted: a copy may be taken after the erasure commits, while the key's object stands | `restore` | NOT CAUGHT, explained (43 states) |
+| `load-after-the-commit-while-the-object-stands` | guard weakened: a node loads the key after the erasure committed, so long as its object stands | `default` | NOT CAUGHT, explained (37 states) |
+
+**Findings.**
+
+- **ER-1. A restore that runs while an erasure is in flight brings the value back, in the model as it stands.** With no plant: a copy, the erasure commits, a restore builds a new app from the copy before the key is listed, then the object goes, the deletion is journaled and the erasure is answered (6 steps); the restored app holds the key. `the-key-is-listed-at-the-journal` widens the same window. S-LOG-08: "after erasure no reader (record reads, lists, history, streams, blobs, the columnar copy, undo with data) returns those values", and "a restore first destroys every key on the destroyed-key list (S-LOG-04) before it serves". `no_restore_brings_a_value_back` reads a ghost set only at the restore step and only if the erasure was answered before it, so a restore that ran between the commit and the listing is never judged again once the answer comes. Proposed: **`no_restored_app_holds_the_value_once_the_erasure_is_answered`**: never answered, restored and holding the key at once. The design then needs a step the model and SPEC don't have yet, for Sesh: the answer waits until any restore begun since the commit has destroyed the key, or a restore reads committed erasures from the log and not only the list, or a restore waits while an erasure is committed and unlisted.
+- **ER-2. The answer is not held to the journal.** Plant `answer-before-the-journal`. S-LOG-08's default: the holder "deletes the key's object, journals that, and only then answers", and S-LOG-04: every change to the key table "is a journaled move". `the_answer_comes_after_the_key_is_gone` reads `object_deleted`, so an answer before the deletion is journaled passes. Proposed: **`the_answer_comes_after_the_deletion_is_journaled`** (`!answered || journaled`), which the probe shows catches it in 3 steps and holds with no plant (793 states).
+- `a-copy-after-the-commit` is explained: a restore after the listing destroys the key whatever the copy's time, so the copy's timing matters only through ER-1's window.
+- `load-after-the-commit-while-the-object-stands` is explained: the answer waits for every node holding the key, a late load included, and the object goes before the answer, so the guard costs time, not the promise.
+
+Not run: `races`, what is sealed under a key beyond one value, the 90 days, a crash mid-erasure (the README leaves them out).
