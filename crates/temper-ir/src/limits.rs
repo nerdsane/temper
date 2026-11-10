@@ -148,16 +148,6 @@ impl<A: Amount> Limit<A> {
     }
 }
 
-/// How much of a record's id an actor's name holds as it is. Past this, or where its text can't stay one segment of a key, the
-/// name holds its digest. Every key a bucket keeps of an actor holds its name, with its tenant's and app's prefix in front and
-/// about a hundred bytes of its own after, and S3 holds a key of 1,024 bytes, so an id up to `RECORD_ID` can be stored. A node
-/// names a directory past 255 bytes by its own digest, which is the runtime's.
-pub const ID_IN_AN_ACTORS_NAME: Limit<Bytes> = Limit::new(
-    "a record id's length in its actor's name",
-    Bytes(800),
-    Reason::Resource("S3 holds a key of 1,024 bytes, and an actor's prefix and its own keys' parts stand beside this"),
-);
-
 /// How long a record id may be (S-IR-05). A role record's id may be a subject, which OpenID Connect holds to 255 bytes,
 /// and a child's id is its parent's and a part, so a subject has room for a chain of parts under it.
 pub const RECORD_ID: Limit<Bytes> = Limit::new(
@@ -808,6 +798,13 @@ pub const CHECKER_STEPS_WHOLE_APP: Limit<Count> = Limit::new(
     "proof-checker steps over a whole app",
     Count(75_000),
     Reason::Spec("B-04: proof-checker steps, per app"),
+);
+
+/// How many seeds of the simulator every bundle runs on at admission, numbered from one: the fixed seed set.
+pub const SEEDS_AT_ADMISSION: Limit<Count> = Limit::new(
+    "seeds a bundle runs on at admission",
+    Count(8),
+    Reason::Spec("S-VERIFY-10: a failing seed in a fixed simulator seed set refuses a bundle"),
 );
 
 /// How many states one rule's search may explore.

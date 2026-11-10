@@ -5,8 +5,12 @@
 //! decided names that statement, by a name that comes from what it says and not from where it sits: moving a statement
 //! keeps its name, and changing what it says gives it another. Nothing in this version passes a forbid with no
 //! condition, one with a condition passes where it doesn't hold, and no decision ever overrides one, so neither says
-//! to ask. The move a refusal says would pass does pass.
-use super::desk::{BOB, CAP_LINE, Script, Served, ServedChanged, ServedMoved, could_not_start, int, one_node, person};
+//! to ask. The move a refusal says would pass does pass. Then each refusal is asked again under the seed's faults,
+//! recovery included, beside reads of the ticket, and must read the same whenever it is answered.
+use super::desk::{
+    BOB, CAP_LINE, Drawn, Script, Served, ServedChanged, ServedMoved, could_not_start, int, one_node, person,
+    read_request,
+};
 use crate::Ending;
 use temper_kernel::commit::MoveTable;
 use temper_kernel::refusal::{HowToAsk, RefusedBy, TypedRefusal, WouldPass};
@@ -32,7 +36,9 @@ fn name_of_the_forbid<T: MoveTable>(seed: u64, would_pass: WouldPass) -> Result<
             return script.fail(format!("a refusal's words must come from its fields: {}", told.words()));
         }
         held = Some(name.clone());
-        Ok(())
+        let purge = script.drawn_move(&person(BOB), "Purge", "t1", vec![]);
+        let read = Drawn::Read("t1".to_owned(), read_request(&person(BOB), "t1"));
+        script.under_faults(vec![(purge, told)], vec![read])
     })();
     match (went, held) {
         (Ok(()), Some(name)) => Ok(name),
@@ -60,7 +66,10 @@ fn a_condition_can_stop_holding(seed: u64) -> Ending {
                 "a forbid with a condition must say so, and no decision helps: {told:?}"
             ));
         }
-        script.applies(&bob, "Cap", "t1", vec![("n", int(CAP_LINE))])
+        script.applies(&bob, "Cap", "t1", vec![("n", int(CAP_LINE))])?;
+        let past_the_line = script.drawn_move(&bob, "Cap", "t1", vec![("n", int(CAP_LINE + 1 + draw))]);
+        let read = Drawn::Read("t1".to_owned(), read_request(&bob, "t1"));
+        script.under_faults(vec![(past_the_line, told)], vec![read])
     })();
     script.ended(went)
 }

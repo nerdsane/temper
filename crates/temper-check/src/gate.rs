@@ -206,11 +206,16 @@ impl LastStep {
     }
 }
 
+/// These steps, but the one named.
+fn all_but(steps: Vec<String>, gone: &str) -> Vec<String> {
+    steps.into_iter().filter(|step| step != gone).collect()
+}
+
 /// A bundle past every step before the last, with what the last made of it.
 fn after_the_last(mut judged: Judged, last: LastStep) -> Judged {
     judged.bounds.extend(last.bounds);
     if last.refused.is_some() || last.whole {
-        judged.steps_not_run.retain(|step| step != VACUITY);
+        judged.steps_not_run = all_but(judged.steps_not_run, VACUITY);
     }
     if let Some(why) = last.refused {
         judged.refused_at = Some(format!("{VACUITY}: {why}"));
