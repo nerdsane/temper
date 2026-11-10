@@ -1,0 +1,194 @@
+//! covers = ["S-WORK-07"]
+//! route = "dst"
+//!
+//! A node's outside work asks its actor through the transaction, as a real node asks through `Node::ask`: that waits
+//! for an ask's end for as long as the ask's limit, and then says a handler may have run, and an answer that comes after
+//! reaches no one. The one node that holds a record throughout asks the start of an effect's attempt while its disk
+//! writes nothing for longer than that limit, so the start's commit, and its answer, come only after it. By the limit
+//! the work has heard that the ask may have run, and the answer that came later never reaches it.
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use temper_kernel::effects::EffectAsk;
+use temper_sim::outside::Turn;
+use temper_sim::{ASK_HEARD_WITHIN_MS, Event, NodeView, Request, Scenario, Schedule, Step, World};
+
+use super::world::{Going, Ledger, ONCE, REACHES_WITHIN_MS, Run, charge_target, done_answer, holds, pay};
+use crate::Ending;
+
+const RECORD: &str = "slow";
+/// How long the holder's disk writes nothing once the start is asked: past the ask's limit, with room to spare.
+const DISK_STALLS_MS: u64 = ASK_HEARD_WITHIN_MS + 5_000;
+/// How long time passes once the disk writes again, for the start's late answer to come.
+const AFTER_MS: u64 = 30_000;
+const TICK_MS: u64 = 1_000;
+
+/// How one ask of the outside work ended, as its asker heard it, and how long after it was asked.
+#[derive(Clone, Debug)]
+enum Ended {
+    Answered(u64),
+    NotAnswered { may_have_run: bool, after_ms: u64 },
+}
+
+/// What the outside work has asked of the record, on the run's clock.
+#[derive(Default)]
+struct Asks {
+    /// Each ask out, by its body, and when it was asked.
+    out: BTreeMap<Vec<u8>, u64>,
+    /// The start's ask: its body, when it was asked, and the node that held the record then.
+    start: Option<(Vec<u8>, u64, Option<u64>)>,
+    /// How each ask of the start ended.
+    start_ended: Vec<Ended>,
+}
+
+/// The world's ledger, which hears and judges everything as in every other script here, and beside it what the outside
+/// work asked and heard.
+struct Timing<'a> {
+    ledger: &'a mut Ledger,
+    asks: Arc<Mutex<Asks>>,
+}
+
+fn held(asks: &Mutex<Asks>) -> MutexGuard<'_, Asks> {
+    asks.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Timing<'_> {
+    fn note(&self, event: &Event, world: &World<'_>) {
+        let mut asks = held(&self.asks);
+        let now = world.elapsed_ms();
+        match event {
+            Event::Called { actor, body } if actor == RECORD => {
+                let Ok(asked) = EffectAsk::from_bytes(body) else {
+                    return;
+                };
+                asks.out.entry(body.clone()).or_insert(now);
+                if matches!(asked, EffectAsk::Begin { .. }) && asks.start.is_none() {
+                    let nodes = world.nodes();
+                    let holder = nodes.iter().find(|node| node.actors().iter().any(|one| one == RECORD));
+                    asks.start = Some((body.clone(), now, holder.map(NodeView::id)));
+                }
+            }
+            Event::Answered { body, .. } | Event::NotAnswered { body, .. } => {
+                let Some(at) = asks.out.remove(body) else {
+                    return;
+                };
+                let after_ms = now.saturating_sub(at);
+                let ended = match event {
+                    Event::NotAnswered { may_have_run, .. } => Ended::NotAnswered {
+                        may_have_run: *may_have_run,
+                        after_ms,
+                    },
+                    _ => Ended::Answered(after_ms),
+                };
+                if asks.start.as_ref().is_some_and(|(start, ..)| start == body) {
+                    asks.start_ended.push(ended);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Scenario for Timing<'_> {
+    fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
+        self.ledger.next_request(rng)
+    }
+    fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
+        self.note(event, world);
+        self.ledger.heard(event, world)
+    }
+    fn in_node(&mut self, node: &NodeView<'_>) -> Result<(), String> {
+        self.ledger.in_node(node)
+    }
+    fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
+        self.ledger.across_nodes(world)
+    }
+    fn done(&self, world: &World<'_>) -> bool {
+        self.ledger.done(world)
+    }
+    fn begin_install(&mut self, rng: &mut Schedule) -> Option<Request> {
+        self.ledger.begin_install(rng)
+    }
+    fn installing(&self, world: &World<'_>) -> bool {
+        self.ledger.installing(world)
+    }
+}
+
+/// A step of this node's disk: a piece of disk work, or its result reaching the engine.
+fn of_the_disk(step: &Step, of: Option<u64>) -> bool {
+    match (step, of) {
+        (Step::Work(node, _) | Step::Report(node, _), Some(of)) => *node == of,
+        (Step::Work(..) | Step::Report(..), None) => true,
+        _ => false,
+    }
+}
+
+fn script(run: &mut Run) -> Going<()> {
+    run.script(ONCE, &charge_target(), vec![Turn::Answer(done_answer())]);
+    let asks = Arc::new(Mutex::new(Asks::default()));
+    run.send_only(&pay(ONCE), RECORD, "slow-1")?;
+    // Time passes a second at a time, every disk writing as it does, until the outside work asks the start. From that
+    // step on, the disk of the node that holds the record writes nothing.
+    let mut waited = 0;
+    while held(&asks).start.is_none() {
+        holds(waited < REACHES_WITHIN_MS, || {
+            format!("after {waited} ms the outside work had not asked the start of the effect's attempt")
+        })?;
+        let up = run.up();
+        let seen = Arc::clone(&asks);
+        let stalled = move |step: &Step| held(&seen).start.as_ref().is_some_and(|(_, _, on)| of_the_disk(step, *on));
+        let mut timing = Timing {
+            ledger: &mut run.ledger,
+            asks: Arc::clone(&asks),
+        };
+        run.sim.pass_where(TICK_MS, |step| !stalled(step), &up, &mut timing)?;
+        waited += TICK_MS;
+    }
+    let (asked_at, holder) = held(&asks)
+        .start
+        .as_ref()
+        .map_or((0, None), |(_, at, on)| (*at, *on));
+    let deaths = run.sim.deaths();
+    let mut left = asked_at.saturating_add(DISK_STALLS_MS).saturating_sub(run.sim.world().elapsed_ms());
+    while left > 0 {
+        let by = left.min(TICK_MS);
+        left -= by;
+        let up = run.up();
+        let mut timing = Timing {
+            ledger: &mut run.ledger,
+            asks: Arc::clone(&asks),
+        };
+        run.sim.pass_where(by, |step| !of_the_disk(step, holder), &up, &mut timing)?;
+    }
+    let ended = held(&asks).start_ended.clone();
+    holds(
+        matches!(ended.as_slice(), [Ended::NotAnswered { may_have_run: true, after_ms }] if *after_ms >= ASK_HEARD_WITHIN_MS),
+        || {
+            format!(
+                "after {DISK_STALLS_MS} ms of its holder's disk writing nothing, the outside work's ask of the start had \
+                 ended {ended:?}, where a real node's ask ends may-have-run at its limit of {ASK_HEARD_WITHIN_MS} ms"
+            )
+        },
+    )?;
+    let up = run.up();
+    let mut timing = Timing {
+        ledger: &mut run.ledger,
+        asks: Arc::clone(&asks),
+    };
+    run.sim.pass_where(AFTER_MS, |_| true, &up, &mut timing)?;
+    let ended = held(&asks).start_ended.clone();
+    holds(ended.len() == 1, || {
+        format!("the outside work's ask of the start ended {ended:?}, so an answer reached it after its limit")
+    })?;
+    holds(run.sim.deaths() == deaths && holder.is_some(), || {
+        format!(
+            "{} nodes went down, or no node held {RECORD} when the start was asked ({holder:?}), so one node did not \
+             hold the record throughout",
+            run.sim.deaths().saturating_sub(deaths)
+        )
+    })
+}
+
+pub fn run(seed: u64) -> Ending {
+    super::world::scripted(seed, script)
+}
