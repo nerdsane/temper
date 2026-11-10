@@ -1,0 +1,15 @@
+check: 85-vacuity-and-seeds
+why: S-VERIFY-10: the fixed seed set runs with every fault off, so every seed passes and says nothing of a holder crashing, a takeover or a message late or twice, which FAULTS_TO_REACH must refuse.
+
+diff --git a/crates/temper-sim/src/admission_seeds.rs b/crates/temper-sim/src/admission_seeds.rs
+index ac5ff020f..e6ba11f57 100644
+--- a/crates/temper-sim/src/admission_seeds.rs
++++ b/crates/temper-sim/src/admission_seeds.rs
+@@ -118,6 +118,7 @@ pub fn run_seed<A: Asks + Debug, C: Scenario>(
+     let world = outside.as_ref().map(|work| work.world.clone());
+     let options = Options {
+         steps: STEPS_PER_SEED,
++        faults: Vec::new(),
+         work_between_faults: WORK_BETWEEN_FAULTS,
+         bundle: Some(bundle),
+         outside,

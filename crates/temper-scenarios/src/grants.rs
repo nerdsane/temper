@@ -3,6 +3,11 @@
 //! that log holds only once it has heard it (S-POLICY-04), so until then what it is asked fails, and its caller asks
 //! again, with time passing between.
 //!
+//! One ask is the whole of what is asked while it is out. A door's listing takes the seed's steps, faults and all
+//! (S-CLUSTER-02), and a request the scenario drew among them would land before the script had made what it reads, and
+//! be judged as if it had: a read of a record not opened yet hears it absent, and one before its caller's grant was
+//! given is refused.
+//!
 //! Nothing here decides anything: the control actor says whether a grant was given, and the node's own following of
 //! that log says when it decides under it. A scenario that serves its app this way runs the machine a node ships, over
 //! a bundle it holds, and never hands that machine a door or an authority of its own.
@@ -18,7 +23,7 @@ pub const PAST_A_GRANTS_ASK_MS: u64 = 25_000;
 /// How many times one ask goes before it counts as never answered.
 const TRIES: usize = 8;
 
-/// A scenario, hearing everything it hears, and also the answer to one ask.
+/// A scenario, hearing everything it hears, and also the answer to one ask, while it asks nothing of its own.
 struct Hearing<'a, S> {
     scenario: &'a mut S,
     body: Vec<u8>,
@@ -26,8 +31,8 @@ struct Hearing<'a, S> {
 }
 
 impl<S: Scenario> Scenario for Hearing<'_, S> {
-    fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
-        self.scenario.next_request(rng)
+    fn next_request(&mut self, _: &mut Schedule) -> Option<Request> {
+        None
     }
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         if let Event::Answered { body, reply, .. } = event
@@ -54,8 +59,9 @@ impl<S: Scenario> Scenario for Hearing<'_, S> {
     }
 }
 
-/// Asks this of this actor through the first node up's door, with no fault drawn, and asks it again with time passing
-/// until it is answered. `None` if it never is.
+/// Asks this of this actor through the first node up's door, under whatever the seed draws while that door lists, and
+/// asks it again with time passing until it is answered, while the cluster's supervisor brings back what is down and
+/// replaces what has stopped. `None` if it never is.
 pub fn until_answered<M: MakesMachine, S: Scenario>(
     sim: &mut Sim<M>,
     scenario: &mut S,
@@ -79,18 +85,31 @@ pub fn until_answered<M: MakesMachine, S: Scenario>(
         if hearing.reply.is_some() {
             return Ok(hearing.reply);
         }
+        // A caller who waits is waiting on a cluster whose supervisor goes on, and a node that stopped is replaced.
+        sim.supervise_now(&mut hearing)?;
     }
     Ok(None)
 }
 
-/// As [`until_answered`], for a move or a read on a record that a node may not decide yet: one answered is the end of it.
+/// As [`until_answered`], for a move or a read on a record that a node may not decide yet: one answered is the end of it,
+/// and one never answered is where the script fails, since what it goes on to ask stands on this.
 pub fn asked_until_answered<M: MakesMachine, S: Scenario>(
     sim: &mut Sim<M>,
     scenario: &mut S,
     actor: &str,
     body: &[u8],
 ) -> Result<(), Failure> {
-    until_answered(sim, scenario, actor, body).map(drop)
+    if until_answered(sim, scenario, actor, body)?.is_some() {
+        return Ok(());
+    }
+    Err(Failure {
+        seed: sim.seed(),
+        transition: sim.world().transition(),
+        message: format!(
+            "{actor} was asked {TRIES} times through a door, with time passing between, and never answered"
+        ),
+        trace: sim.trace_hash(),
+    })
 }
 
 /// The app's owner is recorded as its first owner and gives each of these grants, on the log of the control actor named

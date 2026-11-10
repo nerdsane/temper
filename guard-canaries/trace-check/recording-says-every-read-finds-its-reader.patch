@@ -3,10 +3,11 @@ must-say: trace check: G-RECHECK
 why: Every read of an epoch record is recorded as finding its reader, whatever the store holds.
 
 diff --git a/crates/temper-sim/src/recording.rs b/crates/temper-sim/src/recording.rs
+index 0d7fe5501..5eaec5729 100644
 --- a/crates/temper-sim/src/recording.rs
 +++ b/crates/temper-sim/src/recording.rs
-@@ -271,7 +271,7 @@ impl Recording {
-     fn store_did<A: Actor>(store: AtTheStore, cluster: &Cluster<A>, steps: &mut Vec<ProtocolStep>) {
+@@ -375,7 +375,7 @@ impl Recording {
+     fn store_did<A: SimActor>(store: AtTheStore, cluster: &Cluster<A>, steps: &mut Vec<ProtocolStep>) {
          match store {
              AtTheStore::ReadsEpochRecord { request, actor } => {
 -                let found = cluster.owner_of(&actor).as_ref().map(found_of);
