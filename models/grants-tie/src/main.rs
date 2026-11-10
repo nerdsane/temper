@@ -172,10 +172,11 @@ fn request(entry: Entry, key: u64) -> Option<ControlRequest> {
     })
 }
 
-/// A giving of what its holder already holds, by an owner: the model's door has it as no change, and the code writes a second
-/// row, which `owners_in` and `grants_in` read as the one holder. SPEC says neither, so it's left out, and the README says so.
+/// A giving of what its holder already holds, by an owner or the agent acting for one: the model's door has it as no change,
+/// and the code writes a second row, which `owners_in` and `grants_in` read as the one holder. SPEC says neither, so it's left
+/// out, and the README says so.
 fn gives_what_is_held(held: &Authority, entry: Entry) -> bool {
-    let by_an_owner = |by: Who| by.is_a_person() && held.is_owner(by);
+    let by_an_owner = |by: Who| by.holds_the_grants_of().is_some_and(|person| held.is_owner(person));
     match entry {
         Entry::GiveOwner { by, to } if by != Who::Platform => held.owners.contains(&to) && by_an_owner(by),
         Entry::GiveRole { by, to } => held.roles.contains(&to) && by_an_owner(by),
@@ -492,7 +493,7 @@ impl Reached {
             (Step::Do(entry), None) => {
                 self.refused += 1;
                 match entry {
-                    Entry::TakeOwner { by, from } if held.is_owner(by) && by.is_a_person() && held.live_owners() == 1 && held.is_owner(from) => self.last_owner_kept += 1,
+                    Entry::TakeOwner { by, from } if by.holds_the_grants_of().is_some_and(|person| held.is_owner(person)) && held.live_owners() == 1 && held.is_owner(from) => self.last_owner_kept += 1,
                     Entry::GiveOwner { by: Who::Platform, to } if !held.owners.contains(&to) => self.platform_refused += 1,
                     Entry::GiveOwner { by, .. } | Entry::TakeOwner { by, .. } | Entry::GiveRole { by, .. } | Entry::TakeRole { by, .. }
                         if held.roles.contains(&by) && !held.is_owner(by) =>

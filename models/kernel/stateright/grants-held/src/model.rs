@@ -43,6 +43,17 @@ impl Who {
     pub fn is_a_person(self) -> bool {
         matches!(self, Self::FirstOwner | Self::SecondPerson | Self::Member | Self::Guest)
     }
+
+    /// Whose grants this caller holds at the door: a person their own, and the agent acting for the first owner that
+    /// person's (decision 134), so it may do everything that owner may (Sesh, decision 164 (d): "Everything an owner can").
+    /// A timer, the approver, the app and the platform hold no person's.
+    pub fn holds_the_grants_of(self) -> Option<Who> {
+        match self {
+            Self::FirstOwner | Self::SecondPerson | Self::Member | Self::Guest => Some(self),
+            Self::AgentForFirstOwner => Some(Self::FirstOwner),
+            Self::TimerOfFirstOwner | Self::Approver | Self::TheApp | Self::Platform => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
@@ -212,7 +223,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         name: "only_an_owner_changes_the_owners",
         entry: "S-POLICY-09",
-        says: "the owners change only by a current owner's own move",
+        says: "the owners change only by a current owner's move, their own or their agent's",
         breaks: &["each_change_of_owners_was_a_current_owners"],
         size: "default",
     },
@@ -366,7 +377,7 @@ impl Grants {
         let seen = Self::seen(s);
         let held = fold(&seen);
         let owner_powers = |who: Who| held.is_owner(who) || (!self.has("no_kernel_rule_keys_on_a_role_called_owner") && held.roles.contains(&who));
-        let by_owner = |who: Who| who.is_a_person() && owner_powers(who);
+        let by_owner = |who: Who| who.holds_the_grants_of().is_some_and(owner_powers);
         match entry {
             Entry::GiveOwner { by, to } => {
                 if !to.is_a_person() || to == Who::Guest || held.owners.contains(&to) {
