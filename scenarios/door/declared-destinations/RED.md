@@ -68,3 +68,9 @@ TLS on a declared https destination (S-DOOR-08), on the TLS surface with nothing
 scenario=door_refuses_a_certificate_it_cannot_trust seed=0 commit=30afef224979146fa9680e4b19e68f042fac0df3 assertion=a far side showing a certificate Untrusted heard 1 requests
 
 scenario=a_cut_handshake_is_no_connection seed=0 commit=30afef224979146fa9680e4b19e68f042fac0df3 assertion=over 2000 calls the seed cut 0 handshakes: nothing tested
+
+Again with both ending in the refusal every door run gets into a log, on the same surface:
+
+scenario=door_refuses_a_certificate_it_cannot_trust seed=0 commit=7a2bc0ab6b6dcbdfa7a57d44718fa763e05e2d19 assertion=a far side showing a certificate Untrusted heard 1 requests
+
+scenario=a_cut_handshake_is_no_connection seed=0 commit=7a2bc0ab6b6dcbdfa7a57d44718fa763e05e2d19 assertion=over 2000 calls the seed cut 0 handshakes: nothing tested
