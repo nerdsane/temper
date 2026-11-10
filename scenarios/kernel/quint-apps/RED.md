@@ -172,3 +172,11 @@ Again on main as it stood when this was ready to land, since `running.rs` and `t
 scenario=a_personal_value_leaves_only_by_a_declared_door seed=0 commit=9e9a5beb50892e0ae6904a311c18312fb8ac0ca8 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
 scenario=a_personal_value_leaves_only_by_a_declared_door seed=1 commit=9e9a5beb50892e0ae6904a311c18312fb8ac0ca8 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
 scenario=a_personal_value_leaves_only_by_a_declared_door seed=2 commit=9e9a5beb50892e0ae6904a311c18312fb8ac0ca8 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
+
+## Asked as a node's door asks (DST-FINDINGS 110)
+
+Every send now goes to the actor the door names for its receiver's type and id, `<Set>-<id>`, as on a node (`work/lang-names`, 2fd0cacbc, DST-FINDINGS 110). `a_stopped_rule_refuses_every_move` asked the tally and the feeder by their ids alone and read their logs under those, so the feeder's message went to an actor nothing read. It now asks and reads both as a node's door does, through `scripted_on` and the kernel's `name_at_the_door`. No assertion changed its point. So a scenario asked that way passes before the fix too: there a sender the door named already sent to the door's name. Each red is at the commit below, which takes the door's naming out of `name_to_send_to` for that one commit, as it was before 7f4f1a651, so every send goes to its receiver's id alone. Each failed there on its own assertion on seeds 0, 1 and 2, through `ws-run`. Two commits later the line is back byte for byte.
+
+scenario=a_stopped_rule_refuses_every_move seed=0 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1374: a message that would break the rule came, and no commit of it says the rule refused it
+scenario=a_stopped_rule_refuses_every_move seed=1 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1382: a message that would break the rule came, and no commit of it says the rule refused it
+scenario=a_stopped_rule_refuses_every_move seed=2 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1336: a message that would break the rule came, and no commit of it says the rule refused it
