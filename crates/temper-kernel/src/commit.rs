@@ -3824,6 +3824,17 @@ impl ActorMachine for MoveMachine {
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        // Unfinished, for a new red: no move commits, and no read finds anything.
+        match request.first() {
+            Some(b'r') => return ReadReply::Absent { position: None }.to_bytes(None),
+            Some(b'k' | b'e') => {}
+            _ => {
+                return MoveReply::Refused {
+                    reason: RefusedFor::NoKey,
+                }
+                .to_bytes(None);
+            }
+        }
         match request.first() {
             // An id no record can have is no outage: nothing holds it, and no store is asked (S-IR-05).
             Some(b'r') if names_an_invalid_id(request) => self.run_read(Err(None), &[], txn),
