@@ -24,6 +24,7 @@ A model not on the `small` crate (the on-host models) has its own `judge` in its
 | `restore-cut` | 18 | RX-1 a copy that drops its newest entry, or is recorded but not stored, passes (a loss is measured against the copies' own claim) | RX-2 argued, not run: the erasure property reads the rule's own flag; 1 explained |
 | `erasure` | 17 | ER-2 an answer before the deletion is journaled passes | ER-1: fails with no plant (a restore between the erasure's commit and the key's listing keeps the key, and the erasure is then answered), for Sesh; 2 explained |
 | Quint `log` and `timers`, under TLC | 28 | Q-1 a failed delivery before its due time is not read (`no_fire_before_its_due_time` reads only fires); Q-2 the wake-up's earliest due time is never tested (never two timers live); Q-3 the gate's TLC run can't see C-11's fence bug past epoch 3 | 4 explained, one of them round 1's F-T1 |
+| `barrier-on-host-asks` | 22 | BA-1 "a handler still running after a fence counts as not ended" has no step, so no plant can take it out (a probe with the step shows the rule is needed) | every one of its 12 plants caught; BA-2, BA-3 notes on sizes; 1 explained; two changes hold at sizes the author did not run |
 
 ## on-host/log
 
@@ -531,3 +532,58 @@ The log and timers models in Quint (`models/kernel/quint`), under TLC, as `check
 - `unload-with-a-due-timer` is caught only by the temporal property: an unload of a due actor and its wake can cycle forever, which no invariant and not the quiet check can see, so the README's guard on `unload` is what lets the quiet check stand alone. Check 85 runs the temporal property at the default size, so it holds this; a run of the invariants alone would not.
 
 Not run: TLC's own `-simulate` or Apalache's checker; the ports (`log_port`, `timers_port`), which are for COMPARISON.md only; any plant at `larger.txt`'s sizes but STEALS=2; and the plants on the Quint text other than the three `qnt-` rows, since the other workspaces have no Apalache.
+
+## barrier-on-host-asks
+
+`barrier-on-host`'s pick with three of the barrier review's must-changes made steps with rules of their own: (a) the node list read in its own step and a node joining mid-change, (b) a handler that runs between its start and its return, decide and send split, (c) a node-local task's replies (a stream page, a client's wait) through the owner check. S-CLUSTER-01, S-POLICY-04, S-EVOLVE-03 and S-CLUSTER-05's barrier clause. Its author also wrote the barrier review, so this is its first reader who wrote neither. Its 17 rules and their races are the author's and are not repeated; every plant below is aimed inside one of the three additions, or at a bound the author's RESULTS lists as not run.
+
+workspace-temper-v2-9, 10 November, 03:45 to 04:49 UTC, at `ef068eeda` (`work/plant-round-2` at `d566795cf` plus `plants/barrier-on-host-asks.py`). ws-3's run slots stayed full for 30 minutes, so that run was stopped and these went by plain ssh, under `ulimit -v 12000000` and the 20-minute limit per search. A row whose size names four threads ran its full search on four; every other full search, and every shortest-run search (`--stop=`), ran on one. Every search finished; no memory cap, no stopped search. Each control's state count is the author's where the author ran that size.
+
+| Plant | What it removes or weakens (SPEC row) | Size | Caught by (shortest steps) |
+|---|---|---|---|
+| `control-race` | nothing | `race` | holds, 912,493 states |
+| `control-base` | nothing | `base`, 4 threads | holds, 5,030,088 states |
+| `control-race-join-nomove-notask` | nothing | `race-join-nomove-notask` | holds, 390,289 states |
+| `control-race-slow-nomove` | nothing | `race-slow-nomove` | holds, 168,220 states |
+| `control-default` | nothing | `default`, 4 threads | holds, 9,962,652 states, every witness reached |
+| `control-one` | nothing: the single-node form, one life and its restart, a size no run of the author's used | `one` | holds, 52,599 states; four witnesses not reached (BA-3) |
+| `control-two-joins` | lift a bound: two lives may join | `race-join-join-nomove-notask`, 4 threads | holds, 4,173,223 states |
+| `control-join-two-changes` | lift a bound: a join and two changes, which the author's RESULTS lists as not run | `race-join-two-nomove-notask`, 4 threads | holds, 30,565,753 states |
+| `control-two-changes-a-move` | lift a bound: two changes and a move | `race-two-nohandoff-notask-noread`, 4 threads | holds, 767,458 states |
+| `control-orphan-split` | not a plant: a fenced handler's write kept with its node until a step of its own sends it, and the ack waits for it (BA-1) | `race` | holds, 919,493 states |
+| `the-list-is-kept-across-changes` | rule out (a): the holder answers a second change by the list it read for the first (S-CLUSTER-01, DESIGN step 5: listed "only after the pointer has moved") | `race-join-two-nomove-notask`, 4 threads | `no_reply_under_old_rules_passes_its_check_after_the_answer` (23), `each_read_decided_after_the_answer_uses_the_new_rules` (23) |
+| `the-answer-waits-only-for-listed-lives-still-up` | guard weakened (a): the list keeps a crashed life, but the answer stops waiting for it once it is down (C-11's variant, at the answer and not the list) | `base`, 4 threads | `no_move_written_after_the_answer_under_old_rules_can_commit` (12) |
+| `a-restart-overwrites-the-older-lifes-record` | message dropped (a): a restart overwrites its node's record, hiding the older life (DESIGN's runtime ask 3, "A restart today overwrites its record") | `one` | `no_move_written_after_the_answer_under_old_rules_can_commit` (15) |
+| `an-adopt-never-reaches-a-joiner` | message dropped (a): the holder's adopt never reaches a life that joined (DESIGN step 3, "sends again until that node has acked") | `race-join-nomove-notask` | `each_change_is_eventually_answered` (21), under the steal bound (BA-4) |
+| `the-ack-skips-a-running-read` | guard weakened (b): the drain waits for a running move or change, not a running read (S-POLICY-04's reads) | `race` | `no_reply_under_old_rules_passes_its_check_after_the_answer` (14) |
+| `drain-reads-only-one-change-back` | guard weakened (b): the drain counts only work whose rules are within one id of the change (BA-2) | `race-two-nohandoff-notask-noread`, 4 threads | `no_move_written_after_the_answer_under_old_rules_can_commit` (14), `no_reply_under_old_rules_passes_its_check_after_the_answer` (15) |
+| `a-fenced-handler-stops-being-tracked-before-it-sends` | step split (b): a handler still running when its activation is fenced sends later, and the ack doesn't wait for it (runtime ask 2, "A handler still running after a fence counts as not ended") | `race` | `no_move_written_after_the_answer_under_old_rules_can_commit` (17) |
+| `the-ack-skips-a-waiting-task-reply` | guard weakened (c): the drain waits for a handler's reply and a write, not a task's (DESIGN step 4, "a task's included") | `race` | `no_reply_under_old_rules_passes_its_check_after_the_answer` (13) |
+| `a-task-decided-before-the-claims-pointer-read` | reorder (c): a task reply is decided on a claimed actor before the claim reads the pointer (G-ADOPT for tasks, S-EVOLVE-03) | `race` | `no_reply_under_old_rules_passes_its_check_after_the_answer` (16), `each_read_decided_after_the_answer_uses_the_new_rules` (16) |
+| `a-batch-with-no-write-skips-the-owner-check` | guard weakened (c): a check batch of reads and task replies with no write skips the owner read, a lease-based shortcut (DESIGN: "None skips it on the strength of a lease") | `race` | `no_reply_under_old_rules_passes_its_check_after_the_answer` (14), `each_read_decided_after_the_answer_uses_the_new_rules` (14) |
+| `a-task-reply-joins-a-passed-check` | guard weakened (c): G-FREEZE for a task's reply only, a page ready after a check passed joins it (section 0) | `race-slow-nomove` | `each_read_decided_after_the_answer_uses_the_new_rules` (17) |
+| `a-fence-flushes-a-waiting-task-reply` | guard weakened (c): a stream page waiting for its check leaves anyway when its activation is fenced, after the actor moved | `race` | `no_reply_under_old_rules_passes_its_check_after_the_answer` (14), `each_read_decided_after_the_answer_uses_the_new_rules` (14) |
+
+**Findings.** Every plant is caught. None leaves a promise unguarded at these sizes. One rule DESIGN states has no step to take it out.
+
+- **BA-1. "A handler still running after a fence counts as not ended" is a rule of DESIGN with no step in the model.** The words are runtime ask 2's, and DESIGN step 4 rests on them. In the model a fenced or crashed activation's running handler (`orphan`) puts its write on the wire in the same step as the fence. So "still running after a fence" is always "on the wire", and `the_ack_waits_for_writes_on_the_wire` covers it. No race can take the rule out, and a runtime that drops a fenced handler from its drain until it sends passes the model as it stands. The probe ran:
+  - **The split.** In a scratch copy, the orphan is kept with its node and a step `OrphanSends` puts it on the wire later.
+  - **With the ack reading the orphan** (`control-orphan-split`), every property holds at 919,493 states.
+  - **Without it** (`a-fenced-handler-stops-being-tracked-before-it-sends`), `no_move_written_after_the_answer_under_old_rules_can_commit` fails in 17 steps. A node runs a move under the old rules with a task reply waiting. Its actor is stolen, and its reply check fails, which fences it. It adopts and acks with the handler still running, the answer goes, and the handler's write lands in an area a restore carries, the new owner's snapshot not yet stored.
+  - **Proposed:** the orphan as state with that step, and a rule `the_ack_waits_for_fenced_handlers` with its race.
+- **BA-2 (the plant's own reach).** `drain-reads-only-one-change-back` was meant to need two changes: a node that goes from no change to the second at once and skips older work. A change's id counts every record, though, moves included, and the drain compares ids. So the plant already acts at one change, whose id was 2 because a move took id 1. It is caught (14) either way. A plant that needs two changes would have to compare changes by count, not id, and none ran.
+- **BA-3 (vacuous at one size).** At `one`, the single-node form DESIGN says can be built first, these witnesses are never reached:
+  - `a_stale_read_is_decided_after_the_answer`;
+  - `a_stale_task_reply_is_decided_after_the_answer`;
+  - `a_written_unreplied_move_is_open_after_the_answer`;
+  - `a_life_starts_after_the_list`.
+
+  With one life up there is no replaced holder left to decide under old rules after the answer, so the reads and replies promises are vacuous there. The moves promise isn't: `a-restart-overwrites-the-older-lifes-record` is caught at `one` (15). If the single-node form is built first, the race of DESIGN's must-change 3 (restore from the bucket on a re-claim) is `on-host/log`'s, not this model's, since this model always restores from the bucket.
+- **BA-4 (explained).** `an-adopt-never-reaches-a-joiner` is caught only because the size allows one steal. The joiner is listed, holds b under no change and never hears the adopt. b can't be counted, since its owner never acks, and with the steal spent nothing can take b. With more steals a takeover ends it, at the cost of revoking a healthy node, which is what DESIGN step 7 says a node that doesn't ack costs. So the adopt's resend is a cost here, not a safety rule, as DESIGN says.
+
+What the plants add to the author's runs:
+- **Two changes now hold at two sizes.** `race-join-two-nomove-notask` holds at 30,565,753 states and `race-two-nohandoff-notask-noread` at 767,458. The author's RESULTS lists two changes as not run, and its `default-two-nohandoff` as still running.
+- **Two joins hold** at 4,173,223 states.
+- **The single-node form `one` holds** at 52,599 states.
+
+Not run: the races; any plant at `default`, `base-spare`, `default-two-nohandoff`, three lives up or a third actor; `cycles` on any plant or variant, so `each_change_is_eventually_answered` is exact only where the author ran `cycles` (`default`), and BA-4's catch by it is a dead end at that size, not a cycle check. Nothing ran on a real bucket or in the simulator.
