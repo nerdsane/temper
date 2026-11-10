@@ -37,6 +37,7 @@ use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::sync::Arc;
 
+use temper_check::vacuity::inputs_nothing_reads;
 use temper_io::shared::{Once, Shared};
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
@@ -1384,16 +1385,18 @@ impl AppOnTheStep {
         Self::built(app, &BTreeSet::new(), false)
     }
 
-    /// The app as the vacuity search drives it: each input named here, by its action's name and its own, takes one value,
-    /// since nothing reads it but to copy it where nothing reads it (`temper_check::vacuity::inputs_nothing_reads`), so
-    /// the search spends its budget on what can enable a move (Sesh, decision 153 (2)). The rules' searches try every value.
+    /// The app as the vacuity search drives it: each input nothing reads but to copy it where nothing reads it
+    /// ([`inputs_nothing_reads`], by its action's name and its own) takes one value, so the search spends its budget on
+    /// what can enable a move (Sesh, decision 153 (2)). The rules' searches try every value. The search works the set out
+    /// here, from the app, so its tables are made from nothing but the app (decision 113).
     ///
     /// Its inputs also take what the rules' searches leave out, since a move it never enables is refused as dead: each
     /// member of a set a guard asks an input to be in, and for an option or another sum, each variant with each payload
     /// its type is compared with (the five ports refused on 10 November whose first moves read `or_else(i.n, 0) >= 1`
     /// and `Set(..).contains(i.kind)`).
-    pub fn trying_one_value_of(app: App, one_value: &BTreeSet<(Name, Name)>) -> Self {
-        Self::built(app, one_value, true)
+    pub fn trying_one_value_of(app: App) -> Self {
+        let one_value = inputs_nothing_reads(&app);
+        Self::built(app, &one_value, true)
     }
 
     fn built(app: App, one_value: &BTreeSet<(Name, Name)>, widened: bool) -> Self {

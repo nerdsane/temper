@@ -47,8 +47,9 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, SeedStepError> {
                 .unwrap_or(usize::MAX)
         })
         .collect();
+    let step = AppOnTheStep::trying_one_value_of(app.clone());
+    // The inputs that search tries one value of, as it worked them out, for the basis to name.
     let one_value = inputs_nothing_reads(app);
-    let step = AppOnTheStep::trying_one_value_of(app.clone(), &one_value);
     let enabling = actions_never_enabled(&step, &Budget::CALIBRATED, &moves);
     if let Some(never) = enabling.never_enabled.first() {
         return Err(SeedStepError::NeverEnabled {
