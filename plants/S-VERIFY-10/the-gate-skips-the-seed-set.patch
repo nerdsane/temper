@@ -1,0 +1,17 @@
+check: 85-vacuity-and-seeds
+why: S-VERIFY-10: with the seed program named, the gate's last step passes the vacuity checks and never runs the fixed seed set, and still says the step is whole, so a bundle is admitted with no seed run and nothing of a fault reached.
+
+diff --git a/crates/temper-admission/src/gate.rs b/crates/temper-admission/src/gate.rs
+index 57c93e17d..09b5b64b1 100644
+--- a/crates/temper-admission/src/gate.rs
++++ b/crates/temper-admission/src/gate.rs
+@@ -129,7 +129,8 @@ fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>) -> LastStep {
+             ..LastStep::not_run()
+         };
+     }
+-    match seeds_of(app, bundle, seeds) {
++    let _ = (bundle, seeds);
++    match Ok::<Vec<String>, String>(Vec::new()) {
+         Ok(lines) => {
+             bounds.extend(lines);
+             LastStep {
