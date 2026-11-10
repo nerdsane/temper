@@ -64,6 +64,7 @@ rustc --edition 2024 --cap-lints allow -o "$built/fixtures" -L "dependency=$debu
     --extern "temper_policy=$debug/libtemper_policy.rlib" \
     checks/one-door/fixtures.rs || exit 2
 "$built/fixtures" || exit
-rustc --edition 2024 --cap-lints allow -o "$built/structure" checks/one-door/structure.rs || exit 2
+# It reads every body of every target of every crate, so it is built to read fast, its checks on as in a debug build.
+rustc --edition 2024 -C opt-level=2 -C debug-assertions=on --cap-lints allow -o "$built/structure" checks/one-door/structure.rs || exit 2
 mkdir -p "$libs/dump" || exit 2
 "$built/structure" "$libs/dump" || exit

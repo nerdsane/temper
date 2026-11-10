@@ -1,0 +1,20 @@
+[package]
+name = "bank-actor"
+description = "A small bank on temperd's #[actor] layer, to run end to end against LocalStack."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Outside the root workspace and outside the gate. An application, so the determinism lints do not apply.
+[workspace]
+
+[dependencies]
+aws-sdk-s3 = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio", "rustls"] }
+prost = "0.14"
+rcgen = "0.14"
+temperd = { path = "../../crates/temperd" }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[profile.release]
+opt-level = 2
+debug = 1

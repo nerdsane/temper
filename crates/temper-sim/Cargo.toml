@@ -11,7 +11,6 @@ name = "temper-seeds"
 path = "src/bin/temper-seeds.rs"
 
 [dependencies]
-temper-check = { path = "../temper-check" }
 temper-egress = { path = "../temper-egress" }
 temper-io = { path = "../temper-io" }
 temper-ir = { path = "../temper-ir" }

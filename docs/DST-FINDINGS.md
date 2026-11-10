@@ -550,6 +550,22 @@ This record starts from what was written down by 9 November, so some details are
 
 # Part 2: bugs in the DST harness itself
 
+## 103. A scenario of the API's routes fills no `{handle}`, so it has failed since the vault's route was listed
+
+- **Scenario:** `an_app_is_described_from_what_it_serves` seeds 0 and 1, at c1a212c1, 4ead8576 and 2b2acc31, with `POST /apps/{app}/vault/{handle} is on the list and undeclared: 404 {"code":"undeclared_route","names":"POST /apps/1/vault/{handle}"}`.
+- **Found at:** 22328ea6, which lists `POST /apps/{app}/vault/{handle}` in `KERNEL_ROUTES`, read from the code; seen failing at the three commits above.
+- **Wrong:** the scenario asks each listed route with its placeholders filled, and fills `{tenant}`, `{app}`, `{proposal}`, `{owner}` and `{readable}`, not `{handle}`. So it asks for a vault key named `{handle}`, which `Name::parse` in `post_route` refuses, and reads the route as undeclared though it is declared. The route is not wrong. Whether this scenario fails in the gate's dst part was not looked up.
+- **Where:** the scenario, `scenarios/read/api-and-install/an_app_is_described_from_what_it_serves.rs`, which only its writer may edit.
+- **Fixed:** open.
+
+## 104. A scenario wrote a number with a leading zero and expected it taken
+
+- **Scenario:** `a_read_gives_what_a_move_takes` seeds 0 to 2, at c1a212c1, before it reached main: `a write again, once the faults are over should have gone through, and got 400 ... WrongType`.
+- **Found at:** c1a212c1, its first run past its first assertion.
+- **Wrong:** under faults it wrote `0` and then thirty digits as its first record's kept `total`. No number is written that way, and `Int::from_decimal` rightly refuses it, so the scenario's own expectation was wrong.
+- **Where:** the scenario.
+- **Fixed:** 599358fd, before it reached main: each record's digits start at 1, and its red was taken again, at 599358fd and then at d45e66b8.
+
 ## 87. The chain's floor met a seed that drew no fault that brings a holder back
 
 - **Scenario:** `the_chain_stays_whole_across_restarts` seed 36: "no holder came up on a log a caller had a head of: Reached { receipts: 145, repeats: 40, reads: 34, ranges: 34, walks: 298, restores_with_a_head: 0, tails_replaced: 0 }".
@@ -748,7 +764,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
 - **Fixed:** this push. A listing behind a cut sits where it is, as any request of the bucket does, and the seed's schedule goes on until it can end. On a node that dies with one out, it asks again when the node is back.
 
-## 104. A door's listing in the simulator was code no node ran
+## 106. A door's listing in the simulator was code no node ran
 
 - **Scenario:** `a_drawn_fault_reaches_a_doors_listing` seeds 0 to 3 at 4299ad59, and the DST review's R-7.
 - **Found at:** ddf7b982, 3663cb3e and 1ee9bdc6, by the DST review reading `Sim::call`.
@@ -822,11 +838,11 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the harness, the assertion library's report.
 - **Fixed:** 7e08b0e21. Each move names the note of the actor it goes to, and the one action opens it, so the first move there makes it and each later one writes it again. At 0b2a32f4e, the same code, the kernel's machine gave 174 replies on its 16 seeds, each held as owed, and the property heard it 55 times.
 
-## 103. The simulator ran a caller's task and a node's own work on the real clock
+## 105. The simulator ran a caller's task and a node's own work on the real clock
 
-- **Scenario:** `a_stranger_hears_one_answer_to_a_move` seeds 0 and 1, each run ten times as separate processes on the same binary. The read-door scenarios and the grants slice's checks gave other answers in other processes on one seed (dst-fix-prod): NoSuchRecord on a peek, and an owner's own read refused.
-- **Found at:** the lead's reading of the per-process difference, at 489cd1b1a.
-- **Wrong:** `Sim::run_task` polled a caller's task, and the outside-work turn ran `NodesWork::turn`, under no node's clock, while dst's executor polls a handler under its node's. Under no scope the SDK's clock is the machine's, so a `Now::sample` they reached, such as `HandlerTxn::new`'s, read real time, which no seed drives. A seed's run depended on when and where it ran.
+- **Scenario:** none failed by it. `a_stranger_hears_one_answer_to_a_move` seeds 0 and 1, run in separate processes on main at 489cd1b1a, ten one after another and twenty at once under a load of 30 on 16 cores, gave one trace a seed in every process, and the same after this fix. Every scenario at seed 0 with this fix gives the trace main's gate gave at 0136937c4, and the guard below fired in none.
+- **Found at:** the lead's reading of the simulator, after other answers were reported from one seed in other processes.
+- **Wrong:** `Sim::run_task` polled a caller's task, and the outside-work turn ran `NodesWork::turn`, under no node's clock, while dst's executor polls a handler under its node's. Under no scope the SDK's clock is the machine's, so a `Now::sample` they reached, such as `HandlerTxn::new`'s, would have read real time, which no seed drives.
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`, and dst's cluster, `vendor/temperd/crates/dst/src/lib.rs`.
 - **Fixed:** this push. Both run under their node's clock (`Cluster::on_its_clock`, the scope the executor uses), and `Sim::start` installs a default clock that panics, so anything that reads a clock outside every node's scope ends the run and reads no real time.
 
