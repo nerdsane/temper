@@ -1,0 +1,12 @@
+# Larger sizes of quint-held's two models, read by `check.py --larger`: for a run by hand, not for every commit. The same
+# columns as results.txt. The log model's are ../quint's larger sizes, at the same counts, since nothing the log model does
+# changed; the timers model's are ../quint's three, at this folder's default workload, and the two-timer workload (ARM_THIRD)
+# with a steal and no crash. The two-timer workload at the default's faults gave no result in 20 minutes, so it has no row.
+log | NODE_NAMES={"n1","n2","n3"} | nothing | 573031 states, depth 27
+log | STEALS=2 | nothing | 4089350 states, depth 33
+log | KEYS={"k1","k2","k3"} | nothing | 4270042 states, depth 30
+log | CRASHES=2 | nothing | 5545873 states, depth 34
+timers | NODE_NAMES={"n1","n2","n3"} | nothing | 454735 states, depth 35
+timers | CRASHES=2 | nothing | 3100560 states, depth 42
+timers | STEALS=2 | nothing | 2573341 states, depth 43
+timers | ARM_THIRD=TRUE CRASHES=0 | nothing | 134214 states, depth 34
