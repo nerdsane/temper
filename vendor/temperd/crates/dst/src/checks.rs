@@ -1,7 +1,7 @@
 //! What the harness checks on every node after every step: each core's own rules, and
 //! the code probes each core has taken.
+use super::exec::SimActor;
 use super::{Cluster, Host};
-use temperd_execution::actor::Actor;
 use temperd_execution::core::Probe as ExecutionProbe;
 use temperd_messaging::core::Probe as MessagingProbe;
 use temperd_ownership::probe::Probe as OwnershipProbe;
@@ -20,19 +20,19 @@ pub fn all_probes(engine: bool) -> Vec<&'static str> {
     names
 }
 
-/// The timers core's probes. Only a timer storm can take them, so they have a list of their own.
-#[must_use]
-pub fn timer_probes() -> Vec<&'static str> {
-    TimersProbe::ALL.iter().map(|p| p.name()).collect()
-}
-
 /// Messaging's code probes, for a sweep that runs a router.
 #[must_use]
 pub fn messaging_probes() -> Vec<&'static str> {
     MessagingProbe::ALL.iter().map(|p| p.name()).collect()
 }
 
-impl<A: Actor> Cluster<A> {
+/// The timers core's probes. Only a timer storm can take them, so they have a list of their own.
+#[must_use]
+pub fn timer_probes() -> Vec<&'static str> {
+    TimersProbe::ALL.iter().map(|p| p.name()).collect()
+}
+
+impl<A: SimActor> Cluster<A> {
     /// Add the code probes every core on every node has taken to `coverage`. A process takes a new
     /// probe rarely, and `coverage` only grows, so bits it has seen on a node add no name to it.
     pub(super) fn note_probes(&mut self) {
@@ -52,8 +52,8 @@ impl<A: Actor> Cluster<A> {
                 h.node.ownership().validate(),
                 h.node.storage().validate(),
                 h.node.engine().map_or(Ok(()), |e| e.execution().validate()),
-                h.node.engine().map_or(Ok(()), |e| e.timers().validate()),
                 h.node.router().map_or(Ok(()), |r| r.messaging().validate()),
+                h.node.engine().map_or(Ok(()), |e| e.timers().validate()),
             ];
             for check in checks {
                 check.map_err(|e| format!("node {n} broke a core rule: {e}"))?;
@@ -66,7 +66,7 @@ impl<A: Actor> Cluster<A> {
 /// Which code probes a process's cores have taken, one catalogue to a place.
 pub type ProbeBits = [u64; 5];
 
-impl<A: Actor> Host<A> {
+impl<A: SimActor> Host<A> {
     /// The code probes this process's cores have taken, as bits: what `probes` names.
     pub(super) fn probe_bits(&self) -> ProbeBits {
         [
