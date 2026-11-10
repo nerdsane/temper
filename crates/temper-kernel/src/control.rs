@@ -1671,12 +1671,12 @@ fn position_it_reflects(asked: &ControlRequest, reply: &ControlReply, next: u64)
     match (asked, reply) {
         (
             _,
-            ControlReply::Proposed { position }
+            &(ControlReply::Proposed { position }
             | ControlReply::Committed { position }
             | ControlReply::Answered { position, .. }
-            | ControlReply::Waiting { position },
-        ) => Some(*position),
-        (_, ControlReply::Pointer { position, .. }) if *position > 0 => Some(*position),
+            | ControlReply::Waiting { position }),
+        ) => Some(position),
+        (_, &ControlReply::Pointer { position, .. }) if position > 0 => Some(position),
         (ControlRequest::AdmissionOf { .. }, ControlReply::Admission { .. }) => next.checked_sub(1),
         _ => None,
     }
