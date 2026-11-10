@@ -88,6 +88,19 @@ const MODULE_IN_TEXT: [&str; 5] = [
     concat!("0x00,", "0x61,0x73,0x6d"),
     concat!("[0,", "97,115,109"),
 ];
+/// The module build's own bytes (Sesh, decision 164 (r)): `checks/module-build/build.rs` tests that admission refuses
+/// a compiled module, so it writes a module's first four bytes, a backslash and a zero then `asm`, on these three
+/// lines, each exactly as it stands there: the compiled module a bundle may not hold and the raw bundle whose bytes
+/// aren't text (`nothing_else_builds`), and the header its walk of the tree looks for (`none_in_the_tree`). Each is
+/// split here so this file holds none of them whole. `own_bytes_alone` tries the scan on them and on each near miss.
+const MODULE_BUILD_OWN_BYTES: (&str, [&str; 3]) = (
+    "checks/module-build/build.rs",
+    [
+        concat!(r#"        text: "\"#, r#"0asm".to_string(),"#),
+        concat!(r#"    let raw = b"temper-bundle\nscorer.rs 8\n\"#, r#"0asm\xff\xff\xff\xff\n".to_vec();"#),
+        concat!(r#"        if file.ends_with(".wasm") || bytes.starts_with(b"\"#, r#"0asm") {"#),
+    ],
+);
 
 /// Files that hosted machines run, none of which the gate would stand behind.
 const HOSTED: [&str; 7] = [
@@ -432,9 +445,64 @@ fn built_kind(path: &str, bytes: &[u8]) -> Option<String> {
         .map(|needle| format!("a WebAssembly module written out as {needle}"))
 }
 
+/// `built_kind` on the module build's own bytes, where they are, and on each near miss of them: the same bytes anywhere
+/// else, in that file or another, and other bytes in their place, are each still a module written out.
+fn own_bytes_alone() -> Vec<String> {
+    let (place, own) = MODULE_BUILD_OWN_BYTES;
+    let module = MODULE_IN_TEXT[1];
+    let own: Vec<String> = own.iter().map(|line| line.to_string()).collect();
+    let file_of = |lines: &[String]| format!("fn main() {{\n{}\n}}\n", lines.join("\n")).into_bytes();
+    let with = |more: String| file_of(&[own.clone(), vec![more]].concat());
+    let changed = |at: usize, to: String| {
+        let mut lines = own.clone();
+        lines[at] = to;
+        file_of(&lines)
+    };
+    let under_another = format!("vendor/{place}");
+    // What each is, where, its bytes, and whether the scan should find a module there.
+    let mut cases: Vec<(String, &str, Vec<u8>, bool)> = vec![
+        ("its own lines, where they are".into(), place, file_of(&own), false),
+        ("its own lines in another file".into(), "checks/module-build/common.rs", file_of(&own), true),
+        ("its own lines under another folder".into(), under_another.as_str(), file_of(&own), true),
+        (
+            "the same bytes on a line of their own in it".into(),
+            place,
+            with(format!("    let planted = b\"{module}\";")),
+            true,
+        ),
+        ("the same bytes in a comment in it".into(), place, with(format!("    // {module}")), true),
+    ];
+    let whole_header = format!("{module}\\x01\\0\\0\\0");
+    let others = [
+        ("a whole module header", whole_header.as_str()),
+        ("the same bytes written another way", MODULE_IN_TEXT[2]),
+        ("the same bytes as numbers", MODULE_IN_TEXT[3]),
+        ("the same bytes in base64", MODULE_IN_BASE64),
+    ];
+    for (at, line) in own.iter().enumerate() {
+        let number = at + 1;
+        cases.push((format!("its line {number} twice"), place, with(line.clone()), true));
+        for (what, by) in others {
+            let other = changed(at, line.replacen(module, by, 1));
+            cases.push((format!("{what} in its line {number}"), place, other, true));
+        }
+        let again = format!("{line} // {module}");
+        cases.push((format!("the same bytes again on its line {number}"), place, changed(at, again), true));
+    }
+    let mut broken = Vec::new();
+    for (what, path, bytes, wanted) in cases {
+        match (built_kind(path, &bytes), wanted) {
+            (Some(kind), false) => broken.push(format!("the module build's own bytes, {what}, are taken for {kind}")),
+            (None, true) => broken.push(format!("{what}, at {path}, is not found, and it holds a module's bytes")),
+            _ => {}
+        }
+    }
+    broken
+}
+
 /// Every file in the tree as it stands, and every file in the history behind it, since "ever" means history too.
 fn built_things(root: &Path) -> Result<Vec<String>> {
-    let mut broken = BTreeSet::new();
+    let mut broken: BTreeSet<String> = own_bytes_alone().into_iter().collect();
     for file in files_here(root)? {
         let path = root.join(&file);
         if !path.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
