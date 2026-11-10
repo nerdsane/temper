@@ -145,7 +145,7 @@ impl<M: MakesMachine> Sim<M> {
             .iter()
             .filter(|step| self.crosses(step) && self.of_a_later_boot(step));
         self.sustained.held_after_boot += late.count() as u64;
-        steps.retain(|step| !self.crosses(step));
+        steps.retain(|step| !self.crosses(step) && !self.held_for_its_drop(step));
         steps
     }
 

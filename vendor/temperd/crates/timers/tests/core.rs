@@ -1522,6 +1522,33 @@ fn the_next_wakeup_covers_each_kind_of_wait() {
     assert!(wakeup > 0, "{wakeup}");
 }
 
+/// The runtime's core thread steps the timers when the wait it read before a deadline runs out,
+/// and while results keep coming it looks every 50 ms but steps only on a next wakeup of 0. A
+/// result that ends that wait before the deadline, with more past it, leaves both to read the
+/// wakeup after the deadline, so an overdue actor no step has told is due at once.
+#[test]
+fn an_overdue_timer_no_step_has_told_is_a_wakeup_at_once() {
+    let mut r = Rig::live();
+    let start = r.now;
+    r.load(7, Some(start + 5_000), None);
+    assert_eq!(r.core.next_wakeup_ms(r.clock()), Some(5_000));
+    // The deadline passes with no timer step.
+    r.now = start + 5_030;
+    assert_eq!(
+        r.core.next_wakeup_ms(r.clock()),
+        Some(0),
+        "an overdue actor no step has told reads as the next unrelated wakeup, so it waits for that"
+    );
+    // A step tells it, and it keeps the executor spinning no longer.
+    assert!(r.step(Event::Timer).contains(&Effect::Due(activation(7))));
+    let wakeup = r.core.next_wakeup_ms(r.clock()).unwrap();
+    assert!(wakeup > 0, "{wakeup}");
+    // A commit leaves a later deadline, which no step has told when it passes.
+    r.commit(7, Some(start + 9_000), None);
+    r.now = start + 9_010;
+    assert_eq!(r.core.next_wakeup_ms(r.clock()), Some(0));
+}
+
 #[test]
 fn the_scanners_next_wakeup_includes_its_next_scan() {
     let mut r = Rig::scanner();
