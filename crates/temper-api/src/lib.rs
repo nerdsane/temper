@@ -1484,12 +1484,12 @@ impl Api {
             }
             Verifying::Done(Verification::Refused(reason)) => done(of_caller(reason)),
             Verifying::Done(Verification::Unavailable) => done(unavailable()),
-            Verifying::Done(Verification::Verified(caller)) => self.verified(*caller, job, now_ms),
+            Verifying::Done(Verification::Verified(caller)) => self.verified(*caller, job),
         }
     }
 
     /// Who is calling is known: this request's first move or read.
-    fn verified(&self, caller: VerifiedCaller, job: Job, now_ms: u64) -> Turn {
+    fn verified(&self, caller: VerifiedCaller, job: Job) -> Turn {
         match job {
             Job::Answer(answered) => done(answered),
             Job::Create {
@@ -1515,7 +1515,7 @@ impl Api {
                     conditions,
                     made: true,
                 };
-                self.verified(caller, job, now_ms)
+                self.verified(caller, job)
             }
             Job::OfApp { app, asked } => {
                 let serving = Serving {
