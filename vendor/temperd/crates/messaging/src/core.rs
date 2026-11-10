@@ -13,7 +13,7 @@ use std::{
     sync::Arc,
 };
 use temperd_execution::{
-    Message, MessageId, Outcome, RefuseReason, actor::Release, parse_entry_key,
+    Message, MessageId, Outcome, RefuseReason, actor::Release, parse_entry_key_of,
 };
 use temperd_ownership::{
     GiveUpResult, Lease, Now, Owner, Process, Request, RequestId, lease_key, owner_key,
@@ -1682,9 +1682,8 @@ impl Messaging {
         let (body, wake) = match envelope.kind {
             Some(envelope::Kind::Body(body)) => (body, false),
             Some(envelope::Kind::Wake(entry))
-                if std::str::from_utf8(&entry).is_ok_and(|entry| {
-                    parse_entry_key(entry).is_some_and(|name| name.actor == envelope.actor)
-                }) =>
+                if std::str::from_utf8(&entry)
+                    .is_ok_and(|entry| parse_entry_key_of(entry, &envelope.actor).is_some()) =>
             {
                 (entry, true)
             }

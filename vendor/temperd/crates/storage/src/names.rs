@@ -6,7 +6,7 @@
 use crate::ltx::{ChangeFile, checksum, rebuild};
 use std::collections::BTreeMap;
 use temperd_ownership::store::{Condition, Operation, Response};
-use temperd_ownership::{Owner, actor_prefix, owner_key};
+use temperd_ownership::{Owner, actor_prefix, owner_write};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Name {
@@ -45,14 +45,25 @@ fn number(s: &str) -> Option<u64> {
         .flatten()
 }
 
+/// How many times a listing asks the bucket for one page before it says it failed. A List writes nothing, so asking it
+/// again can't contradict an ask that landed, as a second conditional write could, and the storage core asks again for
+/// its own requests the same way.
+pub const LISTING_ASKS: u32 = 3;
+/// How long a listing waits before it asks a failed page again the first time, doubling after: the storage core's first
+/// wait (`retry_base_ms`). Its waits come to 300 ms at most, inside any caller's time.
+pub const LISTING_WAIT_MS: u64 = 100;
+
 /// A listing of whether an actor has any files, a page at a time, for whatever asks before anything claims that actor. It
 /// does no I/O: its asker takes [`Listing::next_ask`] to the bucket and tells it what came, on a real bucket or a simulated
 /// one. Its first object ends it, since all it says is whether there is one, and that object's name need not read: what is
-/// there is the actor's own restore to say.
+/// there is the actor's own restore to say. A page the bucket failed to answer is asked again, up to [`LISTING_ASKS`]
+/// times, after a wait its asker keeps on its own clock: one lost request fails no caller.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listing {
     prefix: String,
     token: Option<String>,
+    /// How many asks of this page have failed in a row.
+    failed: u32,
 }
 
 /// Where a [`Listing`] stands, once the bucket has answered.
@@ -60,6 +71,8 @@ pub struct Listing {
 pub enum Listed {
     /// A page follows, so the bucket is asked again.
     GoesOn,
+    /// The bucket failed to answer, so the same page is asked again once this many milliseconds have passed.
+    AskAgainAfter(u64),
     /// Whether this actor has any files, or `None` if the listing failed, which says nothing of what is there.
     Ended(Option<bool>),
 }
@@ -70,6 +83,7 @@ impl Listing {
         Self {
             prefix: list_prefix(actor),
             token: None,
+            failed: 0,
         }
     }
 
@@ -82,8 +96,13 @@ impl Listing {
     /// What this listing makes of the bucket's answer to its last ask.
     pub fn heard(&mut self, answer: Response) -> Listed {
         let Response::Listed { keys, next } = answer else {
+            self.failed += 1;
+            if self.failed < LISTING_ASKS {
+                return Listed::AskAgainAfter(LISTING_WAIT_MS << (self.failed - 1));
+            }
             return Listed::Ended(None);
         };
+        self.failed = 0;
         if !keys.is_empty() {
             return Listed::Ended(Some(true));
         }
@@ -188,7 +207,7 @@ pub fn seed_actor(actor: &str, image: &[u8], timestamp_ms: u64) -> Vec<Operation
     let sum = checksum(&bytes);
     vec![
         Operation::put_checked(object_key(actor, name), Condition::Absent, bytes, sum),
-        Operation::json(owner_key(actor), Condition::Absent, &owner),
+        owner_write(actor, Condition::Absent, &owner),
     ]
 }
 /// The epoch an actor created from an image starts its history under.

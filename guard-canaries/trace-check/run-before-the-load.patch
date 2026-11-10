@@ -3,9 +3,10 @@ must-say: trace check: Serving
 why: A run starts as soon as the claim is won, before the actor is loaded.
 
 diff --git a/vendor/temperd/crates/execution/src/core.rs b/vendor/temperd/crates/execution/src/core.rs
+index ff781d5ff..f10fb1bbe 100644
 --- a/vendor/temperd/crates/execution/src/core.rs
 +++ b/vendor/temperd/crates/execution/src/core.rs
-@@ -590,6 +590,7 @@ impl Execution {
+@@ -718,6 +718,7 @@ impl Execution {
                  address,
              } => self.route(&actor, node, address),
              Event::ClaimWon(a) => {
@@ -13,15 +14,15 @@ diff --git a/vendor/temperd/crates/execution/src/core.rs b/vendor/temperd/crates
                  if let Some(s) = self.actors.get_mut(&a.actor)
                      && s.stage == Stage::Claiming
                  {
-@@ -597,6 +598,7 @@ impl Execution {
-                     s.activation = Some(a);
-                     s.woken = false;
+@@ -727,6 +728,7 @@ impl Execution {
+                         self.out.push(Effect::WakeClaimed(a.actor));
+                     }
                  }
 +                self.try_start(now_ms, &actor);
              }
              Event::Installed(a) => {
                  if let Some(s) = self.actors.get_mut(&a.actor)
-@@ -1006,7 +1008,7 @@ impl Execution {
+@@ -1195,7 +1197,7 @@ impl Execution {
          let Some(s) = self.actors.get_mut(actor) else {
              return;
          };

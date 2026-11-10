@@ -3,7 +3,7 @@
 //! `wake/2026-11-28/09/00/account-42/7-31` asks for `account-42` to be loaded at 09:00 UTC on
 //! 28 November. `7-31` is the epoch and a sequence number, which make the key unique. The date,
 //! hour and minute have fixed widths, so key order is time order within `wake/`.
-use temperd_ownership::actor_segment;
+use temperd_ownership::{bucket_segment, is_shortened};
 
 /// What every entry key starts with, and what a scan lists.
 pub const PREFIX: &str = "wake/";
@@ -58,16 +58,66 @@ pub fn entry_key(name: &EntryName) -> String {
         "{PREFIX}{year:04}-{month:02}-{date:02}/{:02}/{:02}/{}/{}-{}",
         minutes / 60,
         minutes % 60,
-        actor_segment(&name.actor),
+        bucket_segment(&name.actor),
         name.epoch,
         name.sequence,
     )
 }
 
 /// The inverse of [`entry_key`]. Anything else is `None`, such as the scanner's record, so one
-/// entry has one key.
+/// entry has one key. So is an entry whose actor's segment is shortened, which names its actor only
+/// by a digest: [`parse_entry_key_of`] reads it for an actor already known, and the entry's body says
+/// the name ([`entry_body`]).
 #[must_use]
 pub fn parse_entry_key(key: &str) -> Option<EntryName> {
+    let (minute_ms, segment, epoch, sequence) = entry_parts(key)?;
+    Some(EntryName {
+        minute_ms,
+        actor: decode_segment(segment)?,
+        epoch,
+        sequence,
+    })
+}
+
+/// [`parse_entry_key`] for an entry of this actor, whatever its segment: `None` if it is another's.
+#[must_use]
+pub fn parse_entry_key_of(key: &str, actor: &str) -> Option<EntryName> {
+    let (minute_ms, segment, epoch, sequence) = entry_parts(key)?;
+    (segment == bucket_segment(actor)).then(|| EntryName {
+        minute_ms,
+        actor: actor.to_owned(),
+        epoch,
+        sequence,
+    })
+}
+
+/// The minute of an entry, whoever's it is.
+#[must_use]
+pub fn entry_minute(key: &str) -> Option<u64> {
+    entry_parts(key).map(|(minute_ms, ..)| minute_ms)
+}
+
+/// The minute of an entry whose actor's segment is shortened, which the scan reads the name of from
+/// its body. `None` for any other key.
+#[must_use]
+pub fn shortened_entry_minute(key: &str) -> Option<u64> {
+    let (minute_ms, segment, _, _) = entry_parts(key)?;
+    is_shortened(segment).then_some(minute_ms)
+}
+
+/// What an entry's object holds: nothing, as it always has, unless its actor's segment is shortened,
+/// when it is the actor's name, which its key can't give back.
+#[must_use]
+pub fn entry_body(actor: &str) -> Vec<u8> {
+    if is_shortened(&bucket_segment(actor)) {
+        actor.as_bytes().to_vec()
+    } else {
+        vec![]
+    }
+}
+
+/// An entry key's minute, actor segment, epoch and sequence, in exactly the form [`entry_key`] writes.
+fn entry_parts(key: &str) -> Option<(u64, &str, u64, u64)> {
     let mut parts = key.strip_prefix(PREFIX)?.split('/');
     let (day, hour, minute, actor, id) = (
         parts.next()?,
@@ -97,12 +147,12 @@ pub fn parse_entry_key(key: &str) -> Option<EntryName> {
     }
     let days = days_from_civil(year, month, date_of_month)?;
     let (epoch, sequence) = id.split_once('-')?;
-    Some(EntryName {
-        minute_ms: days * DAY_MS + (hour * 60 + minute) * MINUTE_MS,
-        actor: decode_segment(actor)?,
-        epoch: number(epoch)?,
-        sequence: number(sequence)?,
-    })
+    Some((
+        days * DAY_MS + (hour * 60 + minute) * MINUTE_MS,
+        actor,
+        number(epoch)?,
+        number(sequence)?,
+    ))
 }
 
 fn fixed(text: &str, width: usize) -> Option<u64> {
@@ -118,7 +168,7 @@ fn number(text: &str) -> Option<u64> {
         .flatten()
 }
 
-/// The actor a key's segment encodes, or `None` if `actor_segment` would not write this segment.
+/// The actor a key's segment encodes, or `None` if `bucket_segment` would not write this segment.
 fn decode_segment(segment: &str) -> Option<String> {
     let bytes = segment.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -134,7 +184,7 @@ fn decode_segment(segment: &str) -> Option<String> {
         }
     }
     let actor = String::from_utf8(out).ok()?;
-    (actor_segment(&actor) == segment).then_some(actor)
+    (bucket_segment(&actor) == segment).then_some(actor)
 }
 
 const fn is_leap(year: u64) -> bool {

@@ -1,4 +1,4 @@
-//! The seed set admission runs a bundle on (S-VERIFY-10): each seed of `temper_ir::seed_answer::SEED_SET` is one run of
+//! The seed set admission runs a bundle on (S-VERIFY-10): each seed of `temper_ir::seed_answer::seed_set` is one run of
 //! the app on this simulator, its nodes holding what the one loader made of the bundle, the seed's workload asking its
 //! own action table, and every fault the simulator draws left on. What a run checks is its scenario's: the program
 //! `temper-seeds` hands it the checks the quint-apps scenarios hold every loaded app to, so a seed at admission fails

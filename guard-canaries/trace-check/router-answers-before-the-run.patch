@@ -3,23 +3,29 @@ must-say: trace check: G-ACK
 why: Every message is answered as it reaches Execution, before any run, write or check.
 
 diff --git a/vendor/temperd/crates/messaging/src/core.rs b/vendor/temperd/crates/messaging/src/core.rs
-index a1acff09..b4f908ee 100644
+index 714ca131f..2c1ec7d4f 100644
 --- a/vendor/temperd/crates/messaging/src/core.rs
 +++ b/vendor/temperd/crates/messaging/src/core.rs
-@@ -1682,6 +1682,8 @@ impl Messaging {
+@@ -1937,11 +1937,14 @@ impl Messaging {
              self.held -= 1;
          }
          a.stage = ArrivalStage::WithExecution;
 +        let early = a.origin;
 +        a.origin = Origin::Here(u64::MAX);
-         let actor = a.actor.clone();
-         self.out.push(match &mut a.payload {
-             Payload::Body(body) => Effect::Receive(Message {
-@@ -1697,6 +1699,7 @@ impl Messaging {
-                 entry: std::mem::take(entry),
-             },
-         });
+         if a.wake {
+             let actor = a.actor.clone();
+             let entry = String::from_utf8_lossy(&std::mem::take(&mut a.body)).into_owned();
+             self.wakes.entry(actor.clone()).or_default().push(id);
+             self.out.push(Effect::Wake { actor, entry });
++            self.answer(Now { mono_ms: 0, wall_ms: 0 }, early, (&temperd_execution::Outcome::Ok(vec![])).into());
+             return;
+         }
+         let message = Message {
+@@ -1952,6 +1955,7 @@ impl Messaging {
+             may_wait_for_room: a.may_wait,
+         };
+         self.out.push(Effect::Receive(message));
 +        self.answer(Now { mono_ms: 0, wall_ms: 0 }, early, (&temperd_execution::Outcome::Ok(vec![])).into());
      }
-     fn answer(&mut self, now: Now, origin: Origin, answer: Answer) {
-         match origin {
+     /// How every wake handed over for this actor ended.
+     fn wake_answer(&mut self, now: Now, actor: &str, answer: &Answer) {

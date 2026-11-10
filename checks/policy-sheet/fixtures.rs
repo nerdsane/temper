@@ -130,6 +130,7 @@ fn record_giving(app: &App, outcome: RuleOutcome) -> VerdictRecord {
         sheet: Vec::new(),
         published: Vec::new(),
         stored: None,
+        review: temper_ir::verdict_record::ModuleReviews::default(),
         modules: Vec::new(),
     }
 }

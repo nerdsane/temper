@@ -161,12 +161,43 @@ pub struct Finished {
     pub errors: String,
 }
 
+/// What alone may be run with any setting at all: Verus's driver, by its file's name.
+pub const VERUS_DRIVER: &str = "rust_verify";
+
 /// Runs a program with no environment, gives it `input`, and waits for it to finish.
 pub fn run_with_input(program: &str, args: &[String], input: &str) -> Result<Finished, IoFailure> {
+    run_under(program, args, input, &[])
+}
+
+/// Runs Verus's driver with the two settings it can't start without and nothing else (Sesh, decision 120: "yes, let
+/// Verus have those two settings"): where the pinned toolchain's libraries are, and where the solver beside the pinned
+/// Verus is. Its caller works each out from the lock's paths, and no setting of this process reaches it. Any program but
+/// one called `rust_verify` is refused unrun.
+pub fn run_verus_driver(
+    driver: &str,
+    args: &[String],
+    (toolchain_libraries, solver): (&str, &str),
+) -> Result<Finished, IoFailure> {
+    if Path::new(driver).file_name().and_then(|name| name.to_str()) != Some(VERUS_DRIVER) {
+        return Err(IoFailure {
+            doing: "running Verus's driver, which this is not",
+            kind: ErrorKind::PermissionDenied,
+        });
+    }
+    run_under(
+        driver,
+        args,
+        "",
+        &[("LD_LIBRARY_PATH", toolchain_libraries), ("VERUS_Z3_PATH", solver)],
+    )
+}
+
+fn run_under(program: &str, args: &[String], input: &str, settings: &[(&str, &str)]) -> Result<Finished, IoFailure> {
     let doing = "running a program";
     let mut child = Command::new(program)
         .args(args)
         .env_clear()
+        .envs(settings.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
