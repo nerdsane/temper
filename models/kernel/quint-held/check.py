@@ -60,7 +60,7 @@ MODELS = {
     ),
     "timers": (
         True,
-        ['NODE_NAMES={"n1","n2"}', "CRASHES=1", "STEALS=1", "TIME_LIMIT=2", "FIRE_RETRIES=1"],
+        ['NODE_NAMES={"n1","n2"}', "CRASHES=1", "STEALS=1", "TIME_LIMIT=2", "FIRE_RETRIES=1", "ARM_THIRD=FALSE"],
         "a_fire_applies_once a_cancelled_or_replaced_timer_never_fires a_replace_leaves_one_timer_live"
         " no_fire_before_its_due_time a_give_up_is_recorded_after_every_retry"
         " no_delivery_before_its_due_time no_unloaded_actor_sleeps_past_a_due_timer",
@@ -303,8 +303,12 @@ def main():
         stop(2, "there is no tlc on PATH")
     check_hashes()
     rows = read_rows(results)
-    # The larger sizes run the same modules, so only the run of results.txt compiles them again.
-    tool, why = compiler() if results == RESULTS else (None, "only the run of results.txt compiles the modules again")
+    # The larger sizes run the same modules, so only a run of results.txt, or of another file of rows, compiles them again, and
+    # QUINT_HELD_COMPILE=0 compiles nothing.
+    if results == LARGER or os.environ.get("QUINT_HELD_COMPILE") == "0":
+        tool, why = None, "the larger sizes run the modules a run of results.txt compares"
+    else:
+        tool, why = compiler()
     started = time.monotonic()
     at_once, workers, heap = AT_ONCE, 4, HEAP
     with tempfile.TemporaryDirectory() as scratch, concurrent.futures.ThreadPoolExecutor(at_once) as lanes:

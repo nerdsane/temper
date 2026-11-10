@@ -1,0 +1,5 @@
+log | - | nothing | 1 states, depth 1
+timers | - | nothing | 1 states, depth 1
+timers | ARM_THIRD=TRUE CRASHES=0 STEALS=0 | nothing | 1 states, depth 1
+timers | ARM_THIRD=TRUE CRASHES=0 | nothing | 1 states, depth 1
+timers | ARM_THIRD=TRUE STEALS=0 | nothing | 1 states, depth 1

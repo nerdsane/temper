@@ -3,8 +3,8 @@
 /// See kernel.qnt for the host it runs on and README.md for its sizes and how it is checked.
 ///
 /// quint-held: ../quint/timers.qnt with what the second plant round found it doesn't read (Q-1,
-/// Q-2): every delivery is held to its due time, not only a fire, and a third timer can be live
-/// beside the first, so the wake an unload keeps must be the earliest of two.
+/// Q-2): every delivery is held to its due time, not only a fire, and at a size with ARM_THIRD a
+/// third timer can be live beside the first, so the wake an unload keeps must be the earliest of two.
 module timers {
   const NODE_NAMES: Set[str]
   const CRASHES: int
@@ -16,6 +16,9 @@ module timers {
   const TIME_LIMIT: int
   /// FIRE_RETRIES (protocol 2.2, 3.10): the failed deliveries a timer gets before its give-up.
   const FIRE_RETRIES: int
+  /// Whether a client may also arm `third`, so that two timers with different due times can be
+  /// live at once (Q-2). Off at the default size, which it would make twenty times as large.
+  const ARM_THIRD: bool
 
   import kernel(
     NODES = NODE_NAMES, MAX_CRASHES = CRASHES, MAX_STEALS = STEALS, MAX_TIME = TIME_LIMIT, REMOVED = RULE_REMOVED
@@ -24,9 +27,10 @@ module timers {
   // The app. A client arms `first`, and may then cancel it or replace it with `second`. The
   // handler of `first` works. The handler of `second` always fails, so `second` can only end in
   // a give-up, and one workload shows a fire, a cancel, a replace, the retries and the give-up.
-  // A client may also arm `third`, due after `first`, whose handler works, so two timers with
-  // different due times can be live at once (S-WORK-02: "with one arming live it hides a missing
-  // due check, and a check of that needs two"), and an unload must keep the earlier one (G-WAKE).
+  // With ARM_THIRD, a client may also arm `third`, due after `first`, whose handler works, so two
+  // timers with different due times can be live at once (S-WORK-02: "with one arming live it hides
+  // a missing due check, and a check of that needs two"), and an unload must keep the earlier one
+  // (G-WAKE).
   pure val FIRST = "first"
   pure val SECOND = "second"
   pure val THIRD = "third"
@@ -35,12 +39,11 @@ module timers {
   pure def due_of(timer: str): int = if (timer == FIRST) 1 else 2
 
   type ClientMove = { key: str, effect: Effect }
-  pure val CLIENT_MOVES: Set[ClientMove] = Set(
+  val CLIENT_MOVES: Set[ClientMove] = Set(
     { key: "arm", effect: Arm({ timer: FIRST, due: due_of(FIRST) }) },
     { key: "cancel", effect: Cancel(FIRST) },
     { key: "replace", effect: Replace({ old: FIRST, timer: SECOND, due: due_of(SECOND) }) },
-    { key: "arm-third", effect: Arm({ timer: THIRD, due: due_of(THIRD) }) },
-  )
+  ).union(if (ARM_THIRD) Set({ key: "arm-third", effect: Arm({ timer: THIRD, due: due_of(THIRD) }) }) else Set())
 
   /// A live timer: its due time, and the failed deliveries journaled so far (protocol 3.10).
   type LiveTimer = { due: int, retries: int }
