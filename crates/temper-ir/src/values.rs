@@ -344,8 +344,7 @@ impl OpaqueId {
         ensures
             parsed is Ok <==> is_id_text(text@),
             parsed matches Ok(id) ==> id@ == text@,
-    ~*/
-    {
+    ~*/ {
         if !id_text(text) {
             return Err(InputError::Malformed { reading: "an id" });
         }
@@ -573,7 +572,6 @@ impl Text {
     pub fn as_str(&self) -> &str {
         core::str::from_utf8(&self.utf8).unwrap_or_default()
     }
-
 }
 
 /*~ verus! { ~*/
