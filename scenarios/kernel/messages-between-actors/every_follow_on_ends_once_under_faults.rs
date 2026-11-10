@@ -9,10 +9,13 @@
 //!
 //! The ready depot never closes and nothing here can refuse a message to it, so a refusal there is a failure taken
 //! for a refusal (L2-076). A timer's delivery fails nowhere here, so no give-up is expected, though one would end it.
+//!
+//! The script and the workload ask each record as a node's door asks it, by its type and id, and each log is read under
+//! the name the door gives its actor.
 use super::parcels::{
-    CLOSED_DEPOT, IDLE_MS, NO_DEPOT, Parcels, READY_DEPOT, WATCHED_MS, Watching, Work, decisions_of,
-    every_follow_on_ended_once, faults_here, logs_when_asked, moved, outcomes_are_true, scripted, settle, stopped,
-    watch,
+    CLOSED_DEPOT, IDLE_MS, NO_DEPOT, Parcels, READY_DEPOT, WATCHED_MS, Watching, Work, at_the_door, decisions_of,
+    every_follow_on_ended_once, faults_here, logs_when_asked, moved_at_the_door, outcomes_are_true, scripted, settle,
+    stopped, watch,
 };
 use crate::Ending;
 use temper_kernel::commit::MessageEnded;
@@ -24,24 +27,25 @@ const MOVES: u64 = 40;
 const STEPS: usize = 3_000;
 
 fn script(sim: &mut Sim<Parcels>, checks: &mut Watching, seed: u64) -> Result<(), Failure> {
-    moved(sim, checks, seed, (3, READY_DEPOT), "Stock")?;
-    moved(sim, checks, seed, (3, CLOSED_DEPOT), "Stock")?;
-    moved(sim, checks, seed, (3, CLOSED_DEPOT), "Close")?;
+    moved_at_the_door(sim, checks, seed, (3, READY_DEPOT), "Stock")?;
+    moved_at_the_door(sim, checks, seed, (3, CLOSED_DEPOT), "Stock")?;
+    moved_at_the_door(sim, checks, seed, (3, CLOSED_DEPOT), "Close")?;
     for order in ORDERS {
-        moved(sim, checks, seed, (1, order), "Open")?;
+        moved_at_the_door(sim, checks, seed, (1, order), "Open")?;
     }
-    moved(sim, checks, seed, (1, ORDERS[0]), "Ship")?;
+    moved_at_the_door(sim, checks, seed, (1, ORDERS[0]), "Ship")?;
 
     sim.run(checks)?;
     settle(sim, checks, seed)?;
     watch(sim, checks, WATCHED_MS)?;
 
-    let mut actors = ORDERS.to_vec();
-    actors.extend([READY_DEPOT, CLOSED_DEPOT, NO_DEPOT]);
-    let logs = logs_when_asked(sim, checks, seed, &actors)?;
-    for order in ORDERS {
-        let log = logs.get(order).map_or(&[][..], Vec::as_slice);
-        every_follow_on_ended_once(order, log).map_err(|why| stopped(sim, seed, why))?;
+    let mut records: Vec<(&str, &str)> = ORDERS.iter().map(|order| ("Order", *order)).collect();
+    records.extend([READY_DEPOT, CLOSED_DEPOT, NO_DEPOT].map(|depot| ("Depot", depot)));
+    let logs = logs_when_asked(sim, checks, seed, &records)?;
+    let ready_depot = at_the_door("Depot", READY_DEPOT);
+    for order in ORDERS.map(|order| at_the_door("Order", order)) {
+        let log = logs.get(&order).map_or(&[][..], Vec::as_slice);
+        every_follow_on_ended_once(&order, log).map_err(|why| stopped(sim, seed, why))?;
         let refused_a_ready_depot = log.iter().any(|commit| {
             let ended = commit.message_outcome.as_ref();
             let sent = ended.and_then(|one| log.iter().find(|sent| sent.position == one.sent_at));
@@ -52,16 +56,16 @@ fn script(sim: &mut Sim<Parcels>, checks: &mut Watching, seed: u64) -> Result<()
             return Err(stopped(
                 sim,
                 seed,
-                format!("{order} journaled a refusal from {READY_DEPOT}, which nothing here can refuse"),
+                format!("{order} journaled a refusal from {ready_depot}, which nothing here can refuse"),
             ));
         }
     }
-    let ready = logs.get(READY_DEPOT).map_or(&[][..], Vec::as_slice);
+    let ready = logs.get(&ready_depot).map_or(&[][..], Vec::as_slice);
     if decisions_of(ready).iter().any(|commit| commit.refused.is_some()) {
         return Err(stopped(
             sim,
             seed,
-            format!("{READY_DEPOT} holds a refusal, and nothing here can refuse a message to it"),
+            format!("{ready_depot} holds a refusal, and nothing here can refuse a message to it"),
         ));
     }
     outcomes_are_true(&logs).map_err(|why| stopped(sim, seed, why))
@@ -75,6 +79,7 @@ pub fn run(seed: u64) -> Ending {
         ..Options::default()
     };
     let checks = Watching::with_work(Work {
+        of: "Order",
         orders: &ORDERS,
         actions: &ACTIONS,
         left: MOVES,
