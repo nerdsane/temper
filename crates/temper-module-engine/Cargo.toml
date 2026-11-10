@@ -1,0 +1,13 @@
+[package]
+name = "temper-module-engine"
+version = "0.1.0"
+description = "What the engine that compiles a module and the engine that runs it agree on, and what a module may import"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+wasmtime = { version = "=36.0.20", default-features = false, features = ["component-model", "runtime", "std"] }
