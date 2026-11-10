@@ -29,7 +29,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
-use temperd_execution::actor::{Actor, Ctx, NodeBoard};
+use temperd_execution::actor::{Actor, Ctx, NodeBoard, Shared};
 use temperd_execution::core::View;
 use temperd_execution::engine::{Done, Engine, Input, Output, Work};
 use temperd_execution::run::{self, Panicked};
@@ -93,6 +93,8 @@ pub struct Options {
     pub threads: Threads,
     /// Keep every input and output of the engine.
     pub record: bool,
+    /// What every handler and activation hook on this node reaches through its context.
+    pub shared: Shared,
 }
 
 /// What the node tells whoever runs it.
@@ -110,6 +112,8 @@ pub enum Event {
         from: String,
         message: Outgoing,
     },
+    /// This node holds its lease, for the first time since it started, and takes messages.
+    LeaseReady,
     /// This node stopped, and holds nothing now.
     Stopped(String),
     /// A planned handoff of this actor finished.
@@ -138,12 +142,26 @@ pub enum Event {
         result: Result<Vec<u8>, SendError>,
     },
     /// A handler's message has ended. Nobody waits for it, so an error here is the only trace it
-    /// leaves besides the core's count, and whoever runs the node logs it.
+    /// leaves besides the core's count, and whoever runs the node logs it. `kept` is what
+    /// `Outgoing::kept` held, for whoever turns the ending into an answer.
     DeliveryEnded {
         from: String,
         message: MessageId,
+        kept: Option<Vec<u8>>,
         result: Result<Vec<u8>, SendError>,
     },
+}
+
+/// How the wakes this node's scans sent have ended. Nobody waits for a wake, so this is the only
+/// trace of them on a node with Messaging.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WakeCounts {
+    /// It reached its actor, loaded or claimed.
+    pub taken: u64,
+    /// It was past the limit on waiting sends to a peer.
+    pub too_many_waiting: u64,
+    /// Any other ending. The next scan sends it again.
+    pub dropped: u64,
 }
 
 /// One call of `Engine::step`, for a replay.
@@ -228,6 +246,7 @@ pub struct Runtime<A: Actor> {
     recording: Arc<Mutex<Vec<Recorded>>>,
     longest_step: LongestStep,
     counts: Arc<Mutex<Option<Counts>>>,
+    wakes: Arc<Mutex<WakeCounts>>,
     /// What this life of the node keeps for its actors' code.
     board: Arc<NodeBoard>,
     /// The pool the control plane's bucket calls run on. One bucket client is one connection pool, and
@@ -300,13 +319,16 @@ impl<A: Actor> Runtime<A> {
         given: Arc<A::Given>,
         messaging: MessagingOptions,
     ) -> io::Result<Self> {
-        let router = Router::new(
+        let mut router = Router::new(
             options.process,
             options.address.clone(),
             messaging.config,
             options.execution,
             options.storage,
         );
+        if let Some(release) = A::release(&options.shared) {
+            router.set_release(release);
+        }
         Self::run(
             &options,
             bucket,
@@ -342,6 +364,7 @@ impl<A: Actor> Runtime<A> {
             }
             None => None,
         };
+        let wakes = Arc::new(Mutex::new(WakeCounts::default()));
         let board: Arc<NodeBoard> = Arc::default();
         let executor = Executor::<A>::new(
             options,
@@ -350,6 +373,7 @@ impl<A: Actor> Runtime<A> {
             to_owner.clone(),
             transport,
             (given, board.clone()),
+            wakes.clone(),
         )?;
         let control = executor.control();
         let taken = queued.clone();
@@ -381,6 +405,7 @@ impl<A: Actor> Runtime<A> {
             recording,
             longest_step,
             counts,
+            wakes,
             board,
             control,
         })
@@ -446,6 +471,13 @@ impl<A: Actor> Runtime<A> {
     #[must_use]
     pub fn messaging_counts(&self) -> Option<Counts> {
         *self.counts.lock().ok()?
+    }
+    /// How the wakes this node has sent through Messaging have ended.
+    #[must_use]
+    pub fn wake_counts(&self) -> WakeCounts {
+        self.wakes
+            .lock()
+            .map_or_else(|_| WakeCounts::default(), |w| *w)
     }
     /// Start a planned handoff of every actor.
     pub fn shutdown(&self) {
@@ -626,6 +658,8 @@ struct Executor<A: Actor> {
     tasks: BTreeMap<u64, AbortHandle>,
     transport: Option<net::Transport>,
     seam: bool,
+    wakes: Arc<Mutex<WakeCounts>>,
+    shared: Shared,
 }
 
 fn pool(name: &str, threads: usize) -> io::Result<Tokio> {
@@ -644,6 +678,7 @@ impl<A: Actor> Executor<A> {
         to_owner: Sender<Event>,
         transport: Option<net::Transport>,
         (given, board): (Arc<A::Given>, Arc<NodeBoard>),
+        wakes: Arc<Mutex<WakeCounts>>,
     ) -> io::Result<Self> {
         let node = options.process.node;
         Ok(Self {
@@ -677,6 +712,8 @@ impl<A: Actor> Executor<A> {
             tasks: BTreeMap::new(),
             transport,
             seam: options.execution.seam,
+            wakes,
+            shared: options.shared.clone(),
         })
     }
     fn control(&self) -> Handle {
@@ -793,14 +830,28 @@ impl<A: Actor> Executor<A> {
             RouterOutput::Finish { call, result } => {
                 let _ = self.to_owner.send(Event::Finished { call, result });
             }
+            // Nobody waits for a wake, and the next scan repeats one that did not get through.
+            RouterOutput::WakeEnded { result, .. } => {
+                if let Ok(mut wakes) = self.wakes.lock() {
+                    match result {
+                        Ok(_) => wakes.taken += 1,
+                        Err(SendError::NeverRan(NeverRan::TooManyWaiting)) => {
+                            wakes.too_many_waiting += 1;
+                        }
+                        Err(_) => wakes.dropped += 1,
+                    }
+                }
+            }
             RouterOutput::DeliveryEnded {
                 from,
                 message,
+                kept,
                 result,
             } => {
                 let _ = self.to_owner.send(Event::DeliveryEnded {
                     from,
                     message,
+                    kept,
                     result,
                 });
             }
@@ -821,7 +872,9 @@ impl<A: Actor> Executor<A> {
                 let bucket = self.bucket.clone();
                 let to_core = self.to_core.clone();
                 let on = match id {
-                    IoId::Core(_) | IoId::Timers(_) | IoId::Messaging(_) => self.control(),
+                    IoId::Core(_) | IoId::Timers(_) | IoId::Messaging(_) | IoId::Door(_) => {
+                        self.control()
+                    }
                     IoId::Storage(_) => self.files(),
                 };
                 spawn::task(&on, async move {
@@ -839,14 +892,16 @@ impl<A: Actor> Executor<A> {
             Output::Deliver { from, message } => {
                 let _ = self.to_owner.send(Event::Deliver { from, message });
             }
+            Output::Owner(temperd_ownership::Effect::LeaseReady) => {
+                let _ = self.to_owner.send(Event::LeaseReady);
+            }
             Output::Owner(temperd_ownership::Effect::Stopped(reason)) => {
                 let _ = self.to_owner.send(Event::Stopped(reason));
             }
             Output::Owner(temperd_ownership::Effect::HandedOff(activation)) => {
                 let _ = self.to_owner.send(Event::HandedOff(activation.actor));
             }
-            // Only a node with no Messaging comes here, and it has nobody to send a wake to, so this
-            // node loads the actor itself. On a node with Messaging, `Router` sends it to the owner.
+            // A node with no Messaging loads the actor itself. Under Messaging the router takes this.
             Output::Wake { actor, entry } => {
                 let _ = self.to_core.send(Msg::Input(Input::Wake { actor, entry }));
             }
@@ -875,6 +930,7 @@ impl<A: Actor> Executor<A> {
             | Output::GaveUp { .. }
             | Output::WakeRefused { .. }
             | Output::WakeMoved { .. }
+            | Output::WakeTaken { .. }
             | Output::EntryTaken { .. }
             | Output::PointerWanted { .. }
             | Output::StartHook { .. } => {}
@@ -1112,9 +1168,12 @@ impl<A: Actor> Executor<A> {
         };
         let hook_slot = slot.clone();
         let given = self.given.clone();
+        let shared = self.shared.clone();
         let board = self.board.clone();
         let hook = spawn::task(&self.handlers(), async move {
-            let built = run::activate::<A>(given, Ctx::hook(hook_actor, epoch, slot, board)).await;
+            let now_ms = Now::sample().wall_ms;
+            let ctx = Ctx::hook(hook_actor, epoch, slot, now_ms, shared, board);
+            let built = run::activate::<A>(given, ctx).await;
             (built, run::read_change(&hook_slot))
         });
         self.tasks.insert(work, hook.abort_handle());
@@ -1177,17 +1236,19 @@ impl<A: Actor> Executor<A> {
         };
         let body = message.body;
         let name = actor.clone();
+        let shared = self.shared.clone();
         let board = self.board.clone();
         let given = self.given.clone();
         // Taking the lock for `begin` may wait, so this happens on the handler's own thread.
         let handler = spawn::task(&self.handlers(), async move {
             slot.begin()
                 .map_err(|error| Stopped::CouldNotBegin(error.into()))?;
+            let now_ms = Now::sample().wall_ms;
             run::start(
                 instance,
                 given,
                 body,
-                Ctx::handler(name, epoch, slot, board),
+                Ctx::handler(name, epoch, slot, now_ms, shared, board),
             )
             .await
             .map_err(Stopped::Panicked)
@@ -1259,6 +1320,7 @@ impl<A: Actor> Executor<A> {
         // Kept here so that a panic or a cancel does not lose which timer this run fired.
         let chosen: Arc<Mutex<Option<temperd_execution::Firing>>> = Arc::default();
         let choosing = chosen.clone();
+        let shared = self.shared.clone();
         let board = self.board.clone();
         let given = self.given.clone();
         let handler = spawn::task(&self.handlers(), async move {
@@ -1273,10 +1335,16 @@ impl<A: Actor> Executor<A> {
                     generation: row.generation,
                 });
             }
-            run::fire(instance, given, row, Ctx::handler(name, epoch, slot, board))
-                .await
-                .map(Firing::Ran)
-                .map_err(Stopped::Panicked)
+            // The time that made this timer due, so a handler never sees one before its deadline.
+            run::fire(
+                instance,
+                given,
+                row,
+                Ctx::handler(name, epoch, slot, now_ms, shared, board),
+            )
+            .await
+            .map(Firing::Ran)
+            .map_err(Stopped::Panicked)
         });
         self.tasks.insert(work, handler.abort_handle());
         let to_core = self.to_core.clone();

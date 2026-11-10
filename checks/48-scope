@@ -7,6 +7,8 @@
 # and runs small programs against the real temper-kernel.
 # covers = ["S-TENANT-01"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/crates.txt", "crates", "vendor", ".cargo"]
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 built="$(mktemp -d)"
@@ -331,8 +333,19 @@ const SEAM_HEADER: &str = "Txn for HandlerTxn < >";
 const SEAM_SEND: &str = "if let Ok ( scope ) = & self . scope { self . ctx . send ( name_under ( scope , to ) , id , body ) ; }";
 /// The runtime's send, named nowhere else: it takes any name, another tenant's actor's included.
 const CTX_SEND: &str = "ctx . send";
-/// All a move's transaction does with its `ctx`: this one actor's epoch, database and timers, and the send above.
-const SEAM_CTX: [&str; 8] = ["epoch", "get", "put", "delete", "list_page", "send", "set_timer", "cancel_timer"];
+/// All a move's transaction does with its `ctx`: this one actor's epoch, database and timers, the send above, and why
+/// its database last failed (Sesh, decision 115: "the questions one, two, four, yes").
+const SEAM_CTX: [&str; 9] = [
+    "epoch",
+    "get",
+    "put",
+    "delete",
+    "list_page",
+    "send",
+    "set_timer",
+    "cancel_timer",
+    "store_failure",
+];
 /// All an activation does through that transaction.
 const THROUGH_TXN_CTX: [&str; 2] = ["forget_give_up", "board"];
 /// How the transaction is made, in the fn `TXN_FNS` lists: a `ctx` and where it stands, counted from its start.

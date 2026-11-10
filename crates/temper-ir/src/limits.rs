@@ -817,6 +817,17 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
 );
 
+/// How many rows the rule table had when this release's key was taken over it, which is
+/// `verdict_record::PROOF_CHECKER_TABLE`'s hash. It holds nothing back either. `temper-check` doesn't build while its
+/// table has another number of rows, so a rule added or taken out can't reach main with the key standing, as rules
+/// did twice on 9 November, when admission refused every bundle. A row whose text alone changes keeps the count:
+/// `checks/44-admission-no-modes` holds the whole table's hash to the key.
+pub const PROOF_CHECKER_ROWS: Limit<Count> = Limit::new(
+    "rows in the rule table of this release's proof checker",
+    Count(160),
+    Reason::Spec("S-EVOLVE-12: a changed rule table is a new proof checker, which a verdict's key names"),
+);
+
 /// Which version of the IR's encoding this is, which every hash over its bytes holds, and which also versions the
 /// Temper library for Quint. It holds nothing back, and it is here since C-04 lets no other kernel file hold a
 /// number past 1. It moves with what the encoding writes and with what that library says.

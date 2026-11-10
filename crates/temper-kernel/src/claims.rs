@@ -36,8 +36,7 @@ use crate::commit::{
     AskedOfASet, ClaimId, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, NeededClaim, RefusedFor, Slot,
     WrittenRecord,
 };
-use crate::log::{Reader, feed, put_bytes, put_count, put_text, write_value};
-use crate::outcome::{CallEnded, ReadOutcome, ReadRequest, read_outcome};
+use crate::log::{Reader, feed, put_bytes, put_count, put_text, write, write_value};
 use crate::read::StoredRecord;
 
 /// The bare name of the registry actor its app, record type and key name. The app is what the name sits under, and
@@ -144,16 +143,18 @@ pub fn actor_of_record(app: &App, record: &Name, id: &OpaqueId) -> OpaqueId {
 /// different sets share an actor and no id names an actor the kernel runs, and then its id (decision 135). An id of
 /// letters, digits, `-` and `_` that doesn't start with `-` follows one `-` as it is, which is the name the door gave
 /// it before; any other follows `--` as its bytes in lowercase hex, which no kept id starts with. So any id S-IR-05
-/// calls valid names an actor, no two ids name one, and the name turns back into its id ([`id_at_the_door`]). This is
+/// calls valid names an actor, no two ids name one, and the name turns back into its set and id (`a_name_turns_back`). This is
 /// the one way from a set and an id to an actor's name: the route, the kernel's claims and its sends all call it.
 pub fn name_at_the_door(set: &Name, id: &str) -> String {
     // A set is a name and an id is text, and what goes between them or stands for the id is ASCII, so this is text.
     String::from_utf8(door_name_of(set.as_str().as_bytes(), id.as_bytes())).unwrap_or_default()
 }
 
-/// The id of the record of this set whose actor the door calls this, or nothing if the door calls no actor of it so.
-pub fn id_at_the_door(set: &Name, actor: &str) -> Option<String> {
-    String::from_utf8(id_named(set.as_str().as_bytes(), actor.as_bytes())?).ok()
+/// What the door calls the actor this record's id names, by the parents its type declares: a child's is its group's root's
+/// (S-COMMIT-04).
+pub fn actor_at_the_door(app: &App, record: &Name, id: &OpaqueId) -> String {
+    let (set, root) = root_of(app, record, id);
+    name_at_the_door(set, root.as_str())
 }
 
 /*@ verus! { @*/
@@ -217,16 +218,6 @@ proof fn a_digit_reads_back(nibble: u8)
     ensures
         hex_value(hex_digit(nibble)) == Some(nibble),
         kept_byte(hex_digit(nibble)),
-{
-}
-
-/// A digit that says a nibble is that nibble's digit.
-proof fn a_value_writes_back(digit: u8, value: u8)
-    requires
-        hex_value(digit) == Some(value),
-    ensures
-        value < 16,
-        hex_digit(value) == digit,
 {
 }
 
@@ -350,8 +341,7 @@ pub proof fn one_set_one_name(set: Seq<u8>, id: Seq<u8>, other: Seq<u8>)
     }
 }
 
-/// One name, one record: no two sets and ids the door names alike, since no set holds a `-` (decision 135). With the
-/// round trip `id_named` promises, the name gives back both its set and its id.
+/// One name, one record: no two sets and ids the door names alike, since no set holds a `-` (decision 135).
 pub proof fn one_name_one_record(set: Seq<u8>, id: Seq<u8>, other_set: Seq<u8>, other_id: Seq<u8>)
     requires
         has_no_dash(set),
@@ -374,6 +364,29 @@ pub proof fn one_name_one_record(set: Seq<u8>, id: Seq<u8>, other_set: Seq<u8>, 
     }
     assert(set =~= other_set);
     one_set_one_name(set, id, other_id);
+}
+
+/// The set and the id whose door name this is, among sets that hold no `-`, if any is: what a name turns back into.
+pub open spec fn door_record(name: Seq<u8>) -> Option<(Seq<u8>, Seq<u8>)> {
+    if exists|set: Seq<u8>, id: Seq<u8>| has_no_dash(set) && #[trigger] door_name(set, id) == name {
+        Some(choose|set: Seq<u8>, id: Seq<u8>| has_no_dash(set) && #[trigger] door_name(set, id) == name)
+    } else {
+        None
+    }
+}
+
+/// The round trip (decision 135): a name the door gives turns back into its very set and id.
+pub proof fn a_name_turns_back(set: Seq<u8>, id: Seq<u8>)
+    requires
+        has_no_dash(set),
+    ensures
+        door_record(door_name(set, id)) == Some((set, id)),
+{
+    let name = door_name(set, id);
+    assert(has_no_dash(set) && door_name(set, id) == name);
+    let (other_set, other_id) = choose|other_set: Seq<u8>, other_id: Seq<u8>|
+        has_no_dash(other_set) && #[trigger] door_name(other_set, other_id) == name;
+    one_name_one_record(other_set, other_id, set, id);
 }
 
 /// An id the door named before decision 135 keeps its name: its set, `-` and the id, as `format!("{set}-{id}")` wrote.
@@ -529,227 +542,6 @@ fn door_name_of(set: &[u8], id: &[u8]) -> Vec<u8> /*@ named name @*/
     name
 }
 
-/// The id whose actor the door calls this, under this set: what [`door_name_of`] turns back from, and nothing when no
-/// id's actor is called so. One name is one id's, so this gives back the very id that named it.
-fn id_named(set: &[u8], name: &[u8]) -> Option<Vec<u8>> /*@ named found @*/
-/*@
-    ensures
-        found matches Some(id) ==> door_name(set@, id@) == name@,
-        found is None ==> forall|id: Seq<u8>| #[trigger] door_name(set@, id) != name@,
-        forall|id: Seq<u8>| #[trigger] door_name(set@, id) == name@ ==> (found matches Some(back) && back@ == id),
-@*/
-{
-    let (set_length, length) = (set.len(), name.len());
-    let start = set_length.saturating_add(1);
-    if length <= start {
-        /*@
-        proof {
-            assert forall|id: Seq<u8>| #[trigger] door_name(set@, id) != name@ by { how_a_name_reads(set@, id); }
-        }
-        @*/
-        return None;
-    }
-    let mut at: usize = 0;
-    while at < set_length
-    /*@
-        invariant
-            set_length == set@.len(),
-            length == name@.len(),
-            set_length < length,
-            at <= set_length,
-            forall|before: int| 0 <= before < at ==> #[trigger] name@[before] == set@[before],
-        decreases set_length - at,
-    @*/
-    {
-        let same = match (name.get(at), set.get(at)) {
-            (Some(one), Some(other)) => *one == *other,
-            _ => false,
-        };
-        if !same {
-            /*@
-            proof {
-                assert forall|id: Seq<u8>| #[trigger] door_name(set@, id) != name@ by {
-                    how_a_name_reads(set@, id);
-                    assert(door_name(set@, id).take(set@.len() as int)[at as int] == set@[at as int]);
-                }
-            }
-            @*/
-            return None;
-        }
-        at = at.saturating_add(1);
-    }
-    /*@ proof { assert(name@.take(set@.len() as int) =~= set@); } @*/
-    match name.get(set_length) {
-        Some(b'-') => {}
-        _ => {
-            /*@ proof { assert forall|id: Seq<u8>| #[trigger] door_name(set@, id) != name@ by { how_a_name_reads(set@, id); } } @*/
-            return None;
-        }
-    }
-    let hex = matches!(name.get(start), Some(b'-'));
-    let mut id = Vec::new();
-    if hex {
-        let first = start.saturating_add(1);
-        /*@ let ghost part = name@.skip(first as int); @*/
-        let mut at = first;
-        while at < length
-        /*@
-            invariant
-                set_length == set@.len(),
-                length == name@.len(),
-                start == set_length + 1,
-                first == start + 1,
-                first <= at <= length,
-                name@.take(set_length as int) == set@,
-                name@[set_length as int] == b'-',
-                name@[start as int] == b'-',
-                part == name@.skip(first as int),
-                at == first + 2 * id@.len(),
-                hex_of(id@) =~= part.take(at - first),
-            decreases length - at,
-        @*/
-        {
-            let next = at.saturating_add(1);
-            let (high, low) = match (name.get(at), name.get(next)) {
-                (Some(high), Some(low)) => (*high, *low),
-                _ => {
-                    /*@
-                    proof {
-                        assert forall|other: Seq<u8>| #[trigger] door_name(set@, other) != name@ by {
-                            how_a_name_reads(set@, other);
-                            if door_name(set@, other) == name@ {
-                                assert(hex_of(other).len() == part.len());
-                            }
-                        }
-                    }
-                    @*/
-                    return None;
-                }
-            };
-            // What each of the two lowercase hex digits stands for.
-            let high_value = match high {
-                b'0'..=b'9' => Some(high.wrapping_sub(b'0')),
-                b'a'..=b'f' => Some(high.wrapping_sub(b'a').wrapping_add(10)),
-                _ => None,
-            };
-            let low_value = match low {
-                b'0'..=b'9' => Some(low.wrapping_sub(b'0')),
-                b'a'..=b'f' => Some(low.wrapping_sub(b'a').wrapping_add(10)),
-                _ => None,
-            };
-            /*@ proof { assert(high_value == hex_value(high)); assert(low_value == hex_value(low)); } @*/
-            let (high_value, low_value) = match (high_value, low_value) {
-                (Some(high_value), Some(low_value)) => (high_value, low_value),
-                _ => {
-                    /*@
-                    proof {
-                        assert forall|other: Seq<u8>| #[trigger] door_name(set@, other) != name@ by {
-                            how_a_name_reads(set@, other);
-                            if door_name(set@, other) == name@ {
-                                let pair = (at - first) / 2;
-                                assert(hex_of(other) == part);
-                                assert(pair < other.len());
-                                assert(part[2 * pair] == name@[at as int]);
-                                assert(part[2 * pair + 1] == name@[next as int]);
-                                nibbles_of(other[pair], 0, 0);
-                                digits_of(other, pair);
-                                a_digit_reads_back(other[pair] >> 4u8);
-                                a_digit_reads_back(other[pair] & 15u8);
-                            }
-                        }
-                    }
-                    @*/
-                    return None;
-                }
-            };
-            /*@ let ghost before = id@; @*/
-            /*@ proof { a_value_writes_back(high, high_value); a_value_writes_back(low, low_value); nibbles_of(0, high_value, low_value); } @*/
-            id.push((high_value << 4u8) | low_value);
-            /*@
-            proof {
-                let made = (high_value << 4u8) | low_value;
-                assert(id@ =~= before.push(made));
-                assert(hex_of(id@) =~= hex_of(before) + seq![hex_digit(made >> 4u8), hex_digit(made & 15u8)]);
-                assert(part.take(next + 1 - first) =~= part.take(at - first) + seq![name@[at as int], name@[next as int]]);
-            }
-            @*/
-            at = next.saturating_add(1);
-        }
-        /*@ proof { assert(part.take(length - first) =~= part); } @*/
-        if is_plain(id.as_slice()) {
-            /*@
-            proof {
-                assert forall|other: Seq<u8>| #[trigger] door_name(set@, other) != name@ by {
-                    how_a_name_reads(set@, other);
-                    if door_name(set@, other) == name@ {
-                        one_hex_one_list(other, id@);
-                    }
-                }
-            }
-            @*/
-            return None;
-        }
-        /*@
-        proof {
-            how_a_name_reads(set@, id@);
-            assert(name@ =~= set@ + seq![b'-', b'-'] + part);
-            assert(door_name(set@, id@) == name@);
-        }
-        @*/
-    } else {
-        /*@ let ghost rest = name@.skip(start as int); @*/
-        let mut at = start;
-        while at < length
-        /*@
-            invariant
-                set_length == set@.len(),
-                length == name@.len(),
-                start == set_length + 1,
-                start <= at <= length,
-                start < length,
-                name@.take(set_length as int) == set@,
-                name@[set_length as int] == b'-',
-                name@[start as int] != b'-',
-                rest == name@.skip(start as int),
-                id@ =~= rest.take(at - start),
-            decreases length - at,
-        @*/
-        {
-            if let Some(byte) = name.get(at) {
-                id.push(*byte);
-            }
-            /*@ proof { assert(rest.take(at + 1 - start) =~= rest.take(at - start).push(name@[at as int])); } @*/
-            at = at.saturating_add(1);
-        }
-        /*@ proof { assert(rest.take(length - start) =~= rest); } @*/
-        if !is_plain(id.as_slice()) {
-            /*@
-            proof {
-                assert forall|other: Seq<u8>| #[trigger] door_name(set@, other) != name@ by {
-                    how_a_name_reads(set@, other);
-                }
-            }
-            @*/
-            return None;
-        }
-        /*@
-        proof {
-            how_a_name_reads(set@, id@);
-            assert(name@ =~= set@ + seq![b'-'] + rest);
-            assert(door_name(set@, id@) == name@);
-        }
-        @*/
-    }
-    /*@
-    proof {
-        assert forall|other: Seq<u8>| #[trigger] door_name(set@, other) == name@ implies id@ == other by {
-            one_set_one_name(set@, other, id@);
-        }
-    }
-    @*/
-    Some(id)
-}
-
 /*@ } @*/
 
 /// Whether an actor of this bare name is the one this record's id names: by the root's id, or by what the door calls it.
@@ -759,9 +551,16 @@ pub(crate) fn is_actor_of(me: &str, app: &App, record: &Name, id: &OpaqueId) -> 
 }
 
 /// The bare name a send from an actor of this name reaches this record's actor by. An actor the door named sends to what
-/// the door would ask, and a registry actor is the kernel's, under its one name.
+/// the door would ask, and a registry actor is the kernel's, under its one name. What its log wrote first may be a child, so
+/// its own id's parts are read back to whichever of them the door named it by.
 pub(crate) fn name_to_send_to(me: &str, own_id: &str, app: &App, record: &Name, id: &OpaqueId) -> String {
-    let at_the_door = app.records.iter().any(|one| me == name_at_the_door(&one.name, own_id));
+    let named_by = |own: &str| app.records.iter().any(|one| me == name_at_the_door(&one.name, own));
+    let mut own = Some(OpaqueId::new(String::from(own_id)));
+    let mut at_the_door = false;
+    while let Some(here) = own {
+        at_the_door = at_the_door || named_by(here.as_str());
+        own = here.parent_of_child();
+    }
     let (set, root) = root_of(app, record, id);
     if at_the_door && !names_a_registry(app, id) {
         name_at_the_door(set, root.as_str())
@@ -770,10 +569,68 @@ pub(crate) fn name_to_send_to(me: &str, own_id: &str, app: &App, record: &Name, 
     }
 }
 
-/// The id of the record of this set that an actor of this bare name holds, whichever way it was named: what the door's
-/// name turns back into, or else the name itself, which is the root's id. A conflict asks it by this id, and names it so.
-fn id_held_by(set: &Name, actor: &str) -> OpaqueId {
-    OpaqueId::new(id_at_the_door(set, actor).unwrap_or_else(|| String::from(actor)))
+/// What a conflict asks the actor that claimed a value: which of its records holds this value of this key now, of those the
+/// caller may read (S-READ-01). An actor holds a group, so its name says nothing of which, and the value's slot does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WhoHolds {
+    pub record: Name,
+    pub key: Name,
+    pub slot: Slot,
+    pub principal: Principal,
+}
+
+impl WhoHolds {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
+        let mut out = alloc::vec![b'n'];
+        write(&self.record, &mut out)?;
+        write(&self.key, &mut out)?;
+        put_bytes(&self.slot.0, &mut out)?;
+        write(&self.principal, &mut out)?;
+        Ok(out)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        let mut reader = Reader::over(bytes);
+        let b'n' = reader.byte()? else {
+            return Err(InputError::Malformed {
+                reading: "what a conflict asks's kind",
+            }
+            .into());
+        };
+        let asked = Self {
+            record: reader.name()?,
+            key: reader.name()?,
+            slot: Slot(reader.bytes()?),
+            principal: reader.read()?,
+        };
+        reader.finished()?;
+        Ok(asked)
+    }
+
+    /// Do these fields of a record hold this value of this key? Only a digest leaves what it reads (S-READ-01).
+    pub(crate) fn holds_it(&self, alternate: &AlternateId, fields: &BTreeMap<Name, Value>) -> bool {
+        alternate.name == self.key && slot_of(alternate, fields).is_ok_and(|slot| slot.as_ref() == Some(&self.slot))
+    }
+
+    /// What the actor's answer says: the record's id, if one the caller may read holds it.
+    pub fn answer_to_bytes(by: Option<&OpaqueId>) -> Result<Vec<u8>, InputError> {
+        let mut out = Vec::new();
+        if let Some(by) = by {
+            write(by, &mut out)?;
+        }
+        Ok(out)
+    }
+
+    /// The id its answer names, if it names one. An answer that doesn't read names no one.
+    pub fn answer_from_bytes(bytes: &[u8]) -> Option<OpaqueId> {
+        if bytes.is_empty() {
+            return None;
+        }
+        let mut reader = Reader::over(bytes);
+        let id = reader.id().ok()?;
+        reader.finished().ok()?;
+        Some(id)
+    }
 }
 
 /// What a claiming task asks a holder actor. Its attempt's number comes back on a taken answer.
@@ -1337,10 +1194,15 @@ enum Asked {
     Commit,
     /// The actor again, having heard its value is taken: `GotClaim`'s last look, so a repeat of a write that has
     /// committed by now hears its first receipt and never a conflict with itself (S-2(f)).
-    Confirming { record: Name, key: Name, by: String },
+    Confirming {
+        record: Name,
+        key: Name,
+        slot: Slot,
+        by: String,
+    },
     /// The actor that holds the value, under the caller's own read door: a conflict names the record holding it only
     /// when the caller may read it (S-READ-01).
-    Naming { key: Name, by: OpaqueId },
+    Naming { key: Name },
 }
 
 /// The node-local task of one move that may need claims, as a pure step. A shell moves its bytes, so it dies with
@@ -1489,8 +1351,8 @@ impl ClaimedMove {
                 let Some(one) = self.named.get(at) else {
                     return Err(MachineError(format!("an answer for no claim the task named, at {at}")));
                 };
-                let (record, key) = (one.record.clone(), one.key.clone());
-                self.ask_actor(Asked::Confirming { record, key, by }, 0)
+                let (record, key, slot) = (one.record.clone(), one.key.clone(), one.slot.clone());
+                self.ask_actor(Asked::Confirming { record, key, slot, by }, 0)
             }
             // The claim is gone, and its abandon moved the position, so the step runs again.
             ClaimAnswer::Released => self.ask_actor(Asked::Actor, 0),
@@ -1504,7 +1366,7 @@ impl ClaimedMove {
         match self.asked.clone() {
             Asked::Actor | Asked::Commit => self.heard_move(MoveReply::from_bytes(reply)?),
             Asked::Holder(at) => self.heard_claim(at, ClaimAnswer::from_bytes(reply)?),
-            Asked::Confirming { record, key, by } => {
+            Asked::Confirming { record, key, slot, by } => {
                 let reply = MoveReply::from_bytes(reply)?;
                 if !matches!(
                     reply,
@@ -1514,25 +1376,21 @@ impl ClaimedMove {
                 ) {
                     return Ok(TaskStep::Answer(reply));
                 }
-                let holding = id_held_by(&record, &by);
-                let read = ReadRequest {
+                let who = WhoHolds {
                     record,
-                    id: holding.clone(),
+                    key: key.clone(),
+                    slot,
                     principal: self.request.principal.clone(),
                 };
                 let step = TaskStep::Ask {
                     actor: by,
-                    body: read.to_bytes()?,
+                    body: who.to_bytes()?,
                     after_ms: 0,
                 };
-                self.asked = Asked::Naming { key, by: holding };
+                self.asked = Asked::Naming { key };
                 Ok(step)
             }
-            Asked::Naming { key, by } => {
-                let ended = read_outcome(by.as_str(), CallEnded::Replied(reply));
-                let may_read = matches!(ended, ReadOutcome::Found { .. });
-                Ok(held(key, may_read.then_some(by)))
-            }
+            Asked::Naming { key } => Ok(held(key, WhoHolds::answer_from_bytes(reply))),
         }
     }
 
@@ -1540,7 +1398,7 @@ impl ClaimedMove {
     /// conflict known and only who may be named missing, it names no one.
     pub fn not_heard(&mut self) -> TaskStep {
         match &self.asked {
-            Asked::Naming { key, .. } => held(key.clone(), None),
+            Asked::Naming { key } => held(key.clone(), None),
             Asked::Actor | Asked::Holder(_) | Asked::Commit | Asked::Confirming { .. } => TaskStep::NoAnswer,
         }
     }

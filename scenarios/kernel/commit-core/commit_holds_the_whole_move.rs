@@ -52,9 +52,15 @@ impl WholeMove {
         }
     }
 
+    /// A request as it goes, with a W3C trace context of its own, which is the one form of one a commit holds.
     fn send(&mut self, request: MoveRequest) -> MoveRequest {
-        self.sent.insert(request.key.clone(), request.clone());
-        request
+        let digest = temper_ir::hash::sha256(request.key.as_bytes()).hex();
+        let traced = MoveRequest {
+            trace_context: format!("00-{}-{}-01", &digest[..32], &digest[32..48]).into_bytes(),
+            ..request
+        };
+        self.sent.insert(traced.key.clone(), traced.clone());
+        traced
     }
 
     /// `Everything` armed its timer, told the shipment and left its intent, each in this commit.

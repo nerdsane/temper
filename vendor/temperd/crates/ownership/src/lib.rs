@@ -5,6 +5,7 @@
 //! returned requests, feeds back their responses and calls [`Now::sample`],
 //! which reads time through the determinism SDK.
 mod actor;
+pub mod boot;
 mod invariants;
 mod lease;
 pub mod probe;
@@ -52,7 +53,7 @@ impl Default for Timing {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Process {
     pub node: u64,
-    /// The executor must allocate a fresh boot identity on every restart.
+    /// The executor must allocate a fresh boot identity on every restart: see [`boot::Raise`].
     pub boot: u64,
 }
 
@@ -111,6 +112,10 @@ pub struct Lease {
     /// It was taken away, so this node can reply for nothing until it has adopted what it missed.
     #[serde(default)]
     pub revoked: bool,
+    /// The actor types this node runs. Empty means it does not say, as a lease from an older library reads, and it is
+    /// left out of the record then, so that node's lease is the same bytes as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actor_types: Vec<String>,
 }
 
 /// Storage and execution callbacks carry the activation they belong to.
@@ -326,6 +331,7 @@ pub enum OwnerLookup<'a> {
 #[derive(Debug)]
 pub struct Ownership {
     address: String,
+    actor_types: Vec<String>,
     process: Process,
     mode: Mode,
     lease: Option<LiveLease>,
@@ -351,10 +357,15 @@ impl Ownership {
     pub fn new(process: Process, address: impl Into<String>) -> Self {
         Self::with_timing(process, address, Timing::default())
     }
+    /// The actor types this node's leases list from now on.
+    pub fn set_actor_types(&mut self, types: Vec<String>) {
+        self.actor_types = types;
+    }
     pub fn with_timing(process: Process, address: impl Into<String>, timing: Timing) -> Self {
         Self {
             timing,
             address: address.into(),
+            actor_types: vec![],
             process,
             mode: Mode::New,
             lease: None,
