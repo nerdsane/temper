@@ -104,7 +104,7 @@ impl Authority {
 /// (S-AUTH-08), and a move keeps the agent as its principal and the person as who it acts for. Anyone else holds its own.
 fn holds_the_grants_of(who: &Principal) -> Option<&OpaqueId> {
     match who.kind() {
-        CallerKind::AgentForPerson => Some(who.id()),
+        CallerKind::AgentForPerson => who.person(),
         CallerKind::Person | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => Some(who.id()),
     }
 }

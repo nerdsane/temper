@@ -492,7 +492,11 @@ impl ActorMachine for ServedMachine {
             let reply = run_control(holds, (&NodeBundles::default(), false), request, &mut stored)?;
             return Ok((!stored.wrote).then_some(reply));
         }
-        let _ = &self.grants;
+        if let Some(grants) = self.grants.as_ref().filter(|grants| grants.adopted().is_none()) {
+            grants.need();
+            return Ok(None);
+        }
+        self.decide_under_the_grants(now_ms)?;
         self.moves()?.told_on_nothing(running, request, now_ms)
     }
 

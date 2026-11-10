@@ -2010,7 +2010,7 @@ impl MoveMachine {
         let one = move_of(self.table.app(), request, declared, cause, now).map_err(|why| RefusedFor::BadInput {
             why: format!("{why:?}"),
         })?;
-        let Some(under) = self.door.as_ref().filter(|_| false) else {
+        let Some(under) = &self.door else {
             return Ok(one);
         };
         let said = self.policy_says_first(
