@@ -48,37 +48,12 @@ PLANTS = [
         SIZES,
     ),
     Plant(
-        "a-second-upload-of-the-same-bytes-keeps-the-first-time",
-        "check",
-        [(
-            "src/model.rs",
-            STORE,
-            "if !s.unnamed.iter().any(|one| one.hash == hash && one.record == record) {\n                    " + STORE + "\n                }",
-        )],
-        "wrong rule: storing bytes the actor already holds unnamed is put-if-absent, so the object keeps its first upload time and "
-        "the sweep takes it under a move still inside its deadline (S-READ-08: bytes go first under an unnamed prefix with their "
-        "upload time; the sweep waits out the window)",
-        SIZES,
-    ),
-    Plant(
         "bytes-stored-under-the-first-actors-prefix",
         "check",
         [("src/model.rs", STORE, STORE.replace("uploaded: s.now, record }", "uploaded: s.now, record: 0 }"))],
         "wrong rule: every upload's bytes go under one actor's unnamed prefix, not under the actor its route runs on, so another "
         "actor's commit names bytes it doesn't hold (S-READ-08: a record names bytes it holds, L2-012's route; S-COMMIT-04: the "
         "actor the id names)",
-        SIZES,
-    ),
-    Plant(
-        "a-read-serves-bytes-whose-move-is-still-on-its-way",
-        "check",
-        [(
-            "src/model.rs",
-            'let gave = self.read_finds(s, hash) && (named || !self.has("served_only_when_a_commit_names_them"));',
-            'let gave = self.read_finds(s, hash) && (named || s.on_its_way.iter().any(|one| one.hash == hash) || !self.has("served_only_when_a_commit_names_them"));',
-        )],
-        "dropped guard, narrowed: a read by hash serves bytes whose naming move is still on its way, as well as committed ones "
-        "(S-READ-08: bytes count for nothing until a committed move names them, and are never readable before)",
         SIZES,
     ),
     Plant(
@@ -107,6 +82,60 @@ PLANTS = [
         [("src/model.rs", "if !Upload::runs(s, s.on_its_way[i].record) {", "if s.failed[s.on_its_way[i].record as usize] {")],
         "dropped guard: the naming move commits while the app is held (S-EVOLVE-15's default: moves are refused under a hold). A "
         "probe of what this model reads of the hold",
+        SIZES,
+    ),
+    Plant(
+        "a-recovery-loses-the-actors-moves-to-names",
+        "check",
+        [
+            ("src/model.rs", "    pub resumed_at: Option<u8>,\n", "    pub resumed_at: Option<u8>,\n    pub forgotten: Vec<Commit>,\n"),
+            ("src/model.rs", "            resumed_at: None,\n", "            resumed_at: None,\n            forgotten: vec![],\n"),
+            (
+                "src/model.rs",
+                "next.failed[record as usize] = false;",
+                "next.failed[record as usize] = false;\n                next.forgotten.extend(s.log.iter().filter(|commit| commit.record == record).cloned());",
+            ),
+            (
+                "src/model.rs",
+                "        for commit in &s.log {\n            steps.push(Step::MoveToItsName",
+                "        for commit in s.log.iter().filter(|commit| !s.forgotten.contains(commit)) {\n            steps.push(Step::MoveToItsName",
+            ),
+        ],
+        "missing step: an actor that recovers doesn't arm again the moves to names its commits before the failure left pending, "
+        "so their bytes stay unnamed (S-READ-08: moved to their name as pending work behind a wake-up; S-WORK-01; S-TENANT-05)",
+        SIZES,
+    ),
+]
+
+# Written before the author's plants.py was read, and dropped once it was: each is the same edit in effect as one of the author's
+# (named beside it), so it isn't run here. The harness reads PLANTS only. They ran once, in this round's first run, before the
+# author's file was read: a-second-upload-of-the-same-bytes-keeps-the-first-time is second-upload-keeps-the-first-upload-time,
+# a-read-serves-bytes-whose-move-is-still-on-its-way is read-serves-bytes-of-a-move-on-its-way, a-key-is-read-across-the-app
+# is key-scoped-to-the-app.
+DUPLICATES = [
+    Plant(
+        "a-second-upload-of-the-same-bytes-keeps-the-first-time",
+        "check",
+        [(
+            "src/model.rs",
+            STORE,
+            "if !s.unnamed.iter().any(|one| one.hash == hash && one.record == record) {\n                    " + STORE + "\n                }",
+        )],
+        "wrong rule: storing bytes the actor already holds unnamed is put-if-absent, so the object keeps its first upload time and "
+        "the sweep takes it under a move still inside its deadline (S-READ-08: bytes go first under an unnamed prefix with their "
+        "upload time; the sweep waits out the window)",
+        SIZES,
+    ),
+    Plant(
+        "a-read-serves-bytes-whose-move-is-still-on-its-way",
+        "check",
+        [(
+            "src/model.rs",
+            'let gave = self.read_finds(s, hash) && (named || !self.has("served_only_when_a_commit_names_them"));',
+            'let gave = self.read_finds(s, hash) && (named || s.on_its_way.iter().any(|one| one.hash == hash) || !self.has("served_only_when_a_commit_names_them"));',
+        )],
+        "dropped guard, narrowed: a read by hash serves bytes whose naming move is still on its way, as well as committed ones "
+        "(S-READ-08: bytes count for nothing until a committed move names them, and are never readable before)",
         SIZES,
     ),
     Plant(
