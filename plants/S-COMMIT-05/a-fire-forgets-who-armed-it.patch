@@ -2,16 +2,16 @@ check: a_fire_takes_what_its_arming_stored
 why: S-COMMIT-05: work a commit armed does not take its principal as that commit stored it: a fire runs as the platform, and not as whoever armed it.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index e6e39ebc..6540f31b 100644
+index 34ef602a2..159873e43 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -2210,7 +2210,8 @@ impl ActorMachine for MoveMachine {
+@@ -3909,7 +3909,8 @@ impl ActorMachine for MoveMachine {
          if timer.name == WAKE_TIMER {
              return self.on_wake(txn);
          }
 -        let request = MoveRequest::from_bytes(&timer.payload)?;
 +        let mut request = MoveRequest::from_bytes(&timer.payload)?;
-+        request.principal = platform_principal();
++        request.principal = platform_principal()?;
          let fired = Name::parse(&timer.name)?;
          let log = LogSoFar::read(self.table.app(), txn)?;
          let Some(armed) = log.live_arming(&fired, &request) else {

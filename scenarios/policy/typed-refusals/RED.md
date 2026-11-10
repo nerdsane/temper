@@ -21,6 +21,22 @@ These scenarios' own files changed for one reason: the IR's text and maps became
 scenario=a_refusal_says_nothing_its_caller_may_not_read seed=0 commit=81ca37a923498892deb3bf892e3cb81a32143342 assertion=transition 46: bob moving Open on t0 must apply, and it answered Some(Refused { reason: NoKey })
 scenario=a_state_and_a_guard_say_what_would_pass seed=0 commit=81ca37a923498892deb3bf892e3cb81a32143342 assertion=transition 46: bob moving Open on t496 must apply, and it answered Some(Refused { reason: NoKey })
 
+Main's code as it stood, finding 117: an ask about a move answers what stopped the step, so it says what state a ticket is in to someone no statement lets move it. `docs/DST-STRENGTH.md`, "The door round". Through `ws-run`, on seed 1.
+
+scenario=an_ask_hears_what_its_move_would seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 92: carol may do nothing on a ticket, and an ask about Release when open heard WrongStatus
+
+The same at the commit below, with main merged in, through `ws-run`, on seed 1.
+
+scenario=an_ask_hears_what_its_move_would seed=1 commit=f771d37c5a705c84d040b287e8e217bbd2b61ad8 assertion=transition 92: carol may do nothing on a ticket, and an ask about Release when open heard WrongStatus
+
+The same at the commit below, with policy first merged in and its own ask taken out as its red took it out, through `ws-run`, on seed 1.
+
+scenario=an_ask_hears_what_its_move_would seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 92: carol may do nothing on a ticket, and an ask about Release when open heard WrongStatus
+
+Main changed `desk.rs`, which this shares (a read a stranger may not hear, and a body as drawn), so the lines above stop counting. At the commit below, the door branch merged with main and the round's wrong changes put back (`redtree2`), `an_ask_hears_what_its_move_would` fails again, through `ws-run`, on seed 1.
+
+scenario=an_ask_hears_what_its_move_would seed=1 commit=8caa94decd965d82381251edc40d39b4389bf464 assertion=transition 92: carol may do nothing on a ticket, and an ask about Release when open heard WrongStatus
+
 ## Under the seed's faults, and carol's two refusals held
 
 The scenarios' files changed for `run/unit-notes/typed-refusals.md`'s four fixes, so they ran again at the commit below. There the kernel is put back to unfinished as 81ca37a9 did: no move commits and no read finds anything. The scripted three now draw the seed's faults after their scripts, and the hand-picked two draw every default fault on three nodes. `an_ask_files_one_decision` now fails on its new check that carol's `Hold` was refused. The next commit puts the kernel back byte for byte.

@@ -92,6 +92,19 @@ The shortest runs, in this model's steps:
 
 The ties (`models/grants-tie` walks `../grants`, not this model); `races` at any size but each rule's own; any plant at `long` or at two lapses; a cycles check, which `a_change_every_node_has_adopted_can_be_answered` stands in for: it says the answer can go once its nodes have the change, not that every run reaches that point. This model's additions were written by the agent that reran the round's plants on it, so its own rules and properties have had no independent plant round.
 
+## Plant round 3 (10 November)
+
+**Readings from plant round 3 (`RESULTS-round-3.md`).** Four things this model doesn't read, each shown by a run:
+
+- **F1.** An approver's call is kept by position only, so after a lost tail one decision id names two asks, and with the call sent before its ask lands the approver's answer about one ask commits to the other (7 steps, `default` TAILS_LOST=1). S-POLICY-10 sends "the decision's id and content hash". Proposed: a ghost of each call's position and ask, and `each_approver_answer_answers_the_ask_it_was_sent`; it holds with no plant and catches the plant.
+- **F2.** Nothing says a node holding its lease catches up: with reads served from a node's own copy no change is ever answered and every property holds (S-POLICY-04: a change "applies to every move and read decided after it is answered, on any node"). Proposed: `a_node_holding_its_lease_can_catch_up`, read through `next_state` as G-6's is; it holds with no plant and catches the plant in 2 steps.
+- **F3.** With no plant, the approver is called about an ownership ask (3 steps); S-POLICY-10 sends such a request "only to an owner". Proposed: no `AskApprover` for an ownership ask, and `no_ask_about_the_owners_goes_to_the_approver`.
+- **F4.** With no plant, an erased person answers by a role they hold (8 steps, `long`): the door's and `each_approval_was_a_persons_or_the_approvers`' role half don't read erasure (S-POLICY-09: "a pseudonym no one can act as"). Proposed: `an_erased_person_makes_no_move`, and the role half reading erasure.
+
+And a reading for Sesh: `each_change_of_owners_was_a_current_owners` counts only a person's own move, while G-3 to G-5 count an agent acting for an owner (decision 134). Whether changing the owners is reserved for a person decides which is right.
+
+F3 and F4 against the code (read, not run): on `main` neither has a path, since no move answers a pending decision and nothing calls an approver (`crates/temper-kernel/src/control.rs:12-13`), and a pending decision asks only a move or a read. On the approvals unit's branch `work/approvals-build`, `route_of` sends the approver no ownership or approver ask (`approvals.rs:1310-1329`), and only a current owner answers (`approvals.rs:1541`), so the model's role-holder answer is wider than that code.
+
 ## The agent acting for an owner (Sesh, decision 164 (d), 10 November)
 
 The door, as `../grants`'s, gives the agent acting for the first owner that owner's powers while they own the app (`Who::holds_the_grants_of`); `each_change_of_owners_was_a_current_owners` and `no_one_gave_what_they_may_not_give` count its move as the owner's (`by_an_owner`); G-3 to G-5's `an_owners_move` is `by_an_owner` or the first owner's timer, as it was. Run on workspace-temper-v2-7 through `ws-run`, 10 November 2026, at `ea8fc5af0`, and the plants at `d1bebf68f` (the same model source). Every search ran to its end.
@@ -106,6 +119,6 @@ The door, as `../grants`'s, gives the agent acting for the first owner that owne
 | `--size=long` (plants harness) | 2,373,925 | 20 hold | the four of `default` |
 | `--size=lease --set ENTRIES=3 --set LEASES_LOST=2 --set TAILS_LOST=1` (plants harness) | 1,747,198 | 20 hold | the five of `lease` |
 
-`races`: 20, 0 not as required. `plants.py`: every plant caught as the table above has it, by the same properties at the same lengths, and `the-approver-is-never-called` not caught, as before; only the state counts of the door's sizes moved.
+`races`: 20, 0 not as required. `checks/models-of-the-rest/results.txt` pins the two new counts of the door's sizes, every word as it was. `plants.py`: every plant caught as the table above has it, by the same properties at the same lengths, and `the-approver-is-never-called` not caught, as before; only the state counts of the door's sizes moved.
 
 `plants-round-3.py` (`../plant-round-3/plants.py grants-held`, two at a time): every plant as `RESULTS-round-3.md` has it, but one. `an-agent-for-an-owner-adds-an-owner` is not caught now (68,399 states, every property holds): its edit gives the agent for a live owner the owner's power to add an owner, which is what the door does since decision 164 (d), so it changes nothing. That was the round's question for Sesh, answered. F1 to F4 stand as the round found them: `approver-called-about-an-ask-on-its-way` not caught (121,590 and 165,861 states before, now 281,532 and 388,471), `a-read-serves-the-nodes-own-copy` not caught, `reading-no-ask-about-the-owners-goes-to-the-approver` failing with no plant (3), and `reading-an-erased-person-makes-no-move` holding at `default` and failing at `long` (8).
