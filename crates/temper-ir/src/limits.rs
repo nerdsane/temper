@@ -795,6 +795,13 @@ pub const CHECKER_STEPS_WHOLE_APP: Limit<Count> = Limit::new(
     Reason::Spec("B-04: proof-checker steps, per app"),
 );
 
+/// How many seeds of the simulator every bundle runs on at admission, numbered from one: the fixed seed set.
+pub const SEEDS_AT_ADMISSION: Limit<Count> = Limit::new(
+    "seeds a bundle runs on at admission",
+    Count(8),
+    Reason::Spec("S-VERIFY-10: a failing seed in a fixed simulator seed set refuses a bundle"),
+);
+
 /// How many states one rule's search may explore.
 pub const EXPLORED_STATES_PER_RULE: Limit<Count> = Limit::new(
     "explored states per rule",
