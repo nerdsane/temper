@@ -72,6 +72,9 @@ pub enum Step {
     Open(String),
     /// That root's move, which makes a child under this part, giving it this value.
     Spawn { parent: String, part: String, value: u8 },
+    /// That root's move, which makes a child under an id its input names, as the IR's spawn takes any id expression: its own
+    /// child's, another root's child's, or one under a root nobody made (models-round4, from EG3-1 and the code).
+    SpawnAs { parent: String, id: String, value: u8 },
     /// A caller's move on this record, by its id alone: one that exists, or one nobody made.
     Request(Record),
     /// A record's move sends a message to this record.
@@ -129,6 +132,13 @@ pub const RULES: &[Rule] = &[
         entry: "S-LOG-01, S-IR-05",
         says: "an id that can't stand in an actor's name goes there as its digest, so two ids never share one actor",
         breaks: &["an_actor_holds_one_group"],
+        size: "default",
+    },
+    Rule {
+        name: "a_spawn_makes_only_its_own_child",
+        entry: "S-COMMIT-04",
+        says: "a record is committed in the actor its id names, so a spawn whose id is not a child of the moving record is refused",
+        breaks: &["what_the_step_made_is_reached_by_its_id"],
         size: "default",
     },
     Rule {
@@ -274,6 +284,13 @@ impl Model for EntityGroups {
                 }
             }
         }
+        for root in self.size.roots {
+            for (_, id) in self.every_id().into_iter().filter(|(set, _)| *set == Set::Child) {
+                for value in 0..self.size.values {
+                    steps.push(Step::SpawnAs { parent: (*root).to_owned(), id: id.clone(), value });
+                }
+            }
+        }
         for held in s.logs.values().flatten() {
             steps.push(Step::Request(held.record.clone()));
             steps.push(Step::Send(held.record.clone()));
@@ -315,7 +332,7 @@ impl Model for EntityGroups {
         next.touched_an_existing_id |= onto_existing && next.logs != s.logs;
         // S-COMMIT-04: a move that would give a record a value another record already holds is refused, and leaves every record
         // untouched. What holds a value is read from every log, not from the registry.
-        if let Step::Spawn { value, .. } = step {
+        if let Step::Spawn { value, .. } | Step::SpawnAs { value, .. } = step {
             let held = s.logs.values().flatten().any(|held| held.value == Some(value));
             next.gave_a_held_value |= held && next.logs != s.logs;
         }
@@ -373,6 +390,24 @@ impl EntityGroups {
                 next.registry.insert(value, actor.clone());
                 next.made.push((parent, part, id));
                 next.logs.entry(actor).or_default().push(Held { record, moves: 0, value: Some(value) });
+            }
+            Step::SpawnAs { parent, id, value } => {
+                // A spawn names its own record's child, the one the step writes for one of its parts, and that is `Spawn`. Any
+                // other id is another actor's to hold (S-COMMIT-04: committed in the actor its id names), so it is refused.
+                let own = self.size.parts.iter().any(|part| self.child_id(&parent, part).as_deref() == Some(id.as_str()));
+                if own || self.has("a_spawn_makes_only_its_own_child") {
+                    return None;
+                }
+                // Without the rule, as the code does: the child goes into the spawner's own actor under the id it was given.
+                let spawner = self.door(&(Set::Parent, parent.clone()));
+                let child = (Set::Child, id.clone());
+                let held_here = s.logs.get(&spawner).is_some_and(|log| log.iter().any(|held| held.record == child));
+                if !Self::exists(s, &(Set::Parent, parent.clone())) || held_here || s.registry.contains_key(&value) {
+                    return None;
+                }
+                next.registry.insert(value, spawner.clone());
+                next.made.push((parent, format!("as {id}"), id));
+                next.logs.entry(spawner).or_default().push(Held { record: child, moves: 0, value: Some(value) });
             }
             Step::Request(record) => {
                 let actor = self.door(&record);
