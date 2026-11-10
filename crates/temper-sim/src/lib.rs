@@ -1796,9 +1796,7 @@ impl<M: MakesMachine> Sim<M> {
         let actor = actor.to_owned();
         self.take(Step::ListFiles { node, sequence, actor }, scenario)?;
         let id = IoId::Door(RequestId { process, sequence });
-        if self.options.listings_fail || std::mem::take(&mut self.drop_a_doors_next_ask) {
-            self.take(Step::Drop(id), scenario)?;
-        }
+        let mut drop_one = std::mem::take(&mut self.drop_a_doors_next_ask);
         for _ in 0..DRIVE_STEPS {
             if let Some(has_files) = self.cluster.listing_ended(id) {
                 return Ok(has_files);
@@ -1807,9 +1805,13 @@ impl<M: MakesMachine> Sim<M> {
             if !engine.is_some_and(|engine| engine.node().process() == process) {
                 return Ok(None);
             }
-            // A scenario that says each listing fails drops each ask of it, the door's asks again too.
-            if self.options.listings_fail && self.cluster.unanswered(id) {
-                self.take(Step::Drop(id), scenario)?;
+            // A scenario that says each listing fails drops each ask of it, the door's asks again too, and one that says
+            // the next ask is dropped drops this listing's first. A request behind a cut from the bucket goes nowhere,
+            // so it is dropped once the cut lets it go, unless the bucket has answered it by then.
+            let drop = Step::Drop(id);
+            if (self.options.listings_fail || drop_one) && self.cluster.unanswered(id) && !self.crosses(&drop) {
+                drop_one = false;
+                self.take(drop, scenario)?;
                 continue;
             }
             self.scheduled_step(scenario)?;
