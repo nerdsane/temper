@@ -79,9 +79,21 @@ mod tests {
     #[test]
     fn nothing_heard_reads_as_may_have_run() {
         assert_eq!(asked(None), Asked::MayHaveRun);
-        assert_eq!(asked(Some(Ok(b"r".to_vec()))), Asked::Replied(b"r".to_vec()));
-        assert_eq!(asked(Some(Err(SendError::Handler("h".into())))), Asked::HandlerFailed);
-        assert_eq!(asked(Some(Err(SendError::NeverRan(NeverRan::NoConnection)))), Asked::NeverRan);
-        assert_eq!(asked(Some(Err(SendError::Unknown("u".into())))), Asked::MayHaveRun);
+        assert_eq!(
+            asked(Some(Ok(b"r".to_vec()))),
+            Asked::Replied(b"r".to_vec())
+        );
+        assert_eq!(
+            asked(Some(Err(SendError::Handler("h".into())))),
+            Asked::HandlerFailed
+        );
+        assert_eq!(
+            asked(Some(Err(SendError::NeverRan(NeverRan::NoConnection)))),
+            Asked::NeverRan
+        );
+        assert_eq!(
+            asked(Some(Err(SendError::Unknown("u".into())))),
+            Asked::MayHaveRun
+        );
     }
 }

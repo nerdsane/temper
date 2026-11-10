@@ -24,10 +24,24 @@ const AFTER_MS: u64 = 30_000;
 const TICK_MS: u64 = 1_000;
 
 /// How one ask of the outside work ended, as its asker heard it, and how long after it was asked.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 enum Ended {
     Answered(u64),
     NotAnswered { may_have_run: bool, after_ms: u64 },
+}
+
+/// How these ends went, in words.
+fn said(ended: &[Ended]) -> String {
+    if ended.is_empty() {
+        return "with nothing heard".to_owned();
+    }
+    let each = ended.iter().map(|one| match one {
+        Ended::Answered(after_ms) => format!("answered {after_ms} ms after it was asked"),
+        Ended::NotAnswered { may_have_run, after_ms } => {
+            format!("not answered {after_ms} ms after it was asked, may have run: {may_have_run}")
+        }
+    });
+    each.collect::<Vec<_>>().join("; ")
 }
 
 /// What the outside work has asked of the record, on the run's clock.
@@ -136,7 +150,12 @@ fn script(run: &mut Run) -> Going<()> {
         })?;
         let up = run.up();
         let seen = Arc::clone(&asks);
-        let stalled = move |step: &Step| held(&seen).start.as_ref().is_some_and(|(_, _, on)| of_the_disk(step, *on));
+        let stalled = move |step: &Step| {
+            held(&seen)
+                .start
+                .as_ref()
+                .is_some_and(|(_, _, on)| of_the_disk(step, *on))
+        };
         let mut timing = Timing {
             ledger: &mut run.ledger,
             asks: Arc::clone(&asks),
@@ -144,12 +163,11 @@ fn script(run: &mut Run) -> Going<()> {
         run.sim.pass_where(TICK_MS, |step| !stalled(step), &up, &mut timing)?;
         waited += TICK_MS;
     }
-    let (asked_at, holder) = held(&asks)
-        .start
-        .as_ref()
-        .map_or((0, None), |(_, at, on)| (*at, *on));
+    let (asked_at, holder) = held(&asks).start.as_ref().map_or((0, None), |(_, at, on)| (*at, *on));
     let deaths = run.sim.deaths();
-    let mut left = asked_at.saturating_add(DISK_STALLS_MS).saturating_sub(run.sim.world().elapsed_ms());
+    let mut left = asked_at
+        .saturating_add(DISK_STALLS_MS)
+        .saturating_sub(run.sim.world().elapsed_ms());
     while left > 0 {
         let by = left.min(TICK_MS);
         left -= by;
@@ -158,7 +176,8 @@ fn script(run: &mut Run) -> Going<()> {
             ledger: &mut run.ledger,
             asks: Arc::clone(&asks),
         };
-        run.sim.pass_where(by, |step| !of_the_disk(step, holder), &up, &mut timing)?;
+        run.sim
+            .pass_where(by, |step| !of_the_disk(step, holder), &up, &mut timing)?;
     }
     let ended = held(&asks).start_ended.clone();
     holds(
@@ -166,7 +185,8 @@ fn script(run: &mut Run) -> Going<()> {
         || {
             format!(
                 "after {DISK_STALLS_MS} ms of its holder's disk writing nothing, the outside work's ask of the start had \
-                 ended {ended:?}, where a real node's ask ends may-have-run at its limit of {ASK_HEARD_WITHIN_MS} ms"
+                 ended {}, where a real node's ask ends may-have-run at its limit of {ASK_HEARD_WITHIN_MS} ms",
+                said(&ended)
             )
         },
     )?;
@@ -178,7 +198,10 @@ fn script(run: &mut Run) -> Going<()> {
     run.sim.pass_where(AFTER_MS, |_| true, &up, &mut timing)?;
     let ended = held(&asks).start_ended.clone();
     holds(ended.len() == 1, || {
-        format!("the outside work's ask of the start ended {ended:?}, so an answer reached it after its limit")
+        format!(
+            "the outside work's ask of the start ended {}, so an answer reached it after its limit",
+            said(&ended)
+        )
     })?;
     holds(run.sim.deaths() == deaths && holder.is_some(), || {
         format!(

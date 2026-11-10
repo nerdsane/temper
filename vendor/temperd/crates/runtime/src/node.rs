@@ -393,8 +393,12 @@ impl<A: Actor> Node<A> {
             }
         };
         match &heard {
-            Some(Err(SendError::Handler(why))) => eprintln!("node: a handler of {actor} failed: {why}"),
-            Some(Err(SendError::NeverRan(why))) => eprintln!("node: an ask of {actor} never ran: {why:?}"),
+            Some(Err(SendError::Handler(why))) => {
+                eprintln!("node: a handler of {actor} failed: {why}")
+            }
+            Some(Err(SendError::NeverRan(why))) => {
+                eprintln!("node: an ask of {actor} never ran: {why:?}")
+            }
             Some(Err(SendError::Unknown(why))) => {
                 eprintln!("node: the end of an ask of {actor} is unknown: {why}");
             }
