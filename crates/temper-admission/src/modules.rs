@@ -1084,11 +1084,13 @@ impl ModuleToolPaths {
     }
 }
 
-/// The directory a tool's file is in, `.` for a bare name: what runs beside the tool is there.
+/// The directory a tool's file is in, `.` for a bare name: what runs beside the tool is there. Only the I/O crate may
+/// name `std::path` (41-crate-graph), and a directory that comes with each tool's path waits on a check's file that
+/// only Sesh's words change (48-typed-ids, `work/admission-tools-held`), so this is main's split for now.
 fn directory_of(file: &str) -> String {
-    let directory = std::path::Path::new(file).parent();
-    let named = directory.filter(|directory| !directory.as_os_str().is_empty());
-    named.map_or_else(|| ".".to_string(), |directory| directory.to_string_lossy().into_owned())
+    file.rsplit_once('/')
+        .map_or(".", |(directory, _)| directory)
+        .to_string()
 }
 
 /// The macro in the directory of a Verus.
