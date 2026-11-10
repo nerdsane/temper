@@ -50,11 +50,13 @@ fn whys_of(parent: u8, kind: Next) -> [Why; 2] {
 /// CB-2. S-WORK-16: the follow-on past the bound "is refused, journaled with its cause and fed to its declared path"; S-WORK-09:
 /// every follow-on "ends in a typed outcome journaled with its cause ... and is never dropped". Read from the state, not from the
 /// ghost the rule's own branch sets: each follow-on a receiver decided has its commit in the history (a move or its refusal),
-/// and each follow-on a commit made is on its way or decided. (A copy lost on the wire is `messages`' to keep; this is what tells
-/// a follow-on lost from one refused, here.)
+/// and each follow-on a commit made is on its way or has its commit in the history. The history is what is committed; the
+/// receiver's dedup index is only what it remembers deciding, so it is read only as a claim the history must bear out. (A copy
+/// lost on the wire is `messages`' to keep; this is what tells a follow-on lost from one refused, here.)
 fn each_follow_on_made_is_on_its_way_or_committed(_: &ChainBound, s: &State) -> bool {
-    s.decided.iter().all(|why| s.history.iter().any(|commit| commit.why == *why))
-        && s.made.iter().all(|(parent, kind)| whys_of(*parent, *kind).iter().any(|why| s.on_their_way.contains(why) || s.decided.contains(why)))
+    let committed = |why: &Why| s.history.iter().any(|commit| commit.why == *why);
+    s.decided.iter().all(committed)
+        && s.made.iter().all(|(parent, kind)| whys_of(*parent, *kind).iter().any(|why| s.on_their_way.contains(why) || committed(why)))
 }
 
 /// CB-3. S-WORK-16: "the follow-on past the bound is refused": a refused commit is not a move, so nothing on its way came from
