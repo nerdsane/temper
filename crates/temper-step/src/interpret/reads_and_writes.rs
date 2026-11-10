@@ -154,8 +154,10 @@ fn target_exprs(on: &Target) -> Vec<&Expr> {
     }
 }
 
-/// Every expression a follow-on holds.
-fn follow_on_exprs(follow_on: &FollowOn) -> Vec<&Expr> {
+/// Every expression a follow-on holds, in its one order: the record an intent goes to, whom a message goes to, a follow-on
+/// to another app's id, then what each carries; what an outside call or a module call is handed; a grant's holder, scope,
+/// expiry and budget.
+pub fn follow_on_exprs(follow_on: &FollowOn) -> Vec<&Expr> {
     match follow_on {
         FollowOn::Intent { on, input, .. } => {
             let mut all = target_exprs(on);
