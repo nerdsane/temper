@@ -1677,9 +1677,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         } = &condition.kind
             && compared(operator)
         {
-            let mut named = self.status_named(module, (one, two), env, below.child(), (left, all))?;
+            let mut named = self.status_named(module, (one.as_ref(), two.as_ref()), env, below.child(), (left, all))?;
             if named.is_none() {
-                named = self.status_named(module, (two, one), env, below.child(), (left, all))?;
+                named = self.status_named(module, (two.as_ref(), one.as_ref()), env, below.child(), (left, all))?;
             }
             let Some(named) = named else {
                 return Ok(None);
@@ -1702,7 +1702,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             let both = *operator == BinaryOperator::And;
             return self.statuses_joined(
                 module,
-                [one.as_ref(), two.as_ref()],
+                ([one.as_ref(), two.as_ref()], condition.span),
                 both,
                 env,
                 below.child(),
@@ -1710,10 +1710,10 @@ impl<'p, 'a> Reading<'p, 'a> {
             );
         }
         if let ExprKind::AndBlock(items) = &condition.kind {
-            return self.statuses_joined(module, items, true, env, below.child(), (left, all));
+            return self.statuses_joined(module, (items, condition.span), true, env, below.child(), (left, all));
         }
         if let ExprKind::OrBlock(items) = &condition.kind {
-            return self.statuses_joined(module, items, false, env, below.child(), (left, all));
+            return self.statuses_joined(module, (items, condition.span), false, env, below.child(), (left, all));
         }
         if let ExprKind::Call { operator, arguments } = &condition.kind
             && operator.as_plain().is_some()
@@ -1730,7 +1730,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     fn statuses_joined<'e>(
         &mut self,
         module: usize,
-        items: impl IntoIterator<Item = &'e Expr<'a>>,
+        (items, span): (impl IntoIterator<Item = &'e Expr<'a>>, Span),
         both: bool,
         env: &Env<'a>,
         depth: DepthLeft,
@@ -1739,9 +1739,12 @@ impl<'p, 'a> Reading<'p, 'a> {
     where
         'a: 'e,
     {
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, span, reached))?;
         let mut so_far = if both { all.clone() } else { BTreeSet::new() };
         for item in items {
-            let Some(holds) = self.statuses_where(module, item, env, depth.child(), (left, all))? else {
+            let Some(holds) = self.statuses_where(module, item, env, below.child(), (left, all))? else {
                 return Ok(None);
             };
             so_far = if both {
@@ -1763,11 +1766,14 @@ impl<'p, 'a> Reading<'p, 'a> {
         depth: DepthLeft,
         (left, all): (&Ir, &BTreeSet<Name>),
     ) -> Result<Option<Name>, Refusal> {
-        let read = self.lowering.lower_value(module, read, env, depth.child())?;
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(module, read.span, reached))?;
+        let read = self.lowering.lower_value(module, read, env, below.child())?;
         if read.expr != *left {
             return Ok(None);
         }
-        let status = self.lowering.lower_value(module, status, env, depth.child())?;
+        let status = self.lowering.lower_value(module, status, env, below.child())?;
         let is = |name: &&Name| {
             status.expr
                 == Ir::Variant {
