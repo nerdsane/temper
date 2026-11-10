@@ -3,8 +3,9 @@
 use super::exec::{ExecTuning, HookMode, JobKind, Op};
 use super::messaging::MessagingTuning;
 use super::scenarios::{
-    Swarm, TimerKind, block_steps, damage_steps, disk_error_steps, executor_steps, hiding_steps,
-    messaging_tuning_for, node_steps, revive_steps, skew_steps, timer_steps, tuning_for,
+    Swarm, TimerKind, WakeKind, block_steps, damage_steps, disk_error_steps, executor_steps,
+    hiding_steps, messaging_tuning_for, node_steps, revive_steps, skew_steps, timer_steps,
+    tuning_for,
 };
 use super::{Cluster, IoId, Operation, Schedule, Step, Tuning, stream_seed};
 use temperd_execution::core::Stage;
@@ -32,9 +33,16 @@ pub fn start_with(c: &mut Cluster, nodes: &[u64], tuning: ExecTuning) -> Result 
     Ok(())
 }
 
+/// Boot these nodes with an engine, a scanner and a router, so that wakes find their own way.
+pub fn start_routed(c: &mut Cluster, nodes: &[u64], tuning: ExecTuning) -> Result {
+    c.step(Step::UseRouter(Some(MessagingTuning::default())))?;
+    start_with(c, nodes, tuning)
+}
+
 /// Every step that moves work along on the nodes that are up. Only nodes with a router have a network.
 fn moving_steps(c: &Cluster) -> Vec<Step> {
     let mut steps = c.io_steps();
+    steps.extend(c.net_steps());
     for node in c.nodes.keys().copied().collect::<Vec<_>>() {
         steps.extend(c.executor_steps(node));
     }
@@ -119,6 +127,14 @@ pub fn settle_batching(c: &mut Cluster) -> Result {
 }
 /// Time passes in small steps with every timer run, so that leases keep renewing.
 pub fn pass(c: &mut Cluster, ms: u64) -> Result {
+    pass_with(c, ms, |_, _| true)
+}
+/// As `pass`, leaving out what `allowed` refuses.
+pub fn pass_with(
+    c: &mut Cluster,
+    ms: u64,
+    allowed: impl Fn(&Cluster, &Step) -> bool + Copy,
+) -> Result {
     let mut left = ms;
     while left > 0 {
         let by = left.min(TICK_MS);
@@ -129,9 +145,22 @@ pub fn pass(c: &mut Cluster, ms: u64) -> Result {
                 c.step(Step::Timer(node))?;
             }
         }
-        settle(c)?;
+        settle_with(c, allowed)?;
     }
     Ok(())
+}
+/// Code on this node sends a message with this program, through its router.
+pub fn send_routed(c: &mut Cluster, node: u64, actor: &str, id: u64, program: Vec<Op>) -> Result {
+    c.step(Step::Send {
+        node,
+        actor: actor.to_owned(),
+        id,
+        program,
+        limit_ms: None,
+        wait_ms: None,
+        has_caller: true,
+        retry_ms: None,
+    })
 }
 /// A message with this program reaches this node.
 pub fn send(c: &mut Cluster, node: u64, actor: &str, id: u64, program: Vec<Op>) -> Result {
@@ -279,8 +308,12 @@ const OWED: [&str; 7] = [
 ];
 const MAX_CALLS: u64 = 160;
 const NAMES: [&str; 3] = ["a", "b", "c"];
+/// More than the wakes and messages a storm can have waiting on one peer at once.
+const WAKE_BURST: usize = 64;
 
-fn tuning(seed: u64) -> ExecTuning {
+/// The limits a seed's timer storm runs under.
+#[must_use]
+pub fn tuning(seed: u64) -> ExecTuning {
     let mut rng = Schedule::stream(seed, "limits");
     let pick = |rng: &mut Schedule, options: &[u64]| options[rng.choose(options.len())];
     let limit = |v: u64| usize::try_from(v).unwrap_or(usize::MAX);
@@ -411,6 +444,46 @@ impl Client {
                 limit_ms,
             })
             .collect()
+    }
+}
+impl Client {
+    /// One message from any node that is up, through its router.
+    fn send(&mut self, c: &Cluster, rng: &mut Schedule) -> Vec<Step> {
+        if self.next_id > MAX_CALLS {
+            return vec![];
+        }
+        let actor = if rng.choose(16) == 0 {
+            POISON.0
+        } else {
+            ACTORS[rng.choose(ACTORS.len())]
+        };
+        let mut program = self.program(c, rng);
+        if actor == POISON.0 && rng.choose(4) == 0 {
+            program.push(Op::SetHook(POISON.1));
+        }
+        let up = up_nodes(c);
+        if up.is_empty() {
+            return vec![];
+        }
+        let node = up[rng.choose(up.len())];
+        let id = self.id();
+        let limit_ms = (rng.choose(4) == 0).then(|| 50 + rng.choose(3_000) as u64);
+        // Mostly with a budget, so that a message outlives a lost lease and sets its timer.
+        let (has_caller, retry_ms) = match rng.choose(10) {
+            0..=2 => (true, None),
+            3..=6 => (true, Some([2_000, 20_000][rng.choose(2)])),
+            _ => (false, None),
+        };
+        vec![Step::Send {
+            node,
+            actor: actor.to_owned(),
+            id,
+            program,
+            limit_ms,
+            wait_ms: None,
+            has_caller,
+            retry_ms,
+        }]
     }
 }
 /// Hand out a wake, to any node that is up, or lose it.
@@ -681,6 +754,95 @@ fn storm_part(
     Ok(())
 }
 
+/// Every fault on, with wakes crossing a simulated network through each node's router. No step
+/// hands a wake to a node, so a timer that fires here got there by itself.
+pub fn routed_storm(c: &mut Cluster, seed: u64, steps: usize) -> Result<StormResult> {
+    let swarm = Swarm::wakes(seed);
+    routed_storm_part(c, seed, steps, &swarm)?;
+    let result = recover(c, seed, &swarm, false)?;
+    if !c.wakes.is_empty() {
+        return Err(format!(
+            "{} wakes reached no router: {:?}",
+            c.wakes.len(),
+            c.wakes
+        ));
+    }
+    Ok(result)
+}
+/// What each running node's router still holds, as (node, sends, arrivals). A wake has nobody to
+/// wait for it, so this is what shows one that never ended.
+fn routers_holding<K>(c: &Cluster, swarm: &Swarm<K>) -> Vec<(u64, usize, usize)> {
+    swarm
+        .nodes
+        .iter()
+        .filter(|n| c.booted(**n) && c.live(**n))
+        .filter_map(|n| {
+            let m = c.router(*n)?.messaging();
+            let held = (*n, m.sends_in_progress(), m.arrivals_in_progress());
+            (held.1 > 0 || held.2 > 0).then_some(held)
+        })
+        .collect()
+}
+fn routed_storm_part(c: &mut Cluster, seed: u64, steps: usize, swarm: &Swarm<WakeKind>) -> Result {
+    let mut class = Schedule::stream(seed, "class");
+    let mut pick = Schedule::stream(seed, "pick");
+    let mut work = Schedule::stream(seed, "work");
+    let mut fault = Schedule::stream(seed, "fault");
+    c.step(Step::Configure(Tuning {
+        timing: swarm.timing,
+        disk_seed: Some(stream_seed(seed, "disk")),
+        peers_look_dead: seed.is_multiple_of(3),
+        ..tuning_for(seed)
+    }))?;
+    // The bodies here all fit, and the size limit has storms of its own. A scan sends its wakes in
+    // key order, so with room for only one waiting wake the first entry takes that room on every
+    // scan and a later one starves. Production's limits are far above a scan's burst, so these are
+    // kept above this storm's, and a core test covers a wake at the limit.
+    let limits = messaging_tuning_for(seed);
+    c.step(Step::UseRouter(Some(MessagingTuning {
+        max_message_bytes: MessagingTuning::default().max_message_bytes,
+        peer_waiting_limit: limits.peer_waiting_limit.max(WAKE_BURST),
+        arrival_limit: limits.arrival_limit.max(WAKE_BURST),
+        ..limits
+    })))?;
+    c.step(Step::UseEngine(tuning(seed)))?;
+    c.step(Step::Boot(1))?;
+    c.step(Step::Boot(2))?;
+    c.drain(&mut pick)?;
+    let mut client = Client {
+        next_id: 0,
+        next_setting: 0,
+    };
+    for _ in 0..steps {
+        let options = match swarm.kind(&mut class) {
+            WakeKind::Executor => executor_steps(c),
+            WakeKind::Io => c.io_steps(),
+            WakeKind::Net => c.net_steps(),
+            WakeKind::NetFault => c.net_fault_steps(),
+            WakeKind::Loss => c.loss_steps(),
+            WakeKind::Damage => damage_steps(c),
+            WakeKind::Hiding => hiding_steps(c, &mut work),
+            WakeKind::Send => client.send(c, &mut work),
+            WakeKind::Timer => timer_steps(c),
+            WakeKind::Scan => up_nodes(c).into_iter().map(Step::Scan).collect(),
+            WakeKind::Advance => vec![Step::Advance(50 + fault.choose(500) as u64)],
+            WakeKind::LeaseJump => vec![Step::Advance(swarm.timing.lease_ms + 1)],
+            WakeKind::MinuteJump => vec![Step::Advance(MINUTE_MS)],
+            WakeKind::Node => node_steps(c, swarm, &mut fault),
+            WakeKind::Revive => revive_steps(c, swarm),
+            WakeKind::Skew => skew_steps(c, swarm, &mut fault),
+            WakeKind::Block => block_steps(c),
+            WakeKind::DiskError => disk_error_steps(c),
+            WakeKind::Shutdown => up_nodes(c).into_iter().map(Step::Shutdown).collect(),
+        };
+        if options.is_empty() {
+            continue;
+        }
+        c.step(options[pick.choose(options.len())].clone())?;
+    }
+    Ok(())
+}
+
 /// What the recovery phase measured.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StormResult {
@@ -693,10 +855,10 @@ pub struct StormResult {
 const RECOVERY_LIMIT_MS: u64 = 40 * MINUTE_MS;
 
 /// The faults stop. Every stored timer must fire or give up, and every message must end.
-fn recover(
+fn recover<K>(
     c: &mut Cluster,
     seed: u64,
-    swarm: &Swarm<TimerKind>,
+    swarm: &Swarm<K>,
     leave_stopped: bool,
 ) -> Result<StormResult> {
     let mut rng = Schedule::stream(seed, "recover");
@@ -722,6 +884,7 @@ fn recover(
             if !still_owed_healthy(c)
                 && c.audit.unfinished().is_empty()
                 && c.sends.unfinished().is_empty()
+                && routers_holding(c, swarm).is_empty()
             {
                 break;
             }
@@ -745,8 +908,9 @@ fn recover(
                     .collect();
                 return Err(format!(
                     "recovery took over {RECOVERY_LIMIT_MS} ms: timers left {owed:?}, messages {:?}, \
-                     now {}, entries {:?}, current {current:?}, nodes {:?}, {:?}",
+                     routers holding {:?}, now {}, entries {:?}, current {current:?}, nodes {:?}, {:?}",
                     c.audit.unfinished(),
+                    routers_holding(c, swarm),
                     c.wall_now(),
                     c.wake_entries(),
                     nodes

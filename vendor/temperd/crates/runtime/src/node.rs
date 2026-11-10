@@ -221,6 +221,7 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
                 from,
                 message,
                 result: Err(why),
+                ..
             } => eprintln!("node: message {message} from {from} ended: {why:?}"),
             Event::Stopped(reason) => {
                 eprintln!("node: stopped: {reason}");
@@ -235,6 +236,7 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
                 ..
             } => eprintln!("node: the start of {actor} failed: {why}"),
             Event::StartEnded { .. }
+            | Event::LeaseReady
             | Event::HandedOff(_)
             | Event::Reply { .. }
             | Event::Refuse { .. }
@@ -286,6 +288,7 @@ impl<A: Actor> Node<A> {
             storage: temperd_storage::Config::default(),
             threads: Threads::default(),
             record: false,
+            shared: Arc::new(()),
         };
         let bucket = Bucket::new(
             settings.bucket_keys,

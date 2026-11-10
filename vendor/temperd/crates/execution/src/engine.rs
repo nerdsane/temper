@@ -281,10 +281,9 @@ pub enum Output {
         message: Option<MessageId>,
         retire: Vec<String>,
     },
-    /// A scan found this entry due, for an actor not loaded here. The node that should load it is
-    /// Messaging's to choose, and on a node with a router this never leaves it. Anyone else who gets
-    /// this hands it to one engine as [`Input::Wake`], and losing it does no harm: the entry stays and
-    /// a later scan sends it again.
+    /// A scan found this entry due, for an actor not loaded here. Under `Router` this becomes a send
+    /// of kind wake, which chooses the node. Whoever gets this hands it to one engine as
+    /// [`Input::Wake`], and losing it does no harm: the entry stays and a later scan sends it again.
     Wake {
         actor: String,
         entry: String,
@@ -293,11 +292,16 @@ pub enum Output {
     WakeRefused {
         actor: String,
     },
-    /// For observers: ownership names this node for an actor a wake could not load. Messaging finds
-    /// the owner by its own lookup and takes nothing from this: the entry stays for a later scan.
+    /// Ownership names this node for an actor a wake could not load. Messaging uses this as it
+    /// uses a route for a message.
     WakeMoved {
         actor: String,
         node: u64,
+        address: String,
+    },
+    /// A wake has reached this actor on this node, loaded or claimed, and it ends here.
+    WakeTaken {
+        actor: String,
     },
     /// For observers: this run took this entry's name, and its commit waits for the bucket.
     EntryTaken {
@@ -398,6 +402,10 @@ impl Engine {
             todo: VecDeque::new(),
             out: vec![],
         }
+    }
+    /// The actor types this node's leases list from now on.
+    pub fn set_actor_types(&mut self, types: Vec<String>) {
+        self.node.set_actor_types(types);
     }
     #[must_use]
     pub const fn node(&self) -> &Node {
@@ -674,9 +682,18 @@ impl Engine {
                 self.tell_timers(TimerEvent::Abandoned { activation, work });
             }
             Effect::Retire(entries) => self.tell_timers(TimerEvent::Retire(entries)),
-            Effect::WakeMoved { actor, node } => {
-                self.out.push(Output::WakeMoved { actor, node });
+            Effect::WakeMoved {
+                actor,
+                node,
+                address,
+            } => {
+                self.out.push(Output::WakeMoved {
+                    actor,
+                    node,
+                    address,
+                });
             }
+            Effect::WakeClaimed(actor) => self.out.push(Output::WakeTaken { actor }),
             Effect::WakeRefused(actor) => {
                 self.out.push(Output::WakeRefused {
                     actor: actor.clone(),
@@ -729,6 +746,8 @@ impl Engine {
                 }
             }
             TimerEffect::Load(actor) => self.tell_core(Event::WakeLoad(actor)),
+            TimerEffect::WakeTaken(actor) => self.out.push(Output::WakeTaken { actor }),
+            TimerEffect::WakeDropped(actor) => self.out.push(Output::WakeRefused { actor }),
             TimerEffect::Cleanup { activation, entry } => {
                 self.tell_core(Event::CleanupWanted { activation, entry });
             }
