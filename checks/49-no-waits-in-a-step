@@ -16,23 +16,25 @@ built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
 # Kept between runs, in a directory of this check's own, so that only what changed builds again.
 libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
 mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
 cargo run -q --locked -p temper-v2 -- core-build
 # Exit 1 means a rule is broken, so a build that fails has to say something else.
 rustc --edition 2024 -C opt-level=2 -C debug-assertions=on -o "$built/structure" checks/one-step/structure.rs || exit 2
 mkdir -p "$libs/no-waits" || exit 2
 "$built/structure" no-waits "$libs/no-waits"
-CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-check || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-check || exit 2
 debug="$built/target/debug"
 # This program holds the type of the step. With a handle in it, the build of this one program stops, which
 # is the rule broken and not the check unable to run: the crates themselves just built.
-if ! rustc --edition 2024 -o "$built/data" -L "dependency=$debug/deps" \
+if ! rustc --edition 2024 -o "$built/data" -L "dependency=$shared/debug/deps" \
     --extern "temper_ir=$debug/libtemper_ir.rlib" --extern "temper_step=$debug/libtemper_step.rlib" \
     checks/one-step/step_takes_only_data.rs; then
     echo "no-waits: the step takes something other than plain data, which is how a handle gets in"
     exit 1
 fi
-rustc --edition 2024 -o "$built/fixtures" -L "dependency=$debug/deps" \
+rustc --edition 2024 -o "$built/fixtures" -L "dependency=$shared/debug/deps" \
     --extern "temper_ir=$debug/libtemper_ir.rlib" \
     --extern "temper_step=$debug/libtemper_step.rlib" \
     --extern "temper_check=$debug/libtemper_check.rlib" \

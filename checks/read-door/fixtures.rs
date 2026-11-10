@@ -563,7 +563,7 @@ fn compile(target: &str, built: &str, source: &str) -> Result<(bool, String), St
     let out = Command::new("rustc")
         .args(["--edition", "2024", "--crate-type", "lib", "--emit=metadata", "--crate-name", "case"])
         .arg("-L")
-        .arg(format!("dependency={target}/deps"))
+        .arg(format!("dependency={}", deps_of(target)))
         .arg("--extern")
         .arg(format!("temper_kernel={target}/libtemper_kernel.rlib"))
         .arg("--extern")
@@ -618,4 +618,9 @@ fn main() -> ExitCode {
         println!("read-door: {line}");
     }
     ExitCode::FAILURE
+}
+
+/// Where the crates this links compiled: the tree's shared build directory when the check names one, or beside them.
+fn deps_of(target: &str) -> String {
+    std::env::var("CARGO_BUILD_BUILD_DIR").map_or_else(|_| format!("{target}/deps"), |dir| format!("{dir}/debug/deps"))
 }
