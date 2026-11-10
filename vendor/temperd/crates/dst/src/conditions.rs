@@ -56,7 +56,11 @@ impl<A: SimActor> Cluster<A> {
         let ms = ms + paid;
         self.wall = self.wall.saturating_add(ms);
         for h in self.nodes.values() {
-            h.clock.wall_ms.fetch_add(ms, Ordering::Relaxed);
+            // A wall clock a skew put at the top of its range stays there, and doesn't wrap round to zero.
+            let wall = h.clock.wall_ms.load(Ordering::Relaxed);
+            h.clock
+                .wall_ms
+                .store(wall.saturating_add(ms), Ordering::Relaxed);
             if !h.paused {
                 h.clock.mono_ms.fetch_add(ms, Ordering::Relaxed);
             }
