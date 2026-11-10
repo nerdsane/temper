@@ -3,9 +3,10 @@
 //!
 //! A door's listing is a request of the bucket like any other, made by the node's own door, and the seed's faults reach it
 //! as they reach any other: here nothing is drawn but a lost reply or a request that never got there, no cut comes, and no
-//! scenario says a listing shall fail. Each ask costs the bucket a listing of that actor's files. A door whose listing
-//! was lost tells its caller a typed failure, never absent, and one whose listing came back says absent, and over a run the
-//! seed gives each of them. Neither claims anything.
+//! scenario says a listing shall fail. Each ask costs the bucket a listing of that actor's files. A door asks a lost one
+//! again, and one whose every ask was lost tells its caller a typed failure, never absent, while one whose listing came
+//! back says absent. Over a run the seed loses some door's ask, and gives a door of each kind: the losses come often
+//! enough, and the doors are many enough, that some listing loses all its asks. Neither claims anything.
 use super::starting::{Heard, Orders, Run, on_the_seam, read_of, scripted};
 use crate::Ending;
 use temper_kernel::outcome::ReadOutcome;
@@ -14,9 +15,10 @@ use temper_sim::{Failure, FaultKind, Options, Sim};
 type Script = Run<Orders>;
 
 /// How many actors with no files a run asks of.
-const UNHELD_ACTORS: usize = 40;
-/// In ten thousand transitions: a reply or a request lost, so that some of a door's own are.
-const LOST_RATE: u32 = 2_000;
+const UNHELD_ACTORS: usize = 160;
+/// In ten thousand transitions: a reply or a request lost, so that some of a door's own are, and some door loses every
+/// one of its asks.
+const LOST_RATE: u32 = 4_000;
 
 /// How many listings of this actor's folder have reached the bucket, counted where each request lands.
 fn listings_of(run: &Script, actor: &str) -> u64 {
@@ -41,6 +43,11 @@ fn script(run: &mut Script) -> Result<(), Failure> {
             other => return run.fail(format!("a read of {nothing}, which has no files, was told {other:?}")),
         }
     }
+    if run.sim.door_asks_lost() == 0 {
+        return run.fail(format!(
+            "{UNHELD_ACTORS} doors listed under lost replies and no ask of theirs was lost, so no drawn fault reached a listing"
+        ));
+    }
     if reached == 0 {
         return run.fail(format!(
             "{UNHELD_ACTORS} doors were asked of actors they don't hold, and the bucket was asked for no listing"
@@ -48,7 +55,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     }
     if failed == 0 {
         return run.fail(format!(
-            "{UNHELD_ACTORS} doors listed under lost replies and none was told of one, so no drawn fault reached a listing"
+            "{UNHELD_ACTORS} doors listed under lost replies and none was told of one, so no listing lost every ask"
         ));
     }
     if absent == 0 {

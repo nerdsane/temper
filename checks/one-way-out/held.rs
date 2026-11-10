@@ -1,6 +1,7 @@
 // Read by `checks/43-one-way-out` alone, and never compiled. The kernel's one parse and one connect check,
 // word for word as crates/temper-egress/src/client.rs says them, comments aside: the target module,
-// `connect`, `check_address` and `is_same_place`.
+// `connect`, `check_address` and `is_same_place`, and the TLS `connect` puts on every `https` connection,
+// `guarded` and `guard_of` (decision 143, item 12).
 //
 // The door's scenarios run these for an app's destinations, and none runs them for an operator's endpoint, so
 // their words are what holds that. A guard that runs only sometimes, a refusal that refuses less or a host that
@@ -203,27 +204,64 @@ async fn connect(&self, target: &Target, bounds: Bounds) -> Result<Box<dyn Strea
         check_address(address.ip())?;
         check_reach(address.ip(), bounds.addresses)?;
     }
-    let protection = match target.scheme() {
-        Scheme::Http => Protection::Plain,
-        Scheme::Https => Protection::Tls {
-            server_name: target.host(),
-        },
-    };
     let mut failed = NetError::NoSuchName;
     for address in addresses {
-        match self.network.open(address, protection, bounds.step.value()).await {
+        match self.network.open(address, bounds.step.value()).await {
             Ok(stream) => {
                 let reached = stream.peer().map_err(ClientError::NotConnected)?;
                 if !is_same_place(reached, address) {
                     let checked = address;
                     return Err(ConnectRefused::ReachedAnother { checked, reached }.into());
                 }
-                return Ok(stream);
+                return match target.scheme() {
+                    Scheme::Http => Ok(stream),
+                    Scheme::Https => self.guarded(stream, target.host(), bounds).await,
+                };
             }
             Err(error) => failed = error,
         }
     }
     Err(ClientError::NotConnected(failed))
+}
+
+/// The TLS every `https` connection gets, before any byte of a request.
+async fn guarded(
+    &self,
+    stream: Box<dyn Stream>,
+    host: &str,
+    bounds: Bounds,
+) -> Result<Box<dyn Stream>, ClientError> {
+    let Ok(settings) = &self.guard else {
+        return Err(ClientError::NotConnected(NetError::Handshake));
+    };
+    let name = ServerName::try_from(host.to_owned()).map_err(|_| ClientError::NotConnected(NetError::Handshake))?;
+    let tls = UnbufferedClientConnection::new(Arc::new(settings.clone()), name)
+        .map_err(|error| ClientError::NotConnected(refused(&error)))?;
+    let mut guarded = Guarded {
+        stream,
+        tls,
+        incoming: Vec::new(),
+        outgoing: Vec::new(),
+        plain: Vec::new(),
+        ended: false,
+    };
+    guarded.handshake(bounds).await?;
+    Ok(Box::new(guarded))
+}
+
+/// What that TLS checks a certificate and a name by, with no way to turn it off.
+fn guard_of(
+    crypto: Arc<CryptoProvider>,
+    calendar: Arc<dyn TimeProvider>,
+    trusted: RootCertStore,
+) -> Result<ClientConfig, NetError> {
+    let mut config = ClientConfig::builder_with_details(crypto, calendar)
+        .with_safe_default_protocol_versions()
+        .map_err(|_| NetError::Handshake)?
+        .with_root_certificates(trusted)
+        .with_no_client_auth();
+    config.resumption = Resumption::disabled();
+    Ok(config)
 }
 
 /// Refuses what is never a destination. An IPv4 address written as IPv6 is the IPv4 one.
