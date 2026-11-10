@@ -20,7 +20,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Effect, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources, Target};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::values::Name;
@@ -260,6 +260,202 @@ pub fn rules_nothing_affects(app: &App) -> Vec<NothingAffects> {
     vacuous
 }
 
+// ---- inputs nothing reads ----
+
+/// What some expressions read: the inputs they name, the fields of records, the tables, and records read whole.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ExprReads {
+    inputs: BTreeSet<Name>,
+    fields: BTreeSet<(Name, Name)>,
+    tables: BTreeSet<Name>,
+    /// `This` is read as a whole value, not through one of its fields.
+    this_whole: bool,
+    /// A bound value is held whole, or a record's created or updated time is read: what this can't tie to fields.
+    unsure: bool,
+}
+
+impl ExprReads {
+    fn of<'e>(exprs: impl IntoIterator<Item = &'e Expr>) -> Self {
+        let mut reads = ExprReads::default();
+        let mut waiting: Vec<&Expr> = exprs.into_iter().collect();
+        while let Some(expr) = waiting.pop() {
+            match expr {
+                Expr::Field { of, record, field } => {
+                    reads.fields.insert((record.clone(), field.clone()));
+                    if !matches!(of.as_ref(), Expr::This | Expr::Bound(_)) {
+                        waiting.push(of.as_ref());
+                    }
+                }
+                Expr::Input(key) => {
+                    reads.inputs.insert(key.clone());
+                }
+                Expr::Table(record) | Expr::NextTable(record) => {
+                    reads.tables.insert(record.clone());
+                }
+                Expr::This => reads.this_whole = true,
+                Expr::Bound(_) | Expr::Stamp { .. } => reads.unsure = true,
+                Expr::Literal(_)
+                | Expr::Context(_)
+                | Expr::CausedBy(_)
+                | Expr::CallerIs(_)
+                | Expr::AgentKindIs(_)
+                | Expr::Unary(..)
+                | Expr::Binary(..)
+                | Expr::Many(..)
+                | Expr::If { .. }
+                | Expr::MakeRecord(_)
+                | Expr::With { .. }
+                | Expr::MakeMap(_)
+                | Expr::Put { .. }
+                | Expr::Variant { .. }
+                | Expr::Match { .. }
+                | Expr::Bind { .. }
+                | Expr::Fold { .. }
+                | Expr::Format { .. }
+                | Expr::CronNext { .. }
+                | Expr::Digest(_)
+                | Expr::Calendar { .. } => waiting.extend(expr.parts()),
+            }
+        }
+        reads
+    }
+}
+
+/// The expression that picks a target's record, if it names one.
+fn target_exprs(on: &Target) -> Vec<&Expr> {
+    match on {
+        Target::This => Vec::new(),
+        Target::Child { id, .. } => Vec::from([id]),
+    }
+}
+
+/// Every expression a follow-on of a move holds.
+fn follow_on_exprs(follow_on: &FollowOn) -> Vec<&Expr> {
+    let target = target_exprs;
+    match follow_on {
+        FollowOn::Intent { on, input, .. } => {
+            let mut all = target(on);
+            all.extend(input.iter().map(|(_, value)| value));
+            all
+        }
+        FollowOn::Message { to, input, .. } => {
+            let mut all = Vec::from([to]);
+            all.extend(input.iter().map(|(_, value)| value));
+            all
+        }
+        FollowOn::ToOtherApp(message) => {
+            let mut all: Vec<&Expr> = message.foreign_id.iter().collect();
+            all.extend(message.input.iter().map(|(_, value)| value));
+            all
+        }
+        FollowOn::ArmTimer { input, .. } => input.iter().map(|(_, value)| value).collect(),
+        FollowOn::CancelTimer { .. } => Vec::new(),
+        FollowOn::OutsideCall { request, .. } => Vec::from([request]),
+        FollowOn::ModuleCall { input, .. } => Vec::from([input]),
+        FollowOn::Grant(change) => {
+            let mut all = Vec::from([&change.holder]);
+            all.extend(change.scope.iter().chain(&change.expiry).chain(&change.budget));
+            all
+        }
+    }
+}
+
+/// Where a move's effects put what they compute: each field, by record type and name, with the expression it is set to,
+/// and the expressions that pick a record, which matter whatever they are.
+fn effect_parts(action: &Action) -> (Vec<((Name, Name), &Expr)>, Vec<&Expr>) {
+    let mut set = Vec::new();
+    let mut picks = Vec::new();
+    for effect in &action.effects {
+        match effect {
+            Effect::Set {
+                on: Target::This,
+                field,
+                value,
+            } => set.push(((action.record.clone(), field.clone()), value)),
+            Effect::Set {
+                on: Target::Child { record, id },
+                field,
+                value,
+            } => {
+                set.push(((record.clone(), field.clone()), value));
+                picks.push(id);
+            }
+            Effect::Spawn { record, id, fields } => {
+                picks.push(id);
+                for (field, value) in fields.iter() {
+                    set.push(((record.clone(), field.clone()), value));
+                }
+            }
+        }
+    }
+    (set, picks)
+}
+
+/// Each input of each action, by the action's name and the input's, that nothing reads but to copy it into a field no
+/// guard, rule, effect or follow-on reads: whatever value it takes, no move is enabled or refused by it, so the vacuity
+/// search tries one value of it (Sesh, decision 153 (2)). This errs towards reading: an input a guard, a follow-on or the
+/// choice of a record names is read, as is one copied into a field anything reads, or into a record anything reads whole.
+pub fn inputs_nothing_reads(app: &App) -> BTreeSet<(Name, Name)> {
+    // What every guard, effect, follow-on and rule of the app reads, which a field copied from an input may reach.
+    let mut everything = ExprReads::default();
+    let mut whole: BTreeSet<Name> = BTreeSet::new();
+    for action in &app.actions {
+        let (set, picks) = effect_parts(action);
+        let exprs = action
+            .guard
+            .iter()
+            .map(|link| &link.condition)
+            .chain(set.iter().map(|(_, value)| *value))
+            .chain(picks)
+            .chain(action.follow_ons.iter().flat_map(follow_on_exprs));
+        let reads = ExprReads::of(exprs);
+        if reads.this_whole {
+            whole.insert(action.record.clone());
+        }
+        everything.fields.extend(reads.fields);
+        everything.tables.extend(reads.tables);
+        everything.unsure |= reads.unsure;
+    }
+    for rule in &app.rules {
+        let reads = RuleReads::of(rule);
+        everything.fields.extend(reads.fields);
+        everything.tables.extend(reads.tables);
+        whole.extend(reads.whole);
+        everything.unsure |= reads.unsure || reads.bound_whole;
+    }
+    // A bound value held whole, or a time stamp read, could be any record: then every input counts as read.
+    if everything.unsure {
+        return BTreeSet::new();
+    }
+    let read_later = |record: &Name, field: &Name| {
+        everything.fields.contains(&(record.clone(), field.clone()))
+            || everything.tables.contains(record)
+            || whole.contains(record)
+    };
+    let mut unread = BTreeSet::new();
+    for action in &app.actions {
+        let (set, picks) = effect_parts(action);
+        let guards = action.guard.iter().map(|link| &link.condition);
+        let read_here = ExprReads::of(
+            guards
+                .chain(picks)
+                .chain(action.follow_ons.iter().flat_map(follow_on_exprs)),
+        );
+        for key in action.input.keys.iter().map(|key| &key.name) {
+            if read_here.inputs.contains(key) {
+                continue;
+            }
+            let copied_where_read = set.iter().any(|((record, field), value)| {
+                ExprReads::of([*value]).inputs.contains(key) && read_later(record, field)
+            });
+            if !copied_where_read {
+                unread.insert((action.name.clone(), key.clone()));
+            }
+        }
+    }
+    unread
+}
+
 // ---- actions no state enables ----
 
 /// An action no state the explorer expanded enables, with the search that says so.
@@ -385,161 +581,6 @@ pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &
 
 // ---- the seed set ----
 
-/// The fixed seeds every bundle runs on, each on the kernel's own simulator with its faults on.
-pub const SEED_SET: [u64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
-
-/// The faults the seed set must reach, as SPEC lists them, each by the simulator's kind: an actor's log holder crashing,
-/// another node taking over, and messages between actors arriving late and twice. A seed set that reached none of one is
-/// a run with that fault off, and says nothing of it, so the step fails.
-pub const FAULTS_TO_REACH: [(&str, &str); 4] = [
-    ("a log holder crashing", "CrashRestart"),
-    ("another node taking over", "Takeover"),
-    ("a message arriving late", "MessageDelayed"),
-    ("a message arriving twice", "MessageDuplicated"),
-];
-
-/// The faults SPEC lists that no seed's run draws yet, which every verdict's basis names as not run, so it claims no
-/// more than the seeds checked.
-pub const FAULTS_NOT_RUN: [&str; 1] =
-    ["nodes adopting a deploy at different moments: no seed's workload deploys a second version yet"];
-
-/// How one seed ran.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SeedRun {
-    pub seed: u64,
-    pub trace: String,
-    pub commits: u64,
-    /// Where it failed and on what, if it did.
-    pub failed: Option<(u64, String)>,
-}
-
-/// What the seed program answers of one bundle.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SeedAnswer {
-    /// The bundle's hash, as the seed program read it.
-    pub bundle: String,
-    pub runs: Vec<SeedRun>,
-    /// How many times each kind of fault landed over every run, by the simulator's name.
-    pub landed: Vec<(String, u64)>,
-}
-
-/// A line with no line's end in it.
-fn one_line(text: &str) -> String {
-    text.replace(['\n', '\r'], " ")
-}
-
-impl SeedAnswer {
-    /// The answer as the seed program prints it, one line each, the last saying it is whole.
-    pub fn lines(&self) -> Vec<String> {
-        let mut lines = Vec::from([format!("seeds bundle {}", self.bundle)]);
-        for run in &self.runs {
-            let SeedRun {
-                seed,
-                trace,
-                commits,
-                failed,
-            } = run;
-            lines.push(match failed {
-                None => format!("seed {seed} passed trace {trace} commits {commits}"),
-                Some((transition, why)) => format!(
-                    "seed {seed} failed trace {trace} commits {commits} transition {transition}: {}",
-                    one_line(why)
-                ),
-            });
-        }
-        for (kind, times) in &self.landed {
-            lines.push(format!("landed {kind} {times}"));
-        }
-        lines.push("seeds end".to_string());
-        lines
-    }
-
-    /// What the seed program printed, read back. Anything else in it, or no last line, is no answer.
-    pub fn read(text: &str) -> Result<Self, String> {
-        let mut answer = SeedAnswer::default();
-        let mut ended = false;
-        for line in text.lines() {
-            if ended {
-                return Err(format!("a line past its end: {line}"));
-            }
-            let words: Vec<&str> = line.split(' ').collect();
-            let number = |word: &str| word.parse::<u64>().map_err(|_| format!("not a number: {line}"));
-            match words.as_slice() {
-                ["seeds", "bundle", hash] if answer.bundle.is_empty() => answer.bundle = (*hash).to_string(),
-                ["seed", seed, "passed", "trace", trace, "commits", commits] => answer.runs.push(SeedRun {
-                    seed: number(seed)?,
-                    trace: (*trace).to_string(),
-                    commits: number(commits)?,
-                    failed: None,
-                }),
-                [
-                    "seed",
-                    seed,
-                    "failed",
-                    "trace",
-                    trace,
-                    "commits",
-                    commits,
-                    "transition",
-                    at,
-                    ..,
-                ] => {
-                    let at = at.strip_suffix(':').ok_or_else(|| format!("no reason: {line}"))?;
-                    let head = format!("seed {seed} failed trace {trace} commits {commits} transition {at}: ");
-                    let why = line
-                        .strip_prefix(&head)
-                        .ok_or_else(|| format!("not one failure: {line}"))?;
-                    answer.runs.push(SeedRun {
-                        seed: number(seed)?,
-                        trace: (*trace).to_string(),
-                        commits: number(commits)?,
-                        failed: Some((number(at)?, why.to_string())),
-                    });
-                }
-                ["landed", kind, times] => answer.landed.push(((*kind).to_string(), number(times)?)),
-                ["seeds", "end"] => ended = true,
-                _ => return Err(format!("not a line of an answer: {line}")),
-            }
-        }
-        if !ended {
-            return Err("it has no last line, so it was cut short".to_string());
-        }
-        Ok(answer)
-    }
-
-    /// Why this answer refuses the bundle with this hash, or `None` if it admits it: it must be of this bundle and of
-    /// every seed of the set, in order, with each passing, and its runs must have reached each kind of fault listed.
-    pub fn refusal(&self, bundle: &str) -> Option<String> {
-        if self.bundle != bundle {
-            return Some(format!(
-                "the seed program answered of bundle {}, not this one",
-                self.bundle
-            ));
-        }
-        let seeds: Vec<u64> = self.runs.iter().map(|run| run.seed).collect();
-        if seeds != SEED_SET {
-            return Some(format!(
-                "the seed program ran seeds {seeds:?}, not the set {SEED_SET:?}"
-            ));
-        }
-        if let Some(run) = self.runs.iter().find(|run| run.failed.is_some()) {
-            let (transition, why) = run.failed.clone().unwrap_or_default();
-            return Some(format!(
-                "seed {} failed at transition {transition}, trace {}: {why}; replay it with temper-seeds --seed {}",
-                run.seed, run.trace, run.seed
-            ));
-        }
-        for (fault, kind) in FAULTS_TO_REACH {
-            let reached = self
-                .landed
-                .iter()
-                .any(|(name, times)| name.as_str() == kind && *times > 0);
-            if !reached {
-                return Some(format!(
-                    "the seed set's runs reached no {kind}, {fault}, so they say nothing of that fault"
-                ));
-            }
-        }
-        None
-    }
-}
+pub use temper_ir::seed_answer::{
+    FAULTS_NOT_RUN, FAULTS_TO_REACH, FAULTS_TO_REACH_CALLING_OUT, SEED_SET, SeedAnswer, SeedRun,
+};
