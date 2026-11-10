@@ -1736,10 +1736,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let condition = self
                     .lowering
                     .lower_value(module, &branch.condition, env, below.child())?;
+                // A condition that reads anything but the status the move leaves leaves the follow-ons no list.
                 let Some(holds) = statuses_where(&condition.expr, &left, &when.all) else {
-                    return self
-                        .lowering
-                        .refuse(module, branch.condition.span, Reason::FollowOnNotLiteral);
+                    return self.lowering.refuse(module, expr.span, Reason::FollowOnNotLiteral);
                 };
                 let here = LeftIn {
                     under: remaining.intersection(&holds).cloned().collect(),
