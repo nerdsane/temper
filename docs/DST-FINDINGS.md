@@ -572,7 +572,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** 19f2a4962: the route takes the segment as it came, and a verified caller hears `no_such` of a handle that can be no name, as the platform log says of one no app declares. `checks/44-vault-runs` holds it over real HTTP, beside another tenant's person kept out. Part 2's finding 103 reads the same failure as the scenario's, since it fills no `{handle}`. The lead ruled it the route's: a route on the list answers as declared whatever its segment holds. With this the scenario passes as it is written.
 
-## 117. A refusal written to a caller still sending was lost to the connection's reset
+## 124. A refusal written to a caller still sending was lost to the connection's reset
 
 - **Scenario:** `a_body_past_its_cap_is_heard_refused`, seeds 0 to 3 at f9330504, once the simulator's connections reset as a real stack does. Found first by `checks/44-listener`, whose case of a body past its cap heard `000` where it should have heard 413, at e7ed3043c. So DST reproduced this and did not find it.
 - **Found at:** e7ed3043c, by `checks/44-listener`.
@@ -587,6 +587,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** `temperd_storage::names::Listing` ended a listing on its first failed page, and `Node::has_files` asked each page once, so one 503 or one lost reply from the bucket failed a caller's read or move. The S3 client retries nothing, for a conditional write that landed would come back refused, and the storage core asks again for its own requests: the door's listing was the one read of the bucket a node never asked again, though a List writes nothing.
 - **Where:** the pinned runtime, `vendor/temperd/crates/storage/src/names.rs` and `vendor/temperd/crates/runtime/src/node.rs`, and the simulated bucket that runs the same listing, `vendor/temperd/crates/dst/src/lib.rs`.
 - **Fixed:** this push. A failed page is asked again up to `LISTING_ASKS` (3) times, after 100 ms and then 200 ms, the storage core's first wait: `Node::has_files` waits on its own thread, and the simulated bucket holds the ask until the run's clock passes its wait. `Sim::fail_listings` drops every ask, the asks again too.
+
+## 132. A module call refused past its input ceiling is stored by its amount, and read back against the reader's own ceiling
+
+- **Scenario:** none yet, so no red exists. It needs two builds with different values of `MODULE_CALL_INPUT_CEILING`: one that writes the row and one that reads it back. No scenario runs two builds over one log, and no frozen row in `checks/log-frozen` holds such an ending.
+- **Found at:** f72cfaa51, by reading the code while proving how a row spells a record (proof-commit-path, C-12). DST didn't find it.
+- **Wrong:** `InputRefusedFor::OverInputLimit(reached)` is made only from `MODULE_CALL_INPUT_CEILING.within(...)`, in `gather`. `ModuleEnded::put` writes only `reached.amount`, and `ModuleEnded::read` builds the rest again by calling `within` on that amount against the reading build's own ceiling (`Limit::within` takes the resource, the limit and the reason from the ceiling). In one build that gives back what was written, so replay agrees with the first run. A log has to read forever, though, and the row doesn't hold the limit it was refused at. If a later build raises the ceiling past a stored amount, `within` passes and the reader refuses the row as "an input past its limit that is not", which stops that actor's fold on every old row of it. If a later build lowers the ceiling, the row reads back naming a limit it was never refused at. Either way the change acts as a change to the row's form with no `LOG_SCHEMA_VERSION` bump, which S-LOG-04 and decision 145 rule out.
+- **Where:** our code, `crates/temper-kernel/src/module_call.rs`: `gather` (line 433 at f72cfaa51) makes the ending, `ModuleEnded::put` (line 193) writes the amount alone, and `ModuleEnded::read` (line 216) calls `MODULE_CALL_INPUT_CEILING.within` again. Also `Limit::within` in `crates/temper-ir/src/limits.rs` (line 106).
+- **Owner:** the claims builder (`work/claims-code`), whose schema 2 bumps `LOG_SCHEMA_VERSION`.
+- **Fixed:** open. Proposed fix: in the next `LOG_SCHEMA_VERSION` bump, the one the claims branch's schema 2 already brings, the row also carries the limit the call was refused at, and the reader rebuilds the refusal from what the row holds, not from its own ceiling. Version 2's frozen rows should then hold such an ending. A red would write a row under one ceiling and read it under a raised one.
 
 # Part 2: bugs in the DST harness itself
 

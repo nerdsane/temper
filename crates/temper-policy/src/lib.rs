@@ -473,7 +473,15 @@ fn reached(
     let request = cedar::Request::new_unchecked(known(principal), known(action), known(resource), Some(context));
     let authorizer = Authorizer::new();
     let response = authorizer.is_authorized(request.clone(), &compiled.set, entities);
-    if let Some(AuthorizationError::PolicyEvaluationError { id, .. }) = response.diagnostics.errors.first() {
+    // Cedar's own API reads these errors as unordered, so the statement named is the least by name of those that failed,
+    // and which one never turns on the order a bundle lists them in or Cedar walks them in.
+    let failed = response
+        .diagnostics
+        .errors
+        .iter()
+        .map(|AuthorizationError::PolicyEvaluationError { id, .. }| id)
+        .min();
+    if let Some(id) = failed {
         return Err(Undecided::Evaluation(id.clone()));
     }
     Ok(match response.decision {
