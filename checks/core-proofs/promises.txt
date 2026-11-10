@@ -51,6 +51,7 @@ d52182cf07f8cf0e2144e49f877e2d73918e74666dfdf007d2785b12785cfee7  crates/temper-
 1469263f5a9bed9777f538ba468f26a15a1643f92de4c4a9e509d8891b846e7b  crates/temper-kernel/src/log.rs
 96b6d0a4c27ae3df0a6c860aa1bd8d38a6bb73c7ae276fed9e1778f908ef4a03  crates/temper-kernel/src/outcome.rs
 624fbb9005d1f24b40cd04f51f0e7edfc911aa52604005aace4ff59cfd3430eb  crates/temper-kernel/src/start.rs
+312e5b14fd6e43241a64e00d0853b276f51fc5ed7702d5862d02cfa0489aadc4  crates/temper-kernel/src/status.rs
 2c83803f9f68c424ac55c156f6d359058ef354bb1f267e9cdef8b1ddf576a8cd  crates/temper-quint/src/types.rs
 a652b0648036c13a4fa169d6dc07a926a575dd0b44b4a27a48d6fdb19a1d4d42  crates/temper-quint-parser/src/error.rs
 7df5f7eeeae253e96483d693411e37a2f84cdbbff2c29f2b9de9ddb7fcb1ac4e  crates/temper-quint-parser/src/lexer.rs
