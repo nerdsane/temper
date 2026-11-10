@@ -12,6 +12,7 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 
 | What | Where it stands | Unit |
 |---|---|---|
+| Past `REQUESTS_AT_ONCE`, a plain listener writes its 503 `busy`, reads what has already come of the connection without waiting, and closes it (decision 155). A caller still sending at that moment can still be reset, and lose the busy line it hadn't read, since waiting on it would cost what the limit bounds. A guarded listener, once TLS lands, closes such a connection without a word, as no request exists before its handshake. `a_caller_past_the_cap_is_told_the_node_is_busy` says the same | `take_connections` | Sesh's words, for a bound on that wait |
 | A node learns an app it was not started with from the store admission wrote for it, under `--stores`, and reads and decodes that store for each activation and each description it finds there, with nothing kept between them. `Node::ask` of its pointer's turn goes one at a time, so a control actor that answers slowly holds up every app's turn on that node | `stored_in`, `AdmissionStores`, `keep_the_pointers` | deploy-one-node |
 | The node holds what the verdict that lets it load holds, through the IR's one decoder, and links no loader. The hash that verdict names is still over the spec's text, and the IR is bound by sitting inside it (S-EVOLVE-08) | `stored_bundle` | api-and-install |
 | A node holds files open for each actor, and no program of v2's may raise its limit, so `temper-serve` only says at start what it has | `temperd_runtime::node::say_open_files` | start-path |

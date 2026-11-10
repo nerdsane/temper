@@ -3,6 +3,8 @@
 //! smuggles another, so a body has one length, and chunks are refused. HTTP's framing is the only thing here; whoever
 //! moves the bytes also holds the connection.
 
+use core::time::Duration;
+
 use temper_ir::limits::{Bytes, Milliseconds, REQUEST_BODY, REQUEST_HEAD, REQUEST_READ_WITHIN, REQUESTS_AT_ONCE};
 
 use crate::refusal::{Status, refused, refused_past};
@@ -14,8 +16,6 @@ const LINE_ENDS: &str = "\r\n";
 const LENGTH: &str = "content-length";
 const CHUNKS: &str = "transfer-encoding";
 const RETRY_AFTER: &str = "retry-after";
-/// Milliseconds in a second, which is what `retry-after` counts in.
-const MS_A_SECOND: u64 = 1_000;
 
 /// What the bytes so far come to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,8 +126,8 @@ pub fn framed(answer: &ApiAnswer) -> Vec<u8> {
 pub fn busy() -> Vec<u8> {
     let mut answer = refused_past(Status::Unavailable, "busy", None, REQUESTS_AT_ONCE);
     let Milliseconds(within) = REQUEST_READ_WITHIN.value();
-    answer
-        .headers
-        .push((String::from(RETRY_AFTER), within.div_ceil(MS_A_SECOND).to_string()));
+    let wait = Duration::from_millis(within);
+    let seconds = wait.as_secs().saturating_add(u64::from(wait.subsec_nanos() > 0));
+    answer.headers.push((String::from(RETRY_AFTER), seconds.to_string()));
     framed(&answer)
 }
