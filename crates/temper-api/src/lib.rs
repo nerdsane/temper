@@ -673,16 +673,34 @@ fn platform_key(what: &[&[u8]]) -> u64 {
     u64::from_be_bytes(bytes)
 }
 
-/// The caller's key, of which one is a request's only key, if it came with one the limit takes.
-fn key_of(request: &ApiRequest) -> Option<String> {
+/// What a request says of the caller's key.
+enum KeyOf {
+    /// One key, which the limit takes.
+    Key(String),
+    /// No key: none, an empty one, or more than one, which is a request's only key.
+    Missing,
+    /// One key, past [`IDEMPOTENCY_KEY`], which a caller hears as that (S-TENANT-04).
+    PastItsLimit,
+}
+
+/// The caller's key, of which one is a request's only key.
+fn key_of(request: &ApiRequest) -> KeyOf {
     let mut values = request
         .headers
         .iter()
         .filter(|(name, _)| name.eq_ignore_ascii_case(IDEMPOTENCY_HEADER))
         .map(|(_, value)| value.trim());
-    let key = values.next()?;
+    let Some(key) = values.next() else {
+        return KeyOf::Missing;
+    };
+    if values.next().is_some() || key.is_empty() {
+        return KeyOf::Missing;
+    }
     let length = Bytes(u64::try_from(key.len()).unwrap_or(u64::MAX));
-    (values.next().is_none() && !key.is_empty() && IDEMPOTENCY_KEY.within(length).is_ok()).then(|| key.to_owned())
+    if IDEMPOTENCY_KEY.within(length).is_err() {
+        return KeyOf::PastItsLimit;
+    }
+    KeyOf::Key(key.to_owned())
 }
 
 /// The one value of this header, if it came, and a refusal if it came more than once.
@@ -1175,8 +1193,17 @@ impl Api {
         };
         match Self::read_of(route, request, &options) {
             Ok(Read::Write(route)) => {
-                let Some(key) = key_of(request) else {
-                    return done(refused(Status::Malformed, "no_idempotency_key"));
+                let key = match key_of(request) {
+                    KeyOf::Key(key) => key,
+                    KeyOf::Missing => return done(refused(Status::Malformed, "no_idempotency_key")),
+                    KeyOf::PastItsLimit => {
+                        return done(refused_past(
+                            Status::Malformed,
+                            "key_past_its_limit",
+                            None,
+                            IDEMPOTENCY_KEY,
+                        ));
+                    }
                 };
                 match Self::job_of(route, key, request, nonce) {
                     Ok(job) => self.go_on_from(first, job),

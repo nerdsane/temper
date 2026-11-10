@@ -5,6 +5,7 @@ use crate::Entry;
 mod a_caller_no_statement_permits_reaches_nothing;
 mod a_caller_the_policy_refuses_hears_only_that;
 mod a_failed_commit_says_what_failed;
+mod a_key_past_its_limit_is_refused_as_past_it;
 mod a_path_names_the_record_it_moves;
 mod a_quint_app_answers_its_own_tenant;
 mod a_route_says_what_a_refusal_says;
@@ -75,5 +76,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "the_platform_logs_run_again_once_disks_have_room",
         run: the_platform_logs_run_again_once_disks_have_room::run,
+    },
+    Entry {
+        name: "a_key_past_its_limit_is_refused_as_past_it",
+        run: a_key_past_its_limit_is_refused_as_past_it::run,
     },
 ];

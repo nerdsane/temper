@@ -406,7 +406,7 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 60. A node with no verdict for an app that has records started its actors again and again
 
-- **Scenario:** none. Used as a user on a real `temper-serve` started with `--app <prefix> <hash> <a directory with no verdict>` for an app with records and a bundle.
+- **Scenario:** none on main. `a_start_with_no_bundle_is_tried_once_an_ask` on the branch `work/realuse-red` passed seeds 0 to 3 at cf137a3ec: each read and move through the door started the actor at most once, so DST did not reproduce this there, with a sender's budget drawn from none, 2 s and 20 s where a real node's ask has 60 s. Used as a user on a real `temper-serve` started with `--app <prefix> <hash> <a directory with no verdict>` for an app with records and a bundle.
 - **Found at:** d638a821.
 - **Wrong:** each read or move of one record answered 503, which is right, but each logged `node: the start of <actor> failed: recovery-failed` about 500 times, so a node told of one wrong directory spends its time starting what it can't start.
 - **Where:** our code or the pinned runtime: not looked into.
@@ -511,7 +511,7 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 79. 1,024 connections that send nothing shut every other caller out for 30 s, with no answer
 
-- **Scenario:** `a_caller_past_the_cap_is_told_the_node_is_busy`, seeds 0 to 3 at f7cbab3b, the first commit where the simulator runs the listener a node runs, `take_connections`, on its own connections, with real nodes behind it. Until then it was the listener's real sockets, which the simulator didn't run. DST reproduced this and did not find it. Used as a user, `docs/used-as-a-user/user-breaker.md`, `user-breaker/e_idle.py`.
+- **Scenario:** `a_caller_past_the_cap_is_told_the_node_is_busy`, seeds 0 to 3 at f7cbab3b, the first commit where the simulator runs the listener a node runs, `take_connections`, on its own connections, with real nodes behind it. Until then it was the listener's real sockets, which the simulator didn't run. DST reproduced this and did not find it. Used as a user, `docs/used-as-a-user/user-breaker.md`, `user-breaker/e_idle.py`. On real sockets, a case of `checks/44-listener` on the branch `work/realuse-red` (1,024 silent connections, then a caller with a request) was red at 5723d6ffc on its own assertion: `listener: with 1024 silent connections open, a caller with a request was answered 000:`.
 - **Found at:** 8fafb5b8, whose `temper-serve` is main's b57684ea, on `workspace-temper-v2-4`.
 - **Wrong:** with 1,023 connections open and silent, other callers' reads answered 200. With 1,024, which is `REQUESTS_AT_ONCE`, or 1,100, every other caller's connection was closed with nothing written: `ConnectionResetError` or `RemoteDisconnected`, 4 of 4 tries at 1 s and again at 21 s. At 33 s the node had closed all 1,024, past `REQUEST_READ_WITHIN`'s 30 s, and calls answered 200 again. So one client on a bad network that leaves sockets open, or one that opens 1,024 every 30 s, keeps a node from everyone, and a caller can't tell a full node from a dead one. `take_connections` drops a connection past the cap at accept with no answer, and a connection that has sent no byte holds its place as long as one halfway through a request.
 - **Where:** our code: `take_connections` in `crates/temper-io/src/listen.rs`, with `REQUESTS_AT_ONCE` and `REQUEST_READ_WITHIN` in `crates/temper-ir/src/limits.rs`.
@@ -519,11 +519,11 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 80. An idempotency key past its limit is answered as no key
 
-- **Scenario:** none yet. The simulator can reach it through the production API.
+- **Scenario:** `a_key_past_its_limit_is_refused_as_past_it` seeds 0 to 3, red at 2e6214d32 (`scenarios/read/first-path/RED.md`). Found first by use, so DST reproduced this and did not find it.
 - **Found at:** 11c17197 and again at 8fafb5b8, used as a user, `docs/used-as-a-user/user-breaker.md`.
 - **Wrong:** a move with an `Idempotency-Key` of 300 bytes or of 8 KB answered 400 `{"code":"no_idempotency_key"}`, the same as a move with none. The limit is 255 bytes (`IDEMPOTENCY_KEY`), and nothing in `docs/` names it. `key_of` in `crates/temper-api/src/lib.rs` gives no key for an empty one, a second header and one past the limit alike, and the route answers all three as missing, so a client that sent a key is told it sent none. Nothing was done.
 - **Where:** our code, `key_of` and its caller in `crates/temper-api/src/lib.rs`.
-- **Fixed:** open.
+- **Fixed:** in the push that adds this line. `key_of` tells a key past `IDEMPOTENCY_KEY` from none, and the route refuses it `400 {"code":"key_past_its_limit"}` with the limit as its typed refusal (`refused_by` of kind `limit`, its resource, unit, `most` 255 and why), as it refuses a body past `REQUEST_BODY`. No key, an empty one and a second header are still `no_idempotency_key`. The kernel, which a route no longer hands such a key to, still takes one for no key, and `a_write_without_a_key_is_refused`, which asks the actor with no route, holds that.
 
 ## 84. A node of newer main can't read a bucket an older main wrote, and one life of it neither listens nor stops
 
@@ -951,8 +951,8 @@ This record starts from what was written down by 9 November, so some details are
 - **Scenario:** `a_failed_commit_says_what_failed` as it stood at 27aa5363, before its retry came out, seeds 0, 1 and 2: every node's disk fills (`Step::FillDisk(node, Some(0))`) as a move is about to reach its actor, every node gets its room back (`Step::FreeDisk`), 25 simulated seconds pass, and the same request goes again under its key, up to five times with 25 s between.
 - **Found at:** 27aa5363, on all three seeds. Seed 0 again at f616b093, with what each ask heard printed, on a scratch commit never pushed (dd65ff2a).
 - **Wrong:** once the disks had room, the first ask of the tenant's platform log ended `NeverRan` on each of its four tries, and so did every ask of `cluster-platform` after the one that answered just after the disks were freed. That went on for the 450 simulated seconds the scenario waited, so every request was answered `503 {"code":"unavailable"}` and the app could not be used again. Which `NeverRan` it was was not printed.
-- **Where:** not looked into: the pinned runtime's start or store after a full disk, or the simulated disk, whose finding 17 was of this kind.
-- **Fixed:** open. `a_failed_commit_says_what_failed` holds only what the failed move is told until it is, and its retry is at 27aa5363.
+- **Where:** the scenario. It filled each disk with `Step::FillDisk(node, Some(0))`, which sets the simulated disk's room, and freed it with `Step::FreeDisk(node)`, which clears only the flag `Step::NoRoom` sets (`free_disk` in `vendor/temperd/crates/dst/src/conditions.rs`; `fill` and `set_full` in `simdisk`). So no disk ever had room again, and the asks that ended `NeverRan` were asks of logs on full disks. No product code was at fault.
+- **Fixed:** found in the push that adds this line, by a probe never pushed (a28beda0f): with `Step::FillDisk(node, None)` as the free, `the_platform_logs_run_again_once_disks_have_room` (on the branch `work/realuse-red`, red at cf137a3ec with `Step::FreeDisk`) passed seeds 0 and 3 whole: the same move under its key committed at position 1, a new app and a new tenant went, and so did the part under the seed's faults. Seeds 1 and 2 stopped on the simulator's watcher, `node 1's full disk ended before its time`, since the script's free ended a full disk the seed had drawn. Still open: two steps that each say a disk has room again and undo different fills, which let this be taken for the runtime's.
 
 ## 110. A script's setup asks were asked among the scenario's own requests
 
