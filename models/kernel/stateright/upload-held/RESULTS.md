@@ -119,7 +119,7 @@ UR3-1's ghost and `no_two_sweeps_in_one_window` are in the model now (README, "F
 
 The counts are those before: the ghost adds no state. `races`: 14 races, each as required.
 
-Plant round 3's eight plants, rerun by its own harness: each caught where it was, and `a-sweep-records-its-cutoff-as-its-time` now caught by `no_two_sweeps_in_one_window` in 7 at all five sizes. `a-commit-goes-through-while-the-app-is-held` still holds, outside this model's promises (README). This model's own 28 plants (`plants.py`), rerun: each as the table above records, `an-empty-sweep-counts` still not caught, as explained; `an-empty-sweep-counts-larger` gave no result under this run's 8 GB address-space cap (it reached 48,383,716 states under 10 GB before).
+Plant round 3's eight plants, rerun by its own harness: each caught where it was, and `a-sweep-records-its-cutoff-as-its-time` now caught by `no_two_sweeps_in_one_window` in 7 at all five sizes. `a-commit-goes-through-while-the-app-is-held` still holds, outside this model's promises (README). This model's own 28 plants (`plants.py`), rerun: each as the table above records, `an-empty-sweep-counts` still not caught, as explained; `an-empty-sweep-counts-larger` gave no result under this run's 8 GB address-space cap, and run again alone under 16 GB it holds over 48,383,716 states, as before.
 
 ## Not run
 
