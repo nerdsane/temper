@@ -1,10 +1,18 @@
-# The compaction model
+# The compaction model, held to what the second plant round found
 
-S-LOG-10's order among its steps: an entry leaves the log only behind a durable snapshot and the columnar copy, after its window, with a wake-up to bring an idle actor back. The route is a proof, and `checks/77-proof-on-host-keeps-compaction` holds that every move stays readable for any size. That proof's host has one area and no columnar copy or window, so this holds those, checked to a stated size. It proves nothing for any size, and a check for S-LOG-10 by its route is the proof's.
+S-LOG-10's order among its steps: an entry leaves the log only behind a durable snapshot and the columnar copy, after its window, with a wake-up to bring an idle actor back and a load that compacts too. `../compaction` is this model as it stood when the second independent plant round (`../plant-round-2/RESULTS.md`, 10 November, on `work/plant-round-2` until it lands) found three things it can't read. C-11's default keeps that model's logic as it is and puts anything new beside it, so this is a copy with those three added. The route is a proof, and `checks/77-proof-on-host-keeps-compaction` holds that every move stays readable for any size. That proof's host has one area and no columnar copy or window, so this holds those, checked to a stated size. It proves nothing for any size.
 
-## What it is
+## What is new here
 
-One actor. A snapshot and a columnar copy are each written off the answer path, in two steps, so a crash can lose one on its way. A start reads only the log past its latest snapshot, so a repeat that finds no entry there looks in the index the snapshot holds. A history read through the read door reads the log. Compaction runs on a wake-up or on any load. `props.rs` reads `truth`, every commit ever confirmed, and what's durable.
+| Finding | What the round showed on `../compaction` | Here |
+|---|---|---|
+| C-1 | A copy counted as held from the start of its write, before it is sealed, passed: `the_columnar_copy_holds_what_left_the_log` read `columnar_to`, the holder's own belief | The bucket's sealed copy is `columnar_sealed_to`, set only when the copy is sealed and kept across a crash, and the property reads it. A rule for the copy like the snapshot's, `what_is_sealed_is_what_a_crash_leaves`. The snapshot's property had the same gap, and now reads `snapshot_stored_to`, what the bucket holds, not `snapshot_to`. The round didn't plant it: on `../compaction` the snapshot counted at its start fails only `a_repeat_in_the_window_gets_its_first_receipt`, by the index it never stored, while `every_confirmed_move_reads_from_the_log_or_a_snapshot` holds (RESULTS.md) |
+| C-2 | Dedup answering a repeat from its first receipt forever passed. The witness `a_repeat_past_the_window_is_new` read no repeat | `Repeat` is enabled past the window. A repeat there is decided as new and commits again, and `a_repeat_past_the_window_is_treated_as_new` reads that none is answered from its first receipt. The witness reads a repeat that was taken as new. Rule `past_the_window_a_repeat_is_new` |
+| C-3 | A load that never compacts passed, since only the wake-up was read | A load is a step of its own, `Load`, taken even when it finds nothing to take. `a_load_compacts_what_may_go` reads that after a load no entry is left that the stored snapshot covers, the sealed copy holds and the window has passed. Rule `a_load_compacts` |
+
+**C-3 is a promise.** S-LOG-10's bold text says "compaction runs when an actor next loads, or by a wake-up set when its oldest entry passes the window (S-WORK-01), so an actor due for compaction is not idle (B-07)". Both triggers are in the promise itself, not in its why or its status, so a host that never compacts on a load breaks it as written. The wake-up is what keeps an idle actor's log bounded (B-07). The load is what keeps a busy one's bounded when its wake-up comes late. This model reads the load as SPEC says it, at the load: what may go is gone once the load is done. If Sesh means the load only as a cost to save, the rule and its property go.
+
+Each repeat now finds its key's latest receipt, since a key committed again past its window has two. A history read names a position, not a key. Nothing else changed from `../compaction`.
 
 ## Promises and what fails without each rule
 
@@ -13,31 +21,37 @@ One actor. A snapshot and a columnar copy are each written off the answer path, 
 | `compact_behind_a_durable_snapshot` | S-LOG-10 | `every_confirmed_move_reads_from_the_log_or_a_snapshot` |
 | `what_is_durable_is_what_a_crash_leaves` | S-LOG-10 | the same |
 | `compact_behind_the_columnar_copy` | S-LOG-10 | `the_columnar_copy_holds_what_left_the_log` |
+| `what_is_sealed_is_what_a_crash_leaves` (new) | S-LOG-10 | the same |
 | `an_entry_stays_for_its_window` | S-LOG-10, S-READ-05 | `a_move_in_the_window_reads_from_the_log` |
 | `a_snapshot_keeps_the_dedup_index` | S-LOG-10, S-COMMIT-03 | `a_repeat_in_the_window_gets_its_first_receipt` |
 | `one_window_for_dedup_and_history` | S-LOG-10, S-COMMIT-03 | the same |
+| `past_the_window_a_repeat_is_new` (new) | S-COMMIT-03, S-LOG-10 | `a_repeat_past_the_window_is_treated_as_new` |
 | `a_wake_up_behind_the_oldest_entry` | S-LOG-10, S-WORK-01 | `at_rest_nothing_outlasts_the_window_in_the_log` |
+| `a_load_compacts` (new) | S-LOG-10 | `a_load_compacts_what_may_go` |
 
-The rules are the author's own. No plant agent has tried this model.
+`plants.py` holds the round's plants for `../compaction`, each moved onto this model's text, and one more the round didn't plant: the snapshot's twin of C-1. RESULTS.md says what each came to. This model's author wrote none of `../compaction` and none of the round's plants, but chose its own additions, so no independent round has tried them.
 
 ## A reading, for Sesh
 
-S-LOG-10 says a move stays readable in the window with "history from the log or the columnar copy", and that the columnar copy is "read only by the operator's tool", with "no API" reading it. Those two fit only if an entry stays in the log for its whole window, since a history read through the read door can't reach the copy. S-LOG-10 doesn't say so: its rule is "only once a durable snapshot covers its position and the columnar copy holds it". This model takes the reading that fits (`an_entry_stays_for_its_window`), and without it `a_move_in_the_window_reads_from_the_log` fails in 7 steps. If Sesh would rather have compaction run earlier, the read door has to reach the copy, and that's a SPEC change.
+As in `../compaction`, and now in SPEC as decision 157's reading: an entry stays in the log for its whole window, since a history read through the read door can't reach the columnar copy (`an_entry_stays_for_its_window`).
 
-An early draft cleared the wake-up when it found nothing it could take yet, and an idle actor's entries then stayed past the window for good. The rule is that it stays set until there's something to take.
+C-2 reads S-COMMIT-03's "after which a repeat is treated as new and may apply again" as a promise that it is treated as new: answered from the first receipt past the window would break it. If Sesh reads it as only allowed, the property goes and the witness stays.
 
 ## What it leaves out
 
-The fence, restores, epochs and a cached snapshot, which the log model's race models hold. Sealing the copy and its one object per period. S-LOG-10's rule for any size, which is the proof's. How the window's edge reads (S-READ-05's typed mark), which is DST's.
+As in `../compaction`: the fence, restores, epochs and a cached snapshot, which the log model's race models hold. Sealing the copy and its one object per period. S-LOG-10's rule for any size, which is the proof's. How the window's edge reads (S-READ-05's typed mark), which is DST's. A load here compacts in its own step. One that starts the compaction and serves before it ends is not modelled.
 
 ## How the code is tied
 
-Nothing on `main` compacts (`docs/NOT-WIRED.md`, `HandlerTxn::delete`, unit `compaction`), so nothing is tied. The window is on `main`: `a_page_at_the_windows_edge_says_so` holds history's edge, and `a_key_belongs_to_the_actor_it_reaches` holds a key to its actor.
+Nothing on `main` compacts (`docs/NOT-WIRED.md`, `HandlerTxn::delete`, unit `compaction`), so nothing is tied, as for `../compaction`. When compaction is built, its load path is what `a_load_compacts` asks of it.
 
 ## Runs
+
+On a workspace, never on the laptop:
 
 ```sh
 cargo run --release --offline --locked -- check
 cargo run --release --offline --locked -- check --size=three-moves
 cargo run --release --offline --locked -- races
+python3 -I plants.py              # the round's plants, each on a scratch copy of this folder and ../small
 ```

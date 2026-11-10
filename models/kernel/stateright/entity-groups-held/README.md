@@ -1,36 +1,50 @@
-# The entity-groups model
+# The entity-groups model, held to what the second plant round found
 
-S-COMMIT-04's default and S-LOG-01: a child's id says which group's actor holds it, and the step, the door and a send have to read that id as one. `docs/MODELS.md` said spawned children in an entity group were in no model. It is checked to a stated size and proves nothing for any size.
+S-COMMIT-04's default and S-LOG-01: a child's id says which group's actor holds it, and the step, the door and a send have to read that id as one, and a unique value is held by one record. `../entity-groups` is this model as it stood when the second independent plant round (`../plant-round-2/RESULTS.md`, 10 November, on `work/plant-round-2` until it lands) found three things it can't read. C-11's default keeps that model's logic as it is and puts anything new beside it, so this is a copy with those three added. It is checked to a stated size and proves nothing for any size.
 
 ## What it is
 
-A parent set and a child set. Callers name roots, a dot in one included, and a parent's move makes a child in its own log under an id the step writes. A request reaches a record by what the door reads from the id alone, and a message by what a send reads from it, each landing in the log it reached. So a wrong reading shows as a record no request can reach, a record in two logs, two roots in one log, or a message refused beside a record that exists. A child gives a value of a unique key, and a second move under that value hears who holds it. `props.rs` reads the logs, and reads no rule.
+As in `../entity-groups`: a parent set and a child set. Callers name roots, a dot in one included, and a parent's move makes a child in its own log under an id the step writes. A request reaches a record by what the door reads from the id alone, and a message by what a send reads from it, each landing in the log it reached. A child gives a value of a unique key, and a second move under that value hears who holds it. `props.rs` reads the logs, and reads no rule.
+
+## What is new here
+
+| Finding | What the round showed on `../entity-groups` | Here |
+|---|---|---|
+| E-1 | With the unique value checked only in the claiming group's own actor (SPEC's planted variant), two groups each made a child holding one value, and every property held | `a_value_is_held_by_one_record`, read over every log, never from the registry the steps read |
+| E-2 | With the child committed before its claim was answered, a conflict left the child made, and at the default size nothing failed | `a_move_giving_a_held_value_leaves_every_record_untouched`: a spawn that meets a value some record already holds changes no log. Which record holds a value is read from the logs |
+| E-3 | SPEC's get-or-create defect (L2-066) could not act, since a request named only records that exist | A caller may also name any id the size has words for, a root or a root's child by a part, that nobody made. It is refused as not found. `a_record_exists_only_by_its_initial_action` reads that each record a log holds was opened by a caller's first move or made by its parent's spawn. A ghost keeps which roots were opened |
+
+A request on an id nobody made is "missed" only if the record exists somewhere: `a_message_lands_where_its_record_is` is unchanged for every record that exists. Nothing else changed from `../entity-groups`.
 
 ## Promises and what fails without each rule
 
 | Rule | Promise it keeps |
 |---|---|
-| `a_childs_id_is_written_as_the_door_reads_it` | `what_the_step_made_is_reached_by_its_id`. Without it the step writes what `main` wrote before this: `<length>:<parent><own>` |
+| `a_childs_id_is_written_as_the_door_reads_it` | `what_the_step_made_is_reached_by_its_id` |
 | `the_door_reads_from_the_right` | the same, for a root whose id holds a dot |
 | `an_own_part_holds_no_dot` | `no_two_makings_give_one_id` |
 | `a_send_goes_to_the_groups_actor` | `a_message_lands_where_its_record_is` |
-| `a_name_is_one_to_one` | `an_actor_holds_one_group`. Without it an id that can't stand in an actor's name loses what can't, and `a.b` and `ab` share an actor |
-| `a_conflict_asks_the_actor_who_holds_it` | `a_conflict_names_who_holds_the_value`. Without it a conflict reads its holder's id from an actor's name, as `main` did, which names a child to no one |
+| `a_name_is_one_to_one` | `an_actor_holds_one_group` |
+| `a_conflict_asks_the_actor_who_holds_it` | `a_conflict_names_who_holds_the_value` |
 
-The rules are the author's own. No plant agent has tried this model.
+The rules are `../entity-groups`'s, as they were. E-1 to E-3 are properties, not rules: the model already keeps them, and what was missing is a property that would see them go. `plants.py` holds the round's plants for `../entity-groups`, each moved onto this model's text where it moved. RESULTS.md says what each came to.
 
 ## What it leaves out
 
-Crashes and lost copies: a message lands once here, and `messages` owns the rest. Who may read what: a caller here may read every record, and `policy-first` and the read door's scenarios own a caller who may not. A chain of parents beyond one: reading from the right is one rule at each level. A claim's own protocol, which `claims` holds. A child of exactly one per parent, which has no mark in the IR yet.
+As in `../entity-groups`: crashes and lost copies, which `messages` owns; who may read what; a chain of parents beyond one; a claim's own protocol, which `claims` holds; a child of exactly one per parent. A message to an id nobody made is not sent here, only a caller's request. An action declared opening (S-COMMIT-04's default) is not modelled: every request here is a move on a record that must exist.
 
 ## How the code is tied
 
-`OpaqueId::child` and `parent_of_child` for the id, `root_of`, `actor_at_the_door` and `name_at_the_door` in `crates/temper-kernel/src/claims.rs` for the door, `name_to_send_to` for a send, and `WhoHolds` for a conflict. The scenarios that hold the program to these rules are named in `checks/models-of-the-rest/ties.txt`: `a_child_is_reached_by_its_id`, `any_id_names_one_actor`, `a_message_reaches_a_child_of_another_group` and `a_conflict_names_the_child_that_holds_a_value`. Nothing walks this model against the program.
+As for `../entity-groups`: `OpaqueId::child` and `parent_of_child` for the id, `root_of`, `actor_at_the_door` and `name_at_the_door` in `crates/temper-kernel/src/claims.rs` for the door, `name_to_send_to` for a send, and `WhoHolds` for a conflict, with the scenarios `checks/models-of-the-rest/ties.txt` names for `entity-groups`. None is named for this model, and nothing walks it against the program. E-3's defect is DST's by its route: S-COMMIT-04's planted defect has the simulator send a non-initial action to an absent id.
 
 ## Runs
+
+On a workspace, never on the laptop:
 
 ```sh
 cargo run --release --offline --locked -- check                # 4 turns, 2 values
 cargo run --release --offline --locked -- check --size=small   # 3 turns, 1 value, no third root
+cargo run --release --offline --locked -- check --size=long    # 5 turns
 cargo run --release --offline --locked -- races
+python3 -I plants.py                                           # the round's plants, each on a scratch copy
 ```
