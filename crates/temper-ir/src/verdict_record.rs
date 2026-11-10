@@ -30,7 +30,7 @@ pub struct Versions {
 /// which review contract this release speaks, and each answer also keeps the version of the reviewer that gave it.
 pub const THIS_RELEASE: Versions = Versions {
     kernel: 1,
-    verifier: 1,
+    verifier: 2,
     proof_checker: PROOF_CHECKER_VERSION.value().0,
     reviewer: 0,
     calibration: CALIBRATION_VERSION.value().0,

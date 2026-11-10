@@ -644,9 +644,10 @@ impl<'a> Translation<'a> {
         let Some([Sexp::Word("distinct"), items @ ..]) = written.list() else {
             return Ok(false);
         };
-        if items.len() < 3 {
+        // Three at least: the rule says the first three take two values between them.
+        let [_, _, _, ..] = items else {
             return Ok(false);
-        }
+        };
         let text = |sexp: &Sexp<'a>| -> Result<String, Why> {
             let mut out = String::new();
             write_sexp(sexp, &mut out, DepthLeft::of(RECURSION))?;
@@ -906,7 +907,7 @@ impl<'a> Translation<'a> {
             return Ok(false);
         };
         let rounded = self.written_out(rounded);
-        if third_q != q_text || rounded.list() != Some(&[Sexp::Word("to_int"), Sexp::Word(q_text)][..]) {
+        if third_q != q_text || rounded.list() != Some([Sexp::Word("to_int"), Sexp::Word(q_text)].as_slice()) {
             return Ok(false);
         }
         // The numbers. c may come out negative, and then both sides of what it scales turn round.
@@ -1082,7 +1083,7 @@ impl<'a> Translation<'a> {
         let rounded_written = self.written_out(rounded);
         if same_rounded != rounded
             || third_q != q_text
-            || rounded_written.list() != Some(&[Sexp::Word("to_int"), Sexp::Word(q_text)][..])
+            || rounded_written.list() != Some([Sexp::Word("to_int"), Sexp::Word(q_text)].as_slice())
         {
             return Ok(false);
         }
