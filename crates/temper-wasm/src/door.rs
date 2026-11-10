@@ -139,10 +139,10 @@ pub fn is_of_the_door_form(engine: &Engine, form: &ModuleForm, component: &Compo
 }
 
 fn text_of(value: &Val) -> Option<String> {
-    match value {
-        Val::String(text) => Some(text.clone()),
-        _ => None,
-    }
+    let Val::String(text) = value else {
+        return None;
+    };
+    Some(text.clone())
 }
 
 /// The request a module made, as the kernel takes it, its destination named by the contract's own name. What the form
@@ -152,14 +152,14 @@ pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
         return None;
     };
     let field = |name: &str| fields.iter().find(|(held, _)| held == name).map(|(_, value)| value);
-    let destination = match field(REQUEST_FIELDS[0])? {
-        Val::Variant(case, None) => destinations.iter().find(|one| label_of(one) == *case)?.clone(),
-        _ => return None,
+    let Val::Variant(destination, None) = field(REQUEST_FIELDS[0])? else {
+        return None;
     };
-    let method = match field(REQUEST_FIELDS[1])? {
-        Val::Variant(case, None) => DoorMethod::ALL.into_iter().find(|one| method_label(*one) == *case)?,
-        _ => return None,
+    let destination = destinations.iter().find(|one| label_of(one) == *destination)?.clone();
+    let Val::Variant(method, None) = field(REQUEST_FIELDS[1])? else {
+        return None;
     };
+    let method = DoorMethod::ALL.into_iter().find(|one| method_label(*one) == *method)?;
     let Val::List(pairs) = field(REQUEST_FIELDS[3])? else {
         return None;
     };
