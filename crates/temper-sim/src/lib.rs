@@ -1721,7 +1721,11 @@ impl<M: MakesMachine> Sim<M> {
     /// whatever the seed does to a request it does to a listing. A real node keeps which actors it has seen a file of, to
     /// pay for no second listing, and this lists every time, which only costs more. A caller of a node that is down hears
     /// what a connection refused says, and so does one whose node died with its listing out.
-    pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
+    ///
+    /// Says whose door took the call. That is the node asked, unless it is lost for good and a node is up: then the
+    /// first node up takes it, as a caller whose node's machine is gone asks another, and what the caller hears is that
+    /// node's door's.
+    pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<u64, Failure> {
         let up = self.up().first().copied();
         let lost = self.gone.contains(&from) || self.options.stay_dead.contains(&from);
         let from = up.filter(|_| lost).unwrap_or(from);
@@ -1736,7 +1740,7 @@ impl<M: MakesMachine> Sim<M> {
         // The door is the node's, so what it decides under is what that life of the node was started with.
         let given = self.cluster.given_of(from);
         let told = match at_the_door::<M>(given.as_ref(), mint_running(&name), (has_files, on_board), body, now_ms) {
-            AtTheDoor::ToTheActor => return self.send(from, actor, body, scenario),
+            AtTheDoor::ToTheActor => return self.send(from, actor, body, scenario).map(|()| from),
             AtTheDoor::Answered(reply) => Ok(reply),
             AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
             AtTheDoor::Unreadable(why) => Err(SendError::Handler(why.0)),
@@ -1763,7 +1767,8 @@ impl<M: MakesMachine> Sim<M> {
         // No holder ran, so this is no reply of one for the assertion library to judge: only its caller hears it.
         self.trace.absorb(&event);
         let said = scenario.heard(&event, &self.world());
-        said.map_err(|message| self.failure(message))
+        said.map_err(|message| self.failure(message))?;
+        Ok(from)
     }
 
     /// What this node's door finds of this actor's files, each page a real request of the bucket while the seed's schedule

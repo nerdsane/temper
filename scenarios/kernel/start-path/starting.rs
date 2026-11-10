@@ -757,11 +757,17 @@ impl<M: MakesMachine> Run<M> {
     /// A call through this node's door, and what has been heard of it once what it set going has settled, with no time
     /// passing: nothing, if its listing is still out.
     pub fn door_of(&mut self, from: u64, actor: &str, body: &[u8]) -> Result<Option<Event>, Failure> {
+        self.whose_door_of(from, actor, body).map(|(_, heard)| heard)
+    }
+
+    /// As [`Self::door_of`], and whose door took the call: the node asked, or the node up that `Sim::call` gives a call
+    /// asked of a node lost for good.
+    pub fn whose_door_of(&mut self, from: u64, actor: &str, body: &[u8]) -> Result<(u64, Option<Event>), Failure> {
         self.heard.callers.insert(body.to_vec());
         self.heard.ended.remove(body);
-        self.sim.call(from, actor, body, &mut self.heard)?;
+        let took = self.sim.call(from, actor, body, &mut self.heard)?;
         self.sim.drive(&mut self.heard, |_| true, |_| false)?;
-        Ok(self.heard_of(body))
+        Ok((took, self.heard_of(body)))
     }
 
     /// Nothing of this actor came of being asked: no owner, no file, no claim and no handler.
