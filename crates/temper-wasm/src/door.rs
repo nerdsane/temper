@@ -54,16 +54,15 @@ fn is_named_cases(ty: &Type, labels: &[String]) -> bool {
     all && cases.next().is_none()
 }
 
-/// Is this a record of these fields, in order, each of the type `of` says it is?
-fn is_record(ty: &Type, fields: &[&str], of: impl Fn(usize, &Type) -> bool) -> bool {
+/// Is this a record of these fields, in order, each of the type `of` says a field of its name is?
+fn is_record(ty: &Type, fields: &[&str], of: impl Fn(&str, &Type) -> bool) -> bool {
     let Type::Record(record) = ty else {
         return false;
     };
     let mut held = record.fields();
     let all = fields
         .iter()
-        .enumerate()
-        .all(|(at, field)| held.next().is_some_and(|one| one.name == *field && of(at, &one.ty)));
+        .all(|field| held.next().is_some_and(|one| one.name == *field && of(field, &one.ty)));
     all && held.next().is_none()
 }
 
