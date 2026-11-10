@@ -657,9 +657,8 @@ impl<T: MoveTable> Script<T> {
         self.ear.load.clear();
         let held = std::mem::take(&mut self.ear.held);
         if !held.is_empty() && self.ear.held_answered == 0 {
-            return self.fail(
-                "no refusal held here was answered under the seed's faults, so this says nothing of them",
-            );
+            return self
+                .fail("no refusal held here was answered under the seed's faults, so this says nothing of them");
         }
         Ok(())
     }
