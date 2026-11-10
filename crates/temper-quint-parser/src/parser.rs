@@ -1846,6 +1846,724 @@ proof fn typed_name_once(tokens: Seq<Token>, start: int, end: int, name: Qualifi
     }
 }
 
+// ---- type definitions ----
+//
+// Quint's `typeDef` reads `'type' qualId`, an abstract type; `'type' typeDefHead '=' type`, an alias; or `'type'
+// typeDefHead '=' sumTypeDefinition`, a sum. Where the same tokens read as more than one of them, the parser takes the
+// sum: a `|` after the `=`, or a name with a `|` or a `(` after it. A name alone with what may stand after a whole
+// declaration after it reads as a sum of one variant or an alias of that name, and the tree says which name it is
+// without choosing. Anything else after the `=` is an alias. These say that by what comes after the `=`.
+
+/// Past a name's first part, where its `:: name` pairs from `at` end: each `::` with a name or a reserved word after it.
+spec fn name_pairs_end(tokens: Seq<Token>, at: int) -> int
+    decreases tokens.len() - at,
+{
+    if kind_in(tokens, at) == TokenKind::DoubleColon && (name_kind(kind_in(tokens, at + 1))
+        || reserved_kind(kind_in(tokens, at + 1))) {
+        name_pairs_end(tokens, at + 2)
+    } else {
+        at
+    }
+}
+
+/// Where a binder that starts at `at` ends, if one starts there: a `_`, or a name or a reserved word and its `:: name`
+/// pairs as far as they go.
+spec fn binder_ends_at(tokens: Seq<Token>, at: int) -> Option<int> {
+    if kind_in(tokens, at) == TokenKind::Hole {
+        Some(at + 1)
+    } else if name_kind(kind_in(tokens, at)) || reserved_kind(kind_in(tokens, at)) {
+        Some(name_pairs_end(tokens, at + 1))
+    } else {
+        None
+    }
+}
+
+/// A name read as far as the grammar reads it ends where its `:: name` pairs do, from each of its parts on.
+proof fn pairs_reach(tokens: Seq<Token>, start: int, name: QualifiedName, part: int)
+    requires
+        qualified_name_reads(tokens, start, name),
+        kind_in(tokens, qualified_end(start, name)) != TokenKind::DoubleColon,
+        0 <= part <= name.rest@.len(),
+    ensures
+        name_pairs_end(tokens, start + 2 * part + 1) == qualified_end(start, name),
+    decreases name.rest@.len() - part,
+{
+    if part < name.rest@.len() {
+        assert(later_part_reads(tokens, start, name.rest@, part));
+        pairs_reach(tokens, start, name, part + 1);
+    }
+}
+
+/// A word a definition opens with.
+spec fn definition_word(kind: TokenKind) -> bool {
+    kind == TokenKind::Val || kind == TokenKind::Def || kind == TokenKind::Pure || kind == TokenKind::Action
+        || kind == TokenKind::Run || kind == TokenKind::Temporal || kind == TokenKind::Nondet
+}
+
+/// What may stand right after a whole declaration: the `}` that closes the module, or what another declaration opens
+/// with.
+spec fn ends_a_declaration(kind: TokenKind) -> bool {
+    definition_word(kind) || kind == TokenKind::RightBrace || kind == TokenKind::Const || kind == TokenKind::Var
+        || kind == TokenKind::Assume || kind == TokenKind::Type || kind == TokenKind::Import || kind == TokenKind::Export
+        || kind == TokenKind::DocComment
+}
+
+/// `LOW_ID`: the token at `start`, a lower-case name, read as this name.
+spec fn type_parameter_reads(tokens: Seq<Token>, start: int, end: int, name: Name) -> bool {
+    &&& end == start + 1
+    &&& kind_in(tokens, start) == TokenKind::LowerName
+    &&& name.span == span_of(tokens[start])
+}
+
+/// The parameter at this place between a head's brackets, from the `[` at `open`: a lower-case name, and a comma after
+/// it if another parameter comes next.
+spec fn parameter_at(tokens: Seq<Token>, open: int, parameters: Seq<Name>, item: int) -> bool {
+    &&& kind_in(tokens, open + 2 * item + 1) == TokenKind::LowerName
+    &&& parameters[item].span == span_of(tokens[open + 2 * item + 1])
+    &&& item + 1 < parameters.len() ==> kind_in(tokens, open + 2 * item + 2) == TokenKind::Comma
+}
+
+/// `'[' LOW_ID (',' LOW_ID)* ']'` from the `[` at `open`: lower-case names with commas between them, and a `]` right
+/// after the last.
+spec fn parameters_read(tokens: Seq<Token>, open: int, parameters: Seq<Name>) -> bool {
+    &&& parameters.len() > 0
+    &&& kind_in(tokens, open) == TokenKind::LeftBracket
+    &&& kind_in(tokens, open + 2 * parameters.len()) == TokenKind::RightBracket
+    &&& forall|item: int| 0 <= item < parameters.len() ==> #[trigger] parameter_at(tokens, open, parameters, item)
+}
+
+/// `typeDefHead : qualId ('[' LOW_ID (',' LOW_ID)* ']')?` from `start`: the name as far as the grammar reads it, and
+/// the parameters between brackets right after it, if it has any.
+spec fn type_head_reads(tokens: Seq<Token>, start: int, head: TypeHead) -> bool {
+    &&& the_qualified_name(tokens, start, head.name)
+    &&& head.parameters@.len() > 0 ==> parameters_read(tokens, qualified_end(start, head.name), head.parameters@)
+}
+
+/// The token just past a head read from `start`.
+spec fn head_end(start: int, head: TypeHead) -> int {
+    if head.parameters@.len() == 0 {
+        qualified_end(start, head.name)
+    } else {
+        qualified_end(start, head.name) + 2 * head.parameters@.len() + 1
+    }
+}
+
+/// After a variant's label, which ends at `label_end`: `('(' type ')')?`, taken where a `(` comes next.
+spec fn payload_reads(tokens: Seq<Token>, label_end: int, end: int, payload: Option<Type>) -> bool {
+    match payload {
+        None => end == label_end && kind_in(tokens, end) != TokenKind::LeftParen,
+        Some(payload) => kind_in(tokens, label_end) == TokenKind::LeftParen && kind_in(tokens, end - 1)
+            == TokenKind::RightParen && type_reads(tokens, TypeBinding::Any, label_end + 1, end - 1, payload),
+    }
+}
+
+/// `typeSumVariant : simpleId ('(' type ')')?` from `start` to `end`: a qualified name, complained of if it is
+/// qualified, whose first part is the label, and the payload after it.
+spec fn variant_reads(tokens: Seq<Token>, start: int, end: int, variant: SumVariant) -> bool {
+    exists|label: QualifiedName| #[trigger] the_qualified_name(tokens, start, label) && variant.label == label.first
+        && payload_reads(tokens, qualified_end(start, label), end, variant.payload)
+}
+
+/// Variants with a `|` between each and the next, from `start` to `end`.
+spec fn variants_between(tokens: Seq<Token>, start: int, end: int, variants: Seq<SumVariant>) -> bool
+    decreases variants.len(),
+{
+    if variants.len() == 0 || !(start < end) {
+        false
+    } else if variants.len() == 1 {
+        variant_reads(tokens, start, end, variants[0])
+    } else {
+        exists|bar: int| start < bar < end && #[trigger] kind_in(tokens, bar) == TokenKind::Pipe
+            && variants_between(tokens, start, bar, variants.drop_last())
+            && variant_reads(tokens, bar + 1, end, variants.last())
+    }
+}
+
+/// `sumTypeDefinition : '|'? typeSumVariant ('|' typeSumVariant)*` from `start` to `end`, as far as a `|` goes on:
+/// with a `|` first, or without it where the first label has a `|` or a `(` after it, so that there are two variants
+/// or more, or a payload.
+spec fn sum_reads(tokens: Seq<Token>, start: int, end: int, variants: Seq<SumVariant>) -> bool {
+    &&& kind_in(tokens, end) != TokenKind::Pipe
+    &&& {
+        ||| kind_in(tokens, start) == TokenKind::Pipe && variants_between(tokens, start + 1, end, variants)
+        ||| variants_between(tokens, start, end, variants) && (variants.len() > 1 || variants[0].payload is Some)
+    }
+}
+
+/// What the tokens from `at`, right after a type definition's `=`, start with when they read as a sum or a bare name:
+/// a `|`, or a name as far as the grammar reads it with a `|`, a `(` or what may stand after a whole declaration after it.
+spec fn sum_or_bare_at(tokens: Seq<Token>, at: int) -> bool {
+    ||| kind_in(tokens, at) == TokenKind::Pipe
+    ||| exists|name: QualifiedName| #[trigger] the_qualified_name(tokens, at, name) && {
+        let after = kind_in(tokens, qualified_end(at, name));
+        after == TokenKind::Pipe || after == TokenKind::LeftParen || ends_a_declaration(after)
+    }
+}
+
+/// The head a type definition other than an abstract one has.
+spec fn type_head_of(kind: DeclarationKind) -> Option<TypeHead> {
+    match kind {
+        DeclarationKind::TypeAlias { head, .. } => Some(head),
+        DeclarationKind::BareTypeName { head, .. } => Some(head),
+        DeclarationKind::SumType { head, .. } => Some(head),
+        _ => None,
+    }
+}
+
+/// What a type definition with a head reads as from `at`, right after its `=`, to `end`: an alias, where no sum or bare
+/// name can stand; a bare name, with what may stand after a whole declaration after it; or a sum.
+spec fn type_body_reads(tokens: Seq<Token>, at: int, end: int, kind: DeclarationKind) -> bool {
+    match kind {
+        DeclarationKind::TypeAlias { aliased, .. } => !sum_or_bare_at(tokens, at)
+            && type_reads(tokens, TypeBinding::Any, at, end, aliased),
+        DeclarationKind::BareTypeName { target, .. } => exists|name: QualifiedName| #[trigger] the_qualified_name(tokens, at, name)
+            && target == name.first && end == qualified_end(at, name) && ends_a_declaration(kind_in(tokens, end)),
+        DeclarationKind::SumType { variants, .. } => sum_reads(tokens, at, end, variants@),
+        _ => false,
+    }
+}
+
+/// `typeDef` from the `type` at `start` to `end`: `'type' qualId`, where neither `=` nor `[` comes after the name, or
+/// `'type' typeDefHead '='` and then an alias, a bare name or a sum.
+spec fn type_definition_reads(tokens: Seq<Token>, start: int, end: int, kind: DeclarationKind) -> bool {
+    &&& kind_in(tokens, start) == TokenKind::Type
+    &&& match kind {
+        DeclarationKind::AbstractType { name } => the_qualified_name(tokens, start + 1, name)
+            && end == qualified_end(start + 1, name) && kind_in(tokens, end) != TokenKind::Equal
+            && kind_in(tokens, end) != TokenKind::LeftBracket,
+        _ => match type_head_of(kind) {
+            Some(head) => type_head_reads(tokens, start + 1, head)
+                && kind_in(tokens, head_end(start + 1, head)) == TokenKind::Equal
+                && type_body_reads(tokens, head_end(start + 1, head) + 1, end, kind),
+            None => false,
+        },
+    }
+}
+
+/// Two heads are the same parts of the file: the name, and each parameter.
+spec fn same_type_head(one: TypeHead, other: TypeHead) -> bool {
+    &&& same_qualified_name(one.name, other.name)
+    &&& one.parameters@.len() == other.parameters@.len()
+    &&& forall|item: int| 0 <= item < one.parameters@.len() ==> (#[trigger] one.parameters@[item]).span
+        == other.parameters@[item].span
+}
+
+/// Two variants are the same label, and the same payload or none.
+spec fn same_variant(one: SumVariant, other: SumVariant) -> bool {
+    &&& one.label.span == other.label.span
+    &&& match (one.payload, other.payload) {
+        (Some(a), Some(b)) => same_type(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// What two type definitions with heads say after their `=` is the same tree but for the text of its names.
+spec fn same_type_body(one: DeclarationKind, other: DeclarationKind) -> bool {
+    match (one, other) {
+        (DeclarationKind::TypeAlias { aliased: a, .. }, DeclarationKind::TypeAlias { aliased: b, .. }) => same_type(a, b),
+        (DeclarationKind::BareTypeName { target: a, .. }, DeclarationKind::BareTypeName { target: b, .. }) => a.span == b.span,
+        (DeclarationKind::SumType { variants: a, .. }, DeclarationKind::SumType { variants: b, .. }) =>
+            a@.len() == b@.len() && forall|variant: int| 0 <= variant < a@.len() ==> same_variant(#[trigger] a@[variant], b@[variant]),
+        _ => false,
+    }
+}
+
+/// Two type definitions are the same tree but for the text of their names: the same forms, at the same spans.
+spec fn same_type_definition(one: DeclarationKind, other: DeclarationKind) -> bool {
+    match (one, other) {
+        (DeclarationKind::AbstractType { name: a }, DeclarationKind::AbstractType { name: b }) => same_qualified_name(a, b),
+        _ => match (type_head_of(one), type_head_of(other)) {
+            (Some(a), Some(b)) => same_type_head(a, b) && same_type_body(one, other),
+            _ => false,
+        },
+    }
+}
+
+/// A type definition from `start`, read one way: no other reading of it ends elsewhere, or is another tree but for the
+/// text of its names.
+spec fn one_type_definition(tokens: Seq<Token>, start: int, end: int, kind: DeclarationKind) -> bool {
+    &&& type_definition_reads(tokens, start, end, kind)
+    &&& forall|other_end: int, other: DeclarationKind| #[trigger] type_definition_reads(tokens, start, other_end, other)
+        ==> other_end == end && same_type_definition(kind, other)
+}
+
+/// What a declaration from `start` that opens with `type` reads as: `typeDef`, one way. Of the other declarations this
+/// says nothing.
+spec fn type_declaration_read(tokens: Seq<Token>, start: int, end: int, kind: DeclarationKind) -> bool {
+    kind_in(tokens, start) == TokenKind::Type ==> one_type_definition(tokens, start, end, kind)
+}
+
+/// Lower-case names read as `items_until` reads them after the `[` at `open`, with commas between them, are one token
+/// each with a comma between each and the next, up to `close`.
+proof fn parameters_from_items(reads: spec_fn(Seq<Token>, int, int, Name) -> bool, tokens: Seq<Token>, open: int, close: int, items: Seq<Name>)
+    requires
+        forall|from: int, to: int, one: Name| #[trigger] reads(tokens, from, to, one) ==> type_parameter_reads(tokens, from, to, one),
+        comma_list(reads, tokens, open + 1, close, items),
+    ensures
+        items.len() > 0,
+        close == open + 2 * items.len(),
+        forall|item: int| 0 <= item < items.len() ==> #[trigger] parameter_at(tokens, open, items, item),
+    decreases items.len(),
+{
+    if items.len() == 1 {
+        assert(reads(tokens, open + 1, close, items[0]));
+        assert forall|item: int| 0 <= item < items.len() implies #[trigger] parameter_at(tokens, open, items, item) by {
+            assert(item == 0);
+        }
+    } else {
+        let comma = choose|comma: int| #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && comma_list(reads, tokens, open + 1, comma, items.drop_last()) && reads(tokens, comma + 1, close, items.last());
+        assert(reads(tokens, comma + 1, close, items.last()));
+        parameters_from_items(reads, tokens, open, comma, items.drop_last());
+        assert forall|item: int| 0 <= item < items.len() implies #[trigger] parameter_at(tokens, open, items, item) by {
+            if item < items.len() - 1 {
+                assert(parameter_at(tokens, open, items.drop_last(), item));
+                assert(items.drop_last()[item] == items[item]);
+            }
+        }
+    }
+}
+
+/// Parameters between brackets from one `[` are as many, at the same tokens: where the shorter list's `]` stands, the
+/// longer has a comma.
+proof fn parameters_alike(tokens: Seq<Token>, open: int, one: Seq<Name>, other: Seq<Name>)
+    requires
+        parameters_read(tokens, open, one),
+        parameters_read(tokens, open, other),
+    ensures
+        one.len() == other.len(),
+        forall|item: int| 0 <= item < one.len() ==> (#[trigger] one[item]).span == other[item].span,
+{
+    if one.len() < other.len() {
+        assert(parameter_at(tokens, open, other, one.len() - 1));
+    }
+    if other.len() < one.len() {
+        assert(parameter_at(tokens, open, one, other.len() - 1));
+    }
+    assert forall|item: int| 0 <= item < one.len() implies (#[trigger] one[item]).span == other[item].span by {
+        assert(parameter_at(tokens, open, one, item));
+        assert(parameter_at(tokens, open, other, item));
+    }
+}
+
+/// Two heads from one token, each with a `=` right after it, are the same parts of the file and end at one token.
+proof fn head_alike(tokens: Seq<Token>, start: int, one: TypeHead, other: TypeHead)
+    requires
+        type_head_reads(tokens, start, one),
+        type_head_reads(tokens, start, other),
+        kind_in(tokens, head_end(start, one)) == TokenKind::Equal,
+        kind_in(tokens, head_end(start, other)) == TokenKind::Equal,
+    ensures
+        head_end(start, one) == head_end(start, other),
+        same_type_head(one, other),
+{
+    names_alike(tokens, start, one.name, other.name);
+    if one.parameters@.len() > 0 && other.parameters@.len() > 0 {
+        parameters_alike(tokens, qualified_end(start, one.name), one.parameters@, other.parameters@);
+    }
+}
+
+/// A variant starts with its label, a name.
+proof fn variant_starts(tokens: Seq<Token>, start: int, end: int, variant: SumVariant)
+    requires
+        variant_reads(tokens, start, end, variant),
+    ensures
+        name_kind(kind_in(tokens, start)) || reserved_kind(kind_in(tokens, start)),
+        start < end,
+{
+    let label = choose|label: QualifiedName| #[trigger] the_qualified_name(tokens, start, label) && variant.label == label.first
+        && payload_reads(tokens, qualified_end(start, label), end, variant.payload);
+    assert(identifier_reads(tokens, start, label.first));
+    if let Some(payload) = variant.payload {
+        type_takes_a_token(tokens, TypeBinding::Any, qualified_end(start, label) + 1, end - 1, payload);
+    }
+}
+
+/// The first of some variants with a `|` between each and the next, as many as `count`, read from where they start, and
+/// where more come after them, a `|`.
+proof fn variants_take(tokens: Seq<Token>, start: int, end: int, variants: Seq<SumVariant>, count: int) -> (stop: int)
+    requires
+        variants_between(tokens, start, end, variants),
+        1 <= count <= variants.len(),
+    ensures
+        variants_between(tokens, start, stop, variants.take(count)),
+        count == variants.len() ==> stop == end,
+        count < variants.len() ==> start < stop < end && kind_in(tokens, stop) == TokenKind::Pipe,
+    decreases variants.len(),
+{
+    if count == variants.len() {
+        assert(variants.take(count) =~= variants);
+        end
+    } else {
+        let bar = choose|bar: int| start < bar < end && #[trigger] kind_in(tokens, bar) == TokenKind::Pipe
+            && variants_between(tokens, start, bar, variants.drop_last())
+            && variant_reads(tokens, bar + 1, end, variants.last());
+        if count == variants.len() - 1 {
+            assert(variants.take(count) =~= variants.drop_last());
+            bar
+        } else {
+            let stop = variants_take(tokens, start, bar, variants.drop_last(), count);
+            assert(variants.drop_last().take(count) =~= variants.take(count));
+            stop
+        }
+    }
+}
+
+/// Variants start with a name.
+proof fn variants_first(tokens: Seq<Token>, start: int, end: int, variants: Seq<SumVariant>)
+    requires
+        variants_between(tokens, start, end, variants),
+    ensures
+        name_kind(kind_in(tokens, start)) || reserved_kind(kind_in(tokens, start)),
+{
+    let stop = variants_take(tokens, start, end, variants, 1);
+    assert(variants.take(1)[0] == variants[0]);
+    assert(variant_reads(tokens, start, stop, variants.take(1)[0]));
+    variant_starts(tokens, start, stop, variants.take(1)[0]);
+}
+
+/// A variant reads one way.
+proof fn variant_alike(tokens: Seq<Token>, start: int, end1: int, one: SumVariant, end2: int, other: SumVariant)
+    requires
+        variant_reads(tokens, start, end1, one),
+        variant_reads(tokens, start, end2, other),
+    ensures
+        end1 == end2,
+        same_variant(one, other),
+{
+    let label1 = choose|label: QualifiedName| #[trigger] the_qualified_name(tokens, start, label) && one.label == label.first
+        && payload_reads(tokens, qualified_end(start, label), end1, one.payload);
+    let label2 = choose|label: QualifiedName| #[trigger] the_qualified_name(tokens, start, label) && other.label == label.first
+        && payload_reads(tokens, qualified_end(start, label), end2, other.payload);
+    names_alike(tokens, start, label1, label2);
+    if let (Some(a), Some(b)) = (one.payload, other.payload) {
+        let after = qualified_end(start, label1) + 1;
+        one_type(tokens, TypeBinding::Any, after, end1 - 1, a, end2 - 1, b);
+    }
+}
+
+/// Variants with a `|` between each and the next, as many on each side, from one token: they end at one token and are
+/// alike, variant by variant.
+proof fn variants_same(tokens: Seq<Token>, start: int, end1: int, variants1: Seq<SumVariant>, end2: int, variants2: Seq<SumVariant>)
+    requires
+        variants_between(tokens, start, end1, variants1),
+        variants_between(tokens, start, end2, variants2),
+        variants1.len() == variants2.len(),
+    ensures
+        end1 == end2,
+        forall|variant: int| 0 <= variant < variants1.len() ==> same_variant(#[trigger] variants1[variant], variants2[variant]),
+    decreases variants1.len(),
+{
+    if variants1.len() == 1 {
+        variant_alike(tokens, start, end1, variants1[0], end2, variants2[0]);
+    } else {
+        let bar1 = choose|bar: int| start < bar < end1 && #[trigger] kind_in(tokens, bar) == TokenKind::Pipe
+            && variants_between(tokens, start, bar, variants1.drop_last())
+            && variant_reads(tokens, bar + 1, end1, variants1.last());
+        let bar2 = choose|bar: int| start < bar < end2 && #[trigger] kind_in(tokens, bar) == TokenKind::Pipe
+            && variants_between(tokens, start, bar, variants2.drop_last())
+            && variant_reads(tokens, bar + 1, end2, variants2.last());
+        variants_same(tokens, start, bar1, variants1.drop_last(), bar2, variants2.drop_last());
+        variant_alike(tokens, bar1 + 1, end1, variants1.last(), end2, variants2.last());
+        assert forall|variant: int| 0 <= variant < variants1.len() implies same_variant(#[trigger] variants1[variant],
+            variants2[variant]) by {
+            if variant < variants1.len() - 1 {
+                assert(variants1.drop_last()[variant] == variants1[variant]);
+                assert(variants2.drop_last()[variant] == variants2[variant]);
+            }
+        }
+    }
+}
+
+/// Variants from one token, each list going on as far as a `|` does, are as many and alike: where the shorter stops, the
+/// longer goes on with a `|`.
+proof fn variants_alike(tokens: Seq<Token>, start: int, end1: int, variants1: Seq<SumVariant>, end2: int, variants2: Seq<SumVariant>)
+    requires
+        variants_between(tokens, start, end1, variants1),
+        variants_between(tokens, start, end2, variants2),
+        kind_in(tokens, end1) != TokenKind::Pipe,
+        kind_in(tokens, end2) != TokenKind::Pipe,
+    ensures
+        end1 == end2,
+        variants1.len() == variants2.len(),
+        forall|variant: int| 0 <= variant < variants1.len() ==> same_variant(#[trigger] variants1[variant], variants2[variant]),
+{
+    if variants1.len() < variants2.len() {
+        let stop = variants_take(tokens, start, end2, variants2, variants1.len() as int);
+        variants_same(tokens, start, end1, variants1, stop, variants2.take(variants1.len() as int));
+    } else if variants2.len() < variants1.len() {
+        let stop = variants_take(tokens, start, end1, variants1, variants2.len() as int);
+        variants_same(tokens, start, end2, variants2, stop, variants1.take(variants2.len() as int));
+    } else {
+        variants_same(tokens, start, end1, variants1, end2, variants2);
+    }
+}
+
+/// A sum with no `|` first, two variants or more or a payload, has a `|` or a `(` right after its first label.
+proof fn sum_first_name(tokens: Seq<Token>, start: int, end: int, variants: Seq<SumVariant>)
+    requires
+        variants_between(tokens, start, end, variants),
+        variants.len() > 1 || variants[0].payload is Some,
+    ensures
+        exists|name: QualifiedName| #[trigger] the_qualified_name(tokens, start, name) && {
+            let after = kind_in(tokens, qualified_end(start, name));
+            after == TokenKind::Pipe || after == TokenKind::LeftParen
+        },
+{
+    let stop = variants_take(tokens, start, end, variants, 1);
+    let first = variants.take(1)[0];
+    assert(first == variants[0]);
+    assert(variant_reads(tokens, start, stop, first));
+    let label = choose|label: QualifiedName| #[trigger] the_qualified_name(tokens, start, label) && first.label == label.first
+        && payload_reads(tokens, qualified_end(start, label), stop, first.payload);
+    assert(the_qualified_name(tokens, start, label));
+}
+
+/// What two readings of a type definition say after one `=` ends at one token and is the same tree but for the text of
+/// its names.
+proof fn type_body_alike(tokens: Seq<Token>, at: int, end1: int, one: DeclarationKind, end2: int, other: DeclarationKind)
+    requires
+        type_body_reads(tokens, at, end1, one),
+        type_body_reads(tokens, at, end2, other),
+    ensures
+        end1 == end2,
+        same_type_body(one, other),
+{
+    sum_or_bare_seen(tokens, at, end1, one);
+    sum_or_bare_seen(tokens, at, end2, other);
+    match (one, other) {
+        (DeclarationKind::TypeAlias { aliased: a, .. }, DeclarationKind::TypeAlias { aliased: b, .. }) => {
+            one_type(tokens, TypeBinding::Any, at, end1, a, end2, b);
+        },
+        (DeclarationKind::BareTypeName { target: a, .. }, DeclarationKind::BareTypeName { target: b, .. }) => {
+            let name1 = choose|name: QualifiedName| #[trigger] the_qualified_name(tokens, at, name)
+                && a == name.first && end1 == qualified_end(at, name) && ends_a_declaration(kind_in(tokens, end1));
+            let name2 = choose|name: QualifiedName| #[trigger] the_qualified_name(tokens, at, name)
+                && b == name.first && end2 == qualified_end(at, name) && ends_a_declaration(kind_in(tokens, end2));
+            names_alike(tokens, at, name1, name2);
+        },
+        (DeclarationKind::BareTypeName { target: a, .. }, DeclarationKind::SumType { variants: b, .. }) => {
+            bare_not_sum(tokens, at, end1, one, end2, b@);
+        },
+        (DeclarationKind::SumType { variants: a, .. }, DeclarationKind::BareTypeName { target: b, .. }) => {
+            bare_not_sum(tokens, at, end2, other, end1, a@);
+        },
+        (DeclarationKind::SumType { variants: a, .. }, DeclarationKind::SumType { variants: b, .. }) => {
+            sums_alike(tokens, at, end1, a@, end2, b@);
+        },
+        _ => {},
+    }
+}
+
+/// A bare name or a sum after a type definition's `=` starts as one does: an alias stands only where neither can.
+proof fn sum_or_bare_seen(tokens: Seq<Token>, at: int, end: int, kind: DeclarationKind)
+    requires
+        type_body_reads(tokens, at, end, kind),
+    ensures
+        kind is BareTypeName || kind is SumType ==> sum_or_bare_at(tokens, at),
+{
+    match kind {
+        DeclarationKind::BareTypeName { target, .. } => {
+            let name = choose|name: QualifiedName| #[trigger] the_qualified_name(tokens, at, name)
+                && target == name.first && end == qualified_end(at, name) && ends_a_declaration(kind_in(tokens, end));
+            assert(the_qualified_name(tokens, at, name));
+        },
+        DeclarationKind::SumType { variants, .. } => {
+            if kind_in(tokens, at) != TokenKind::Pipe {
+                sum_first_name(tokens, at, end, variants@);
+            }
+        },
+        _ => {},
+    }
+}
+
+/// A bare name is no sum: a sum starts with a `|`, which no name is, or has a `|` or a `(` after its first label, which
+/// can't stand after a whole declaration.
+proof fn bare_not_sum(tokens: Seq<Token>, at: int, end1: int, bare: DeclarationKind, end2: int, variants: Seq<SumVariant>)
+    requires
+        bare is BareTypeName,
+        type_body_reads(tokens, at, end1, bare),
+        sum_reads(tokens, at, end2, variants),
+    ensures
+        false,
+{
+    if let DeclarationKind::BareTypeName { target, .. } = bare {
+        let name1 = choose|name: QualifiedName| #[trigger] the_qualified_name(tokens, at, name)
+            && target == name.first && end1 == qualified_end(at, name) && ends_a_declaration(kind_in(tokens, end1));
+        assert(identifier_reads(tokens, at, name1.first));
+        if kind_in(tokens, at) != TokenKind::Pipe {
+            sum_first_name(tokens, at, end2, variants);
+            let name2 = choose|name: QualifiedName| #[trigger] the_qualified_name(tokens, at, name) && {
+                let after = kind_in(tokens, qualified_end(at, name));
+                after == TokenKind::Pipe || after == TokenKind::LeftParen
+            };
+            names_alike(tokens, at, name1, name2);
+        }
+    }
+}
+
+/// Two sums from one token are as many variants, alike: both start with a `|`, or neither, as a variant starts with a
+/// name.
+proof fn sums_alike(tokens: Seq<Token>, at: int, end1: int, variants1: Seq<SumVariant>, end2: int, variants2: Seq<SumVariant>)
+    requires
+        sum_reads(tokens, at, end1, variants1),
+        sum_reads(tokens, at, end2, variants2),
+    ensures
+        end1 == end2,
+        variants1.len() == variants2.len(),
+        forall|variant: int| 0 <= variant < variants1.len() ==> same_variant(#[trigger] variants1[variant], variants2[variant]),
+{
+    if kind_in(tokens, at) == TokenKind::Pipe {
+        if variants_between(tokens, at, end1, variants1) {
+            variants_first(tokens, at, end1, variants1);
+        }
+        if variants_between(tokens, at, end2, variants2) {
+            variants_first(tokens, at, end2, variants2);
+        }
+        variants_alike(tokens, at + 1, end1, variants1, end2, variants2);
+    } else {
+        variants_alike(tokens, at, end1, variants1, end2, variants2);
+    }
+}
+
+/// An abstract type has neither `=` nor `[` after its name, and a head has one of them, so neither reads as the other.
+proof fn headed_not_abstract(tokens: Seq<Token>, start: int, end1: int, one: DeclarationKind, end2: int, other: DeclarationKind)
+    requires
+        type_definition_reads(tokens, start, end1, one),
+        type_definition_reads(tokens, start, end2, other),
+        type_head_of(one) is Some,
+        type_head_of(other) is None,
+    ensures
+        false,
+{
+    if let (Some(head), DeclarationKind::AbstractType { name }) = (type_head_of(one), other) {
+        names_alike(tokens, start + 1, head.name, name);
+    }
+}
+
+/// A type definition reads one way: two readings from one `type` end at one token and are the same tree but for the
+/// text of their names.
+proof fn type_definition_alike(tokens: Seq<Token>, start: int, end1: int, one: DeclarationKind, end2: int, other: DeclarationKind)
+    requires
+        type_definition_reads(tokens, start, end1, one),
+        type_definition_reads(tokens, start, end2, other),
+    ensures
+        end1 == end2,
+        same_type_definition(one, other),
+{
+    match (type_head_of(one), type_head_of(other)) {
+        (Some(a), Some(b)) => {
+            head_alike(tokens, start + 1, a, b);
+            type_body_alike(tokens, head_end(start + 1, a) + 1, end1, one, end2, other);
+        },
+        (Some(_), None) => headed_not_abstract(tokens, start, end1, one, end2, other),
+        (None, Some(_)) => headed_not_abstract(tokens, start, end2, other, end1, one),
+        (None, None) => {
+            if let (DeclarationKind::AbstractType { name: a }, DeclarationKind::AbstractType { name: b }) = (one, other) {
+                names_alike(tokens, start + 1, a, b);
+            }
+        },
+    }
+}
+
+/// So a type definition read is the only reading.
+proof fn type_definition_once(tokens: Seq<Token>, start: int, end: int, kind: DeclarationKind)
+    requires
+        type_definition_reads(tokens, start, end, kind),
+    ensures
+        one_type_definition(tokens, start, end, kind),
+{
+    assert forall|other_end: int, other: DeclarationKind| #[trigger] type_definition_reads(tokens, start, other_end, other)
+        implies other_end == end && same_type_definition(kind, other) by {
+        type_definition_alike(tokens, start, end, kind, other_end, other);
+    }
+}
+
+/// One more variant after those before it, past a `|` if there were any.
+proof fn variants_grow(
+    tokens: Seq<Token>,
+    first: int,
+    at: int,
+    end: int,
+    name: QualifiedName,
+    before: Seq<SumVariant>,
+    variants: Seq<SumVariant>,
+)
+    requires
+        the_qualified_name(tokens, at, name),
+        name.first == variants.last().label,
+        payload_reads(tokens, qualified_end(at, name), end, variants.last().payload),
+        variants.len() == before.len() + 1,
+        variants.drop_last() == before,
+        before.len() == 0 && at == first || before.len() > 0 && kind_in(tokens, at - 1) == TokenKind::Pipe
+            && variants_between(tokens, first, at - 1, before),
+    ensures
+        variants_between(tokens, first, end, variants),
+        at < end,
+{
+    assert(variant_reads(tokens, at, end, variants.last()));
+    variant_starts(tokens, at, end, variants.last());
+    if before.len() == 0 {
+        assert(variants[0] == variants.last());
+    } else {
+        assert(kind_in(tokens, at - 1) == TokenKind::Pipe);
+    }
+}
+
+/// Without a `|` first, the parser reads a sum where the first name has a `|` or a `(` after it: then the sum has two
+/// variants or more, or a payload, since a variant with none has no `(` after it and the sum goes on at a `|`.
+proof fn sum_goes_on(tokens: Seq<Token>, start: int, end: int, variants: Seq<SumVariant>)
+    requires
+        variants_between(tokens, start, end, variants),
+        kind_in(tokens, end) != TokenKind::Pipe,
+        kind_in(tokens, name_pairs_end(tokens, start + 1)) == TokenKind::Pipe
+            || kind_in(tokens, name_pairs_end(tokens, start + 1)) == TokenKind::LeftParen,
+    ensures
+        variants.len() > 1 || variants[0].payload is Some,
+{
+    if variants.len() == 1 {
+        assert(variant_reads(tokens, start, end, variants[0]));
+        let label = choose|label: QualifiedName| #[trigger] the_qualified_name(tokens, start, label)
+            && variants[0].label == label.first && payload_reads(tokens, qualified_end(start, label), end, variants[0].payload);
+        pairs_reach(tokens, start, label, 0);
+    }
+}
+
+/// Where the parser finds no `|` after the `=`, and no name there with a `|`, a `(` or what may stand after a whole
+/// declaration after its `:: name` pairs, no sum or bare name stands there.
+proof fn alias_stands(tokens: Seq<Token>, at: int)
+    requires
+        kind_in(tokens, at) != TokenKind::Pipe,
+        name_kind(kind_in(tokens, at)) || reserved_kind(kind_in(tokens, at)) ==> {
+            let after = kind_in(tokens, name_pairs_end(tokens, at + 1));
+            after != TokenKind::Pipe && after != TokenKind::LeftParen && !ends_a_declaration(after)
+        },
+    ensures
+        !sum_or_bare_at(tokens, at),
+{
+    assert forall|name: QualifiedName| #[trigger] the_qualified_name(tokens, at, name) implies {
+        let after = kind_in(tokens, qualified_end(at, name));
+        !(after == TokenKind::Pipe || after == TokenKind::LeftParen || ends_a_declaration(after))
+    } by {
+        assert(identifier_reads(tokens, at, name.first));
+        pairs_reach(tokens, at, name, 0);
+    }
+}
+
+/// A name the parser reads after the `=` as far as the grammar reads it, with what may stand after a whole declaration
+/// after its `:: name` pairs, is a bare name.
+proof fn bare_name_read(tokens: Seq<Token>, at: int, end: int, name: QualifiedName)
+    requires
+        the_qualified_name(tokens, at, name),
+        end == qualified_end(at, name),
+        ends_a_declaration(kind_in(tokens, name_pairs_end(tokens, at + 1))),
+    ensures
+        ends_a_declaration(kind_in(tokens, end)),
+{
+    pairs_reach(tokens, at, name, 0);
+}
+
 /// Whatever reads an item, where nothing is promised of it.
 spec fn any_reading<T>() -> spec_fn(Seq<Token>, int, int, T) -> bool {
     |tokens: Seq<Token>, start: int, end: int, read: T| true
@@ -2562,7 +3280,9 @@ fn is_reserved(kind: TokenKind) -> bool /*@ named is_one @*/
     )
 }
 
-fn starts_definition(kind: TokenKind) -> bool {
+fn starts_definition(kind: TokenKind) -> bool /*@ named starts @*/
+/*@ ensures starts == definition_word(kind), @*/
+{
     matches!(
         kind,
         TokenKind::Val
@@ -2576,7 +3296,9 @@ fn starts_definition(kind: TokenKind) -> bool {
 }
 
 /// What can stand right after a whole declaration, or a variant with no payload.
-fn ends_declaration(kind: TokenKind) -> bool {
+fn ends_declaration(kind: TokenKind) -> bool /*@ named ends @*/
+/*@ ensures ends == ends_a_declaration(kind), @*/
+{
     starts_definition(kind)
         || matches!(
             kind,
@@ -2914,6 +3636,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             token is Ok && kind != TokenKind::End ==> moved_past(*old(self), *final(self)),
             token is Ok ==> old(self).here() == kind,
             token is Ok && kind != TokenKind::End ==> final(self).position == old(self).position + 1,
+            token matches Ok(found) ==> (old(self).position < old(self).tokens@.len()
+                ==> found == old(self).tokens@[old(self).position as int]),
      @*/ {
         let token = self.token();
         if token.kind != kind {
@@ -3458,6 +4182,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             self.well(),
         ensures
             end matches Some(end) ==> end >= at,
+            end matches Some(end) ==> binder_ends_at(self.tokens@, at as int) == Some(end as int),
+            end is None ==> binder_ends_at(self.tokens@, at as int) is None,
     @*/ {
         let kind = self.kind_at(at);
         if kind == TokenKind::Hole {
@@ -3476,6 +4202,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 self.well(),
                 end >= at,
                 end <= self.tokens@.len(),
+                name_pairs_end(self.tokens@, end as int) == name_pairs_end(self.tokens@, at + 1),
             decreases
                 self.tokens@.len() - end,
         @*/
@@ -3647,6 +4374,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             declared is Ok ==> moved_past(*old(self), *final(self)),
             declared matches Ok(declaration) ==> declaration_head_read(old(self).tokens@,
                 past_doc_lines(old(self).tokens@, old(self).position as int), final(self).position as int, declaration.kind),
+            declared matches Ok(declaration) ==> type_declaration_read(old(self).tokens@,
+                past_doc_lines(old(self).tokens@, old(self).position as int), final(self).position as int, declaration.kind),
     @*/ {
         self.type_variables.clear();
         let docs = self.doc_lines();
@@ -3794,7 +4523,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
 
     /// The rules Quint holds a type definition to while it builds its tree. The name's last part is this token.
     fn refuse_lower_case_type_name(&mut self, name: &QualifiedName<'text>, last_token: usize)
-    /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/
+    /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), final(self).position == old(self).position, @*/
     {
         let last = name.last();
         if starts_lower_case(self.text.as_bytes(), last.span.start, last.span.end) {
@@ -3803,7 +4532,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
     }
 
     fn refuse_unbound_type_variables(&mut self, head: &TypeHead<'text>)
-    /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/
+    /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), final(self).position == old(self).position, @*/
     {
         let unbound = self
             .spelling
@@ -3820,30 +4549,58 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         ensures
             keeps_on(*old(self), *final(self)),
             defined is Ok ==> moved_past(*old(self), *final(self)),
+            defined matches Ok(kind) ==> one_type_definition(old(self).tokens@, old(self).position as int,
+                final(self).position as int, kind),
      @*/ {
+        /*@ let ghost tokens = self.tokens@; @*/
+        /*@ let ghost start = self.position as int; @*/
         self.require(TokenKind::Type)?;
         let name = self.qualified_name()?;
         let name_last = self.position.saturating_sub(1);
         if !matches!(self.kind(), TokenKind::Equal | TokenKind::LeftBracket) {
             self.refuse_lower_case_type_name(&name, name_last);
+            /*@ proof { type_definition_once(tokens, start, self.position as int, DeclarationKind::AbstractType { name }); } @*/
             return Ok(DeclarationKind::AbstractType { name });
         }
+        /*@ let ghost open = self.position as int; @*/
+        /*@ let ghost lower_names = |tokens: Seq<Token>, from: int, to: int, one: Name<'text>| type_parameter_reads(tokens, from, to, one); @*/
         let mut parameters = Vec::new();
         if self.accept(TokenKind::LeftBracket) {
             parameters = self.items_until(
                 TokenKind::RightBracket,
                 false,
                 |parser: &mut Self| -> Result<Name<'text>, Refusal> /*@ named out @*/
-                /*@ requires old(parser).well(), ensures keeps_on(*old(parser), *final(parser)), @*/
+                /*@
+                    requires
+                        old(parser).well(),
+                    ensures
+                        keeps_on(*old(parser), *final(parser)),
+                        out matches Ok(one) ==> type_parameter_reads(old(parser).tokens@, old(parser).position as int,
+                            final(parser).position as int, one),
+                @*/
                 {
                     let token = parser.require(TokenKind::LowerName)?;
                     Ok(parser.name_of(token))
                 },
-                /*@ Ghost(any_reading()), @*/
+                /*@ Ghost(lower_names), @*/
             )?;
+            /*@
+            proof {
+                parameters_from_items(lower_names, tokens, open, self.position - 1, parameters@);
+                assert(parameters_read(tokens, open, parameters@));
+            }
+            @*/
         }
         self.require(TokenKind::Equal)?;
         let head = TypeHead { name, parameters };
+        /*@ let ghost at = self.position as int; @*/
+        /*@
+        proof {
+            assert(type_head_reads(tokens, start + 1, head));
+            assert(kind_in(tokens, head_end(start + 1, head)) == TokenKind::Equal);
+            assert(at == head_end(start + 1, head) + 1);
+        }
+        @*/
 
         // Quint tries the sum before the alias, so a name reads as a variant if a variant can stand here.
         let leading_pipe = self.kind() == TokenKind::Pipe;
@@ -3857,42 +4614,94 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             None => TokenKind::End,
         };
         let reads_as_variant = matches!(after_name, TokenKind::Pipe | TokenKind::LeftParen);
+        /*@
+        proof {
+            if name_kind(kind_in(tokens, at)) || reserved_kind(kind_in(tokens, at)) {
+                assert(name_end is Some && name_end->Some_0 == name_pairs_end(tokens, at + 1));
+                assert(after_name == kind_in(tokens, name_pairs_end(tokens, at + 1)));
+            } else {
+                assert(name_end is None);
+            }
+        }
+        @*/
         if leading_pipe || reads_as_variant {
             self.accept(TokenKind::Pipe);
+            /*@ let ghost first = self.position as int; @*/
             let mut variants = Vec::new();
             loop
             /*@
+                invariant_except_break
+                    variants@.len() == 0 ==> self.position == first,
+                    variants@.len() > 0 ==> {
+                        &&& kind_in(tokens, self.position - 1) == TokenKind::Pipe
+                        &&& variants_between(tokens, first, self.position - 1, variants@)
+                    },
                 invariant
                     keeps_on(*old(self), *self),
                     moved_past(*old(self), *self),
+                    tokens == self.tokens@,
                 ensures
                     keeps_on(*old(self), *self),
                     moved_past(*old(self), *self),
+                    tokens == self.tokens@,
+                    variants_between(tokens, first, self.position as int, variants@),
+                    kind_in(tokens, self.position as int) != TokenKind::Pipe,
                 decreases
                     self.left(),
             @*/
             {
+                /*@ let ghost from = self.position as int; @*/
+                /*@ let ghost before = variants@; @*/
                 let label = self.plain_name()?;
+                /*@ let ghost label_end = self.position as int; @*/
                 let mut payload = None;
                 if self.accept(TokenKind::LeftParen) {
                     payload = Some(self.type_expression(TypeBinding::Any, false, self.top.child())?);
                     self.require(TokenKind::RightParen)?;
                 }
+                /*@ proof { assert(payload_reads(tokens, label_end, self.position as int, payload)); } @*/
                 variants.push(SumVariant { label, payload });
+                /*@
+                proof {
+                    let name = choose|name: QualifiedName| #[trigger] the_qualified_name(tokens, from, name)
+                        && name.first == label && label_end == qualified_end(from, name);
+                    assert(variants@.drop_last() =~= before);
+                    variants_grow(tokens, first, from, self.position as int, name, before, variants@);
+                }
+                @*/
                 if !self.accept(TokenKind::Pipe) {
                     break;
                 }
             }
+            /*@
+            proof {
+                if !leading_pipe {
+                    sum_goes_on(tokens, at, self.position as int, variants@);
+                }
+                assert(sum_reads(tokens, at, self.position as int, variants@));
+            }
+            @*/
             self.refuse_unbound_type_variables(&head);
+            /*@ proof { type_definition_once(tokens, start, self.position as int, DeclarationKind::SumType { head, variants }); } @*/
             return Ok(DeclarationKind::SumType { head, variants });
         }
         if name_end.is_some() && ends_declaration(after_name) {
             let target = self.plain_name()?;
+            /*@
+            proof {
+                let name = choose|name: QualifiedName| #[trigger] the_qualified_name(tokens, at, name)
+                    && name.first == target && self.position == qualified_end(at, name);
+                bare_name_read(tokens, at, self.position as int, name);
+                type_definition_once(tokens, start, self.position as int, DeclarationKind::BareTypeName { head, target });
+            }
+            @*/
             return Ok(DeclarationKind::BareTypeName { head, target });
         }
+        /*@ proof { alias_stands(tokens, at); } @*/
         let aliased = self.type_expression(TypeBinding::Any, false, self.top.child())?;
         self.refuse_lower_case_type_name(&head.name, name_last);
         self.refuse_unbound_type_variables(&head);
+        /*@ proof { type_definition_once(tokens, start, self.position as int, DeclarationKind::TypeAlias { head, aliased }); } @*/
         Ok(DeclarationKind::TypeAlias { head, aliased })
     }
 
