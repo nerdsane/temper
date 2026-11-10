@@ -28,7 +28,7 @@ use temper_step::explore::{ExploreStep, RuleFacts, RuleKind};
 
 use crate::explorer::Budget;
 use crate::explorer::bounds::instance_for;
-use crate::explorer::report::BudgetKind;
+use crate::explorer::report::{BudgetKind, Ending};
 use crate::explorer::search::{SearchLimits, Shortcut, search};
 
 // ---- rules no action can affect ----
@@ -195,7 +195,11 @@ pub fn what_affects(reads: &RuleReads, writes: &Writes) -> Option<String> {
         return Some("it reads a created or updated time, or a record this can't tie to its fields".to_string());
     }
     if let Some((record, field)) = reads.fields.iter().find(|read| writes.fields.contains(*read)) {
-        return Some(format!("a move changes {}.{}", record.as_str(), field.as_str()));
+        return Some(format!(
+            "a move changes the field {} of a {}",
+            field.as_str(),
+            record.as_str()
+        ));
     }
     if let Some(record) = reads.tables.iter().find(|record| writes.created.contains(*record)) {
         return Some(format!("a move creates a {}", record.as_str()));
@@ -233,7 +237,7 @@ pub fn rules_nothing_affects(app: &App) -> Vec<NothingAffects> {
             let mut named: Vec<String> = reads
                 .fields
                 .iter()
-                .map(|(record, field)| format!("{}.{}", record.as_str(), field.as_str()))
+                .map(|(record, field)| format!("the field {} of a {}", field.as_str(), record.as_str()))
                 .collect();
             named.extend(
                 reads
@@ -261,7 +265,8 @@ pub fn rules_nothing_affects(app: &App) -> Vec<NothingAffects> {
 /// An action no state the explorer expanded enables, with the search that says so.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NeverEnabled {
-    pub action: String,
+    /// Which action, by its place among the facts' actions, which are the app's in its order.
+    pub at: usize,
     /// How that search ended and its printed bounds, each a line with no line's end in it.
     pub search: Vec<String>,
 }
@@ -269,7 +274,11 @@ pub struct NeverEnabled {
 /// What the searches for enabling states came to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Enabling {
+    /// Each action a search that finished its bounds never found enabled: a dead action, which refuses the bundle.
     pub never_enabled: Vec<NeverEnabled>,
+    /// Each action a search that stopped at its budget had not found enabled, before it had covered its bounds: its
+    /// vacuity is not shown, and it refuses nothing (Sesh, decision 153).
+    pub not_shown: Vec<NeverEnabled>,
     /// One line for each search: what it held, and how far it got.
     pub searched: Vec<String>,
 }
@@ -310,8 +319,10 @@ fn sets_with_actions(record_types: usize, messages: &[(usize, usize)], moved: &[
 /// One search per set of record types messages connect that some action moves, each over every type of its set as
 /// a rule naming them all would be, checking no rule, under what a rule may spend or what is left of the app's
 /// budget, if less. `moves` names each action's record type, by index into the facts' types, in the facts' order. An
-/// action of a set its search does not find enabled in any state it expanded is never enabled within those bounds,
-/// whether the search ran out of its budget or not: an unknown counts as a refusal.
+/// action of a set whose search went through every state of its bounds and never found it enabled is dead. One whose
+/// search stopped at its budget first is not shown either way, which refuses nothing (Sesh, decision 153: on 127
+/// ports a first move's optional inputs took the search's whole budget at depth 0 or 1, so no later action was
+/// reached).
 pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &[usize]) -> Enabling {
     let facts = step.facts();
     let sets = sets_with_actions(facts.record_types.len(), &facts.messages, moves);
@@ -353,12 +364,19 @@ pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &
             .map(|line| line.trim().to_string())
             .collect();
         enabling.searched.push(lines.join("; "));
-        for (action, record_type) in facts.actions.iter().zip(moves) {
+        // Only a search that went through every state of its bounds shows an action it never enabled to be dead.
+        let finished = matches!(report.ending, Ending::Exhausted | Ending::HitDepthBound);
+        for (at, (action, record_type)) in facts.actions.iter().zip(moves).enumerate() {
             if set.contains(record_type) && report.never_enabled.contains(action) {
-                enabling.never_enabled.push(NeverEnabled {
-                    action: action.clone(),
+                let found = NeverEnabled {
+                    at,
                     search: lines.clone(),
-                });
+                };
+                if finished {
+                    enabling.never_enabled.push(found);
+                } else {
+                    enabling.not_shown.push(found);
+                }
             }
         }
     }
