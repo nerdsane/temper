@@ -419,6 +419,7 @@ fn main() -> ExitCode {
 }
 
 fn check(built: &Path) -> Result<Vec<String>> {
+    scope_cases()?;
     let workspace = workspace()?;
     let sources = read_sources(&workspace)?;
     if sources.is_empty() {
@@ -961,9 +962,9 @@ fn statics(source: &Source, types: &Types) -> Vec<String> {
 }
 
 /// The names this file binds with `let` to something holding an unkeyed collection.
-fn bound_collections(source: &Source, types: &Types) -> BTreeSet<String> {
+fn bound_collections(source: &Source, types: &Types) -> Vec<(String, Range<usize>)> {
     let tokens = &source.tokens;
-    let mut bound = BTreeSet::new();
+    let mut bound = Vec::new();
     for keyword in (0..tokens.len()).filter(|&at| tokens[at] == "let") {
         let name_at = if word(tokens, keyword + 1) == "mut" {
             keyword + 2
@@ -982,10 +983,59 @@ fn bound_collections(source: &Source, types: &Types) -> BTreeSet<String> {
         }
         let holds = types.unkeyed(&source.krate, &tokens[name_at + 1..end], &mut BTreeSet::new());
         if holds.is_some() && is_name(word(tokens, name_at)) {
-            bound.insert(tokens[name_at].clone());
+            bound.push((tokens[name_at].clone(), keyword..block_end(tokens, keyword)));
         }
     }
     bound
+}
+
+/// Where the block holding this token ends: at its closing brace, or the file's end. A `let`'s name is seen only from
+/// that `let` to there, since no other code sees that binding (decision 157, Sesh item 14 (a)).
+fn block_end(tokens: &[String], at: usize) -> usize {
+    let mut depth = 0_usize;
+    for (end, token) in tokens.iter().enumerate().skip(at) {
+        match token.as_str() {
+            "{" => depth += 1,
+            "}" if depth == 0 => return end,
+            "}" => depth -= 1,
+            _ => {}
+        }
+    }
+    tokens.len()
+}
+
+/// What `shared_holders` read wrong before decision 157, as a kernel crate's file, and how many lines are due: a `let` of
+/// an unkeyed list in one fn made every holder of that name anywhere in the file share it.
+const SCOPE_CASES: [(&str, usize); 2] = [
+    (
+        "fn one() -> usize { let held = [String::new()]; held.len() }\n\
+         fn two() -> Arc<ScopedMap<AppModules>> { let mut held = ScopedMap::new(); held.insert(&app, modules); Arc::new(held) }",
+        0,
+    ),
+    (
+        "fn one() -> usize { 0 }\n\
+         fn two() -> usize { let held = [String::new()]; let shared = Arc::new(held); shared.len() }",
+        1,
+    ),
+];
+
+/// The cases above, each read as temper-kernel's.
+fn scope_cases() -> Result<()> {
+    for (text, due) in SCOPE_CASES {
+        let source = Source {
+            file: "crates/temper-kernel/src/case.rs".to_string(),
+            krate: "temper-kernel".to_string(),
+            spells_no_path: false,
+            text: text.to_string(),
+            tokens: scan(text).tokens,
+        };
+        let types = Types::read(std::slice::from_ref(&source), BTreeMap::new());
+        let found = shared_holders(&source, &types);
+        if found.len() != due {
+            return Err(format!("shared_holders read {text:?} as {found:?}, where {due} lines are due"));
+        }
+    }
+    Ok(())
 }
 
 /// The one file whose shared holders are one search's working, by Sesh's "1 2 3 all yes" (decision 113): its tables live in
@@ -1018,7 +1068,10 @@ fn shared_holders(source: &Source, types: &Types) -> Vec<String> {
         }
         let what = types
             .unkeyed(&source.krate, held, &mut BTreeSet::new())
-            .or_else(|| held.iter().find(|token| bound.contains(*token)).cloned())
+            .or_else(|| {
+                let in_sight = |token: &&String| bound.iter().any(|(name, seen)| name == *token && seen.contains(&at));
+                held.iter().find(in_sight).cloned()
+            })
             .or_else(|| {
                 held.iter()
                     .any(|token| token == "_")
