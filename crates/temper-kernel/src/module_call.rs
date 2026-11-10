@@ -514,7 +514,6 @@ impl DoorGoAhead {
     }
 }
 
-
 const fn failed_tag(failed: FailedCall) -> u8 {
     match failed {
         FailedCall::Trapped => b't',
