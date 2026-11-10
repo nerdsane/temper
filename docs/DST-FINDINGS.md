@@ -573,13 +573,13 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `OpaqueId::child` in `crates/temper-ir/src/values.rs`, `crates/temper-kernel/src/claims.rs`, and the routes in `crates/temper-api`.
 - **Fixed:** this push. The step writes `<parent>.<own>` and refuses a part with a dot; the door names a record's actor by its type's parents, and an id that can't stand in a name by its digest; a conflict asks the claiming actor which of its records holds the slot, under that actor's read door.
 
-## 103. A route on the kernel's list was an undeclared route for a handle it couldn't read
+## 105. A route on the kernel's list was an undeclared route for a handle it couldn't read
 
 - **Scenario:** `an_app_is_described_from_what_it_serves`, every seed of 200 on main.
 - **Found at:** 22328ea60, which added `POST /apps/{app}/vault/{handle}`.
 - **Wrong:** `route.rs` read the vault handle with `Name::parse` while it parsed the path, so a segment that can be no name made the whole path an undeclared route, answered before any credential was read. The scenario sends each route on the kernel's list with the parts it can't fill left in, and `{handle}` is one, so a listed route said it wasn't there.
 - **Where:** our code.
-- **Fixed:** 19f2a4962: the route takes the segment as it came, and a verified caller hears `no_such` of a handle that can be no name, as the platform log says of one no app declares. `checks/44-vault-runs` holds it over real HTTP, beside another tenant's person kept out.
+- **Fixed:** 19f2a4962: the route takes the segment as it came, and a verified caller hears `no_such` of a handle that can be no name, as the platform log says of one no app declares. `checks/44-vault-runs` holds it over real HTTP, beside another tenant's person kept out. Part 2's finding 103 reads the same failure as the scenario's, since it fills no `{handle}`. The lead ruled it the route's: a route on the list answers as declared whatever its segment holds. With this the scenario passes as it is written.
 
 # Part 2: bugs in the DST harness itself
 
