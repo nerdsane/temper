@@ -155,3 +155,17 @@ timer_runs_with_no_faults_at_all and timer_is_delivered_while_set failed because
 timer_is_delivered_on_one_node's first lines said the fact was known failing on several nodes, and that edit needs a new red too. With a wake looped back it passes, as it should on one node, where the scanner is the owner. So the commit below has no wake reach anything, and it failed on all of seeds 0 to 3.
 
 scenario=timer_is_delivered_on_one_node seed=0 commit=e650d046fb74c7dedfa39a75629e69e4dae8e86b assertion=timers set and answered that never ran: ["t1", "t2", "t3"], in 30901077 ms
+
+## The known-failing list, each way a fact fails
+
+`known_failing_facts_still_fail` now takes any of the ways `KNOWN_FAILING` records for a fact, and `corrupted_disk_keeps_answered_writes` keeps its random runs' failures, so it ran again at the commit below. There, the harness's audit that holds a stored file's rows to its owner's is taken out of `vendor/temperd/crates/dst/src/audit.rs`. With it out, the corrupted disk's scenario passes on every seed tried: nothing else in the run sees a byte changed on a node's disk (DST findings 127). The next commit puts the audit back byte for byte.
+
+scenario=known_failing_facts_still_fail seed=0 commit=e901d2a66b318ff5ae254e0fb91a0e32423ee356 assertion=corrupted_disk_keeps_answered_writes passes on seed 0: "every answered write is in every later restore, on a disk that returns what no one wrote" may hold now, so it should leave the list
+scenario=known_failing_facts_still_fail seed=1 commit=e901d2a66b318ff5ae254e0fb91a0e32423ee356 assertion=corrupted_disk_keeps_answered_writes passes on seed 1: "every answered write is in every later restore, on a disk that returns what no one wrote" may hold now, so it should leave the list
+scenario=known_failing_facts_still_fail seed=2 commit=e901d2a66b318ff5ae254e0fb91a0e32423ee356 assertion=corrupted_disk_keeps_answered_writes passes on seed 2: "every answered write is in every later restore, on a disk that returns what no one wrote" may hold now, so it should leave the list
+
+Main changed the scenarios crate under the lines above, so the red was taken again on the merged tree, with the same audit taken out:
+
+scenario=known_failing_facts_still_fail seed=0 commit=cac75bdea7c3d4298b3db9782777d6bc581aad2c assertion=corrupted_disk_keeps_answered_writes passes on seed 0: "every answered write is in every later restore, on a disk that returns what no one wrote" may hold now, so it should leave the list
+scenario=known_failing_facts_still_fail seed=1 commit=cac75bdea7c3d4298b3db9782777d6bc581aad2c assertion=corrupted_disk_keeps_answered_writes passes on seed 1: "every answered write is in every later restore, on a disk that returns what no one wrote" may hold now, so it should leave the list
+scenario=known_failing_facts_still_fail seed=2 commit=cac75bdea7c3d4298b3db9782777d6bc581aad2c assertion=corrupted_disk_keeps_answered_writes passes on seed 2: "every answered write is in every later restore, on a disk that returns what no one wrote" may hold now, so it should leave the list

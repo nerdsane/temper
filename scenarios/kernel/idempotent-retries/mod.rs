@@ -5,6 +5,8 @@ mod a_caller_cannot_take_a_kernel_key;
 mod a_kernel_move_keeps_a_digest_of_its_cause;
 mod a_key_and_a_trace_stop_at_their_types;
 mod a_key_belongs_to_the_actor_it_reaches;
+mod a_platform_key_from_another_caller_is_a_conflict;
+mod a_platform_key_with_another_body_is_a_conflict;
 mod a_repeat_comes_before_if_match_and_a_pin;
 mod a_repeat_gets_its_first_receipt;
 mod a_write_without_a_key_is_refused;
@@ -12,6 +14,7 @@ mod accounts;
 mod follow_ons_keep_keys_of_their_own;
 mod keys_stay_out_of_record_state;
 mod past_the_window_a_repeat_is_new;
+mod platform_keys;
 mod same_key_another_write_is_a_typed_conflict;
 
 pub const SCENARIOS: &[Entry] = &[
@@ -58,5 +61,13 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "past_the_window_a_repeat_is_new",
         run: past_the_window_a_repeat_is_new::run,
+    },
+    Entry {
+        name: "a_platform_key_with_another_body_is_a_conflict",
+        run: a_platform_key_with_another_body_is_a_conflict::run,
+    },
+    Entry {
+        name: "a_platform_key_from_another_caller_is_a_conflict",
+        run: a_platform_key_from_another_caller_is_a_conflict::run,
     },
 ];

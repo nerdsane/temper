@@ -102,3 +102,9 @@ Plant round 3's twelve plants, rerun by its own harness: each caught where it wa
 ## Not run
 
 Three restarts; two restarts at `two-actors`, `two-asks` or `two-deploys`; the ties, which compile `../board`'s source, so nothing walks this model against the code; any plant at `two-asks` but the control.
+
+## Plant round 3 (an independent round)
+
+Twelve plants by an agent that wrote none of this model (`plants-round-3.py`, `RESULTS-round-3.md`), at every size above, on workspace-temper-v2-5. Ten caught. `the-signal-waits-for-the-deploy-to-land` is safe here: a late deploy lands only before a life's control snapshot, and that life's first read of the pointer follows it (S-CLUSTER-02's start). One finding:
+
+**BH-R3-1. An admission's end can be journaled twice.** No property needs `EndAdmission`'s guard against a second end: with it gone and the deploy reading the latest end, a proposal refused and then ended as admitted deploys (10 steps), and every property holds at four sizes (`two-asks` ran out of memory). S-VERIFY-02 (a refused admission ends in a typed outcome), S-VERIFY-08 (final for that proposal), S-WORK-07 (one end). Proposed property: `a_deploy_follows_the_first_end_of_its_proposal`, which holds on this model at every size above and fails on the plant in 10 steps.

@@ -38,6 +38,13 @@ Run by `checks/44-serve-runs` on `workspace-temper-v2-5`, 9 November 2026, about
 
 `serve:` lines are the node's own log, in the kernel's words. The agent's move ran on the note's own actor, and that actor said `Refused { reason: PolicyRefused }`: the policy door (`answers_through(CedarDoors, ...)`, on main), since the app permits `CallerPerson` alone. A read by that agent is refused by the same door's read statements, and no `said` line shows for it since a read's reply is no move's. Another tenant's person is refused by her own tenant's log, which holds no such app, and the platform's credential and no credential by `temper_kernel::caller`, none of which reached the actor or the policy door.
 
+## Retrying a write
+
+- Every write takes an `Idempotency-Key` header of at most 255 bytes (`IDEMPOTENCY_KEY`). An empty one, two of them and none are each `400 no_idempotency_key`; a longer one is `400 key_past_its_limit`, naming the limit.
+- The same key with the same request from the same caller is answered with its first receipt, on a platform route (`POST /tenants`, `/tenants/<id>/issuers`, `/apps`, `/apps/<id>/vault/<handle>`) as on a move. The same key with another body, or from another caller who may make that write, is `409 key_conflict`, and nothing is written. A key belongs to the log it reaches: a tenant's for `/apps`, the cluster's for `/tenants`.
+- `If-Match` is a record's position, bare (`8`) or quoted (`"8"`). `W/"8"`, or anything else, is `400 malformed_if_match`. A repeat of a committed move gets its first receipt before `If-Match` is read.
+- A request pins the bundle it was built for with `x-temper-pinned-version: <hash>`. An empty one is `400 malformed_pin`.
+
 ## What did not run
 
 - The whole of `checks/61-no-unrun-code`. `checks/44-serve-runs` runs the real program, and by that check's own method, on this one script alone, 15 functions of `crates/temper-serve/` ran and none did not, and 9 of `crates/temper-io/src/listen.rs` and none. A function counts only if its process ends as a program does, not by `kill -9`, so its last life ends when its bucket goes away and the node stops itself.

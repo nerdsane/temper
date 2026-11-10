@@ -1,6 +1,6 @@
 # Results of the compaction-held model
 
-10 November 2026, one thread for each search, under a 10G address-space cap, by plain ssh since every run slot in the pool was taken. The searches and races ran on workspace temper-v2-10 at `0d1207904`, and the plants on temper-v2-4 at `1a7858ecf`, which has the same model source. The seconds are only a guide: both machines were shared, at loads of 30 to 50 on 16 cores. Every search below ran to its end. "holds" means the search finished with the property holding at that size; nothing here is a proof. Rows for `checks/79-models-of-the-rest` that pin each word and each state count of the three gate rows, `default`, `three-moves` and `races`, are written, on branch `work/models-held-b-rows`, and wait for Sesh's words, since adding them modifies a check (run/LANDING.md rule 7). Until then no gate runs this model.
+10 November 2026, one thread for each search, under a 10G address-space cap, by plain ssh since every run slot in the pool was taken. The searches and races ran on workspace temper-v2-10 at `0d1207904`, and the plants on temper-v2-4 at `1a7858ecf`, which has the same model source. The seconds are only a guide: both machines were shared, at loads of 30 to 50 on 16 cores. Every search below ran to its end. "holds" means the search finished with the property holding at that size; nothing here is a proof. `checks/79-models-of-the-rest` pins each word and each state count of the three gate rows: `default`, `three-moves` and `races`.
 
 ## Searches
 
@@ -82,3 +82,7 @@ Plant round 3's eleven plants, rerun by its own harness: each caught as `RESULTS
 ## Not run
 
 Any size larger than the lifted bounds above, a second actor, and anything against code, since nothing on `main` compacts.
+
+## Plant round 3 (10 November): CR3-1, a snapshot or copy known only by the position it names
+
+An independent round's plants `a-snapshot-names-the-length-at-its-finish` and `the-copy-names-the-length-at-its-seal` (`plants-round-3.py`, `RESULTS-round-3.md`) have the stored snapshot, or the sealed copy, name the log's length at its finish while it folded what it read at its start. Neither is caught at `default` or `three-moves`, and neither changes the reachable states (23,678 and 598,322): nothing here keeps what a write read when it began, so a snapshot or copy that names more than it holds is the same state as one begun later. S-LOG-10 lets an entry go only once a durable snapshot covers its position and the columnar copy holds it, and section 4 has each name the position it reflects. Proposed: a ghost of what each write read at its start, kept to its finish and cleared by a crash, and properties `a_stored_snapshot_holds_what_it_names` and `the_sealed_copy_holds_what_it_names`. With them in, the control holds with its own state counts and each plant is caught (RESULTS-round-3.md, run 2). Not in the model yet: changing `src/` is C-11's new-beside-old question for the lead and Sesh.
