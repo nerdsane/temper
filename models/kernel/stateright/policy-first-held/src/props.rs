@@ -176,13 +176,14 @@ fn after_row(record: Option<Record>, row: &Row) -> Option<Record> {
 }
 
 /// PF-1. No two commits share a key: a key returns its first receipt or is a typed conflict, never a second commit (S-COMMIT-03),
-/// whatever happened between a task's ask and its commit (S-COMMIT-04, "each attempt decided again at its position").
+/// whatever happened between a task's ask and its commit (section 0: every move "is checked against its actor's state at the exact
+/// log position it fills").
 fn each_key_commits_once(_: &PolicyFirst, s: &State) -> bool {
     s.log.iter().enumerate().all(|(i, row)| !s.log[..i].iter().any(|one| one.key == row.key))
 }
 
-/// PF-1. A first move commits only where the rows before it made no record (S-COMMIT-04: "records are created only by their initial
-/// action"; each attempt decided again at its position).
+/// PF-1. A first move commits only where the rows before it made no record (S-COMMIT-04: a record exists once its initial action
+/// commits, "authorized through the one door as that action on an absent record").
 fn a_first_move_commits_only_on_nothing(_: &PolicyFirst, s: &State) -> bool {
     let mut record = None;
     s.log.iter().all(|row| {
@@ -193,7 +194,8 @@ fn a_first_move_commits_only_on_nothing(_: &PolicyFirst, s: &State) -> bool {
 }
 
 /// PF-1, the step's half of each commit as `each_commit_had_a_permit_at_its_position` is the policy's: each row's step applied on
-/// the record the rows before it made (S-COMMIT-04, section 0: a move commits only what its step allows at its position).
+/// the record the rows before it made (section 0, S-LOG-01: every move is checked against its actor's state at the exact log
+/// position it fills).
 fn each_commit_applied_its_step_at_its_position(_: &PolicyFirst, s: &State) -> bool {
     let mut record = None;
     s.log.iter().all(|row| {

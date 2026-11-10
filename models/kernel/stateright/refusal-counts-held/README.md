@@ -1,34 +1,46 @@
-# The refusal-counts model
+# The refusal-counts model, held to what its plants found
 
-S-OBSERVE-07: each node that refused requests sends its counts, keyed by node and period, and keeps them until they are committed, and the app's control actor commits what reached it at most once a period. No other model reads this. It is checked to a stated size and proves nothing for any size.
+`../refusal-counts` with what the second independent plant round (`../plant-round-2/RESULTS-2.md`, its findings RC-1 and RC-2) found that model doesn't read. It stands beside `../refusal-counts`, as C-11's default puts anything new: `../refusal-counts` is as it was, and its rows in `checks/models-of-the-rest/results.txt` are unchanged. It is checked to a stated size and proves nothing for any size.
 
-## What it is
+What it models is `../refusal-counts`'s: S-OBSERVE-07, nodes that count what they refused each period, send it once the period ends and keep it until it is committed, and the app's control actor's holder, which commits what reached it once a period, in one commit, each key once; a crash, a replaced holder, a lost and a repeated send. That README says what it leaves out; all of it holds here. This one says what is new.
 
-Nodes refuse requests while a period runs, and send a period's count once it ends. A send can be lost or come again. The holder keeps what reached it in memory and commits it in one commit, once a period. A node hears a commit's answer and lets go of what the log holds. A node can crash and lose what it holds, and the holder can be replaced and lose what reached it. Time goes on past the last period while anything waits, so a straggler has a later period to be committed in.
+## What is new
+
+| Finding | SPEC | New here | What the round's plant does now |
+|---|---|---|---|
+| RC-1. "Once per period and in one commit" reads the holder's own flag | S-OBSERVE-07: the holder commits "once per period and in one commit" | ghost `log_at_the_period_start`, how long the log was when the period began, set at `Tick`, and `one_log_entry_a_period`: since the period began the log has grown by at most one entry. It reads the log, so it sees entries however they got there and whatever the holder remembers | `each-refusal-its-own-commit` (SPEC's own planted variant) and `a-new-holder-forgets-it-committed-this-period` fail it |
+| RC-2. Nothing bounds what a crash can lose | S-OBSERVE-07: "only a node's crash or restart ... can lose counts, at most those it holds that are not yet committed: its period in progress, and earlier periods only while the control actor's log could not take them" | rule `a_send_is_due_by_the_next_period`: the clock goes past a period only once each node has sent what it holds of the periods already ended ("Once per stated period, each node that refused requests ... sends their counts"); ghost `sent_ever`, set at `Send`; and `a_crash_loses_unsent_only_the_newest_periods`: a key a crash loses that was never sent is of the period in progress or the one just ended, whose send was not yet due. An earlier period a node still holds was sent and waits on the log, which is SPEC's "while the control actor's log could not take them" | `send-waits-for-the-last-period` fails `only_a_nodes_crash_loses_a_count`, its clock stopped; with the new rule out as well, it fails `a_crash_loses_unsent_only_the_newest_periods` |
+
+The round proposed a ghost `entries_this_period` incremented at the commit's own `log.push`. That counts only the pushes the commit step makes; the log's length against its length at the period's start counts every entry, whatever step made it. Under every rule the log grows by one entry for a commit and `committed_this_period` says whether one came, so `log_at_the_period_start` is a function of the state; the new rule and `sent_ever` change the state counts.
+
+`at_most_one_commit_a_period` and its ghost `twice_in_a_period` are `../refusal-counts`'s, kept: they read the holder's flag, and `one_log_entry_a_period` is what reads the promise.
 
 ## Promises and what fails without each rule
+
+`refusal-counts-held-model rules` lists the 6 rules, `../refusal-counts`'s 5 and `a_send_is_due_by_the_next_period`, and `races` takes each out and prints the shortest run.
 
 | Rule | Promise it keeps |
 |---|---|
 | `each_key_once` | `each_key_is_committed_once` |
-| `one_commit_a_period` | `at_most_one_commit_a_period` |
+| `one_commit_a_period` | `at_most_one_commit_a_period`, `one_log_entry_a_period` |
 | `a_period_is_sent_once_it_ends` | `a_count_committed_is_the_count_refused` |
 | `kept_until_committed` | `a_node_lets_go_only_of_what_a_commit_holds`, and at rest `only_a_nodes_crash_loses_a_count` |
+| `a_send_is_due_by_the_next_period` (new) | `a_crash_loses_unsent_only_the_newest_periods` |
 | `nothing_for_a_period_with_none` | `nothing_is_committed_for_a_period_with_none` |
 
-`only_a_nodes_crash_loses_a_count` is at rest: with nothing left to do, every period anyone was refused in is in the log, or the node that held it crashed. The properties read the log and ghosts the steps only write (`truly_refused`, `lost_by_a_crash`). The rules are the author's own. No plant agent has tried this model.
-
-## What it leaves out
-
-Causes (one count per key stands for a count per cause); the collector, which S-OBSERVE-07 says nothing here rests on; refused requests from another tenant, which go where the caller's tenant can see them (S-TENANT-07's default); and what the control actor's own fence does, which `barrier-on-host` and the log model hold. "Once a period" is one clock here, where the real holder's clock can step (S-COMMIT-01).
+All are S-OBSERVE-07's.
 
 ## How the code is tied
 
-Nothing on `main` commits a count yet, so nothing is tied. `docs/NOT-WIRED.md`'s "A refused read's count" is the unit that brings it, and its scenarios under S-OBSERVE-07 are what must hold the code to these rules.
+Not yet: nothing on `main` commits a count (`docs/NOT-WIRED.md`, "A refused read's count"), as for `../refusal-counts`.
 
 ## Runs
 
+`RESULTS.md` has what each run found. No check runs this model yet: its rows for `checks/models-of-the-rest/results.txt` wait for Sesh's words on branch `work/models-held-d-sprt-pins`. On a workspace, never on the laptop:
+
 ```sh
-cargo run --release --offline --locked -- check            # about 10 s
+cargo run --release --offline --locked -- check --threads=4      # about a minute
+cargo run --release --offline --locked -- check --size=small
 cargo run --release --offline --locked -- races
+python3 -I plants.py                                             # the round's plants, aimed at this model
 ```

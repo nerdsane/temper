@@ -27,7 +27,6 @@ _spec.loader.exec_module(harness)
 Plant = harness.Plant
 
 M = "src/model.rs"
-ANCHOR = '        Property::sometimes("a_stranger_is_refused_where_the_record_is_there",'
 
 COMMIT_REDECIDES_ONLY_THE_POLICY = [(M, """                let goes_on = if self.has("a_permit_is_decided_again_at_its_commit") {
                     matches!(self.door(s, &r), Answer::Committed { .. })""", """                let goes_on = if self.has("a_permit_is_decided_again_at_its_commit") {
@@ -105,7 +104,7 @@ PLANTS = [
     Plant("close-commits-on-a-closed-record", "check --size=default --threads=4",
           [(M, "            (Act::Close, Some(Record { status: Status::Closed, .. })) => Answer::Guard { at, status: Status::Closed },\n            (Act::Reopen",
             "            (Act::Reopen")],
-          "new: guard out at the door: a close commits on a record already closed (S-COMMIT-04, section 0: a move commits only what its step allows at its position); who_may_move_hears_why reads the same table, so this checks the log properties read it too"),
+          "new: guard out at the door: a close commits on a record already closed (section 0: every move is checked against its actor's state at the log position it fills); who_may_move_hears_why reads the same table, so this checks the log properties read it too"),
     Plant("a-commit-writes-the-wrong-owner", "check --size=default --threads=4",
           [(M, "                owner: if r.input == Input::ForOwner { Caller::Owner } else { Caller::Member },",
             "                owner: Caller::Member,")],

@@ -1,64 +1,40 @@
-# The policy-first model
+# The policy-first model, held to what its plants found
 
-What a caller hears, and in what order it is decided, on one record's actor: Sesh's decision 99 on S-POLICY-06 ("policy decides first, so a refused caller hears only what the policy says"), with S-COMMIT-03's repeat, S-READ-03's If-Match, S-COMMIT-04's task that asks and then commits, S-AUTH-05's statements and S-AUTH-11's engine error. It is checked to a stated size and proves nothing for any size.
+`../policy-first` with what the second independent plant round (`../plant-round-2/RESULTS-2.md`, its finding PF-1) found that model doesn't read. It stands beside `../policy-first`, as C-11's default puts anything new: `../policy-first` is as it was, and its rows in `checks/models-of-the-rest/results.txt` and its tie are unchanged. It is checked to a stated size and proves nothing for any size.
 
-No other model reads this. `isolation` compares answers across apps and tenants, with the door as one step and no repeats. The kernel models have no policy.
+What it models is `../policy-first`'s, step for step: decision 99 on S-POLICY-06 on one record's actor, with S-COMMIT-03's repeat, S-READ-03's If-Match, S-COMMIT-04's task that asks and then commits, S-AUTH-05's statements and S-AUTH-11's engine error. That README says what each caller and action is, how the properties read the policy apart from `door`, and what it leaves out; all of it holds here. This one says what is new.
 
-## What it is
+## What is new
 
-- `src/model.rs`: one record, its log, a grant a control actor can change, and `door`, the order under test. A request has a caller, an action, an input, a key (none, or one of three) and maybe a pin. A task's first ask (`Step::Ask`) writes nothing and commits later, with the grant and the record free to move in between. A pending decision is filed only by a caller's own ask.
-- `src/props.rs`: what a caller may hear, by a reading of the bundle's statements and the record of its own (`policy_says`, `may_read`). Nothing there reads the order `door` goes in, or a rule's switch. Each property asks every request of every caller at every state, so no step has to send it first.
-- Two sides side by side: `a_refused_caller_hears_the_same_on_every_record` compares a refused caller's answer on each state with its answer on a blank one.
+PF-1: every property of `../policy-first` but one reads what `door` would answer now, and that one, `each_commit_had_a_permit_at_its_position`, reads the ghost `permitted_then`, the policy's half of a commit. Nothing read what a commit wrote. So a task's commit that re-decided only its permit at its position, and not its step, committed a second first move on a record that was there, or a second commit under one key, and every property held. Here four properties read the log itself, replayed row by row from nothing by `props.rs`'s own reading of what a step does (`step_applies`, `after_row`), not by `door` and not by a ghost a commit sets.
 
-Callers: a member (a grant that can go), an owner (named by the record's owner field, no grant), a stranger, and a caller with no person behind it (an app or anonymous, which a statement must not read as a value). Actions: `Open`, a first move whose statement reads what it would make; `Close`, a statement on the record's owner field; `Reopen`; and an action the bundle doesn't declare.
-
-## Rules, each with what must fail without it
-
-`policy-first-model rules` prints them, and `races` takes each out and prints the shortest run. All 13 are as required.
-
-| Rule | SPEC | What fails without it |
+| Property | SPEC | Reads |
 |---|---|---|
-| `policy_decides_before_the_step` | S-POLICY-06, decision 99 | `a_refused_caller_hears_only_the_refusal` |
-| `a_conflict_goes_only_to_who_may_move` | S-POLICY-06, S-COMMIT-03 | `a_used_key_tells_a_stranger_nothing` |
-| `a_repeat_comes_before_the_policy` | S-COMMIT-03 | `a_repeat_gets_its_first_receipt` |
-| `a_repeat_comes_before_if_match` | S-COMMIT-03, S-READ-03 | `a_repeat_gets_its_first_receipt` |
-| `a_refusal_names_no_position` | S-POLICY-06, decision 99 | `a_refused_caller_hears_the_same_on_every_record` |
-| `a_statement_of_nothing_holds_nothing` | S-AUTH-05, decision 99 | `a_refused_caller_hears_only_the_refusal` |
-| `a_first_move_is_asked_of_what_it_would_make` | S-POLICY-06, S-AUTH-05 | `who_may_move_hears_why` |
-| `a_permit_is_decided_again_at_its_commit` | S-COMMIT-04 | `each_commit_had_a_permit_at_its_position` |
-| `a_refusal_writes_nothing` | section 0, S-COMMIT-02 | `a_refused_request_writes_nothing` |
-| `a_receipt_shows_what_may_be_read_now` | S-COMMIT-03 | `a_receipt_shows_only_what_may_be_read_now` |
-| `one_decision_waits_per_caller` | S-POLICY-06 | `at_most_one_decision_waits` |
-| `an_engine_error_never_permits` | S-AUTH-11 | `an_engine_error_is_never_a_permit` |
-| `a_read_is_refused_the_same_on_nothing` | S-POLICY-06, decision 99 | `a_refused_read_tells_nothing` |
+| `each_key_commits_once` | S-COMMIT-03: a repeat "returns the first receipt" and the same key otherwise "is a typed conflict", never a second commit | no two rows share a key |
+| `a_first_move_commits_only_on_nothing` | S-COMMIT-04: "a record exists only once a move of one of its type's declared initial actions commits ... as that action on an absent record" | an `Open` row only where the rows before it made no record |
+| `each_commit_applied_its_step_at_its_position` | section 0 and S-LOG-01: every move "is checked against its actor's state at the exact log position it fills", a task's commit after its ask (S-COMMIT-04's task) included | each row's step applies on the record the rows before it made: a first move on nothing, a close on an open record, a reopen on a closed one. The step's half, as `each_commit_had_a_permit_at_its_position` is the policy's |
+| `the_record_is_what_its_log_says` | S-LOG-01: one ordered log per actor | the record is what its log makes it, replayed from nothing |
 
-The rules are the author's own. No plant agent has tried this model.
+The round proposed the first two, and a row ghost `stepped_then` set at each commit for the third. A replay of the log needs no ghost: whatever code path appends a row, the replay reads it. The pin is not read this way, since a row does not keep its `If-Match`; `who_may_move_hears_why` reads the pin at the door.
 
-## What it leaves out
+No step changed, so every state count is `../policy-first`'s.
 
-- **Faults.** A move commits in one step, a crash only drops a task's ask (`DropAsked`), and a takeover changes nothing here. The log model owns the rest of what a crash can do to a repeat.
-- **More than one actor.** A claim's registry is a step that isn't here: `Step::Ask` stands for all of a task's asks.
-- **The barrier.** The grant here is what this node has adopted. `barrier-on-host` owns when a change is answered.
-- **What a refusal says beyond its kind.** Who would pass, its remedy and its sentence are S-POLICY-06's other half, which QA reads.
-- **The dedup window.** A key stays used for good here.
-- **Any statement but these.** A statement is one of a fixed table, so "what the policy says" can't be false in a new way.
+## Promises and what fails without each rule
+
+`policy-first-held-model rules` lists the 13 rules, `../policy-first`'s, and `races` takes each out and prints the shortest run. `../policy-first`'s README has the table; each rule breaks what it broke there.
 
 ## How the code is tied
 
-The door this model reads is on `main`: `MoveMachine::policy_first`, `refused_first`, `heard_as_a_repeat` and `run_write` in `crates/temper-kernel/src/commit.rs`, `asked_first` with `PolicyDoor::of_nothing`, `says_how_far_its_log_is` with `as_its_caller_hears` in `outcome.rs`, `read_of_nothing` in `read.rs`, and `temper_policy::CedarDoor` with its budget.
-
-`models/policy-first-tie` walks this model against that code: the model's own source, compiled beside the real machine a node makes for an app's actor, under the real Cedar door, over rows in memory. On each state a walk reaches, both must agree on what each caller hears of a write, an ask and a read, and on what each step wrote. It holds 11 of the 13 rules to the code, each shown by taking it out of the model, and `checks/models-of-the-rest/walks.txt` names them; its README says what it leaves out (`one_decision_waits_per_caller`, which is the control actor's, and `a_receipt_shows_what_may_be_read_now`, since a receipt on `main` carries no body). `checks/79-models-of-the-rest` runs it.
-
-The scenarios run the real machine under faults: `a_stranger_hears_one_answer_to_a_move`, `a_stranger_hears_one_answer_to_a_read`, `a_used_key_tells_a_stranger_nothing`, `a_permit_hears_every_refusal`, `a_statement_of_a_record_not_there_holds_nothing`, `a_nodes_door_asks_policy_first`. `checks/models-of-the-rest/ties.txt` names the scenarios that hold four of these rules.
+Not yet. `models/policy-first-tie` walks `../policy-first`'s own source, not this one's; the steps it walks are the same here, so what it holds of the code holds of this model's steps too, and the four log properties are read on nothing of the code.
 
 ## Runs
 
-```sh
-cd models/kernel/stateright/policy-first
-cargo run --release --offline --locked -- check                   # about a second
-cargo run --release --offline --locked -- check --size=long
-cargo run --release --offline --locked -- races                   # every rule out, with its shortest run
-cargo run --release --offline --locked -- check --without=policy_decides_before_the_step --stop=a_refused_caller_hears_only_the_refusal
-```
+`RESULTS.md` has what each run found. No check runs this model yet: its rows for `checks/models-of-the-rest/results.txt` wait for Sesh's words on branch `work/models-held-d-sprt-pins`. On a workspace, never on the laptop:
 
-`checks/79-models-of-the-rest` runs the default size and the races, and pins each word.
+```sh
+cargo run --release --offline --locked -- check                   # about four seconds
+cargo run --release --offline --locked -- check --size=two-moves
+cargo run --release --offline --locked -- check --size=long       # about a minute
+cargo run --release --offline --locked -- races
+python3 -I plants.py                                              # the round's plants, aimed at this model
+```
