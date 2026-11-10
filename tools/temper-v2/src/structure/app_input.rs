@@ -41,7 +41,9 @@
 //! a typed value another crate made from text, until it lets that text out as text or bytes, keys joined from
 //! bytes that were never text, what an `async` body captures, a closure with no capture that makes its own
 //! text, handed to a function that stores what it returns, text a function hands to a closure it was given, and
-//! a function of this crate that writes its own text unframed into a buffer that becomes a row's value.
+//! a function of this crate that writes its own text unframed into a buffer that becomes a row's value. By Sesh's
+//! decision 164 (x), a value of a number type past a byte's carries no text into a key however it was reached, so
+//! neither does a key made of such numbers drawn from text one by one.
 //!
 //! Neither this nor that run sees a wildcard arm over a tuple or an `Option` of kinds, `(Kind::A, Kind::B)
 //! => .., _ => ..` or `Some(Kind::A) => .., _ => ..`: clippy's `wildcard_enum_match_arm` reads only a match
@@ -2168,6 +2170,8 @@ fn text_at_a_door(
     let typed = |statement: &Statement, lets_text_out: &[bool]| {
         part == DoorPart::Value && writes_typed_form(krate, functions, statement, lets_text_out)
     };
+    // Sesh's decision 164 (x): a value of a number type carries no text into a key, however it was reached.
+    let a_number = |body: &Body, local: usize| part == DoorPart::Key && is_a_number(body, local);
     // What a function returned stays text, past a number read out of it. Text this body holds or was
     // handed stays text even there, since it may be what the number was made from. A method of the store's
     // own trait takes the `name: &str` the seam gives it, which its caller answers for at the door.
@@ -2182,7 +2186,8 @@ fn text_at_a_door(
             starts.retain(|local| !body.parameters.contains(local));
         }
         starts.extend(handed);
-        let mut held = flows(body, starts, true, &|s| typed(s, lets_text_out));
+        starts.retain(|local| !a_number(body, *local));
+        let mut held = flows(body, starts, true, &|s| typed(s, lets_text_out) || a_number(body, s.target));
         let mut returned = BTreeSet::new();
         for s in body.statements.iter().filter(|s| !typed(s, lets_text_out)) {
             let from_here = s.reaches(functions).iter().any(|target| returns_text[*target]);
@@ -2197,7 +2202,9 @@ fn text_at_a_door(
                 returned.extend(s.reads.iter().flatten().filter(|local| is_buffer(body, **local)));
             }
         }
-        held.extend(flows(body, returned, true, &|s| typed(s, lets_text_out) || is_number_field(s)));
+        returned.retain(|local| !a_number(body, *local));
+        let stops = |s: &Statement| typed(s, lets_text_out) || is_number_field(s) || a_number(body, s.target);
+        held.extend(flows(body, returned, true, &stops));
         held
     };
     let reaches_a_door = |function: &Function, held: &[BTreeSet<usize>], door_parameters: &[BTreeSet<usize>]| {
@@ -2249,10 +2256,14 @@ fn text_at_a_door(
             let own_bodies_at = function.bodies.iter().enumerate().filter(|(_, body)| reach_a_door && !body.is_closure);
             for (body_at, body) in own_bodies_at {
                 for (at, parameter) in body.parameters.iter().enumerate() {
+                    if a_number(body, *parameter) {
+                        continue;
+                    }
                     let mut starts = nothing.clone();
                     starts[body_at].insert(*parameter);
                     let held = across_closures(function, starts, &|body, start| {
-                        flows(body, start, true, &|s| typed(s, &lets_text_out))
+                        let start = start.into_iter().filter(|local| !a_number(body, *local)).collect();
+                        flows(body, start, true, &|s| typed(s, &lets_text_out) || a_number(body, s.target))
                     });
                     if reaches_a_door(function, &held, &door_parameters) && door_parameters[index].insert(at) {
                         changed = true;
@@ -2439,6 +2450,12 @@ fn captures(statement: &Statement, closure: &str) -> Vec<Vec<usize>> {
 fn takes_capture(statement: &Statement, field: usize) -> bool {
     let value = &statement.value;
     value.contains(&format!("(*_1).{field}: ")) || value.contains(&format!("(_1.{field}: "))
+}
+
+/// Does this local hold a value of a number type, past a byte's, or a reference to one? Such a value carries no text
+/// into a key, however it was reached (Sesh's decision 164 (x)): a byte is how text is read, so it still can.
+fn is_a_number(body: &Body, local: usize) -> bool {
+    body.types.get(&local).is_some_and(|kind| NUMBERS.contains(&referent(kind)))
 }
 
 /// `_4 = copy (_3.1: u64)`: a number read out of a field, which is a number whatever sat beside it, as in
