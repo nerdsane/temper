@@ -47,7 +47,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use temper_sdk::determinism::{Clock, Config, scope};
+use temper_sdk::determinism::{Clock, Config, install, scope};
 use temperd_execution::actor::{BoardRow, NodeBoard, Shared};
 use temperd_execution::engine::{Engine, Input as EngineInput};
 use temperd_messaging::router::{Input as RouterInput, Router};
@@ -422,6 +422,29 @@ pub enum Fault {
     RestoreEmpty,
     /// A release also returns every other handled reply of the activation.
     ReleaseUncheckedReads,
+}
+
+/// What a clock read outside every node's scope says, under the simulator: it would have read the machine the run is on.
+const NO_CLOCK_HERE: &str =
+    "a clock was read outside every node's scope under the simulator, which reads the real one";
+
+/// The clock of no node: what reads it is code the simulator runs outside a node, which has no clock to read.
+#[derive(Debug)]
+struct NoClockHere;
+impl Clock for NoClockHere {
+    fn monotonic(&self) -> Duration {
+        panic!("{NO_CLOCK_HERE}")
+    }
+    fn now(&self) -> SystemTime {
+        panic!("{NO_CLOCK_HERE}")
+    }
+}
+
+/// From now on, in this process, a clock read outside a node's scope panics: what reads time does it on a node, under
+/// that node's own clock, and anything else would read the real one, which no seed drives. Installed once; a later call
+/// changes nothing.
+pub fn forbid_clocks_outside_a_node() {
+    let _ = install(Config::passthrough().with_clock(Arc::new(NoClockHere)));
 }
 
 /// A node's clock. Reads go through `Now::sample` under the SDK's scope.
@@ -1171,6 +1194,17 @@ impl<A: SimActor> Cluster<A> {
         let rows = h.local.slot(actor)?.call(true, |txn| txn.timers())?;
         Ok(Some(rows.into_iter().map(|row| row.name).collect()))
     }
+    /// This, run under this node's own clock, as what runs on that node reads time. A node that never booted has no clock,
+    /// and then what reads one panics, as anywhere outside a node.
+    pub fn on_its_clock<T>(&self, node: u64, work: impl FnOnce() -> T) -> T {
+        match self.clocks.get(&node) {
+            Some(clock) => {
+                let clock: Arc<dyn Clock> = clock.clone();
+                scope(Config::seeded(0).with_clock(clock), work)
+            }
+            None => work(),
+        }
+    }
     /// What this node's listing of an actor's files found, once it has ended: `None` inside if it failed. Told once.
     pub fn listing_ended(&mut self, id: IoId) -> Option<Option<bool>> {
         self.listings_ended.remove(&id)
@@ -1191,13 +1225,43 @@ impl<A: SimActor> Cluster<A> {
     pub fn first_page(&self, prefix: &str) -> Response {
         self.bucket.list_page(prefix, None)
     }
+    /// The actor a key's `actors/<segment>` names: the segment read back as `actor_segment` wrote it, or for a
+    /// shortened one, which names it only by a digest, the name its owner record holds: the record being written, if
+    /// this is its write, or else the bucket's.
+    #[must_use]
+    pub fn actor_in_key(&self, prefix: &str, written: Option<&[u8]>) -> Option<String> {
+        let segment = prefix.strip_prefix("actors/")?;
+        if temperd_ownership::is_shortened(segment) {
+            let key = format!("{prefix}/owner.json");
+            let stored = || {
+                self.bucket
+                    .under(&key)
+                    .find(|(at, _)| *at == key)
+                    .map(|(_, bytes)| bytes)
+            };
+            return temperd_ownership::named_in(segment, written.or_else(stored)?);
+        }
+        let mut bytes = vec![];
+        let mut rest = segment.bytes();
+        while let Some(byte) = rest.next() {
+            if byte == b'%' {
+                let (high, low) = (char::from(rest.next()?), char::from(rest.next()?));
+                bytes.push(u8::try_from(high.to_digit(16)? * 16 + low.to_digit(16)?).ok()?);
+            } else {
+                bytes.push(byte);
+            }
+        }
+        String::from_utf8(bytes).ok()
+    }
     /// The actors whose names start with this, that the bucket has an owner record for.
     #[must_use]
     pub fn actors_under(&self, start: &str) -> Vec<String> {
         let start = actor_prefix(start);
-        let keys = self.bucket.under(&start).map(|(key, _)| key);
-        let names = keys.filter_map(|key| key.strip_prefix("actors/")?.strip_suffix("/owner.json"));
-        names.map(str::to_owned).collect()
+        let records = self.bucket.under(&start).filter_map(|(key, bytes)| {
+            let segment = key.strip_prefix("actors/")?.strip_suffix("/owner.json")?;
+            temperd_ownership::named_in(segment, bytes)
+        });
+        records.collect()
     }
     /// Every row this life of the node has on its board.
     #[must_use]

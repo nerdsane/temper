@@ -24,9 +24,9 @@ use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::policy::Grantable;
 use temper_ir::kinds::record::{Record, Stamp};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
-use temper_ir::limits::{Below, DepthLeft};
+use temper_ir::limits::{Below, DepthLeft, RECORDS_A_COUNT_TAKES};
 use temper_ir::sorted::SortedMap;
-use temper_ir::values::{Name, Value};
+use temper_ir::values::{Int, Name, Value};
 
 use crate::value_side::{Step, StepError, ValueSide};
 /*@ use crate::value_side::{Asked, copies_are_the_term, side_terms_behave, terms_behave}; @*/
@@ -3011,6 +3011,129 @@ pub fn tables_gone_through(expr: &Expr) -> Vec<&Name> {
         pending.extend(current.parts());
     }
     tables
+}
+
+/// The tables a count on this side of a comparison goes through: of a set or a list, or a fold, so that it grows with
+/// the records a search holds.
+pub fn tables_counted(side: &Expr) -> Vec<&Name> {
+    let mut tables = Vec::new();
+    let mut pending = alloc::vec![side];
+    while let Some(current) = pending.pop() {
+        match current {
+            Expr::Unary(op, counted) => match op {
+                UnaryOp::Size | UnaryOp::Length => tables.extend(tables_gone_through(counted)),
+                UnaryOp::Not | UnaryOp::Negate | UnaryOp::Head | UnaryOp::Tail | UnaryOp::Keys | UnaryOp::PersonOf => {
+                    pending.extend(current.parts())
+                }
+            },
+            Expr::Fold { over, .. } => tables.extend(tables_gone_through(over)),
+            Expr::Literal(_)
+            | Expr::Bound(_)
+            | Expr::This
+            | Expr::Table(_)
+            | Expr::NextTable(_)
+            | Expr::Input(_)
+            | Expr::Context(_)
+            | Expr::CausedBy(_)
+            | Expr::CallerIs(_)
+            | Expr::AgentKindIs(_)
+            | Expr::Field { .. }
+            | Expr::Stamp { .. }
+            | Expr::Binary(..)
+            | Expr::Many(..)
+            | Expr::If { .. }
+            | Expr::MakeRecord(_)
+            | Expr::With { .. }
+            | Expr::MakeMap(_)
+            | Expr::Put { .. }
+            | Expr::Variant { .. }
+            | Expr::Match { .. }
+            | Expr::Bind { .. }
+            | Expr::Format { .. }
+            | Expr::CronNext { .. }
+            | Expr::Digest(_)
+            | Expr::Calendar { .. } => pending.extend(current.parts()),
+        }
+    }
+    tables
+}
+
+/// The whole number this expression is, if the spec writes it as one.
+fn literal_int(expr: &Expr) -> Option<&Int> {
+    match expr {
+        Expr::Literal(Value::Int(number)) => Some(number),
+        Expr::Literal(_)
+        | Expr::Bound(_)
+        | Expr::This
+        | Expr::Table(_)
+        | Expr::NextTable(_)
+        | Expr::Input(_)
+        | Expr::Context(_)
+        | Expr::CausedBy(_)
+        | Expr::CallerIs(_)
+        | Expr::AgentKindIs(_)
+        | Expr::Field { .. }
+        | Expr::Stamp { .. }
+        | Expr::Unary(..)
+        | Expr::Binary(..)
+        | Expr::Many(..)
+        | Expr::If { .. }
+        | Expr::MakeRecord(_)
+        | Expr::With { .. }
+        | Expr::MakeMap(_)
+        | Expr::Put { .. }
+        | Expr::Variant { .. }
+        | Expr::Match { .. }
+        | Expr::Bind { .. }
+        | Expr::Fold { .. }
+        | Expr::Format { .. }
+        | Expr::CronNext { .. }
+        | Expr::Digest(_)
+        | Expr::Calendar { .. } => None,
+    }
+}
+
+/// How many records of each type this expression takes to break, past what it names: a count of them it compares with
+/// a number takes one more than that number, on either side and under any comparison, up to what a search could reach,
+/// and a table it goes through N times at once takes N, one for each thing it can tell apart (S-VERIFY-04).
+pub fn records_it_takes(expr: &Expr) -> Vec<(&Name, usize)> {
+    let mut takes = Vec::new();
+    let mut pending = alloc::vec![expr];
+    while let Some(current) = pending.pop() {
+        if let Expr::Binary(
+            BinaryOp::Equal
+            | BinaryOp::NotEqual
+            | BinaryOp::Less
+            | BinaryOp::LessOrEqual
+            | BinaryOp::Greater
+            | BinaryOp::GreaterOrEqual,
+            one,
+            two,
+        ) = current
+        {
+            for (side, other) in [(one, two), (two, one)] {
+                let Some(number) = literal_int(other) else {
+                    continue;
+                };
+                let Ok(number) = number.to_decimal().parse::<usize>() else {
+                    continue;
+                };
+                let records = number.saturating_add(1);
+                if u64::try_from(records).is_ok_and(|records| records <= RECORDS_A_COUNT_TAKES.value().0) {
+                    for table in tables_counted(side) {
+                        takes.push((table, records));
+                    }
+                }
+            }
+        }
+        pending.extend(current.parts());
+    }
+    let gone_through = tables_gone_through(expr);
+    for table in &gone_through {
+        let times = gone_through.iter().filter(|other| *other == table).count();
+        takes.push((*table, times));
+    }
+    takes
 }
 
 /// The action of each intent and each message this action sends.
