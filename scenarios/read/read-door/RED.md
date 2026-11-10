@@ -27,3 +27,12 @@ scenario=a_read_is_decided_for_who_asks seed=1 commit=68ed0021e2d7d1165d47518619
 Again at a later merge, where main had changed shared files of the scenarios crate and, for read-door, this scenario's own file: the scenarios as they stand, over main's code with nothing of this work's under `crates/`.
 
 scenario=a_read_is_decided_for_who_asks seed=1 commit=9071e878aeaa5ece7d3caad0099a5ba283029a59 assertion=transition 359: pricer's peek at an entry heard Refused { reason: CouldNotRun { why: "NoSuchKey" } }
+
+## Red of a node that paces its grants by the cluster's clock
+
+`a_node_asks_its_grants_again_by_its_own_clock` ran on 4 seeds at the commit below through `ws-run`, on main's code with nothing taken out, and failed on an assertion on all 4. With a node's clock put back by half of `GRANTS_ASK_AGAIN` just after it asked, it asked again when the wait had passed on the cluster's clock, 5 seconds early on its own. The simulator's grants turn reads `elapsed_ms`, while a real node's following reads `Node::now_ms`.
+
+scenario=a_node_asks_its_grants_again_by_its_own_clock seed=0 commit=9e9fa2a67b0366bebee4eb246161272209cc81d7 assertion=transition 1060: node 1 asked its app's grants again 10000 ms after it last did on the cluster's clock, which is 5000 ms on its own, short of the 10000 ms it waits
+scenario=a_node_asks_its_grants_again_by_its_own_clock seed=1 commit=9e9fa2a67b0366bebee4eb246161272209cc81d7 assertion=transition 1026: node 1 asked its app's grants again 10000 ms after it last did on the cluster's clock, which is 5000 ms on its own, short of the 10000 ms it waits
+scenario=a_node_asks_its_grants_again_by_its_own_clock seed=2 commit=9e9fa2a67b0366bebee4eb246161272209cc81d7 assertion=transition 991: node 1 asked its app's grants again 10000 ms after it last did on the cluster's clock, which is 5000 ms on its own, short of the 10000 ms it waits
+scenario=a_node_asks_its_grants_again_by_its_own_clock seed=3 commit=9e9fa2a67b0366bebee4eb246161272209cc81d7 assertion=transition 926: node 1 asked its app's grants again 10000 ms after it last did on the cluster's clock, which is 5000 ms on its own, short of the 10000 ms it waits

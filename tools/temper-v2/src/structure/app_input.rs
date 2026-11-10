@@ -766,6 +766,8 @@ fn compile_to_mir(root: &Path, kernel: &[&Crate]) -> Result<Vec<(String, PathBuf
     }
     let out = build
         .env("RUSTC_WORKSPACE_WRAPPER", root.join(WITH_MIR))
+        .env("CARGO_TARGET_DIR", mir_target(&root))
+        .env_remove("CARGO_BUILD_BUILD_DIR")
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
@@ -2504,4 +2506,12 @@ fn names_function(path: &[String], function: &Function) -> bool {
     }
     let shorter = path.len().min(own.len());
     path[path.len() - shorter..] == own[own.len() - shorter..]
+}
+
+/// A build through `rustc-with-mir` writes MIR beside what it compiles, so it is a build with a compiler of its own:
+/// it goes to a directory of its own, never the target or build directory the other builds of this tree share, so
+/// it rebuilds nothing another check reads and nothing rebuilds what it reads.
+fn mir_target(root: &std::path::Path) -> std::path::PathBuf {
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), std::path::PathBuf::from);
+    root.join(target).join("mir")
 }

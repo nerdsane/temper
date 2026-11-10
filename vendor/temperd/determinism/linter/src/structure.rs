@@ -106,6 +106,15 @@ const THROUGH_IO: &[Rule] = &[
     NoSuppression,
     NoPanic,
 ];
+/// The crate of the one way out: as [`THROUGH_IO`], and it puts rustls's TLS on every https connection, by
+/// rustls's types and the certificate and name types rustls hands on (Sesh, decisions 138 item 7 and 143 item 12).
+const EGRESS: &[Rule] = &[
+    NoTests,
+    NoWorld(&[IO_FAILURE_KIND]),
+    ListedReach(&[IO_CRATE, "rustls", "rustls_pki_types"]),
+    NoSuppression,
+    NoPanic,
+];
 /// The same, for the install gate, whose binaries call its library.
 const ADMISSION: &[Rule] = &[
     NoTests,
@@ -151,6 +160,7 @@ const SERVE: &[Rule] = &[
     NoWorld(&[IO_FAILURE_KIND, "std::io::error::Error"]),
     ListedReach(&[
         IO_CRATE,
+        "temper_egress::authorities",
         "temper_egress::client::Client",
         "temper_egress::client::target::ParseRefused",
         "temper_egress::door",
@@ -179,10 +189,19 @@ const SIMULATOR: &[Rule] = &[
         "std::sync::poison::PoisonError",
     ]),
     ListedReach(&[
+        "elliptic_curve",
+        "hybrid_array",
+        "p256",
+        "primeorder",
+        "rcgen",
+        "rustls",
+        "rustls_pki_types",
+        "sec1",
+        "temper_egress::client::World",
+        "temper_io::net::CertificateRefused",
         "temper_io::net::NetError",
         "temper_io::net::Network",
         "temper_io::net::Pending",
-        "temper_io::net::Protection",
         "temper_io::net::Stream",
         "temper_sim",
         "temperd_dst",
@@ -214,6 +233,47 @@ const SIMULATOR: &[Rule] = &[
         "temperd_storage::node::Node",
         "temperd_storage::node::Notice",
         "temperd_timers::core::Timers",
+        "time::error::component_range::ComponentRange",
+        "time::offset_date_time::OffsetDateTime",
+        "typenum",
+        // Sesh, decision 143, 9: the runtime's and egress's own production code, which the simulator drives as a node
+        // does. None of them reads a clock, randomness, a file or the network.
+        // A node's settings as a value, which `Config::of_a_node` builds from arguments, and a constant.
+        "temperd_execution::Config",
+        "temperd_execution::READ_POINTER",
+        // A reading of the simulated node's clock, as `cluster.now_on(node)` hands it out. The `$` keeps `Now::sample`,
+        // the real clock's fallback, unlisted.
+        "temperd_ownership::Now$",
+        // Pure functions of names and keys, constants, and plain data types. `store::Response` is the answer to the
+        // `store::Operation` above, which the simulated bucket hands back: a door's listing reads its `Listed` page.
+        "temperd_ownership::store::Response",
+        "temperd_ownership::actor_prefix",
+        "temperd_ownership::Lease",
+        "temperd_ownership::Ownership",
+        "temperd_ownership::seam::adoption_key",
+        "temperd_ownership::seam::APP_MARK",
+        "temperd_ownership::seam::lease_state",
+        "temperd_ownership::seam::LeaseState",
+        // A key prefix, a parsed row, a page of rows, error types, and functions from names to keys.
+        "temperd_storage::db::GAVE_UP_PREFIX",
+        "temperd_storage::db::GiveUp",
+        "temperd_storage::db::Page",
+        "temperd_storage::failure",
+        "temperd_storage::names::image_of",
+        "temperd_storage::names::list_prefix",
+        "temperd_storage::names::parse_key",
+        "temperd_storage::names::seed_actor",
+        // A snapshot's bytes loaded into an in-memory SQLite, with no file, and its rows listed in key order: the same
+        // bytes give the same rows.
+        "temperd_storage::db::open_image",
+        "temperd_storage::db::image_kv",
+        "rusqlite::Connection",
+        // The real door and client, over the network the simulator hands them.
+        "temper_egress::door",
+        "temper_egress::client::Client$",
+        "temper_egress::client::Client::over",
+        "temper_egress::effects::DoorCall",
+        "temper_egress::effects::DoorCalling",
     ]),
 ];
 /// The scenarios, and what the simulator hands on to them.
@@ -243,6 +303,23 @@ const SCENARIOS: &[Rule] = &[
         "temperd_ownership::Process",
         "temperd_ownership::RequestId",
         "temperd_storage::node::IoId",
+        // Sesh, decision 143, 9. A test issuer's ES256 signing: keys from seed bytes and the nonce by RFC 6979, with no
+        // RNG, so the same seed gives the same signature. `typenum` and `hybrid_array` are type-level numbers and arrays.
+        "p256",
+        "ecdsa",
+        "signature",
+        "sec1",
+        "typenum",
+        "hybrid_array",
+        // A header's name, a constant.
+        "temper_egress::effects::KEY_HEADER",
+        // Error enums the simulator's and the host's rows already list.
+        "temper_io::net::NetError",
+        "temper_io::net::CertificateRefused",
+        "temperd_messaging::SendError",
+        // An enum and a page of rows, read by the host conformance kit's scenarios.
+        "temperd_ownership::seam::LeaseState",
+        "temperd_storage::db::Page",
     ]),
 ];
 /// The build's own tool.
@@ -259,12 +336,14 @@ static CRATES: &[(&str, &[Rule])] = &[
     ("temper-host", HOST),
     ("temper-api", KERNEL),
     ("temper-wasm", MODULE_HOST),
+    // Carved out of temper-wasm, with the same reach: what both engines share and what a module may import.
+    ("temper-module-engine", MODULE_HOST),
     ("temper-module-load", MODULE_LOAD),
     ("temper-policy", POLICY),
     ("temper-serve", SERVE),
     ("temper-admission", ADMISSION),
     ("temper-bundle", THROUGH_IO),
-    ("temper-egress", THROUGH_IO),
+    ("temper-egress", EGRESS),
     ("temper-io", KERNEL_WITH_IO),
     ("temper-sim", SIMULATOR),
     ("temper-scenarios", SCENARIOS),

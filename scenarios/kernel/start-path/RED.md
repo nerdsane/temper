@@ -2,6 +2,12 @@
 
 One start path that adds no move (S-CLUSTER-02), ready means recovered (S-CLUSTER-03) and failure that stays in its actor or app (S-TENANT-05), on the real machines through the simulator.
 
+## Red of finding 108
+
+`a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there` judged each answer by the cut of the node it asked. A call asked of a node lost for good is taken by the first node up, so on seed 1 it held node 2's cut against node 1's right answer. Here is that seed failing on main, through `ws-run`. The fix changes the scenario's own file and `starting.rs`, so this red can't join a green. The scenario counts for nothing until it has a red of its file as it now stands.
+
+scenario=a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there seed=1 commit=65caae3f9f93c9453b840f4c9d32e47eede6a68e assertion=transition 1043: node 2 is cut off from the bucket, so no listing of nothing-1 can have ended, and its door told a read Some(Absent { reflects: Reflects { actor: "nothing-1", position: None } })
+
 ## `a_failed_control_actor_fails_its_app` stays out, for its writer
 
 Its last version, whose last step is a caller's read of the control actor's pointer, is at `d534559a`, which this merge brings into main's history. It is not in `mod.rs` and its file is not in the tree. On main's code merged in at `d5d8a6eb`, with nothing taken out, it failed on 37 of seeds 0 to 198, in two shapes. The traces, from a build that printed each step and the control actor's stored files, show a correct machine can't pass either:
@@ -279,6 +285,13 @@ scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=804e7ea7420f6c9ceb3
 scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
 scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
 
+The scenario's count of actors is `UNHELD_ACTORS` after the lines above, where it was `ASKS`, which `46-limits` read as a second copy of `DEPLOY_ANSWER_ASKS`, so they stop counting. The commit below has that change, with `Sim::call`'s listing back to reading the bucket's keys for one commit. The scenario failed on the same 4 seeds the same way, through `ws-run`, and the next commit puts the listing's request back.
+
+scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=a9bc621d58926a4ee99081597f37e20b0f78d977 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=a9bc621d58926a4ee99081597f37e20b0f78d977 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=a9bc621d58926a4ee99081597f37e20b0f78d977 assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=a9bc621d58926a4ee99081597f37e20b0f78d977 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+
 ## Red of a door that reads the cluster's clock and not its node's
 
 `a_door_judges_by_its_nodes_own_clock` ran on 4 seeds at the commit below through `ws-run`, on main's code with R-7 in and nothing taken out, and failed on an assertion on all 4. The door let through a first move that every node's clock had put past its deadline, and the actor it started refused the move on its node's clock, but only once it had been claimed and had written files: `Sim::call` reads `elapsed_ms`, while a real node's door reads `Node::now_ms`, as a handler in the simulator reads its own node's clock.
@@ -301,3 +314,21 @@ scenario=a_door_judges_by_its_nodes_own_clock seed=0 commit=663fe99c17a129fd4b18
 scenario=a_door_judges_by_its_nodes_own_clock seed=1 commit=663fe99c17a129fd4b18178a04add9f4b708013b assertion=transition 566: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
 scenario=a_door_judges_by_its_nodes_own_clock seed=2 commit=663fe99c17a129fd4b18178a04add9f4b708013b assertion=transition 742: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
 scenario=a_door_judges_by_its_nodes_own_clock seed=3 commit=663fe99c17a129fd4b18178a04add9f4b708013b assertion=transition 564: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
+## Red of a door that gives up on one dropped ask
+
+`a_door_asks_a_dropped_listing_again` ran on 4 seeds at the commit below through `ws-run`, on main's code with nothing taken out, and failed on an assertion on all 4: the first door asked, with its first ask of the bucket dropped and no node down, told its caller `NeverRan(NoConnection)`, since `temperd_storage::names::Listing` ended a listing on its first failed page. The next commit asks a failed page again.
+
+scenario=a_door_asks_a_dropped_listing_again seed=0 commit=3c1ca9d625ffdcdaaab235fc2df0ea4c42269567 assertion=transition 54: dropped-read-0 was asked through node 1's door, whose first ask of the bucket was dropped, and with no node down its caller was told Some(NotAnswered { node: 1, call: 1, actor: "dropped-read-0", body: [114, 0, 0, 0, 0, 0, 0, 0, 5, 79, 114, 100, 101, 114, 0, 0, 0, 0, 0, 0, 0, 14, 100, 114, 111, 112, 112, 101, 100, 45, 114, 101, 97, 100, 45, 48, 1, 0, 0, 0, 0, 0, 0, 0, 7, 97, 103, 101, 110, 116, 45, 49, 1, 0, 0, 0, 0, 0, 0, 0, 8, 112, 101, 114, 115, 111, 110, 45, 49, 0], may_have_run: false, error: "NeverRan(NoConnection)", told: NeverRan(NoConnection) })
+scenario=a_door_asks_a_dropped_listing_again seed=1 commit=3c1ca9d625ffdcdaaab235fc2df0ea4c42269567 assertion=transition 54: dropped-read-0 was asked through node 1's door, whose first ask of the bucket was dropped, and with no node down its caller was told Some(NotAnswered { node: 1, call: 1, actor: "dropped-read-0", body: [114, 0, 0, 0, 0, 0, 0, 0, 5, 79, 114, 100, 101, 114, 0, 0, 0, 0, 0, 0, 0, 14, 100, 114, 111, 112, 112, 101, 100, 45, 114, 101, 97, 100, 45, 48, 1, 0, 0, 0, 0, 0, 0, 0, 7, 97, 103, 101, 110, 116, 45, 49, 1, 0, 0, 0, 0, 0, 0, 0, 8, 112, 101, 114, 115, 111, 110, 45, 49, 0], may_have_run: false, error: "NeverRan(NoConnection)", told: NeverRan(NoConnection) })
+scenario=a_door_asks_a_dropped_listing_again seed=2 commit=3c1ca9d625ffdcdaaab235fc2df0ea4c42269567 assertion=transition 56: dropped-read-0 was asked through node 1's door, whose first ask of the bucket was dropped, and with no node down its caller was told Some(NotAnswered { node: 1, call: 1, actor: "dropped-read-0", body: [114, 0, 0, 0, 0, 0, 0, 0, 5, 79, 114, 100, 101, 114, 0, 0, 0, 0, 0, 0, 0, 14, 100, 114, 111, 112, 112, 101, 100, 45, 114, 101, 97, 100, 45, 48, 1, 0, 0, 0, 0, 0, 0, 0, 7, 97, 103, 101, 110, 116, 45, 49, 1, 0, 0, 0, 0, 0, 0, 0, 8, 112, 101, 114, 115, 111, 110, 45, 49, 0], may_have_run: false, error: "NeverRan(NoConnection)", told: NeverRan(NoConnection) })
+scenario=a_door_asks_a_dropped_listing_again seed=3 commit=3c1ca9d625ffdcdaaab235fc2df0ea4c42269567 assertion=transition 54: dropped-read-0 was asked through node 1's door, whose first ask of the bucket was dropped, and with no node down its caller was told Some(NotAnswered { node: 1, call: 1, actor: "dropped-read-0", body: [114, 0, 0, 0, 0, 0, 0, 0, 5, 79, 114, 100, 101, 114, 0, 0, 0, 0, 0, 0, 0, 14, 100, 114, 111, 112, 112, 101, 100, 45, 114, 101, 97, 100, 45, 48, 1, 0, 0, 0, 0, 0, 0, 0, 7, 97, 103, 101, 110, 116, 45, 49, 1, 0, 0, 0, 0, 0, 0, 0, 8, 112, 101, 114, 115, 111, 110, 45, 49, 0], may_have_run: false, error: "NeverRan(NoConnection)", told: NeverRan(NoConnection) })
+
+## Red of a listing no drawn fault reaches, with its door asking a lost ask again
+
+`a_drawn_fault_reaches_a_doors_listing` changed with finding 114, since a door now asks a lost listing again: it asks 160 doors under losses at 4,000 in ten thousand, so that some listing loses every ask and some caller is still told a failure, and it holds as well that some door's ask was lost. It ran on 4 seeds at the commit below, where no drawn fault loses a door's ask of the bucket, and failed on an assertion on all 4. The commit after these lines puts that back.
+
+scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=05ede781814135916628b8ccd8e55afa0d4ca9ed assertion=transition 573: 160 doors listed under lost replies and no ask of theirs was lost, so no drawn fault reached a listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=05ede781814135916628b8ccd8e55afa0d4ca9ed assertion=transition 586: 160 doors listed under lost replies and no ask of theirs was lost, so no drawn fault reached a listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=05ede781814135916628b8ccd8e55afa0d4ca9ed assertion=transition 558: 160 doors listed under lost replies and no ask of theirs was lost, so no drawn fault reached a listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=05ede781814135916628b8ccd8e55afa0d4ca9ed assertion=transition 592: 160 doors listed under lost replies and no ask of theirs was lost, so no drawn fault reached a listing

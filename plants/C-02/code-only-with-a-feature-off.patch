@@ -3,24 +3,32 @@ why: every feature is on under the linter, so this function is out there and in 
 The map in it decides by hash order, unread.
 
 diff --git a/crates/temper-sim/Cargo.toml b/crates/temper-sim/Cargo.toml
-index 2c5a9cc..6f7d1c2 100644
+index 47c52aaf9..57db7b80d 100644
 --- a/crates/temper-sim/Cargo.toml
 +++ b/crates/temper-sim/Cargo.toml
-@@ -8,2 +8,5 @@ publish.workspace = true
+@@ -10,6 +10,9 @@ publish.workspace = true
+ name = "temper-seeds"
+ path = "src/bin/temper-seeds.rs"
  
 +[features]
 +audit = []
 +
  [dependencies]
+ temper-egress = { path = "../temper-egress" }
+ temper-io = { path = "../temper-io" }
 diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
-index b423363..a81e77f 100644
+index 8b075a55d..faf4f6c01 100644
 --- a/crates/temper-sim/src/lib.rs
 +++ b/crates/temper-sim/src/lib.rs
-@@ -15,2 +15,7 @@
+@@ -13,6 +13,11 @@
+ //! them to their terms without asking them, and keeps a record of what each really did.
+ #![forbid(unsafe_code)]
  
 +#[cfg(not(feature = "audit"))]
 +pub fn audit_read(m: &std::collections::HashMap<u64, u64>) -> Option<u64> {
 +    m.keys().next().copied()
 +}
 +
+ pub mod admission_seeds;
  pub mod assertions;
+ pub mod clients;

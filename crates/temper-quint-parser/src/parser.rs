@@ -38,7 +38,7 @@ use temper_ir::errors::LimitReached;
 use temper_ir::limits::{Below, Count, DepthLeft, QUINT_TOKENS_READ_AGAIN, RECURSION};
 
 use crate::error::{ParseError, ParseErrorKind, Wanted};
-use crate::lexer::{Group, OfTheFile, Token, TokenKind, read_tokens};
+use crate::lexer::{Group, OfTheFile, Token, TokenKind, in_range, read_tokens};
 /*@ use crate::lexer::{ends_with_its_end, file_reads_as, letters_refuse}; @*/
 /*@ use crate::syntax::location_at; @*/
 use crate::syntax::{
@@ -66,13 +66,49 @@ struct Refusal {
 
 impl Refusal {
     /// Is it the file's refusal whatever other readings there are?
-    fn is_final(&self) -> bool {
+    fn is_final(&self) -> bool /*@ named stands @*/
+    /*@ ensures stands == ends_every_reading(self.kind), @*/ {
         matches!(
             self.kind,
             ParseErrorKind::TooDeep(_) | ParseErrorKind::TooMuchReadingAgain(_)
         )
     }
 }
+
+/*@
+/// A refusal of this kind is the file's whatever other readings there are: nesting past its limit, or reading again
+/// past its limit.
+spec fn ends_every_reading(kind: ParseErrorKind) -> bool {
+    kind is TooDeep || kind is TooMuchReadingAgain
+}
+
+/// The furthest of these tokens into the file, or -1 if there are none.
+spec fn furthest_of(tokens: Seq<usize>) -> int
+    decreases tokens.len(),
+{
+    if tokens.len() == 0 {
+        -1
+    } else if tokens.last() as int > furthest_of(tokens.drop_last()) {
+        tokens.last() as int
+    } else {
+        furthest_of(tokens.drop_last())
+    }
+}
+
+/// One more token, and the furthest is the further of it and those before.
+proof fn furthest_with(tokens: Seq<usize>, token: usize)
+    ensures
+        furthest_of(tokens.push(token)) == (if token as int > furthest_of(tokens) {
+            token as int
+        } else {
+            furthest_of(tokens)
+        }),
+        furthest_of(Seq::<usize>::empty()) == -1,
+{
+    assert(tokens.push(token).drop_last() =~= tokens);
+    assert(tokens.push(token).last() == token);
+}
+@*/
 
 /*@ } @*/
 
@@ -115,16 +151,12 @@ pub(crate) trait Spelling<'text> {
     /// These bytes of the file.
     fn slice(&self, text: &'text str, start: usize, end: usize) -> &'text str;
     fn without_newline(&self, line: &'text str) -> &'text str;
-    fn starts_lower_case(&self, name: &str) -> bool;
     /// The text between a string's quotes.
     fn inside_quotes(&self, quoted: &'text str) -> &'text str;
     /// A hexadecimal integer's digits, if this is one.
     fn hexadecimal_digits(&self, written: &'text str) -> Option<&'text str>;
-    /// What `t._1` means by its name: `_1` to `_99`, with no leading zero.
-    fn tuple_item(&self, name: &str) -> Option<u32>;
     /// Whatever comes at or after this token is decided afresh.
     fn forget_taken_from(&self, taken: &mut BTreeMap<usize, usize>, from: usize);
-    fn holds_two(&self, arguments: &[Type<'text>]) -> bool;
     /// The token of the first type variable these parameters don't declare, if one is.
     fn first_unbound(&self, parameters: &[Name<'text>], variables: &[(Name<'text>, usize)]) -> Option<usize>;
     /// Whether so many tokens read, of a file of so many, is past the limit on reading again.
@@ -298,6 +330,78 @@ fn infix(kind: TokenKind) -> Option<(BinaryOperator, Binding, Binding)> /*@ name
         return Some((BinaryOperator::Pair, Binding::Pair, Binding::Implies));
     }
     None
+}
+
+/*@
+/// What `t._n` names by its name: `_1` to `_99`, with no leading zero, and no item for any other name.
+spec fn tuple_number(word: Seq<u8>) -> Option<u32> {
+    if word.len() == 2 && word[0] == b'_' && b'1' <= word[1] <= b'9' {
+        Some((word[1] - b'0') as u32)
+    } else if word.len() == 3 && word[0] == b'_' && b'1' <= word[1] <= b'9' && b'0' <= word[2] <= b'9' {
+        Some(((word[1] - b'0') * 10 + (word[2] - b'0')) as u32)
+    } else {
+        None
+    }
+}
+
+/// These bytes of the file, if they are in it.
+spec fn word_at(bytes: Seq<u8>, start: int, end: int) -> Option<Seq<u8>> {
+    if 0 <= start <= end <= bytes.len() { Some(bytes.subrange(start, end)) } else { None }
+}
+@*/
+
+/// What `t._n` names by the name at these bytes of the file: `_1` to `_99`, with no leading zero. Bytes outside the
+/// file are no name, and name no item.
+fn tuple_item(bytes: &[u8], start: usize, end: usize) -> Option<u32> /*@ named item @*/
+/*@
+    ensures
+        item == match word_at(bytes@, start as int, end as int) {
+            Some(word) => tuple_number(word),
+            None => None,
+        },
+@*/
+{
+    if start > end || end > bytes.len() {
+        return None;
+    }
+    let length = end.wrapping_sub(start);
+    if length != 2 && length != 3 {
+        return None;
+    }
+    /*@ proof { let word = bytes@.subrange(start as int, end as int); assert(word[0] == bytes@[start as int]); assert(word[1] == bytes@[start + 1]); if length == 3 { assert(word[2] == bytes@[start + 2]); } } @*/
+    let mark = bytes[start];
+    let first = bytes[start.wrapping_add(1)];
+    if mark != b'_' || !in_range(first, b'1', b'9') {
+        return None;
+    }
+    let first = u32::from(first.wrapping_sub(b'0'));
+    if length == 2 {
+        return Some(first);
+    }
+    let ones = bytes[start.wrapping_add(2)];
+    if !in_range(ones, b'0', b'9') {
+        return None;
+    }
+    Some(first.wrapping_mul(10).wrapping_add(u32::from(ones.wrapping_sub(b'0'))))
+}
+
+/// Does the name at these bytes of the file start with a lower-case letter? Bytes outside the file are no name, and
+/// start with none.
+fn starts_lower_case(bytes: &[u8], start: usize, end: usize) -> bool /*@ named lower @*/
+/*@
+    ensures
+        lower == match word_at(bytes@, start as int, end as int) {
+            Some(word) => word.len() > 0 && b'a' <= word[0] <= b'z',
+            None => false,
+        },
+@*/
+{
+    if start >= end || end > bytes.len() {
+        /*@ proof { if start == end && end <= bytes@.len() { assert(bytes@.subrange(start as int, end as int).len() == 0); } } @*/
+        return false;
+    }
+    /*@ proof { assert(bytes@.subrange(start as int, end as int)[0] == bytes@[start as int]); } @*/
+    in_range(bytes[start], b'a', b'z')
 }
 
 /// The token after this one. A token's index can't reach `usize::MAX`: it indexes a list in memory.
@@ -483,6 +587,10 @@ struct Parser<'text, S> {
     faults: Vec<Refusal>,
     /// The dead end furthest into the file, which is the one to tell the author of.
     furthest: Option<Refusal>,
+    /*@
+    /// The token of every dead end a reading has come to and read again from, in the order they came.
+    dead_ends: Ghost<Seq<usize>>,
+    @*/
     /// The type variables the current declaration's types have named, each with its token.
     type_variables: Vec<(Name<'text>, usize)>,
     /// All the levels nesting may spend from the top of a declaration.
@@ -498,6 +606,15 @@ impl<'text, S> Parser<'text, S> {
     spec fn well(self) -> bool {
         &&& ends_with_its_end(self.tokens@)
         &&& self.tokens@.len() <= usize::MAX
+        &&& self.furthest_is_kept()
+    }
+
+    /// The furthest dead end kept is the furthest of those come to.
+    spec fn furthest_is_kept(self) -> bool {
+        match self.furthest {
+            Some(furthest) => furthest.token == furthest_of(self.dead_ends@),
+            None => self.dead_ends@.len() == 0,
+        }
     }
 
     /// The kind of the token at this index: past the last one, that token's.
@@ -584,6 +701,7 @@ fn parse_with<'text, S: Spelling<'text>>(
         taken: BTreeMap::new(),
         faults: Vec::new(),
         furthest: None,
+        /*@ dead_ends: Ghost(Seq::empty()), @*/
         type_variables: Vec::new(),
         top,
         readings_left: spelling.readings_allowed(),
@@ -802,7 +920,25 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
 
     /// The refusal to tell of this dead end: where the readings got furthest, or a fault of the last one if
     /// that comes first, as the author reads the file.
-    fn reported(&self, dead: Refusal) -> Refusal {
+    fn reported(&self, dead: Refusal) -> Refusal /*@ named told @*/
+    /*@
+        requires
+            self.well(),
+        ensures
+            ends_every_reading(dead.kind) ==> told == dead,
+            !ends_every_reading(dead.kind) ==> told.token == ({
+                let furthest = if furthest_of(self.dead_ends@) > dead.token as int {
+                    furthest_of(self.dead_ends@)
+                } else {
+                    dead.token as int
+                };
+                if self.faults@.len() > 0 && (self.faults@[0].token as int) < furthest {
+                    self.faults@[0].token as int
+                } else {
+                    furthest
+                }
+            }),
+    @*/ {
         if dead.is_final() {
             return dead;
         }
@@ -819,7 +955,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
     /// Takes the next reading of the latest decision since `since` that has one left, and says at which token. A
     /// decision with none left is forgotten, so this ends.
     fn next_reading(&mut self, since: usize) -> Option<usize>
-/*@ ensures final(self).tokens@ == old(self).tokens@, final(self).position == old(self).position, final(self).readings_left == old(self).readings_left, @*/
+/*@ ensures final(self).tokens@ == old(self).tokens@, final(self).position == old(self).position, final(self).readings_left == old(self).readings_left, final(self).furthest == old(self).furthest, final(self).dead_ends == old(self).dead_ends, @*/
     {
         loop
         /*@
@@ -827,6 +963,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 self.tokens@ == old(self).tokens@,
                 self.position == old(self).position,
                 self.readings_left == old(self).readings_left,
+                self.furthest == old(self).furthest,
+                self.dead_ends == old(self).dead_ends,
             decreases
                 self.decisions@.len(),
         @*/
@@ -847,7 +985,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
 
     /// Forgets the decisions from here on, which are met again as it reads.
     fn forget_decisions_from(&mut self, position: usize)
-    /*@ ensures final(self).tokens@ == old(self).tokens@, final(self).position == old(self).position, final(self).readings_left == old(self).readings_left, @*/
+    /*@ ensures final(self).tokens@ == old(self).tokens@, final(self).position == old(self).position, final(self).readings_left == old(self).readings_left, final(self).furthest == old(self).furthest, final(self).dead_ends == old(self).dead_ends, @*/
     {
         loop
         /*@
@@ -855,6 +993,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 self.tokens@ == old(self).tokens@,
                 self.position == old(self).position,
                 self.readings_left == old(self).readings_left,
+                self.furthest == old(self).furthest,
+                self.dead_ends == old(self).dead_ends,
             decreases
                 self.decisions@.len(),
         @*/
@@ -902,6 +1042,15 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         if further {
             self.furthest = Some(dead);
         }
+        /*@ let ghost before = self.dead_ends@; @*/
+        /*@ self.dead_ends = Ghost(self.dead_ends@.push(dead.token)); @*/
+        /*@
+        proof {
+            furthest_with(before, dead.token);
+            assert(self.dead_ends@ == before.push(dead.token));
+            assert(self.furthest_is_kept());
+        }
+        @*/
         let Some(at) = self.next_reading(since) else {
             return Err(dead);
         };
@@ -1419,7 +1568,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
     /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/
     {
         let last = name.last();
-        if self.spelling.starts_lower_case(last.text) {
+        if starts_lower_case(self.text.as_bytes(), last.span.start, last.span.end) {
             self.fault(last_token, ParseErrorKind::LowerCaseTypeName);
         }
     }
@@ -1642,7 +1791,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         Some(plain) => plain.text == "Map",
                         None => false,
                     };
-                    if is_map && self.spelling.holds_two(arguments.as_slice()) {
+                    if is_map && arguments.len() == 2 {
                         self.fault(first_token, ParseErrorKind::MapTypeApplication);
                     }
                     let element = if is_collection && arguments.len() == 1 {
@@ -2112,7 +2261,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     }
                 } else {
                     let item = match name.as_plain() {
-                        Some(plain) => self.spelling.tuple_item(plain.text),
+                        Some(plain) => tuple_item(self.text.as_bytes(), plain.span.start, plain.span.end),
                         None => None,
                     };
                     match item {
@@ -2703,10 +2852,6 @@ impl<'text> Spelling<'text> for OfTheFile {
         line.strip_suffix('\n').unwrap_or(line)
     }
 
-    fn starts_lower_case(&self, name: &str) -> bool {
-        name.starts_with(|c: char| c.is_ascii_lowercase())
-    }
-
     fn inside_quotes(&self, quoted: &'text str) -> &'text str {
         let inside = quoted.strip_prefix('"').and_then(|rest| rest.strip_suffix('"'));
         inside.unwrap_or_default()
@@ -2716,21 +2861,8 @@ impl<'text> Spelling<'text> for OfTheFile {
         written.strip_prefix("0x")
     }
 
-    fn tuple_item(&self, name: &str) -> Option<u32> {
-        let digit = |byte: u8| char::from(byte).to_digit(10);
-        match name.as_bytes() {
-            [b'_', ones @ b'1'..=b'9'] => digit(*ones),
-            [b'_', tens @ b'1'..=b'9', ones @ b'0'..=b'9'] => digit(*tens)?.checked_mul(10)?.checked_add(digit(*ones)?),
-            _ => None,
-        }
-    }
-
     fn forget_taken_from(&self, taken: &mut BTreeMap<usize, usize>, from: usize) {
         taken.split_off(&from);
-    }
-
-    fn holds_two(&self, arguments: &[Type<'text>]) -> bool {
-        matches!(arguments, [_, _])
     }
 
     fn first_unbound(&self, parameters: &[Name<'text>], variables: &[(Name<'text>, usize)]) -> Option<usize> {

@@ -127,10 +127,16 @@ impl LogRule for WhatItsArmingStored {
 
 type Run = Script<Books, WhatItsArmingStored>;
 
+/// A request of the script, with a W3C trace context of its own, which is the one form of one a commit holds and a fire
+/// carries on.
 fn asked(run: &mut Run, action: &str, keys: Vec<(&str, Value)>) -> MoveRequest {
     run.eyes.rule.next_key += 1;
     let key = format!("script-{}", run.eyes.rule.next_key);
-    move_of(action, ACCOUNT, &key, keys)
+    let digest = temper_ir::hash::sha256(key.as_bytes()).hex();
+    MoveRequest {
+        trace_context: format!("00-{}-{}-01", &digest[..32], &digest[32..48]).into_bytes(),
+        ..move_of(action, ACCOUNT, &key, keys)
+    }
 }
 
 /// Time passes until the timer armed at this position has fired, and that fire comes back.

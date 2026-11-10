@@ -49,13 +49,15 @@ const STAMP_ROOM: usize = 146;
 /// search path that finds its pinned tools), the store it journals to and the tools it runs, and the two ways it
 /// shares work among threads, `at_once` for rechecking stored proofs and `shared` for a search's working, each of
 /// which gives the same answer whatever the threads do (Sesh, decision 143, item 3).
-const ADMISSION_MAY_NAME: [&str; 12] = [
+const ADMISSION_MAY_NAME: [&str; 13] = [
     "arguments",
     "at_once",
     "find_on_path",
     "make_directories",
     "read_bytes",
     "run_with_input",
+    // Verus's driver, with the two settings Sesh allowed it (decision 120: "yes, let Verus have those two settings").
+    "run_verus_driver",
     "say",
     "shared",
     "write_durably",
@@ -63,16 +65,17 @@ const ADMISSION_MAY_NAME: [&str; 12] = [
     "Finished",
     "IoFailure",
 ];
-/// How admission reads a whole file, and what alone may call it, once each: the program's `run`, for the
-/// bundle it was told of, and the library's `tool_lock::compare`, for a tool the lock pins. Any other read is
-/// a settings file, whatever path it was handed, and a setting is what admission must not have.
+/// How admission reads a whole file, and what alone may call it: the program's `run`, for the bundle it was told of and
+/// the stand-in reviewer's list if its command line names one (decision 143, item 10), and the library's
+/// `tool_lock::compare`, once, for a tool the lock pins. Any other read is a settings file, whatever path it was handed,
+/// and a setting is what admission must not have.
 const READS_A_FILE: &str = "temper_io::read_bytes";
 const PROGRAM_READS_IN: &str = "run";
 const LIBRARY_READS_IN: &str = "tool_lock::compare";
 /// How admission runs a program, and the lock, whose literals name each tool it may be. A run hands it the field
 /// of `tools` named for its tool, so what runs is a path the lock can be compared with. Anything else, a name
 /// the search path finds or a path from elsewhere, is a tool nothing compared, and a verdict would rest on it.
-const RUNS_A_PROGRAM: &str = "temper_io::run_with_input";
+const RUNS_A_PROGRAM: [&str; 2] = ["temper_io::run_with_input", "temper_io::run_verus_driver"];
 const THE_LOCK: &str = "tool_lock::LOCK";
 /// What else runs a program, which admission's code may not name: of this, a program takes only its exit code.
 const STD_PROCESS: &str = "std::process";
@@ -112,8 +115,9 @@ const MACHINE_ALLOWED: [&str; 13] = [
 /// The only function that reads a variable, and the only variable it may read.
 const READS_THE_PATH: &str = "find_on_path";
 const THE_PATH: &str = "\"PATH\"";
-/// What the admission program may be told.
-const FLAGS: [&str; 2] = ["--bundle", "--store"];
+/// What the admission program may be told. On an operator's own machine, a file outside every repo may also name the
+/// sources the stand-in reviewer passes, by their hashes (Sesh, decision 143, item 10: "all yes"), with no default.
+const FLAGS: [&str; 3] = ["--bundle", "--store", "--stand-in-passes"];
 /// Crates the serving binary must not link, beside the `no-serve` group in `checks/crates.txt`: admission
 /// itself, the verifier, and the skin only the verifier's loader calls.
 const NOT_IN_SERVE: [&str; 4] = [ADMISSION, "temper-check", "temper-quint", "temper-quint-parser"];
@@ -309,7 +313,7 @@ fn dump(root: &Path, built: &Path, package: &str, target: &[&str]) -> Result<Dum
                 if recent[0].starts_with("span:") && recent[1] == "res: Def(" {
                     let names = found.mentions.entry(owner.clone()).or_default();
                     *names.entry(path.clone()).or_default() += 1;
-                    if path == RUNS_A_PROGRAM {
+                    if RUNS_A_PROGRAM.contains(&path.as_str()) {
                         let program = tools_field(lines.get(at + 1..).unwrap_or_default());
                         found.tool_runs.entry(owner.clone()).or_default().push(program);
                     }
@@ -339,8 +343,8 @@ fn beyond(who: &str, dump: &Dump, allowed: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// What in this code reads a file, past the one read in the one function that may. An import reads nothing.
-fn reads_elsewhere(who: &str, dump: &Dump, only_in: &str) -> Vec<String> {
+/// What in this code reads a file, past the reads the one function that may makes. An import reads nothing.
+fn reads_elsewhere(who: &str, dump: &Dump, (only_in, may_read): (&str, usize)) -> Vec<String> {
     let reading = dump.names.iter().filter(|(_, names)| names.contains(READS_A_FILE));
     let elsewhere = reading.map(|(owner, _)| owner).filter(|owner| {
         let last = owner.rsplit("::").next().unwrap_or(owner);
@@ -350,8 +354,10 @@ fn reads_elsewhere(who: &str, dump: &Dump, only_in: &str) -> Vec<String> {
         .map(|owner| format!("{who} reads a file in {owner}, and only {only_in} may, for what it was told of"))
         .collect();
     let reads = dump.mentions_of(only_in, READS_A_FILE);
-    if reads != 1 {
-        broken.push(format!("{who} names the file read {reads} times in {only_in}, which may read one thing"));
+    if reads != may_read {
+        broken.push(format!(
+            "{who} names the file read {reads} times in {only_in}, which may read {may_read}"
+        ));
     }
     broken
 }
@@ -530,8 +536,9 @@ fn no_modes(built: &Path) -> Result<Vec<String>> {
     let program = dump(&root, built, ADMISSION, &["--bin", ADMISSION])?;
     let locked = library.literals.get(THE_LOCK).cloned().unwrap_or_default();
     let targets = [
-        ("admission's library", &library, LIBRARY_READS_IN),
-        ("admission's program", &program, PROGRAM_READS_IN),
+        ("admission's library", &library, (LIBRARY_READS_IN, 1)),
+        // The bundle, and the stand-in's list when one is named (decision 143, item 10).
+        ("admission's program", &program, (PROGRAM_READS_IN, 2)),
     ];
     for (who, code, reads_in) in targets {
         broken.extend(beyond(who, code, &ADMISSION_MAY_NAME));
@@ -826,6 +833,11 @@ fn pinned_tools() -> Option<Vec<(&'static str, PathBuf)>> {
             )?,
         ),
         ("z3", first_file(vec![solvers.join("z3"), small_checker.join("z3/z3")], "z3")?),
+        // Built by `tools/module-compile/pinned.sh` and put beside the solvers on each machine (decision 118).
+        (
+            "module_compile",
+            first_file(vec![solvers.join("module_compile")], "module_compile")?,
+        ),
         (
             "verus",
             first_file(vec![home.join("opt").join(verus), home.join(".local/opt").join(verus)], "verus")?,
@@ -864,11 +876,21 @@ fn another_source(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-fn link_tools(tools: &[(&str, PathBuf)], directory: &Path) -> Result<()> {
+/// Links each tool into a directory, and gives the search path that finds them: that directory, and then the one the
+/// pinned Verus is in, since admission runs Verus's driver and its solver from beside the Verus it finds (decision 120),
+/// and Verus's z3 is pinned apart from the solver's, so the two can't share one directory.
+fn link_tools(tools: &[(&str, PathBuf)], directory: &Path) -> Result<PathBuf> {
+    let mut search = vec![directory.to_path_buf()];
     for (name, path) in tools {
+        if *name == "verus" {
+            search.extend(path.parent().map(Path::to_path_buf));
+            continue;
+        }
         std::os::unix::fs::symlink(path, directory.join(name)).map_err(|e| format!("{name}: {e}"))?;
     }
-    Ok(())
+    env::join_paths(search)
+        .map(PathBuf::from)
+        .map_err(|e| format!("a search path: {e}"))
 }
 
 /// The real program, on anything it could be told and every search path that should stop it, and then, with
@@ -943,13 +965,13 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
     for (replaced, real) in &tools {
         let swapped = new_dir(work.join(format!("swapped-{replaced}")))?;
         let others: Vec<(&str, PathBuf)> = tools.iter().filter(|(name, _)| name != replaced).cloned().collect();
-        link_tools(&others, &swapped)?;
+        let search = link_tools(&others, &swapped)?;
         if *replaced == SEEDS {
             another_source(real, &swapped.join(replaced))?;
         } else {
             another_build(Some(real), &swapped.join(replaced))?;
         }
-        let run = admission(&program, &told_right, &swapped, &[], &work)?;
+        let run = admission(&program, &told_right, &search, &[], &work)?;
         if !run.stopped_naming(replaced) {
             broken.push(format!(
                 "admission with another build of {replaced} did not stop and name it: {}",
@@ -963,7 +985,7 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
 
     // The pinned tools. What it writes depends on nothing else.
     let pinned = new_dir(work.join("pinned"))?;
-    link_tools(&tools, &pinned)?;
+    let pinned = link_tools(&tools, &pinned)?;
     let run = admission(&program, &told_right, &pinned, &[], &work)?;
     if run.said.contains("will not run") {
         return Err(format!("admission would not run with what this machine holds: {}", run.said.trim()));
@@ -1017,7 +1039,7 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
     ];
     // The same builds found somewhere else on the search path are the same tools.
     let pinned_elsewhere = new_dir(work.join("pinned-elsewhere"))?;
-    link_tools(&tools, &pinned_elsewhere)?;
+    let pinned_elsewhere = link_tools(&tools, &pinned_elsewhere)?;
     // The same bytes under another name too, since a verdict rests on what a bundle holds and not on where.
     let moved = elsewhere.join("the-same-bytes.qnt");
     fs::copy(&bundle, &moved).map_err(|e| format!("{}: {e}", moved.display()))?;
@@ -1090,10 +1112,15 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
     for (wrong, why) in [
         (VACUITY_NOT_RUN, "a record naming the vacuity and seed checks as not run"),
         (STEP_NOT_RUN_BUT_VACUITY, "a record naming another step as not run"),
+        (NO_MODULES_SEEDS_NOT_RUN, "a module-free record naming its seed checks as not run for modules it has not got"),
+        (MODULES_NO_REASON, "a record with modules naming its seed checks as not run with no reason"),
     ] {
         if admitting_record_is_right(wrong).is_none() {
             return Err(format!("this check passes {why}, so it reads nothing"));
         }
+    }
+    if let Some(why) = admitting_record_is_right(MODULES_SEEDS_NOT_RUN) {
+        return Err(format!("this check refuses a record with modules that decision 151 admits: it {why}"));
     }
     if run.succeeded
         && let Some(why) = admitting_record_is_right(&record)
@@ -1116,10 +1143,24 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
 /// Two records an admitting run must not write, for this check to try itself on.
 const VACUITY_NOT_RUN: &str = "step-not-run the vacuity and seed checks\n";
 const STEP_NOT_RUN_BUT_VACUITY: &str = "step-not-run the evolution check against stored records\n";
+/// The basis line of a bundle with modules admitted with its seed checks not run, as admission's gate writes it.
+const SEEDS_NOT_RUN_ON_MODULES: &str = "bound seed checks not run: this app has modules";
+/// A record with modules that may be admitted so, and two without modules that may not, though they say the same.
+const MODULES_SEEDS_NOT_RUN: &str = "module doubles 00\nbound seed checks not run: this app has modules\nstep-not-run the vacuity and seed checks\n";
+const NO_MODULES_SEEDS_NOT_RUN: &str = "bound seed checks not run: this app has modules\nstep-not-run the vacuity and seed checks\n";
+const MODULES_NO_REASON: &str = "module doubles 00\nstep-not-run the vacuity and seed checks\n";
 
 /// What is wrong with the record of a run that admitted a bundle, if anything: it names a step not run.
+/// The one step a bundle with modules may be admitted without, and what its basis says of it then (Sesh, decision 151: "A
+/// yes"): its seed checks, until module answers reach the seed program. A bundle without modules has no such allowance.
 fn admitting_record_is_right(record: &str) -> Option<String> {
-    let not_run: Vec<&str> = record.lines().filter(|line| line.starts_with("step-not-run ")).collect();
+    let has_modules = record.lines().any(|line| line.starts_with("module "));
+    let says_why = record.lines().any(|line| line == SEEDS_NOT_RUN_ON_MODULES);
+    let not_run: Vec<&str> = record
+        .lines()
+        .filter(|line| line.starts_with("step-not-run "))
+        .filter(|line| !(has_modules && says_why && *line == VACUITY_NOT_RUN.trim_end()))
+        .collect();
     if !not_run.is_empty() {
         return Some(format!("names a step not run ({})", not_run.join("; ")));
     }

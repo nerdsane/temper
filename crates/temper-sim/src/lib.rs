@@ -17,6 +17,7 @@ pub mod admission_seeds;
 pub mod assertions;
 pub mod clients;
 pub mod conformance;
+pub mod doorway;
 mod node_work;
 pub mod outside;
 pub mod protocol;
@@ -1296,6 +1297,10 @@ pub struct Sim<M: MakesMachine> {
     next_call: u64,
     /// How many requests of the bucket the nodes' doors have made.
     door_asks: u64,
+    /// A scenario has said the next ask of the bucket a door makes is dropped on its way.
+    drop_a_doors_next_ask: bool,
+    /// How many of the doors' asks of the bucket were dropped on their way, or had their answer lost.
+    door_asks_lost: u64,
     /// Each caller's message still out, by its call number.
     calls: BTreeMap<u64, Request>,
     /// What each message Execution knows by a name holds, by the process that named it and the actor it is
@@ -1461,6 +1466,8 @@ impl<M: MakesMachine> Sim<M> {
             transitions: 0,
             next_call: 0,
             door_asks: 0,
+            drop_a_doors_next_ask: false,
+            door_asks_lost: 0,
             calls: BTreeMap::new(),
             bodies: BTreeMap::new(),
             tickets: BTreeMap::new(),
@@ -1721,7 +1728,11 @@ impl<M: MakesMachine> Sim<M> {
     /// whatever the seed does to a request it does to a listing. A real node keeps which actors it has seen a file of, to
     /// pay for no second listing, and this lists every time, which only costs more. A caller of a node that is down hears
     /// what a connection refused says, and so does one whose node died with its listing out.
-    pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
+    ///
+    /// Says whose door took the call. That is the node asked, unless it is lost for good and a node is up: then the
+    /// first node up takes it, as a caller whose node's machine is gone asks another, and what the caller hears is that
+    /// node's door's.
+    pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<u64, Failure> {
         let up = self.up().first().copied();
         let lost = self.gone.contains(&from) || self.options.stay_dead.contains(&from);
         let from = up.filter(|_| lost).unwrap_or(from);
@@ -1731,15 +1742,12 @@ impl<M: MakesMachine> Sim<M> {
         let name = runtime_name(actor);
         let has_files = self.door_lists(from, &name, scenario)?;
         // The door reads its node's own clock, as a real node's reads `Node::now_ms` and a handler here reads its node's.
-        let now_ms = self
-            .cluster
-            .now_on(from)
-            .map_or_else(|| self.cluster.elapsed_ms(), |now| now.wall_ms);
+        let now_ms = self.wall_on(from);
         let on_board = |key: &[u8]| self.cluster.board_get(from, key);
         // The door is the node's, so what it decides under is what that life of the node was started with.
         let given = self.cluster.given_of(from);
         let told = match at_the_door::<M>(given.as_ref(), mint_running(&name), (has_files, on_board), body, now_ms) {
-            AtTheDoor::ToTheActor => return self.send(from, actor, body, scenario),
+            AtTheDoor::ToTheActor => return self.send(from, actor, body, scenario).map(|()| from),
             AtTheDoor::Answered(reply) => Ok(reply),
             AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
             AtTheDoor::Unreadable(why) => Err(SendError::Handler(why.0)),
@@ -1766,7 +1774,8 @@ impl<M: MakesMachine> Sim<M> {
         // No holder ran, so this is no reply of one for the assertion library to judge: only its caller hears it.
         self.trace.absorb(&event);
         let said = scenario.heard(&event, &self.world());
-        said.map_err(|message| self.failure(message))
+        said.map_err(|message| self.failure(message))?;
+        Ok(from)
     }
 
     /// What this node's door finds of this actor's files, each page a real request of the bucket while the seed's schedule
@@ -1787,7 +1796,7 @@ impl<M: MakesMachine> Sim<M> {
         let actor = actor.to_owned();
         self.take(Step::ListFiles { node, sequence, actor }, scenario)?;
         let id = IoId::Door(RequestId { process, sequence });
-        if self.options.listings_fail {
+        if self.options.listings_fail || std::mem::take(&mut self.drop_a_doors_next_ask) {
             self.take(Step::Drop(id), scenario)?;
         }
         for _ in 0..DRIVE_STEPS {
@@ -1797,6 +1806,11 @@ impl<M: MakesMachine> Sim<M> {
             let engine = self.cluster.engine(node);
             if !engine.is_some_and(|engine| engine.node().process() == process) {
                 return Ok(None);
+            }
+            // A scenario that says each listing fails drops each ask of it, the door's asks again too.
+            if self.options.listings_fail && self.cluster.unanswered(id) {
+                self.take(Step::Drop(id), scenario)?;
+                continue;
             }
             self.scheduled_step(scenario)?;
         }
@@ -1829,6 +1843,24 @@ impl<M: MakesMachine> Sim<M> {
     #[must_use]
     pub const fn listings_fail(&self) -> bool {
         self.options.listings_fail
+    }
+
+    /// The next ask of the bucket a door makes is dropped on its way, as one request a fault drew would be, and no other.
+    pub const fn drop_a_doors_next_ask(&mut self) {
+        self.drop_a_doors_next_ask = true;
+    }
+
+    /// How many of the doors' asks of the bucket were dropped on their way, or had their answer lost, by a fault drawn or
+    /// a scenario's word.
+    #[must_use]
+    pub const fn door_asks_lost(&self) -> u64 {
+        self.door_asks_lost
+    }
+
+    /// How many times a node has gone down in this run, by a crash, a power loss or its loss for good.
+    #[must_use]
+    pub const fn deaths(&self) -> u64 {
+        self.deaths
     }
 
     /// Take one step exactly as written, a bare actor's name in it as the runtime holds that actor.
@@ -2036,6 +2068,18 @@ impl<M: MakesMachine> Sim<M> {
     #[must_use]
     pub fn module_runs(&self) -> Vec<ModuleRun> {
         self.outside_work.runs()
+    }
+
+    /// The seed this run was started with.
+    #[must_use]
+    pub const fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    /// What a deployment's supervisor does while a caller waits: it brings back what is down and replaces what has
+    /// stopped, as [`Self::pass`] has it do on the seam.
+    pub fn supervise_now(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        self.supervise(scenario)
     }
 
     /// The hash of every step and everything every node said.
@@ -3059,6 +3103,9 @@ impl<M: MakesMachine> Sim<M> {
         if self.crosses(&step) {
             return Err(self.failure(format!("{step:?} crossed a partition")));
         }
+        if let Step::Drop(IoId::Door(_)) | Step::Lose(IoId::Door(_)) = &step {
+            self.door_asks_lost += 1;
+        }
         self.watch_before(&step).map_err(|message| self.failure(message))?;
         let seen = step.clone();
         // A node the roll stops at its turn is no fault's doing.
@@ -3132,13 +3179,14 @@ impl<M: MakesMachine> Sim<M> {
         went
     }
     fn a_start_turn_on_each_node(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
-        let now_ms = self.cluster.elapsed_ms();
         for (node, reply) in std::mem::take(&mut self.start_replies) {
+            let now_ms = self.wall_on(node);
             if let Some(starts) = self.starts.get_mut(&node) {
                 starts.heard(reply.as_deref(), now_ms);
             }
         }
         for node in self.admitting() {
+            let now_ms = self.wall_on(node);
             let ask = self.starts.get_mut(&node).and_then(|starts| starts.next_ask(now_ms));
             let Some(body) = ask else {
                 continue;
@@ -3205,6 +3253,14 @@ impl<M: MakesMachine> Sim<M> {
         }
         self.cluster.start_node_with(node, Arc::new(held));
     }
+    /// This node's own wall clock, skewed as its machine's is, which what a real node runs reads as `Node::now_ms`: its
+    /// door, its start's asks and its following of grants. A node with no process has none, and the cluster's stands in.
+    fn wall_on(&self, node: u64) -> u64 {
+        self.cluster
+            .now_on(node)
+            .map_or_else(|| self.cluster.elapsed_ms(), |now| now.wall_ms)
+    }
+
     /// Each node's turn at following its apps' grants, by the same steps as a caller's.
     fn a_grants_turn_on_each_node(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         if self.followed.is_empty() && self.learned.is_empty() {
@@ -3221,11 +3277,11 @@ impl<M: MakesMachine> Sim<M> {
                 }
             }
         }
-        let now_ms = self.cluster.elapsed_ms();
         for node in self.admitting() {
             if self.cluster.paused(node) {
                 continue;
             }
+            let now_ms = self.wall_on(node);
             let followed = self.followed.get(&node).into_iter().flatten();
             let mut due: Vec<(String, Vec<u8>)> = followed
                 .filter_map(|one| Some((one.control().to_owned(), one.next_ask(now_ms)?)))

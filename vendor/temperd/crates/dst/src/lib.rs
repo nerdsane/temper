@@ -561,6 +561,8 @@ struct Flight {
     sent_wall: u64,
     /// What a slow store charges for this trip.
     store_price: u64,
+    /// The run's clock before which this is not yet sent: a door's listing that asks a failed page again waits first.
+    not_before: u64,
 }
 
 /// Fields drop in order: connections close before their disks go, and the run ends last.
@@ -1105,7 +1107,8 @@ impl<A: SimActor> Cluster<A> {
                     self.deliverable(id).then_some(Step::Deliver(id))
                 } else {
                     let mine = matches!(id, IoId::Storage(r) if Some(r.process) == restoring);
-                    (restoring.is_none() || mine).then_some(Step::Apply(id))
+                    ((restoring.is_none() || mine) && self.wall >= f.not_before)
+                        .then_some(Step::Apply(id))
                 }
             })
             .collect();
@@ -1127,7 +1130,7 @@ impl<A: SimActor> Cluster<A> {
     pub fn loss_steps(&self) -> Vec<Step> {
         self.io
             .iter()
-            .filter(|(id, _)| self.deliverable(**id))
+            .filter(|(id, f)| self.deliverable(**id) && self.wall >= f.not_before)
             .map(|(&id, f)| {
                 if f.result.is_some() {
                     Step::Lose(id)
@@ -1209,6 +1212,13 @@ impl<A: SimActor> Cluster<A> {
     pub fn listing_ended(&mut self, id: IoId) -> Option<Option<bool>> {
         self.listings_ended.remove(&id)
     }
+    /// This request is out and may reach the bucket now: it has been sent, its wait is over, and nothing has answered it.
+    #[must_use]
+    pub fn unanswered(&self, id: IoId) -> bool {
+        self.io
+            .get(&id)
+            .is_some_and(|f| f.result.is_none() && self.wall >= f.not_before)
+    }
     /// Every object the bucket holds for this actor, under its own folder: an actor whose name starts with this
     /// one's is another actor.
     #[must_use]
@@ -1225,13 +1235,43 @@ impl<A: SimActor> Cluster<A> {
     pub fn first_page(&self, prefix: &str) -> Response {
         self.bucket.list_page(prefix, None)
     }
+    /// The actor a key's `actors/<segment>` names: the segment read back as `actor_segment` wrote it, or for a
+    /// shortened one, which names it only by a digest, the name its owner record holds: the record being written, if
+    /// this is its write, or else the bucket's.
+    #[must_use]
+    pub fn actor_in_key(&self, prefix: &str, written: Option<&[u8]>) -> Option<String> {
+        let segment = prefix.strip_prefix("actors/")?;
+        if temperd_ownership::is_shortened(segment) {
+            let key = format!("{prefix}/owner.json");
+            let stored = || {
+                self.bucket
+                    .under(&key)
+                    .find(|(at, _)| *at == key)
+                    .map(|(_, bytes)| bytes)
+            };
+            return temperd_ownership::named_in(segment, written.or_else(stored)?);
+        }
+        let mut bytes = vec![];
+        let mut rest = segment.bytes();
+        while let Some(byte) = rest.next() {
+            if byte == b'%' {
+                let (high, low) = (char::from(rest.next()?), char::from(rest.next()?));
+                bytes.push(u8::try_from(high.to_digit(16)? * 16 + low.to_digit(16)?).ok()?);
+            } else {
+                bytes.push(byte);
+            }
+        }
+        String::from_utf8(bytes).ok()
+    }
     /// The actors whose names start with this, that the bucket has an owner record for.
     #[must_use]
     pub fn actors_under(&self, start: &str) -> Vec<String> {
         let start = actor_prefix(start);
-        let keys = self.bucket.under(&start).map(|(key, _)| key);
-        let names = keys.filter_map(|key| key.strip_prefix("actors/")?.strip_suffix("/owner.json"));
-        names.map(str::to_owned).collect()
+        let records = self.bucket.under(&start).filter_map(|(key, bytes)| {
+            let segment = key.strip_prefix("actors/")?.strip_suffix("/owner.json")?;
+            temperd_ownership::named_in(segment, bytes)
+        });
+        records.collect()
     }
     /// Every row this life of the node has on its board.
     #[must_use]
@@ -2277,6 +2317,7 @@ impl<A: SimActor> Cluster<A> {
                             sent_at,
                             sent_wall: self.wall,
                             store_price,
+                            not_before: 0,
                         },
                     );
                 }
@@ -2654,6 +2695,17 @@ impl<A: SimActor> Cluster<A> {
                         let next = listing.next_ask();
                         self.listings.insert(id, listing);
                         self.process(process.node, vec![Output::Send(id, next)])
+                    }
+                    // The node waits this long and asks the same page again, as a real node's door does.
+                    Listed::AskAgainAfter(ms) => {
+                        let next = listing.next_ask();
+                        self.listings.insert(id, listing);
+                        self.process(process.node, vec![Output::Send(id, next)])?;
+                        let not_before = self.wall.saturating_add(ms);
+                        if let Some(flight) = self.io.get_mut(&id) {
+                            flight.not_before = not_before;
+                        }
+                        Ok(())
                     }
                     Listed::Ended(has_files) => {
                         self.listings_ended.insert(id, has_files);

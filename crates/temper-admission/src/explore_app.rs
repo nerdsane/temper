@@ -41,7 +41,7 @@ use temper_io::shared::{Once, Shared};
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, OutcomePaths, Sources};
-use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::expr::{BinaryOp, Expr, ManyOp};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::limits::{Bytes, DepthLeft, RECURSION, WORKING_A_SEARCH_KEEPS, WORKING_SHARDS};
@@ -834,6 +834,89 @@ impl Compared {
         }
     }
 
+    /// What the vacuity search compares an input with: what [`Self::of`] does, and each member of a set or list a guard
+    /// or a rule asks whether something is in, so an input from a named set takes its members.
+    fn widened(app: &App) -> Self {
+        let mut compared = Self::of(app);
+        let guards = app
+            .actions
+            .iter()
+            .flat_map(|action| &action.guard)
+            .map(|require| &require.condition);
+        let mut pending: Vec<&Expr> = guards.chain(app.rules.iter().flat_map(rule_exprs)).collect();
+        while let Some(current) = pending.pop() {
+            if let Expr::Binary(BinaryOp::Contains, members, _) = current {
+                if let Expr::Literal(Value::Set(items)) = members.as_ref() {
+                    items.iter().for_each(|item| compared.note(item));
+                }
+                if let Expr::Literal(Value::List(items)) = members.as_ref() {
+                    items.iter().for_each(|item| compared.note(item));
+                }
+                if let Expr::Many(ManyOp::MakeSet | ManyOp::MakeList, items) = members.as_ref() {
+                    for item in items {
+                        if let Expr::Literal(value) = item {
+                            compared.note(value);
+                        }
+                    }
+                }
+            }
+            pending.extend(current.parts());
+        }
+        compared.settle();
+        compared
+    }
+
+    fn settle(&mut self) {
+        for list in [
+            &mut self.numbers,
+            &mut self.milliseconds,
+            &mut self.times,
+            &mut self.texts,
+        ] {
+            list.sort();
+            list.dedup();
+        }
+    }
+
+    /// The values the vacuity search tries of an option's or a sum's payload of this type: what is compared with that
+    /// type, each with one below and one above it where it has them, and one value of it.
+    fn payloads(&self, ty: &Type, principal: &Principal) -> Vec<Value> {
+        let around = |list: &Vec<Pick>| -> Vec<Pick> {
+            let mut all = list.clone();
+            all.extend(list.iter().filter_map(InputValue::minus_one));
+            all.extend(list.iter().filter_map(InputValue::plus_one));
+            all
+        };
+        let picked = match ty {
+            Type::Int => around(&self.numbers),
+            Type::Milliseconds => around(&self.milliseconds),
+            Type::Time => around(&self.times),
+            Type::Text => self.texts.clone(),
+            Type::Bool
+            | Type::Blob
+            | Type::Record(_)
+            | Type::List(_)
+            | Type::Set(_)
+            | Type::Map(..)
+            | Type::Sum(_)
+            | Type::Id(_)
+            | Type::ForeignId(_)
+            | Type::User
+            | Type::Principal => Vec::new(),
+        };
+        let mut values: Vec<Value> = picked
+            .into_iter()
+            .filter_map(|pick| match pick {
+                Pick::Value(value) => Some(value),
+                Pick::Slot(_) => None,
+            })
+            .collect();
+        values.extend(some_value(ty, principal, DepthLeft::of(RECURSION)).ok().flatten());
+        values.sort();
+        values.dedup();
+        values
+    }
+
     fn of(app: &App) -> Self {
         let mut compared = Self::default();
         for require in app.actions.iter().flat_map(|action| &action.guard) {
@@ -1015,6 +1098,32 @@ fn variant_value(
     }))
 }
 
+/// Each value of a sum the vacuity search tries: each variant, with each payload [`Compared::payloads`] gives its type.
+fn sum_values<'v>(
+    compared: &Compared,
+    variants: impl IntoIterator<Item = (&'v Name, &'v Option<Type>)>,
+    principal: &Principal,
+) -> Vec<Pick> {
+    let mut values = Vec::new();
+    for (variant, payload) in variants {
+        match payload {
+            None => values.push(Value::Sum {
+                variant: variant.clone(),
+                payload: None,
+            }),
+            Some(payload) => {
+                for value in compared.payloads(payload, principal) {
+                    values.push(Value::Sum {
+                        variant: variant.clone(),
+                        payload: Some(Box::new(value)),
+                    });
+                }
+            }
+        }
+    }
+    values.into_iter().map(Pick::Value).collect()
+}
+
 /// Does this action send this key's value to a first move, so that a fresh id is one to try?
 fn names_a_first_move(app: &App, action: &Action, key: &Name) -> bool {
     let is_first_move = |target: &&Name| {
@@ -1034,6 +1143,7 @@ fn kind_of_key(
     key: &Name,
     ty: &Type,
     principal: &Principal,
+    widened: bool,
 ) -> InputKind<Pick> {
     let one_of = |ty: &Type| {
         let value = some_value(ty, principal, DepthLeft::of(RECURSION));
@@ -1062,6 +1172,10 @@ fn kind_of_key(
             small_set.dedup();
             InputKind::Wide { small_set }
         }
+        // The vacuity search tries each variant of a sum with each payload compared with its type.
+        Type::Sum(variants) if widened => InputKind::Wide {
+            small_set: sum_values(compared, variants.iter(), principal),
+        },
         Type::Sum(variants) => {
             let picked = variants.iter().filter_map(|(variant, payload)| {
                 let value = variant_value(variant, payload.as_ref(), principal, DepthLeft::of(RECURSION));
@@ -1098,8 +1212,12 @@ fn caller_keys(input: &InputSchema) -> impl Iterator<Item = (&Name, &Type)> {
 }
 
 /// The search's reading of the app, worked out once.
-fn facts_of(app: &App, principal: &Principal, one_value: &BTreeSet<(Name, Name)>) -> AppFacts<Pick> {
-    let compared = Compared::of(app);
+fn facts_of(app: &App, principal: &Principal, one_value: &BTreeSet<(Name, Name)>, widened: bool) -> AppFacts<Pick> {
+    let compared = if widened {
+        Compared::widened(app)
+    } else {
+        Compared::of(app)
+    };
     let mut inputs = Vec::new();
     let mut action_inputs = Vec::new();
     let mut branches = Vec::new();
@@ -1109,7 +1227,7 @@ fn facts_of(app: &App, principal: &Principal, one_value: &BTreeSet<(Name, Name)>
             inputs.push(InputFacts {
                 // Words for a report's reader: no code reads this back, so it is no identifier.
                 name: format!("{} of {}", key.as_str(), action.name.as_str()),
-                kind: match kind_of_key(app, &compared, action, key, ty, principal) {
+                kind: match kind_of_key(app, &compared, action, key, ty, principal, widened) {
                     // An id picks a record, so it keeps every value an id may take.
                     kind @ InputKind::Id { .. } => kind,
                     kind @ (InputKind::Unbounded { .. } | InputKind::Wide { .. }) => {
@@ -1277,15 +1395,24 @@ enum Delivered<'a> {
 
 impl AppOnTheStep {
     pub fn new(app: App) -> Self {
-        Self::trying_one_value_of(app, &BTreeSet::new())
+        Self::built(app, &BTreeSet::new(), false)
     }
 
     /// The app as the vacuity search drives it: each input named here, by its action's name and its own, takes one value,
     /// since nothing reads it but to copy it where nothing reads it (`temper_check::vacuity::inputs_nothing_reads`), so
     /// the search spends its budget on what can enable a move (Sesh, decision 153 (2)). The rules' searches try every value.
+    ///
+    /// Its inputs also take what the rules' searches leave out, since a move it never enables is refused as dead: each
+    /// member of a set a guard asks an input to be in, and for an option or another sum, each variant with each payload
+    /// its type is compared with (the five ports refused on 10 November whose first moves read `or_else(i.n, 0) >= 1`
+    /// and `Set(..).contains(i.kind)`).
     pub fn trying_one_value_of(app: App, one_value: &BTreeSet<(Name, Name)>) -> Self {
+        Self::built(app, one_value, true)
+    }
+
+    fn built(app: App, one_value: &BTreeSet<(Name, Name)>, widened: bool) -> Self {
         let principal = Principal::verified(CallerKind::Person, OpaqueId::new(SEARCH_PRINCIPAL.to_string()), None);
-        let facts = facts_of(&app, &principal, one_value);
+        let facts = facts_of(&app, &principal, one_value, widened);
         Self {
             read_rules: facts.rules.iter().map(|_| Shared::default()).collect(),
             offered: Shared::new(None),

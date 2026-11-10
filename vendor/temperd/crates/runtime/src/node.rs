@@ -20,7 +20,7 @@ use temperd_execution::actor::Actor;
 use temperd_messaging::SendError;
 use temperd_messaging::retry::send_with_budget;
 use temperd_ownership::store::{Operation, Response};
-use temperd_ownership::{Now, Owner, Process, actor_prefix, owner_key};
+use temperd_ownership::{Now, Owner, Process, actor_prefix, is_shortened, named_in, owner_key};
 use temperd_s3::{Bucket, PlainSettings};
 use temperd_storage::names::{Listed, Listing};
 use tokio::runtime::Handle;
@@ -339,7 +339,8 @@ impl<A: Actor> Node<A> {
     }
 
     /// Whether the bucket holds any file of this actor, read-only, for a door to ask before anything claims it, or
-    /// nothing if the listing failed, which says nothing of what is there.
+    /// nothing if the listing failed, which says nothing of what is there. A page the bucket failed to answer is asked
+    /// again after the listing's wait, on this thread, which waits for it anyway.
     #[must_use]
     pub fn has_files(&self, actor: &str) -> Option<bool> {
         if held(&self.0.with_files).contains(actor) {
@@ -351,8 +352,10 @@ impl<A: Actor> Node<A> {
                 .0
                 .listing
                 .block_on(self.0.bucket.execute(&listing.next_ask()));
-            if let Listed::Ended(ended) = listing.heard(answer) {
-                break ended?;
+            match listing.heard(answer) {
+                Listed::GoesOn => {}
+                Listed::AskAgainAfter(ms) => Self::wait_ms(ms),
+                Listed::Ended(ended) => break ended?,
             }
         };
         if any {
@@ -493,10 +496,23 @@ impl<A: Actor> Node<A> {
     #[must_use]
     pub fn stored_under(&self, start: &str) -> Vec<String> {
         let keys = self.listed(&actor_prefix(start));
-        let names = keys
-            .iter()
-            .filter_map(|key| key.strip_prefix("actors/")?.strip_suffix("/owner.json"));
-        names.map(str::to_owned).collect()
+        let records = keys.iter().filter_map(|key| {
+            let segment = key.strip_prefix("actors/")?.strip_suffix("/owner.json")?;
+            Some((key, segment))
+        });
+        // A shortened segment names its actor by a digest, so its record is read for the name it holds. A read that
+        // said nothing names none, as a listing that failed does.
+        records
+            .filter_map(|(key, segment)| {
+                if !is_shortened(segment) {
+                    return Some(segment.to_owned());
+                }
+                match self.of_bucket(Operation::get(key.clone()))? {
+                    Response::Found { bytes, .. } => named_in(segment, &bytes),
+                    _ => None,
+                }
+            })
+            .collect()
     }
 
     /// How this actor stands in the bucket. A read that said nothing reads as a holder still to be claimed.
