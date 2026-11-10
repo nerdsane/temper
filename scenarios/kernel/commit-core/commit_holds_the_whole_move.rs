@@ -10,10 +10,13 @@
 //! the other actor only by the message in it. A refused move leaves nothing. So no fact waits for later,
 //! whatever the seed's faults do.
 //!
+//! The script and the workload ask each order as a node's door asks it, by its type and id, and each log is read under
+//! the name the door gives its actor, so the shipment's actor is the one the door names for it.
+//!
 //! A commit's claims wait on the machine that makes them, and S-COMMIT-04's scenarios.
 use super::orders::{
     BUNDLE, CONTROL_POSITION, EXPIRY_MS, LogRule, LogView, Orders, SHIPMENT, Watching, Workload, app, applied, ask,
-    body_of, log_on, millis, move_of, name, request_of, script_then_faults, stopped, the_agent, time_of, under_faults,
+    body_of, log_on, millis, move_of, name, script_then_faults, stopped, the_agent, time_of, under_faults,
     written_names,
 };
 use crate::Ending;
@@ -21,6 +24,7 @@ use std::collections::BTreeMap;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::{OpaqueId, Value};
+use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest};
 use temper_sim::{Event, Failure, Request, Schedule, Sim};
 use temper_step::Planned;
@@ -28,6 +32,20 @@ use temper_step::Planned;
 const ORDERS: [&str; 3] = ["h0", "h1", "h2"];
 const ACTIONS: [&str; 6] = ["Open", "Everything", "Touch", "Release", "Hold", "AddLines"];
 const ORDER: &str = "whole";
+
+/// The actor a node's door names for the record of this type and id, `<Set>-<id>`: the one it asks, and the one every
+/// message to that record reaches.
+fn at_the_door(record: &str, id: &str) -> String {
+    name_at_the_door(&name(record), id)
+}
+
+/// An order's request as a node's door asks it, of the actor the door names for that order.
+fn asked_at_the_door(request: &MoveRequest) -> Request {
+    Request {
+        actor: at_the_door("Order", request.record.as_str()),
+        body: body_of(request),
+    }
+}
 
 #[derive(Debug)]
 struct WholeMove {
@@ -167,6 +185,7 @@ impl LogRule for WholeMove {
         }
     }
     fn view(&mut self, view: &LogView) -> Result<(), String> {
+        let shipment = at_the_door("Shipment", SHIPMENT);
         let mut per_key: BTreeMap<&CommitKey, u64> = BTreeMap::new();
         for commit in &view.commits {
             *per_key.entry(&commit.key).or_default() += 1;
@@ -182,14 +201,14 @@ impl LogRule for WholeMove {
                 )
             };
             let another_actors = commit.written.iter().any(|one| one.record == name("Shipment"));
-            if view.actor != SHIPMENT && another_actors {
+            if view.actor != shipment && another_actors {
                 return Err(format!(
                     "{}: its commit wrote a record of another actor: {:?}",
                     here(),
                     written_names(commit)
                 ));
             }
-            if view.actor == SHIPMENT && commit.cause.of_move() == Some(Cause::Request) {
+            if view.actor == shipment && commit.cause.of_move() == Some(Cause::Request) {
                 return Err(format!("{}: only a message reaches this actor here", here()));
             }
             if commit.cause.of_move() == Some(Cause::Request) {
@@ -202,23 +221,24 @@ impl LogRule for WholeMove {
     }
     fn next(&mut self, rng: &mut Schedule) -> Option<Request> {
         let drawn = self.work.draw(rng, &ACTIONS, &ORDERS);
-        Some(request_of(&self.send(drawn)))
+        Some(asked_at_the_door(&self.send(drawn)))
     }
 }
 
 fn script(sim: &mut Sim<Orders>, checks: &mut Watching<WholeMove>, seed: u64) -> Result<(), Failure> {
+    let order = at_the_door("Order", ORDER);
     let open = checks.rule.send(move_of("Open", ORDER, "whole-1"));
-    let reply = ask(sim, checks, seed, (1, ORDER), &body_of(&open))?;
+    let reply = ask(sim, checks, seed, (1, &order), &body_of(&open))?;
     applied(sim, seed, "a first move", &reply)?;
 
     let everything = checks.rule.send(move_of("Everything", ORDER, "whole-2"));
-    let reply = ask(sim, checks, seed, (1, ORDER), &body_of(&everything))?;
+    let reply = ask(sim, checks, seed, (1, &order), &body_of(&everything))?;
     let position = applied(sim, seed, "a move that does everything", &reply)?;
     if !checks.rule.everything_seen {
         return Err(stopped(sim, seed, "no view of the log held the move whole".to_owned()));
     }
 
-    let before = log_on(sim, seed, 1, ORDER)?;
+    let before = log_on(sim, seed, 1, &order)?;
     if !before.iter().any(|commit| commit.position == position) {
         return Err(stopped(
             sim,
@@ -227,7 +247,7 @@ fn script(sim: &mut Sim<Orders>, checks: &mut Watching<WholeMove>, seed: u64) ->
         ));
     }
     let refused = checks.rule.send(move_of("Hold", ORDER, "whole-3"));
-    let reply = ask(sim, checks, seed, (1, ORDER), &body_of(&refused))?;
+    let reply = ask(sim, checks, seed, (1, &order), &body_of(&refused))?;
     if matches!(MoveReply::from_bytes(&reply), Ok(MoveReply::Applied { .. })) {
         return Err(stopped(
             sim,
@@ -235,7 +255,7 @@ fn script(sim: &mut Sim<Orders>, checks: &mut Watching<WholeMove>, seed: u64) ->
             "a move from a status it does not start from committed".to_owned(),
         ));
     }
-    let after = log_on(sim, seed, 1, ORDER)?;
+    let after = log_on(sim, seed, 1, &order)?;
     if after.len() != before.len() {
         return Err(stopped(
             sim,
@@ -253,9 +273,9 @@ fn script(sim: &mut Sim<Orders>, checks: &mut Watching<WholeMove>, seed: u64) ->
         principal: person,
         ..move_of("Touch", ORDER, "whole-4")
     });
-    let reply = ask(sim, checks, seed, (1, ORDER), &body_of(&by_a_person))?;
+    let reply = ask(sim, checks, seed, (1, &order), &body_of(&by_a_person))?;
     let at = applied(sim, seed, "a move by a person", &reply)?;
-    let log = log_on(sim, seed, 1, ORDER)?;
+    let log = log_on(sim, seed, 1, &order)?;
     let commit = log.iter().find(|commit| commit.position == at);
     let acted_for = commit.map(|commit| commit.principal.acting_for().cloned());
     if acted_for != Some(None) || commit.is_some_and(|commit| commit.principal == the_agent()) {
