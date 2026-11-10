@@ -28,6 +28,8 @@ pub(crate) fn window_opens(now: &Time) -> Result<Time, MachineError> {
     Ok(first_inside(now, HISTORY_WINDOW.value().0)?)
 }
 
+/*@ data { @*/
+
 /// What a record settled, which an entry keeps so a holder whose view starts past the record can answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Settled {
@@ -48,6 +50,8 @@ pub struct DedupEntry {
     pub time: Time,
     pub settled: Settled,
 }
+
+/*@ } @*/
 
 /*@ verus! { @*/
 
@@ -79,14 +83,79 @@ fn inside_the_window(stored: &Time, window: u64, now: &Time) -> Result<bool, Inp
     Ok(!matches!(stored.0.compared(&opens.0), Ordering::Less))
 }
 
-/*@ } @*/
-
 /// Which answer a receipt is: all the first answer and a repeat differ by.
 #[derive(Clone, Copy)]
 pub(crate) enum Mark {
     Recorded,
     Replayed,
 }
+
+/*@
+/// The one answer a commit's key ever gets (S-COMMIT-03): what its commit says to whoever asked (S-COMMIT-02), and to
+/// every repeat the same, but that a move it applied is marked as a repeat.
+pub(crate) open spec fn receipt_of(position: u64, refused: Option<RefusedFor>, mark: Mark) -> MoveReply {
+    match (refused, mark) {
+        (Some(reason), _) => MoveReply::Refused { reason },
+        (None, Mark::Recorded) => MoveReply::Applied { position },
+        (None, Mark::Replayed) => MoveReply::Replayed { position },
+    }
+}
+
+/// What an entry says its commit refused, if it refused anything.
+pub open spec fn refused_by(settled: Settled) -> Option<RefusedFor> {
+    match settled {
+        Settled::Applied => None,
+        Settled::Refused(reason) => Some(reason),
+    }
+}
+@*/
+
+/// What an entry keeps of what its commit refused, if it refused anything.
+fn settled_of(refused: Option<RefusedFor>) -> Settled /*@ named settled @*/
+/*@ ensures refused_by(settled) == refused, @*/
+{
+    match refused {
+        Some(reason) => Settled::Refused(reason),
+        None => Settled::Applied,
+    }
+}
+
+/// What a key whose commit sits at this position and settled so is told, the first time or as a repeat.
+fn told(position: u64, settled: Settled, mark: Mark) -> MoveReply /*@ named reply @*/
+/*@ ensures reply == receipt_of(position, refused_by(settled), mark), @*/
+{
+    let refused = match settled {
+        Settled::Refused(reason) => Some(reason),
+        Settled::Applied => None,
+    };
+    match (MoveReply::of_commit(position, refused), mark) {
+        (MoveReply::Applied { position }, Mark::Replayed) => MoveReply::Replayed { position },
+        (reply, Mark::Recorded | Mark::Replayed) => reply,
+    }
+}
+
+/// What a request whose key this commit holds hears (S-COMMIT-03): if it is the same write, its first receipt as a
+/// repeat, and if its action, params or principal differ, the typed conflict, which says nothing of that commit.
+fn heard_again(position: u64, settled: Settled, same: bool) -> MoveReply /*@ named reply @*/
+/*@
+    ensures
+        reply == if same {
+            receipt_of(position, refused_by(settled), Mark::Replayed)
+        } else {
+            MoveReply::Refused { reason: RefusedFor::KeyConflict }
+        },
+@*/
+{
+    if same {
+        told(position, settled, Mark::Replayed)
+    } else {
+        MoveReply::Refused {
+            reason: RefusedFor::KeyConflict,
+        }
+    }
+}
+
+/*@ } @*/
 
 impl DedupEntry {
     /// The entry a commit holds.
@@ -96,7 +165,7 @@ impl DedupEntry {
             position: commit.position,
             fingerprint: fingerprint(&commit.action, &commit.params_digest, &commit.principal)?,
             time: commit.commit_time.clone(),
-            settled: commit.refused.clone().map_or(Settled::Applied, Settled::Refused),
+            settled: settled_of(commit.refused.clone()),
         })
     }
 
@@ -113,14 +182,13 @@ impl DedupEntry {
 
     /// The one answer a commit's key ever gets: the first answer and every repeat are this, a mark aside.
     pub(crate) fn receipt(&self, mark: Mark) -> MoveReply {
-        let refused = match &self.settled {
-            Settled::Refused(reason) => Some(reason.clone()),
-            Settled::Applied => None,
-        };
-        match (MoveReply::of_commit(self.position, refused), mark) {
-            (MoveReply::Applied { position }, Mark::Replayed) => MoveReply::Replayed { position },
-            (reply, Mark::Recorded | Mark::Replayed) => reply,
-        }
+        told(self.position, self.settled.clone(), mark)
+    }
+
+    /// What a request under this entry's key hears, by whether it is the same write: its action, params digest and
+    /// principal digest to this entry's fingerprint.
+    pub(crate) fn heard_by(&self, same: bool) -> MoveReply {
+        heard_again(self.position, self.settled.clone(), same)
     }
 }
 

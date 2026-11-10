@@ -563,13 +563,28 @@ impl From<Refusal> for RefusedFor {
     }
 }
 
+/*@ verus! { @*/
+
+/*@
+/// Whether a caller refused for this hears how far its log has come: not when the policy stopped it or couldn't
+/// decide, since that says nothing but what the policy says (Sesh, decision 99).
+pub open spec fn says_how_far(reason: RefusedFor) -> bool {
+    !(reason is PolicyRefused || reason is EngineError)
+}
+@*/
+
 impl RefusedFor {
     /// Does a caller refused for this hear how far its log has come? Not when the policy stopped it or couldn't decide:
     /// that says nothing but what the policy says (Sesh, decision 99).
-    pub(crate) const fn says_how_far_its_log_is(&self) -> bool {
+    pub(crate) const fn says_how_far_its_log_is(&self) -> bool /*@ named says @*/
+    /*@ ensures says == says_how_far(*self), @*/ {
         !matches!(self, Self::PolicyRefused | Self::EngineError { .. })
     }
+}
 
+/*@ } @*/
+
+impl RefusedFor {
     pub(crate) fn write(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         let (tag, name, text, sentence) = match self {
             Self::UndeclaredAction => (b'u', None, None, None),
@@ -2334,15 +2349,8 @@ impl MoveMachine {
             return Ok(None);
         };
         let digest = params_digest(&request.record, &request.input)?;
-        Ok(Some(
-            if entry.fingerprint == fingerprint(&request.action, &digest, &request.principal)? {
-                entry.receipt(Mark::Replayed)
-            } else {
-                MoveReply::Refused {
-                    reason: RefusedFor::KeyConflict,
-                }
-            },
-        ))
+        let same = entry.fingerprint == fingerprint(&request.action, &digest, &request.principal)?;
+        Ok(Some(entry.heard_by(same)))
     }
 
     /// What the policy says of this request, if it would stop it first, for a refusal about to say something of its log

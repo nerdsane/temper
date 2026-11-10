@@ -41,7 +41,7 @@ def build(crate, target):
     built = subprocess.run(
         ["cargo", "build", "--release", "--offline", "--locked", "-q"],
         cwd=MODELS / crate,
-        env=dict(os.environ, CARGO_TARGET_DIR=target),
+        env=dict(os.environ, CARGO_TARGET_DIR=target, CARGO_BUILD_BUILD_DIR=os.environ.get("TEMPER_V2_SHARED_BUILD", target)),
         capture_output=True,
         text=True,
     )

@@ -2,7 +2,7 @@ check: a_copied_frame_changes_no_answer
 why: S-COMMIT-02: answer_to_a_copy is gone, so a frame that arrives twice runs twice, and a copy can commit a move its caller was told was refused, or failed because it never ran.
 
 diff --git a/vendor/temperd/crates/messaging/src/core.rs b/vendor/temperd/crates/messaging/src/core.rs
-index 27e71346..a6eba987 100644
+index 714ca131f..884139c3a 100644
 --- a/vendor/temperd/crates/messaging/src/core.rs
 +++ b/vendor/temperd/crates/messaging/src/core.rs
 @@ -6,10 +6,10 @@
@@ -17,8 +17,8 @@ index 27e71346..a6eba987 100644
 +    collections::{BTreeMap, BTreeSet},
      sync::Arc,
  };
- use temperd_execution::{Message, MessageId, Outcome, RefuseReason, actor::Release, parse_entry_key};
-@@ -25,8 +25,6 @@ pub use probe::Probe;
+ use temperd_execution::{
+@@ -27,8 +27,6 @@ pub use probe::Probe;
  
  /// Where each lease lives. Listing this finds every node.
  const LEASE_PREFIX: &str = "nodes/";
@@ -27,7 +27,7 @@ index 27e71346..a6eba987 100644
  
  #[derive(Clone, Debug)]
  pub enum Event {
-@@ -306,14 +304,6 @@ struct Arrival {
+@@ -310,14 +308,6 @@ struct Arrival {
      stage: ArrivalStage,
  }
  
@@ -42,7 +42,7 @@ index 27e71346..a6eba987 100644
  /// A lookup in progress. It serves everything here, and every message that joins it.
  #[derive(Debug, Default)]
  struct Lookup {
-@@ -408,9 +398,6 @@ pub struct Messaging {
+@@ -412,9 +402,6 @@ pub struct Messaging {
      lookups: BTreeMap<String, Lookup>,
      reads: BTreeMap<RequestId, (u64, Read)>,
      arrivals: BTreeMap<MessageId, Arrival>,
@@ -52,7 +52,7 @@ index 27e71346..a6eba987 100644
      held: usize,
      /// Messages waiting for a fresh `Local`, with what the lookup said.
      asking: BTreeMap<String, Vec<(MessageId, Option<OwnRecord>)>>,
-@@ -448,8 +435,6 @@ impl Messaging {
+@@ -452,8 +439,6 @@ impl Messaging {
              lookups: BTreeMap::new(),
              reads: BTreeMap::new(),
              arrivals: BTreeMap::new(),
@@ -61,7 +61,7 @@ index 27e71346..a6eba987 100644
              held: 0,
              asking: BTreeMap::new(),
              giving: BTreeMap::new(),
-@@ -1652,10 +1637,6 @@ impl Messaging {
+@@ -1672,10 +1657,6 @@ impl Messaging {
          Some(a)
      }
      fn arrived(&mut self, now: Now, stream: u64, envelope: Envelope, local: Local) {
@@ -72,7 +72,7 @@ index 27e71346..a6eba987 100644
          // A frame with no body, or a wake whose entry is not this actor's, ends at once at the sender.
          // A wake's cleanup deletes any key it names but the actor's current, so a frame may name only
          // this actor's.
-@@ -1708,56 +1689,6 @@ impl Messaging {
+@@ -1728,56 +1709,6 @@ impl Messaging {
              self.join_lookup(now, &actor, None, Some(id));
          }
      }

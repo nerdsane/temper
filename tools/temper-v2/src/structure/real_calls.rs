@@ -1,9 +1,9 @@
 //! Which function calls which, as the compiler says it, for `structure/no_issuer.rs`.
 //!
 //! A name can't tell `.load` on an atomic from `loader::load`, so this reads the MIR the compiler emits for each
-//! kernel crate. `rustc-with-mir` asks for it, in the same build `structure/app_input.rs` reads, so whichever of the
-//! two runs first builds it and the other finds it built. The pinned toolchain fixes that text's form, and a run that
-//! finds no function is an error.
+//! kernel crate. `rustc-with-mir` asks for it, as `structure/app_input.rs` does, in the build directory
+//! `checks/43-no-issuer` gives this check alone, so no other build in a run can relink a binary past its MIR file.
+//! The pinned toolchain fixes that text's form, and a run that finds no function is an error.
 //!
 //! The compiler prints what it resolved. What it can't resolve counts as reaching everything it could, and never as
 //! nothing:
@@ -43,8 +43,7 @@ use std::rc::Rc;
 use crate::Result;
 use crate::json::Json;
 
-/// What builds a workspace crate with its MIR, as `structure/app_input.rs` asks for it, so that the two share
-/// one build.
+/// What builds a workspace crate with its MIR, as `structure/app_input.rs` asks for it.
 const WITH_MIR: &str = "tools/temper-v2/src/structure/rustc-with-mir";
 /// What the compiler can print of a type from outside this crate that holds nothing of it. Any other word may
 /// be a type parameter or a type of a kernel crate.
@@ -297,6 +296,8 @@ fn compile_to_mir(root: &Path, kernel: &[(String, PathBuf)]) -> Result<Vec<MirFi
     }
     let out = build
         .env("RUSTC_WORKSPACE_WRAPPER", root.join(WITH_MIR))
+        .env("CARGO_TARGET_DIR", mir_target(&root))
+        .env_remove("CARGO_BUILD_BUILD_DIR")
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
@@ -1538,4 +1539,12 @@ fn type_words(text: &str) -> impl Iterator<Item = &str> {
     let is_part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '\'');
     let words = text.split(move |c: char| !is_part(c));
     words.filter(|word| word.starts_with(|c: char| c.is_alphabetic() || c == '_'))
+}
+
+/// A build through `rustc-with-mir` writes MIR beside what it compiles, so it is a build with a compiler of its own:
+/// it goes to a directory of its own, never the target or build directory the other builds of this tree share, so
+/// it rebuilds nothing another check reads and nothing rebuilds what it reads.
+fn mir_target(root: &std::path::Path) -> std::path::PathBuf {
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), std::path::PathBuf::from);
+    root.join(target).join("mir")
 }
