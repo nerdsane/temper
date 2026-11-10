@@ -103,7 +103,11 @@ impl SeedAnswer {
         let seeds: Vec<u64> = self.runs.iter().map(|run| run.seed).collect();
         let traces: Vec<Text> = self.runs.iter().map(|run| Text::from(run.trace.as_str())).collect();
         let commits: Vec<u64> = self.runs.iter().map(|run| run.commits).collect();
-        let failed_at: Vec<Option<u64>> = self.runs.iter().map(|run| run.failed.as_ref().map(|(at, _)| *at)).collect();
+        let failed_at: Vec<Option<u64>> = self
+            .runs
+            .iter()
+            .map(|run| run.failed.as_ref().map(|(at, _)| *at))
+            .collect();
         let failed_why: Vec<Option<Text>> = self
             .runs
             .iter()
@@ -147,7 +151,11 @@ impl SeedAnswer {
             bundle: bundle.as_str().to_string(),
             ..SeedAnswer::default()
         };
-        let each = seeds.into_iter().zip(traces).zip(commits).zip(failed_at.into_iter().zip(failed_why));
+        let each = seeds
+            .into_iter()
+            .zip(traces)
+            .zip(commits)
+            .zip(failed_at.into_iter().zip(failed_why));
         for (((seed, trace), commits), failed) in each {
             let failed = match failed {
                 (Some(at), Some(why)) => Some((at, why.as_str().to_string())),

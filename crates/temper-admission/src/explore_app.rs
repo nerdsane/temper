@@ -816,7 +816,11 @@ impl Compared {
     /// or a rule asks whether something is in, so an input from a named set takes its members.
     fn widened(app: &App) -> Self {
         let mut compared = Self::of(app);
-        let guards = app.actions.iter().flat_map(|action| &action.guard).map(|require| &require.condition);
+        let guards = app
+            .actions
+            .iter()
+            .flat_map(|action| &action.guard)
+            .map(|require| &require.condition);
         let mut pending: Vec<&Expr> = guards.chain(app.rules.iter().flat_map(rule_exprs)).collect();
         while let Some(current) = pending.pop() {
             if let Expr::Binary(BinaryOp::Contains, members, _) = current {
@@ -841,7 +845,12 @@ impl Compared {
     }
 
     fn settle(&mut self) {
-        for list in [&mut self.numbers, &mut self.milliseconds, &mut self.times, &mut self.texts] {
+        for list in [
+            &mut self.numbers,
+            &mut self.milliseconds,
+            &mut self.times,
+            &mut self.texts,
+        ] {
             list.sort();
             list.dedup();
         }
