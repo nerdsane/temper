@@ -99,3 +99,12 @@ Again once its comment named its finding by its title, since finding numbers mov
 scenario=a_failed_commit_says_what_failed seed=0 commit=1c4b05f695a32c0e7adbd2b8ac753b0c830eaf51 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
 scenario=a_failed_commit_says_what_failed seed=1 commit=1c4b05f695a32c0e7adbd2b8ac753b0c830eaf51 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
 scenario=a_failed_commit_says_what_failed seed=2 commit=1c4b05f695a32c0e7adbd2b8ac753b0c830eaf51 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
+
+## Red of a key past its limit
+
+`a_key_past_its_limit_is_refused_as_past_it`, for DST-FINDINGS 80, which agents found using a real `temper-serve` (`docs/used-as-a-user/user-breaker.md`). It ran through `temper-v2 dst` on workspace-temper-v2-8 at the commit below, main at 91a2ceeb6 with this scenario and no product code changed, and failed on its own assertion on seeds 0 to 3. It was red the same way at cf137a3ec on `work/realuse-red`.
+
+scenario=a_key_past_its_limit_is_refused_as_past_it seed=0 commit=2e6214d32ce70f2a84a787264d6ea238e9aeb098 assertion=a key one byte past its limit came with a key, and was refused as having none: 400 {"code":"no_idempotency_key"}
+scenario=a_key_past_its_limit_is_refused_as_past_it seed=1 commit=2e6214d32ce70f2a84a787264d6ea238e9aeb098 assertion=a key one byte past its limit came with a key, and was refused as having none: 400 {"code":"no_idempotency_key"}
+scenario=a_key_past_its_limit_is_refused_as_past_it seed=2 commit=2e6214d32ce70f2a84a787264d6ea238e9aeb098 assertion=a key one byte past its limit came with a key, and was refused as having none: 400 {"code":"no_idempotency_key"}
+scenario=a_key_past_its_limit_is_refused_as_past_it seed=3 commit=2e6214d32ce70f2a84a787264d6ea238e9aeb098 assertion=a key one byte past its limit came with a key, and was refused as having none: 400 {"code":"no_idempotency_key"}
