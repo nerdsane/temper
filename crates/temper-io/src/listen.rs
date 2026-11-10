@@ -1,19 +1,30 @@
-//! What takes a connection (S-DOOR-06): the one way in. What serves calls [`take_connections`] and names no socket.
+//! What takes a connection (S-DOOR-06): the one way in. What serves calls [`take_requests`] and names no socket.
 //!
 //! It opens the one listener its operator's configuration names, and nothing listens unless that says so. A name with
 //! no host binds to loopback. What it hands over has its deadlines on it: each read's and each write's, and a whole
 //! request's, since a request sent a byte at a time would pass each read's. And no more connections are out at once
-//! than the cap. What a connection says, and in what protection, is for whoever it is handed to.
+//! than the cap: one past it hears that the node is busy, in the words its caller gave, and is closed. What a
+//! connection says, and in what protection, is for whoever it is handed to.
+//!
+//! [`take_connections`] is the listener itself, over a [`Listener`] and the [`Turns`] its connections run on. The
+//! simulator stands in its own connections and scheduler here and runs this same code, as it stands in its own
+//! network under `net.rs`. [`take_requests`] runs it on this host's socket, threads and clock, so no scenario runs
+//! [`OsListener`] or [`OsTurns`].
 
-use std::io::{Read, Write};
+use core::future::Future;
+use core::pin::Pin;
+use core::task::{Context, Poll, Waker};
+use std::future::ready;
+use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::thread::{self, JoinHandle};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::Wake;
+use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
 use temper_ir::limits::{
-    A_READ_OF_A_REQUEST, Limit, Milliseconds, REQUEST_ANSWER_WITHIN, REQUEST_READ_WITHIN, REQUESTS_AT_ONCE,
+    A_READ_OF_A_REQUEST, Count, Milliseconds, REQUEST_ANSWER_WITHIN, REQUEST_READ_WITHIN, REQUESTS_AT_ONCE,
 };
 
 use crate::IoFailure;
@@ -28,11 +39,6 @@ fn failed(doing: &'static str) -> impl Fn(std::io::Error) -> IoFailure {
     }
 }
 
-fn duration(limit: Limit<Milliseconds>) -> Duration {
-    let Milliseconds(ms) = limit.value();
-    Duration::from_millis(ms)
-}
-
 /// The address to bind, which is loopback unless the configuration says otherwise.
 pub fn bind_address(named: &str) -> String {
     match named.strip_prefix(':') {
@@ -41,49 +47,52 @@ pub fn bind_address(named: &str) -> String {
     }
 }
 
-/// Ends a connection's reading at its deadline, unless told it is finished first.
-struct Watch {
-    finished: Arc<AtomicBool>,
-    thread: JoinHandle<()>,
+/// One step of a connection, still under way.
+pub type Waiting<'a, T> = Pin<Box<dyn Future<Output = Result<T, Ended>> + Send + 'a>>;
+
+/// Why a step of a connection, or the listener, did not do what was asked. It holds nothing a caller sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// It took longer than it was given.
+    TimedOut,
+    /// The connection ended under way.
+    Closed,
+    /// Any other failure, as the operating system names it.
+    Failed(ErrorKind),
 }
 
-impl Watch {
-    fn over(stream: &TcpStream) -> Option<Self> {
-        let held = stream.try_clone().ok()?;
-        let finished = Arc::new(AtomicBool::new(false));
-        let told = finished.clone();
-        let until = Instant::now().checked_add(duration(REQUEST_READ_WITHIN))?;
-        let thread = thread::Builder::new()
-            .spawn(move || {
-                while !told.load(Ordering::SeqCst) {
-                    let Some(left) = until.checked_duration_since(Instant::now()) else {
-                        drop(held.shutdown(Shutdown::Read));
-                        return;
-                    };
-                    thread::park_timeout(left);
-                }
-            })
-            .ok()?;
-        Some(Self { finished, thread })
-    }
-
-    fn finish(&self) {
-        self.finished.store(true, Ordering::SeqCst);
-        self.thread.thread().unpark();
-    }
+/// Where connections come in: this host's one listener, or the simulator's.
+pub trait Listener: Send + Sync {
+    /// The next connection to come in. An error is the listener's own, and it stops taking connections.
+    fn accept(&self) -> Waiting<'_, Box<dyn Connection>>;
 }
 
-/// One connection, handed over under its deadlines, and closed once it is done with.
-fn one_connection(mut stream: TcpStream, on_connection: &impl Fn(&mut TcpStream)) {
-    let deadlines = stream
-        .set_read_timeout(Some(duration(REQUEST_READ_WITHIN)))
-        .and_then(|()| stream.set_write_timeout(Some(duration(REQUEST_ANSWER_WITHIN))));
-    let Some(watch) = deadlines.ok().and_then(|()| Watch::over(&stream)) else {
-        return;
-    };
-    on_connection(&mut stream);
-    watch.finish();
-    drop(stream.shutdown(Shutdown::Both));
+/// One connection a listener took.
+pub trait Connection: Send {
+    /// The next bytes its caller sent, waiting no longer than this. None at all means its caller has closed it.
+    fn receive(&mut self, within: Milliseconds) -> Waiting<'_, Vec<u8>>;
+
+    /// Sends all of these bytes, within this long.
+    fn send<'a>(&'a mut self, bytes: &'a [u8], within: Milliseconds) -> Waiting<'a, ()>;
+
+    /// Ends the writing side: the caller is told nothing more comes, and may go on sending.
+    fn finish_writing(&mut self);
+
+    /// Reads and drops what its caller has sent so far, waiting for nothing more. Comes back with how many bytes.
+    fn take_what_came(&mut self) -> Result<usize, Ended>;
+
+    /// Ends the connection both ways. It is done with. A caller whose bytes are still unread here, or that sends after
+    /// this, is reset, as a real stack resets it, and may lose what it hadn't yet read of the answer.
+    fn close(&mut self);
+}
+
+/// What a listener's connections run on, and the clock their deadlines are read by.
+pub trait Turns: Send + Sync {
+    /// Milliseconds on a clock that only goes forward.
+    fn now_ms(&self) -> u64;
+
+    /// Runs one connection's work beside the listener's. False if it can't, and then the work is dropped.
+    fn spawn(&self, work: Pin<Box<dyn Future<Output = ()> + Send>>) -> bool;
 }
 
 /// What the bytes of a connection come to so far, as whoever reads them says.
@@ -96,70 +105,288 @@ pub enum Reading<R> {
     Answer(Vec<u8>),
 }
 
+/// What reads a whole request from what came so far.
+pub type Reads<R> = Arc<dyn Fn(&[u8]) -> Reading<R> + Send + Sync>;
+
+/// What a whole request is answered with, once that answer is ready.
+pub type Answers<R> = Arc<dyn Fn(R) -> Pin<Box<dyn Future<Output = Vec<u8>> + Send>> + Send + Sync>;
+
 /// Reads one request from a connection, and writes back what it comes to. A connection that closes or runs past its
 /// deadline before it is whole gets nothing.
-fn one_request<R>(
-    connection: &mut TcpStream,
-    reading: &impl Fn(&[u8]) -> Reading<R>,
-    answering: &impl Fn(R) -> Vec<u8>,
+async fn one_request<R>(
+    connection: &mut dyn Connection,
+    turns: &dyn Turns,
+    reading: &Reads<R>,
+    answering: &Answers<R>,
 ) {
+    let Milliseconds(read_within) = REQUEST_READ_WITHIN.value();
+    let read_until = turns.now_ms().saturating_add(read_within);
     let mut held = Vec::new();
-    let mut chunk = Vec::new();
-    let room = usize::try_from(A_READ_OF_A_REQUEST.value().0).unwrap_or(usize::MAX);
-    if chunk.try_reserve_exact(room).is_err() {
-        return;
-    }
-    chunk.resize(room, 0);
     let answer = loop {
         match reading(&held) {
             Reading::More => {}
-            Reading::Whole(request) => break answering(request),
-            Reading::Answer(answer) => break answer,
+            Reading::Whole(request) => break answering(request).await,
+            Reading::Answer(refusal) => {
+                let _sent = connection.send(&refusal, REQUEST_ANSWER_WITHIN.value()).await;
+                connection.finish_writing();
+                drain_until(connection, turns, read_until).await;
+                return;
+            }
         }
-        match connection.read(&mut chunk) {
-            Ok(0) | Err(_) => return,
-            Ok(read) => held.extend_from_slice(chunk.get(..read).unwrap_or_default()),
+        let left = read_until.saturating_sub(turns.now_ms());
+        if left == 0 {
+            return;
+        }
+        match connection.receive(Milliseconds(left)).await {
+            Ok(bytes) if bytes.is_empty() => return,
+            Ok(bytes) => held.extend_from_slice(&bytes),
+            Err(_) => return,
         }
     };
-    drop(connection.write_all(&answer));
+    // What it came to is the caller's to hear or not: the connection ends either way.
+    let _sent = connection.send(&answer, REQUEST_ANSWER_WITHIN.value()).await;
 }
 
-/// Takes connections on this address as [`take_connections`] does, for what reads a whole request from what came so
-/// far and writes back what `answering` makes of it, and names no socket.
-pub fn take_requests<R>(
-    address: &str,
-    reading: impl Fn(&[u8]) -> Reading<R> + Send + Sync + 'static,
-    answering: impl Fn(R) -> Vec<u8> + Send + Sync + 'static,
-) -> Result<(), IoFailure> {
-    let (reading, answering) = (Arc::new(reading), Arc::new(answering));
-    take_connections(address, move |connection| {
-        one_request(connection, reading.as_ref(), answering.as_ref());
-    })
+/// Reads and drops what a caller goes on sending after its refusal was written, until it closes or the deadline its
+/// request had passes, so that the connection's close resets nothing the caller hadn't yet read.
+async fn drain_until(connection: &mut dyn Connection, turns: &dyn Turns, until: u64) {
+    loop {
+        let left = until.saturating_sub(turns.now_ms());
+        if left == 0 {
+            return;
+        }
+        match connection.receive(Milliseconds(left)).await {
+            Ok(bytes) if bytes.is_empty() => return,
+            Ok(_) => {}
+            Err(_) => return,
+        }
+    }
 }
 
-/// Takes connections on this address for as long as this process lives, each on a thread of its own, with no more out
-/// at once than the cap: one past it is closed, and costs only itself. Comes back only if the listener can't start or
-/// stops taking connections.
-pub fn take_connections(
-    address: &str,
-    on_connection: impl Fn(&mut TcpStream) + Clone + Send + 'static,
-) -> Result<(), IoFailure> {
-    let listener = TcpListener::bind(bind_address(address)).map_err(failed("binding a listener"))?;
+/// Takes connections from this listener for as long as it gives them, each run on `turns`, with no more out at once
+/// than the cap. One past it hears `busy`, what its caller gave for that, and is closed, so a caller can tell a full
+/// node from a dead one (S-TENANT-04, decision 155), and it costs only itself. Comes back only if the listener stops.
+pub async fn take_connections<R: Send + 'static>(
+    listener: &dyn Listener,
+    turns: Arc<dyn Turns>,
+    busy: Arc<Vec<u8>>,
+    reading: Reads<R>,
+    answering: Answers<R>,
+) -> Result<(), Ended> {
     let out = Arc::new(AtomicU64::new(0));
     loop {
-        let (stream, _) = listener.accept().map_err(failed("taking a connection"))?;
-        let at_once = temper_ir::limits::Count(out.load(Ordering::SeqCst).saturating_add(1));
+        let mut connection = listener.accept().await?;
+        let at_once = Count(out.load(Ordering::SeqCst).saturating_add(1));
         if REQUESTS_AT_ONCE.within(at_once).is_err() {
+            // On the listener's own turn and not one of its own, so what is past the cap takes nothing more to run.
+            // A new connection's buffer holds an answer this short whole, so its write doesn't wait on its caller.
+            // What has come of its request is read before it closes, so the close resets nothing; a caller still
+            // sending then can still be reset, which waiting on it would cost what the cap bounds (decision 155).
+            let _sent = connection.send(&busy, REQUEST_ANSWER_WITHIN.value()).await;
+            connection.finish_writing();
+            let _taken = connection.take_what_came();
+            connection.close();
             continue;
         }
         out.fetch_add(1, Ordering::SeqCst);
-        let (handler, done) = (on_connection.clone(), out.clone());
-        let spawned = thread::Builder::new().spawn(move || {
-            one_connection(stream, &handler);
+        let (runs_on, reading, answering, done) = (turns.clone(), reading.clone(), answering.clone(), out.clone());
+        let work = Box::pin(async move {
+            one_request(connection.as_mut(), runs_on.as_ref(), &reading, &answering).await;
+            connection.close();
             done.fetch_sub(1, Ordering::SeqCst);
         });
-        if spawned.is_err() {
+        if !turns.spawn(work) {
             out.fetch_sub(1, Ordering::SeqCst);
         }
+    }
+}
+
+/// Takes connections on this address, on this host's socket, threads and clock, for what reads a whole request from
+/// what came so far and writes back what `answering` makes of it, and names no socket. `busy` is what a connection
+/// past the cap is to hear. Comes back only if the listener can't start or stops taking connections.
+pub fn take_requests<R: Send + 'static>(
+    address: &str,
+    busy: Vec<u8>,
+    reading: impl Fn(&[u8]) -> Reading<R> + Send + Sync + 'static,
+    answering: impl Fn(R) -> Vec<u8> + Send + Sync + 'static,
+) -> Result<(), IoFailure> {
+    let listener = OsListener(TcpListener::bind(bind_address(address)).map_err(failed("binding a listener"))?);
+    let turns: Arc<dyn Turns> = Arc::new(OsTurns { began: Instant::now() });
+    let answering = Arc::new(answering);
+    let answers: Answers<R> = Arc::new(move |request| {
+        let answer = answering(request);
+        Box::pin(ready(answer))
+    });
+    let taken = run_here(Box::pin(take_connections(
+        &listener,
+        turns,
+        Arc::new(busy),
+        Arc::new(reading),
+        answers,
+    )));
+    taken.map_err(|failure| IoFailure {
+        doing: "taking a connection",
+        kind: match failure {
+            Ended::Failed(kind) => kind,
+            Ended::TimedOut => ErrorKind::TimedOut,
+            Ended::Closed => ErrorKind::ConnectionAborted,
+        },
+    })
+}
+
+/// This host's listener. Each accept is done by the time it returns, so it holds the listener's thread until then.
+#[derive(Debug)]
+pub struct OsListener(TcpListener);
+
+impl Listener for OsListener {
+    fn accept(&self) -> Waiting<'_, Box<dyn Connection>> {
+        let taken = self.0.accept().map_err(classify).map(|(stream, _)| {
+            let connection: Box<dyn Connection> = Box::new(OsConnection {
+                stream,
+                chunk: Vec::new(),
+            });
+            connection
+        });
+        Box::pin(ready(taken))
+    }
+}
+
+/// A connection on this host's socket, read a chunk at a time, each read and write under the deadline it is given.
+struct OsConnection {
+    stream: TcpStream,
+    chunk: Vec<u8>,
+}
+
+impl OsConnection {
+    /// Room for one read, made the first time it is needed.
+    fn room(&mut self) -> Result<(), Ended> {
+        if self.chunk.is_empty() {
+            let room = usize::try_from(A_READ_OF_A_REQUEST.value().0).unwrap_or(usize::MAX);
+            if self.chunk.try_reserve_exact(room).is_err() {
+                return Err(Ended::Failed(ErrorKind::OutOfMemory));
+            }
+            self.chunk.resize(room, 0);
+        }
+        Ok(())
+    }
+
+    fn read_some(&mut self, within: Milliseconds) -> Result<Vec<u8>, Ended> {
+        let Milliseconds(ms) = within;
+        let wait = Duration::from_millis(ms);
+        if wait.is_zero() {
+            return Err(Ended::TimedOut);
+        }
+        self.room()?;
+        self.stream.set_read_timeout(Some(wait)).map_err(classify)?;
+        loop {
+            match self.stream.read(&mut self.chunk) {
+                Ok(read) => return Ok(self.chunk.get(..read).unwrap_or_default().to_vec()),
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) => return Err(classify(error)),
+            }
+        }
+    }
+
+    fn send_all(&mut self, bytes: &[u8], within: Milliseconds) -> Result<(), Ended> {
+        let Milliseconds(ms) = within;
+        let wait = Duration::from_millis(ms);
+        if wait.is_zero() {
+            return Err(Ended::TimedOut);
+        }
+        self.stream.set_write_timeout(Some(wait)).map_err(classify)?;
+        self.stream.write_all(bytes).map_err(classify)
+    }
+}
+
+impl OsConnection {
+    fn drain_without_waiting(&mut self) -> Result<usize, Ended> {
+        self.room()?;
+        self.stream.set_nonblocking(true).map_err(classify)?;
+        let mut taken = 0_usize;
+        let ended = loop {
+            match self.stream.read(&mut self.chunk) {
+                Ok(0) => break Ok(taken),
+                Ok(read) => taken = taken.saturating_add(read),
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == ErrorKind::WouldBlock => break Ok(taken),
+                Err(error) => break Err(classify(error)),
+            }
+        };
+        self.stream.set_nonblocking(false).map_err(classify)?;
+        ended
+    }
+}
+
+impl Connection for OsConnection {
+    fn receive(&mut self, within: Milliseconds) -> Waiting<'_, Vec<u8>> {
+        Box::pin(ready(self.read_some(within)))
+    }
+
+    fn send<'a>(&'a mut self, bytes: &'a [u8], within: Milliseconds) -> Waiting<'a, ()> {
+        Box::pin(ready(self.send_all(bytes, within)))
+    }
+
+    fn finish_writing(&mut self) {
+        drop(self.stream.shutdown(Shutdown::Write));
+    }
+
+    fn take_what_came(&mut self) -> Result<usize, Ended> {
+        self.drain_without_waiting()
+    }
+
+    fn close(&mut self) {
+        drop(self.stream.shutdown(Shutdown::Both));
+    }
+}
+
+/// This host's threads and clock: each connection on a thread of its own.
+#[derive(Debug)]
+pub struct OsTurns {
+    began: Instant,
+}
+
+impl Turns for OsTurns {
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.began.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn spawn(&self, work: Pin<Box<dyn Future<Output = ()> + Send>>) -> bool {
+        thread::Builder::new().spawn(move || run_here(work)).is_ok()
+    }
+}
+
+/// Wakes the thread that waits on work, when that work can go on.
+struct Unpark(Thread);
+
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// Runs this work to its end on this thread. What this host's connections do is done by the time each step returns,
+/// so it waits only on what wakes it.
+fn run_here<T>(mut work: Pin<Box<dyn Future<Output = T> + Send + '_>>) -> T {
+    let waker = Waker::from(Arc::new(Unpark(thread::current())));
+    let mut context = Context::from_waker(&waker);
+    loop {
+        if let Poll::Ready(done) = work.as_mut().poll(&mut context) {
+            return done;
+        }
+        thread::park();
+    }
+}
+
+fn classify(error: std::io::Error) -> Ended {
+    let kind = error.kind();
+    if matches!(kind, ErrorKind::TimedOut | ErrorKind::WouldBlock) {
+        Ended::TimedOut
+    } else if matches!(
+        kind,
+        ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof
+    ) {
+        Ended::Closed
+    } else {
+        Ended::Failed(kind)
     }
 }

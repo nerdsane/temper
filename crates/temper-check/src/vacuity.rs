@@ -13,6 +13,9 @@
 //! vacuous only when nothing it reads can change, so this errs towards admitting: a rule that reads a record's created
 //! or updated time, or any bound value whole while it reads a table, is taken as one a move affects.
 //! A rule about the policy reads no record and is its own check's (S-VERIFY-03), so it is not asked.
+//!
+//! Where each expression of a move or a rule sits, and what it names, is read from the IR's kinds by the one step
+//! (`temper_step::interpret::reads_and_writes`, C-01). What that makes of a rule or an input is judged here.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -20,11 +23,12 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources, Target};
+use temper_ir::kinds::action::Sources;
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::values::Name;
 use temper_step::explore::{ExploreStep, RuleFacts, RuleKind};
+use temper_step::interpret::reads_and_writes::{ActionParts, Reads, is_literal};
 
 use crate::explorer::Budget;
 use crate::explorer::bounds::instance_for;
@@ -53,45 +57,21 @@ impl Writes {
         let mut creations: BTreeMap<Name, Vec<BTreeSet<Name>>> = BTreeMap::new();
         for action in &app.actions {
             let creates = matches!(action.sources, Sources::Absent | Sources::Opening(_));
-            let mut gives = BTreeSet::new();
-            for effect in &action.effects {
-                match effect {
-                    Effect::Set {
-                        on: Target::This,
-                        field,
-                        value,
-                    } => {
-                        written
-                            .entry((action.record.clone(), field.clone()))
-                            .or_default()
-                            .push(value);
-                        gives.insert(field.clone());
-                    }
-                    Effect::Set {
-                        on: Target::Child { record, .. },
-                        field,
-                        value,
-                    } => written.entry((record.clone(), field.clone())).or_default().push(value),
-                    Effect::Spawn { record, fields, .. } => {
-                        for (field, value) in fields.iter() {
-                            written.entry((record.clone(), field.clone())).or_default().push(value);
-                        }
-                        creations
-                            .entry(record.clone())
-                            .or_default()
-                            .push(fields.keys().cloned().collect());
-                    }
-                }
+            let parts = ActionParts::of(action);
+            for (written_to, value) in parts.sets {
+                written.entry(written_to).or_default().push(value);
+            }
+            for (record, gives) in parts.spawns {
+                creations.entry(record).or_default().push(gives);
             }
             if creates {
-                creations.entry(action.record.clone()).or_default().push(gives);
+                creations.entry(action.record.clone()).or_default().push(parts.sets_own);
             }
         }
         let mut fields = BTreeSet::new();
         for ((record, field), values) in &written {
             let first = values.first().copied();
-            let one_literal =
-                matches!(first, Some(Expr::Literal(_))) && values.iter().all(|value| Some(*value) == first);
+            let one_literal = first.is_some_and(is_literal) && values.iter().all(|value| Some(*value) == first);
             let made = creations.get(record).map(Vec::as_slice).unwrap_or_default();
             let every_creation_gives_it = !made.is_empty() && made.iter().all(|gives| gives.contains(field));
             if !(one_literal && every_creation_gives_it) {
@@ -128,61 +108,32 @@ pub struct RuleReads {
 impl RuleReads {
     /// What this rule reads. A rule about one record reads it as `This`.
     pub fn of(rule: &Rule) -> Self {
-        let mut reads = RuleReads::default();
         let this = match &rule.form {
             RuleForm::SingleRecord { record, .. } | RuleForm::Step { record, .. } => Some(record),
             RuleForm::CrossRecord { .. } | RuleForm::Liveness { .. } | RuleForm::Policy { .. } => None,
         };
-        let mut waiting: Vec<&Expr> = match &rule.form {
+        let mut held: Vec<&Expr> = match &rule.form {
             RuleForm::SingleRecord { holds, .. } | RuleForm::CrossRecord { holds } | RuleForm::Step { holds, .. } => {
                 Vec::from([holds])
             }
             RuleForm::Liveness { when, leads_to } => Vec::from([when, leads_to]),
             RuleForm::Policy { .. } => Vec::new(),
         };
-        waiting.extend(rule.helper_facts.iter().map(|fact| &fact.holds));
-        while let Some(expr) = waiting.pop() {
-            match expr {
-                Expr::Field { of, record, field } => {
-                    reads.fields.insert((record.clone(), field.clone()));
-                    // The record whose field this is, read through that field only.
-                    if !matches!(of.as_ref(), Expr::This | Expr::Bound(_)) {
-                        waiting.push(of.as_ref());
-                    }
+        held.extend(rule.helper_facts.iter().map(|fact| &fact.holds));
+        let read = Reads::of(held);
+        let mut reads = RuleReads {
+            fields: read.fields,
+            tables: read.tables,
+            unsure: read.stamp,
+            bound_whole: read.bound_whole,
+            ..RuleReads::default()
+        };
+        if read.this_whole {
+            match this {
+                Some(record) => {
+                    reads.whole.insert(record.clone());
                 }
-                Expr::Table(record) | Expr::NextTable(record) => {
-                    reads.tables.insert(record.clone());
-                }
-                Expr::Stamp { .. } => reads.unsure = true,
-                Expr::This => match this {
-                    Some(record) => {
-                        reads.whole.insert(record.clone());
-                    }
-                    None => reads.unsure = true,
-                },
-                Expr::Bound(_) => reads.bound_whole = true,
-                Expr::Literal(_)
-                | Expr::Input(_)
-                | Expr::Context(_)
-                | Expr::CausedBy(_)
-                | Expr::CallerIs(_)
-                | Expr::AgentKindIs(_)
-                | Expr::Unary(..)
-                | Expr::Binary(..)
-                | Expr::Many(..)
-                | Expr::If { .. }
-                | Expr::MakeRecord(_)
-                | Expr::With { .. }
-                | Expr::MakeMap(_)
-                | Expr::Put { .. }
-                | Expr::Variant { .. }
-                | Expr::Match { .. }
-                | Expr::Bind { .. }
-                | Expr::Fold { .. }
-                | Expr::Format { .. }
-                | Expr::CronNext { .. }
-                | Expr::Digest(_)
-                | Expr::Calendar { .. } => waiting.extend(expr.parts()),
+                None => reads.unsure = true,
             }
         }
         reads
@@ -262,201 +213,65 @@ pub fn rules_nothing_affects(app: &App) -> Vec<NothingAffects> {
 
 // ---- inputs nothing reads ----
 
-/// What some expressions read: the inputs they name, the fields of records, the tables, and records read whole.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct ExprReads {
-    inputs: BTreeSet<Name>,
-    fields: BTreeSet<(Name, Name)>,
-    tables: BTreeSet<Name>,
-    /// `This` is read as a whole value, not through one of its fields.
-    this_whole: bool,
-    /// A bound value is held whole, or a record's created or updated time is read: what this can't tie to fields.
-    unsure: bool,
-}
-
-impl ExprReads {
-    fn of<'e>(exprs: impl IntoIterator<Item = &'e Expr>) -> Self {
-        let mut reads = ExprReads::default();
-        let mut waiting: Vec<&Expr> = exprs.into_iter().collect();
-        while let Some(expr) = waiting.pop() {
-            match expr {
-                Expr::Field { of, record, field } => {
-                    reads.fields.insert((record.clone(), field.clone()));
-                    if !matches!(of.as_ref(), Expr::This | Expr::Bound(_)) {
-                        waiting.push(of.as_ref());
-                    }
-                }
-                Expr::Input(key) => {
-                    reads.inputs.insert(key.clone());
-                }
-                Expr::Table(record) | Expr::NextTable(record) => {
-                    reads.tables.insert(record.clone());
-                }
-                Expr::This => reads.this_whole = true,
-                Expr::Bound(_) | Expr::Stamp { .. } => reads.unsure = true,
-                Expr::Literal(_)
-                | Expr::Context(_)
-                | Expr::CausedBy(_)
-                | Expr::CallerIs(_)
-                | Expr::AgentKindIs(_)
-                | Expr::Unary(..)
-                | Expr::Binary(..)
-                | Expr::Many(..)
-                | Expr::If { .. }
-                | Expr::MakeRecord(_)
-                | Expr::With { .. }
-                | Expr::MakeMap(_)
-                | Expr::Put { .. }
-                | Expr::Variant { .. }
-                | Expr::Match { .. }
-                | Expr::Bind { .. }
-                | Expr::Fold { .. }
-                | Expr::Format { .. }
-                | Expr::CronNext { .. }
-                | Expr::Digest(_)
-                | Expr::Calendar { .. } => waiting.extend(expr.parts()),
-            }
-        }
-        reads
-    }
-}
-
-/// The expression that picks a target's record, if it names one.
-fn target_exprs(on: &Target) -> Vec<&Expr> {
-    match on {
-        Target::This => Vec::new(),
-        Target::Child { id, .. } => Vec::from([id]),
-    }
-}
-
-/// Every expression a follow-on of a move holds.
-fn follow_on_exprs(follow_on: &FollowOn) -> Vec<&Expr> {
-    let target = target_exprs;
-    match follow_on {
-        FollowOn::Intent { on, input, .. } => {
-            let mut all = target(on);
-            all.extend(input.iter().map(|(_, value)| value));
-            all
-        }
-        FollowOn::Message { to, input, .. } => {
-            let mut all = Vec::from([to]);
-            all.extend(input.iter().map(|(_, value)| value));
-            all
-        }
-        FollowOn::ToOtherApp(message) => {
-            let mut all: Vec<&Expr> = message.foreign_id.iter().collect();
-            all.extend(message.input.iter().map(|(_, value)| value));
-            all
-        }
-        FollowOn::ArmTimer { input, .. } => input.iter().map(|(_, value)| value).collect(),
-        FollowOn::CancelTimer { .. } => Vec::new(),
-        FollowOn::OutsideCall { request, .. } => Vec::from([request]),
-        FollowOn::ModuleCall { input, .. } => Vec::from([input]),
-        FollowOn::Grant(change) => {
-            let mut all = Vec::from([&change.holder]);
-            all.extend(change.scope.iter().chain(&change.expiry).chain(&change.budget));
-            all
-        }
-        FollowOn::Make { id, input, .. } => {
-            let mut all = Vec::from([id]);
-            all.extend(input.iter().map(|(_, value)| value));
-            all
-        }
-        FollowOn::WhenLeft { .. } => Vec::new(),
-    }
-}
-
-/// Each field a move's effects set, by record type and name, with the expression it is set to.
-type FieldsSet<'a> = Vec<((Name, Name), &'a Expr)>;
-
-/// Where a move's effects put what they compute: each field, by record type and name, with the expression it is set to,
-/// and the expressions that pick a record, which matter whatever they are.
-fn effect_parts(action: &Action) -> (FieldsSet<'_>, Vec<&Expr>) {
-    let mut set = Vec::new();
-    let mut picks = Vec::new();
-    for effect in &action.effects {
-        match effect {
-            Effect::Set {
-                on: Target::This,
-                field,
-                value,
-            } => set.push(((action.record.clone(), field.clone()), value)),
-            Effect::Set {
-                on: Target::Child { record, id },
-                field,
-                value,
-            } => {
-                set.push(((record.clone(), field.clone()), value));
-                picks.push(id);
-            }
-            Effect::Spawn { record, id, fields } => {
-                picks.push(id);
-                for (field, value) in fields.iter() {
-                    set.push(((record.clone(), field.clone()), value));
-                }
-            }
-        }
-    }
-    (set, picks)
-}
-
 /// Each input of each action, by the action's name and the input's, that nothing reads but to copy it into a field no
 /// guard, rule, effect or follow-on reads: whatever value it takes, no move is enabled or refused by it, so the vacuity
 /// search tries one value of it (Sesh, decision 153 (2)). This errs towards reading: an input a guard, a follow-on or the
 /// choice of a record names is read, as is one copied into a field anything reads, or into a record anything reads whole.
 pub fn inputs_nothing_reads(app: &App) -> BTreeSet<(Name, Name)> {
+    let each_action: Vec<ActionParts<'_>> = app.actions.iter().map(ActionParts::of).collect();
     // What every guard, effect, follow-on and rule of the app reads, which a field copied from an input may reach.
-    let mut everything = ExprReads::default();
+    let mut fields: BTreeSet<(Name, Name)> = BTreeSet::new();
+    let mut tables: BTreeSet<Name> = BTreeSet::new();
     let mut whole: BTreeSet<Name> = BTreeSet::new();
-    for action in &app.actions {
-        let (set, picks) = effect_parts(action);
-        let exprs = action
-            .guard
+    let mut unsure = false;
+    for (action, parts) in app.actions.iter().zip(&each_action) {
+        let exprs = parts
+            .guards
             .iter()
-            .map(|link| &link.condition)
-            .chain(set.iter().map(|(_, value)| *value))
-            .chain(picks)
-            .chain(action.follow_ons.iter().flat_map(follow_on_exprs));
-        let reads = ExprReads::of(exprs);
+            .chain(parts.sets.iter().map(|(_, value)| value))
+            .chain(&parts.picks)
+            .chain(&parts.follow_ons)
+            .copied();
+        let reads = Reads::of(exprs);
         if reads.this_whole {
             whole.insert(action.record.clone());
         }
-        everything.fields.extend(reads.fields);
-        everything.tables.extend(reads.tables);
-        everything.unsure |= reads.unsure;
+        fields.extend(reads.fields);
+        tables.extend(reads.tables);
+        unsure |= reads.bound_whole || reads.stamp;
     }
     for rule in &app.rules {
         let reads = RuleReads::of(rule);
-        everything.fields.extend(reads.fields);
-        everything.tables.extend(reads.tables);
+        fields.extend(reads.fields);
+        tables.extend(reads.tables);
         whole.extend(reads.whole);
-        everything.unsure |= reads.unsure || reads.bound_whole;
+        unsure |= reads.unsure || reads.bound_whole;
     }
     // A bound value held whole, or a time stamp read, could be any record: then every input counts as read.
-    if everything.unsure {
+    if unsure {
         return BTreeSet::new();
     }
     let read_later = |record: &Name, field: &Name| {
-        everything.fields.contains(&(record.clone(), field.clone()))
-            || everything.tables.contains(record)
-            || whole.contains(record)
+        fields.contains(&(record.clone(), field.clone())) || tables.contains(record) || whole.contains(record)
     };
     let mut unread = BTreeSet::new();
-    for action in &app.actions {
-        let (set, picks) = effect_parts(action);
-        let guards = action.guard.iter().map(|link| &link.condition);
-        let read_here = ExprReads::of(
-            guards
-                .chain(picks)
-                .chain(action.follow_ons.iter().flat_map(follow_on_exprs)),
+    for (action, parts) in app.actions.iter().zip(&each_action) {
+        let read_here = Reads::of(
+            parts
+                .guards
+                .iter()
+                .chain(&parts.picks)
+                .chain(&parts.follow_ons)
+                .copied(),
         );
         for key in action.input.keys.iter().map(|key| &key.name) {
             if read_here.inputs.contains(key) {
                 continue;
             }
-            let copied_where_read = set.iter().any(|((record, field), value)| {
-                ExprReads::of([*value]).inputs.contains(key) && read_later(record, field)
-            });
+            let copied_where_read = parts
+                .sets
+                .iter()
+                .any(|((record, field), value)| Reads::of([*value]).inputs.contains(key) && read_later(record, field));
             if !copied_where_read {
                 unread.insert((action.name.clone(), key.clone()));
             }

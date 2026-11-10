@@ -22,7 +22,7 @@ use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::record::Stamp;
 use temper_ir::limits::{Count, DepthLeft, POLICY_REQUEST_DEPTH, POLICY_REQUEST_VALUES, POLICY_WORK};
 use temper_ir::values::{Name, Time, Value};
-use temper_kernel::commit::{MoveMachine, Serving};
+use temper_kernel::commit::{DoorOfNothing, MoveMachine, Serving};
 use temper_kernel::policy::{
     ActingFor, Authority, DecidedBy, MakesDoors, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer,
     ReadRequest, RequestPrincipal, RequestResource,
@@ -473,7 +473,15 @@ fn reached(
     let request = cedar::Request::new_unchecked(known(principal), known(action), known(resource), Some(context));
     let authorizer = Authorizer::new();
     let response = authorizer.is_authorized(request.clone(), &compiled.set, entities);
-    if let Some(AuthorizationError::PolicyEvaluationError { id, .. }) = response.diagnostics.errors.first() {
+    // Cedar's own API reads these errors as unordered, so the statement named is the least by name of those that failed,
+    // and which one never turns on the order a bundle lists them in or Cedar walks them in.
+    let failed = response
+        .diagnostics
+        .errors
+        .iter()
+        .map(|AuthorizationError::PolicyEvaluationError { id, .. }| id)
+        .min();
+    if let Some(id) = failed {
         return Err(Undecided::Evaluation(id.clone()));
     }
     Ok(match response.decision {
@@ -567,11 +575,11 @@ impl PolicyDoor for CedarDoor {
         }
     }
 
-    fn of_nothing(&self) -> &dyn PolicyDoor {
-        match &self.of_nothing {
+    fn of_nothing(&self) -> DoorOfNothing<'_> {
+        DoorOfNothing::new(match &self.of_nothing {
             Some(door) => door.as_ref(),
             None => self,
-        }
+        })
     }
 }
 

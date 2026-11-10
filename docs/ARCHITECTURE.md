@@ -20,7 +20,7 @@ Everything that decides anything is a pure step: `(state, input) -> (state, effe
 | Runtime | Ownership, leases, takeover, one handler at a time, SQLite per actor, change files on a bucket, reply gate, messaging, timers and the pace each app's overdue ones keep on a node, its simulated bucket, disk and network. A pinned copy in `vendor/` | `vendor/temperd` |
 | API | Pure request handling: routes, OData subset, tokens, policy request, offered moves, typed refusals. HTTP framing lives in the shell | `temper-api` |
 | Door | The one way out: destinations, redirects, secrets, keys | `temper-egress` |
-| Modules | The WASM host, with no compiler: it runs what admission compiled, through the one crate that may use `unsafe` to load it | `temper-wasm`, `temper-module-load` |
+| Modules | The WASM host, with no compiler: it runs what admission compiled, through the one crate that may use `unsafe` to load it, with what both engines share and what a module may import in a crate of its own | `temper-wasm`, `temper-module-load`, `temper-module-engine` |
 | Policy | Evaluates the IR's typed policy with Cedar | `temper-policy` |
 | I/O | The only crate that touches files, environment, processes or clocks | `temper-io` |
 | Simulator | Seeded scheduler over the runtime's real engine and its simulated bucket, disk, network and clock. Runs real v2 actors on real nodes | `temper-sim` |

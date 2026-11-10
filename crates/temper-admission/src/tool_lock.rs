@@ -30,6 +30,9 @@ pub enum UsedBy {
     Admission,
     /// The gate's own re-check of what admission's solver wrote.
     Gate,
+    /// Admission, as the file of this name beside the locked Verus: its driver and its solver, which it runs itself
+    /// (Sesh, decision 120), so each is compared where it is, and not where a search path finds something of its name.
+    BesideVerus(&'static str),
 }
 
 /// One row of the lock.
@@ -47,6 +50,20 @@ const fn admission(name: &'static str, version: &'static str, sha256: &'static s
         version,
         sha256,
         used_by: UsedBy::Admission,
+    }
+}
+
+const fn beside_verus(
+    name: &'static str,
+    file: &'static str,
+    version: &'static str,
+    sha256: &'static str,
+) -> LockedTool {
+    LockedTool {
+        name,
+        version,
+        sha256,
+        used_by: UsedBy::BesideVerus(file),
     }
 }
 
@@ -85,6 +102,29 @@ pub const LOCK: &[LockedTool] = &[
         "verus",
         "0.2026.10.26",
         "1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14",
+    ),
+    // Verus's driver and the solver it was built against, which admission runs as the launcher above would, with the two
+    // settings the launcher gives them.
+    beside_verus(
+        "rust_verify",
+        "rust_verify",
+        "0.2026.10.26",
+        "7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6",
+    ),
+    beside_verus(
+        "verus_z3",
+        "z3",
+        "4.16.0",
+        "e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765",
+    ),
+    // What compiles a module for the engine a node runs it on (S-MODULE-03). Sesh, decision 118: "yes, PIN uh was a module
+    // compiler to latest". It is the build `tools/module-compile/pinned.sh` makes of this tree, installed by this name, and
+    // `checks/49-module-compile-pinned` holds this row to what that build of the tree comes to, so the row moves whenever the
+    // tool, what it links or the toolchain does.
+    admission(
+        "module_compile",
+        "0.1.0",
+        "5701ecc8c051749c13cf0a0de6a4164a40c848e2ebdaf285ab46a0c9707f4f01",
     ),
     admission(
         "rustc",
@@ -180,6 +220,8 @@ impl fmt::Display for ToolRefusal {
 pub struct Resolved {
     pub row: LockedTool,
     pub path: String,
+    /// The directory the search path found it in, or none for a tool the gate was told the path of.
+    pub directory: String,
     /// For a tool built with admission, what it was read to be: its version word and its sha256.
     pub read: Option<(String, String)>,
 }
@@ -236,6 +278,7 @@ fn compare(row: &LockedTool, path: String) -> Result<Resolved, ToolRefusal> {
         return Ok(Resolved {
             row: *row,
             path,
+            directory: String::new(),
             read: Some((version, sha256)),
         });
     }
@@ -245,18 +288,36 @@ fn compare(row: &LockedTool, path: String) -> Result<Resolved, ToolRefusal> {
     Ok(Resolved {
         row: *row,
         path,
+        directory: String::new(),
         read: None,
     })
 }
 
-/// Compares each of admission's tools with what the search path resolves to.
+/// Compares each of admission's tools with what the search path resolves to, and what admission runs beside Verus with
+/// what is there.
 pub fn compare_with_path() -> Result<Vec<Resolved>, ToolRefusal> {
     let rows = LOCK.iter().filter(|row| row.used_by == UsedBy::Admission);
-    rows.map(|row| {
-        let path = find_on_path(&program_of(row)).ok_or(ToolRefusal::NotOnPath { tool: row.name })?;
-        compare(row, path)
-    })
-    .collect()
+    let mut resolved: Vec<Resolved> = rows
+        .map(|row| {
+            let (directory, path) = find_on_path(&program_of(row)).ok_or(ToolRefusal::NotOnPath { tool: row.name })?;
+            let mut found = compare(row, path)?;
+            found.directory = directory;
+            Ok(found)
+        })
+        .collect::<Result<_, _>>()?;
+    let verus = resolved
+        .iter()
+        .find(|one| one.row.name == "verus")
+        .map(|one| one.directory.clone());
+    for row in LOCK {
+        if let UsedBy::BesideVerus(file) = row.used_by {
+            let beside = verus.clone().ok_or(ToolRefusal::NotOnPath { tool: row.name })?;
+            let mut found = compare(row, format!("{beside}/{file}"))?;
+            found.directory = beside;
+            resolved.push(found);
+        }
+    }
+    Ok(resolved)
 }
 
 /// Compares one tool the gate was told the path of.

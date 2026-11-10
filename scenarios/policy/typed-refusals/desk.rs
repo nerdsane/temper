@@ -20,7 +20,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
 use temper_kernel::commit::{MachineFrom, MoveReply, MoveRequest, MoveTable, Serving};
 use temper_kernel::outcome::ReadRequest;
 use temper_kernel::policy::{Authority, HeldGrant, PolicyDoor};
-use temper_kernel::refusal::{RefusedBy, TypedRefusal, WouldPass};
+use temper_kernel::refusal::{RefusedBy, TypedRefusal, WouldLetThrough};
 use temper_policy::CedarDoor;
 use temper_sim::{Event, Failure, Options, Request, Scenario, Schedule, Sim, World};
 use temper_step::TransitionTable;
@@ -361,7 +361,7 @@ fn a_stranger_may_hear(told: &TypedRefusal) -> bool {
             | RefusedBy::Request
     ) || matches!(
         told.would_pass,
-        WouldPass::AnAbsentRecord | WouldPass::ARecordThatExists
+        WouldLetThrough::AnAbsentRecord | WouldLetThrough::ARecordThatExists
     )
 }
 

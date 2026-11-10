@@ -35,6 +35,7 @@ use temper_ir::schema::{InputSchema, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{ERASED_VALUE, Name, Type};
 use temper_step::interpret::connective_parts;
+use temper_step::interpret::reads_and_writes::follow_on_exprs;
 
 use crate::obligation::{aggregate_form, counts_records};
 
@@ -466,7 +467,7 @@ fn every_expression(app: &App) -> Vec<(&Name, &Expr)> {
             }
         }
         for follow_on in &action.follow_ons {
-            held.extend(follow_on_expressions(follow_on));
+            held.extend(follow_on_exprs(follow_on));
         }
         found.extend(held.into_iter().map(|expr| (&action.name, expr)));
     }
@@ -512,40 +513,6 @@ fn target_id(on: &Target) -> Option<&Expr> {
         Target::This => None,
         Target::Child { id, .. } => Some(id),
     }
-}
-
-fn follow_on_expressions(follow_on: &FollowOn) -> Vec<&Expr> {
-    let mut found: Vec<&Expr> = Vec::new();
-    match follow_on {
-        FollowOn::Intent { on, input, .. } => {
-            found.extend(target_id(on));
-            found.extend(input.values());
-        }
-        FollowOn::Message { to, input, .. } => {
-            found.push(to);
-            found.extend(input.values());
-        }
-        FollowOn::ToOtherApp(message) => {
-            found.extend(message.foreign_id.iter());
-            found.extend(message.input.values());
-        }
-        FollowOn::ArmTimer { input, .. } => found.extend(input.values()),
-        FollowOn::CancelTimer { .. } => {}
-        FollowOn::OutsideCall { request, .. } => found.push(request),
-        FollowOn::ModuleCall { input, .. } => found.push(input),
-        FollowOn::Grant(change) => {
-            found.push(&change.holder);
-            found.extend(change.scope.iter());
-            found.extend(change.expiry.iter());
-            found.extend(change.budget.iter());
-        }
-        FollowOn::Make { id, input, .. } => {
-            found.push(id);
-            found.extend(input.values());
-        }
-        FollowOn::WhenLeft { .. } => {}
-    }
-    found
 }
 
 fn rule_expressions(rule: &Rule) -> Vec<&Expr> {
@@ -1238,7 +1205,7 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
         // Its statuses are the action's to check, with the follow-on they are for.
         FollowOn::WhenLeft { .. } => {}
     }
-    for expr in follow_on_expressions(follow_on) {
+    for expr in follow_on_exprs(follow_on) {
         site.check(expr)?;
     }
     Ok(())

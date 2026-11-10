@@ -10,12 +10,30 @@
 //! It speaks HTTP/1.1 and uses each connection once. It follows no redirect: a 3xx comes back as a
 //! reply, and the next hop is another [`Client::send`], which checks that hop again.
 //!
+//! An `https` target gets TLS on the connection that reached the address checked, before any byte of a request:
+//! rustls's own client, which checks the server's certificate and name against the authorities the client
+//! trusts and no others (decision 143, item 12). A node's client trusts exactly the authorities its operator
+//! names, and runs rustls's standard provider, with the operator's own randomness and clock. The simulator's
+//! runs the same rustls over its own network, with one difference, which its [`World`] gives: its key exchange
+//! draws its randomness from the seed, as every random byte there does.
+//!
 //! This file defines no limit. Each caller brings its own, from `temper_ir::limits`, in [`Bounds`].
 
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::mem;
+use std::sync::Arc;
 
-use temper_io::net::{NetError, Network, OsNetwork, Protection, Stream};
+use rustls::client::{ClientConnectionData, Resumption, UnbufferedClientConnection};
+use rustls::crypto::CryptoProvider;
+use rustls::pki_types::ServerName;
+use rustls::time_provider::{DefaultTimeProvider, TimeProvider};
+use rustls::unbuffered::{
+    ConnectionState, EncodeError, EncodeTlsData, EncryptError, InsufficientSizeError, WriteTraffic,
+};
+use rustls::{CertificateError, ClientConfig, RootCertStore};
+use temper_io::net::{CertificateRefused, NetError, Network, OsNetwork, Pending, Stream};
+
+use crate::authorities::Authorities;
 use temper_ir::errors::{InputError, LimitReached};
 use temper_ir::limits::{Bytes, Limit, Milliseconds};
 
@@ -312,20 +330,38 @@ fn malformed(reading: &'static str) -> ClientError {
     ClientError::Reply(InputError::Malformed { reading })
 }
 
+/// What a network's world gives the TLS a client puts on its connections there: the crypto rustls runs, the clock
+/// it reads a certificate's dates by, and the authorities it trusts. Only the simulator has one. A node's is
+/// [`Client::on_this_host`]'s, and the one way the simulator's differs is its key exchange, whose randomness is
+/// the seed's.
+pub trait World: Network {
+    fn crypto(&self) -> Arc<CryptoProvider>;
+    fn calendar(&self) -> Arc<dyn TimeProvider>;
+    fn authorities(&self) -> RootCertStore;
+}
+
 /// The kernel's one HTTP client.
 pub struct Client {
     network: Box<dyn Network>,
+    /// What every `https` connection is guarded by, a copy of it for each, or why none can be.
+    guard: Result<ClientConfig, NetError>,
 }
 
 impl Client {
-    /// The client a node uses: this host's real network.
-    pub fn on_this_host() -> Self {
-        Self::over(Box::new(OsNetwork))
+    /// The client a node uses: this host's real network, and rustls's standard provider, trusting exactly these
+    /// authorities, which its operator names in one file. With none, no `https` target is reached.
+    pub fn on_this_host(trusted: &Authorities) -> Self {
+        let crypto = Arc::new(rustls::crypto::ring::default_provider());
+        Self {
+            network: Box::new(OsNetwork),
+            guard: guard_of(crypto, Arc::new(DefaultTimeProvider), trusted.0.clone()),
+        }
     }
 
-    /// The client over any network, such as the simulator's.
-    pub fn over(network: Box<dyn Network>) -> Self {
-        Self { network }
+    /// The client over another world's network, such as the simulator's, with the TLS that world gives.
+    pub fn over(network: Box<impl World + 'static>) -> Self {
+        let guard = guard_of(network.crypto(), network.calendar(), network.authorities());
+        Self { network, guard }
     }
 
     /// Sends one request and reads its whole reply.
@@ -354,28 +390,299 @@ impl Client {
             check_address(address.ip())?;
             check_reach(address.ip(), bounds.addresses)?;
         }
-        let protection = match target.scheme() {
-            Scheme::Http => Protection::Plain,
-            Scheme::Https => Protection::Tls {
-                server_name: target.host(),
-            },
-        };
         let mut failed = NetError::NoSuchName;
         for address in addresses {
-            match self.network.open(address, protection, bounds.step.value()).await {
+            match self.network.open(address, bounds.step.value()).await {
                 Ok(stream) => {
                     let reached = stream.peer().map_err(ClientError::NotConnected)?;
                     if !is_same_place(reached, address) {
                         let checked = address;
                         return Err(ConnectRefused::ReachedAnother { checked, reached }.into());
                     }
-                    return Ok(stream);
+                    return match target.scheme() {
+                        Scheme::Http => Ok(stream),
+                        Scheme::Https => self.guarded(stream, target.host(), bounds).await,
+                    };
                 }
                 Err(error) => failed = error,
             }
         }
         Err(ClientError::NotConnected(failed))
     }
+
+    /// TLS on a connection that reached the address checked, through rustls's own client: its whole handshake,
+    /// and its check of the certificate and the name, before any byte of a request. A refusal comes back as the
+    /// connection not made, since nothing of the request left. `checks/one-way-out/held.rs` holds this word for
+    /// word.
+    async fn guarded(
+        &self,
+        stream: Box<dyn Stream>,
+        host: &str,
+        bounds: Bounds,
+    ) -> Result<Box<dyn Stream>, ClientError> {
+        let Ok(settings) = &self.guard else {
+            return Err(ClientError::NotConnected(NetError::Handshake));
+        };
+        let name = ServerName::try_from(host.to_owned()).map_err(|_| ClientError::NotConnected(NetError::Handshake))?;
+        let tls = UnbufferedClientConnection::new(Arc::new(settings.clone()), name)
+            .map_err(|error| ClientError::NotConnected(refused(&error)))?;
+        let mut guarded = Guarded {
+            stream,
+            tls,
+            incoming: Vec::new(),
+            outgoing: Vec::new(),
+            plain: Vec::new(),
+            ended: false,
+        };
+        guarded.handshake(bounds).await?;
+        Ok(Box::new(guarded))
+    }
+}
+
+/// The one TLS a client puts on an `https` connection: rustls's own, checking each server's certificate and name
+/// against these authorities and no others, by the time `calendar` says, and keeping nothing from one connection
+/// for the next. rustls replaces its check only through what it calls `dangerous`, which no kernel file says, and
+/// `checks/one-way-out/held.rs` holds this word for word.
+fn guard_of(
+    crypto: Arc<CryptoProvider>,
+    calendar: Arc<dyn TimeProvider>,
+    trusted: RootCertStore,
+) -> Result<ClientConfig, NetError> {
+    let mut config = ClientConfig::builder_with_details(crypto, calendar)
+        .with_safe_default_protocol_versions()
+        .map_err(|_| NetError::Handshake)?
+        .with_root_certificates(trusted)
+        .with_no_client_auth();
+    config.resumption = Resumption::disabled();
+    Ok(config)
+}
+
+/// Why rustls refused, as the network says it: a certificate it would not take, or anything else of TLS.
+fn refused(error: &rustls::Error) -> NetError {
+    let rustls::Error::InvalidCertificate(why) = error else {
+        return NetError::Handshake;
+    };
+    let out_of_time = matches!(
+        why,
+        CertificateError::Expired
+            | CertificateError::ExpiredContext { .. }
+            | CertificateError::NotValidYet
+            | CertificateError::NotValidYetContext { .. }
+    );
+    let other_name = matches!(
+        why,
+        CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. }
+    );
+    NetError::Certificate(if out_of_time {
+        CertificateRefused::Expired
+    } else if other_name {
+        CertificateRefused::OtherName
+    } else {
+        CertificateRefused::Untrusted
+    })
+}
+
+/// What rustls's client wants once it has read what came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wants {
+    /// To send what it wrote out.
+    Send,
+    /// More from the far side, to go on with its handshake.
+    More,
+    /// Nothing: its handshake is done, and it has read what it could.
+    Nothing,
+}
+
+/// A connection with TLS on it. What goes out is sealed and what comes in opened by rustls, on the network's
+/// connection under it, each step under the deadline its caller gives.
+struct Guarded {
+    stream: Box<dyn Stream>,
+    tls: UnbufferedClientConnection,
+    /// What came from the far side and rustls has not read yet.
+    incoming: Vec<u8>,
+    /// What rustls wrote that has not gone out yet.
+    outgoing: Vec<u8>,
+    /// What rustls opened that no caller has had yet.
+    plain: Vec<u8>,
+    /// The far side said its last, in TLS's own words.
+    ended: bool,
+}
+
+impl Guarded {
+    /// One turn of rustls over what came so far. Once it may, it seals what `sealing` holds, and takes it.
+    fn turn(&mut self, sealing: &mut Option<&[u8]>) -> Result<Wants, NetError> {
+        loop {
+            let status = self.tls.process_tls_records(&mut self.incoming);
+            let discard = status.discard;
+            let wants = match status.state {
+                Err(error) => Err(refused(&error)),
+                Ok(ConnectionState::ReadTraffic(mut traffic)) => {
+                    let mut read = Ok(None);
+                    while let Some(record) = traffic.next_record() {
+                        match record {
+                            Ok(record) => self.plain.extend_from_slice(record.payload),
+                            Err(error) => read = Err(refused(&error)),
+                        }
+                    }
+                    read
+                }
+                Ok(ConnectionState::EncodeTlsData(mut encoding)) => {
+                    encode(&mut encoding, &mut self.outgoing).map(|()| None)
+                }
+                Ok(ConnectionState::TransmitTlsData(sending)) => {
+                    sending.done();
+                    Ok(Some(Wants::Send))
+                }
+                Ok(ConnectionState::BlockedHandshake) => Ok(Some(Wants::More)),
+                Ok(ConnectionState::WriteTraffic(mut traffic)) => match sealing.take() {
+                    Some(plain) => seal(&mut traffic, plain, &mut self.outgoing).map(|()| Some(Wants::Send)),
+                    None => Ok(Some(Wants::Nothing)),
+                },
+                Ok(ConnectionState::PeerClosed) => {
+                    self.ended = true;
+                    Ok(None)
+                }
+                Ok(ConnectionState::Closed) => {
+                    self.ended = true;
+                    Ok(Some(Wants::Nothing))
+                }
+                // A client hears no early data, and a state rustls adds later is one this does not know.
+                Ok(ConnectionState::ReadEarlyData(_)) => Err(NetError::Handshake),
+                Ok(_) => Err(NetError::Handshake),
+            };
+            let rest = self.incoming.split_off(discard.min(self.incoming.len()));
+            self.incoming = rest;
+            if let Some(wants) = wants? {
+                return Ok(wants);
+            }
+        }
+    }
+
+    async fn flush(&mut self, within: Milliseconds) -> Result<(), NetError> {
+        let out = mem::take(&mut self.outgoing);
+        self.stream.send(&out, within).await
+    }
+
+    /// The far side's next bytes, for rustls to read. A far side that closed before TLS said it was done may have
+    /// been cut short, so that is the connection ending under way, never the end of what it sent.
+    async fn more(&mut self, within: Milliseconds) -> Result<u64, NetError> {
+        let bytes = self.stream.receive(within).await?;
+        if bytes.is_empty() {
+            return Err(NetError::Closed);
+        }
+        self.incoming.extend_from_slice(&bytes);
+        Ok(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+    }
+
+    /// rustls's handshake, to its end: each step under the step's deadline, as a connection's are, and each byte
+    /// the far side sends counted against the reply's cap, as a reply's are. Whatever ends it, nothing of the request
+    /// has left, so the connection was not made.
+    async fn handshake(&mut self, bounds: Bounds) -> Result<(), ClientError> {
+        let step = bounds.step.value();
+        let mut received = 0_u64;
+        loop {
+            match self.turn(&mut None).map_err(ClientError::NotConnected)? {
+                Wants::Send => self.flush(step).await.map_err(ClientError::NotConnected)?,
+                Wants::More if self.ended => return Err(ClientError::NotConnected(NetError::Closed)),
+                Wants::More => {
+                    let count = self.more(step).await.map_err(ClientError::NotConnected)?;
+                    received = received.saturating_add(count);
+                    // Nothing of the request has left, so a far side past the cap has only broken TLS's rules.
+                    if bounds.reply.within(Bytes(received)).is_err() {
+                        return Err(ClientError::NotConnected(NetError::Handshake));
+                    }
+                }
+                Wants::Nothing => return Ok(()),
+            }
+        }
+    }
+
+    async fn sealed(&mut self, bytes: &[u8], within: Milliseconds) -> Result<(), NetError> {
+        let mut sealing = Some(bytes);
+        loop {
+            let wants = self.turn(&mut sealing)?;
+            if wants == Wants::Send {
+                self.flush(within).await?;
+            }
+            if sealing.is_none() && self.outgoing.is_empty() {
+                return Ok(());
+            }
+            if wants == Wants::Nothing {
+                return Err(NetError::Closed);
+            }
+            if wants == Wants::More {
+                self.more(within).await?;
+            }
+        }
+    }
+
+    async fn opened(&mut self, within: Milliseconds) -> Result<Vec<u8>, NetError> {
+        loop {
+            if !self.plain.is_empty() {
+                return Ok(mem::take(&mut self.plain));
+            }
+            if self.ended {
+                return Ok(Vec::new());
+            }
+            match self.turn(&mut None)? {
+                Wants::Send => self.flush(within).await?,
+                _ if !self.plain.is_empty() || self.ended => {}
+                Wants::More | Wants::Nothing => {
+                    self.more(within).await?;
+                }
+            }
+        }
+    }
+}
+
+impl Stream for Guarded {
+    fn peer(&self) -> Result<SocketAddr, NetError> {
+        self.stream.peer()
+    }
+
+    fn send<'a>(&'a mut self, bytes: &'a [u8], within: Milliseconds) -> Pending<'a, ()> {
+        Box::pin(self.sealed(bytes, within))
+    }
+
+    fn receive(&mut self, within: Milliseconds) -> Pending<'_, Vec<u8>> {
+        Box::pin(self.opened(within))
+    }
+}
+
+/// What rustls wrote of its handshake, at the end of `into`.
+fn encode(encoding: &mut EncodeTlsData<'_, ClientConnectionData>, into: &mut Vec<u8>) -> Result<(), NetError> {
+    let needed = match encoding.encode(&mut []) {
+        Ok(_) => return Ok(()),
+        Err(EncodeError::InsufficientSize(InsufficientSizeError { required_size })) => required_size,
+        Err(EncodeError::AlreadyEncoded) => return Err(NetError::Handshake),
+    };
+    let at = into.len();
+    into.resize(at.saturating_add(needed), 0);
+    let written = encoding
+        .encode(into.get_mut(at..).unwrap_or_default())
+        .map_err(|_| NetError::Handshake)?;
+    into.truncate(at.saturating_add(written));
+    Ok(())
+}
+
+/// `plain`, sealed by rustls, at the end of `into`.
+fn seal(
+    traffic: &mut WriteTraffic<'_, ClientConnectionData>,
+    plain: &[u8],
+    into: &mut Vec<u8>,
+) -> Result<(), NetError> {
+    let needed = match traffic.encrypt(plain, &mut []) {
+        Ok(_) => return Ok(()),
+        Err(EncryptError::InsufficientSize(InsufficientSizeError { required_size })) => required_size,
+        Err(EncryptError::EncryptExhausted) => return Err(NetError::Handshake),
+    };
+    let at = into.len();
+    into.resize(at.saturating_add(needed), 0);
+    let written = traffic
+        .encrypt(plain, into.get_mut(at..).unwrap_or_default())
+        .map_err(|_| NetError::Handshake)?;
+    into.truncate(at.saturating_add(written));
+    Ok(())
 }
 
 /// Refuses what is never a destination. An IPv4 address written as IPv6 is the IPv4 one.

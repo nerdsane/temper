@@ -38,7 +38,7 @@ use temper_ir::errors::LimitReached;
 use temper_ir::limits::{Below, Count, DepthLeft, QUINT_TOKENS_READ_AGAIN, RECURSION};
 
 use crate::error::{ParseError, ParseErrorKind, Wanted};
-use crate::lexer::{Group, OfTheFile, Token, TokenKind, read_tokens};
+use crate::lexer::{Group, OfTheFile, Token, TokenKind, in_range, read_tokens};
 /*@ use crate::lexer::{ends_with_its_end, file_reads_as, letters_refuse}; @*/
 /*@ use crate::syntax::location_at; @*/
 use crate::syntax::{
@@ -218,23 +218,31 @@ spec fn infix_table(kind: TokenKind) -> Option<(BinaryOperator, Binding, Binding
 @*/
 
 /// Where a binding stands in the list, loosest first.
+/// It counts the steps down the list to the loosest, so that no rank is a number of its own.
 fn rank_of(binding: Binding) -> u8 /*@ named rank @*/
 /*@ ensures rank == tightness(binding), @*/
 {
-    match binding {
-        Binding::Any => 0,
-        Binding::Pair => 1,
-        Binding::Implies => 2,
-        Binding::LeadsTo => 3,
-        Binding::Iff => 4,
-        Binding::Or => 5,
-        Binding::And => 6,
-        Binding::SingleEqual => 7,
-        Binding::Comparison => 8,
-        Binding::Sum => 9,
-        Binding::Product => 10,
-        Binding::Negation => 11,
-        Binding::Power => 12,
+    let mut rank = 0_u8;
+    let mut at = binding;
+    loop
+    /*@ invariant rank as int + tightness(at) == tightness(binding), decreases tightness(at), @*/
+    {
+        at = match at {
+            Binding::Any => return rank,
+            Binding::Pair => Binding::Any,
+            Binding::Implies => Binding::Pair,
+            Binding::LeadsTo => Binding::Implies,
+            Binding::Iff => Binding::LeadsTo,
+            Binding::Or => Binding::Iff,
+            Binding::And => Binding::Or,
+            Binding::SingleEqual => Binding::And,
+            Binding::Comparison => Binding::SingleEqual,
+            Binding::Sum => Binding::Comparison,
+            Binding::Product => Binding::Sum,
+            Binding::Negation => Binding::Product,
+            Binding::Power => Binding::Negation,
+        };
+        rank = rank.wrapping_add(1);
     }
 }
 
@@ -248,10 +256,17 @@ fn holds_less(holds: Binding, floor: Binding) -> bool /*@ named less @*/
 fn type_rank_of(binding: TypeBinding) -> u8 /*@ named rank @*/
 /*@ ensures rank == type_tightness(binding), @*/
 {
-    match binding {
-        TypeBinding::Any => 0,
-        TypeBinding::Operator => 1,
-        TypeBinding::Function => 2,
+    let mut rank = 0_u8;
+    let mut at = binding;
+    loop
+    /*@ invariant rank as int + type_tightness(at) == type_tightness(binding), decreases type_tightness(at), @*/
+    {
+        at = match at {
+            TypeBinding::Any => return rank,
+            TypeBinding::Operator => TypeBinding::Any,
+            TypeBinding::Function => TypeBinding::Operator,
+        };
+        rank = rank.wrapping_add(1);
     }
 }
 
@@ -364,25 +379,30 @@ fn tuple_item(bytes: &[u8], start: usize, end: usize) -> Option<u32> /*@ named i
     if start > end || end > bytes.len() {
         return None;
     }
-    let length = end - start;
-    if length != 2 && length != 3 {
+    // A name of two or three bytes: its mark, its first digit, and perhaps a second.
+    let first_at = start.wrapping_add(1);
+    if end == start || end == first_at {
         return None;
     }
-    /*@ proof { let word = bytes@.subrange(start as int, end as int); assert(word[0] == bytes@[start as int]); assert(word[1] == bytes@[start + 1]); if length == 3 { assert(word[2] == bytes@[start + 2]); } } @*/
+    let ones_at = first_at.wrapping_add(1);
+    if end != ones_at && end != ones_at.wrapping_add(1) {
+        return None;
+    }
+    /*@ proof { let word = bytes@.subrange(start as int, end as int); assert(word[0] == bytes@[start as int]); assert(word[1] == bytes@[start + 1]); if end != ones_at { assert(word[2] == bytes@[start + 2]); } } @*/
     let mark = bytes[start];
-    let first = bytes[start + 1];
-    if mark != b'_' || first < b'1' || first > b'9' {
+    let first = bytes[first_at];
+    if mark != b'_' || !in_range(first, b'1', b'9') {
         return None;
     }
-    let first = (first - b'0') as u32;
-    if length == 2 {
+    let first = u32::from(first.wrapping_sub(b'0'));
+    if end == ones_at {
         return Some(first);
     }
-    let ones = bytes[start + 2];
-    if ones < b'0' || ones > b'9' {
+    let ones = bytes[ones_at];
+    if !in_range(ones, b'0', b'9') {
         return None;
     }
-    Some(first * 10 + (ones - b'0') as u32)
+    Some(first.wrapping_mul(10).wrapping_add(u32::from(ones.wrapping_sub(b'0'))))
 }
 
 /// Does the name at these bytes of the file start with a lower-case letter? Bytes outside the file are no name, and
@@ -401,8 +421,7 @@ fn starts_lower_case(bytes: &[u8], start: usize, end: usize) -> bool /*@ named l
         return false;
     }
     /*@ proof { assert(bytes@.subrange(start as int, end as int)[0] == bytes@[start as int]); } @*/
-    let first = bytes[start];
-    first >= b'a' && first <= b'z'
+    in_range(bytes[start], b'a', b'z')
 }
 
 /// The token after this one. A token's index can't reach `usize::MAX`: it indexes a list in memory.
@@ -1792,7 +1811,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         Some(plain) => plain.text == "Map",
                         None => false,
                     };
-                    if is_map && arguments.len() == 2 {
+                    // `Map[a, b]`: two arguments, which is one past one.
+                    if is_map && arguments.len().checked_sub(1) == Some(1) {
                         self.fault(first_token, ParseErrorKind::MapTypeApplication);
                     }
                     let element = if is_collection && arguments.len() == 1 {

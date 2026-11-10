@@ -32,9 +32,39 @@ pub enum Load {
     Refused,
 }
 
+/*@ verus! { @*/
+
+/*@
+/// Whether a verdict was made by this version of everything. One made under an earlier reviewer still counts, since a
+/// stored review stands until the app next changes.
+pub open spec fn own_version(verdict: Versions, own: Versions) -> bool {
+    verdict.kernel == own.kernel && verdict.verifier == own.verifier && verdict.proof_checker == own.proof_checker
+        && verdict.calibration == own.calibration && verdict.reviewer <= own.reviewer
+}
+
+/// Whether no version of a verdict is ahead of this node's.
+pub open spec fn not_ahead(verdict: Versions, own: Versions) -> bool {
+    verdict.kernel <= own.kernel && verdict.verifier <= own.verifier && verdict.proof_checker <= own.proof_checker
+        && verdict.calibration <= own.calibration && verdict.reviewer <= own.reviewer
+}
+
+/// A verdict a node at these versions may serve a bundle under (C-15): one for that bundle, which admits it, made by
+/// no version ahead of the node's.
+pub(crate) open spec fn may_serve_under(seen: Seen, own: Versions) -> bool {
+    seen.for_bundle && seen.admitting && not_ahead(seen.versions, own)
+}
+
+/// One of those, of the node's own version.
+pub(crate) open spec fn admits_as_own(seen: Seen, own: Versions) -> bool {
+    seen.for_bundle && seen.admitting && own_version(seen.versions, own)
+}
+@*/
+
 /// Whether a verdict was made by this version of everything. One made under an earlier reviewer still
 /// counts, since a stored review stands until the app next changes.
-fn is_own_version(verdict: &Versions, own: &Versions) -> bool {
+fn is_own_version(verdict: &Versions, own: &Versions) -> bool /*@ named is @*/
+/*@ ensures is == own_version(*verdict, *own), @*/
+{
     verdict.kernel == own.kernel
         && verdict.verifier == own.verifier
         && verdict.proof_checker == own.proof_checker
@@ -43,7 +73,9 @@ fn is_own_version(verdict: &Versions, own: &Versions) -> bool {
 }
 
 /// Whether no version of a verdict is ahead of this node's.
-fn is_not_ahead(verdict: &Versions, own: &Versions) -> bool {
+fn is_not_ahead(verdict: &Versions, own: &Versions) -> bool /*@ named is @*/
+/*@ ensures is == not_ahead(*verdict, *own), @*/
+{
     verdict.kernel <= own.kernel
         && verdict.verifier <= own.verifier
         && verdict.proof_checker <= own.proof_checker
@@ -52,9 +84,137 @@ fn is_not_ahead(verdict: &Versions, own: &Versions) -> bool {
 }
 
 /// Whether a verdict was made by an earlier release than this one, which no version of it is ahead of.
-fn is_earlier(verdict: &Versions, own: &Versions) -> bool {
+fn is_earlier(verdict: &Versions, own: &Versions) -> bool /*@ named is @*/
+/*@ ensures is == (not_ahead(*verdict, *own) && !own_version(*verdict, *own)), @*/
+{
     is_not_ahead(verdict, own) && !is_own_version(verdict, own)
 }
+
+/// What a node reads of one verdict record before it picks one: whether it is for the bundle asked of, whether it
+/// admits it, and the versions it was made by.
+#[derive(Clone, Copy)]
+pub(crate) struct Seen {
+    pub(crate) for_bundle: bool,
+    pub(crate) admitting: bool,
+    pub(crate) versions: Versions,
+}
+
+/// Whether one list of five numbers comes before another, at the first place they differ.
+const fn sooner(one: (u64, u64, u64, u64, u64), other: (u64, u64, u64, u64, u64)) -> bool {
+    let (one_0, one_1, one_2, one_3, one_4) = one;
+    let (other_0, other_1, other_2, other_3, other_4) = other;
+    if one_0 != other_0 {
+        return one_0 < other_0;
+    }
+    if one_1 != other_1 {
+        return one_1 < other_1;
+    }
+    if one_2 != other_2 {
+        return one_2 < other_2;
+    }
+    if one_3 != other_3 {
+        return one_3 < other_3;
+    }
+    one_4 < other_4
+}
+
+/// A verdict's place in the order `Versions` sorts in.
+const fn in_order(versions: &Versions) -> (u64, u64, u64, u64, u64) {
+    (
+        versions.kernel,
+        versions.verifier,
+        versions.proof_checker,
+        versions.reviewer,
+        versions.calibration,
+    )
+}
+
+/// A verdict's place in the order releases come, a reviewer last: a new reviewer is no new release, since a stored
+/// review stands, so it only tells apart two verdicts of one release.
+const fn in_release_order(versions: &Versions) -> (u64, u64, u64, u64, u64) {
+    (
+        versions.kernel,
+        versions.verifier,
+        versions.proof_checker,
+        versions.calibration,
+        versions.reviewer,
+    )
+}
+
+/// Whether one verdict of this node's own version comes before another as one to serve under: one that refuses before
+/// one that admits, and then in the order `Versions` sorts in.
+fn own_before(one: &Seen, other: &Seen) -> bool /*@ named before @*/
+/*@
+    ensures
+        other.admitting && !one.admitting ==> before,
+        one.admitting && !other.admitting ==> !before,
+@*/
+{
+    if one.admitting != other.admitting {
+        return !one.admitting;
+    }
+    sooner(in_order(&one.versions), in_order(&other.versions))
+}
+
+/// Which verdict a node at these versions serves a bundle under, by its place among those it read, and whether it is
+/// of the node's own version (C-15). One of its own version first, an admitting one before one that refuses, so a
+/// refusal under a later reviewer takes nothing from a verdict under an earlier one (S-EVOLVE-12); if that one does not
+/// admit, the latest admitting one of an earlier release; and none if neither is. Of two that sort alike, the later
+/// read.
+fn chosen(seen: &[Seen], own: &Versions) -> Option<(usize, bool)> /*@ named chose @*/
+/*@
+    ensures
+        match chose {
+            Some((at, mine)) => at < seen@.len() && may_serve_under(seen@[at as int], *own)
+                && mine == own_version(seen@[at as int].versions, *own),
+            None => forall|at: int| 0 <= at < seen@.len() ==> !may_serve_under(#[trigger] seen@[at], *own),
+        },
+        !(chose matches Some((_, true))) ==> forall|at: int| 0 <= at < seen@.len() ==>
+            !admits_as_own(#[trigger] seen@[at], *own),
+@*/
+{
+    let mut own_best: Option<usize> = None;
+    let mut earlier_best: Option<usize> = None;
+    for at in 0..seen.len()
+    /*@
+    invariant
+        own_best matches Some(best) ==> best < at && seen@[best as int].for_bundle
+            && own_version(seen@[best as int].versions, *own),
+        forall|before: int| 0 <= before < at && admits_as_own(#[trigger] seen@[before], *own) ==>
+            (own_best matches Some(best) && seen@[best as int].admitting),
+        earlier_best matches Some(best) ==> best < at && may_serve_under(seen@[best as int], *own)
+            && !own_version(seen@[best as int].versions, *own),
+        earlier_best is None ==> forall|before: int| 0 <= before < at ==>
+            !(may_serve_under(#[trigger] seen@[before], *own) && !own_version(seen@[before].versions, *own)),
+    @*/
+    {
+        let one = seen.get(at)?;
+        if one.for_bundle && is_own_version(&one.versions, own) {
+            own_best = match own_best {
+                Some(best) if matches!(seen.get(best), Some(kept) if own_before(one, kept)) => Some(best),
+                Some(_) | None => Some(at),
+            };
+        }
+        if one.for_bundle && one.admitting && is_earlier(&one.versions, own) {
+            earlier_best = match earlier_best {
+                Some(best)
+                    if matches!(seen.get(best), Some(kept)
+                        if sooner(in_release_order(&one.versions), in_release_order(&kept.versions))) =>
+                {
+                    Some(best)
+                }
+                Some(_) | None => Some(at),
+            };
+        }
+    }
+    match (own_best, earlier_best) {
+        (Some(best), _) if matches!(seen.get(best), Some(kept) if kept.admitting) => Some((best, true)),
+        (_, Some(best)) => Some((best, false)),
+        (Some(_) | None, None) => None,
+    }
+}
+
+/*@ } @*/
 
 /// Which release made a verdict, in the order releases come. A new reviewer is no new release, since a stored
 /// review stands, so it only tells apart two verdicts of one release.
@@ -98,19 +258,22 @@ fn standing_since<'a>(served: &Versions, own: &Versions, records: impl Iterator<
 /// What a node at these versions does with this bundle, given the records it holds. The whole key decides:
 /// a verdict that names the right bundle under a version this node is not, and is behind, counts for nothing.
 pub fn decide_load(bundle: &str, own: &Versions, records: &[VerdictRecord]) -> Load {
-    let for_bundle = || records.iter().filter(|record| record.key.bundle == bundle);
-    // An admitting one first, since a stored review stands: a refusal under a later reviewer takes nothing
-    // from a verdict under an earlier one (S-EVOLVE-12).
-    let own_verdict = for_bundle()
-        .filter(|record| is_own_version(&record.key.versions, own))
-        .max_by_key(|record| (record.is_admitting(), record.key.versions));
-    let previous = for_bundle()
-        .filter(|record| record.is_admitting() && is_earlier(&record.key.versions, own))
-        .max_by_key(oldest_first);
-    let (under, standing) = match (own_verdict, previous) {
-        (Some(verdict), _) if verdict.is_admitting() => (verdict, Standing::OwnVersion),
-        (_, Some(previous)) => (previous, standing_since(&previous.key.versions, own, for_bundle())),
-        (_, None) => return Load::Refused,
+    let seen: Vec<Seen> = records
+        .iter()
+        .map(|record| Seen {
+            for_bundle: record.key.bundle == bundle,
+            admitting: record.is_admitting(),
+            versions: record.key.versions,
+        })
+        .collect();
+    let Some((under, mine)) = chosen(&seen, own).and_then(|(at, mine)| Some((records.get(at)?, mine))) else {
+        return Load::Refused;
+    };
+    let standing = if mine {
+        Standing::OwnVersion
+    } else {
+        let for_bundle = records.iter().filter(|record| record.key.bundle == bundle);
+        standing_since(&under.key.versions, own, for_bundle)
     };
     Load::Serve {
         under: under.key.clone(),

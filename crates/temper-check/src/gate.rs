@@ -1,9 +1,8 @@
 //! The install gate's steps, in order (S-VERIFY-01), and the bundle's hash. Until a step's unit lands, the gate
-//! admits nothing it can't check: a bundle naming modules is refused until module review lands, and a new version over
-//! stored records is refused at its proposal, since this reads no host state (S-VERIFY-07), so the evolution check here
-//! is the one for a first version, which compares nothing and says so. A step that only adds
-//! refusals joins when it lands. Each step that lands takes its place here, and the verdict's basis names every step
-//! not run.
+//! admits nothing it can't check: a new version over stored records is refused at its proposal, since this reads no
+//! host state (S-VERIFY-07), so the evolution check here is the one for a first version, which compares nothing and says
+//! so. A step that only adds refusals joins when it lands. Each step that lands takes its place here, and the verdict's
+//! basis names every step not run.
 
 //!
 //! What a gate decides of a bundle with no tool is here, in the core, and what takes tools is `temper-admission`'s,
@@ -12,11 +11,18 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt;
 
 use temper_ir::encoding::value_to_ir_bytes;
+use temper_ir::errors::LimitReached;
+use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
+use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
-use temper_ir::verdict_record::{Basis, PinnedTool, RuleVerdict, THIS_RELEASE, VerdictKey, VerdictRecord};
+use temper_ir::verdict_record::{
+    Basis, ModuleReviews, PinnedTool, ReviewAnswer, ReviewRefusal, RuleVerdict, StoredReview, THIS_RELEASE, VerdictKey,
+    VerdictRecord,
+};
 
 use crate::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use crate::evolution::{NOT_CHECKED, compare};
@@ -29,7 +35,7 @@ pub const PARSE: &str = "parse and type-check into canonical IR";
 pub const RULE_VERDICTS: &str = "a verdict for every rule";
 pub const STORED_RECORDS: &str = "the evolution check against stored records";
 pub const MODULES: &str = "the modules the spec names, each proved and built from its own source";
-const REVIEW: &str = "module review";
+pub const REVIEW: &str = "module review";
 pub const VACUITY: &str = "the vacuity and seed checks";
 
 /// Every step, as S-VERIFY-01 lists them.
@@ -37,12 +43,14 @@ pub const STEPS: &[&str] = &[PARSE, RULE_VERDICTS, STORED_RECORDS, MODULES, REVI
 
 /// The refusal while no solver was found to ask, which counts as the step failing.
 const NO_SOLVER: &str = "a verdict for every rule: no solver was named to run, so this step can't run";
-/// The refusal of a bundle naming modules, while their proofs and review have not landed.
-const NO_MODULE_STEPS: &str = "the modules the spec names, each proved and built from its own source: this step has not landed, so a bundle naming modules is refused";
+/// Why a run that names no prover or toolchain can't judge a module, which counts as the step failing.
+const NO_MODULE_TOOLS: &str = "no prover or toolchain was named to run, so this step can't run";
 /// A bundle whose spec is not text is refused by what reads it, whatever that comes to.
 const NOT_TEXT: &str = "parse and type-check into canonical IR: the spec is not UTF-8";
-/// What a bundle file is to the one loader: one spec, with no module source until module review lands.
+/// What a bundle's bytes are called when they are one spec alone.
 const THE_SPEC: &str = "spec.qnt";
+/// Why a bundle with modules is refused with no reviewer configured.
+const NO_REVIEWER: &str = "no reviewer is configured, and a bundle with modules needs a pass on each";
 /// Why a bundle the loader took is refused all the same: nothing could serve it.
 const NO_STORED_FORM: &str = "its IR has no canonical bytes for a node to serve";
 /// What the evolution check compared for a first version, which is every bundle that reaches this gate today: a proposal
@@ -52,21 +60,87 @@ const NO_STORED_FORM: &str = "its IR has no canonical bytes for a node to serve"
 /// over stored records keeps stopping at its route until the comparison lands.
 pub const FIRST_VERSION_COMPARED: &str = "the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer and a proposal over one is refused at its route, so no record, timer or intent is stored; read at no log position";
 
+/// A bundle that says it holds several files and doesn't.
+const NOT_A_BUNDLE: &str =
+    "parse and type-check into canonical IR: these bytes open as a bundle of files and are not one";
+
 /// A bundle's content hash, in hex.
 pub fn bundle_hash(bundle: &[u8]) -> String {
     temper_ir::hash::bundle_hash(bundle)
 }
 
-/// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate.
-fn load_bytes(bundle: &str) -> Result<Admitted, LoadRefusal> {
-    let files = [BundleFile {
-        path: THE_SPEC.to_string(),
-        text: bundle.to_string(),
-    }];
+/// A bundle's bytes, from its spec and the module sources it names. One file alone is its own bytes. Several are each
+/// in the order of their paths, after a line with its length and its path, so one set of files has one hash and nothing
+/// an author wrote can read as the start of another file.
+pub fn bundle_of_files(files: &[BundleFile]) -> Vec<u8> {
+    if let [one] = files {
+        return one.text.as_bytes().to_vec();
+    }
+    let mut sorted: Vec<&BundleFile> = files.iter().collect();
+    sorted.sort_by(|one, other| one.path.cmp(&other.path));
+    let mut bytes = Vec::new();
+    for file in sorted {
+        bytes.extend_from_slice(format!("{} {}\n", file.text.len(), file.path).as_bytes());
+        bytes.extend_from_slice(file.text.as_bytes());
+        bytes.push(b'\n');
+    }
+    bytes
+}
+
+/// The files a bundle's bytes hold, or `None` if they begin as [`bundle_of_files`] writes several and don't go on so.
+/// Bytes whose first line is no file's heading are one spec alone, since no spec's first line is a length and a path.
+fn files_of_bundle(text: &str) -> Option<Vec<BundleFile>> {
+    let one_spec = || {
+        alloc::vec![BundleFile {
+            path: THE_SPEC.to_string(),
+            text: text.to_string(),
+        }]
+    };
+    let mut rest = text;
+    let mut files = Vec::new();
+    while !rest.is_empty() {
+        match one_file(rest) {
+            Some((file, after)) => {
+                files.push(file);
+                rest = after;
+            }
+            None if files.is_empty() => return Some(one_spec()),
+            None => return None,
+        }
+    }
+    Some(if files.is_empty() { one_spec() } else { files })
+}
+
+/// The file at the start of a bundle of several, and what follows it.
+fn one_file(text: &str) -> Option<(BundleFile, &str)> {
+    let (heading, after) = text.split_once('\n')?;
+    let (length, path) = heading.split_once(' ')?;
+    let body = after.get(..length.parse().ok()?)?;
+    let rest = after.get(body.len()..)?.strip_prefix('\n')?;
+    let file = BundleFile {
+        path: path.to_string(),
+        text: body.to_string(),
+    };
+    Some((file, rest))
+}
+
+/// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate. The sources come
+/// back beside what it took, for the module steps to be given.
+fn load_bundle(bundle: &str) -> Result<(Admitted, Vec<BundleFile>), NotLoaded> {
+    let files = files_of_bundle(bundle).ok_or(NotLoaded::NotABundle)?;
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
-    load(&files, &ceilings)
+    let admitted = load(&files, &ceilings).map_err(NotLoaded::Refused)?;
+    Ok((admitted, files))
+}
+
+/// Why the one loader took no bundle from these bytes.
+enum NotLoaded {
+    /// They hold several files, and don't go on as a bundle of them does.
+    NotABundle,
+    /// The loader refused what they hold.
+    Refused(LoadRefusal),
 }
 
 /// What the steps made of these bytes.
@@ -77,6 +151,10 @@ pub struct Judged {
     pub steps_not_run: Vec<String>,
     /// What the loader took, if it took these bytes, which its policy sheet is rendered from.
     pub admitted: Option<Admitted>,
+    /// What the review step made of the bundle's modules.
+    pub review: ModuleReviews,
+    /// What a node may run of each module, `<name> <hash of what admission compiled>`, once every module passed.
+    pub modules: Vec<String>,
 }
 
 impl Judged {
@@ -92,6 +170,8 @@ impl Judged {
                 .map(ToString::to_string)
                 .collect(),
             admitted: None,
+            review: ModuleReviews::default(),
+            modules: Vec::new(),
         }
     }
 
@@ -105,6 +185,8 @@ impl Judged {
             bounds: [FIRST_VERSION_COMPARED].map(ToString::to_string).to_vec(),
             steps_not_run: [VACUITY].map(ToString::to_string).to_vec(),
             admitted: None,
+            review: ModuleReviews::default(),
+            modules: Vec::new(),
         }
     }
 
@@ -119,6 +201,8 @@ impl Judged {
             bounds,
             steps_not_run: [VACUITY].map(ToString::to_string).to_vec(),
             admitted: None,
+            review: ModuleReviews::default(),
+            modules: Vec::new(),
         }
     }
 }
@@ -158,18 +242,36 @@ fn after_the_last(mut judged: Judged, last: LastStep) -> Judged {
     judged
 }
 
-/// What comes after the first step, with what gives a bundle's rules their verdicts and what runs the last step.
-fn judge_loaded(app: &App, rule_step: impl FnOnce(&App) -> Judged, last_step: impl FnOnce(&App) -> LastStep) -> Judged {
+/// What comes after the first step, with what gives a bundle's rules their verdicts, what judges its modules and what
+/// runs the last step. A bundle a step refused goes no further, so no module is built or sent to a reviewer for a bundle
+/// its rules refused, and the last step sees only what passed every step before it.
+fn judge_loaded(
+    app: &App,
+    sources: &[BundleFile],
+    rule_step: impl FnOnce(&App) -> Judged,
+    (steps, last_step): (ModuleSteps<'_>, impl FnOnce(&App) -> LastStep),
+) -> Judged {
     if let Some(raises) = a_move_that_raises(app) {
         return Judged::stopped_at(RULE_VERDICTS, format!("{RULE_VERDICTS}: the raising proof: {raises:?}"));
-    }
-    if !app.module_contracts.is_empty() {
-        return Judged::stopped_at(MODULES, NO_MODULE_STEPS.to_string());
     }
     let judged = if app.rules.is_empty() {
         Judged::admitted_with_nothing_to_ask()
     } else {
         rule_step(app)
+    };
+    if judged.refused_at.is_some() {
+        return judged;
+    }
+    let judged = if app.module_contracts.is_empty() {
+        judged
+    } else {
+        let Judged { rules, bounds, .. } = judged;
+        let module_step = judge_modules(app, sources, steps);
+        Judged {
+            rules,
+            bounds,
+            ..module_step
+        }
     };
     if judged.refused_at.is_some() {
         return judged;
@@ -213,23 +315,181 @@ pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, Stri
     )])
 }
 
-/// What the gate makes of these bytes, given its rule step and its last step.
-pub fn judge(
+/// The source a contract names, which the loader held the bundle to.
+fn source_named<'a>(contract: &ModuleContract, files: &'a [BundleFile]) -> Option<&'a str> {
+    let named = files
+        .iter()
+        .find(|file| sha256(file.text.as_bytes()).0.as_slice() == contract.source_hash.as_slice());
+    named.map(|file| file.text.as_str())
+}
+
+/// What a reviewer is given of one module comes to this hash: its contract and its source, so a change to either is a
+/// new question, and an answer on the old one counts for nothing.
+fn review_input_hash(contract: &ModuleContract, source: &str) -> Option<String> {
+    let depth = || DepthLeft::of(RECURSION);
+    let contract_bytes = value_to_ir_bytes(contract, depth(), depth()).ok()?;
+    let mut input = contract_bytes.as_slice().to_vec();
+    input.extend_from_slice(source.as_bytes());
+    Some(sha256(&input).hex())
+}
+
+/// A reviewer's text as a verdict's one line holds it.
+fn on_one_line(text: &str) -> String {
+    text.replace(['\n', '\r'], " ")
+}
+
+/// The modules' step and then their review (S-MODULE-08, S-MODULE-03, S-VERIFY-08). The review runs only past the
+/// deterministic step, so a pass never admits what that refused. Every module with no answer stored is asked, so what a
+/// proposer hears is all a reviewer has to say at once. A stored rejection already refuses, so nothing more is asked.
+fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> Judged {
+    let ModuleSteps {
+        tools,
+        mut reviewer,
+        stored,
+    } = steps;
+    let mut asks = Vec::new();
+    let mut compiled = Vec::new();
+    for contract in &app.module_contracts {
+        let name = contract.name.as_str();
+        let Some(source) = source_named(contract, sources) else {
+            return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: the bundle holds no source of it"));
+        };
+        let Some(input_hash) = review_input_hash(contract, source) else {
+            return Judged::stopped_at(
+                MODULES,
+                format!("{MODULES}: {name}: its contract has no bytes to review"),
+            );
+        };
+        if let Err(why) = tools.prove_and_build(contract, source) {
+            return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why.to_string())));
+        }
+        match tools.compile_for_a_node(contract) {
+            Ok(hash) => compiled.push(format!("{name} {hash}")),
+            Err(why) => {
+                return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why.to_string())));
+            }
+        }
+        let answer = stored
+            .iter()
+            .find(|one| one.module == name && one.input_hash == input_hash);
+        asks.push((contract, source, input_hash, answer));
+    }
+    let a_stored_rejection = asks.iter().any(|(.., answer)| {
+        matches!(
+            answer,
+            Some(StoredReview {
+                answer: ReviewAnswer::Reject { .. },
+                ..
+            })
+        )
+    });
+    let mut review = ModuleReviews::default();
+    for (contract, source, input_hash, answer) in &asks {
+        let name = contract.name.as_str();
+        if let Some(answer) = answer {
+            review.answers.push((*answer).clone());
+            continue;
+        }
+        if a_stored_rejection {
+            continue;
+        }
+        let Some(reviewer) = reviewer.as_mut() else {
+            review.refused = Some(ReviewRefusal::NoReviewerConfigured);
+            continue;
+        };
+        let ask = ReviewAsk {
+            contract,
+            source,
+            input_hash,
+        };
+        match reviewer.review(&ask) {
+            Some(answer) => review.answers.push(StoredReview {
+                module: name.to_string(),
+                input_hash: input_hash.clone(),
+                reviewer: reviewer.version(),
+                answer,
+            }),
+            None if review.refused.is_none() => {
+                review.refused = Some(ReviewRefusal::ReviewerNotReachable {
+                    module: name.to_string(),
+                });
+            }
+            None => {}
+        }
+    }
+    let reasons = rejections_said(&review);
+    if let Some((module, _)) = reasons.first() {
+        review.refused = Some(ReviewRefusal::Rejected { module: module.clone() });
+    }
+    let said: Vec<String> = reasons
+        .iter()
+        .map(|(module, says)| format!("{module}: {says}"))
+        .collect();
+    let refused_at = match &review.refused {
+        None => None,
+        Some(ReviewRefusal::Rejected { .. }) => Some(format!("{REVIEW}: the reviewer rejected {}", said.join("; "))),
+        Some(ReviewRefusal::NoReviewerConfigured) => Some(format!("{REVIEW}: {NO_REVIEWER}")),
+        Some(ReviewRefusal::ReviewerNotReachable { module }) => {
+            Some(format!("{REVIEW}: the reviewer gave no answer on {module}"))
+        }
+    };
+    let steps_not_run = match refused_at {
+        Some(_) => [REVIEW, VACUITY].map(ToString::to_string).to_vec(),
+        None => [VACUITY].map(ToString::to_string).to_vec(),
+    };
+    // A node runs only what passed every step, so a refused bundle names nothing to run.
+    let modules = if refused_at.is_none() { compiled } else { Vec::new() };
+    Judged {
+        refused_at,
+        rules: Vec::new(),
+        bounds: Vec::new(),
+        steps_not_run,
+        admitted: None,
+        review,
+        modules,
+    }
+}
+
+/// Each module a stored or fresh answer rejects, with what that answer said.
+fn rejections_said(review: &ModuleReviews) -> Vec<(String, String)> {
+    let rejected = review.answers.iter().filter_map(|one| match &one.answer {
+        ReviewAnswer::Pass => None,
+        ReviewAnswer::Reject { reasons } => Some((one.module.clone(), on_one_line(&reasons.join(", ")))),
+    });
+    rejected.collect()
+}
+
+/// What stands in for the module steps in a run that names no prover or toolchain: each module fails, a step that can't
+/// run counting as failed.
+struct NoModuleTools;
+
+impl ModuleTools for NoModuleTools {
+    fn prove_and_build(&mut self, _: &ModuleContract, _: &str) -> Result<(), ModuleStepFailed> {
+        Err(ModuleStepFailed::NoTools)
+    }
+}
+
+/// What the gate makes of these bytes, given its rule step, what judges its modules and its last step.
+pub fn judge_with_modules(
     bundle: &[u8],
     rule_step: impl FnOnce(&App) -> Judged,
+    steps: ModuleSteps<'_>,
     last_step: impl FnOnce(&App) -> LastStep,
 ) -> Judged {
-    match core::str::from_utf8(bundle).map(load_bytes) {
-        Err(_) => Judged::stopped_at(PARSE, NOT_TEXT.to_string()),
-        Ok(Err(refusal)) => {
+    let Ok(text) = core::str::from_utf8(bundle) else {
+        return Judged::stopped_at(PARSE, NOT_TEXT.to_string());
+    };
+    match load_bundle(text) {
+        Err(NotLoaded::NotABundle) => Judged::stopped_at(PARSE, NOT_A_BUNDLE.to_string()),
+        Err(NotLoaded::Refused(refusal)) => {
             let instead = refusal
                 .instead()
                 .map(|instead| format!(": instead, {instead}"))
                 .unwrap_or_default();
             Judged::stopped_at(PARSE, format!("{PARSE}: {refusal:?}{instead}"))
         }
-        Ok(Ok(admitted)) => {
-            let judged = judge_loaded(&admitted.ir, rule_step, last_step);
+        Ok((admitted, sources)) => {
+            let judged = judge_loaded(&admitted.ir, &sources, rule_step, (steps, last_step));
             Judged {
                 admitted: Some(admitted),
                 ..judged
@@ -238,8 +498,23 @@ pub fn judge(
     }
 }
 
-/// The verdict on a bundle from nothing but its bytes, with no solver named: past its first step a rule stops this, a
-/// step that can't run counting as failed.
+/// What the gate makes of these bytes, given its rule step and its last step, in a run that has nothing to judge a module
+/// with.
+pub fn judge(
+    bundle: &[u8],
+    rule_step: impl FnOnce(&App) -> Judged,
+    last_step: impl FnOnce(&App) -> LastStep,
+) -> Judged {
+    let steps = ModuleSteps {
+        tools: &mut NoModuleTools,
+        reviewer: None,
+        stored: &[],
+    };
+    judge_with_modules(bundle, rule_step, steps, last_step)
+}
+
+/// The verdict on a bundle from nothing but its bytes, with no solver and no module tool named: past its first step a
+/// rule or a module stops this, a step that can't run counting as failed.
 pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord {
     let judged = judge(
         bundle,
@@ -273,7 +548,8 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         sheet: Vec::new(),
         published: Vec::new(),
         stored: None,
-        modules: Vec::new(),
+        review: judged.review,
+        modules: judged.modules,
     };
     if let Some(admitted) = &judged.admitted {
         let sheet = policy_sheet(&SheetFacts {
@@ -293,4 +569,117 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         }
     }
     record
+}
+
+/// What the review contract asks of a reviewer about one module (S-VERIFY-08).
+#[derive(Clone, Copy, Debug)]
+pub struct ReviewAsk<'a> {
+    pub contract: &'a ModuleContract,
+    /// The module's Rust source, as the bundle holds it.
+    pub source: &'a str,
+    /// The hash of what this ask gives the reviewer, in hex.
+    pub input_hash: &'a str,
+}
+
+/// The one review seam (D22): a configured reviewer endpoint speaking one review contract, with Jev as the shipped one.
+/// It sits at the I/O boundary, since a reviewer is a service outside admission.
+pub trait Reviewer {
+    /// The reviewer's version: for Jev, its model and question-set versions.
+    fn version(&self) -> String;
+    /// What it answers of this module, or `None` if no answer came.
+    fn review(&mut self, ask: &ReviewAsk<'_>) -> Option<ReviewAnswer>;
+}
+
+/// Why a module's own steps did not take it (S-MODULE-08, S-MODULE-03): each says what its author can act on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModuleStepFailed {
+    /// Its source holds what only generated text may, or is not closed in its own place.
+    Source(&'static str),
+    /// Its source names this, a way to have Verus trust what it did not prove or to reach past its one import.
+    Names(&'static str),
+    /// What its contract declares has no form the step generates, in words naming which part.
+    NoForm(String),
+    /// Past the depth the step reads a contract or a constraint to.
+    Limit(LimitReached),
+    /// A tool the step runs could not run: which, what it was doing, and how it failed.
+    CouldNotRun {
+        tool: &'static str,
+        doing: &'static str,
+        kind: String,
+    },
+    /// A tool ran and did not do what it was run for, with what it said, where it ran taken out.
+    Refused {
+        tool: &'static str,
+        would_not: &'static str,
+        said: String,
+    },
+    /// This run names no prover or toolchain, so the step can't run.
+    NoTools,
+    /// Nothing here compiles a module for a node.
+    NoCompiler,
+}
+
+impl fmt::Display for ModuleStepFailed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Source(why) => f.write_str(why),
+            Self::Names(escape) => write!(f, "it names {escape}, a way to have Verus trust what it did not prove"),
+            Self::NoForm(why) => f.write_str(why),
+            Self::Limit(reached) => write!(
+                f,
+                "its contract or a constraint goes past the limit of {} on {}",
+                reached.limit, reached.resource
+            ),
+            Self::CouldNotRun { tool, doing, kind } => write!(f, "{tool} could not run: {doing} ({kind})"),
+            Self::Refused { tool, would_not, said } => write!(f, "{tool} did not {would_not}: {said}"),
+            Self::NoTools => f.write_str(NO_MODULE_TOOLS),
+            Self::NoCompiler => f.write_str("nothing compiles a module for a node here"),
+        }
+    }
+}
+
+/// A check or a tool that reports in words takes the step's own.
+impl From<ModuleStepFailed> for String {
+    fn from(failed: ModuleStepFailed) -> Self {
+        failed.to_string()
+    }
+}
+
+impl From<LimitReached> for ModuleStepFailed {
+    fn from(reached: LimitReached) -> Self {
+        Self::Limit(reached)
+    }
+}
+
+/// What proves and builds a module, Verus and the one pinned toolchain, which run as processes outside this crate
+/// (S-MODULE-03, S-MODULE-08).
+pub trait ModuleTools {
+    /// Proves this source against this contract and builds it, or says why that failed.
+    fn prove_and_build(&mut self, contract: &ModuleContract, source: &str) -> Result<(), ModuleStepFailed>;
+    /// What a node runs of the module last built for this contract, compiled for its engine by the pinned compiler, by
+    /// the hash a verdict names it under, in hex (S-MODULE-03, C-15).
+    fn compile_for_a_node(&mut self, _: &ModuleContract) -> Result<String, ModuleStepFailed> {
+        Err(ModuleStepFailed::NoCompiler)
+    }
+}
+
+/// What a bundle's modules are judged with.
+pub struct ModuleSteps<'a> {
+    pub tools: &'a mut dyn ModuleTools,
+    /// The configured reviewer, if one is.
+    pub reviewer: Option<&'a mut dyn Reviewer>,
+    /// The answers an earlier verdict on this bundle holds, which are read here and never asked again.
+    pub stored: &'a [StoredReview],
+}
+
+/// The verdict on a bundle whose modules are judged by these steps, the review step among them (S-VERIFY-08), with no
+/// solver named.
+pub fn verdict_with_modules(bundle: &[u8], pinned_tools: Vec<PinnedTool>, steps: ModuleSteps<'_>) -> VerdictRecord {
+    let judged = judge_with_modules(
+        bundle,
+        |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()),
+        steps,
+        |_| LastStep::not_run(),
+    );
+    verdict_record_of(bundle, judged, pinned_tools)
 }

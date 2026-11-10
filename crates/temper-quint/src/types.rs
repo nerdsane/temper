@@ -12,9 +12,11 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
-use temper_ir::limits::DepthLeft;
+use temper_ir::limits::{Below, DepthLeft};
 
 use crate::refusal::{Reason, TypeWord};
+
+/*@ data { @*/
 
 /// What the shipped library's own types are, to v2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -29,6 +31,8 @@ pub enum Nominal {
     Blob,
 }
 
+/*@ } @*/
+
 impl Nominal {
     /// Every one, by the name the library gives it.
     pub const ALL: [(&'static str, Nominal); 8] = [
@@ -41,20 +45,9 @@ impl Nominal {
         ("Cause", Nominal::Cause),
         ("Blob", Nominal::Blob),
     ];
-
-    fn word(self) -> TypeWord {
-        match self {
-            Nominal::Time => TypeWord::Time,
-            Nominal::Millis => TypeWord::Millis,
-            Nominal::Id => TypeWord::Id,
-            Nominal::ForeignId => TypeWord::ForeignId,
-            Nominal::User => TypeWord::User,
-            Nominal::Principal => TypeWord::Principal,
-            Nominal::Cause => TypeWord::Cause,
-            Nominal::Blob => TypeWord::Blob,
-        }
-    }
 }
+
+/*@ data { @*/
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
@@ -91,6 +84,22 @@ pub struct Row {
     pub tail: Tail,
 }
 
+/// Why two types do not unify.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clash {
+    Reason(Reason),
+    Limit(LimitReached),
+}
+
+/// What is known of the variables so far.
+#[derive(Default)]
+pub struct Unifier {
+    types: Vec<Option<Ty>>,
+    tails: Vec<Option<Row>>,
+}
+
+/*@ } @*/
+
 impl Row {
     pub fn closed(fields: BTreeMap<String, Ty>) -> Self {
         Self {
@@ -98,13 +107,6 @@ impl Row {
             tail: Tail::Closed,
         }
     }
-}
-
-/// Why two types do not unify.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Clash {
-    Reason(Reason),
-    Limit(LimitReached),
 }
 
 impl From<LimitReached> for Clash {
@@ -118,6 +120,23 @@ impl From<Clash> for Reason {
         match clash {
             Clash::Reason(reason) => reason,
             Clash::Limit(reached) => Reason::Limit(reached),
+        }
+    }
+}
+
+/*@ verus! { @*/
+
+impl Nominal {
+    fn word(self) -> TypeWord {
+        match self {
+            Nominal::Time => TypeWord::Time,
+            Nominal::Millis => TypeWord::Millis,
+            Nominal::Id => TypeWord::Id,
+            Nominal::ForeignId => TypeWord::ForeignId,
+            Nominal::User => TypeWord::User,
+            Nominal::Principal => TypeWord::Principal,
+            Nominal::Cause => TypeWord::Cause,
+            Nominal::Blob => TypeWord::Blob,
         }
     }
 }
@@ -140,62 +159,231 @@ fn word_of(ty: &Ty) -> TypeWord {
     }
 }
 
-/// What is known of the variables so far.
-#[derive(Default)]
-pub struct Unifier {
-    types: Vec<Option<Ty>>,
-    tails: Vec<Option<Row>>,
+/// A copy, as rustc derives it.
+fn copied<T: Clone>(one: &T) -> T {
+    one.clone()
+}
+
+/// Whether two tails that are no variables are one, given whether either row holds what the other does not.
+fn no_variable_joins(one_tail: &Tail, two_tail: &Tail, nothing_only_one: bool) -> Result<(), Clash> {
+    match (one_tail, two_tail) {
+        (Tail::Closed, Tail::Closed) if nothing_only_one => Ok(()),
+        (Tail::Named(first), Tail::Named(second)) if first == second && nothing_only_one => Ok(()),
+        (Tail::Closed | Tail::Named(_) | Tail::Var(_), Tail::Closed | Tail::Named(_) | Tail::Var(_)) => {
+            Err(Clash::Reason(Reason::LabelsDiffer))
+        }
+    }
+}
+
+/*@
+/// A row's labels are text, which rustc's `Ord` orders lawfully, so a map of them goes through what it holds.
+pub open spec fn labels_are_lawful() -> bool {
+    vstd::std_specs::btree::key_obeys_cmp_spec::<String>()
+}
+
+/// A copy of a type is that type: rustc derives each, in C-12's trusted base.
+pub open spec fn types_copy_as_they_are() -> bool {
+    forall|one: Ty, copy: Ty| #[trigger] vstd::pervasive::cloned(one, copy) ==> one == copy
+}
+
+/// The step a chain of variables takes from this one, if it is bound to a variable, is to one of lower rank.
+pub open spec fn steps_down(types: Seq<Option<Ty>>, rank: Seq<nat>, at: int) -> bool {
+    match types[at] {
+        Some(Ty::Var(next)) => (next as int) < types.len() ==> rank[next as int] < rank[at],
+        _ => true,
+    }
+}
+
+/// Every variable bound to a variable is bound to one of lower rank, so no chain of them comes back to where it began.
+pub open spec fn ranked(types: Seq<Option<Ty>>, rank: Seq<nat>) -> bool {
+    &&& rank.len() == types.len()
+    &&& forall|at: int| 0 <= at < types.len() ==> #[trigger] steps_down(types, rank, at)
+}
+
+/// How many more steps a chain from this type may take, at most.
+pub open spec fn height(types: Seq<Option<Ty>>, rank: Seq<nat>, ty: Ty) -> nat {
+    match ty {
+        Ty::Var(at) => if (at as int) < types.len() { rank[at as int] + 1 } else { 0 },
+        _ => 0,
+    }
+}
+
+/// Binding a variable that is bound to nothing, to what is no variable bound to something and not itself, leaves no
+/// chain that comes back to where it began.
+proof fn binding_keeps_a_rank(types: Seq<Option<Ty>>, at: int, to: Ty)
+    requires
+        exists|rank: Seq<nat>| ranked(types, rank),
+        0 <= at < types.len(),
+        types[at] is None,
+        to matches Ty::Var(next) ==> next as int != at && !((next as int) < types.len() && types[next as int] is Some),
+    ensures
+        exists|rank: Seq<nat>| ranked(types.update(at, Some(to)), rank),
+{
+    let rank = choose|rank: Seq<nat>| ranked(types, rank);
+    let bound = types.update(at, Some(to));
+    let lowest = match to {
+        Ty::Var(next) => next as int,
+        _ => -1,
+    };
+    let lowered = Seq::new(types.len(), |one: int| if one == lowest { 0nat } else { (rank[one] + 1) as nat });
+    assert forall|one: int| 0 <= one < bound.len() implies #[trigger] steps_down(bound, lowered, one) by {
+        if one != at {
+            assert(steps_down(types, rank, one));
+        }
+    }
+    assert(ranked(bound, lowered));
+}
+@*/
+
+/// A copy of a type, which is that type.
+fn same_type(one: &Ty) -> Ty /*@ named copy @*/
+/*@
+    requires
+        types_copy_as_they_are(),
+    ensures
+        copy == *one,
+@*/
+{
+    let copy = one.clone();
+    /*@ proof { assert(vstd::pervasive::cloned(*one, copy)); } @*/
+    copy
 }
 
 impl Unifier {
-    pub fn fresh(&mut self) -> Ty {
+    /*@
+    /// No variable is bound, through others, back to itself (S-IR-02). A unifier starts with none, as `Default` makes it.
+    pub closed spec fn well(&self) -> bool {
+        exists|rank: Seq<nat>| ranked(self.types@, rank)
+    }
+
+    /// What its type variables are bound to.
+    pub closed spec fn bindings(&self) -> Seq<Option<Ty>> {
+        self.types@
+    }
+
+    /// This variable is bound to something.
+    pub closed spec fn binds(&self, at: usize) -> bool {
+        (at as int) < self.types@.len() && self.types@[at as int] is Some
+    }
+    @*/
+
+    pub fn fresh(&mut self) -> Ty /*@ named made @*/
+    /*@
+        requires
+            old(self).well(),
+        ensures
+            final(self).well(),
+            made matches Ty::Var(at) && !final(self).binds(at),
+    @*/ {
+        let at = self.types.len();
         self.types.push(None);
-        Ty::Var(self.types.len().saturating_sub(1))
+        /*@
+        proof {
+            let rank = choose|rank: Seq<nat>| ranked(old(self).types@, rank);
+            let raised = Seq::new(self.types@.len(), |one: int| if one < at as int { (rank[one] + 1) as nat } else { 0nat });
+            assert forall|one: int| 0 <= one < self.types@.len() implies #[trigger] steps_down(self.types@, raised, one) by {
+                if one < at {
+                    assert(steps_down(old(self).types@, rank, one));
+                }
+            }
+            assert(ranked(self.types@, raised));
+        }
+        @*/
+        Ty::Var(at)
     }
 
-    pub fn fresh_tail(&mut self) -> Tail {
+    pub fn fresh_tail(&mut self) -> Tail /*@ named made @*/
+    /*@
+        ensures
+            final(self).bindings() == old(self).bindings(),
+            old(self).well() ==> final(self).well(),
+    @*/ {
+        let at = self.tails.len();
         self.tails.push(None);
-        Tail::Var(self.tails.len().saturating_sub(1))
+        /*@
+        proof {
+            if old(self).well() {
+                let rank = choose|rank: Seq<nat>| ranked(old(self).types@, rank);
+                assert(ranked(self.types@, rank));
+            }
+        }
+        @*/
+        Tail::Var(at)
     }
 
-    /// The type a variable is bound to, as far as is known at its top.
-    pub fn shallow(&self, ty: &Ty) -> Ty {
+    /// The type a variable is bound to, as far as is known at its top: no variable bound to something.
+    pub fn shallow(&self, ty: &Ty) -> Ty /*@ named found @*/
+    /*@
+        requires
+            self.well(),
+            types_copy_as_they_are(),
+        ensures
+            !(found matches Ty::Var(at) && self.binds(at)),
+    @*/ {
+        /*@ let ghost rank = choose|rank: Seq<nat>| ranked(self.types@, rank); @*/
         let mut current = ty;
-        while let Ty::Var(variable) = current {
+        while let Ty::Var(variable) = current
+        /*@
+            invariant
+                ranked(self.types@, rank),
+            ensures
+                !(*current matches Ty::Var(at) && self.binds(at)),
+            decreases
+                height(self.types@, rank, *current),
+        @*/
+        {
             match self.types.get(*variable) {
-                Some(Some(bound)) => current = bound,
+                Some(Some(bound)) => {
+                    /*@ proof { assert(steps_down(self.types@, rank, *variable as int)); } @*/
+                    current = bound;
+                }
                 Some(None) | None => break,
             }
         }
-        current.clone()
+        same_type(current)
     }
 
-    /// A row with every bound tail's fields pulled up.
-    fn flat_row(&self, row: &Row) -> Row {
-        let mut flat = row.clone();
-        while let Tail::Var(variable) = flat.tail {
-            let Some(Some(bound)) = self.tails.get(variable) else {
+    /// A row with every bound tail's fields pulled up, as far as there are tails to bind.
+    fn flat_row(&self, row: &Row) -> Row
+/*@ requires labels_are_lawful(), @*/ {
+        let mut flat = copied(row);
+        for _ in 0..self.tails.len()
+        /*@ invariant labels_are_lawful(), @*/
+        {
+            let variable = if let Tail::Var(variable) = flat.tail {
+                variable
+            } else {
                 break;
             };
-            for (label, ty) in &bound.fields {
-                flat.fields.insert(label.clone(), ty.clone());
+            let bound = match self.tails.get(variable) {
+                Some(Some(bound)) => bound,
+                Some(None) | None => break,
+            };
+            for (label, ty) in bound.fields.iter()
+            /*@ invariant labels_are_lawful(), @*/
+            {
+                flat.fields.insert(label.clone(), copied(ty));
             }
-            flat.tail = bound.tail.clone();
+            flat.tail = copied(&bound.tail);
         }
         flat
     }
 
-    fn occurs(&self, variable: usize, ty: &Ty, depth: DepthLeft) -> Result<bool, Clash> {
-        let below = depth.deeper()?;
-        let ty = self.shallow(ty);
-        let row_occurs = |row: &Row| -> Result<bool, Clash> {
-            for field in self.flat_row(row).fields.values() {
-                if self.occurs(variable, field, below.child())? {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
+    fn occurs(&self, variable: usize, ty: &Ty, depth: DepthLeft) -> Result<bool, Clash>
+/*@
+    requires
+        labels_are_lawful(),
+        types_copy_as_they_are(),
+        self.well(),
+    decreases
+        depth.levels(), 1nat,
+    @*/ {
+        /*@ let ghost levels = depth.levels(); @*/
+        let below = match depth.deeper() {
+            Ok(below) => below,
+            Err(reached) => return Err(Clash::Limit(reached)),
         };
+        let ty = self.shallow(ty);
         Ok(match &ty {
             Ty::Var(other) => *other == variable,
             Ty::Int | Ty::Bool | Ty::Str | Ty::Named(_) | Ty::Constant(_) | Ty::Nominal(..) => false,
@@ -205,15 +393,19 @@ impl Unifier {
             }
             Ty::Tuple(items) => {
                 let mut found = false;
-                for item in items {
+                for item in items.iter()
+                /*@ invariant labels_are_lawful(), types_copy_as_they_are(), self.well(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+                {
                     found = found || self.occurs(variable, item, below.child())?;
                 }
                 found
             }
-            Ty::Record(row) | Ty::Sum(row) => row_occurs(row)?,
+            Ty::Record(row) | Ty::Sum(row) => self.row_occurs(variable, row, &below)?,
             Ty::Oper(arguments, result) => {
                 let mut found = self.occurs(variable, result, below.child())?;
-                for argument in arguments {
+                for argument in arguments.iter()
+                /*@ invariant labels_are_lawful(), types_copy_as_they_are(), self.well(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+                {
                     found = found || self.occurs(variable, argument, below.child())?;
                 }
                 found
@@ -221,9 +413,44 @@ impl Unifier {
         })
     }
 
+    /// Whether a variable occurs in a row's fields, its bound tails' included.
+    fn row_occurs(&self, variable: usize, row: &Row, below: &Below) -> Result<bool, Clash>
+/*@
+    requires
+        labels_are_lawful(),
+        types_copy_as_they_are(),
+        self.well(),
+    decreases
+        below.levels(), 2nat,
+    @*/ {
+        let flat = self.flat_row(row);
+        for field in flat.fields.values()
+        /*@ invariant labels_are_lawful(), types_copy_as_they_are(), self.well(), @*/
+        {
+            if self.occurs(variable, field, below.child())? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Makes two types one, or says why they can't be.
-    pub fn unify(&mut self, one: &Ty, two: &Ty, depth: DepthLeft) -> Result<(), Clash> {
-        let below = depth.deeper()?;
+    pub fn unify(&mut self, one: &Ty, two: &Ty, depth: DepthLeft) -> Result<(), Clash>
+/*@
+    requires
+        labels_are_lawful(),
+        types_copy_as_they_are(),
+        old(self).well(),
+    ensures
+        final(self).well(),
+    decreases
+        depth.levels(),
+    @*/ {
+        /*@ let ghost levels = depth.levels(); @*/
+        let below = match depth.deeper() {
+            Ok(below) => below,
+            Err(reached) => return Err(Clash::Limit(reached)),
+        };
         let (one, two) = (self.shallow(one), self.shallow(two));
         match (&one, &two) {
             (Ty::Var(first), Ty::Var(second)) if first == second => Ok(()),
@@ -231,8 +458,10 @@ impl Unifier {
                 if self.occurs(*variable, other, below.child())? {
                     return Err(Clash::Reason(Reason::InfiniteType));
                 }
-                if let Some(slot) = self.types.get_mut(*variable) {
-                    *slot = Some(other.clone());
+                /*@ let ghost before = self.types@; @*/
+                if let Some(bound) = self.types.get_mut(*variable) {
+                    *bound = Some(same_type(other));
+                    /*@ proof { binding_keeps_a_rank(before, *variable as int, *other); } @*/
                 }
                 Ok(())
             }
@@ -250,7 +479,12 @@ impl Unifier {
                 if first.len() != second.len() {
                     return Err(Clash::Reason(Reason::WrongArgumentCount));
                 }
-                for (item_one, item_two) in first.iter().zip(second) {
+                for at in 0..first.len()
+                /*@ invariant labels_are_lawful(), types_copy_as_they_are(), self.well(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+                {
+                    let (Some(item_one), Some(item_two)) = (first.get(at), second.get(at)) else {
+                        break;
+                    };
                     self.unify(item_one, item_two, below.child())?;
                 }
                 Ok(())
@@ -259,7 +493,13 @@ impl Unifier {
                 if arguments_one.len() != arguments_two.len() {
                     return Err(Clash::Reason(Reason::WrongArgumentCount));
                 }
-                for (argument_one, argument_two) in arguments_one.iter().zip(arguments_two) {
+                for at in 0..arguments_one.len()
+                /*@ invariant labels_are_lawful(), types_copy_as_they_are(), self.well(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+                {
+                    let (Some(argument_one), Some(argument_two)) = (arguments_one.get(at), arguments_two.get(at))
+                    else {
+                        break;
+                    };
                     self.unify(argument_one, argument_two, below.child())?;
                 }
                 self.unify(result_one, result_two, below.child())
@@ -283,90 +523,172 @@ impl Unifier {
         }
     }
 
-    fn unify_rows(&mut self, one: &Row, two: &Row, depth: DepthLeft) -> Result<(), Clash> {
-        let below = depth.deeper()?;
+    fn unify_rows(&mut self, one: &Row, two: &Row, depth: DepthLeft) -> Result<(), Clash>
+/*@
+    requires
+        labels_are_lawful(),
+        types_copy_as_they_are(),
+        old(self).well(),
+    ensures
+        final(self).well(),
+    decreases
+        depth.levels(),
+    @*/ {
+        /*@ let ghost levels = depth.levels(); @*/
+        let below = match depth.deeper() {
+            Ok(below) => below,
+            Err(reached) => return Err(Clash::Limit(reached)),
+        };
         let (one, two) = (self.flat_row(one), self.flat_row(two));
+        // The labels both rows hold, in order, and what only the first holds.
+        let mut shared_labels = Vec::new();
         let mut only_one = BTreeMap::new();
-        for (label, ty) in &one.fields {
+        for (label, ty) in one.fields.iter()
+        /*@ invariant labels_are_lawful(), @*/
+        {
             match two.fields.get(label) {
-                Some(other) => self.unify(ty, other, below.child())?,
+                Some(other) => shared_labels.push((ty, other)),
                 None => {
-                    only_one.insert(label.clone(), ty.clone());
+                    only_one.insert(label.clone(), copied(ty));
                 }
             }
         }
-        let only_two: BTreeMap<String, Ty> = two
-            .fields
-            .iter()
-            .filter(|(label, _)| !one.fields.contains_key(*label))
-            .map(|(label, ty)| (label.clone(), ty.clone()))
-            .collect();
-        match (&one.tail, &two.tail) {
-            (Tail::Var(first), Tail::Var(second)) if first == second => {
-                if only_one.is_empty() && only_two.is_empty() {
-                    Ok(())
-                } else {
-                    Err(Clash::Reason(Reason::InfiniteType))
-                }
+        for at in 0..shared_labels.len()
+        /*@ invariant labels_are_lawful(), types_copy_as_they_are(), self.well(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+        {
+            let Some((ty, other)) = shared_labels.get(at) else {
+                break;
+            };
+            self.unify(ty, other, below.child())?;
+        }
+        let mut only_two = BTreeMap::new();
+        for (label, ty) in two.fields.iter()
+        /*@ invariant labels_are_lawful(), types_copy_as_they_are(), self.well(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+        {
+            if !one.fields.contains_key(label) {
+                only_two.insert(label.clone(), copied(ty));
             }
-            (Tail::Var(first), Tail::Var(second)) => {
-                let shared = self.fresh_tail();
-                self.bind_tail(
-                    *first,
-                    Row {
-                        fields: only_two,
-                        tail: shared.clone(),
-                    },
-                );
-                self.bind_tail(
-                    *second,
-                    Row {
-                        fields: only_one,
-                        tail: shared,
-                    },
-                );
-                Ok(())
-            }
-            (Tail::Var(variable), other) if only_one.is_empty() => {
-                self.bind_tail(
-                    *variable,
-                    Row {
-                        fields: only_two,
-                        tail: other.clone(),
-                    },
-                );
-                Ok(())
-            }
-            (other, Tail::Var(variable)) if only_two.is_empty() => {
-                self.bind_tail(
-                    *variable,
-                    Row {
-                        fields: only_one,
-                        tail: other.clone(),
-                    },
-                );
-                Ok(())
-            }
-            (Tail::Closed, Tail::Closed) if only_one.is_empty() && only_two.is_empty() => Ok(()),
-            (Tail::Named(first), Tail::Named(second))
-                if first == second && only_one.is_empty() && only_two.is_empty() =>
-            {
-                Ok(())
-            }
-            (Tail::Closed | Tail::Named(_) | Tail::Var(_), Tail::Closed | Tail::Named(_) | Tail::Var(_)) => {
-                Err(Clash::Reason(Reason::LabelsDiffer))
+        }
+        let (one_tail, two_tail) = (one.tail, two.tail);
+        /*@ let ghost before = self.types@; @*/
+        let joined = self.join_tails(&one_tail, &two_tail, only_one, only_two);
+        /*@
+        proof {
+            let rank = choose|rank: Seq<nat>| ranked(before, rank);
+            assert(ranked(self.types@, rank));
+        }
+        @*/
+        joined
+    }
+
+    /// Makes the tails of two flat rows one, given the fields only one of them holds.
+    fn join_tails(
+        &mut self,
+        one_tail: &Tail,
+        two_tail: &Tail,
+        only_one: BTreeMap<String, Ty>,
+        only_two: BTreeMap<String, Ty>,
+    ) -> Result<(), Clash>
+/*@
+        ensures
+            final(self).types@ == old(self).types@,
+    @*/ {
+        match (one_tail, two_tail) {
+            (Tail::Var(first), Tail::Var(second)) => self.join_two_variables(*first, *second, only_one, only_two),
+            (Tail::Var(variable), other) => self.join_a_variable(*variable, other, only_one, only_two),
+            (other, Tail::Var(variable)) => self.join_a_variable(*variable, other, only_two, only_one),
+            (Tail::Closed | Tail::Named(_), Tail::Closed | Tail::Named(_)) => {
+                no_variable_joins(one_tail, two_tail, only_one.is_empty() && only_two.is_empty())
             }
         }
     }
 
-    fn bind_tail(&mut self, variable: usize, row: Row) {
-        if let Some(slot) = self.tails.get_mut(variable) {
-            *slot = Some(row);
+    /// Two tail variables made one: one variable, if they are, and otherwise each bound to what only the other's row
+    /// holds and a fresh tail they share.
+    fn join_two_variables(
+        &mut self,
+        first: usize,
+        second: usize,
+        only_one: BTreeMap<String, Ty>,
+        only_two: BTreeMap<String, Ty>,
+    ) -> Result<(), Clash>
+/*@
+        ensures
+            final(self).types@ == old(self).types@,
+    @*/ {
+        if first == second {
+            return if only_one.is_empty() && only_two.is_empty() {
+                Ok(())
+            } else {
+                Err(Clash::Reason(Reason::InfiniteType))
+            };
+        }
+        let shared = self.fresh_tail();
+        self.bind_tail(
+            first,
+            Row {
+                fields: only_two,
+                tail: copied(&shared),
+            },
+        );
+        self.bind_tail(
+            second,
+            Row {
+                fields: only_one,
+                tail: shared,
+            },
+        );
+        Ok(())
+    }
+
+    /// A tail variable made one with a tail that is none: bound to what the other row holds that its own does not, and
+    /// that tail, if its own row holds nothing the other does not.
+    fn join_a_variable(
+        &mut self,
+        variable: usize,
+        other: &Tail,
+        only_own: BTreeMap<String, Ty>,
+        only_other: BTreeMap<String, Ty>,
+    ) -> Result<(), Clash>
+/*@
+        ensures
+            final(self).types@ == old(self).types@,
+    @*/ {
+        if !only_own.is_empty() {
+            return Err(Clash::Reason(Reason::LabelsDiffer));
+        }
+        self.bind_tail(
+            variable,
+            Row {
+                fields: only_other,
+                tail: copied(other),
+            },
+        );
+        Ok(())
+    }
+
+    fn bind_tail(&mut self, variable: usize, row: Row)
+    /*@
+        ensures
+            final(self).types@ == old(self).types@,
+    @*/
+    {
+        if let Some(tail) = self.tails.get_mut(variable) {
+            *tail = Some(row);
         }
     }
 
     /// A type with everything known about it written in.
-    pub fn resolve(&self, ty: &Ty, depth: DepthLeft) -> Result<Ty, LimitReached> {
+    pub fn resolve(&self, ty: &Ty, depth: DepthLeft) -> Result<Ty, LimitReached>
+/*@
+    requires
+        labels_are_lawful(),
+        types_copy_as_they_are(),
+        self.well(),
+    decreases
+        depth.levels(),
+    @*/ {
+        /*@ let ghost levels = depth.levels(); @*/
         let below = depth.deeper()?;
         let ty = self.shallow(ty);
         Ok(match ty {
@@ -379,7 +701,9 @@ impl Unifier {
             ),
             Ty::Tuple(items) => {
                 let mut resolved = Vec::new();
-                for item in &items {
+                for item in items.iter()
+                /*@ invariant labels_are_lawful(), types_copy_as_they_are(), self.well(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+                {
                     resolved.push(self.resolve(item, below.child())?);
                 }
                 Ty::Tuple(resolved)
@@ -388,7 +712,9 @@ impl Unifier {
             Ty::Sum(row) => Ty::Sum(self.resolve_row(&row, below.child())?),
             Ty::Oper(arguments, result) => {
                 let mut resolved = Vec::new();
-                for argument in &arguments {
+                for argument in arguments.iter()
+                /*@ invariant labels_are_lawful(), types_copy_as_they_are(), self.well(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+                {
                     resolved.push(self.resolve(argument, below.child())?);
                 }
                 Ty::Oper(resolved, Box::new(self.resolve(&result, below.child())?))
@@ -396,11 +722,22 @@ impl Unifier {
         })
     }
 
-    fn resolve_row(&self, row: &Row, depth: DepthLeft) -> Result<Row, LimitReached> {
+    fn resolve_row(&self, row: &Row, depth: DepthLeft) -> Result<Row, LimitReached>
+/*@
+    requires
+        labels_are_lawful(),
+        types_copy_as_they_are(),
+        self.well(),
+    decreases
+        depth.levels(),
+    @*/ {
+        /*@ let ghost levels = depth.levels(); @*/
         let below = depth.deeper()?;
         let flat = self.flat_row(row);
         let mut fields = BTreeMap::new();
-        for (label, ty) in &flat.fields {
+        for (label, ty) in flat.fields.iter()
+        /*@ invariant labels_are_lawful(), types_copy_as_they_are(), self.well(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+        {
             fields.insert(label.clone(), self.resolve(ty, below.child())?);
         }
         Ok(Row {
@@ -409,6 +746,8 @@ impl Unifier {
         })
     }
 }
+
+/*@ } @*/
 
 /// Every variable still unknown in a resolved type becomes a quantified one.
 pub fn generalize(ty: &Ty, depth: DepthLeft) -> Result<Ty, LimitReached> {
@@ -461,8 +800,19 @@ fn variable_name(variable: usize) -> String {
     name
 }
 
+/*@ verus! { @*/
+
 /// A scheme's quantified variables made fresh, for one use of it.
-pub fn instantiate(unifier: &mut Unifier, ty: &Ty, depth: DepthLeft) -> Result<Ty, LimitReached> {
+pub fn instantiate(unifier: &mut Unifier, ty: &Ty, depth: DepthLeft) -> Result<Ty, LimitReached>
+/*@
+requires
+    labels_are_lawful(),
+    types_copy_as_they_are(),
+    old(unifier).well(),
+ensures
+    final(unifier).well(),
+@*/
+{
     let mut seen = BTreeMap::new();
     let mut seen_tails = BTreeMap::new();
     instantiate_with(unifier, ty, depth, &mut seen, &mut seen_tails)
@@ -474,18 +824,30 @@ fn instantiate_with(
     depth: DepthLeft,
     seen: &mut BTreeMap<String, Ty>,
     seen_tails: &mut BTreeMap<String, Tail>,
-) -> Result<Ty, LimitReached> {
+) -> Result<Ty, LimitReached>
+/*@
+requires
+    labels_are_lawful(),
+    types_copy_as_they_are(),
+    old(unifier).well(),
+ensures
+    final(unifier).well(),
+decreases
+    depth.levels(),
+@*/
+{
+    /*@ let ghost levels = depth.levels(); @*/
     let below = depth.deeper()?;
     Ok(match ty {
         Ty::Named(name) => match seen.get(name) {
-            Some(fresh) => fresh.clone(),
+            Some(fresh) => copied(fresh),
             None => {
                 let fresh = unifier.fresh();
-                seen.insert(name.clone(), fresh.clone());
+                seen.insert(name.clone(), copied(&fresh));
                 fresh
             }
         },
-        Ty::Int | Ty::Bool | Ty::Str | Ty::Var(_) | Ty::Constant(_) | Ty::Nominal(..) => ty.clone(),
+        Ty::Int | Ty::Bool | Ty::Str | Ty::Var(_) | Ty::Constant(_) | Ty::Nominal(..) => copied(ty),
         Ty::Set(item) => Ty::Set(Box::new(instantiate_with(
             unifier,
             item,
@@ -506,14 +868,18 @@ fn instantiate_with(
         ),
         Ty::Tuple(items) => {
             let mut made = Vec::new();
-            for item in items {
+            for item in items.iter()
+            /*@ invariant labels_are_lawful(), types_copy_as_they_are(), unifier.well(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+            {
                 made.push(instantiate_with(unifier, item, below.child(), seen, seen_tails)?);
             }
             Ty::Tuple(made)
         }
         Ty::Record(row) | Ty::Sum(row) => {
             let mut fields = BTreeMap::new();
-            for (label, field) in &row.fields {
+            for (label, field) in row.fields.iter()
+            /*@ invariant labels_are_lawful(), types_copy_as_they_are(), unifier.well(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+            {
                 fields.insert(
                     label.clone(),
                     instantiate_with(unifier, field, below.child(), seen, seen_tails)?,
@@ -521,14 +887,14 @@ fn instantiate_with(
             }
             let tail = match &row.tail {
                 Tail::Named(name) => match seen_tails.get(name) {
-                    Some(fresh) => fresh.clone(),
+                    Some(fresh) => copied(fresh),
                     None => {
                         let fresh = unifier.fresh_tail();
-                        seen_tails.insert(name.clone(), fresh.clone());
+                        seen_tails.insert(name.clone(), copied(&fresh));
                         fresh
                     }
                 },
-                Tail::Closed | Tail::Var(_) => row.tail.clone(),
+                Tail::Closed | Tail::Var(_) => copied(&row.tail),
             };
             let made = Row { fields, tail };
             if matches!(ty, Ty::Record(_)) {
@@ -539,7 +905,9 @@ fn instantiate_with(
         }
         Ty::Oper(arguments, result) => {
             let mut made = Vec::new();
-            for argument in arguments {
+            for argument in arguments.iter()
+            /*@ invariant labels_are_lawful(), types_copy_as_they_are(), unifier.well(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+            {
                 made.push(instantiate_with(unifier, argument, below.child(), seen, seen_tails)?);
             }
             Ty::Oper(
@@ -549,6 +917,8 @@ fn instantiate_with(
         }
     })
 }
+
+/*@ } @*/
 
 /// A type in the one form both sides of `checks/49-quint-skin` print, variables named by first use.
 pub fn show(ty: &Ty, plain: &BTreeMap<Nominal, Ty>, depth: DepthLeft) -> Result<String, LimitReached> {

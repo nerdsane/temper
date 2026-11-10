@@ -22,9 +22,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, FollowOn, OutcomePaths};
+use temper_ir::kinds::action::Action;
 use temper_ir::kinds::record::Record;
 use temper_ir::values::Name;
+use temper_step::interpret::{FollowOnName, names_of_a_follow_on};
 
 /// Why admission refuses a version over stored records, by type (S-EVOLVE-02).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -202,34 +203,19 @@ fn strands_of(was: &Record, now: &Record, new: &App, old_hash: &[u8]) -> Vec<Str
     found
 }
 
-/// The actions and timers that this action of the old version leaves work naming, which the new version lacks.
+/// The actions and timers that this action of the old version leaves work naming, which the new version lacks. What a
+/// follow-on names is the step's to say (temper_step::interpret::names_of_a_follow_on).
 fn missing_names(action: &Action, new: &App) -> Vec<Name> {
     let mut named: Vec<Name> = Vec::new();
-    let paths = |paths: &OutcomePaths, named: &mut Vec<Name>| {
-        let each = [&paths.applied, &paths.failed, &paths.unknown, &paths.refused];
-        named.extend(each.into_iter().flatten().cloned());
-    };
     for follow_on in &action.follow_ons {
-        match follow_on {
-            FollowOn::Intent { action, .. } => named.push(action.clone()),
-            FollowOn::Message {
-                action, paths: ends, ..
-            }
-            | FollowOn::Make {
-                action, paths: ends, ..
-            } => {
-                named.push(action.clone());
-                paths(ends, &mut named);
-            }
-            FollowOn::OutsideCall { paths: ends, .. } | FollowOn::ModuleCall { paths: ends, .. } => {
-                paths(ends, &mut named);
-            }
-            // A fire after the deploy runs the new version's timer of that name.
-            FollowOn::ArmTimer { timer, .. } => match new.timer(timer) {
-                None => named.push(timer.clone()),
-                Some(now) => named.push(now.fires.clone()),
-            },
-            FollowOn::ToOtherApp(_) | FollowOn::CancelTimer { .. } | FollowOn::Grant(_) | FollowOn::WhenLeft { .. } => {
+        for one in names_of_a_follow_on(follow_on) {
+            match one {
+                FollowOnName::Action(action) => named.push(action.clone()),
+                // A fire after the deploy runs the new version's timer of that name.
+                FollowOnName::Timer(timer) => match new.timer(timer) {
+                    None => named.push(timer.clone()),
+                    Some(now) => named.push(now.fires.clone()),
+                },
             }
         }
     }

@@ -427,6 +427,21 @@ pub const MODULE_CALL_TABLE_CEILING: Limit<Count> = Limit::new(
     Reason::Attack("a module that grows its tables around its memory limit, until the node runs out of memory"),
 );
 
+/// What a component's call takes as flat values before it takes a pointer instead: the canonical ABI's own number, which
+/// the glue admission generates for a module must keep to (S-MODULE-02).
+pub const MODULE_FLAT_PARAMETERS: Limit<Count> = Limit::new(
+    "flat values a component's call takes",
+    Count(16),
+    Reason::Resource("what the component model's canonical ABI passes before it passes a pointer"),
+);
+
+/// How much of what Verus or rustc said of a module goes back to its proposer in a verdict (S-MODULE-08, S-MODULE-03).
+pub const MODULE_TOOL_SAID_CHARACTERS: Limit<Count> = Limit::new(
+    "characters of what a module's tools said, in its verdict",
+    Count(2_000),
+    Reason::Attack("a module whose errors fill a verdict record, which every node reads"),
+);
+
 /// The most bytes one debug message may hold, checked before any byte is copied (S-MODULE-09).
 pub const MODULE_DEBUG_MESSAGE_BYTES: Limit<Bytes> = Limit::new(
     "bytes of a single message to the debug function",
@@ -649,6 +664,20 @@ pub const BYTES_PER_EXPLORED_STATE: Limit<Bytes> = Limit::new(
     Reason::Spec("B-04: bytes per explored state below v1's 12.7 KB"),
 );
 
+/// The room a search's key for one tried move starts with, so that most keys write without growing.
+pub const MOVE_KEY_ROOM: Limit<Bytes> = Limit::new(
+    "bytes a search's key for one tried move starts with room for",
+    Bytes(96),
+    Reason::Resource("an action's place, a records number, an id and an input fit; a longer key grows"),
+);
+
+/// The room a part of a search's state starts with as it is written, so that writing most parts grows them once at most.
+pub const PART_BYTES_ROOM: Limit<Bytes> = Limit::new(
+    "bytes a part of a search's state starts with room for as it is written",
+    Bytes(512),
+    Reason::Resource("most parts fit; what is kept is cut to fit after"),
+);
+
 /// How many things of one kind a search keeps of its own working before it forgets them and starts again: what it read,
 /// and what a rule or the step said. Forgetting one costs only the time to work it out again, so this is only what a
 /// search may hold of the machine it runs on.
@@ -813,6 +842,15 @@ pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
     "calibration version of these budgets",
     Count(4),
     Reason::Spec("B-04: a verdict's key names the calibration it was worked out under"),
+);
+
+/// Which verifier this release's verdicts are made by, which a verdict's key names. It holds nothing back, and it is
+/// here since C-04 lets no other kernel file hold a number past 1. It moves with what the verifier decides (decision
+/// 140, S-EVOLVE-12), and moving it re-admits every app in the background.
+pub const VERIFIER_VERSION: Limit<Count> = Limit::new(
+    "version of the verifier",
+    Count(2),
+    Reason::Spec("S-EVOLVE-12: a verdict's key names the verifier it was worked out by"),
 );
 
 /// Which proof checker this release's verdicts are made by, which a verdict's key names. It holds nothing back,
