@@ -31,9 +31,7 @@ impl IoFailure {
     }
 }
 
-/// What could not be done, as an [`IoFailure`] of what it was doing and the kind of failure the system said. A program
-/// that runs another crate's I/O maps that crate's failures with this, and reads nothing else of them.
-pub fn failed(doing: &'static str) -> impl Fn(io::Error) -> IoFailure {
+fn failed(doing: &'static str) -> impl Fn(io::Error) -> IoFailure {
     move |error| IoFailure {
         doing,
         kind: error.kind(),

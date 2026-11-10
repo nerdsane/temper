@@ -2,9 +2,15 @@
 //!
 //! No bundle, record or request can crash kernel code. What can't go on gets one of these, and the
 //! caller hands it back to the one app whose input it read. These hold no text from that input, so
-//! showing one can't be read as code. `checks/45-app-input` refuses what would panic instead.
+//! showing one can't be read as code, but for [`SeedStepError`], which is told only as a verdict's
+//! reason. `checks/45-app-input` refuses what would panic instead.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt;
 
 use crate::limits::{Reason, Unit};
+use crate::values::Name;
 //@ use vstd::prelude::*;
 
 //@ verus! {
@@ -37,5 +43,113 @@ pub enum InputError {
 impl From<LimitReached> for InputError {
     fn from(reached: LimitReached) -> Self {
         Self::Limit(reached)
+    }
+}
+
+/// Why the install gate's last step, the vacuity and seed checks (S-VERIFY-10), refuses a bundle, or why what admission
+/// and the seed program hand each other does not read. Unlike [`InputError`] it holds what it names: a rule's or an
+/// action's name, a search's lines and what the seed program said, each told only as the verdict's reason to the author
+/// whose bundle it is, and read back by no code. Its `Display` is those words, each the whole sentence, so a caller adds
+/// nothing to it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SeedStepError {
+    /// A rule no action can affect, with what it reads, none of which a move changes.
+    Vacuous { rule: String, reads: String },
+    /// An action no state within the explorer's bounds enables, by its name, and that search's lines.
+    NeverEnabled { action: Option<Name>, search: Vec<String> },
+    /// The app has no canonical bytes to hand the seed program.
+    NoCanonicalBytes,
+    /// The seed program could not be started, or its output not read: what was being done, and the system's word for
+    /// how it failed.
+    CouldNotStart { doing: &'static str, kind: String },
+    /// The seed program ended neither passing every seed nor failing one: its exit code, if it had one, and the last
+    /// line it said.
+    EndedOtherwise { code: Option<i32>, said: String },
+    /// The seed program's answer is not hex.
+    AnswerNotHex,
+    /// A part of the seed program's answer does not read through the IR's decoder.
+    AnswerPart(InputError),
+    /// The seed program's answer goes on past its last part.
+    AnswerPastItsEnd,
+    /// The seed program's lists of runs, or of faults, are not of one length.
+    AnswerUnpaired,
+    /// The seed program's answer says where a seed failed without why, or why without where.
+    FailedInPart { seed: u64 },
+    /// The seed program answered of another bundle, by the hash it read.
+    OtherBundle { answered: String },
+    /// The seed program ran other seeds than the fixed set.
+    OtherSeeds { ran: Vec<u64>, set: Vec<u64> },
+    /// A seed failed: at which transition, its trace, and why.
+    SeedFailed {
+        seed: u64,
+        transition: u64,
+        trace: String,
+        why: String,
+    },
+    /// The seed set's runs never reached a fault they must: the simulator's kind for it, and the fault in words.
+    FaultNotReached { kind: &'static str, fault: &'static str },
+    /// The seed program said a seed failed, and its answer names none.
+    FailedUnnamed,
+    /// The seed program's input has no bundle hash on its first line.
+    InputNoHash,
+    /// The seed program's input has no app after the hash.
+    InputNoApp,
+    /// The seed program's input goes on past the hash and the app.
+    InputPastTheApp,
+    /// The app in the seed program's input is not hex.
+    InputAppNotHex,
+    /// The app in the seed program's input does not read through the IR's decoder.
+    InputApp(InputError),
+}
+
+impl fmt::Display for SeedStepError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const NO_ANSWER: &str = "the seed program gave no answer";
+        const NO_INPUT: &str = "its input is no bundle's hash and app";
+        match self {
+            Self::Vacuous { rule, reads } => write!(
+                out,
+                "rule {rule} is vacuous: no action can affect it, since it reads only {reads}, which no action changes"
+            ),
+            Self::NeverEnabled { action, search } => write!(
+                out,
+                "action {} has no enabling state within the explorer's bounds, and no witness was given: {}",
+                action.as_ref().map_or("", Name::as_str),
+                search.join("; ")
+            ),
+            Self::NoCanonicalBytes => out.write_str("the app has no canonical bytes, so no seed could run it"),
+            Self::CouldNotStart { doing, kind } => write!(out, "the seed program could not run: {doing} ({kind})"),
+            Self::EndedOtherwise { code, said } => {
+                write!(out, "the seed program could not run: it ended with {code:?}: {said}")
+            }
+            Self::AnswerNotHex => write!(out, "{NO_ANSWER}: the answer is not hex"),
+            Self::AnswerPart(why) => write!(out, "{NO_ANSWER}: {why:?}"),
+            Self::AnswerPastItsEnd => write!(out, "{NO_ANSWER}: bytes past the end of the answer"),
+            Self::AnswerUnpaired => write!(out, "{NO_ANSWER}: its lists of runs or of faults do not pair up"),
+            Self::FailedInPart { seed } => write!(out, "{NO_ANSWER}: seed {seed} failed only in part"),
+            Self::OtherBundle { answered } => {
+                write!(out, "the seed program answered of bundle {answered}, not this one")
+            }
+            Self::OtherSeeds { ran, set } => write!(out, "the seed program ran seeds {ran:?}, not the set {set:?}"),
+            Self::SeedFailed {
+                seed,
+                transition,
+                trace,
+                why,
+            } => write!(
+                out,
+                "seed {seed} failed at transition {transition}, trace {trace}: {why}; replay it with temper-seeds --seed {seed}"
+            ),
+            Self::FaultNotReached { kind, fault } => write!(
+                out,
+                "the seed set's runs reached no {kind}, {fault}, so they say nothing of that fault"
+            ),
+            Self::FailedUnnamed => out.write_str("the seed program said a seed failed, and its answer names none"),
+            Self::InputNoHash => write!(out, "{NO_INPUT}: no bundle hash"),
+            Self::InputNoApp => write!(out, "{NO_INPUT}: no app"),
+            Self::InputPastTheApp => write!(out, "{NO_INPUT}: more than a hash and an app"),
+            Self::InputAppNotHex => write!(out, "{NO_INPUT}: the app is not hex"),
+            Self::InputApp(why) => write!(out, "{NO_INPUT}: {why:?}"),
+        }
     }
 }
