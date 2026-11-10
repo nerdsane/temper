@@ -896,6 +896,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** not looked into: the pinned runtime's start or store after a full disk, or the simulated disk, whose finding 17 was of this kind.
 - **Fixed:** open. `a_failed_commit_says_what_failed` holds only what the failed move is told until it is, and its retry is at 27aa5363.
 
+## 110. A script's setup asks were asked among the scenario's own requests
+
+- **Scenario:** `reads_and_guards_go_through_the_door` and `a_read_is_decided_for_who_asks`, 111 of their 160 seeds (80 each) at d478c24dd, each failure tagged with where it came from on a scratch commit never pushed (ef78ca45b). In 94, a request the scenario drew while a setup ask was out was judged as if the script had run: NoSuchRecord 44, Absent 25, ReadRefused 8, PolicyRefused 8, `CouldNotRun { why: "NoSuchKey" }` 7, and Found 2, a read by bob before any time had passed and one by barb before her Forbid grant was given. In 17, the script's own ask was decided under grants its node had heard before the owner gave them, since a drawn request had made it ask for them in the middle of `owner_gives`, and a node asks again only after `GRANTS_ASK_AGAIN`: ReadRefused 12, PolicyRefused 4, and barb's Found with `barred`. Decision 141's bound allows those 17. S-POLICY-04's barrier, which no node has yet, would not. The red owner's run at the same commit failed the same seeds.
+- **Found at:** d478c24dd, by the red owner's run of the door family at 80 seeds, split by cause by the DST audit (dst-fix-prod).
+- **Wrong:** since finding 106, `Sim::call` takes the seed's steps while its door lists, and those steps draw the scenario's own requests. `until_answered` handed the scenario to that call inside its `Hearing`, which passed `next_request` through, so the door scenarios' random reads and peeks landed in the middle of the script that has the owner give the grants, opens the record and adds its line. None was a door deciding from a lagging listing: no door answered absent while the bucket held its actor's files.
+- **Where:** the scenarios' setup helper, `crates/temper-scenarios/src/grants.rs`.
+- **Fixed:** this push. While a setup ask is out, the scenario draws no request of its own. The seed's faults still come.
+
 ## Not sure
 
 - **`one_handler_at_a_time`**, every seed from 0 to 199, first listed at fd857a42. A stalled node and its replacement each ran the same actor. No code changed: 3d5a9abc changed the promise to one handler per node. So the code or the promise may have been wrong, and the record doesn't say which.

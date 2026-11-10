@@ -3,6 +3,11 @@
 //! that log holds only once it has heard it (S-POLICY-04), so until then what it is asked fails, and its caller asks
 //! again, with time passing between.
 //!
+//! One ask is the whole of what is asked while it is out. A door's listing takes the seed's steps, faults and all
+//! (S-CLUSTER-02), and a request the scenario drew among them would land before the script had made what it reads, and
+//! be judged as if it had: a read of a record not opened yet hears it absent, and one before its caller's grant was
+//! given is refused.
+//!
 //! Nothing here decides anything: the control actor says whether a grant was given, and the node's own following of
 //! that log says when it decides under it. A scenario that serves its app this way runs the machine a node ships, over
 //! a bundle it holds, and never hands that machine a door or an authority of its own.
@@ -18,7 +23,7 @@ pub const PAST_A_GRANTS_ASK_MS: u64 = 25_000;
 /// How many times one ask goes before it counts as never answered.
 const TRIES: usize = 8;
 
-/// A scenario, hearing everything it hears, and also the answer to one ask.
+/// A scenario, hearing everything it hears, and also the answer to one ask, while it asks nothing of its own.
 struct Hearing<'a, S> {
     scenario: &'a mut S,
     body: Vec<u8>,
@@ -26,8 +31,8 @@ struct Hearing<'a, S> {
 }
 
 impl<S: Scenario> Scenario for Hearing<'_, S> {
-    fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
-        self.scenario.next_request(rng)
+    fn next_request(&mut self, _: &mut Schedule) -> Option<Request> {
+        None
     }
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         if let Event::Answered { body, reply, .. } = event
@@ -54,8 +59,8 @@ impl<S: Scenario> Scenario for Hearing<'_, S> {
     }
 }
 
-/// Asks this of this actor through the first node up's door, with no fault drawn, and asks it again with time passing
-/// until it is answered. `None` if it never is.
+/// Asks this of this actor through the first node up's door, under whatever the seed draws while that door lists, and
+/// asks it again with time passing until it is answered. `None` if it never is.
 pub fn until_answered<M: MakesMachine, S: Scenario>(
     sim: &mut Sim<M>,
     scenario: &mut S,
