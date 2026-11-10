@@ -395,11 +395,7 @@ impl LoadedModule {
     /// One run of a calling module, in a new store and a new instance, both dropped when it ends, kept while each of its
     /// door calls is in flight. Its limits count from its first line, a replay's included (S-MODULE-09). A run its door
     /// was told not to go on comes to no report: what it came to is what its journal says.
-    pub async fn run_calling(
-        &self,
-        inputs: &DeclaredInputs,
-        door: ModuleDoor,
-    ) -> Result<CallReport, RunStopped> {
+    pub async fn run_calling(&self, inputs: &DeclaredInputs, door: ModuleDoor) -> Result<CallReport, RunStopped> {
         let Count(instructions) = self.limits.instructions;
         let runs = RunsDoor {
             door,

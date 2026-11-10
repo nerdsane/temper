@@ -116,13 +116,7 @@ impl NodeSeam for Seam {
     /// same call the same. A simulated node ticks no deadline, and stops a call by its instructions alone.
     /// A calling module's run goes on here too, its fiber waiting on each door call as the seed's schedule answers the asks
     /// it makes, and its instance kept meanwhile.
-    fn run_module<'a>(
-        &'a self,
-        actor: &'a str,
-        module: &'a Name,
-        input: &'a Value,
-        door: ModuleDoor,
-    ) -> Running<'a> {
+    fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value, door: ModuleDoor) -> Running<'a> {
         Box::pin(async move {
             let held = match mint_running(actor) {
                 Ok(RunningScope::Actor(scope)) => self.modules.0.get(&scope.app()),

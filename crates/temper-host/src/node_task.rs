@@ -33,8 +33,9 @@ pub type Waiting<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 pub type Running<'a> = Pin<Box<dyn Future<Output = Result<(ModuleEnded, Count), RunStopped>> + Send + 'a>>;
 /// What a calling module's run calls the door through: each call by its place, its request and the instructions the run has
 /// run so far, coming to what the module is handed or to the run's stop. It is the module host's `ModuleDoor`.
-pub type RunsDoor =
-    Box<dyn FnMut(u32, DoorRequest, Count) -> Pin<Box<dyn Future<Output = Result<DoorReply, RunStopped>> + Send>> + Send>;
+pub type RunsDoor = Box<
+    dyn FnMut(u32, DoorRequest, Count) -> Pin<Box<dyn Future<Output = Result<DoorReply, RunStopped>> + Send>> + Send,
+>;
 
 /// What a node's outside work needs of the node it runs on. Each is at the I/O boundary.
 pub trait NodeSeam: Send + Sync {
@@ -55,13 +56,7 @@ pub trait NodeSeam: Send + Sync {
     /// Runs one call of this actor's app's module on what its asking commit stored, in a fresh instance, inside its limits
     /// (S-MODULE-04, S-MODULE-05, S-MODULE-09). A call can take as long as its deadline, so a node whose handlers it would hold
     /// up runs it on a thread of its own. A calling module's run makes its door calls through `door` (S-MODULE-11).
-    fn run_module<'a>(
-        &'a self,
-        actor: &'a str,
-        module: &'a Name,
-        input: &'a Value,
-        door: RunsDoor,
-    ) -> Running<'a>;
+    fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value, door: RunsDoor) -> Running<'a>;
 }
 
 /// One step of one record's effect under way. A step that loses its way ends, and the next look finds where that
