@@ -4,9 +4,9 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use temper_ir::kinds::action::{Action, FollowOn};
+use temper_ir::kinds::action::Action;
 use temper_ir::values::{Name, Value};
-use temper_step::interpret::{Decided, Planned, Tables};
+use temper_step::interpret::{Decided, Planned, Tables, planned_on_a_condition};
 use temper_step::terms::TermId;
 use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
 
@@ -187,33 +187,23 @@ fn read_on_values(
         next.insert(record.clone(), reader.read(*table)?);
     }
     let mut follow_ons = Vec::new();
-    let mut planned = moved.follow_ons.iter();
+    let on_a_condition = planned_on_a_condition(action);
+    if on_a_condition.len() != moved.follow_ons.len() {
+        return Err(NotRead::NoAnswer);
+    }
     let mut conditions = side.follow_on_conditions().iter();
-    let mut kept = true;
-    for declared in &action.follow_ons {
-        match declared {
-            FollowOn::WhenLeft { .. } => {
-                let condition = conditions.next().ok_or(NotRead::NoAnswer)?;
-                kept = reader.holds(*condition)?;
-            }
-            FollowOn::Intent { .. }
-            | FollowOn::Message { .. }
-            | FollowOn::ToOtherApp(_)
-            | FollowOn::ArmTimer { .. }
-            | FollowOn::CancelTimer { .. }
-            | FollowOn::OutsideCall { .. }
-            | FollowOn::ModuleCall { .. }
-            | FollowOn::Grant(_)
-            | FollowOn::Make { .. } => {
-                let one = planned.next().ok_or(NotRead::NoAnswer)?;
-                if kept {
-                    follow_ons.push(read_follow_on(&mut reader, one)?);
-                }
-                kept = true;
-            }
+    for (planned, conditioned) in moved.follow_ons.iter().zip(on_a_condition) {
+        let kept = if conditioned {
+            let condition = conditions.next().ok_or(NotRead::NoAnswer)?;
+            reader.holds(*condition)?
+        } else {
+            true
+        };
+        if kept {
+            follow_ons.push(read_follow_on(&mut reader, planned)?);
         }
     }
-    if planned.next().is_some() || conditions.next().is_some() {
+    if conditions.next().is_some() {
         return Err(NotRead::NoAnswer);
     }
     Ok(Some((next, follow_ons)))
