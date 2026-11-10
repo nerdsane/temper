@@ -212,7 +212,7 @@ These scenarios' own files changed for one reason: the IR's text and maps became
 scenario=a_bad_row_fails_its_own_start seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 78: Open on t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row from node 1 was told Some(Refused { reason: NoKey, reflects: Reflects { actor: "t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row", position: None } })
 scenario=a_read_of_no_platform_log_claims_nothing seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 52: a first move on the cluster's log was told Refused { reason: NoSuch, read: [] }
 
-`docs/DST-STRENGTH.md`, "The door round": at the commit below a start's read asks no door, and a machine with no door reads what it is asked (finding 62), so a start says it found what no statement lets it read. The commit after this line puts the code back. Through `ws-run`, on seed 1.
+`docs/DST-STRENGTH.md`, "The door round": at the commit below a start's read asks no door, and a machine with no door reads what it is asked (finding 112), so a start says it found what no statement lets it read. The commit after this line puts the code back. Through `ws-run`, on seed 1.
 
 scenario=a_start_reads_through_its_door seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused
 ## A start's failure, by what the runtime gives by type
