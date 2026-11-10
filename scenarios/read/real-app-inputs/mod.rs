@@ -5,6 +5,7 @@
 use crate::Entry;
 
 mod a_binding_lists_its_agents_kinds;
+mod a_child_is_reached_after_a_live_deploy;
 mod a_child_is_reached_by_its_id;
 mod a_conflict_names_the_child_that_holds_a_value;
 mod a_kind_comes_from_its_credential_alone;
@@ -27,6 +28,10 @@ mod groups;
 mod world;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_child_is_reached_after_a_live_deploy",
+        run: a_child_is_reached_after_a_live_deploy::run,
+    },
     Entry {
         name: "a_child_is_reached_by_its_id",
         run: a_child_is_reached_by_its_id::run,

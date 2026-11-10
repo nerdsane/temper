@@ -956,6 +956,12 @@ impl<N: MakesMachine> World<N> {
         }
     }
 
+    /// From here on the API finds what a bundle it was not started with lowers to here, as `temper-serve` finds a version
+    /// deployed while it ran in admission's store.
+    pub fn api_finds_others_in(&mut self, finds: Box<dyn temper_api::FindsBundles>) {
+        self.shell.api.find_others_in(finds);
+    }
+
     /// From here on the API holds what this bundle lowers to, as a node's program holds what the verdict it serves holds.
     pub fn api_holds(&mut self, bundle: &str) {
         self.shell
