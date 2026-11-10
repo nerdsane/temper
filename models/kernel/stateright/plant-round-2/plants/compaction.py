@@ -74,3 +74,21 @@ PLANTS = [
                 if true || s.now < at {""")],
           "step taken out: no wake-up ever fires; only loads compact (S-LOG-10, B-07: an actor due for compaction is not idle)"),
 ]
+
+PLANTS += [
+    Plant("next-wake-up-skips-the-oldest-left", "check --size=three-moves",
+          [(M, """                next.compacted_to = to;
+                next.wake_at = self.wake_for(&next, to);
+            }
+            // A load""", """                next.compacted_to = to;
+                next.wake_at = self.wake_for(&next, to + 1);
+            }
+            // A load""")],
+          "reorder: after a wake-up the next is set for the entry after the oldest left, so it comes late (S-LOG-10)"),
+    Plant("columnar-copy-counts-at-its-start", "check --size=default",
+          [(M, """                next.columnar_writing = Some(s.truth.len() as u8);
+            }""", """                next.columnar_writing = Some(s.truth.len() as u8);
+                next.columnar_to = s.truth.len() as u8;
+            }""")],
+          "guard weakened: the columnar copy counts as held once its write begins, before it is sealed, and a crash leaves that (S-LOG-10: 'the columnar copy holds it')"),
+]
