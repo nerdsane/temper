@@ -42,6 +42,7 @@ use rustls::time_provider::TimeProvider;
 use rustls::unbuffered::{ConnectionState, EncodeError, EncryptError, InsufficientSizeError};
 use rustls::{NamedGroup, PeerMisbehaved, RootCertStore, ServerConfig};
 use temper_egress::client::World;
+use temper_egress::tls::server::TlsServer;
 use temper_io::net::{Network, Pending, Stream};
 use temper_ir::limits::Milliseconds;
 use temperd_dst::Schedule;
@@ -927,6 +928,22 @@ impl Tls {
         }
     }
 
+    /// A good certificate for `name` from this world's authority, and the secret of its Ed25519 key.
+    fn leaf(&self, names: &[&str]) -> Option<(CertificateDer<'static>, [u8; 32])> {
+        let signer = self.trusted.as_ref()?;
+        let secret = self.draws.key();
+        let key = ed25519_key(secret)?;
+        let mut params =
+            CertificateParams::new(names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>()).ok()?;
+        params.distinguished_name.push(DnType::CommonName, *names.first()?);
+        params.not_before = at_second(CALENDAR_STARTS_S.checked_sub(A_DAY_S)?)?;
+        params.not_after = at_second(CALENDAR_STARTS_S.checked_add(GOOD_FOR_S)?)?;
+        params.serial_number = Some(SerialNumber::from(3_u64));
+        let issuer = Issuer::from_params(&signer.params, &signer.key);
+        let certificate = params.signed_by(&key, &issuer).ok()?.der().clone();
+        Some((certificate, secret))
+    }
+
     /// A certificate for `name`, as `shown` says, with its key.
     fn certificate_for(&self, name: &str, shown: &(Shown, u64)) -> Option<Arc<CertifiedKey>> {
         let (shown, at_ms) = shown;
@@ -1133,6 +1150,23 @@ fn written(wire: &mut Vec<u8>, mut write: impl FnMut(&mut [u8]) -> Result<usize,
             wire.truncate(at);
             false
         }
+    }
+}
+
+impl Outside {
+    /// What a far side of this world that answers to each of these names serves https with, as one server behind
+    /// several hosts does: rustls's server, as a node's program builds its own, with a certificate for the names from
+    /// this world's authority, under this world's seeded provider and the run's clock.
+    #[must_use]
+    pub fn serving_names(&self, names: &[&str]) -> Option<TlsServer> {
+        let (certificate, secret) = self.tls.leaf(names)?;
+        TlsServer::new(
+            vec![certificate],
+            PrivateKeyDer::Pkcs8(pkcs8_of(secret)),
+            self.tls.crypto.clone(),
+            Arc::new(Calendar(self.tls.draws.clone())),
+        )
+        .ok()
     }
 }
 

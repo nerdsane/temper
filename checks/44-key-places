@@ -6,7 +6,7 @@
 # covers = ["S-DOOR-10"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-ir", "crate:temper-kernel", "crate:temper-io", "crate:temper-egress", ".cargo"]
+# reads = ["crate:temper-ir", "crate:temper-kernel", "crate:temper-io", "crate:temper-egress", "crate:temper-sim", ".cargo"]
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 built="$(mktemp -d)"
@@ -14,10 +14,15 @@ trap 'rm -rf "$built"' EXIT
 sed -e '1,/^# ---- the program ----$/d' "$0" >"$built/key_places.rs"
 # Its crates compile in the tree's shared build directory when the runner names one, and link from there.
 shared="${TEMPER_V2_SHARED_BUILD:-$built/target}"
-CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-ir -p temper-kernel -p temper-io -p temper-egress || exit 2
+# The far sides speak TLS through the simulator's own seeded server and authority, so the program links the simulator
+# and rustls too: the one rustls the egress crate was built with, as cargo names it.
+artifacts=$(CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$built/target" cargo build -q --locked --message-format=json \
+    -p temper-ir -p temper-kernel -p temper-io -p temper-egress -p temper-sim) || exit 2
+rustls_lib=$(printf '%s\n' "$artifacts" | sed -n 's/.*"name":"rustls".*"filenames":\["\([^"]*\.rlib\)".*/\1/p' | tail -1)
+[ -n "$rustls_lib" ] || exit 2
 debug="$built/target/debug"
-links=(-L "dependency=$shared/debug/deps")
-for name in temper_egress temper_io temper_ir temper_kernel; do
+links=(-L "dependency=$shared/debug/deps" --extern "rustls=$rustls_lib")
+for name in temper_egress temper_io temper_ir temper_kernel temper_sim; do
     links+=(--extern "$name=$debug/lib$name.rlib")
 done
 rustc --edition 2024 --cap-lints allow "${links[@]}" -o "$built/key_places" "$built/key_places.rs" || exit 2
@@ -34,26 +39,68 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
-use temper_egress::client::{Client, Method};
+use rustls::RootCertStore;
+use rustls::crypto::CryptoProvider;
+use rustls::time_provider::TimeProvider;
+use temper_egress::client::{Client, Method, World};
+use temper_egress::tls::server::TlsServer;
+use temper_io::listen::{Guard, Session};
+use temper_sim::outside::Outside;
 use temper_egress::door::{EffectDescriptor, EgressDoor, Outcome, RefusedFor};
 use temper_egress::secret::Secret;
 use temper_egress::secret::inbound::presented;
-use temper_io::net::{NetError, Network, Pending, Protection, Stream};
+use temper_io::net::{NetError, Network, Pending, Stream};
 use temper_ir::kinds::door::{Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Scheme};
 use temper_ir::limits::Milliseconds;
 use temper_ir::values::Name;
 
-/// What a far side hears and what it answers, a connection each.
-#[derive(Clone, Default)]
+/// What a far side hears and what it answers, a connection each, over TLS: the simulator's own seeded server, with a
+/// certificate for both declared hosts from the simulator's authority, which the client is told to trust, so a key is
+/// placed on its real path (decision 143, item 12).
+#[derive(Clone)]
 struct Boundary {
     heard: Arc<Mutex<Vec<Vec<u8>>>>,
     answers: Arc<Mutex<VecDeque<String>>>,
+    outside: Outside,
+    server: Arc<TlsServer>,
 }
 
+impl Boundary {
+    fn new() -> Self {
+        let outside = Outside::new(0);
+        let server = outside
+            .serving_names(&["api.declared.example", "other.declared.example"])
+            .expect("a far side's TLS");
+        Self {
+            heard: Arc::default(),
+            answers: Arc::default(),
+            outside,
+            server: Arc::new(server),
+        }
+    }
+}
+
+impl World for Boundary {
+    fn crypto(&self) -> Arc<CryptoProvider> {
+        self.outside.crypto()
+    }
+    fn calendar(&self) -> Arc<dyn TimeProvider> {
+        self.outside.calendar()
+    }
+    fn authorities(&self) -> RootCertStore {
+        self.outside.authorities()
+    }
+}
+
+/// One connection's far side: what the client sends is opened by the server's session, and what it heard is that, as
+/// before. Its answer is sealed once a request has come.
 struct Peer {
     address: SocketAddr,
     heard: Arc<Mutex<Vec<Vec<u8>>>>,
     answer: Vec<u8>,
+    session: Box<dyn Session>,
+    wire: Vec<u8>,
+    sealed: bool,
 }
 
 impl Network for Boundary {
@@ -63,13 +110,16 @@ impl Network for Boundary {
             port,
         )])))
     }
-    fn open<'a>(&'a self, address: SocketAddr, _: Protection<'a>, _: Milliseconds) -> Pending<'a, Box<dyn Stream>> {
+    fn open<'a>(&'a self, address: SocketAddr, _: Milliseconds) -> Pending<'a, Box<dyn Stream>> {
         self.heard.lock().unwrap().push(Vec::new());
         let answer = self.answers.lock().unwrap().pop_front().unwrap_or_else(|| plain("fine"));
         let stream: Box<dyn Stream> = Box::new(Peer {
             address,
             heard: self.heard.clone(),
             answer: answer.into_bytes(),
+            session: self.server.session().expect("a far side's session"),
+            wire: Vec::new(),
+            sealed: false,
         });
         Box::pin(std::future::ready(Ok(stream)))
     }
@@ -80,11 +130,19 @@ impl Stream for Peer {
         Ok(self.address)
     }
     fn send<'a>(&'a mut self, bytes: &'a [u8], _: Milliseconds) -> Pending<'a, ()> {
-        self.heard.lock().unwrap().last_mut().unwrap().extend_from_slice(bytes);
+        let mut plain = Vec::new();
+        self.session.came(bytes, &mut plain, &mut self.wire).expect("the client's TLS");
+        self.heard.lock().unwrap().last_mut().unwrap().extend_from_slice(&plain);
         Box::pin(std::future::ready(Ok(())))
     }
     fn receive(&mut self, _: Milliseconds) -> Pending<'_, Vec<u8>> {
-        Box::pin(std::future::ready(Ok(std::mem::take(&mut self.answer))))
+        let asked = !self.heard.lock().unwrap().last().unwrap().is_empty();
+        if asked && !self.sealed {
+            let answer = std::mem::take(&mut self.answer);
+            self.session.last(&answer, &mut self.wire).expect("the answer sealed");
+            self.sealed = true;
+        }
+        Box::pin(std::future::ready(Ok(std::mem::take(&mut self.wire))))
     }
 }
 
@@ -177,7 +235,7 @@ fn doors() -> Vec<Door> {
 
 /// One call with a key, what it came to, and each request as the far side read it.
 fn call(handle: &str, value: &str, body: &str, headers: &[(&str, &str)], answers: &[String]) -> (Outcome, Vec<String>) {
-    let boundary = Boundary::default();
+    let boundary = Boundary::new();
     boundary.answers.lock().unwrap().extend(answers.iter().cloned());
     let door = EgressDoor::new(Client::over(Box::new(boundary.clone())), &doors(), &[]);
     let destination = name("api");
@@ -276,7 +334,7 @@ fn main() -> ExitCode {
     }
 
     // Another destination, by name, hears nothing.
-    let boundary = Boundary::default();
+    let boundary = Boundary::new();
     let door = EgressDoor::new(Client::over(Box::new(boundary.clone())), &doors(), &[]);
     let other = name("other");
     let secret = presented(name("in_header"), VALUE.as_bytes().to_vec());
