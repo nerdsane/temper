@@ -1662,12 +1662,33 @@ impl<M: MakesMachine> Sim<M> {
         Ok(())
     }
 
+    /// As [`Self::run_for`], as a caller outside the cluster lives through the seed's schedule while it waits for an
+    /// answer: every move the seed draws and every fault already under way runs as it would, ending when it ends, and no
+    /// new fault is drawn. What faults a run has is the scenario's to say, by what it runs under them.
+    pub fn run_waiting(&mut self, steps: usize, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        for _ in 0..steps {
+            if scenario.done(&self.world()) {
+                return Ok(());
+            }
+            self.step_of_the_schedule(false, scenario)?;
+        }
+        Ok(())
+    }
+
     /// One transition of the seed's schedule, faults included.
     fn scheduled_step(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        self.step_of_the_schedule(true, scenario)
+    }
+
+    /// One transition of the seed's schedule, with a new fault drawn if `faults` says it may be.
+    fn step_of_the_schedule(&mut self, faults: bool, scenario: &mut impl Scenario) -> Result<(), Failure> {
         for step in self.due_later() {
             self.take(step, scenario)?;
         }
-        let step = match self.sustained_step().or_else(|| self.drawn_fault()) {
+        let step = match self
+            .sustained_step()
+            .or_else(|| faults.then(|| self.drawn_fault()).flatten())
+        {
             Some(step) => step,
             None => self.ordinary_step(scenario),
         };

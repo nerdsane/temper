@@ -1,10 +1,12 @@
 //! The one way a scenario's world asks a node, as a real client does (Sesh, decision 164 (h)).
 //!
 //! A world hands a request to [`ask`] and gets back what its caller heard. In between the client does only what a real
-//! client of a node may, and waits only as long as a node promises its caller. It sends to a node that takes work, and
-//! while none does, and while it waits for its answer, the seed's schedule runs, faults and all, so what a fault took is
-//! outlived as a real caller outlives it, and nothing is judged before any time has passed. It asks again only where
-//! production tells a caller that is safe:
+//! client of a node may, and waits only as long as a node promises its caller. It sends to a node that takes work, the
+//! next one round after a try that failed, as a caller's balancer does. While none does, and while it waits for its
+//! answer, the seed's schedule runs as a caller outside the cluster lives through it (`Sim::run_waiting`: every move the
+//! seed draws, and the faults already under way, which end as they end; no new fault is drawn, since what faults a run
+//! has is its scenario's to say). So what a fault took is outlived as a real caller outlives it, and nothing is judged
+//! before any time has passed. It asks again only where production tells a caller that is safe:
 //!
 //! - a read, after any failure, since a read changes nothing;
 //! - a write, after an answer that it never ran: a `503` with `"code":"unavailable"` and `"failed":"runtime"`, which is
@@ -16,7 +18,8 @@
 //! Every other answer goes back as it came. Its bound is a node's own promise to the caller of an ask, temperd's
 //! `Node::ask`: it goes on asking for [`ASK_WITHIN_MS`] of the run's clock from its first try, and hears how its last
 //! try ended within [`HEAR_ITS_END_MS`] more, or has heard nothing, which may have run. Between one try and the next it
-//! waits as a node's messaging waits between goes, its first delay doubling up to its longest. The request goes in by
+//! waits as a node's messaging waits between goes, its first delay doubling up to its longest. What it says came of a
+//! write is its last try's end, or nothing; of a read, the last end it heard of any try. The request goes in by
 //! production's own path and no other: through the node's door, which `Sim::call` runs as a node runs it before its
 //! messaging, or, for a world that asks an actor past the door, by the node's own send, `Sim::send`.
 
@@ -138,38 +141,44 @@ pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: 
     };
     let goes = MessagingConfig::default();
     let mut delay_ms = goes.first_delay_ms;
+    let mut tried = None;
     loop {
-        run_until(sim, &mut hearing, asking_until, |world, _| taking_work(world).is_some())?;
-        let Some(node) = taking_work(&sim.world()) else {
+        run_until(sim, &mut hearing, asking_until, |world, _| {
+            next_node(world, tried).is_some()
+        })?;
+        let Some(node) = next_node(&sim.world(), tried) else {
             break;
         };
+        tried = Some(node);
         hearing.ended = None;
         asked.tries += 1;
         send(sim, &mut hearing, node, &ask)?;
         sim.drive(&mut hearing, |_| true, |_| false)?;
         run_until(sim, &mut hearing, heard_by, |_, hearing| hearing.ended.is_some())?;
-        asked.ended = hearing.ended.take();
+        let mut this_try = hearing.ended.take();
         // What it heard last is its answer, unless it may ask again: then it waits out a delay first, and an end that
         // comes meanwhile, of a try still out, is heard as the last.
         loop {
-            if let Some(ended) = hearing.ended.take() {
-                asked.ended = Some(ended);
+            if this_try.is_some() || ask.is != Is::Read {
+                asked.ended.clone_from(&this_try);
             }
             let now_ms = sim.world().elapsed_ms();
-            if !may_ask_again(ask.is, asked.ended.as_ref()) || now_ms >= asking_until {
+            if !may_ask_again(ask.is, this_try.as_ref()) || now_ms >= asking_until {
                 return Ok(asked);
             }
             let again_ms = now_ms.saturating_add(delay_ms).min(asking_until);
             delay_ms = delay_ms.saturating_mul(2).min(goes.most_delay_ms);
             run_until(sim, &mut hearing, again_ms, |_, hearing| hearing.ended.is_some())?;
-            if hearing.ended.is_none() {
+            if let Some(late) = hearing.ended.take() {
+                this_try = Some(late);
+            } else {
                 // A schedule with nothing more to do lets no time pass, and a try then only asks into the same moment;
                 // and past its time a client sends nothing more.
                 let then_ms = sim.world().elapsed_ms();
                 if then_ms == now_ms || then_ms >= asking_until {
                     return Ok(asked);
                 }
-                asked.sent_again_unknown |= may_have_run(asked.ended.as_ref());
+                asked.sent_again_unknown |= may_have_run(this_try.as_ref());
                 break;
             }
         }
@@ -192,7 +201,7 @@ fn run_until<M: MakesMachine, S: Scenario>(
 ) -> Result<(), Failure> {
     while !done(&sim.world(), hearing) && sim.world().elapsed_ms() < until_ms {
         let before = sim.world().transition();
-        sim.run_for(1, hearing)?;
+        sim.run_waiting(1, hearing)?;
         if sim.world().transition() == before {
             break;
         }
@@ -227,9 +236,15 @@ fn may_ask_again(is: Is, ended: Option<&Event>) -> bool {
     }
 }
 
-/// The first node the world lists that takes work now, if one does.
-fn taking_work(world: &World<'_>) -> Option<u64> {
-    world.nodes().iter().find(|node| node.admitting()).map(NodeView::id)
+/// The node a try goes to: for a first try, the first node the world lists that takes work, and after one, the next
+/// node round that does.
+fn next_node(world: &World<'_>, tried: Option<u64>) -> Option<u64> {
+    let nodes = world.nodes();
+    let taking = || nodes.iter().filter(|node| node.admitting()).map(NodeView::id);
+    match tried {
+        None => taking().next(),
+        Some(tried) => taking().filter(|node| *node > tried).min().or_else(|| taking().min()),
+    }
 }
 
 /// A world's own checks, which hear everything as ever, and the end of the one ask a client awaits.
