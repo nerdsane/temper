@@ -158,6 +158,21 @@ fn main() -> ExitCode {
 }
 
 fn check() -> Result<Vec<String>> {
+    let verifier = Entry {
+        name: "VERIFIER_VERSION".to_string(),
+        unit: "Count".to_string(),
+        resource: "version of the verifier".to_string(),
+        value: scan("Count(2)").tokens,
+        reason_kind: "Spec".to_string(),
+        reason: String::new(),
+        span: 0..0,
+    };
+    for (text, due) in COPIES_CASES {
+        let found = copies(&scan(text).tokens, std::slice::from_ref(&verifier));
+        if found.is_empty() == due {
+            return Err(format!("copies read {text:?} as {found:?}, and a line is due: {due}"));
+        }
+    }
     for (text, in_the_limits_file, due) in MADE_HERE_CASES {
         let found = made_here(&scan(text).tokens, in_the_limits_file);
         if found.is_empty() == due {
@@ -833,6 +848,16 @@ fn made_here(tokens: &[String], in_the_limits_file: bool) -> Vec<String> {
     found
 }
 
+/// What `copies` read wrong before decision 157, against a limit `VERIFIER_VERSION` of `Count(2)` whose resource is
+/// "version of the verifier", and what it must still find: a file's text, and whether a line is due.
+const COPIES_CASES: [(&str, bool); 5] = [
+    ("Row::Released { to, version } => !(*version == 2 && *to == Status::Paid),", false),
+    ("let version = 2;", false),
+    ("let verifier_version = 2;", true),
+    ("const VERSION_OF_THE_VERIFIER: u64 = 2;", true),
+    ("const VERIFIER_VERSION: u64 = 3;", true),
+];
+
 /// What `made_here` read wrong before decision 157, and what it must still find: a file's text, whether it is limits.rs,
 /// and whether a line is due.
 const MADE_HERE_CASES: [(&str, bool, bool); 5] = [
@@ -867,7 +892,10 @@ fn copies(tokens: &[String], entries: &[Entry]) -> Vec<String> {
         let words = resource_words(token);
         let is_copy = |entry: &&Entry| {
             let name = resource_words(&entry.name);
-            let same_words = one_thing(&words, &name) || one_thing(&words, &resource_words(&entry.resource));
+            // A copy at the same number holds all of the limit's name's words, or all of its resource's: one word they
+            // share, such as a model's `version`, says no more than that word (decision 157, Sesh item 14 (d)).
+            let said = resource_words(&entry.resource);
+            let same_words = (!name.is_empty() && name.is_subset(&words)) || (!said.is_empty() && said.is_subset(&words));
             let holds_its_name = !name.is_empty() && name.is_subset(&words);
             *token == entry.name
                 || (holds_its_name && number.is_some() && before != "mut")
