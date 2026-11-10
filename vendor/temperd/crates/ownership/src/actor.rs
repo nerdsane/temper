@@ -283,7 +283,7 @@ impl Ownership {
         // same TXID but cannot join this batch while its GET is in flight.
         let mut batch = Vec::new();
         while let Some(&(reply, txid)) = a.waiting.front()
-            && (txid <= durable || true)
+            && txid <= durable
         {
             a.waiting.pop_front();
             batch.push(reply);

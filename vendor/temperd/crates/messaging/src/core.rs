@@ -1672,10 +1672,7 @@ impl Messaging {
         Some(a)
     }
     fn arrived(&mut self, now: Now, stream: u64, envelope: Envelope, local: Local) {
-        if let Some(answer) = self.answer_to_a_copy(&envelope) {
-            self.out.push(Effect::Respond { stream, answer });
-            return;
-        }
+        let _ = self.answer_to_a_copy(&envelope);
         // A frame with no body, or a wake whose entry is not this actor's, ends at once at the sender.
         // A wake's cleanup deletes any key it names but the actor's current, so a frame may name only
         // this actor's.
