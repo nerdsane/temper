@@ -5,6 +5,7 @@
 use crate::Entry;
 
 mod a_quint_app_does_what_its_text_says;
+mod desks;
 mod held_logs;
 mod running;
 #[allow(clippy::type_complexity)]
@@ -22,6 +23,8 @@ mod a_quint_fuse_past_any_deadline_gives_up;
 mod a_quint_guard_finds_a_child_by_its_id;
 mod a_quint_make_if_missing_on_a_record_there_changes_nothing;
 mod a_quint_make_lands_once_under_retries_and_crashes;
+mod a_quint_message_if_any_goes_to_the_desk_its_field_names;
+mod a_quint_message_if_any_is_sent_exactly_when_its_field_holds_an_id;
 mod a_quint_message_reaches_another_actor;
 mod a_quint_move_is_what_the_step_says;
 mod a_quint_registry_runs_under_faults;
@@ -36,6 +39,14 @@ mod an_admitting_verdict_holds_what_a_node_serves;
 mod two_quint_types_sharing_an_id_stay_two_records;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_quint_message_if_any_goes_to_the_desk_its_field_names",
+        run: a_quint_message_if_any_goes_to_the_desk_its_field_names::run,
+    },
+    Entry {
+        name: "a_quint_message_if_any_is_sent_exactly_when_its_field_holds_an_id",
+        run: a_quint_message_if_any_is_sent_exactly_when_its_field_holds_an_id::run,
+    },
     Entry {
         name: "a_stopped_rule_refuses_every_move",
         run: a_stopped_rule_refuses_every_move::run,
