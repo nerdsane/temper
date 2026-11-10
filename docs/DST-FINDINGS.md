@@ -629,6 +629,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `job_with` in `crates/temper-api/src/lib.rs`.
 - **Fixed:** in the push that adds this line. The API keys a platform log by the caller's key alone, so another body or route under one key is the same key at the log, which compares the rest and answers `409 key_conflict`, committing nothing. A vault write's body still goes into nothing kept.
 
+## 142. A move by a person who made no app was attributed to no one
+
+- **Scenario:** `a_first_move_on_anothers_app_records_the_mover` (S-AUTH-01), seeds 0, 1 and 2 at 3b09c5e09, which is main b8020e13c with only the scenario added: Cara, who never made an app, makes a parcel on Ann's, and the commit her move's receipt names is under an id of which her tenant's log holds no identity record. First seen by the agent-runs builder in `the_outcome_acts_for_the_asker` on the held branch `work/agent-runs-code` at 9dfe1ab63, seeds 1 and 2: Bea, who made no app, starts a run on Ann's app and the run is refused `no_person_named`.
+- **Found at:** 9dfe1ab63 (agent-runs), then 3b09c5e09 by the new scenario.
+- **Wrong:** a person's identity record, which links the opaque principal id a commit names to that person (S-AUTH-01), was made only after their first app (`heard_owner`, after `create_app`). A person who moved on an app another had made committed under an id no record in their tenant's log linked to anyone, and an agent run they started named no person. By the code, a grant of ownership to them by their subject was refused too (`heard_holder` reads `NoSuch` as `bad_grant`); the scenario stops before that on main.
+- **Where:** our code, `crates/temper-api/src/lib.rs` (`heard_app`, `heard_owner`), with the door's standing read in `crates/temper-kernel/src/caller.rs` and `crates/temper-kernel/src/platform.rs`.
+- **Fixed:** on the branch `work/caller-identity` (decision 163), held for Sesh since the scenario's registration line modifies a protected `mod.rs`. The tenant's log says, in the standing the door reads anyway, whether it holds the person's record. A person it doesn't hold has the record made the first time the door verifies them there, before anything they asked goes on: one more ask of that log, once, and none after. Two first requests at once each ask, and the log, deciding one at a time, makes one and refuses the other `already_recorded`, which the door takes as made. A new app keeps its maker's record after it, as before, so a make-app the log refuses still writes nothing (`marks_say_who_makes_an_app`), and it no longer asks when the standing said the record is held.
+
 # Part 2: bugs in the DST harness itself
 
 ## 103. A scenario of the API's routes fills no `{handle}`, so it has failed since the vault's route was listed

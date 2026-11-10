@@ -33,3 +33,11 @@ scenario=an_owner_by_grant_deploys_and_one_taken_does_not seed=1 commit=80898545
 
 scenario=each_log_names_its_head_on_a_receipt seed=0 commit=53fca71f71f39e01c9908f0254928b0e021e94fb assertion=a new tenant's answer should name the head of its log at its position, and got 200 {"tenant":"261c6b3e229663c314935bf7c4b2343d","log":"t261c6b3e229663c314935bf7c4b2343d-platform","position":1,"chain_head":""}
 scenario=each_log_names_its_head_on_a_receipt seed=1 commit=53fca71f71f39e01c9908f0254928b0e021e94fb assertion=a new tenant's answer should name the head of its log at its position, and got 200 {"tenant":"eaca29d548843eae4646f3be4859ff31","log":"teaca29d548843eae4646f3be4859ff31-platform","position":1,"chain_head":""}
+
+## A person who made no app moves on another's (decision 163, S-AUTH-01)
+
+`a_first_move_on_anothers_app_records_the_mover`, at main b8020e13c with only the scenario added: Cara, who never made an app, makes a parcel on Ann's, and the commit her move's receipt names is under an id of which her tenant's log holds no identity record, since temper-api made one only after a person's first app.
+
+scenario=a_first_move_on_anothers_app_records_the_mover seed=0 commit=3b09c5e09c7da1cdd4bfcbf870da72b5d28a0a66 assertion=cara made c1 on another's app, and that move's commit names 3131fd85c7ad049a994f8f700af44ec5a65df99b4d2cc550a040cf11b9822be7, of whom the tenant's log holds 0 identity records, not one
+scenario=a_first_move_on_anothers_app_records_the_mover seed=1 commit=3b09c5e09c7da1cdd4bfcbf870da72b5d28a0a66 assertion=cara made c1 on another's app, and that move's commit names 9c0aac80d34a3c0704b375caa182fb064cf8e44d4705101db23cd77d68fa2635, of whom the tenant's log holds 0 identity records, not one
+scenario=a_first_move_on_anothers_app_records_the_mover seed=2 commit=3b09c5e09c7da1cdd4bfcbf870da72b5d28a0a66 assertion=cara made c1 on another's app, and that move's commit names dba5416efa3c07e5490b9d3df04ba939050fdcf5ebf734681e47c94fd625b330, of whom the tenant's log holds 0 identity records, not one
