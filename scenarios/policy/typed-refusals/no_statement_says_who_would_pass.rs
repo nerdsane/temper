@@ -4,14 +4,18 @@
 //! A move no statement permits has no statement to name, so its refusal says who would pass: another group or role,
 //! which a grant gives, or another kind of caller, each on its statement's condition if it has one, or that nothing in
 //! this version would. It says to file a decision only where a grant could help and the caller may ask. A read is the
-//! same, and a refused read is not an ask. A caller holding what a refusal named does pass.
+//! same, and a refused read is not an ask. A caller holding what a refusal named does pass. Then every refusal here is
+//! asked again under the seed's faults, recovery included, and must read the same whenever it is answered: what
+//! refused each is the policy, which no state of the ticket changes.
 use super::desk::{
-    AGENT, BOB, CAROL, REVIEWER, RITA, STAFF, Script, Served, TICKET, VISIT_NUMBER, anonymous, carols_agent,
-    could_not_start, id, int, name, one_node, person,
+    AGENT, BOB, CAROL, Drawn, REVIEWER, RITA, STAFF, Script, Served, TICKET, VISIT_NUMBER, anonymous, carols_agent,
+    could_not_start, id, int, name, one_node, person, read_request,
 };
 use crate::Ending;
 use temper_ir::kinds::policy::{GroupRef, RoleRef, Who};
 use temper_ir::kinds::principal::CallerKind;
+use temper_ir::kinds::principal::Principal;
+use temper_ir::values::Value;
 use temper_kernel::refusal::{Asked, HowToAsk, Passes, RefusedBy, TypedRefusal, WouldPass};
 use temper_sim::{Failure, Schedule};
 
@@ -37,7 +41,24 @@ fn refused(would_pass: WouldPass, how_to_ask: HowToAsk) -> TypedRefusal {
     }
 }
 
+/// Each refusal a script held, as the load draws it again.
+type Held = Vec<(Drawn, TypedRefusal)>;
+
+fn refused_as(
+    run: &mut Script<Served>,
+    held: &mut Held,
+    (who, action, ticket): (&Principal, &str, &str),
+    input: Vec<(&str, Value)>,
+    wanted: &TypedRefusal,
+) -> Result<(), Failure> {
+    let told = run.refused(who, action, ticket, input.clone())?;
+    run.is(&told, wanted)?;
+    held.push((run.drawn_move(who, action, ticket, input), told));
+    Ok(())
+}
+
 fn script(run: &mut Script<Served>, ticket: &str) -> Result<(), Failure> {
+    let mut held = Held::new();
     run.opened(ticket, 0)?;
     let (carol, agent, nobody) = (person(CAROL), carols_agent(), anonymous());
     let hold = || Asked::Move { action: name("Hold") };
@@ -49,29 +70,40 @@ fn script(run: &mut Script<Served>, ticket: &str) -> Result<(), Failure> {
         record: id(ticket),
     };
 
-    let told = run.refused(&carol, "Hold", ticket, vec![])?;
-    run.is(&told, &refused(who_may_hold(), file(hold())))?;
-    let told = run.refused(&agent, "Hold", ticket, vec![])?;
-    run.is(&told, &refused(who_may_hold(), file(hold())))?;
+    refused_as(
+        run,
+        &mut held,
+        (&carol, "Hold", ticket),
+        vec![],
+        &refused(who_may_hold(), file(hold())),
+    )?;
+    refused_as(
+        run,
+        &mut held,
+        (&agent, "Hold", ticket),
+        vec![],
+        &refused(who_may_hold(), file(hold())),
+    )?;
     // No answer could reach an anonymous caller, so asking isn't offered.
-    let told = run.refused(&nobody, "Hold", ticket, vec![])?;
-    run.is(&told, &refused(who_may_hold(), HowToAsk::NoDecisionHelps))?;
+    let wanted = refused(who_may_hold(), HowToAsk::NoDecisionHelps);
+    refused_as(run, &mut held, (&nobody, "Hold", ticket), vec![], &wanted)?;
 
     // A statement names this action, and no grant gives what it asks.
-    let told = run.refused(&carol, "Visit", ticket, vec![("n", int(VISIT_NUMBER + 1))])?;
     let on_its_condition = WouldPass::Callers {
         who: vec![Passes {
             who: Who::Caller(CallerKind::Person),
             on_condition: true,
         }],
     };
-    run.is(&told, &refused(on_its_condition, HowToAsk::NoDecisionHelps))?;
+    let wanted = refused(on_its_condition, HowToAsk::NoDecisionHelps);
+    let past_it = vec![("n", int(VISIT_NUMBER + 1))];
+    refused_as(run, &mut held, (&carol, "Visit", ticket), past_it, &wanted)?;
     run.applies(&carol, "Visit", ticket, vec![("n", int(VISIT_NUMBER))])?;
 
     // Nothing names this action, so nothing in this version would pass, whoever asks.
     for who in [&carol, &person(BOB)] {
-        let told = run.refused(who, "Nobody", ticket, vec![])?;
-        run.is(&told, &refused(WouldPass::Nothing, HowToAsk::NoDecisionHelps))?;
+        let wanted = refused(WouldPass::Nothing, HowToAsk::NoDecisionHelps);
+        refused_as(run, &mut held, (who, "Nobody", ticket), vec![], &wanted)?;
     }
 
     // A read says the same of its own statements.
@@ -79,16 +111,21 @@ fn script(run: &mut Script<Served>, ticket: &str) -> Result<(), Failure> {
     let read = Asked::Read { record: name(TICKET) };
     let told = run.read_refused(&carol, ticket)?;
     run.is(&told, &refused(may_read.clone(), file(read)))?;
+    held.push((Drawn::Read(ticket.to_owned(), read_request(&carol, ticket)), told));
     let told = run.read_refused(&nobody, ticket)?;
     run.is(&told, &refused(may_read, HowToAsk::NoDecisionHelps))?;
+    held.push((Drawn::Read(ticket.to_owned(), read_request(&nobody, ticket)), told));
     // A forbid decided this one, for every field.
     let told = run.read_refused(&agent, ticket)?;
     if !matches!(told.refused_by, RefusedBy::Statement { .. }) || told.would_pass != WouldPass::Nothing {
         return run.fail(format!("{AGENT}'s read was forbidden, and it read {told:?}"));
     }
+    held.push((Drawn::Read(ticket.to_owned(), read_request(&agent, ticket)), told));
 
     // Who the first refusal named does pass.
-    run.applies(&person(RITA), "Hold", ticket, vec![])
+    run.applies(&person(RITA), "Hold", ticket, vec![])?;
+    let read = Drawn::Read(ticket.to_owned(), read_request(&person(RITA), ticket));
+    run.under_faults(held, vec![read])
 }
 
 pub fn run(seed: u64) -> Ending {
