@@ -180,6 +180,67 @@ S-VERIFY-08's review step, with S-VERIFY-01 and S-EVOLVE-12: a pass on each modu
 - **R-2. No size lets a new verifier's steps refuse anything.** S-VERIFY-08 and S-EVOLVE-12 promise background re-admission under the new verifier. Every size has `steps_pass [[true,true],[false,false]]`, so a verifier change never changes a step's verdict, and a re-admission that runs nothing new passes; it passes too at a size where the new verifier refuses bundle 0, since `a_readmission_refuses_only_for_the_new_verifier` reads only the other direction. Proposed: a size with `[true,false]`, with its own witness pins (one witness is unreached there), and `a_readmission_refuses_what_the_new_verifiers_steps_refuse`, which catches the plant in 9 steps.
 - **R-3 (minor). A proposal can end unknown while its holder still runs.** S-VERIFY-01 refuses a bundle "only for a false or unproven claim or a failed gate step", and a start ends unknown when it has no end. Ending a running admission unknown refuses a good bundle, and no property reads it. Proposed: `a_proposal_ends_unknown_only_once_its_holder_changed`, a ghost set at `EndsUnknown` while the life that began it is current. It catches the plant in 3 steps.
 
+## upload
+
+S-READ-08's naming, move and sweep, with S-COMMIT-03's key and S-TENANT-11's deadline. The model's F-1, `x_a_committed_uploads_bytes_are_never_swept`, is pinned failing for Sesh and fails in every run here, as pinned, so a plant counts as caught only when some other property fails. Decision 157 item 21 (a) (the sweep pauses for an app while any of its actors has failed) is in SPEC as a reading and not yet in the model. workspace-temper-v2-4, 10 November, 02:57 to 03:06 UTC, at `0d5c73c52` (this branch's `61c7ebda0` plus the two plants files).
+
+| Plant | What it removes or weakens (SPEC row) | Size | Caught by (shortest steps) |
+|---|---|---|---|
+| `control`, `control-two-records`, `control-three-uploads` | nothing | each named | only F-1's x (5), as pinned |
+| `control-bounds-lifted` | lift a bound: two records, three uploads, MAX_TIME 5 | `two-records` | only x (5) |
+| `control-deadline-as-long-as-the-window` | lift a bound: DEADLINE 2, as long as the window | `default` | `a_commit_names_only_bytes_the_store_has` (5): expected, since the README says the deadline must be shorter than the window |
+| `control-deadline-and-window-wider` | DEADLINE 2, WINDOW 3, MAX_TIME 5 | `default` | only x (6) |
+| `caller-claims-any-hash` | SPEC's planted defect (L2-012): the move names the caller's hash, not the computed one | `default` | `a_commit_names_only_bytes_the_store_has` (2) |
+| `caller-claims-a-hash-the-store-has` | the same, naming another file's bytes still in the store | `default` | `a_commit_names_only_bytes_the_store_has` (6), only because the sweep had taken those bytes first |
+| `caller-claims-a-hash-standing-under-its-name` | the same, naming another file's bytes already under their name | `default` | **NOT CAUGHT** (only x) |
+| `read-serves-bytes-of-a-move-on-its-way` | a read serves bytes before their move commits | `default` | `bytes_no_commit_names_are_never_read` (2) |
+| `second-upload-keeps-the-first-upload-time` | a second upload of a hash keeps the first upload's time | `default` | `a_commit_names_only_bytes_the_store_has` (6) |
+| `sweep-one-tick-early` | bound: the sweep takes bytes one tick before the window ends | `default` | `a_commit_names_only_bytes_the_store_has` (4) |
+| `sweep-twice-in-a-window-by-one` | bound: a sweep one tick before a full window since the last (B-07) | `default` | `at_most_one_sweep_a_window` (7) |
+| `an-empty-sweep-counts`, and at two records, three uploads, MAX_TIME 5 | a sweep that removed nothing still counts as the window's | `default`; larger | NOT CAUGHT, explained |
+| `bytes-stored-after-the-commit` | reorder: the move commits, then the bytes are stored | `default` | `a_commit_names_only_bytes_the_store_has` (2) |
+| `commit-past-its-deadline-by-one` | bound: a naming move commits one tick past its deadline (S-TENANT-11) | `default` | `a_commit_names_only_bytes_the_store_has` (5) |
+| `move-to-name-loses-the-copy` | the move to its name deletes the unnamed copy and the named one is lost | `default` | `a_commit_names_only_bytes_the_store_has` (5), only through a second commit of that hash |
+| `move-to-name-loses-the-copy-one-upload` | the same, with one upload | `default` UPLOADS=1 | **NOT CAUGHT** (only x) |
+| `a-move-to-its-name-is-never-run`, and larger | message dropped: the wake-up behind one hash's move to its name is lost (S-WORK-01) | `default`; larger | **NOT CAUGHT** (only x) |
+| `key-scoped-to-the-record` | a key scoped to its record's actor, as S-COMMIT-03 says | `two-records` | `one_key_names_one_thing` (4): a false alarm, U-3 |
+
+**Findings.**
+
+- **U-1. SPEC's planted defect L2-012 is caught only by luck.** S-READ-08: "a caller's claimed hash or content type is never used". A move that names the caller's hash is caught when no bytes stand under that hash, or when the sweep happened to take them; when the claimed hash names another file's bytes already under their name, nothing fails. The model needs each move's computed hash as a ghost and a property `a_commit_names_the_bytes_its_upload_stored`.
+- **U-2. F-1's pinned failure hides every other loss of committed bytes.** S-READ-08: "the holder moves them to their name after the naming move commits, as pending work behind a wake-up". A lost wake-up, or a move to the name that loses the copy, fails only the pinned x, which reads every loss, the sweep's and these alike, and the ghost `ever_named` records only bytes that once stood under their name. Until decision 157 (a) lands in the model, nothing tells these from F-1. The model needs `at_rest_every_committed_upload_stands_under_its_name`, and a ghost for committed bytes lost by any step but `Sweep`, so x stays F-1's own.
+- **U-3. `one_key_names_one_thing` is stricter than S-COMMIT-03.** "A key is scoped to that actor, so a key reused on a record of another actor is a different write there." At `two-records`, a kernel that scopes keys as SPEC says fails it. The property should read keys per actor.
+- `an-empty-sweep-counts` is explained: it delays removal only within the once-a-window bound, which `unnamed_bytes_do_not_stay_for_good` excuses and SPEC's "at most once per window" allows.
+
+## entity-groups
+
+S-COMMIT-04 with S-LOG-01, S-IR-05 and S-WORK-05: one actor for one id, whoever reads it (the step, the door, a send), a root's dot and a digest in a name, and a conflict naming a child. workspace-temper-v2-4, 10 November, 02:57 to 03:06 UTC, at `0d5c73c52`.
+
+| Plant | What it removes or weakens (SPEC row) | Size | Caught by (shortest steps) |
+|---|---|---|---|
+| `control`, `control-small`, `control-long` | nothing | each named | holds: 296, 30 and 1,115 states; `a_conflict_is_named` not reached at `small`, as pinned |
+| `control-bounds-lifted` | lift a bound: TURNS 6, VALUES 3 | `default` | holds, 7,314 states |
+| `spawn-onto-an-existing-id` | guard weakened: a spawn onto an id its group holds goes ahead (L2-113) | `default` | `a_record_is_in_one_log` (3) |
+| `unique-value-checked-in-its-own-actor` | SPEC's planted variant: a unique value checked only in the claiming group's own actor | `default` | **NOT CAUGHT**: no property fails, only the witness `a_conflict_is_named` goes unreached |
+| `unique-value-checked-in-its-own-actor-under-a-dotted-root` | the same, only for a root whose id holds a dot | `default` | **NOT CAUGHT** |
+| `child-committed-before-its-claim` | reorder: the child commits, then its value's claim is answered | `default` | **NOT CAUGHT** |
+| `child-committed-before-its-claim-larger` | the same | `default` TURNS=6 VALUES=3 | `a_conflict_names_who_holds_the_value` (6), only indirectly (E-2) |
+| `conflict-names-the-groups-root` | a conflict names the claiming actor's first record, not the holder | `default` | `a_conflict_names_who_holds_the_value` (4) |
+| `registry-names-the-childs-own-actor` | the registry records the claim as made by the child's own actor | `default` | `a_conflict_names_who_holds_the_value` (4) |
+| `registry-names-the-actor-by-its-raw-id` | the registry names the actor from the raw id, the dot dropped (S-LOG-01, S-IR-05) | `default` | `a_conflict_names_who_holds_the_value` (4) |
+| `door-reads-a-roots-id-from-the-right-too` | the door splits a root's own id at a dot | `default` | `what_the_step_made_is_reached_by_its_id` (2), `an_actor_holds_one_group` (2), and one more (3) |
+| `send-reads-the-id-from-the-left` | reorder of a parse: a send reads a child's root from the left, the door from the right (S-WORK-05) | `default` | `a_message_lands_where_its_record_is` (4) |
+| `own-part-with-a-dot-under-a-plain-root` | an own part may hold a dot under a root whose id has none | `default` | `what_the_step_made_is_reached_by_its_id` (2), and three more (3 to 4) |
+| `a-message-is-dropped` | message dropped: a message lands nowhere (S-WORK-05) | `default` | NOT CAUGHT, explained |
+| `get-or-create-on-a-request` | SPEC's planted defect (L2-066): a request on a record its actor doesn't hold creates it | `default` | NOT CAUGHT: it can't act here (E-3) |
+
+**Findings.**
+
+- **E-1. No property says a unique value is held by one record.** S-COMMIT-04: a move giving "a value of a declared unique key, that another record already holds ... is refused as a typed conflict". Under SPEC's own planted variant (the value checked only in the claiming group's actor) only a witness goes unreached; under the dotted-root form two groups each commit a child holding value 0 and every property holds. The model needs `a_value_is_held_by_one_record`, read over every log.
+- **E-2. A conflict can leave a record made.** S-COMMIT-04: the move "commits only while holding that claim", and a conflict "leaves every record untouched". With the child committed before its claim is answered, nothing fails at `default`; at six turns it is caught only because a later conflict's search for the holder finds the wrong record first, by the order the logs happen to be kept. E-1's property would catch it at `default`; a direct one is that a step that answered a conflict changed no log.
+- **E-3. SPEC's get-or-create defect can't act in this model.** `Request` names only records that exist. For S-COMMIT-04's "any other action on an absent id is refused as not found", the model needs requests for ids nobody made and a property that every held record was opened or spawned. Otherwise this stays with DST, as the row's route says.
+- `a-message-is-dropped` is explained: the README leaves lost copies to the `messages` model, and no property here reads that a message sent lands.
+
 ## How to run it
 
 On a workspace, from a checkout of this branch:
