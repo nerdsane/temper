@@ -3470,19 +3470,20 @@ pub enum FollowOnName<'a> {
     Timer(&'a Name),
 }
 
-/// What this follow-on names of its app, in the order it names them: an intent's action, a message's action and then
-/// its paths, a call's paths, an armed timer. A follow-on to another app, a timer's cancel and a grant name none.
+/// What this follow-on names of its app, in the order it names them: an intent's action, a message's or a make's action
+/// and then its paths, a call's paths, an armed timer. A follow-on to another app, a timer's cancel and a grant name none,
+/// nor do the statuses a follow-on stands under, which the step reads in the move's commit and no work holds after it.
 pub fn names_of_a_follow_on(follow_on: &FollowOn) -> Vec<FollowOnName<'_>> {
     let mut named = Vec::new();
     match follow_on {
         FollowOn::Intent { action, .. } => named.push(FollowOnName::Action(action)),
-        FollowOn::Message { action, paths, .. } => {
+        FollowOn::Message { action, paths, .. } | FollowOn::Make { action, paths, .. } => {
             named.push(FollowOnName::Action(action));
             name_the_paths(paths, &mut named);
         }
         FollowOn::OutsideCall { paths, .. } | FollowOn::ModuleCall { paths, .. } => name_the_paths(paths, &mut named),
         FollowOn::ArmTimer { timer, .. } => named.push(FollowOnName::Timer(timer)),
-        FollowOn::ToOtherApp(_) | FollowOn::CancelTimer { .. } | FollowOn::Grant(_) => {}
+        FollowOn::ToOtherApp(_) | FollowOn::CancelTimer { .. } | FollowOn::Grant(_) | FollowOn::WhenLeft { .. } => {}
     }
     named
 }

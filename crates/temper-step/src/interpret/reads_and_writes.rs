@@ -156,7 +156,7 @@ fn target_exprs(on: &Target) -> Vec<&Expr> {
 
 /// Every expression a follow-on holds, in its one order: the record an intent goes to, whom a message goes to, a follow-on
 /// to another app's id, then what each carries; what an outside call or a module call is handed; a grant's holder, scope,
-/// expiry and budget.
+/// expiry and budget; a make's id, then what it carries. The statuses a follow-on stands under are names, no expression.
 pub fn follow_on_exprs(follow_on: &FollowOn) -> Vec<&Expr> {
     match follow_on {
         FollowOn::Intent { on, input, .. } => {
@@ -183,6 +183,12 @@ pub fn follow_on_exprs(follow_on: &FollowOn) -> Vec<&Expr> {
             all.extend(change.scope.iter().chain(&change.expiry).chain(&change.budget));
             all
         }
+        FollowOn::Make { id, input, .. } => {
+            let mut all = Vec::from([id]);
+            all.extend(input.iter().map(|(_, value)| value));
+            all
+        }
+        FollowOn::WhenLeft { .. } => Vec::new(),
     }
 }
 
