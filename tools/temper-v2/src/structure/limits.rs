@@ -158,6 +158,12 @@ fn main() -> ExitCode {
 }
 
 fn check() -> Result<Vec<String>> {
+    for (text, in_the_limits_file, due) in MADE_HERE_CASES {
+        let found = made_here(&scan(text).tokens, in_the_limits_file);
+        if found.is_empty() == due {
+            return Err(format!("made_here read {text:?} as {found:?}, and a line is due: {due}"));
+        }
+    }
     let workspace = workspace()?;
     let root = &workspace.root;
     let text = fs::read_to_string(root.join(LIMITS_FILE)).map_err(|e| format!("{LIMITS_FILE}: {e}"))?;
@@ -180,7 +186,7 @@ fn check() -> Result<Vec<String>> {
         .zip(&in_an_entry)
         .map(|(token, in_an_entry)| if *in_an_entry { String::new() } else { token.clone() })
         .collect();
-    for line in made_here(&outside_entries) {
+    for line in made_here(&outside_entries, true) {
         broken.push(format!(
             "{LIMITS_FILE}: {line}, as an entry of its own and not from a call"
         ));
@@ -197,7 +203,7 @@ fn check() -> Result<Vec<String>> {
                 .into_iter()
                 .chain(bare_numbers(tokens, &vec![false; tokens.len()]))
                 .chain(widths(tokens, &vec![false; tokens.len()]))
-                .chain(made_here(tokens))
+                .chain(made_here(tokens, false))
                 .chain(settings(tokens).into_iter().filter(|_| file != REFUSAL_FILE));
             broken.extend(found.map(|line| format!("{file}: {line}")));
         }
@@ -812,17 +818,30 @@ fn type_at(tokens: &[String], start: usize) -> &[String] {
     &tokens[start..at]
 }
 
-/// `Limit::new` and `Limit { .. }` belong to one file, however its privacy may change.
-fn made_here(tokens: &[String]) -> Vec<String> {
+/// `Limit::new` makes a limit wherever it is called. `Limit { .. }` can be written only where its private fields are seen,
+/// in limits.rs, so a `Limit {` anywhere else is another item of that name, as `RefusedBy::Limit` is (decision 157, Sesh
+/// item 14 (c)). In limits.rs, where the fields are seen, outside an entry it still makes one.
+fn made_here(tokens: &[String], in_the_limits_file: bool) -> Vec<String> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     let mut found = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
-        if token == "Limit" && (word(i + 1) == "{" || (word(i + 1) == "::" && word(i + 2) == "new")) {
+        let written = in_the_limits_file && word(i + 1) == "{";
+        if token == "Limit" && (written || (word(i + 1) == "::" && word(i + 2) == "new")) {
             found.push(format!("a limit is made only in {LIMITS_FILE}"));
         }
     }
     found
 }
+
+/// What `made_here` read wrong before decision 157, and what it must still find: a file's text, whether it is limits.rs,
+/// and whether a line is due.
+const MADE_HERE_CASES: [(&str, bool, bool); 5] = [
+    ("Self::Limit { resource, unit, most, set_by } => {}", false, false),
+    ("RefusedBy::Limit { resource: what, unit, most: 1, set_by }", false, false),
+    ("pub enum RefusedBy { Limit { resource: String, most: u64 } }", false, false),
+    ("const MOST: Limit<Count> = Limit::new(\"most\", Count(2), reason);", false, true),
+    ("const MOST: Limit<Count> = Limit { resource: \"most\", value: Count(2), reason };", true, true),
+];
 
 /// What defines a limit again in another layer, rather than reading it: its own name at any number, a
 /// name that holds all its words at any number, or a name with the same words at the same number.
