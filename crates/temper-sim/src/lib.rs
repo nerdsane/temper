@@ -2138,7 +2138,8 @@ impl<M: MakesMachine> Sim<M> {
     }
 
     /// The faults end, for a last look at what a run left once it has run under them: what has a length
-    /// ends, every node is up and serving, and time passes until any lease left behind has run out.
+    /// ends, every node is up and serving, time passes until any lease left behind has run out, and every ask out
+    /// then has ended by its asker's limit.
     pub fn quiet(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         self.options.faults.clear();
         for (_, step) in std::mem::take(&mut self.later) {
@@ -2161,6 +2162,30 @@ impl<M: MakesMachine> Sim<M> {
         // A node that woke with its lease long gone has only now looked at it, and stopped.
         if self.revive(scenario)? {
             self.pass(QUIET_LEASES * self.lease_ms(), &nodes, scenario)?;
+        }
+        self.wait_out_the_asks(scenario)
+    }
+    /// Every ask a node made through `Node::ask` that is still out ends by its asker's limit, as a real caller's does
+    /// (`temperd_messaging::ask`): time passes until each of these has, on its own node's clock, or its node has gone.
+    /// Asks made meanwhile are not waited for, so a node's own work that asks again for ever ends no wait.
+    fn wait_out_the_asks(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        let out: BTreeSet<u64> = self.asks_out.keys().copied().collect();
+        let nodes = self.options.nodes.clone();
+        // An asker's node's due timers go first, so its wait may end a tick or two past its time.
+        for _ in 0..3 {
+            let now_ms = self.cluster.elapsed_ms();
+            let waiting = self
+                .asks_out
+                .iter()
+                .filter(|(call, ask)| out.contains(call) && self.cluster.booted(ask.node));
+            let until = waiting.map(|(_, ask)| {
+                let until = ask.asked_at_ms.saturating_add(ask::HEARD_WITHIN_MS);
+                now_ms.saturating_add(until.saturating_sub(self.cluster.mono_ms(ask.node)))
+            });
+            let Some(until) = until.max() else {
+                return Ok(());
+            };
+            self.pass(until.saturating_sub(now_ms).max(TICK_MS), &nodes, scenario)?;
         }
         Ok(())
     }
