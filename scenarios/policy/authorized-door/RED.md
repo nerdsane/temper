@@ -85,11 +85,11 @@ A door a node hands over names its statements in no scope there. This is the sce
 
 scenario=the_same_words_in_two_apps_are_two_statements seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 128: the same words in two apps are two statements, and both answered statement_fcc738259b8980d1a5bf3472d66e2e0ef3b4acc79bebbeb9c4779d55dd3b513b
 
-Main's code as it stood: finding 121, a node's door with no policy door. A person a statement permits heard an engine error, and a stranger heard a first move's guard.
+Main's code as it stood: finding 118, a node's door with no policy door. A person a statement permits heard an engine error, and a stranger heard a first move's guard.
 
 scenario=a_guard_at_a_nodes_door_says_nothing_to_a_stranger seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 76: at a node's door, a stranger heard Some(Guard { action: Name("NoteGated"), sentence: Sentence(the gate is shut), printed: "false" })
 
-Main's code as it stood: finding 122, a machine with no door reading every field.
+Main's code as it stood: finding 119, a machine with no door reading every field.
 
 scenario=a_machine_no_one_handed_a_door_reads_nothing seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 175: note-doorless has no door to ask, and a read of it was told 4 fields
 

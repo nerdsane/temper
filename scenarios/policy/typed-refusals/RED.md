@@ -21,7 +21,7 @@ These scenarios' own files changed for one reason: the IR's text and maps became
 scenario=a_refusal_says_nothing_its_caller_may_not_read seed=0 commit=81ca37a923498892deb3bf892e3cb81a32143342 assertion=transition 46: bob moving Open on t0 must apply, and it answered Some(Refused { reason: NoKey })
 scenario=a_state_and_a_guard_say_what_would_pass seed=0 commit=81ca37a923498892deb3bf892e3cb81a32143342 assertion=transition 46: bob moving Open on t496 must apply, and it answered Some(Refused { reason: NoKey })
 
-Main's code as it stood, finding 120: an ask about a move answers what stopped the step, so it says what state a ticket is in to someone no statement lets move it. `docs/DST-STRENGTH.md`, "The door round". Through `ws-run`, on seed 1.
+Main's code as it stood, finding 117: an ask about a move answers what stopped the step, so it says what state a ticket is in to someone no statement lets move it. `docs/DST-STRENGTH.md`, "The door round". Through `ws-run`, on seed 1.
 
 scenario=an_ask_hears_what_its_move_would seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 92: carol may do nothing on a ticket, and an ask about Release when open heard WrongStatus
 
