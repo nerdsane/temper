@@ -8,6 +8,7 @@
 use alloc::vec::Vec;
 
 use crate::error::{ParseError, ParseErrorKind};
+/*@ use crate::syntax::location_at; @*/
 /*@ use vstd::string::*; @*/
 
 /*@ verus! { @*/
@@ -115,13 +116,6 @@ pub struct Token {
 pub(crate) struct Ends {
     no_newline: bool,
     no_block_end: bool,
-}
-
-/// What reading a file asks of Rust's strings, which a proof can't read: the line and column of a refusal. Nothing here
-/// promises anything, so no proof rests on it: what the proofs below say holds whatever it answers.
-pub(crate) trait Letters {
-    /// A refusal at this byte of the file.
-    fn refusal(&self, text: &str, offset: usize, kind: ParseErrorKind) -> ParseError;
 }
 
 /*@
@@ -1158,13 +1152,66 @@ fn next_token(bytes: &[u8], at: usize, ends: &mut Ends) -> Result<(Option<TokenK
     }
 }
 
+/*@
+/// No token that moves on through the file starts at this place: the letters there say why, or name a token that
+/// doesn't move on, which is refused as a character that starts no token. No spelling is empty, so the second is none
+/// of the file's, but what a spelling's literal holds is no part of this proof.
+spec fn no_token_starts(bytes: Seq<u8>, at: int, why: ParseErrorKind) -> bool {
+    ||| letters_say(bytes, at, Err::<(Option<TokenKind>, usize), ParseErrorKind>(why))
+    ||| why == ParseErrorKind::UnknownCharacter && exists|read: (Option<TokenKind>, usize)| {
+        &&& #[trigger] letters_say(bytes, at, Ok::<(Option<TokenKind>, usize), ParseErrorKind>(read))
+        &&& (read.1 == 0 || at + read.1 > bytes.len())
+    }
+}
+
+/// A file the letters refuse is refused at the first place no token starts: what comes before it reads as tokens, and
+/// the refusal's line and column are that place's.
+pub(crate) closed spec fn letters_refuse(bytes: Seq<u8>, refused: ParseError) -> bool {
+    exists|at: int| {
+        &&& 0 <= at < bytes.len()
+        &&& exists|tokens: Seq<Token>| #[trigger] reads_up_to(bytes, tokens, at)
+        &&& #[trigger] no_token_starts(bytes, at, refused.kind)
+        &&& refused.location == location_at(bytes, at)
+    }
+}
+
+/// Up to a place the letters say why no token starts, the file reads as tokens: a refusal there of that kind, at that
+/// place's line and column, is the letters' refusal of the file.
+proof fn refused_for_its_letters(bytes: Seq<u8>, tokens: Seq<Token>, at: int, why: ParseErrorKind)
+    requires
+        0 <= at < bytes.len(),
+        reads_up_to(bytes, tokens, at),
+        letters_say(bytes, at, Err::<(Option<TokenKind>, usize), ParseErrorKind>(why)),
+    ensures
+        forall|refused: ParseError| refused.kind == why && refused.location == location_at(bytes, at)
+            ==> #[trigger] letters_refuse(bytes, refused),
+{
+    assert(no_token_starts(bytes, at, why));
+}
+
+/// The same where the letters name a token that doesn't move on, refused as a character that starts no token.
+proof fn refused_for_no_length(bytes: Seq<u8>, tokens: Seq<Token>, at: int, read: (Option<TokenKind>, usize))
+    requires
+        0 <= at < bytes.len(),
+        reads_up_to(bytes, tokens, at),
+        letters_say(bytes, at, Ok::<(Option<TokenKind>, usize), ParseErrorKind>(read)),
+        read.1 == 0 || at + read.1 > bytes.len(),
+    ensures
+        forall|refused: ParseError| refused.kind == ParseErrorKind::UnknownCharacter && refused.location == location_at(bytes, at)
+            ==> #[trigger] letters_refuse(bytes, refused),
+{
+    assert(no_token_starts(bytes, at, ParseErrorKind::UnknownCharacter));
+}
+@*/
+
 /// Reads the whole file, or refuses it at its first character that starts no token. Each token moves on through
-/// the file, so this ends, however the letters read.
-pub(crate) fn read_tokens<L: Letters>(letters: &L, text: &str, bytes: &[u8]) -> Result<Vec<Token>, ParseError> /*@ named read @*/
+/// the file, so this ends.
+pub(crate) fn read_tokens(bytes: &[u8]) -> Result<Vec<Token>, ParseError> /*@ named read @*/
 /*@
     ensures
         read matches Ok(tokens) ==> ends_with_its_end(tokens@) && tokens@.len() <= usize::MAX,
         read matches Ok(tokens) ==> file_reads_as(bytes@, tokens@),
+        read matches Err(refused) ==> letters_refuse(bytes@, refused),
 @*/
 {
     let mut tokens: Vec<Token> = Vec::new();
@@ -1184,10 +1231,15 @@ pub(crate) fn read_tokens<L: Letters>(letters: &L, text: &str, bytes: &[u8]) -> 
     {
         let (kind, length) = match next_token(bytes, at, &mut ends) {
             Ok(found) => found,
-            Err(kind) => return Err(letters.refusal(text, at, kind)),
+            Err(kind) => {
+                let refused = ParseError::at(bytes, at, kind);
+                /*@ proof { refused_for_its_letters(bytes@, tokens@, at as int, kind); } @*/
+                return Err(refused);
+            }
         };
         if length == 0 || length > bytes.len().wrapping_sub(at) {
-            return Err(letters.refusal(text, at, ParseErrorKind::UnknownCharacter));
+            /*@ proof { refused_for_no_length(bytes@, tokens@, at as int, (kind, length)); } @*/
+            return Err(ParseError::at(bytes, at, ParseErrorKind::UnknownCharacter));
         }
         /*@ let ghost before = tokens@; @*/
         let end = at.wrapping_add(length);
@@ -1343,11 +1395,5 @@ fn match_brackets(tokens: &mut [Token])
 
 /*@ } @*/
 
-/// Rust's strings, as `Letters` asks for them.
+/// What the parser asks of Rust's strings: see `Spelling`.
 pub(crate) struct OfTheFile;
-
-impl Letters for OfTheFile {
-    fn refusal(&self, text: &str, offset: usize, kind: ParseErrorKind) -> ParseError {
-        ParseError::at(text, offset, kind)
-    }
-}

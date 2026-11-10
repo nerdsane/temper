@@ -3,9 +3,10 @@
 //!
 //! Who a statement holds for comes from what a grant names and whose it is, and from nothing near it. A group and a
 //! role of one name are two things. The app's owners are who hold ownership by a grant, and the approver's grant, a
-//! consequence class and a key's use make no one an owner. A grant is its holder's: a person's stays with that person
-//! and an agent's with that agent, so an agent acting for an owner is no owner. A forbid by a group or by the owners
-//! stops those it names and only them. An imported app is the app behind its alias, so another app is not it and
+//! consequence class and a key's use make no one an owner. A grant is its holder's, and an agent acting for a person
+//! holds that person's grants and none by its own id (Sesh, decision 134: "I think it gets the person's roles."), so an
+//! agent acting for an owner is an owner, and an agent a grant names by its own id holds nothing. A forbid by a group or
+//! by the owners stops those it names, their agents too, and only them. An imported app is the app behind its alias, so another app is not it and
 //! neither is a caller of another kind with its id, and a statement naming an alias the app does not import, which the
 //! loader refuses, is never read as applying to anyone: it ends the move as an engine error.
 use std::collections::BTreeMap;
@@ -53,7 +54,7 @@ const RITA: &str = "rita";
 const APRA: &str = "apra";
 /// Holds a consequence class and a key's use: no owner, no clerk.
 const KIRA: &str = "kira";
-/// An agent that is in the group itself.
+/// An agent a grant puts in the group by its own id, which an agent holds nothing by.
 const AGENT_IN_GROUP: &str = "agent-in-the-group";
 const RECORD: &str = "desk-0";
 
@@ -199,22 +200,29 @@ fn the_moves() -> Vec<Asked> {
     for who in [person(APRA), person(KIRA), plain.clone(), person(FRIEND_APP)] {
         moves.extend(only(&who, &[]));
     }
-    for who in [
+    let (of_olive, of_grace, of_rita) = (
         agent("agent-of-olive", OLIVE),
         agent("agent-of-grace", GRACE),
         agent("agent-of-rita", RITA),
-    ] {
-        moves.extend(only(&who, &[]));
+    );
+    for (who, named) in [(&of_olive, BY_OWNERS), (&of_grace, BY_GROUP), (&of_rita, BY_ROLE)] {
+        moves.extend(only(who, &[named]));
     }
-    moves.extend(only(&agent(AGENT_IN_GROUP, OPENER), &[BY_GROUP]));
+    moves.extend(only(&agent(AGENT_IN_GROUP, OPENER), &[]));
+    moves.extend(only(&agent(OLIVE, OPENER), &[]));
     let of_kind = |kind, called: &str| Principal::verified(kind, id(called), None);
     moves.extend(only(&of_kind(CallerKind::App, FRIEND_APP), &[BY_IMPORT]));
     moves.extend(only(&of_kind(CallerKind::App, OTHER_APP), &[]));
     moves.extend(only(&of_kind(CallerKind::Platform, FRIEND_APP), &[]));
     moves.extend(only(&of_kind(CallerKind::Anonymous, FRIEND_APP), &[]));
     // Each forbid stops those it names, and only them.
-    for (action, stopped) in [(NOT_OWNERS, &olive), (NOT_GROUP, &grace), (NOT_ROLE, &rita)] {
+    for (action, stopped, its_agent) in [
+        (NOT_OWNERS, &olive, &of_olive),
+        (NOT_GROUP, &grace, &of_grace),
+        (NOT_ROLE, &rita, &of_rita),
+    ] {
         moves.push(asked(action, stopped, PolicyRefused));
+        moves.push(asked(action, its_agent, PolicyRefused));
         moves.push(asked(action, &plain, Applied));
     }
     moves.push(asked(NOT_GROUP, &rita, Applied));
