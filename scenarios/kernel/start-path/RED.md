@@ -316,3 +316,7 @@ scenario=a_door_judges_by_its_nodes_own_clock seed=3 commit=663fe99c17a129fd4b18
 Main changed `starting.rs` (a caller asks a door again when its listing failed), so the lines above stop counting. At the commit below, the door branch merged with main and the round's wrong changes put back, `a_start_reads_through_its_door` fails again, through `ws-run`, on seed 1.
 
 scenario=a_start_reads_through_its_door seed=1 commit=dbb9d50439c4ef24903ce925957fce929ae0bbd8 assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused
+
+Main changed `starting.rs` again (a caller's asking again at a door, and a proposal naming a hash), so the line above stops counting. At the commit below, the door branch merged with main and the round's wrong changes put back, `a_start_reads_through_its_door` fails again, through `ws-run`, on seed 1.
+
+scenario=a_start_reads_through_its_door seed=1 commit=9ee24d2d465a8f17c28216ffce897724b3aa8045 assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused
