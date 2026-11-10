@@ -93,6 +93,8 @@ pub struct NodeReport {
     pub apps: Vec<AppServed>,
 }
 
+/*@ data { @*/
+
 /// How an app stands (S-CLUSTER-07).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppState {
@@ -107,6 +109,8 @@ pub enum AppState {
     /// Its control actor has failed (S-TENANT-05).
     Failed { why: StartFailure },
 }
+
+/*@ } @*/
 
 impl AppState {
     /// How an answer says this.
@@ -162,21 +166,59 @@ fn latest_of<'a>(actors: &str, nodes: &'a [NodeReport]) -> BTreeMap<&'a str, &'a
     latest
 }
 
-fn state_of(latest: &BTreeMap<&str, &ActorReport>) -> AppState {
-    let control = latest.get(CONTROL_ACTOR);
-    if let AppStatus::Failed { why } = app_status_of(control.map(|one| (one.start, one.epoch))) {
+/*@ verus! { @*/
+
+/// What an app's state is read from: what its control actor's latest ended start says, whether that actor is loaded,
+/// and whether any of its actors is loaded or on its way, each by the latest word on it.
+#[derive(Clone, Copy)]
+struct AppSeen {
+    control: AppStatus,
+    control_loaded: bool,
+    any_loaded: bool,
+    any_on_its_way: bool,
+}
+
+/// How an app stands (S-CLUSTER-07): failed once its control actor has failed (S-TENANT-05); otherwise ready once its
+/// control actor is loaded (S-CLUSTER-03), serving while some of its actors are loaded and its control actor is not,
+/// starting while something of it is under way and none is loaded, and asleep while none is loaded or on its way.
+fn state_from(seen: AppSeen) -> AppState /*@ named state @*/
+/*@
+    ensures
+        (state is Failed) == (seen.control is Failed),
+        state matches AppState::Failed { why } ==> seen.control == (AppStatus::Failed { why }),
+        (state is Ready) == (!(seen.control is Failed) && seen.control_loaded),
+        (state is Serving) == (!(seen.control is Failed) && !seen.control_loaded && seen.any_loaded),
+        (state is Starting) == (!(seen.control is Failed) && !seen.control_loaded && !seen.any_loaded
+            && seen.any_on_its_way),
+        (state is Asleep) == (!(seen.control is Failed) && !seen.control_loaded && !seen.any_loaded
+            && !seen.any_on_its_way),
+@*/
+{
+    if let AppStatus::Failed { why } = seen.control {
         return AppState::Failed { why };
     }
-    if control.is_some_and(|one| one.is_loaded()) {
+    if seen.control_loaded {
         return AppState::Ready;
     }
-    if latest.values().any(|one| one.is_loaded()) {
+    if seen.any_loaded {
         return AppState::Serving;
     }
-    if latest.values().any(|one| one.is_on_its_way()) {
+    if seen.any_on_its_way {
         return AppState::Starting;
     }
     AppState::Asleep
+}
+
+/*@ } @*/
+
+fn state_of(latest: &BTreeMap<&str, &ActorReport>) -> AppState {
+    let control = latest.get(CONTROL_ACTOR);
+    state_from(AppSeen {
+        control: app_status_of(control.map(|one| (one.start, one.epoch))),
+        control_loaded: control.is_some_and(|one| one.is_loaded()),
+        any_loaded: latest.values().any(|one| one.is_loaded()),
+        any_on_its_way: latest.values().any(|one| one.is_on_its_way()),
+    })
 }
 
 /// What every node's word comes to for the app each of whose actors' names starts with `actors`.
