@@ -1786,7 +1786,10 @@ impl<A: SimActor> Cluster<A> {
                 match room {
                     Some(room) => {
                         let room = usize::try_from(room).unwrap_or(usize::MAX);
-                        self.disks.get(&n).ok_or("node never booted")?.fill(Some(room));
+                        self.disks
+                            .get(&n)
+                            .ok_or("node never booted")?
+                            .fill(Some(room));
                         Ok(())
                     }
                     None => self.free_disk(n),
