@@ -105,6 +105,22 @@ The shortest runs for the findings:
 - **U-2**, `a-move-to-its-name-is-never-run`: Upload { record: 0, hash: 1, key: 0 }, CommitTheMove(0), Tick. The move to the name is never offered; time stops at the window's end, since the actor owes the move, and nothing else is left to do.
 - **U-3**, `key-scoped-to-the-app`: Upload { record: 0, hash: 0, key: 0 }, Upload { record: 1, hash: 0, key: 0 }, CommitTheMove(0), CommitTheMove(0). Record 1's write under key 0 is answered by record 0's commit, though a key is its actor's.
 
+## Plant round 3's misses, closed (models-round4, 10 November)
+
+UR3-1's ghost and `no_two_sweeps_in_one_window` are in the model now (README, "From the third plant round"). Runs on workspace-temper-v2-10 through `run/ws-run` (a run slot), at the sources of `work/models-round4` da94b5b1e:
+
+| Size | States | Properties | Witnesses not reached |
+|---|---:|---|---|
+| `default` | 45,162 | 14 hold | none |
+| `two-records` | 249,588 | 14 hold | none |
+| `three-uploads` | 272,018 | 14 hold | none |
+| `pause` | 50,462 | P-1's two fail, as pinned; 12 hold | `a_sweep_passes_a_committed_uploads_bytes_still_unmoved` |
+| `pause-and-a-window` | 103,552 | 14 hold | the same |
+
+The counts are those before: the ghost adds no state. `races`: 14 races, each as required.
+
+Plant round 3's eight plants, rerun by its own harness: each caught where it was, and `a-sweep-records-its-cutoff-as-its-time` now caught by `no_two_sweeps_in_one_window` in 7 at all five sizes. `a-commit-goes-through-while-the-app-is-held` still holds, outside this model's promises (README). This model's own 28 plants (`plants.py`), rerun: each as the table above records, `an-empty-sweep-counts` still not caught, as explained; `an-empty-sweep-counts-larger` gave no result under this run's 8 GB address-space cap (it reached 48,383,716 states under 10 GB before).
+
 ## Not run
 
 The pause at two records or three uploads, a failure while a sweep runs (a sweep is one step here), the control actor's own failure, and anything against code. The built sweep is on `work/files-land`, not on `main`, and nothing walks this model against it.

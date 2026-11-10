@@ -69,6 +69,23 @@ The three new catches, each a shortest run:
 
 `readmission-keeps-the-old-verdict` at `default` is explained, and is right to hold there: at `default` both verifiers' steps pass bundle 0 and refuse bundle 1, so a re-admission's verdict under the new verifier is the first verdict, and keeping it changes nothing. The same plant at `new-verifier-refuses`, the row above it, is caught, and the held rows for `checks/79-models-of-the-rest` run that size, so once they land the gate catches it.
 
+## Plant round 3's misses, closed (models-round4, 10 November)
+
+The four properties the third round's misses asked for are in the model now (README, "From the third plant round"): `a_fully_heard_admission_can_end`, `a_proposal_ends_unknown_only_from_a_start`, `each_answer_is_stored_under_the_version_it_was_asked_of`, and `an_admission_ends_under_the_holder_that_began_it` read from the journaled start too. Runs on workspace-temper-v2-10 through `run/ws-run` (a run slot), at the sources of `work/models-round4` da94b5b1e:
+
+| Size | States | Properties | Witnesses not reached |
+|---|---:|---|---|
+| `default` | 746,296 | 15 hold | `a_readmission_refuses_for_the_new_verifiers_steps` |
+| `one` | 7,228 | 15 hold | the same three as before |
+| `two-reviewers` | 677,272 | 15 hold | the same three as before |
+| `three` | 48,022 | 15 hold | the same seven as before |
+| `new-verifier-refuses` | 746,296 | 15 hold | `a_readmission_under_another_reviewer_keeps_the_stored_review` |
+| `one --set CRASHES=2 --set REVIEWER_CHANGES=2` (the own plants' `control-bounds-lifted`) | 42,986 | 15 hold | as before |
+
+The counts are those before: the ghosts add no state. `races`: 12 races, each as required.
+
+Plant round 3's six plants (and the two it dropped as the author's), rerun by its own harness: each caught where it was, and its four misses now caught at every size where they can act: `a-silence-is-asked-again-until-answered` by `a_fully_heard_admission_can_end` in 6 at all five sizes; `a-later-holder-ends-an-unbegun-proposal-unknown` by `a_proposal_ends_unknown_only_from_a_start` in 3, and `a-crash-hands-the-running-admission-to-the-new-holder` by `an_admission_ends_under_the_holder_that_began_it` in 6, each at `default`, `one` and `new-verifier-refuses` (`two-reviewers` and `three` have no crash); `an-answer-is-stored-under-the-version-configured-when-heard` by `each_answer_is_stored_under_the_version_it_was_asked_of` in 5 at all but `three`, where the reviewer never changes. This model's own 18 plants (`plants.py`), rerun: each as the table above records, `readmission-keeps-the-old-verdict` still not caught, as explained.
+
 ## Not run
 
 `races` at any size but each rule's own; any plant at `new-verifier-refuses` but the two above; plants aimed at what this model adds, by an agent that didn't write it (the round's were written for `../module-review`); a reviewer that comes back; and anything against code, since nothing on `main` runs module review.

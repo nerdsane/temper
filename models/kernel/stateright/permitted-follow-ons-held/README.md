@@ -13,6 +13,12 @@ The same 18 bundles as `../permitted-follow-ons`: an action, who may arm it, a f
 
 `props.rs` reads the running record, never `admits`, and never the door.
 
+## From the third plant round
+
+The third independent round (`RESULTS-round-3.md`) caught three of its six plants. The three it missed were one hole: every property judged a fire that passed or one that didn't move, and none a fire the door refused, so a door that refused wrongly took the declared path and passed. `a_fire_its_armer_may_make_passes` reads it, through the model's own `next_state`: an armed record whose armer, at that moment, holds a grant the follow-on's statement lets, is moved by its fire to `Passed` (S-AUTH-06: permitted "for the identity it will act as"; S-AUTH-07: a fire meets the decision it would meet without a restart). No rule or step changed, and every count is as before. A door plant stays uncaught only where it can't act: with no grant change (`default`), reading the member's grant for every armer changes nothing, and a denial kept past a grant given back needs a grant given back (`comes-back`, `REVOCATIONS=4`). `a-statement-for-everyone-needs-no-path` can't act at `default` either, where nothing refuses a fire.
+
+The code at f793732b2 asks the door at fire for the stored armer: the arming move's principal is kept in the timer's payload and the fire decides under the grants it has adopted then (`crates/temper-kernel/src/commit.rs`, `fire_of`; `served.rs`, `on_timer`), with no cached decision.
+
 ## Promises and what fails without each rule
 
 `permitted-follow-ons-held-model rules` lists them, and `races` takes each out and prints the shortest run. All 5 are as required.

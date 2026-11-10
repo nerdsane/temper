@@ -14,6 +14,12 @@ S-LOG-10's order among its steps: an entry leaves the log only behind a durable 
 
 Each repeat now finds its key's latest receipt, since a key committed again past its window has two. A history read names a position, not a key. Nothing else changed from `../compaction`.
 
+## From the third plant round
+
+The third independent round (`RESULTS-round-3.md`) caught nine of its eleven plants. The two it missed were one finding, CR3-1: a snapshot or copy was known only by the position it names. A snapshot that names the log's length at its finish, having folded what it read at its start, was the same state as one begun later, so nothing could see it name more than it holds. Now two ghosts keep what each write read when it began, kept to its finish and cleared by a crash (`snapshot_folding`, `snapshot_holds_to`, `columnar_copying`, `columnar_holds_to`), and two properties read them: `a_stored_snapshot_holds_what_it_names` and `the_sealed_copy_holds_what_it_names` (S-LOG-10; section 4: each names "the log position it reflects"). The ghosts add no state.
+
+`compaction-waits-a-tick-past-the-window` is caught by this model's own reading of the window's edge (an entry is past its window at `now == at + WINDOW`); decision 157's reading gives only a lower bound, so a host that reads the edge a tick later is not a broken one. Nothing on `main` compacts. The vendored runtime's one snapshot, the capturer's file, names the sequence read in the same read transaction it serializes (`vendor/temperd/crates/storage/src/db.rs`, `begin_read`), so it names what it holds.
+
 ## Promises and what fails without each rule
 
 | Rule | SPEC | What fails without it |

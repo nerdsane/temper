@@ -83,6 +83,22 @@ What the new rows show, in words:
 - **`a-move-replies-before-its-write-lands`**, which the round explained as `node-core`'s S-LOG-02, is caught here in 10 steps: a move starts, replies with its write still on its way, and leaves `open`. That is S-LOG-02 for a handler's own reply, and the drain's premise.
 - **`the-node-takes-a-signal-while-an-ask-is-out`**, at both sizes, is still not caught, and should not be: each ask keeps its own `from_before_a_hearing` (`../board`'s F-2 fix), so what was heard wanted is kept, and taking a turn while an ask is out is safe. SPEC asks for no such wait. It is the guard F-2 made unnecessary, as the round said.
 
+## Plant round 3's miss, closed (models-round4, 10 November)
+
+BH-R3-1's two properties, `a_deploy_follows_the_first_end_of_its_proposal` and `a_proposal_ends_once`, are in the model now (README, "From the third plant round"). Runs on workspace-temper-v2-10 through `run/ws-run` (a run slot), at the sources of `work/models-round4` da94b5b1e:
+
+| Size | States | Properties | Witnesses not reached |
+|---|---:|---|---|
+| `default` | 7,699 | 14 hold | the two B-1 witnesses, as before |
+| `restart` | 22,899 | 14 hold | the same two |
+| `restart --set RESTARTS=2` | 125,532 | 14 hold | none |
+| `two-from-one-base` | 24,274 | 14 hold | the same seven as before |
+| `two-asks` | 977,774 | 14 hold | the two B-1 witnesses |
+
+The counts are those before: the properties read the control log and change no step. `races`: 14 races, each as required.
+
+Plant round 3's twelve plants, rerun by its own harness: each caught where it was, and `an-admission-ends-twice-and-the-deploy-reads-the-last` now caught at `default`, `restart`, RESTARTS=2 and `two-from-one-base` by `a_proposal_ends_once` (8) and `a_deploy_follows_the_first_end_of_its_proposal` (10); at `two-asks` the plant ran out of its 8 GB again, as in the round, so no result there. `the-signal-waits-for-the-deploy-to-land` still holds, safe (README). This model's own 27 plants (`plants.py`): each as the table above records, `the-node-takes-a-signal-while-an-ask-is-out` (both sizes) and `b-1-a-restart-drops-an-older-lifes-late-control-entry` still holding, as explained.
+
 ## Not run
 
 Three restarts; two restarts at `two-actors`, `two-asks` or `two-deploys`; the ties, which compile `../board`'s source, so nothing walks this model against the code; any plant at `two-asks` but the control.

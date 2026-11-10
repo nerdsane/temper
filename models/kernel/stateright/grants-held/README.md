@@ -24,13 +24,31 @@ Two plants the round explained are caught too, since each breaks words SPEC says
 
 Who counts as an owner's move in G-3 to G-5 is a current owner, or one acting for a current owner who holds that person's grants at the door: an agent acting for them (decision 134, S-POLICY-03's status) or a follow-on they armed, which acts as them (S-AUTH-07). That is SPEC's widest reading, so these properties fail only on a move no reading allows. The door here is narrower, as `../grants`'s is: it refuses an agent and a timer every owner's move. Approvals are narrower still (S-POLICY-05), and these properties don't judge one.
 
+## From the third plant round
+
+The third independent round (`RESULTS-round-3.md`) caught nine of its eleven plants that change a step, and two of its readings failed with no plant. Each of the four is read now:
+
+| Finding | SPEC | Here |
+|---|---|---|
+| F1. The approver's call was bound to a position only, so after a lost tail one decision id named two asks, and with the call sent before its ask landed the approver's answer about one ask committed to the other | S-POLICY-10 ("the decision's id and content hash"), S-POLICY-05 | Ghost `approver_was_sent`, each call's position and the ask that stood there, and `each_approver_answer_answers_the_ask_it_was_sent` |
+| F2. Nothing said a node that holds its lease catches up: one reading only its own copy never adopted, so no change was answered, and every property held | S-POLICY-04, S-CLUSTER-01 | `a_node_holding_its_lease_can_catch_up`, in G-6's shape, through `next_state`: such a node can read and hear its way to the log's end |
+| F3. With no plant, the kernel called the approver about an ask for ownership | S-POLICY-10: a request about the owners "goes only to an owner" | The rule `an_ask_about_the_owners_goes_only_to_an_owner` now also keeps the call from going, and `no_ask_about_the_owners_goes_to_the_approver` reads it |
+| F4. With no plant, an erased person answered an ask by a role they held (8 steps at `long`) | S-POLICY-09, S-LOG-08: "a pseudonym no one can act as" | A new rule, `an_erased_person_answers_nothing`, in the door's role half, and `an_erased_person_makes_no_move`, which reads every move that names who made it |
+
+F1 and F2 add a property each, and F1 a ghost, which adds no state. F3 and F4 each narrow a step the model allowed and SPEC rules out, so they remove states: `default` has 23,795 now against 31,637, and `long` 580,128 against 847,704 (`RESULTS.md`). A round-3 plant still holds only where it can't act: `the-barrier-asks-only-the-first-node` at `lost-tail`, which has one node.
+
+In the code: approvals aren't on `main`; on `work/approvals-build` an answer is matched by a key made from the decision's id and the content its attempt journaled, and the approver is called only once that attempt's commit is confirmed (`crates/temper-kernel/src/approvals.rs` there), so F1 isn't there; F3 and F4 were read against it by plant round 3 and aren't either. F2's shape is on `main` across nodes, as `docs/NOT-WIRED.md`'s row "What a node hears of a grant's change" says (a node hears only of commits of what it holds, until the barrier carries a grant's change), so it is no new finding.
+
 ## Promises and what fails without each rule
 
-`grants-held-model rules` lists the 20 rules, `../grants`'s 19 and `the_approver_answers_only_what_it_was_asked`, and `races` takes each out and prints the shortest run. `../grants`'s README has the table of the 19; the new one is:
+`grants-held-model rules` lists the 21 rules, `../grants`'s 19, `the_approver_answers_only_what_it_was_asked` and `an_erased_person_answers_nothing`, and `races` takes each out and prints the shortest run. `../grants`'s README has the table of the 19; the new ones are:
 
 | Rule | SPEC | What fails without it |
 |---|---|---|
 | `the_approver_answers_only_what_it_was_asked` | S-POLICY-10 | `each_approver_answer_follows_its_call` |
+| `an_erased_person_answers_nothing` | S-POLICY-09, S-LOG-08 | `an_erased_person_makes_no_move`, at `long` |
+
+`an_ask_about_the_owners_goes_only_to_an_owner`, one of the 19, now keeps the approver's call as well as its answer, and breaks `no_ask_about_the_owners_goes_to_the_approver` too.
 
 ## For the lead: G-1 and the code
 

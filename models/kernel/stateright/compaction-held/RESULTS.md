@@ -65,6 +65,20 @@ The shortest runs:
 - `snapshot-counts-at-its-start`: Commit(0), Tick, Tick, BeginSnapshot, BeginColumnar, FinishColumnar, CompactOnAWakeUp; and for dedup, Commit(0), BeginSnapshot, Repeat(0).
 - The others' runs are each plant's output file on the workspace (`~/.local/state/held-plants/compaction-held/out/`), and the round's caught runs are the same length.
 
+## Plant round 3's misses, closed (models-round4, 10 November)
+
+CR3-1's ghosts and its two properties, `a_stored_snapshot_holds_what_it_names` and `the_sealed_copy_holds_what_it_names`, are in the model now (README, "From the third plant round"). Runs on workspace-temper-v2-10 through `run/ws-run` (a run slot), at the sources of `work/models-round4` da94b5b1e:
+
+| Size | States | Properties | Witnesses not reached |
+|---|---:|---|---|
+| `default` | 23,678 | 9 hold | none |
+| `three-moves` | 598,322 | 9 hold | none |
+| `three-moves --set MAX_TIME=5 --set CRASHES=2 --set WINDOW=3` (the own plants' `control-bounds-lifted`) | 4,164,153 | 9 hold | none |
+
+The counts are those before: the ghosts add no state. `races`: 10 races, each as required.
+
+Plant round 3's eleven plants, rerun by its own harness: each caught as `RESULTS-round-3.md` has it, and its two misses now caught at both sizes in 4 steps, `a-snapshot-names-the-length-at-its-finish` by `a_stored_snapshot_holds_what_it_names` and `the-copy-names-the-length-at-its-seal` by `the_sealed_copy_holds_what_it_names`. This model's own 17 plants (`plants.py`), rerun: each comes to what the table above records, `next-wake-up-set-from-before-the-compaction` still not caught, as explained.
+
 ## Not run
 
 Any size larger than the lifted bounds above, a second actor, and anything against code, since nothing on `main` compacts.

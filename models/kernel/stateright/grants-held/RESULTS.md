@@ -88,6 +88,26 @@ The shortest runs, in this model's steps:
 - `renew-caught-up-to-what-is-answered`: `GiveRole { by: FirstOwner, to: Member }`, `LoseLease(0)`, the role lands, `Renew(0)` at position 0 with the role committed while it was out and not yet answered.
 - `the-barrier-never-answers`: `GiveRole`, land, `Read(0)`, `Hear(0, 0)`, `LoseLease(1)`: node 0 has the change, node 1 has lost its lease, and `Answer(0)` still can't be taken.
 
+## Plant round 3's findings, closed (models-round4, 10 November)
+
+F1 to F4 are in the model now (README, "From the third plant round"): F1's ghost and `each_approver_answer_answers_the_ask_it_was_sent`, F2's `a_node_holding_its_lease_can_catch_up`, F3's widened rule and `no_ask_about_the_owners_goes_to_the_approver`, F4's rule `an_erased_person_answers_nothing` and `an_erased_person_makes_no_move`. Runs on workspace-temper-v2-10 through `run/ws-run` (a run slot), at the sources of `work/models-round4` da94b5b1e:
+
+| Size | States | Before | Properties | Witnesses not reached |
+|---|---:|---:|---|---|
+| `default` | 23,795 | 31,637 | 24 hold | the four node witnesses, as before |
+| `two-versions` | 33,586 | 43,445 | 24 hold | the same four |
+| `lost-tail` | 200 | 200 | 24 hold | the same seven as before |
+| `adoption` | 1,622 | 1,622 | 24 hold | the same seven |
+| `lease` | 15,944 | 15,944 | 24 hold | the five door witnesses, as before |
+| `long` | 580,128 | 847,704 | 24 hold | the four node witnesses |
+| `default --set TAILS_LOST=1` | 47,590 | 63,274 | 24 hold | the four node witnesses |
+| `two-versions --set TAILS_LOST=1` | 67,172 | | 24 hold | the four node witnesses |
+| `lease --set ENTRIES=3 --set LEASES_LOST=2 --set TAILS_LOST=1` (the own plants' `control-lease-bounds-lifted`) | 1,747,198 | 1,747,198 | 24 hold | as before |
+
+F1's ghost adds no state. The door sizes have fewer: F3 keeps the approver's call off an ownership ask and F4 keeps an erased role holder from answering, and each removes the runs that did. `races`: 21 races, each as required, `an_erased_person_answers_nothing` breaking `an_erased_person_makes_no_move` at `long` and `an_ask_about_the_owners_goes_only_to_an_owner` still breaking `each_change_of_owners_was_a_current_owners`.
+
+Plant round 3's thirteen plants, rerun by its own harness (`anyone-answers-a-role-ask` re-anchored onto F4's person branch, the same wrong change): each caught where it was, and its two misses now caught: `approver-called-about-an-ask-on-its-way` by `each_approver_answer_answers_the_ask_it_was_sent` (7) and `no_ask_about_the_owners_goes_to_the_approver` (3) at both TAILS_LOST=1 sizes, and `a-read-serves-the-nodes-own-copy` by `a_node_holding_its_lease_can_catch_up` (2) at `lost-tail`, `adoption` and `lease`. `the-barrier-asks-only-the-first-node` still holds at `lost-tail`, which has one node. This model's own 25 plants (`plants.py`, `a-lost-change-stays-in-the-doors-view` re-anchored past F1's ghost): each as the table above records, `the-approver-is-never-called` still not caught, rightly.
+
 ## Not run
 
 The ties (`models/grants-tie` walks `../grants`, not this model); `races` at any size but each rule's own; any plant at `long` or at two lapses; a cycles check, which `a_change_every_node_has_adopted_can_be_answered` stands in for: it says the answer can go once its nodes have the change, not that every run reaches that point. This model's additions were written by the agent that reran the round's plants on it, so its own rules and properties have had no independent plant round.
