@@ -1298,6 +1298,8 @@ pub struct Sim<M: MakesMachine> {
     door_asks: u64,
     /// A scenario has said the next ask of the bucket a door makes is dropped on its way.
     drop_a_doors_next_ask: bool,
+    /// How many of the doors' asks of the bucket were dropped on their way, or had their answer lost.
+    door_asks_lost: u64,
     /// Each caller's message still out, by its call number.
     calls: BTreeMap<u64, Request>,
     /// What each message Execution knows by a name holds, by the process that named it and the actor it is
@@ -1464,6 +1466,7 @@ impl<M: MakesMachine> Sim<M> {
             next_call: 0,
             door_asks: 0,
             drop_a_doors_next_ask: false,
+            door_asks_lost: 0,
             calls: BTreeMap::new(),
             bodies: BTreeMap::new(),
             tickets: BTreeMap::new(),
@@ -1839,6 +1842,13 @@ impl<M: MakesMachine> Sim<M> {
     /// The next ask of the bucket a door makes is dropped on its way, as one request a fault drew would be, and no other.
     pub const fn drop_a_doors_next_ask(&mut self) {
         self.drop_a_doors_next_ask = true;
+    }
+
+    /// How many of the doors' asks of the bucket were dropped on their way, or had their answer lost, by a fault drawn or
+    /// a scenario's word.
+    #[must_use]
+    pub const fn door_asks_lost(&self) -> u64 {
+        self.door_asks_lost
     }
 
     /// How many times a node has gone down in this run, by a crash, a power loss or its loss for good.
@@ -3086,6 +3096,9 @@ impl<M: MakesMachine> Sim<M> {
         let step = self.crash_as_planted(step);
         if self.crosses(&step) {
             return Err(self.failure(format!("{step:?} crossed a partition")));
+        }
+        if let Step::Drop(IoId::Door(_)) | Step::Lose(IoId::Door(_)) = &step {
+            self.door_asks_lost += 1;
         }
         self.watch_before(&step).map_err(|message| self.failure(message))?;
         let seen = step.clone();
