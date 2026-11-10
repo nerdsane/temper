@@ -25,6 +25,11 @@ The third independent round (`RESULTS-round-3.md`) caught six of its eight plant
 
 UR3-2 is left as it stands. `unnamed_bytes_do_not_stay_for_good` is read at the size's last tick, so a sweep that takes bytes a tick after their window fails it, which SPEC allows. Excusing an object whose window ends at the last tick would narrow what the property reads, so it waits for Sesh's words.
 
+
+## Plant round 4
+
+A fourth independent round wrote seven plants from this model's property list and SPEC rows alone (`RESULTS-round-4.md`). Three could be written here; two were caught as the model stood. The third, a sweep that stops at the first old object whose actor doesn't answer, takes nothing here, so it is no step at all, and no property read after a sweep or at rest could see it. **`a_sweep_takes_each_old_object_its_actor_lets_go`** reads it now, through `next_state`: while a sweep is due and not paused, it can run and takes each object past its window whose actor answers and whose actor's log names nothing of it (S-READ-08's ask of each old object's actor; S-TENANT-05: a failure delays no other actor). The other four need what this model leaves out: a typed failure apart from silence, two uploads of one hash on one actor kept apart, the move to the name's wake-up, and an answer kept for the caller.
+
 ## What is new here
 
 | Finding | What the round showed on `../upload` | Here |
