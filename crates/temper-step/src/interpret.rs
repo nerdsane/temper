@@ -3197,3 +3197,34 @@ pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<&'a 
     });
     sends.collect()
 }
+
+/// One name of its app a follow-on leaves work for: an action an intent or a message moves, or that an outcome path of
+/// a message or a call goes to, or a timer it arms. A version that comes after must still hold each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FollowOnName<'a> {
+    Action(&'a Name),
+    Timer(&'a Name),
+}
+
+/// What this follow-on names of its app, in the order it names them: an intent's action, a message's action and then
+/// its paths, a call's paths, an armed timer. A follow-on to another app, a timer's cancel and a grant name none.
+pub fn names_of_a_follow_on(follow_on: &FollowOn) -> Vec<FollowOnName<'_>> {
+    let mut named = Vec::new();
+    match follow_on {
+        FollowOn::Intent { action, .. } => named.push(FollowOnName::Action(action)),
+        FollowOn::Message { action, paths, .. } => {
+            named.push(FollowOnName::Action(action));
+            name_the_paths(paths, &mut named);
+        }
+        FollowOn::OutsideCall { paths, .. } | FollowOn::ModuleCall { paths, .. } => name_the_paths(paths, &mut named),
+        FollowOn::ArmTimer { timer, .. } => named.push(FollowOnName::Timer(timer)),
+        FollowOn::ToOtherApp(_) | FollowOn::CancelTimer { .. } | FollowOn::Grant(_) => {}
+    }
+    named
+}
+
+/// The actions an outcome's paths go to: applied, failed, unknown, refused.
+fn name_the_paths<'a>(paths: &'a OutcomePaths, named: &mut Vec<FollowOnName<'a>>) {
+    let each = [&paths.applied, &paths.failed, &paths.unknown, &paths.refused];
+    named.extend(each.into_iter().flatten().map(FollowOnName::Action));
+}

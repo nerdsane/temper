@@ -2095,6 +2095,25 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
     }
 }
 
+/// The app's policy as it is asked of a record that isn't there ([`PolicyDoor::of_nothing`]). It is a door, so it is held
+/// here, where a machine holds its door (decision 99).
+#[derive(Clone, Copy, Debug)]
+pub struct DoorOfNothing<'a>(&'a dyn PolicyDoor);
+
+impl<'a> DoorOfNothing<'a> {
+    /// This door, as the one that answers for a record that isn't there.
+    #[must_use]
+    pub const fn new(door: &'a dyn PolicyDoor) -> Self {
+        Self(door)
+    }
+
+    /// The door that answers for a record that isn't there.
+    #[must_use]
+    pub const fn door(self) -> &'a dyn PolicyDoor {
+        self.0
+    }
+}
+
 /// What the app's policy says of this move before any of it runs, asked with `ask`, whose answer `goes_on` says is a
 /// permit: of a record that stands at these fields, or of nothing. A statement reads the record as it stands (S-AUTH-05),
 /// so this can be asked first, and one that reads a record that isn't there holds nothing ([`PolicyDoor::of_nothing`]). A
@@ -2117,7 +2136,7 @@ pub fn asked_first<R>(
         );
     }
     let of_nothing = PolicyRequest::before_its_step(one, declared, None, authority);
-    let said = ask(door.of_nothing(), &of_nothing);
+    let said = ask(door.of_nothing().door(), &of_nothing);
     if matches!(declared.sources, Sources::Statuses(_)) || goes_on(&said) {
         return said;
     }
