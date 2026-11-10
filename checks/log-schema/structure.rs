@@ -8,9 +8,10 @@
 //!   journal writer writes a row of its own form, so nothing may call it, and nothing may take the runtime's
 //!   transaction whole.
 //! - The host's one row writer is the seam's `put` and writes what it is given.
-//! - Files: only admission's verdict store and its solvers' scratch write through the I/O crate, each in the one
-//!   file named below. The I/O crate's own writers are the two it has: every way it has of writing a file sits in
-//!   one of those two functions, and each has a caller, so one renamed, or a third beside them, is found.
+//! - Files: only admission's verdict store, its solvers' scratch and its module step's scratch write through the I/O
+//!   crate, each in the one file named below. The I/O crate's own writers are the two it has: every way it has of
+//!   writing a file sits in one of those two functions, and each has a caller, so one renamed, or a third beside
+//!   them, is found.
 //!
 //! What this can't see: bytes sent out through the egress door's client, which is door traffic to clippy and
 //! reaches whatever store a destination names (S-DOOR-01 holds the door); a read model that is not in rows; a
@@ -75,9 +76,13 @@ const HOST_FILE: &str = "crates/temper-host/src/lib.rs";
 const HOST_LINE: &str = "self.ctx.put(key, value).map_err(MachineError)";
 const IO_FILE: &str = "crates/temper-io/src/lib.rs";
 /// The files that may write a file through the I/O crate.
-const FILE_WRITERS: [&str; 2] = [
+const FILE_WRITERS: [&str; 3] = [
     "crates/temper-admission/src/store.rs",
     "crates/temper-admission/src/solvers.rs",
+    // The module step's scratch, as the solvers' is theirs: under the module's build directory in admission's store,
+    // the proof file Verus reads, the module source rustc builds and the `.wit` interface the component linker takes,
+    // three files for tools that each take only a path (Sesh, decision 164 (y): "Allow the four lines (Recommended)").
+    "crates/temper-admission/src/modules.rs",
 ];
 /// Which files may write a file through the I/O crate, and whether each may: admission's module step may, and another
 /// file of admission, one under a directory of the step's name, and one of its name in another crate still may not.
