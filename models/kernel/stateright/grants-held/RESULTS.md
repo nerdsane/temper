@@ -51,7 +51,7 @@ The two approver races that went through an answer of the approver's, `an_ask_ab
 
 ## The round's plants
 
-`python3 -I plants.py`: each of `../plant-round-2/plants/grants.py`'s plants, as the same edit to a scratch copy, run by the round's harness (`plants.py` at `d566795cf` on `work/plant-round-2`), one thread unless the row says four, each failing property searched again for its shortest run. Every plant's text occurs once in this model as in `../grants`, so none had to be rewritten. Two runs are new: `the-approver-is-never-called-unguarded`, the round's plant with this model's new rule out as well, and `the-barrier-never-answers-adoption`, the same plant at `adoption`. The round's `+probe` rows aren't run: each probe is one of this model's own properties, so the plain plant reads it.
+`python3 -I plants.py`: each of `../plant-round-2/plants/grants.py`'s plants, as the same edit to a scratch copy, run by the round's harness (`../plant-round-2/plants.py`, here a copy taken from `work/plant-round-2` at `d566795cf`, the same file as main's), one thread unless the row says four, each failing property searched again for its shortest run. Every plant's text occurs once in this model as in `../grants`, so none had to be rewritten. Two runs are new: `the-approver-is-never-called-unguarded`, the round's plant with this model's new rule out as well, and `the-barrier-never-answers-adoption`, the same plant at `adoption`. The round's `+probe` rows aren't run: each probe is one of this model's own properties, so the plain plant reads it.
 
 | Plant | Size | Caught by (shortest steps) | In `../grants` |
 |---|---|---|---|

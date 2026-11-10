@@ -7,7 +7,8 @@ RESULTS.md says what each found. On a workspace, never on the laptop:
     python3 -I models/kernel/stateright/grants-held/plants.py [plant name ...]
     python3 -I models/kernel/stateright/grants-held/plants.py --list
 
-PLANT_HARNESS names the harness where this tree has none yet (the round's branch, work/plant-round-2, until it lands).
+PLANT_HARNESS names another copy of the harness. The runs RESULTS.md names used one copied from work/plant-round-2 at
+d566795cf, the same file (sha256 8052a14f...) as main's.
 
 A plant's text is the round's where this model's text is the same. Where this model changed the text a plant edits, the plant
 makes the same change to the new text, and its `aims` says so. A plant that only worked because a guard was missing here is
