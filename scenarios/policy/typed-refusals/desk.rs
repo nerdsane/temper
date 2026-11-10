@@ -44,6 +44,8 @@ pub const VISIT_NUMBER: i128 = 1;
 pub const NODE: u64 = 1;
 /// Past the longest lease a seed can draw.
 const PAST_ANY_LEASE_MS: u64 = 25_000;
+/// How many transitions a script's last part runs under the seed's faults.
+pub const STEPS_UNDER_FAULTS: usize = 2_000;
 
 pub fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this app is a name")
@@ -384,8 +386,26 @@ fn holds_what_it_may(body: &[u8], reply: &[u8], told: &TypedRefusal) -> Result<(
                 asked.action.as_str()
             ));
         }
+    } else if let Ok(asked) = ReadRequest::from_bytes(body) {
+        let id = asked.principal.id().as_str();
+        if (id == CAROL || id == AGENT) && !a_stranger_may_hear(told) {
+            return Err(format!(
+                "{id} may read nothing of a ticket and heard this of a read of it: {told:?}"
+            ));
+        }
     }
     Ok(())
+}
+
+/// Is this body what was drawn, but for a move's key?
+fn is_drawn(body: &[u8], drawn: &Drawn) -> bool {
+    match drawn {
+        Drawn::Move(_, wanted) => MoveRequest::from_bytes(body).is_ok_and(|asked| {
+            (&asked.action, &asked.record, &asked.input, &asked.principal)
+                == (&wanted.action, &wanted.record, &wanted.input, &wanted.principal)
+        }),
+        Drawn::Read(_, wanted) => ReadRequest::from_bytes(body).is_ok_and(|asked| asked == *wanted),
+    }
 }
 
 /// A move or a read a seed may draw, with a key of its own if it is a move.
@@ -401,6 +421,11 @@ pub struct Ear {
     ended: Option<Event>,
     /// What a seed draws from under faults.
     pub load: Vec<Drawn>,
+    /// What each of these must be told whenever it is answered, and never that it applied: refusals a script has
+    /// already held, which no move the load draws can change.
+    pub held: Vec<(Drawn, TypedRefusal)>,
+    /// How many answers to those read as their script held, so a run in which none was answered says so.
+    held_answered: usize,
     keys: u64,
 }
 
@@ -438,6 +463,26 @@ impl Scenario for Ear {
         {
             holds_what_it_may(body, reply, &told)?;
         }
+        if let Event::Answered { body, reply, .. } = event
+            && let Some((drawn, wanted)) = self.held.iter().find(|(drawn, _)| is_drawn(body, drawn))
+        {
+            if matches!(
+                MoveReply::from_bytes(reply),
+                Ok(MoveReply::Applied { .. } | MoveReply::Replayed { .. })
+            ) {
+                return Err(format!(
+                    "{drawn:?} must be refused under the seed's faults, and it applied"
+                ));
+            }
+            if let Some(told) = event.refusal() {
+                if told != *wanted {
+                    return Err(format!(
+                        "{drawn:?} must read {wanted:?} under the seed's faults, and it read {told:?}"
+                    ));
+                }
+                self.held_answered += 1;
+            }
+        }
         if matches!(event, Event::Answered { .. } | Event::NotAnswered { .. }) {
             self.ended = Some(event.clone());
         }
@@ -453,7 +498,7 @@ pub struct Script<T: MoveTable> {
     pub seed: u64,
 }
 
-/// One node and no fault drawn until a script runs the rest of its seed.
+/// One node and no fault drawn until a script runs the rest of its seed under [`Script::under_faults`].
 pub fn one_node() -> Options {
     Options {
         nodes: vec![NODE],
@@ -592,6 +637,28 @@ impl<T: MoveTable> Script<T> {
     pub fn is(&self, told: &TypedRefusal, wanted: &TypedRefusal) -> Result<(), Failure> {
         if told != wanted {
             return self.fail(format!("a refusal must read {wanted:?}, and it read {told:?}"));
+        }
+        Ok(())
+    }
+
+    /// A move this script asked, as the load draws it.
+    pub fn drawn_move(&mut self, who: &Principal, action: &str, ticket: &str, input: Vec<(&str, Value)>) -> Drawn {
+        Drawn::Move(ticket.to_owned(), self.move_request(who, action, ticket, input))
+    }
+
+    /// The rest of the seed's run under its faults, recovery included, drawing these refused asks and reads, each held
+    /// to the refusal its script heard, and these other asks, held only to what every answer here is.
+    pub fn under_faults(&mut self, held: Vec<(Drawn, TypedRefusal)>, also: Vec<Drawn>) -> Result<(), Failure> {
+        self.ear.load = held.iter().map(|(drawn, _)| drawn.clone()).chain(also).collect();
+        self.ear.held = held;
+        self.ear.held_answered = 0;
+        self.sim.run_for(STEPS_UNDER_FAULTS, &mut self.ear)?;
+        self.sim.quiet(&mut self.ear)?;
+        self.ear.load.clear();
+        let held = std::mem::take(&mut self.ear.held);
+        if !held.is_empty() && self.ear.held_answered == 0 {
+            return self
+                .fail("no refusal held here was answered under the seed's faults, so this says nothing of them");
         }
         Ok(())
     }
