@@ -953,6 +953,31 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the scenarios' setup helper, `crates/temper-scenarios/src/grants.rs`, and `Sim::supervise_now` beside `Sim::pass`.
 - **Fixed:** this push. Each wait ends with the supervisor's turn, and the next try asks a node up.
 
+## 131. A timer step left the look at the timers the pace owed due at once
+
+- **Scenario:** `a_personal_value_leaves_only_by_a_declared_door` seeds 231 and 239, in the gate's new seeds at 27cbd5f4e and again at 185388dfa: "node 1 still asks for a timer after one ran: execution Some(0), ownership None, storage None".
+- **Found at:** 27cbd5f4e. It holds `ee80d348d`, from which the simulator passes an actor's fire pace on, so B-10's pace runs in DST.
+- **Wrong:** the pace (e2f2b16b) turns an overdue timer away while its group has `at_once` runs out, and only a look at the timers asks it again. When one of those runs or held replies ends with a timer waiting, `Paces::ended` asks for a look at once. A timer step takes the core's look first, `Execution::timer` calling `Paces::looked`, and the rest of the step comes after: the node's own timer, the timers' look, and what follows from each. So a run of the group that ended later in that step asked for a look the step had already taken, and the step ended with a timer due at once. The vendored harness fails a run for that. On a real node the core thread steps a due timer at most once a millisecond, so the timer turned away started a millisecond late.
+- **Shown:** with a print of what the core held due after that step, on a scratch commit that didn't land: at both seeds the one due thing was the pace's look, `look_at_ms: Some(0)`, with the app's group at `out: 0` and no longer waiting.
+- **Where:** the vendored runtime, `Engine::step` in `vendor/temperd/crates/execution/src/engine.rs`, with `Paces` in `crates/execution/src/core/pace.rs`.
+- **Fixed:** this push. A timer step that would end owing the pace a look takes it before it ends: the core and the timers look again (`Execution::owes_a_look`). A look is owed only after a run or reply the group counted ended, and a run started in a step ends in a later one, so a step looks again only finitely often. A run in which no timer step ended owing one, which is every run the harness passed, goes as it did.
+
+## 134. The simulator dropped a door's ask across a cut from the bucket
+
+- **Scenario:** `a_door_asks_a_dropped_listing_again` seed 228, on `work/start-path-asks-again` at b6560f039 (main's door code and simulator), "Drop(Door(RequestId { process: Process { node: 2, boot: 1 }, sequence: 23 })) crossed a partition". The simulator stopped the run, and no assertion failed.
+- **Found at:** b6560f039, by the DST audit (dst-fix-prod), running start-path at seed 228 from the gate's continuous lane.
+- **Wrong:** `Sim::door_lists` took `Step::Drop` of a door's first ask as soon as the ask was made, for `fail_listings` and for `drop_a_doors_next_ask` (finding 114). Its node was cut off from the bucket by a partition the seed drew, and a step that crosses a cut is refused, so the run ended on the harness's own error. A request behind a cut goes nowhere until the cut lets it go.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
+- **Fixed:** this push. A drop the scenario asked for is taken once the request may cross, unless the bucket has answered it by then. With no cut, nothing changes.
+
+## 143. A skew past the largest signed wall clock overflowed the harness
+
+- **Scenario:** the live-updates unit's `a_time_off_the_calendar` (on its own branch), which skews a node's wall clock by `i64::MAX` milliseconds after the run's clock had moved on: "attempt to subtract with overflow" in `Step::SkewWall`, seeds 0 to 5. The cases `a_skew_past_the_largest_signed_wall_is_counted_and_comes_back` and `a_wall_clock_at_the_top_of_its_range_stays_there` in `vendor/temperd/crates/dst/tests/clock_skew.rs` show it alone.
+- **Found at:** the live-updates unit's trial on main's harness, 10 November.
+- **Wrong:** `Step::SkewWall` counted what it moved a clock by as `skewed as i64 - wall as i64`. A wall clock past `i64::MAX` milliseconds turns negative under `as`, so the subtraction overflowed and the run stopped where a node's clock had been asked to read past the calendar. The skew a restart keeps was added with a wrapping `fetch_add`, and `Cluster::advance` moved every wall clock with one too, so a clock a skew had put at the top of its range wrapped round to zero as time passed. No seed's own faults reach it: `temper-sim` draws a skew of at most `WIDEST_SKEW_MS` either way.
+- **Where:** the simulator, in the vendored harness, `vendor/temperd/crates/dst/src/lib.rs` and `crates/dst/src/conditions.rs`.
+- **Fixed:** this push. What a skew moved by is counted as an `i128` and saturates into an `i64`, the skew a restart keeps saturates, and time passing stops a wall clock at `u64::MAX`. A run whose clocks never came near the top goes as it did.
+
 ## Not sure
 
 - **`one_handler_at_a_time`**, every seed from 0 to 199, first listed at fd857a42. A stalled node and its replacement each ran the same actor. No code changed: 3d5a9abc changed the promise to one handler per node. So the code or the promise may have been wrong, and the record doesn't say which.
