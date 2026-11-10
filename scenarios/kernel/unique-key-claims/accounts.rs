@@ -340,7 +340,9 @@ pub fn registry_holds(actor: &str, commits: &[CommitRecord]) -> Result<Holds, St
         let at = commit.position;
         for fact in claims_in(commit) {
             match fact {
-                ClaimFact::Claimed { claim, claiming, slot } => {
+                ClaimFact::Claimed {
+                    claim, claiming, slot, ..
+                } => {
                     if let Some(held) = holds.get(&slot) {
                         return Err(format!("{actor} at {at}: {claim:?} claimed a slot {held:?} holds"));
                     }
