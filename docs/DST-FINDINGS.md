@@ -548,7 +548,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `OpaqueId::child` in `crates/temper-ir/src/values.rs`, `crates/temper-kernel/src/claims.rs`, and the routes in `crates/temper-api`.
 - **Fixed:** this push. The step writes `<parent>.<own>` and refuses a part with a dot; the door names a record's actor by its type's parents, and an id that can't stand in a name by its digest; a conflict asks the claiming actor which of its records holds the slot, under that actor's read door.
 
-## 105. Calls nested inside the parser's limit ran it out of its stack at opt-level 0
+## 107. Calls nested inside the parser's limit ran it out of its stack at opt-level 0
 
 - **Scenario:** none. `checks/49-quint-parser` built at opt-level 0, which aborted on a stack overflow among its hostile inputs. Its own deep inputs reach it: `f(` and `and(` nested 64 deep, as far as `RECURSION` lets a call nest, each needed 3 MiB on a 2 MiB thread.
 - **Found at:** f9b634f6, the temperd merge, where `ws-run` built the check at opt-level 0 (exit 134). On main's tree at db498bde, built at opt-level 0, `checks/49-quint-parser` aborts the same way (exit 134, `thread '<unknown>' has overflowed its stack`), and the same 24 deep inputs overflow there, none at opt-level 1, where the gate builds the check.
