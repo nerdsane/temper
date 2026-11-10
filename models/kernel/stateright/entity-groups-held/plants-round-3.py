@@ -226,3 +226,79 @@ PLANTS = [
         SIZES,
     ),
 ]
+
+# What the findings ask for, added after this model's own plants.py was read, to show each would read its plant and holds with
+# none. FIX_READ adds three properties (and the ghosts two of them read); FIX_STEPS makes a create or spawn onto an id some record
+# holds a step that is refused, writing nothing, rather than no step at all.
+P = "src/props.rs"
+FIX_READ = [
+    (M, """    pub refused_not_found: bool,
+}""", """    pub refused_not_found: bool,
+    /// Ghost (round 3): a request or a landing changed a record other than the one it named.
+    pub moved_another: bool,
+    /// Ghost (round 3): a create or spawn onto an id some record holds changed a log.
+    pub touched_an_existing_id: bool,
+}"""),
+    (M, """            refused_not_found: false,
+        }]""", """            refused_not_found: false,
+            moved_another: false,
+            touched_an_existing_id: false,
+        }]"""),
+    (M, "        if let Step::Spawn { value, .. } = step {", """        // Round 3: a move changes only the record it names, and a create or spawn onto an id some record holds changes no log.
+        let named = match &step {
+            Step::Request(record) => Some(record.clone()),
+            Step::Land(at) => s.messages.get(*at).cloned(),
+            _ => None,
+        };
+        if let Some(named) = named {
+            let others = |st: &State| -> Vec<Held> {
+                st.logs.values().flatten().filter(|held| held.record != named).cloned().collect()
+            };
+            next.moved_another |= others(s) != others(&next);
+        }
+        let onto_existing = match &step {
+            Step::Open(root) => Self::exists(s, &(Set::Parent, root.clone())),
+            Step::Spawn { parent, part, .. } => {
+                Self::exists(s, &(Set::Parent, parent.clone()))
+                    && self.child_id(parent, part).is_some_and(|id| Self::exists(s, &(Set::Child, id)))
+            }
+            _ => false,
+        };
+        next.touched_an_existing_id |= onto_existing && next.logs != s.logs;
+        if let Step::Spawn { value, .. } = step {"""),
+    (P, """    vec![
+        Property::always("what_the_step_made_is_reached_by_its_id", what_the_step_made_is_reached_by_its_id),""", """    vec![
+        Property::always("a_child_is_made_only_by_a_parent_that_exists", |_: &EntityGroups, s: &State| {
+            s.made.iter().all(|(parent, _, _)| s.opened.contains(parent))
+        }),
+        Property::always("a_move_changes_only_the_record_it_names", |_: &EntityGroups, s: &State| !s.moved_another),
+        Property::always("a_create_onto_a_held_id_leaves_every_record_untouched", |_: &EntityGroups, s: &State| {
+            !s.touched_an_existing_id
+        }),
+        Property::always("what_the_step_made_is_reached_by_its_id", what_the_step_made_is_reached_by_its_id),"""),
+]
+FIX_STEPS = [
+    (M, OPEN_GUARD, """                if Self::exists(s, &record) {
+                    // Round 3: a create onto an existing id is a step, refused as a typed conflict, and writes nothing.
+                    return Some(next);
+                }
+                let actor = self.door(&record);
+                next.opened.push(record.1.clone());"""),
+    (M, SPAWN_EXISTING_GUARD, """                if s.logs.get(&actor).is_some_and(|log| log.iter().any(|held| held.record == record)) {
+                    // Round 3: a spawn onto an existing id is a step, refused as a typed conflict, and writes nothing.
+                    return Some(next);
+                }"""),
+]
+_plant = {p.name: p for p in PLANTS}
+PLANTS += [
+    Plant("fix-readings", "check", FIX_READ + FIX_STEPS,
+          "no defect: the three readings the findings ask for, and a create or spawn onto a held id as a refused step", SIZES),
+]
+for _name in ["a-spawn-by-a-parent-nobody-made", "a-refused-request-moves-the-groups-root",
+              "a-move-lands-on-the-first-record-of-its-actor"]:
+    PLANTS.append(Plant(f"fix-readings-with-{_name}", "check", FIX_READ + FIX_STEPS + _plant[_name].edits,
+                        f"the readings, with {_name}", SIZES))
+# These two plants replace the very guards FIX_STEPS rewrites, so they go with the readings alone: each already takes the step.
+for _name in ["a-create-onto-an-existing-root-opens-it-afresh", "a-spawn-onto-an-existing-child-makes-it-again"]:
+    PLANTS.append(Plant(f"fix-readings-with-{_name}", "check", FIX_READ + _plant[_name].edits,
+                        f"the readings, with {_name}", SIZES))
