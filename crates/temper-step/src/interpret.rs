@@ -2610,7 +2610,9 @@ pub fn transition<S: ValueSide>(
         decided matches Ok(Decided::Applied(moved)) ==> {
             // Whatever the move leaves for after its commit is what its action declares: each one, in
             // order, and no other, but one after a `WhenLeft` where the move left its record in no status that
-            // names (S-COMMIT-01, S-WORK-01, S-WORK-08). So no timer of a move is lost here.
+            // names (S-COMMIT-01, S-WORK-01, S-WORK-08). That a follow-on may be left out so is decision 146's item
+            // 16, which Sesh approved: "a follow-on may depend on the status its move leaves, which the step
+            // computes". So no timer of a move is lost here.
             &&& plans_in_order(action.follow_ons@, moved.follow_ons@)
             // And every record it wrote is known: its own, and what each effect names.
             &&& has_written(moved.written@, action.record)
