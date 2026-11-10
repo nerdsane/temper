@@ -185,7 +185,7 @@ pub(crate) fn read_of_nothing(
         return ReadOfNothing::MayHear;
     };
     let asked = request_of_nothing(record, id, caller, at, under);
-    match under.door.of_nothing().readable(&asked) {
+    match under.door.of_nothing().door().readable(&asked) {
         ReadAnswer::Fields(readable) if readable.is_empty() => ReadOfNothing::Refused,
         ReadAnswer::Fields(_) => ReadOfNothing::MayHear,
         ReadAnswer::EngineError { .. } => ReadOfNothing::Undecided,
@@ -200,7 +200,7 @@ pub(crate) fn decided_read_of_nothing(
     under: &UnderPolicy,
 ) -> DecidedBy {
     let asked = request_of_nothing(record, id, caller, at, under);
-    under.door.of_nothing().read_decided_by(&asked)
+    under.door.of_nothing().door().read_decided_by(&asked)
 }
 
 /// What the door says of a guard's reads.

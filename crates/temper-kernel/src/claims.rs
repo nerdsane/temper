@@ -470,10 +470,10 @@ fn hex_digit_of(nibble: u8) -> u8 /*@ named digit @*/
     ensures digit == hex_digit(nibble),
 @*/
 {
-    if nibble < 10 {
+    if nibble <= b'9' - b'0' {
         b'0'.wrapping_add(nibble)
     } else {
-        b'a'.wrapping_add(nibble.wrapping_sub(10))
+        b'a'.wrapping_add(nibble).wrapping_sub(b'9' - b'0' + 1)
     }
 }
 
