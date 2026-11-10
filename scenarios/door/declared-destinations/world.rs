@@ -314,7 +314,9 @@ impl Scenario for Checks {
         }
         Ok(())
     }
-    fn across_nodes(&mut self, _world: &World<'_>) -> Result<(), String> {
+    fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
+        // The far sides keep the run's time, as the outside work's world does, so a step that waits waits on it.
+        self.outside.tell_time(world.elapsed_ms());
         self.nothing_else_was_reached()
     }
     fn done(&self, _world: &World<'_>) -> bool {
