@@ -407,8 +407,10 @@ struct Cold {
     elsewhere: BucketWork,
     /// What it was asked of another actor of the app.
     other_actors: BucketWork,
-    /// What a second read then cost.
+    /// What a second read then cost: what the bucket was asked of this actor, as for the first (decision 157).
     warm: BucketWork,
+    /// What it was asked of anything else during the second read: the nodes' own work, which the idle stretch budgets.
+    warm_elsewhere: BucketWork,
 }
 
 fn minus(now: BucketWork, was: BucketWork) -> BucketWork {
@@ -481,15 +483,19 @@ fn cold_read(seed: u64, sizes: Sizes) -> Done<Cold> {
         holding.read_by_start(ORDER).ok_or("its start did not end ready")?
     };
     let elsewhere = minus(all, own);
-    let before_warm = run.work_total();
+    let before_warm = (run.work_total(), run.work_under(&own_prefix));
     run.read(asking, ORDER)?;
-    let warm = minus(run.work_total(), before_warm);
+    // A warm read is held to B-06 by what the bucket was asked of this actor's own keys, as a cold one is. What else it
+    // was asked meanwhile is the nodes' own, printed apart (decision 157).
+    let warm = minus(run.work_under(&own_prefix), before_warm.1);
+    let warm_elsewhere = minus(minus(run.work_total(), before_warm.0), warm);
     Ok(Cold {
         start,
         own,
         elsewhere,
         other_actors,
         warm,
+        warm_elsewhere,
     })
 }
 
@@ -995,7 +1001,8 @@ fn starts(seed: u64, broken: &mut Vec<String>) -> Done<()> {
         println!(
             "start, seed {seed}, {what}: read {} rows and {} bytes through its transaction; restore and first snapshot \
              shown apart: {:?}; elsewhere {:?}; slow drive {first_read} ms, slow network {} ms; a warm read {:?}, slow \
-             drive {} ms, slow network {} ms",
+             drive {} ms, slow network {} ms; elsewhere meanwhile {:?}, which the idle stretch budgets; the whole window, \
+             as counted before decision 157, slow drive {} ms",
             cold.start.rows,
             cold.start.bytes,
             cold.own,
@@ -1004,6 +1011,8 @@ fn starts(seed: u64, broken: &mut Vec<String>) -> Done<()> {
             cold.warm,
             on_slow_drive(cold.warm),
             on_slow_network(cold.warm),
+            cold.warm_elsewhere,
+            on_slow_drive(cold.warm.and(cold.warm_elsewhere)),
         );
         if cold.start.rows > tail_most {
             broken.push(format!(
