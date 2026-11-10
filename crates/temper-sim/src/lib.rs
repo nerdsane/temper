@@ -74,11 +74,7 @@ use temperd_dst::replay::parse_file_key;
 use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
 pub use temperd_dst::{IoId, Schedule, Step};
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
-/// How long an ask a node makes, its own or a request's at its door, waits for its end before its asker hears that a
-/// handler may have run, as a real node's `Node::ask` holds it, and every node of a run (S-WORK-07).
-pub use temperd_messaging::ask::HEARD_WITHIN_MS as ASK_HEARD_WITHIN_MS;
-use temperd_messaging::ask::{self, Asked as AskEnded};
-use temperd_messaging::router::{Input, Output};
+use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind as AnswerKind;
 use temperd_messaging::{NeverRan, SendError};
 use temperd_ownership::store::Operation;
@@ -223,7 +219,7 @@ pub enum FaultKind {
     DiskCorrupted,
     ClockSkew,
     /// An ask a node makes through `Node::ask`, its own or a request's at its door, has no answer for as long as its
-    /// asker waits (`temperd_messaging::ask`), so that asker hears a handler may have run, as a real node's `Node::ask`
+    /// asker waits (`ASK_HEARD_WITHIN_MS`), so that asker hears a handler may have run, as a real node's `Node::ask`
     /// says once its time is up. The ask still runs: its answer comes too late, and reaches no one.
     AskAnswerLost,
     /// The cluster rolls: each node drains, exits and comes back, one at a time. It is no fault, but
@@ -1287,6 +1283,22 @@ impl<A: SimActor> NodeFacts for OnThisNode<'_, A> {
     }
 }
 
+/// How long a real node's `Node::ask` has the core go on with an ask, its goes again included: `temperd_runtime::node`'s
+/// `ASK_WITHIN_MS`, which that module keeps to itself. temperd is not v2's to change (decision 169), so a run holds its
+/// nodes' asks to these numbers as that module states them, and DST-FINDINGS 151 says where they come from.
+const ASK_WITHIN_MS: u64 = 60_000;
+/// How long past that an ask's caller waits to hear so: that module's `HEAR_ITS_END_MS`.
+const ASK_HEAR_ITS_END_MS: u64 = 5_000;
+/// How long an ask a node makes, its own or a request's at its door, waits for its end before its asker hears that a
+/// handler may have run, as a real node's `Node::ask` waits on its channel, and every node of a run (S-WORK-07).
+pub const ASK_HEARD_WITHIN_MS: u64 = ASK_WITHIN_MS.saturating_add(ASK_HEAR_ITS_END_MS);
+
+/// Whether an asker that asked at `asked_at_ms` has waited out its time by `now_ms`, both on its own monotonic clock, as
+/// `Node::ask`'s wait on its channel runs out.
+const fn waited_out(asked_at_ms: u64, now_ms: u64) -> bool {
+    now_ms.saturating_sub(asked_at_ms) >= ASK_HEARD_WITHIN_MS
+}
+
 /// What a run says when an ask a node made through `Node::ask` has had no end for as long as its asker waits.
 const WAITED_OUT: &str = "no end was heard within the ask's limit, so a handler may have run";
 
@@ -1405,7 +1417,7 @@ pub struct Sim<M: MakesMachine> {
     node_calls: BTreeMap<u64, (u64, Asked)>,
     /// What came of those asks, for that node's next turn.
     node_replies: Vec<(u64, Asked, Option<Vec<u8>>)>,
-    /// Every ask a node makes through `Node::ask` (`temperd_messaging::ask`), by call: its outside work's, its pointers',
+    /// Every ask a node makes through `Node::ask`, by call: its outside work's, its pointers',
     /// its start's, its grants' and a request's at its door, until its asker hears how it ended or its node's life ends.
     asks_out: BTreeMap<u64, AskOut>,
     /// A fault drew this ask's answer to come too late for its asker.
@@ -1717,7 +1729,7 @@ impl<M: MakesMachine> Sim<M> {
     /// This node's ask has its answer come too late for its asker: whenever its end comes, it reaches no one. Time
     /// passes, a tick at a time with every node's timers running, its work done and a supervisor bringing back what is
     /// down, and the seed's faults drawn on each transition of it as the schedule draws them, until the asker has waited
-    /// as long as Messaging's ask says on its own node's clock and hears that a handler may have run, as a real node's
+    /// as long as `ASK_HEARD_WITHIN_MS` says on its own node's clock and hears that a handler may have run, as a real node's
     /// `Node::ask` does. A node that stalls or goes down meanwhile takes its asker's wait with it. Another answer lost
     /// meanwhile is only late: its asker hears so when its own time comes.
     fn lose_an_answer(&mut self, call: u64, scenario: &mut impl Scenario) -> Result<(), Failure> {
@@ -1728,7 +1740,7 @@ impl<M: MakesMachine> Sim<M> {
         if self.waiting_out_an_answer {
             return Ok(());
         }
-        let (node, until) = (out.node, out.asked_at_ms.saturating_add(ask::HEARD_WITHIN_MS));
+        let (node, until) = (out.node, out.asked_at_ms.saturating_add(ASK_HEARD_WITHIN_MS));
         self.waiting_out_an_answer = true;
         let went = self.wait_out_an_answer((call, node, until), scenario);
         self.waiting_out_an_answer = false;
@@ -1741,7 +1753,7 @@ impl<M: MakesMachine> Sim<M> {
     ) -> Result<(), Failure> {
         let nodes = self.options.nodes.clone();
         // Its node's due timers go first, so the wait may end a tick or two past its time.
-        let most_ticks = (ask::HEARD_WITHIN_MS / TICK_MS).saturating_add(3);
+        let most_ticks = (ASK_HEARD_WITHIN_MS / TICK_MS).saturating_add(3);
         for _ in 0..most_ticks {
             if !self.asks_out.contains_key(&call) || !self.up().contains(&node) {
                 break;
@@ -1840,7 +1852,6 @@ impl<M: MakesMachine> Sim<M> {
             body: body.to_vec(),
         };
         let step = self.send_step(from, self.next_call + 1, request);
-        let step = step.ok_or_else(|| self.failure("Messaging's ask made no send".to_owned()))?;
         self.take(step, scenario)
     }
 
@@ -2622,7 +2633,7 @@ impl<M: MakesMachine> Sim<M> {
         // A node's own ask waits on its node's clock as a timer of that node does.
         let up = self.up();
         let asking = self.asks_out.values().filter(|out| up.contains(&out.node)).map(|out| {
-            let until = out.asked_at_ms.saturating_add(ask::HEARD_WITHIN_MS);
+            let until = out.asked_at_ms.saturating_add(ASK_HEARD_WITHIN_MS);
             until.saturating_sub(self.cluster.mono_ms(out.node))
         });
         wakeups
@@ -2648,52 +2659,39 @@ impl<M: MakesMachine> Sim<M> {
             _ => None,
         });
         let drawn = from[self.work.choose(from.len())];
-        self.send_step(creeping.unwrap_or(drawn), self.next_call + 1, request)
-            .into_iter()
-            .collect()
+        vec![self.send_step(creeping.unwrap_or(drawn), self.next_call + 1, request)]
     }
     /// A node's own ask of this actor, as a real node's `Node::ask` sends it, for its outside work, its pointers, its
     /// start or its grants.
-    fn node_ask(&mut self, node: u64, call: u64, asked: (String, Vec<u8>)) -> Result<Step, Failure> {
+    fn node_ask(&mut self, node: u64, call: u64, asked: (String, Vec<u8>)) -> Step {
         self.ask_step(node, call, asked)
-            .ok_or_else(|| self.failure("Messaging's ask made no send".to_owned()))
     }
-    /// An ask this node makes through `Node::ask`, its own or a request's at its door: the core goes on with it for as
-    /// long as Messaging's ask says, and its asker waits for its end as long as that says, on its node's own clock.
-    fn ask_step(&mut self, node: u64, call: u64, (actor, body): (String, Vec<u8>)) -> Option<Step> {
-        let Input::Send {
-            call: id,
-            actor,
-            body,
-            limit_ms,
-            wait_ms,
-            has_caller,
-            retry_ms,
-        } = ask::ask(call, actor, body)
-        else {
-            return None;
-        };
+    /// An ask this node makes through `Node::ask`, its own or a request's at its door. It is sent as `Node::ask` sends
+    /// it, `send_with_budget(call, actor, body, None, ASK_WITHIN_MS)`: a caller's send the core goes on with while what
+    /// stops it can clear up, for `ASK_WITHIN_MS`; and its asker waits for its end for `ASK_HEARD_WITHIN_MS`, on its node's
+    /// own clock.
+    fn ask_step(&mut self, node: u64, call: u64, (actor, body): (String, Vec<u8>)) -> Step {
         let out = AskOut {
             node,
             life: self.cluster.boots(node),
             asked_at_ms: self.cluster.mono_ms(node),
             late: false,
         };
-        self.asks_out.insert(id, out);
-        Some(Step::Send {
+        self.asks_out.insert(call, out);
+        Step::Send {
             node,
             actor,
-            id,
+            id: call,
             program: vec![Op::Raw(body)],
-            limit_ms,
-            wait_ms,
-            has_caller,
-            retry_ms,
-        })
+            limit_ms: None,
+            wait_ms: None,
+            has_caller: true,
+            retry_ms: Some(ASK_WITHIN_MS),
+        }
     }
     /// A request a caller makes of this node's door, which a real node's `Shell::ask` asks through `Node::ask`, so it has
     /// that ask's budget and its caller waits as long as that ask says before it hears that a handler may have run.
-    fn send_step(&mut self, node: u64, call: u64, request: Request) -> Option<Step> {
+    fn send_step(&mut self, node: u64, call: u64, request: Request) -> Step {
         self.next_call = call;
         self.calls.insert(call, request.clone());
         self.ask_step(node, call, (runtime_name(&request.actor), request.body))
@@ -2946,7 +2944,6 @@ impl<M: MakesMachine> Sim<M> {
                 }
             };
             let step = self.send_step(node, self.next_call + 1, request);
-            let step = step.ok_or_else(|| self.failure("Messaging's ask made no send".to_owned()))?;
             self.take(step, scenario)?;
             for _ in 0..CLAIM_STEPS {
                 let mut steps = self.work_steps();
@@ -3191,7 +3188,7 @@ impl<M: MakesMachine> Sim<M> {
             NodeWork::Ask { asked, actor, body } => {
                 self.next_call += 1;
                 self.node_calls.insert(self.next_call, (node, asked));
-                let step = self.node_ask(node, self.next_call, (actor, body))?;
+                let step = self.node_ask(node, self.next_call, (actor, body));
                 self.take(step, scenario)?;
             }
         }
@@ -3255,7 +3252,6 @@ impl<M: MakesMachine> Sim<M> {
                 };
                 // Its asker is also a caller, whose events a scenario hears as a request's.
                 let step = self.send_step(node, call, request);
-                let step = step.ok_or_else(|| self.failure("Messaging's ask made no send".to_owned()))?;
                 self.take_alone(step, scenario)?;
             }
         }
@@ -3384,7 +3380,7 @@ impl<M: MakesMachine> Sim<M> {
             self.next_call += 1;
             self.start_calls
                 .insert(self.next_call, (node, self.cluster.boots(node)));
-            let step = self.node_ask(node, self.next_call, (CLUSTER_LOG.to_owned(), body))?;
+            let step = self.node_ask(node, self.next_call, (CLUSTER_LOG.to_owned(), body));
             self.take(step, scenario)?;
         }
         self.a_grants_turn_on_each_node(scenario)
@@ -3479,7 +3475,7 @@ impl<M: MakesMachine> Sim<M> {
                 self.next_call += 1;
                 self.grant_calls
                     .insert(self.next_call, (node, self.cluster.boots(node), control.clone()));
-                let step = self.node_ask(node, self.next_call, (runtime_name(&control), body))?;
+                let step = self.node_ask(node, self.next_call, (runtime_name(&control), body));
                 self.take(step, scenario)?;
             }
         }
@@ -3566,14 +3562,11 @@ impl<M: MakesMachine> Sim<M> {
         verdict?;
         said
     }
-    /// What the asker of an ask a node made through `Node::ask` hears of how it ended, as Messaging's ask reads it: the
-    /// node's pointers, its outside work, its grants or its start. Says whether it was one of those that hears no event;
-    /// the outside work's asker is also a caller, as a request's at the door is, whose event follows.
-    fn tell_a_nodes_asker(&mut self, call: u64, heard: &AskEnded) -> bool {
-        let reply = match heard {
-            AskEnded::Replied(reply) => Some(reply.clone()),
-            AskEnded::HandlerFailed | AskEnded::NeverRan | AskEnded::MayHaveRun => None,
-        };
+    /// What the asker of an ask a node made through `Node::ask` hears of how it ended: its reply, or none, as `Node::ask`
+    /// reads a reply and anything else (`temper-serve`'s `reply_of`, and `AskFailed` for the outside work): the node's
+    /// pointers, its outside work, its grants or its start. Says whether it was one of those that hears no event; the
+    /// outside work's asker is also a caller, as a request's at the door is, whose event follows.
+    fn tell_a_nodes_asker(&mut self, call: u64, reply: Option<Vec<u8>>) -> bool {
         if let Some((on, asked)) = self.node_calls.remove(&call) {
             self.node_replies.push((on, asked, reply));
             return true;
@@ -3594,7 +3587,7 @@ impl<M: MakesMachine> Sim<M> {
         }
         false
     }
-    /// Each ask a node made through `Node::ask` whose asker has waited as long as Messaging's ask says, on its node's
+    /// Each ask a node made through `Node::ask` whose asker has waited `ASK_HEARD_WITHIN_MS`, on its node's
     /// clock, with no end heard: it hears that a handler may have run, and an end that comes later reaches no one. The
     /// node's own timers due by now go first, as the core's budget for the ask runs out before its asker stops waiting.
     /// An asker whose node's life has ended went with it.
@@ -3609,7 +3602,7 @@ impl<M: MakesMachine> Sim<M> {
             lives
         });
         let out_of_time = |out: &AskOut| {
-            cluster.next_wakeup_ms(out.node) != Some(0) && ask::waited_out(out.asked_at_ms, cluster.mono_ms(out.node))
+            cluster.next_wakeup_ms(out.node) != Some(0) && waited_out(out.asked_at_ms, cluster.mono_ms(out.node))
         };
         let due: Vec<(u64, AskOut)> = self
             .asks_out
@@ -3641,7 +3634,7 @@ impl<M: MakesMachine> Sim<M> {
                     .push((self.cluster.node_recovering(out.node), at_step));
                 self.fire(FaultKind::AskAnswerLost);
             }
-            if self.tell_a_nodes_asker(call, &ask::asked(None)) {
+            if self.tell_a_nodes_asker(call, None) {
                 continue;
             }
             if let Some(Request { actor, body }) = self.calls.remove(&call) {
@@ -3695,7 +3688,7 @@ impl<M: MakesMachine> Sim<M> {
                     return None;
                 }
                 self.asks_out.remove(&call);
-                if self.tell_a_nodes_asker(call, &ask::asked(Some(result.clone()))) {
+                if self.tell_a_nodes_asker(call, result.as_ref().ok().cloned()) {
                     return None;
                 }
                 let Request { actor, body } = self.calls.remove(&call)?;

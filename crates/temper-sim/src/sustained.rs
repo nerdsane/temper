@@ -294,7 +294,7 @@ impl<M: MakesMachine> Sim<M> {
             .values()
             .filter(|out| out.late && self.cluster.booted(out.node));
         let waits = late.map(|out| {
-            let until = out.asked_at_ms.saturating_add(temperd_messaging::ask::HEARD_WITHIN_MS);
+            let until = out.asked_at_ms.saturating_add(super::ASK_HEARD_WITHIN_MS);
             now_ms.saturating_add(until.saturating_sub(self.cluster.mono_ms(out.node)))
         });
         cut.chain(self.full.values().copied()).chain(waits).max().unwrap_or(0)
