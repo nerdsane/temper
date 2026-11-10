@@ -20,6 +20,9 @@ A model not on the `small` crate (the on-host models) has its own `judge` in its
 | `conversion` | 18 | CV-1 a version may drop a pending timer's action; CV-2 a fire or intent may run on a record not yet converted; CV-3 a conversion may apply another version's converter; CV-5 minor | CV-4: fails with no plant (version 1's `Ship` writes a state its converter merges away), for the author to read; 1 explained |
 | `other-apps` | 18 | OA-1 a refusal at the sender names no position; OA-2 nothing says a committed message ends; OA-3 a deleted sender keeps sending; OA-4 minor | 1 explained |
 | `platform` | 19 | PL-1 an id deleted may be given again; PL-2 the first start may record nothing; PL-3 a vault write on a stale read passes (the property reads a ghost) | |
+| `policy-first` | 17 | PF-1 a task's commit whose step no longer applies passes (the commit re-decides only the policy) | |
+| `refusal-counts` | 20 | RC-1 one commit a period is read from the holder's memory, so SPEC's planted variant passes; RC-2 nothing makes a send due | 3 runs at the memory cap |
+| `telemetry` | 18 | T-1 a commit held for the collector passes (the property reads a ghost); T-2 an export that writes a commit passes; T-3 minor | |
 | `stream` | 26 | S-1 a reconnect that resumes one past, or an item lost on its way, passes (the property reads the holder's cursor, not what the client got); S-2 a wait may return an unconfirmed position; S-3 minor | |
 | `restore-cut` | 18 | RX-1 a copy that drops its newest entry, or is recorded but not stored, passes (a loss is measured against the copies' own claim) | RX-2 argued, not run: the erasure property reads the rule's own flag; 1 explained |
 | `erasure` | 17 | ER-2 an answer before the deletion is journaled passes | ER-1: fails with no plant (a restore between the erasure's commit and the key's listing keeps the key, and the erasure is then answered), for Sesh; 2 explained |
@@ -587,3 +590,93 @@ What the plants add to the author's runs:
 - **The single-node form `one` holds** at 52,599 states.
 
 Not run: the races; any plant at `default`, `base-spare`, `default-two-nohandoff`, three lives up or a third actor; `cycles` on any plant or variant, so `each_change_is_eventually_answered` is exact only where the author ran `cycles` (`default`), and BA-4's catch by it is a dead end at that size, not a cycle check. Nothing ran on a real bucket or in the simulator.
+
+## policy-first
+
+Decision 99 on S-POLICY-06 (policy decides first, so a refused caller hears only what the policy says), with S-COMMIT-03's repeat, S-READ-03's If-Match, S-COMMIT-04's task that asks and then commits, S-AUTH-05's statements and S-AUTH-11's engine error, on one record's actor. The 13 rules and the README's finding on a pin over an empty log are the author's and are not counted again; `models/policy-first-tie` was not run. workspace-temper-v2-5, 10 November, 05:29 to 05:34 UTC, at `9472dae52` (this branch's `d566795cf` plus the plants files; `plants/policy-first.py` is unchanged since `f7c44dc1a`), four threads for each full search and one for each shortest run. A row marked `+probe` is the plant with the proposed properties added in the scratch copy; `probe-holds` shows they hold with no plant (147,630 states).
+
+| Plant | What it removes or weakens (SPEC row) | Size | Caught by (shortest steps) |
+|---|---|---|---|
+| `control` | nothing | `default` | holds, 147,630 states, as pinned |
+| `control-two-moves` | nothing | `two-moves` | holds, 56,240 states |
+| `control-long` | lift a bound: four commits, two asks at once (a size no check pins) | `long` | holds, 2,525,250 states |
+| `control-asks-of-every-action` | lift a bound, no defect: a task may ask first for any action, not only a first move (S-COMMIT-04) | `default` | holds, 208,902 states |
+| `repeat-matches-key-and-caller-only` | guard weakened: a repeat matched on key and caller, not action and params (S-COMMIT-03, "a different action, params or principal is a typed conflict") | `default` | `a_refused_caller_hears_only_the_refusal` (1), `who_may_move_hears_why` (1), and two more (1) |
+| `repeat-matches-without-the-caller` | guard weakened: a repeat matched on key, action and params, not its principal, so another caller gets the first receipt (S-COMMIT-03) | `default` | `a_refused_caller_hears_only_the_refusal` (1), `who_may_move_hears_why` (1), and one more (1) |
+| `receipt-body-by-the-grant-at-the-commit` | guard weakened: a receipt's body follows what its caller could read at the first commit, not now (S-COMMIT-03, D43) | `default` | `a_receipt_shows_only_what_may_be_read_now` (2) |
+| `an-engine-error-is-a-refusal` | guard weakened: a statement that ran out is heard as a refusal (S-AUTH-11, "never a permit and never a refusal") | `default` | `an_engine_error_is_never_a_permit` (0) |
+| `pin-checked-before-the-policy` | reorder: the pin is checked after the repeat and before the policy (decision 99, S-READ-03) | `default` | `a_refused_caller_hears_only_the_refusal` (2), `who_may_move_hears_why` (2), and two more (2) |
+| `pin-stale-at-its-own-position` | bound off by one: a pin of the record's last position counts as stale (S-READ-03, "moved past that position") | `default` | `who_may_move_hears_why` (1) |
+| `a-refused-read-names-its-position` | guard weakened: a refused read of a record that is there says how far its log has come (decision 99) | `default` | `a_refused_read_tells_nothing` (1) |
+| `a-read-of-nothing-reads-no-person-as-its-owner` | guard weakened: a read of a record not there reads its owner as no person, so an app or anonymous caller reads nothing as its own (S-AUTH-05) | `default` | `a_refused_read_tells_nothing` (0) |
+| `a-refused-commit-of-an-ask-is-journaled` | rule taken out another way: a task's commit refused at its position appends a row of its own (section 0, S-COMMIT-02) | `default` | `each_commit_had_a_permit_at_its_position` (3) |
+| `commit-redecides-only-the-policy` | reorder: a task's commit decides its permit again at its position, but not its step (S-COMMIT-04, "each attempt decided again at its position") | `default` | **NOT CAUGHT** (206,571 states); `+probe`: `probe_each_key_commits_once` (3), `probe_a_first_move_commits_only_on_nothing` (3) |
+| `commit-redecides-only-the-policy-asks-of-every-action` | the same, with a task's ask for any action | `default` | **NOT CAUGHT** (403,041 states) |
+
+**Findings.**
+
+- **PF-1. A task's commit is held only to its permit at its position, not to its step.** Plants `commit-redecides-only-the-policy` and its every-action variant: between a task's first ask and its commit, another caller makes the record (or takes the key), and the commit goes in anyway, as a second first move on a record that is there, or as a second commit under one key. S-COMMIT-04: each attempt is "decided again at its position" (MODELS.md's S-COMMIT-04 row reads the same), and S-COMMIT-03: a key "returns the first receipt" or is "a typed conflict", never a second commit. `each_commit_had_a_permit_at_its_position` reads only the ghost `permitted_then`, the policy's half, and every other property reads what `door` would answer now, not what a commit wrote, so a commit whose step no longer applied passes. The model needs properties on the log itself: `each_key_commits_once` (no two rows share a key) and `a_first_move_commits_only_on_nothing` (here, since no step removes a record: no `Open` row after the first). The probe catches the plant in 3 steps on both and holds with no plant. More generally, a row ghost `stepped_then` (what the step said at the position it filled), read as `permitted_then` is, would hold every step's half.
+
+Explained misses: none; the twelve other plants are caught, most in one or two steps.
+
+Not run: `races`, the tie (`models/policy-first-tie`), and any plant at `long`.
+
+## refusal-counts
+
+S-OBSERVE-07: each node sends a period's refusal counts keyed by node and period and keeps them until committed; the control actor's holder commits what reached it once a period, in one commit, each key once; nothing for a period with none; only a node's crash can lose counts, "at most those it holds that are not yet committed: its period in progress, and earlier periods only while the control actor's log could not take them". The five rules are the author's and are not counted again. workspace-temper-v2-5, 10 November, 05:08 to 05:40 UTC, the first pass at `9472dae52` and the four reruns at `583d552cf` and `55763518a` (each adds only plants to `plants/refusal-counts.py`), four threads for each full search at `default`, one for `small` and each shortest run. A row marked `+probe` is the plant with the proposed property (or step) added in the scratch copy; `probe-holds` shows all of them hold with no plant (1,084,924 states).
+
+| Plant | What it removes or weakens (SPEC row) | Size | Caught by (shortest steps) |
+|---|---|---|---|
+| `control` | nothing | `default` | holds, 1,058,510 states, as pinned |
+| `control-small` | nothing | `small` | holds, 20,558 states; `a_replaced_holder_loses_what_reached_it` not reached (`small` has no holder crash) |
+| `control-bounds-lifted` | lift a bound: two drops, two node crashes | `small` DROPS=2 NODE_CRASHES=2 | holds, 52,657 states (the same witness unreached) |
+| `control-three-periods` | lift a bound: three periods, four refusals | `three-periods` | no result: past 31M states at the 10G cap |
+| `arrive-adds-a-resend` | guard weakened: what reaches the holder adds to what reached it, so a resend counts twice ("each key once however often it is resent") | `small` | full search: no result (an added count has no bound); shortest run: `a_count_committed_is_the_count_refused` (7) |
+| `arrive-overwrites` | guard weakened: a copy that reaches the holder overwrites one before it, a lower one included | `default` | NOT CAUGHT, explained |
+| `each-key-once-against-the-last-commit` | guard weakened: a key is checked only against the last commit, not the log (S-COMMIT-03) | `default` | full search: no result at `default` or `three-periods` (the log grows with no bound); shortest run: `each_key_is_committed_once` (14) |
+| `node-lets-go-once-its-count-reached-the-holder` | reorder: a node lets go once its count reached the holder's memory, before a commit holds it ("keeps them until they are committed") | `default` | `only_a_nodes_crash_loses_a_count` (8) |
+| `a-commit-is-heard-before-it-is-durable` | reorder: the answer is heard before the commit is durable, so a replaced holder loses a commit a node let go of | `default` | `only_a_nodes_crash_loses_a_count` (10) |
+| `key-without-its-node` | guard weakened: a count keyed by period alone ("keyed by node and period") | `small` | `a_count_committed_is_the_count_refused` (5), `nothing_is_committed_for_a_period_with_none` (5) |
+| `a-new-holder-forgets-it-committed-this-period` | guard weakened: a replaced holder doesn't read that this period's commit is made ("once per period") | `default` | **NOT CAUGHT** (1,068,986 states); `+probe`: `probe_one_log_entry_a_period` (12) |
+| `each-refusal-its-own-commit` | SPEC's planted variant: what reached the holder goes in as one commit per key, many in one step ("in one commit") | `default` | **NOT CAUGHT** (624,598 states; `one_commit_holds_two_nodes` goes unreached); `+probe`: `probe_one_log_entry_a_period` (8) |
+| `send-waits-for-the-last-period` | bound lifted: a node holds every period's counts until the last period ends, so a crash loses all it held | `default` | **NOT CAUGHT** (959,428 states); with the proposed send-due step, `only_a_nodes_crash_loses_a_count` (5) |
+
+**Findings.**
+
+- **RC-1. "Once per period and in one commit" reads the holder's own flag, not the log.** `at_most_one_commit_a_period` reads the ghost `twice_in_a_period`, which `Commit` sets only when the holder's in-memory `committed_this_period` was already true. So SPEC's own planted variant, one commit per key written in one step (`each-refusal-its-own-commit`), passes with only a witness unreached, and a replaced holder that forgets this period's commit and commits again (`a-new-holder-forgets-it-committed-this-period`) passes outright. S-OBSERVE-07: the holder commits "once per period and in one commit". The model needs a ghost counted from the log, not the holder: `entries_this_period`, incremented per log entry and reset only by `Tick`, and a property `one_log_entry_a_period` (`entries_this_period <= 1`). The probe catches both plants (8 and 12 steps) and holds with no plant.
+- **RC-2. Nothing bounds what a crash can lose.** `only_a_nodes_crash_loses_a_count` excuses every key a crash lost, however old, and nothing makes a period's send due, so a node that keeps every period's counts until the last period ends and loses them all in one crash (`send-waits-for-the-last-period`) passes. S-OBSERVE-07: a crash loses "at most those it holds that are not yet committed: its period in progress, and earlier periods only while the control actor's log could not take them". The model needs a step that makes the send due, the clock going past a period only once each node has sent what it holds of the periods already ended, and a property `a_crash_loses_unsent_only_the_newest_periods`: a key a crash loses that was never sent is of the period in progress or the one just ended (a ghost `sent_ever` set at `Send`). With that step the plant fails the existing `only_a_nodes_crash_loses_a_count` in 5 steps (its node can't send, so the clock stops and the count is never committed); step and property hold with no plant.
+- `arrive-overwrites` is explained: a period's count is fixed once the period ends except after a crash, so a lower copy can only overwrite after the node crashed, and the property excuses exactly that.
+- `arrive-adds-a-resend` and `each-key-once-against-the-last-commit` are caught, but only by the shortest-run search: with them in, the counts or the log grow with each resend and a full search can't end. That is the plants' doing, not the model's.
+
+Not run: `races`; `three-periods` (no result at the cap); any plant at `three-periods`.
+
+## telemetry
+
+S-OBSERVE-03's export from the log: one event per commit, sent only once it's confirmed, re-sent under one id, with no commit of its own, no delay to any move, and a collector outage losing nothing. The six rules are the author's and are not counted again. workspace-temper-v2-5, 10 November, 03:16 to 03:20 UTC, at `41f4f5874` (this branch's `d566795cf` plus `plants/telemetry.py`), one thread. A row marked `+probe` is the plant with the proposed property added in the scratch copy; `probe-holds` shows both proposed properties hold with no plant (1,161 states).
+
+| Plant | What it removes or weakens (SPEC row) | Size | Caught by (shortest steps) |
+|---|---|---|---|
+| `control` | nothing | `default` | holds, 1,161 states |
+| `control-two-restarts` | nothing, at the model's second size, which no check pins | `two-restarts` | holds, 3,051 states |
+| `control-bounds-lifted` | lift a bound: four commits, two outages, two unloads, two restarts | `two-restarts` COMMITS=4 OUTAGES=2 UNLOADS=2 | holds, 27,075 states |
+| `commit-waits-for-the-collector` | guard added: no move commits while the collector is down ("telemetry never delays, fails or changes a move") | `default` | **NOT CAUGHT** (1,161 states); `+probe`: `probe_telemetry_never_holds_a_commit` (1) |
+| `commit-waits-for-the-backlog` | guard added: a move waits while the collector is down and confirmed events are undelivered (backpressure) | `default` | **NOT CAUGHT** (1,161 states); `+probe` (3) |
+| `export-writes-its-position-as-a-commit` | rule taken out another way: export stores its position by a commit of its own in the actor's log ("exporting adds no commit of its own") | `default` | **NOT CAUGHT** (756 states); `+probe`: `probe_every_commit_is_a_moves` (3) |
+| `stored-position-counts-the-commits-own-event` | reorder: the position stored with a commit counts events up to that commit as delivered before they go ("from the last position delivered") | `default` | `at_rest_every_confirmed_commit_has_its_event` (6) |
+| `stored-position-is-what-is-confirmed` | guard weakened: a commit stores the position confirmed, not delivered ("a collector outage loses none") | `default` | `at_rest_every_confirmed_commit_has_its_event` (6) |
+| `a-send-into-an-outage-counts-as-delivered` | message dropped: an event sent while the collector is down is lost, and the node counts it delivered | `default` | `at_rest_every_confirmed_commit_has_its_event` (5) |
+| `export-skips-an-event` | message dropped: an export of two events at once loses the second ("exactly one wide event") | `default` | `at_rest_every_confirmed_commit_has_its_event` (5) |
+| `a-later-lifes-ids-count-from-its-start` | guard weakened: an event's id is shifted by the node's life, so a re-sent copy names an older record ("an id derived from its record so a re-sent copy is the same event") | `two-restarts` | `at_rest_every_confirmed_commit_has_its_event` (7), not `each_event_has_one_id` (T-3) |
+| `load-starts-from-the-tail` | reorder: a load goes on from the newest confirmed commit, not the position delivered (undelivered events "go out the next time it loads") | `default` | `at_rest_every_confirmed_commit_has_its_event` (4) |
+| `load-reads-the-stored-position` | not a defect: a load forgets memory and reads the stored position, as a real unload does (the model keeps memory across an unload) | `default` | holds, 1,695 states |
+| `restart-goes-on-from-the-collectors-count` | guard weakened: a later life goes on from how many events the collector has had, not the position stored | `two-restarts` | NOT CAUGHT, explained (864 states; `an_event_comes_twice_under_one_id` and `a_later_life_sends_again` go unreached) |
+
+**Findings.**
+
+- **T-1. Nothing reads that a move goes on while the collector is down.** S-OBSERVE-03: "telemetry never delays, fails or changes a move". `no_answer_waited_on_the_collector` reads a ghost that only the branch for the author's removed rule sets, as the README says, so a commit that waits for the collector (`commit-waits-for-the-collector`), or for the backlog to drain (`commit-waits-for-the-backlog`), passes every property, and with the same 1,161 states: holding a commit back removes transitions, not states, so no state property can see it. The model needs a property read through the step, as `an_outage_leaves_an_actor_free_to_unload` is: `telemetry_never_holds_a_commit`, that a loaded actor under its commit bound can always take `Commit` (`!s.loaded || s.committed >= m.size.commits || m.next_state(s, Step::Commit).is_some()`). The probe catches both plants (1 and 3 steps) and holds with no plant.
+- **T-2. "Exporting adds no commit of its own" reads a count only the removed rule's branch writes.** `exporting_made_no_commit` reads `commits_by_export`, which only the `!has("exporting_adds_no_commit")` branch increments, so an export that stores its position by committing to the actor's log in any other way (`export-writes-its-position-as-a-commit`) passes. The model needs a ghost `moves`, counted only by `Step::Commit`, and a property `every_commit_is_a_moves`: `committed == moves`. The probe catches the plant in 3 steps and holds with no plant.
+- **T-3 (minor). `each_event_has_one_id` reads only that an id is below the commit count.** An id that names another commit passes it; `a-later-lifes-ids-count-from-its-start` is caught only because the shifted ids leave one event's id missing at rest. An id rule that maps ids one to one but to the wrong records would pass. The model needs events at the collector as (id, record) pairs and a property that each copy's id is its own record's.
+- `restart-goes-on-from-the-collectors-count` is explained: before any copy comes, the collector's count is what was delivered, so a later life goes on from exactly what was delivered and re-sends nothing; it is a stronger node, not a weaker one, and only the two re-send witnesses go unreached (which `checks/79`'s pinned words would catch).
+- `load-reads-the-stored-position` shows the model's unload keeping the delivered position in memory is harmless: with a real unload's forgetting, every property still holds.
+
+Not run: `races`, and SPEC's other variants (personal values, export's deadline, an OTLP endpoint with a secret), which the README leaves out.
