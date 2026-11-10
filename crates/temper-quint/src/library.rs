@@ -244,6 +244,8 @@ module temper {
     | RunModule({ mod: str, input: q, paths: Paths })
     | GiveGrant(GrantChange)
     | TakeGrant(GrantChange)
+    | Make({ record: str, id: str, msg: m, paths: Paths })
+    | MakeIfMissing({ record: str, id: str, msg: m, paths: Paths })
 
   type Move[r, a, m, q] = { next: r, follow: List[Follow[a, m, q]] }
 
