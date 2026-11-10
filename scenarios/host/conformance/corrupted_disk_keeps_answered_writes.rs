@@ -68,28 +68,38 @@ fn scripted(seed: u64, checks: &mut Watch) -> Result<Sim<Sample>, Failure> {
     Ok(sim)
 }
 
-/// The fault at random: it must land within a few seeds from this one.
-fn at_random(seed: u64) -> (Vec<String>, bool) {
+/// The fault at random: it must land within a few seeds from this one, and a run it lands in is held to everything
+/// every run is, so what such a run breaks fails this as it does any scenario.
+fn at_random(seed: u64) -> (Vec<String>, Result<bool, String>) {
     let mut hashes = vec![];
     for s in seed..seed.saturating_add(SEEDS_AT_RANDOM) {
         let options = Options {
             faults: vec![FaultKind::DiskCorrupted, FaultKind::CrashRestart],
             ..Options::default()
         };
-        let (sim, _) = run_seed::<Sample>(s, options, &mut Load(Writes::new()));
+        let (sim, failure) = run_seed::<Sample>(s, options, &mut Load(Writes::new()));
         hashes.push(sim.trace_hash());
+        if let Some(failure) = failure {
+            let said = format!(
+                "seed {s} at random, transition {}: {}",
+                failure.transition, failure.message
+            );
+            return (hashes, Err(said));
+        }
         if sim.landed().contains_key(&FaultKind::DiskCorrupted) {
-            return (hashes, true);
+            return (hashes, Ok(true));
         }
     }
-    (hashes, false)
+    (hashes, Ok(false))
 }
 
 pub fn run(seed: u64) -> Ending {
     let (hashes, landed) = at_random(seed);
     let random_trace = folded(&hashes);
-    if !landed {
-        return Ending::failed(random_trace, "no byte changed at random: nothing tested");
+    match landed {
+        Err(said) => return Ending::failed(random_trace, said),
+        Ok(false) => return Ending::failed(random_trace, "no byte changed at random: nothing tested"),
+        Ok(true) => {}
     }
     let mut checks = Watch::default();
     let sim = match scripted(seed, &mut checks) {
