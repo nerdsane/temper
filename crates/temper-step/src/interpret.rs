@@ -1,7 +1,8 @@
 //! The one step: what an expression means, and what one action does (S-VERIFY-05, C-01).
 //!
-//! This file holds the one `match` that gives the IR's kinds their meaning, and [`cedar_form`] says what those of a
-//! policy statement's condition mean in Cedar's forms. It runs over any
+//! This file holds the one `match` that gives the IR's kinds their meaning, [`cedar_form`] says what those of a
+//! policy statement's condition mean in Cedar's forms, and [`reads_and_writes`] says what an app's moves read and
+//! write, by where its kinds put each expression. It runs over any
 //! [`ValueSide`]: the runtime, the simulator and the explorer pass values through `one_move::step`, and
 //! the prover calls [`transition`] and [`evaluate`] with solver terms. A guard, an effect and a follow-on
 //! all read the records as they were before the move, so the next records are one expression.
@@ -34,6 +35,7 @@ use crate::value_side::{Step, StepError, ValueSide};
 
 pub mod cedar_form;
 pub mod printed_form;
+pub mod reads_and_writes;
 
 /*@ verus! { @*/
 
@@ -3298,6 +3300,32 @@ pub fn compared_literals(expr: &Expr) -> Vec<&Value> {
     literals
 }
 
+/// Each literal member of a set or a list this expression asks whether something is in, written as a literal set or
+/// list or made of literals, so the vacuity search gives an input from a named set its members (S-VERIFY-10).
+pub fn set_members(expr: &Expr) -> Vec<&Value> {
+    let mut members = Vec::new();
+    let mut pending = alloc::vec![expr];
+    while let Some(current) = pending.pop() {
+        if let Expr::Binary(BinaryOp::Contains, set, _) = current {
+            if let Expr::Literal(Value::Set(items)) = set.as_ref() {
+                members.extend(items.iter());
+            }
+            if let Expr::Literal(Value::List(items)) = set.as_ref() {
+                members.extend(items.iter());
+            }
+            if let Expr::Many(ManyOp::MakeSet | ManyOp::MakeList, items) = set.as_ref() {
+                for item in items {
+                    if let Expr::Literal(value) = item {
+                        members.push(value);
+                    }
+                }
+            }
+        }
+        pending.extend(current.parts());
+    }
+    members
+}
+
 /// The type of each table this expression goes through by its ids, once for each time it does (S-VERIFY-04).
 pub fn tables_gone_through(expr: &Expr) -> Vec<&Name> {
     let mut tables = Vec::new();
@@ -3501,53 +3529,6 @@ pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<&'a 
         | FollowOn::WhenHolds { .. } => None,
     });
     sends.collect()
-}
-
-/// The expression that picks a target's record, if it names one.
-fn target_exprs(on: &Target) -> Vec<&Expr> {
-    match on {
-        Target::This => Vec::new(),
-        Target::Child { id, .. } => Vec::from([id]),
-    }
-}
-
-/// Every expression a follow-on of a move holds, a condition's included, as the step reads them, for a reader of what
-/// a move reads (S-VERIFY-10): what each means is the step's alone.
-pub fn follow_on_exprs(follow_on: &FollowOn) -> Vec<&Expr> {
-    let target = target_exprs;
-    match follow_on {
-        FollowOn::Intent { on, input, .. } => {
-            let mut all = target(on);
-            all.extend(input.iter().map(|(_, value)| value));
-            all
-        }
-        FollowOn::Message { to, input, .. } => {
-            let mut all = Vec::from([to]);
-            all.extend(input.iter().map(|(_, value)| value));
-            all
-        }
-        FollowOn::ToOtherApp(message) => {
-            let mut all: Vec<&Expr> = message.foreign_id.iter().collect();
-            all.extend(message.input.iter().map(|(_, value)| value));
-            all
-        }
-        FollowOn::ArmTimer { input, .. } => input.iter().map(|(_, value)| value).collect(),
-        FollowOn::CancelTimer { .. } => Vec::new(),
-        FollowOn::OutsideCall { request, .. } => Vec::from([request]),
-        FollowOn::ModuleCall { input, .. } => Vec::from([input]),
-        FollowOn::Grant(change) => {
-            let mut all = Vec::from([&change.holder]);
-            all.extend(change.scope.iter().chain(&change.expiry).chain(&change.budget));
-            all
-        }
-        FollowOn::Make { id, input, .. } => {
-            let mut all = Vec::from([id]);
-            all.extend(input.iter().map(|(_, value)| value));
-            all
-        }
-        FollowOn::WhenLeft { .. } => Vec::new(),
-        FollowOn::WhenHolds { of, .. } => Vec::from([of]),
-    }
 }
 
 /// One name of its app a follow-on leaves work for: an action an intent or a message moves, or that an outcome path of

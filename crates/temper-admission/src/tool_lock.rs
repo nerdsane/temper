@@ -220,6 +220,8 @@ impl fmt::Display for ToolRefusal {
 pub struct Resolved {
     pub row: LockedTool,
     pub path: String,
+    /// The directory the search path found it in, or none for a tool the gate was told the path of.
+    pub directory: String,
     /// For a tool built with admission, what it was read to be: its version word and its sha256.
     pub read: Option<(String, String)>,
 }
@@ -276,6 +278,7 @@ fn compare(row: &LockedTool, path: String) -> Result<Resolved, ToolRefusal> {
         return Ok(Resolved {
             row: *row,
             path,
+            directory: String::new(),
             read: Some((version, sha256)),
         });
     }
@@ -285,6 +288,7 @@ fn compare(row: &LockedTool, path: String) -> Result<Resolved, ToolRefusal> {
     Ok(Resolved {
         row: *row,
         path,
+        directory: String::new(),
         read: None,
     })
 }
@@ -295,22 +299,22 @@ pub fn compare_with_path() -> Result<Vec<Resolved>, ToolRefusal> {
     let rows = LOCK.iter().filter(|row| row.used_by == UsedBy::Admission);
     let mut resolved: Vec<Resolved> = rows
         .map(|row| {
-            let path = find_on_path(&program_of(row)).ok_or(ToolRefusal::NotOnPath { tool: row.name })?;
-            compare(row, path)
+            let (directory, path) = find_on_path(&program_of(row)).ok_or(ToolRefusal::NotOnPath { tool: row.name })?;
+            let mut found = compare(row, path)?;
+            found.directory = directory;
+            Ok(found)
         })
         .collect::<Result<_, _>>()?;
     let verus = resolved
         .iter()
         .find(|one| one.row.name == "verus")
-        .map(|one| one.path.clone());
+        .map(|one| one.directory.clone());
     for row in LOCK {
         if let UsedBy::BesideVerus(file) = row.used_by {
-            let beside = verus
-                .as_deref()
-                .and_then(|path| path.rsplit_once('/'))
-                .map(|(directory, _)| directory);
-            let beside = beside.ok_or(ToolRefusal::NotOnPath { tool: row.name })?;
-            resolved.push(compare(row, format!("{beside}/{file}"))?);
+            let beside = verus.clone().ok_or(ToolRefusal::NotOnPath { tool: row.name })?;
+            let mut found = compare(row, format!("{beside}/{file}"))?;
+            found.directory = beside;
+            resolved.push(found);
         }
     }
     Ok(resolved)

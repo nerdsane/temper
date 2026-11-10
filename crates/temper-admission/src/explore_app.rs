@@ -41,7 +41,7 @@ use temper_io::shared::{Once, Shared};
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, OutcomePaths, Sources};
-use temper_ir::kinds::expr::{BinaryOp, Expr, ManyOp};
+use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::limits::{Bytes, DepthLeft, RECURSION, WORKING_A_SEARCH_KEEPS, WORKING_SHARDS};
@@ -55,7 +55,7 @@ use temper_step::explore::{
 use temper_step::integers;
 use temper_step::interpret::{
     Planned, Refusal, Tables, actions_it_sends_to, actions_it_sends_to_input, compared_literals, reads_commit_time,
-    records_it_takes, tables_gone_through,
+    records_it_takes, set_members, tables_gone_through,
 };
 use temper_step::one_move::{ActorRecords, Move, Moved, StepOutcome, TransitionTable, rule_reads_true, step};
 use temper_step::rule_checks::Reads;
@@ -845,24 +845,10 @@ impl Compared {
             .iter()
             .flat_map(|action| &action.guard)
             .map(|require| &require.condition);
-        let mut pending: Vec<&Expr> = guards.chain(app.rules.iter().flat_map(rule_exprs)).collect();
-        while let Some(current) = pending.pop() {
-            if let Expr::Binary(BinaryOp::Contains, members, _) = current {
-                if let Expr::Literal(Value::Set(items)) = members.as_ref() {
-                    items.iter().for_each(|item| compared.note(item));
-                }
-                if let Expr::Literal(Value::List(items)) = members.as_ref() {
-                    items.iter().for_each(|item| compared.note(item));
-                }
-                if let Expr::Many(ManyOp::MakeSet | ManyOp::MakeList, items) = members.as_ref() {
-                    for item in items {
-                        if let Expr::Literal(value) = item {
-                            compared.note(value);
-                        }
-                    }
-                }
+        for expr in guards.chain(app.rules.iter().flat_map(rule_exprs)) {
+            for member in set_members(expr) {
+                compared.note(member);
             }
-            pending.extend(current.parts());
         }
         compared.settle();
         compared
