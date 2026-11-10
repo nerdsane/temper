@@ -19,7 +19,7 @@
 //! keeps beside its verdicts.
 
 use core::fmt;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::string::ToString;
 
 use temper_check::checker::text::{read_question, read_sexps};
@@ -255,6 +255,8 @@ struct Prover<'a> {
     app: Spent,
     asked: u64,
     reused: u64,
+    /// The keys it looked a stored proof up under, so that one proved on its own can tell what an earlier one stored.
+    looked_up: Vec<String>,
 }
 
 /// A stored proof the checker must accept again, for a question of this app.
@@ -445,6 +447,7 @@ impl Prover<'_> {
         };
         // A stored proof the checker no longer accepts is as good as none.
         let key = ProofStore::key(self.checker, &hash);
+        self.looked_up.push(key.clone());
         if let Some(stored) = self.store.proofs.get(&key).cloned() {
             let (cvc5_left, cvc5_kind) = self.cvc5_left();
             if stored.cvc5 > cvc5_left {
@@ -529,8 +532,36 @@ pub fn prove_app(
     budget: &ProofBudget,
     store: &mut ProofStore,
 ) -> Result<AppProof, SolverFailure> {
+    prove_app_on(tools, rules, budget, store, false)
+}
+
+/// `prove_app`, with each rule first proved on its own, side by side on this machine's threads (`temper_io::at_once`), from what
+/// the store held, when `side_by_side` says so. Then each is
+/// taken in the app's order, as `prove_app` takes them: one whose share of what was left of the app's budgets was still all
+/// a rule may spend, and that looked up no proof the store held or a rule before it stored, asked and was told just what it
+/// would have been, so it keeps what it found. Any other is proved again, in its place. So each verdict is the one `prove_app`
+/// gives on one thread.
+pub fn prove_app_on(
+    tools: &Tools,
+    rules: &[RuleQuestions],
+    budget: &ProofBudget,
+    store: &mut ProofStore,
+    side_by_side: bool,
+) -> Result<AppProof, SolverFailure> {
     let checker = ThisChecker::worked_out();
     let rechecked = recheck_stored(rules, store, budget, checker);
+    let ahead = if side_by_side {
+        let alone = Alone {
+            tools,
+            budget,
+            snapshot: store,
+            checker,
+        };
+        at_once(rules, |rule| alone.prove(rule))
+    } else {
+        Vec::new()
+    };
+    let snapshot = store.clone();
     let mut prover = Prover {
         tools,
         budget,
@@ -541,15 +572,117 @@ pub fn prove_app(
         app: Spent::default(),
         asked: 0,
         reused: 0,
+        looked_up: Vec::new(),
     };
+    let mut stored_since: BTreeSet<String> = BTreeSet::new();
     let mut proved = Vec::new();
+    let mut ahead = ahead.into_iter();
     for rule in rules {
-        prover.rule = Spent::default();
+        let room = |per_app: Count, per_rule: Count, before: u64| per_app.0.saturating_sub(before) >= per_rule.0;
+        let fits = room(budget.cvc5_per_app, budget.cvc5_per_rule, prover.app.cvc5)
+            && room(budget.z3_per_app, budget.z3_per_rule, prover.app.z3)
+            && room(budget.steps_per_app, budget.steps_per_rule, prover.app.steps);
+        let kept = match ahead.next() {
+            Some(Ok(one))
+                if fits
+                    && one
+                        .looked_up
+                        .iter()
+                        .all(|key| !stored_since.contains(key) && !snapshot.proofs.contains_key(key)) =>
+            {
+                Some(one)
+            }
+            Some(_) | None => None,
+        };
+        if let Some(one) = kept {
+            prover.app = Spent {
+                cvc5: prover.app.cvc5.saturating_add(one.proof.spent.cvc5),
+                z3: prover.app.z3.saturating_add(one.proof.spent.z3),
+                steps: prover.app.steps.saturating_add(one.proof.spent.steps),
+            };
+            prover.asked = prover.asked.saturating_add(one.asked);
+            prover.reused = prover.reused.saturating_add(one.reused);
+            for (key, stored) in one.stored {
+                stored_since.insert(key.clone());
+                prover.store.proofs.insert(key, stored);
+            }
+            proved.push(one.proof);
+        } else {
+            let before: BTreeSet<String> = prover.store.proofs.keys().cloned().collect();
+            proved.push(prover.prove_rule(rule)?);
+            for key in prover.store.proofs.keys() {
+                if !before.contains(key) {
+                    stored_since.insert(key.clone());
+                }
+            }
+        }
+    }
+    Ok(AppProof {
+        rules: proved,
+        spent: prover.app,
+        asked: prover.asked,
+        reused: prover.reused,
+    })
+}
+
+/// One rule proved on its own, from what the store held, with what it stored and looked up.
+struct ProvedAlone {
+    proof: RuleProof,
+    asked: u64,
+    reused: u64,
+    looked_up: Vec<String>,
+    stored: Vec<(String, Stored)>,
+}
+
+/// Each rule of an app, proved on its own.
+struct Alone<'a> {
+    tools: &'a Tools,
+    budget: &'a ProofBudget,
+    snapshot: &'a ProofStore,
+    checker: ThisChecker,
+}
+
+impl Alone<'_> {
+    fn prove(&self, rule: &RuleQuestions) -> Result<ProvedAlone, SolverFailure> {
+        let mut store = self.snapshot.clone();
+        let mut prover = Prover {
+            tools: self.tools,
+            budget: self.budget,
+            store: &mut store,
+            checker: self.checker,
+            rechecked: BTreeMap::new(),
+            rule: Spent::default(),
+            app: Spent::default(),
+            asked: 0,
+            reused: 0,
+            looked_up: Vec::new(),
+        };
+        let proof = prover.prove_rule(rule)?;
+        let (asked, reused, looked_up) = (prover.asked, prover.reused, prover.looked_up);
+        let stored = store
+            .proofs
+            .into_iter()
+            .filter(|(key, _)| !self.snapshot.proofs.contains_key(key))
+            .collect();
+        Ok(ProvedAlone {
+            proof,
+            asked,
+            reused,
+            looked_up,
+            stored,
+        })
+    }
+}
+
+impl Prover<'_> {
+    /// One rule's questions, in order, under what is left of its budget and the app's.
+    fn prove_rule(&mut self, rule: &RuleQuestions) -> Result<RuleProof, SolverFailure> {
+        self.rule = Spent::default();
         let mut outcome = ProofOutcome::NotTried;
         let mut ran_out = None;
         let mut refused = None;
         for question in &rule.questions {
-            match prover.question(question)? {
+            match self.question(question)? {
                 QuestionEnd::Outcome(accepted @ ProofOutcome::Accepted(_)) => outcome = accepted,
                 QuestionEnd::Outcome(other) => {
                     outcome = other;
@@ -567,18 +700,12 @@ pub fn prove_app(
                 }
             }
         }
-        proved.push(RuleProof {
+        Ok(RuleProof {
             rule: rule.rule.clone(),
             outcome,
-            spent: prover.rule,
+            spent: self.rule,
             ran_out,
             refused,
-        });
+        })
     }
-    Ok(AppProof {
-        rules: proved,
-        spent: prover.app,
-        asked: prover.asked,
-        reused: prover.reused,
-    })
 }

@@ -43,15 +43,174 @@ pub struct Location {
 impl Location {
     /// The line and column of a byte offset.
     pub fn of(text: &str, offset: usize) -> Self {
-        let before = text.get(..offset).unwrap_or(text);
-        let line_start = before.rfind('\n').map_or(0, |newline| newline.saturating_add(1));
-        let on_this_line = before.get(line_start..).unwrap_or_default();
+        Self::at(text.as_bytes(), offset)
+    }
+}
+
+/*@ verus! { @*/
+
+/*@
+/// How many bytes from one place of the file to another are this one.
+pub open spec fn count_of(bytes: Seq<u8>, from: int, to: int, byte: u8) -> nat
+    decreases to - from,
+{
+    if to <= from {
+        0
+    } else {
+        count_of(bytes, from, to - 1, byte) + if bytes[to - 1] == byte { 1nat } else { 0nat }
+    }
+}
+
+/// A byte that starts a character: any but the `10xxxxxx` that go on with one.
+pub open spec fn starts_a_character(byte: u8) -> bool {
+    byte < 0x80 || byte >= 0xC0
+}
+
+/// How many characters start from one place of the file to another.
+pub open spec fn characters(bytes: Seq<u8>, from: int, to: int) -> nat
+    decreases to - from,
+{
+    if to <= from {
+        0
+    } else {
+        characters(bytes, from, to - 1) + if starts_a_character(bytes[to - 1]) { 1nat } else { 0nat }
+    }
+}
+
+/// Where the line holding this place starts: just past the last newline before it, or at the start of the file.
+pub open spec fn line_start(bytes: Seq<u8>, at: int) -> int
+    decreases at,
+{
+    if at <= 0 {
+        0
+    } else if bytes[at - 1] == b'\n' {
+        at
+    } else {
+        line_start(bytes, at - 1)
+    }
+}
+
+/// The place an offset names: itself, if it is in the file and no character goes on across it, and otherwise the
+/// file's end.
+pub open spec fn place_named(bytes: Seq<u8>, offset: int) -> int {
+    if offset == 0 || offset == bytes.len() || (0 < offset < bytes.len() && starts_a_character(bytes[offset])) {
+        offset
+    } else {
+        bytes.len() as int
+    }
+}
+
+/// One more, but never past what a `usize` holds.
+pub open spec fn and_one(count: nat) -> usize {
+    if count < usize::MAX { (count + 1) as usize } else { usize::MAX }
+}
+
+/// The line and column of a place of the file, both counted from 1: the newlines before it, and the characters on its
+/// line before it.
+pub open spec fn location_at(bytes: Seq<u8>, offset: int) -> Location {
+    let place = place_named(bytes, offset);
+    Location {
+        line: and_one(count_of(bytes, 0, place, b'\n')),
+        column: and_one(characters(bytes, line_start(bytes, place), place)),
+    }
+}
+
+proof fn count_is_at_most(bytes: Seq<u8>, from: int, to: int, byte: u8)
+    ensures
+        count_of(bytes, from, to, byte) <= if to <= from { 0 } else { to - from },
+    decreases to - from,
+{
+    if to > from {
+        count_is_at_most(bytes, from, to - 1, byte);
+    }
+}
+
+proof fn characters_are_at_most(bytes: Seq<u8>, from: int, to: int)
+    ensures
+        characters(bytes, from, to) <= if to <= from { 0 } else { to - from },
+    decreases to - from,
+{
+    if to > from {
+        characters_are_at_most(bytes, from, to - 1);
+    }
+}
+
+proof fn line_starts_before(bytes: Seq<u8>, at: int)
+    ensures
+        at >= 0 ==> 0 <= line_start(bytes, at) <= at,
+    decreases at,
+{
+    if at > 0 && bytes[at - 1] != b'\n' {
+        line_starts_before(bytes, at - 1);
+    }
+}
+@*/
+
+impl Location {
+    /// The line and column of a byte offset of the file with these bytes.
+    pub(crate) fn at(bytes: &[u8], offset: usize) -> Self /*@ named location @*/
+    /*@ ensures location == location_at(bytes@, offset as int), @*/ {
+        let length = bytes.len();
+        let on_a_character = match bytes.get(offset) {
+            Some(byte) => *byte < 0x80 || *byte >= 0xC0,
+            None => false,
+        };
+        let place = if offset == 0 || offset == length || on_a_character {
+            offset
+        } else {
+            length
+        };
+        /*@ proof { assert(place == place_named(bytes@, offset as int)); } @*/
+        let mut lines = 0_usize;
+        let mut start = 0_usize;
+        let mut at = 0_usize;
+        while at < place
+        /*@
+            invariant
+                at <= place <= bytes@.len(),
+                lines == count_of(bytes@, 0, at as int, b'\n'),
+                start == line_start(bytes@, at as int),
+            decreases place - at,
+        @*/
+        {
+            /*@ proof { count_is_at_most(bytes@, 0, at as int, b'\n'); } @*/
+            if bytes.get(at).copied() == Some(b'\n') {
+                lines = lines.wrapping_add(1);
+                start = at.wrapping_add(1);
+            }
+            at = at.wrapping_add(1);
+        }
+        /*@ proof { line_starts_before(bytes@, place as int); } @*/
+        let mut column = 0_usize;
+        let mut on = start;
+        while on < place
+        /*@
+            invariant
+                start <= on <= place <= bytes@.len(),
+                start == line_start(bytes@, place as int),
+                column == characters(bytes@, start as int, on as int),
+            decreases place - on,
+        @*/
+        {
+            /*@ proof { characters_are_at_most(bytes@, start as int, on as int); } @*/
+            let starts = match bytes.get(on) {
+                Some(byte) => *byte < 0x80 || *byte >= 0xC0,
+                None => false,
+            };
+            if starts {
+                column = column.wrapping_add(1);
+            }
+            on = on.wrapping_add(1);
+        }
+        /*@ proof { count_is_at_most(bytes@, 0, place as int, b'\n'); characters_are_at_most(bytes@, start as int, place as int); } @*/
         Self {
-            line: before.matches('\n').count().saturating_add(1),
-            column: on_this_line.chars().count().saturating_add(1),
+            line: lines.saturating_add(1),
+            column: column.saturating_add(1),
         }
     }
 }
+
+/*@ } @*/
 
 /*@ data { @*/
 
