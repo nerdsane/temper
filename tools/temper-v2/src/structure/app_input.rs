@@ -910,6 +910,27 @@ struct Body {
     statements: Vec<Statement>,
     /// The locals a branch reads.
     switches: BTreeSet<usize>,
+    /// Its blocks by number, each with its statements and where it goes on.
+    blocks: Vec<Block>,
+    /// The block its lines are being read into.
+    reading: usize,
+}
+
+/// One block of a body: the statements in it, as indexes into the body's, and where it goes on, with the local it
+/// branches on when it branches.
+#[derive(Default)]
+struct Block {
+    statements: Vec<usize>,
+    switch: Option<usize>,
+    next: Vec<(usize, Arm)>,
+}
+
+/// Which way out of a block this is: any way it ends, or the arm of a branch for this value, or for any other.
+#[derive(Clone, Copy, PartialEq)]
+enum Arm {
+    Any,
+    Value(u128),
+    Otherwise,
 }
 
 /// `target = value`, the value being a call or anything else.
@@ -1044,8 +1065,20 @@ fn closure_type(parameters: &str) -> Option<String> {
 
 /// What a line of a body says: `let mut _3: T;` or `_3 = ...;`. A place on the left writes to its local.
 fn read_line(body: &mut Body, line: &str) {
+    if let Some(number) = block_start(line) {
+        if body.blocks.len() <= number {
+            body.blocks.resize_with(number + 1, Block::default);
+        }
+        body.reading = number;
+        return;
+    }
     if let Some(branch) = line.strip_prefix("switchInt(") {
-        body.switches.extend(locals_in(branch.split(')').next().unwrap_or_default()));
+        let on = locals_in(branch.split(')').next().unwrap_or_default());
+        if let Some(block) = body.blocks.get_mut(body.reading) {
+            block.switch = on.first().copied();
+            block.next = successors(line);
+        }
+        body.switches.extend(on);
         return;
     }
     if let Some(declared) = line.strip_prefix("let ") {
@@ -1056,6 +1089,10 @@ fn read_line(body: &mut Body, line: &str) {
             body.types.insert(local, kind.trim_end_matches(';').to_string());
         }
         return;
+    }
+    let next = successors(line);
+    if let Some(block) = body.blocks.get_mut(body.reading).filter(|_| !next.is_empty()) {
+        block.next = next;
     }
     let Some((place, value)) = line.split_once(" = ") else {
         return;
@@ -1079,6 +1116,9 @@ fn read_line(body: &mut Body, line: &str) {
     } else {
         vec![locals_in(value)]
     };
+    if let Some(block) = body.blocks.get_mut(body.reading) {
+        block.statements.push(body.statements.len());
+    }
     body.statements.push(Statement {
         target,
         value: value.to_string(),
@@ -1087,6 +1127,34 @@ fn read_line(body: &mut Body, line: &str) {
         named,
         reaches: OnceCell::new(),
     });
+}
+
+/// The block a line opens, `bb3: {` or `bb7 (cleanup): {`.
+fn block_start(line: &str) -> Option<usize> {
+    let rest = line.strip_prefix("bb")?;
+    let digits = rest.find(|c: char| !c.is_ascii_digit())?;
+    let after = &rest[digits..];
+    (after == ": {" || after == " (cleanup): {").then(|| rest[..digits].parse().ok()).flatten()
+}
+
+/// Where a block's last line goes on: `goto -> bb3;`, `switchInt(move _4) -> [0: bb2, otherwise: bb3];`, or a call's
+/// or a drop's `-> [return: bb1, unwind: bb9]`. What unwinding runs drops and resumes, and splits nothing, so it is left
+/// out, and a block nothing reaches is read as reached on no way with its test held.
+fn successors(line: &str) -> Vec<(usize, Arm)> {
+    let Some((_, after)) = line.rsplit_once(" -> ") else { return Vec::new() };
+    let after = after.trim_end_matches(';');
+    let block = |text: &str| text.strip_prefix("bb")?.parse::<usize>().ok();
+    if let Some(to) = block(after) {
+        return vec![(to, Arm::Any)];
+    }
+    let Some(list) = after.strip_prefix('[').and_then(|list| list.strip_suffix(']')) else { return Vec::new() };
+    let arm = |label: &str| match label {
+        "otherwise" => Some(Arm::Otherwise),
+        "unwind" => None,
+        _ => Some(label.parse().map_or(Arm::Any, Arm::Value)),
+    };
+    let next = list.split(", ").filter_map(|item| item.split_once(": ")).filter_map(|(label, to)| Some((block(to)?, arm(label)?)));
+    next.collect()
 }
 
 /// The number in `_12`.
@@ -1505,8 +1573,10 @@ fn judge_functions(krate: &str, functions: &[Function], below: &[&str]) -> Vec<S
                 function.name
             ));
         }
+        let mut behind_their_test = splits_behind_their_test(function);
         for call in &function.calls {
             match call {
+                Callee::Path(path) if behind_its_test(path, &mut behind_their_test) => {}
                 Callee::Path(path) => {
                     found.extend(crash_in_a_call(path, functions).map(|what| format!("{}: {what}", function.name)));
                 }
@@ -2620,6 +2690,240 @@ fn names_function(path: &[String], function: &Function) -> bool {
 fn mir_target(root: &std::path::Path) -> std::path::PathBuf {
     let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), std::path::PathBuf::from);
     root.join(target).join("mir")
+}
+
+// ---- a split behind its test ----
+
+/// A split a body may make: of a `str` or a slice, at an index, as the MIR names the two places.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Split {
+    owner: &'static str,
+    whole: String,
+    index: String,
+}
+
+/// What a body knows at a point, of a split it may make there.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Known {
+    /// This local is true or false as the split can't panic: its `is_char_boundary` or its length test.
+    Test { local: usize, split: Split, when: bool },
+    /// This local holds this slice's length.
+    Length { local: usize, slice: String },
+    /// The split can't panic here: the test held on every way here, and neither place changed since.
+    Holds(Split),
+}
+
+impl Known {
+    /// The locals whose writing ends what this says.
+    fn locals(&self) -> Vec<usize> {
+        let split_locals = |split: &Split| locals_in(&split.whole).into_iter().chain(locals_in(&split.index));
+        match self {
+            Self::Test { local, split, .. } => std::iter::once(*local).chain(split_locals(split)).collect(),
+            Self::Length { local, slice } => std::iter::once(*local).chain(locals_in(slice)).collect(),
+            Self::Holds(split) => split_locals(split).collect(),
+        }
+    }
+}
+
+/// The places a call's arguments name, `copy` or `move` left off: `split_at(copy _1, copy _2)` is `_1` and `_2`.
+fn arguments(value: &str) -> Vec<String> {
+    let open = opening_paren(value).map_or(0, |at| at + 1);
+    let close = value.rfind(") -> ").or_else(|| value.rfind(')')).unwrap_or(value.len());
+    let mut rest = value.get(open..close).unwrap_or_default();
+    let mut found = Vec::new();
+    while !rest.is_empty() {
+        let end = at_top_level(rest, ", ").unwrap_or(rest.len());
+        let argument = rest[..end].trim();
+        let argument = argument.strip_prefix("copy ").or_else(|| argument.strip_prefix("move ")).unwrap_or(argument);
+        found.push(argument.to_string());
+        rest = rest.get(end + ", ".len()..).unwrap_or_default();
+    }
+    found
+}
+
+/// The `str` or slice method a call is, by its path: `core::str::<impl str>::split_at` is `("str", "split_at")`.
+fn std_method(statement: &Statement) -> Option<(&'static str, &str)> {
+    let Some(Callee::Path(path)) = &statement.call else { return None };
+    let [.., owner, method] = &path[..] else { return None };
+    let owner = match owner.as_str() {
+        "str" => "str",
+        "slice" => "slice",
+        _ => return None,
+    };
+    Some((owner, method.as_str()))
+}
+
+/// What one statement adds to what is known before it, past what writing its target ends.
+fn learned(statement: &Statement, known: &BTreeSet<Known>) -> Option<Known> {
+    let target = statement.target;
+    let named = arguments(&statement.value);
+    let made = match std_method(statement) {
+        Some(("str", "is_char_boundary")) => {
+            let [whole, index] = &named[..] else { return None };
+            let split = Split { owner: "str", whole: whole.clone(), index: index.clone() };
+            Known::Test { local: target, split, when: true }
+        }
+        Some(("slice", "len")) => {
+            let [slice] = &named[..] else { return None };
+            Known::Length { local: target, slice: slice.clone() }
+        }
+        _ => {
+            let value = statement.value.trim_end_matches(';');
+            // A test's or a length's local copied to another says the same there.
+            let copied = value.strip_prefix("copy ").or_else(|| value.strip_prefix("move ")).and_then(local_number);
+            if let Some(from) = copied.filter(|_| statement.call.is_none()) {
+                let made = known.iter().find_map(|fact| match fact {
+                    Known::Test { local, split, when } if *local == from => {
+                        Some(Known::Test { local: target, split: split.clone(), when: *when })
+                    }
+                    Known::Length { local, slice } if *local == from => Some(Known::Length { local: target, slice: slice.clone() }),
+                    Known::Test { .. } | Known::Length { .. } | Known::Holds(_) => None,
+                })?;
+                return (!made.locals()[1..].contains(&target)).then_some(made);
+            }
+            let (operator, rest) = value.split_once('(')?;
+            let inside = rest.strip_suffix(')')?;
+            let operands: Vec<String> = arguments(&format!("({inside})"));
+            let local_of = |operand: &str| local_number(operand).filter(|_| statement.call.is_none());
+            match (operator, &operands[..]) {
+                // What a slice's length reads as, where the compiler writes `len` out.
+                ("PtrMetadata", [slice]) if statement.call.is_none() => Known::Length { local: target, slice: slice.clone() },
+                ("Not", [operand]) => {
+                    let of = local_of(operand)?;
+                    known.iter().find_map(|fact| match fact {
+                        Known::Test { local, split, when } if *local == of => {
+                            Some(Known::Test { local: target, split: split.clone(), when: !when })
+                        }
+                        Known::Test { .. } | Known::Length { .. } | Known::Holds(_) => None,
+                    })?
+                }
+                // The index on the left fits when it is at most the length; on the right, when the length is at least it.
+                ("Le" | "Lt" | "Ge" | "Gt", [left, right]) => known.iter().find_map(|fact| {
+                    let Known::Length { local, slice } = fact else { return None };
+                    let length = format!("_{local}");
+                    let (index, when) = match operator {
+                        "Le" | "Lt" if *right == length => (left, true),
+                        "Ge" | "Gt" if *right == length => (left, false),
+                        "Ge" | "Gt" if *left == length => (right, true),
+                        "Le" | "Lt" if *left == length => (right, false),
+                        _ => return None,
+                    };
+                    let split = Split { owner: "slice", whole: slice.clone(), index: index.clone() };
+                    Some(Known::Test { local: target, split, when })
+                })?,
+                _ => return None,
+            }
+        }
+    };
+    // A test of a place its own result overwrites says nothing of it.
+    (!made.locals()[1..].contains(&target)).then_some(made)
+}
+
+/// What writing this statement's target, or lending out a place to be written, leaves of what was known, with what
+/// the statement itself adds.
+fn step(known: &mut BTreeSet<Known>, statement: &Statement) {
+    let made = learned(statement, known);
+    let mut written = vec![statement.target];
+    if statement.value.contains("&mut ") || statement.value.contains("&raw ") {
+        written.extend(locals_in(&statement.value));
+    }
+    known.retain(|fact| !fact.locals().iter().any(|local| written.contains(local)));
+    known.extend(made);
+}
+
+/// What is known as each block of a body starts, on every way to it from the body's start: `None` for a block no way
+/// reaches. A test's local branched on gives the arm where it holds a split that can't panic.
+fn known_at_each_block(body: &Body) -> Vec<Option<BTreeSet<Known>>> {
+    let mut known: Vec<Option<BTreeSet<Known>>> = vec![None; body.blocks.len()];
+    if known.is_empty() {
+        return known;
+    }
+    known[0] = Some(BTreeSet::new());
+    let mut pending = vec![0];
+    while let Some(at) = pending.pop() {
+        let block = &body.blocks[at];
+        let mut facts = known[at].clone().unwrap_or_default();
+        for &index in &block.statements {
+            step(&mut facts, &body.statements[index]);
+        }
+        let values: Vec<u128> = block.next.iter().filter_map(|(_, arm)| if let Arm::Value(value) = arm { Some(*value) } else { None }).collect();
+        for (to, arm) in &block.next {
+            // Which truth of the local it branches on this way out is taken on.
+            let truth = match arm {
+                Arm::Value(0) => Some(false),
+                Arm::Value(1) => Some(true),
+                Arm::Otherwise if values == [0] => Some(true),
+                Arm::Otherwise if values == [1] => Some(false),
+                Arm::Any | Arm::Value(_) | Arm::Otherwise => None,
+            };
+            let mut out = facts.clone();
+            if let (Some(on), Some(truth)) = (block.switch, truth) {
+                let holds = facts.iter().filter_map(|fact| match fact {
+                    Known::Test { local, split, when } if *local == on && *when == truth => Some(Known::Holds(split.clone())),
+                    Known::Test { .. } | Known::Length { .. } | Known::Holds(_) => None,
+                });
+                out.extend(holds);
+            }
+            let Some(slot) = known.get_mut(*to) else { continue };
+            let changed = match slot {
+                None => {
+                    *slot = Some(out);
+                    true
+                }
+                Some(before) => {
+                    let kept: BTreeSet<Known> = before.intersection(&out).cloned().collect();
+                    let changed = kept.len() != before.len();
+                    *before = kept;
+                    changed
+                }
+            };
+            if changed {
+                pending.push(*to);
+            }
+        }
+    }
+    known
+}
+
+/// How many of a function's splits of each kind, `str` or slice, can't panic (Sesh's decision 164 (m)): each made
+/// where, on every way to it, the function's test of that same whole at that same index held, neither place written or
+/// lent out to be written since, so that the function returned before it unless the test held, in a function Verus
+/// proves. A split anywhere else is still read as one that can panic.
+fn splits_behind_their_test(function: &Function) -> BTreeMap<&'static str, usize> {
+    let mut counted = BTreeMap::new();
+    if !function.proved.by_verus {
+        return counted;
+    }
+    for body in &function.bodies {
+        for (block, known) in body.blocks.iter().zip(known_at_each_block(body)) {
+            let Some(mut known) = known else { continue };
+            for &at in &block.statements {
+                let statement = &body.statements[at];
+                let named = arguments(&statement.value);
+                if let Some((owner, "split_at")) = std_method(statement)
+                    && let [whole, index] = &named[..]
+                    && known.contains(&Known::Holds(Split { owner, whole: whole.clone(), index: index.clone() }))
+                {
+                    *counted.entry(owner).or_insert(0) += 1;
+                }
+                step(&mut known, statement);
+            }
+        }
+    }
+    counted
+}
+
+/// Takes one of the splits a function makes behind their test, if this call is a split of that kind and one is left.
+fn behind_its_test(path: &[String], left: &mut BTreeMap<&'static str, usize>) -> bool {
+    let [.., owner, method] = path else { return false };
+    let left = left.get_mut(owner.as_str()).filter(|_| method == "split_at");
+    match left {
+        Some(count) if *count > 0 => {
+            *count -= 1;
+            true
+        }
+        Some(_) | None => false,
+    }
 }
 
 // ---- what Verus proves, as the tree says ----
