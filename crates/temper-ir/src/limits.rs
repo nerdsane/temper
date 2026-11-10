@@ -664,6 +664,20 @@ pub const BYTES_PER_EXPLORED_STATE: Limit<Bytes> = Limit::new(
     Reason::Spec("B-04: bytes per explored state below v1's 12.7 KB"),
 );
 
+/// The room a search's key for one tried move starts with, so that most keys write without growing.
+pub const MOVE_KEY_ROOM: Limit<Bytes> = Limit::new(
+    "bytes a search's key for one tried move starts with room for",
+    Bytes(96),
+    Reason::Resource("an action's place, a records number, an id and an input fit; a longer key grows"),
+);
+
+/// The room a part of a search's state starts with as it is written, so that writing most parts grows them once at most.
+pub const PART_BYTES_ROOM: Limit<Bytes> = Limit::new(
+    "bytes a part of a search's state starts with room for as it is written",
+    Bytes(512),
+    Reason::Resource("most parts fit; what is kept is cut to fit after"),
+);
+
 /// How many things of one kind a search keeps of its own working before it forgets them and starts again: what it read,
 /// and what a rule or the step said. Forgetting one costs only the time to work it out again, so this is only what a
 /// search may hold of the machine it runs on.

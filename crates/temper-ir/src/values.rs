@@ -537,6 +537,11 @@ impl Text {
     pub fn as_str(&self) -> &str {
         core::str::from_utf8(&self.utf8).unwrap_or_default()
     }
+
+    /// Its bytes, the UTF-8 `as_str` reads, with no second check: for what writes them out as they are.
+    pub fn as_bytes(&self) -> &[u8] {
+        self.utf8.as_slice()
+    }
 }
 
 impl Deref for Text {
@@ -633,6 +638,11 @@ impl OpaqueId {
     /// Its text. `checks/48-typed-ids` refuses a string operation called on it in kernel code.
     pub fn as_str(&self) -> &str {
         self.0.as_str()
+    }
+
+    /// Its text's bytes, as `as_str` has them, for what writes an id out as it is.
+    pub fn as_bytes(&self) -> &[u8] {
+        self.0.as_bytes()
     }
 
     /// The one way in from text: not empty, within `crate::limits::RECORD_ID`, and with no control character.

@@ -1807,9 +1807,15 @@ impl<M: MakesMachine> Sim<M> {
             }
             // A scenario that says each listing fails drops each ask of it, the door's asks again too, and one that says
             // the next ask is dropped drops this listing's first. A request behind a cut from the bucket goes nowhere,
-            // so it is dropped once the cut lets it go, unless the bucket has answered it by then.
+            // so it is dropped once the cut lets it go, unless the bucket has answered it by then. A stalled node hears
+            // nothing of its requests until it runs again, a drop included, as the harness's own steps hold, so its ask
+            // is dropped once it does, and until then the bucket never gets it (`held_for_its_drop`).
             let drop = Step::Drop(id);
-            if (self.options.listings_fail || drop_one) && self.cluster.unanswered(id) && !self.crosses(&drop) {
+            if (self.options.listings_fail || drop_one)
+                && !self.cluster.paused(node)
+                && self.cluster.unanswered(id)
+                && !self.crosses(&drop)
+            {
                 drop_one = false;
                 self.take(drop, scenario)?;
                 continue;
@@ -2466,8 +2472,19 @@ impl<M: MakesMachine> Sim<M> {
             steps.extend(self.executor_steps(node));
         }
         steps.extend(self.cluster.net_steps());
-        steps.retain(|step| !self.crosses(step));
+        steps.retain(|step| !self.crosses(step) && !self.held_for_its_drop(step));
         steps
+    }
+    /// The bucket's taking of a door's ask that a scenario says is dropped on its way, while the ask's node is stalled:
+    /// the harness delivers nothing to a stalled node, a drop included, so the drop waits for the node to run again, and
+    /// the ask, lost on its way, never reaches the bucket meanwhile.
+    fn held_for_its_drop(&self, step: &Step) -> bool {
+        match step {
+            Step::Apply(id @ IoId::Door(_)) => {
+                self.options.listings_fail && self.cluster.paused(id.process().node) && self.cluster.unanswered(*id)
+            }
+            _ => false,
+        }
     }
     /// A node's executor steps. A start hook that waits for its app's pointer is not woken until its node has it, as a
     /// real waker does not fire, so a wait does not read as work to do.
