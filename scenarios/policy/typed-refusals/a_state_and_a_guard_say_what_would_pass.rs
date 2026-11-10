@@ -5,9 +5,12 @@
 //! would pass: the guard by its sentence and its one printed form, the statuses an earlier state could be in, the rule
 //! that would break, the key of the input that does not fit, what the request itself lacks. No decision helps any of
 //! these, so none says to ask. Each has its way through, and the scenario takes it, so a refusal's fields are enough to
-//! find the next move.
+//! find the next move. Then the refusals that no move of the ticket's can change (an `Open` of a ticket that is there,
+//! a `Pay` of one never opened, an action no one declared, an input its schema doesn't take) are asked again under the
+//! seed's faults, recovery included, and must read the same whenever they are answered.
 use super::desk::{
-    BOB, GUARD_SENTENCE, RULE, RULE_SENTENCE, Script, Served, could_not_start, int, name, one_node, person,
+    BOB, Drawn, GUARD_SENTENCE, RULE, RULE_SENTENCE, Script, Served, could_not_start, int, name, one_node, person,
+    read_request,
 };
 use crate::Ending;
 use temper_ir::kinds::Sentence;
@@ -157,13 +160,61 @@ fn the_request_says_so(run: &mut Script<Served>, ticket: &str) -> Result<(), Fai
     run.is(&told, &refused(RefusedBy::Request, WouldPass::TheRecordAsItStands))
 }
 
+/// What the record and the request say, asked again under the seed's faults: the ticket stays there, `never-opened`
+/// and `fresh` stay absent, since nothing drawn opens them, and what is declared doesn't change.
+fn under_the_seeds_faults(run: &mut Script<Served>, ticket: &str) -> Result<(), Failure> {
+    let bob = person(BOB);
+    let again = vec![("note", Value::Text("again".into())), ("amount", int(0))];
+    let unknown = vec![("note", Value::Text("n".into())), ("amount", int(0)), ("extra", int(1))];
+    let wrong = vec![("note", int(1)), ("amount", int(0))];
+    let input_of = |key: &str, problem| {
+        let refused_by = RefusedBy::Input {
+            action: name("Open"),
+            key: key.to_owned(),
+            problem,
+        };
+        refused(refused_by, WouldPass::InputItsSchemaTakes)
+    };
+    let asks = [
+        (
+            ticket,
+            "Open",
+            again,
+            refused(RefusedBy::Sources { action: name("Open") }, WouldPass::AnAbsentRecord),
+        ),
+        (
+            "never-opened",
+            "Pay",
+            vec![],
+            refused(RefusedBy::Sources { action: name("Pay") }, WouldPass::ARecordThatExists),
+        ),
+        (
+            ticket,
+            "Nope",
+            vec![],
+            refused(RefusedBy::Undeclared { action: name("Nope") }, WouldPass::Nothing),
+        ),
+        ("fresh", "Open", unknown, input_of("extra", InputProblem::Undeclared)),
+        ("fresh", "Open", wrong, input_of("note", InputProblem::WrongType)),
+    ];
+    let mut held = Vec::new();
+    for (on, action, input, wanted) in asks {
+        let told = run.refused(&bob, action, on, input.clone())?;
+        run.is(&told, &wanted)?;
+        held.push((run.drawn_move(&bob, action, on, input), wanted));
+    }
+    let read = Drawn::Read(ticket.to_owned(), read_request(&bob, ticket));
+    run.under_faults(held, vec![read])
+}
+
 fn script(run: &mut Script<Served>, ticket: &str) -> Result<(), Failure> {
     run.opened(ticket, 5)?;
     the_guard_says_so(run, ticket)?;
     the_state_says_so(run, ticket)?;
     the_record_says_so(run, ticket, "never-opened")?;
     the_rule_says_so(run, ticket)?;
-    the_request_says_so(run, ticket)
+    the_request_says_so(run, ticket)?;
+    under_the_seeds_faults(run, ticket)
 }
 
 pub fn run(seed: u64) -> Ending {
