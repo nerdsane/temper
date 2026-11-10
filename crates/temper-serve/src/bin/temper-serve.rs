@@ -3,7 +3,8 @@
 //! It starts as `temper-serve --node <number> --listen <address> --bucket-endpoint <url> --bucket <name>
 //! --bucket-keys <file> --data <directory> --root-key <file> --platform-issuer <file> --messaging <address>
 //! --node-authority <file> --node-certificate <file> --node-key <file>`, with `--stores <directory>`,
-//! `--vault-store <url>` and any number of `--app <app's key prefix> <bundle's hash> <verdicts directory>` if told.
+//! `--vault-store <url>`, `--egress-authorities <file>` and any number of `--app <app's key prefix> <bundle's hash>
+//! <verdicts directory>` if told.
 //!
 //! It decides nothing: [`temper_api`] says what a request asks, the node's actors say what comes of it, and a verdict
 //! only admission wrote says what this node loads and holds it (C-15), as the IR's canonical bytes, so nothing here reads
@@ -19,6 +20,7 @@ use std::sync::Arc;
 
 use temper_api::http::{Framing, frame, framed};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, Turn};
+use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
 use temper_egress::vault::Vault;
 use temper_host::door::{AtTheDoor, at_the_door};
@@ -135,6 +137,9 @@ struct Settings {
     /// The operator's store that holds the key table and the vault's sealed values. A node told of none keeps neither,
     /// and a write of a vault key reads as no answer.
     vault_store: Option<String>,
+    /// The one file of authorities, as PEM, whose certificates this node takes from an https address it calls. A node
+    /// told of none reaches no https address (decision 143, item 12).
+    egress_authorities: Option<String>,
     apps: Vec<NamedApp>,
     overdue_fires: Vec<StatedFires>,
 }
@@ -159,6 +164,7 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "--node-key" => settings.node_key = next("--node-key takes a file")?,
             "--stores" => settings.stores = Some(next("--stores takes a directory")?),
             "--vault-store" => settings.vault_store = Some(next("--vault-store takes a URL")?),
+            "--egress-authorities" => settings.egress_authorities = Some(next("--egress-authorities takes a file")?),
             "--app" => settings.apps.push(NamedApp {
                 prefix: next("--app takes the app's key prefix")?,
                 bundle: next("--app takes a bundle's hash")?,
@@ -190,7 +196,7 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
     ];
     if told.iter().any(|setting| setting.is_empty()) {
         return Err(WillNotServe::Usage(
-            "every flag but --app, --stores, --vault-store and --overdue-fires is needed",
+            "every flag but --app, --stores, --vault-store, --egress-authorities and --overdue-fires is needed",
         ));
     }
     let names_an_app = |stated: &StatedFires| settings.apps.iter().any(|app| app.prefix == stated.prefix);
@@ -710,8 +716,8 @@ fn may_seal(asked: &[u8]) -> bool {
 fn vault_of(
     settings: &Settings,
     seed: KeyBytes,
-    node: u64,
-    boot: u64,
+    (node, boot): (u64, u64),
+    trusted: &Authorities,
 ) -> Result<Option<Arc<Vault<RootKey>>>, WillNotServe> {
     let Some(store) = &settings.vault_store else {
         return Ok(None);
@@ -735,7 +741,8 @@ fn vault_of(
         }
         u64::from_be_bytes(drawn)
     });
-    let vault = Vault::new(Client::on_this_host(), store, table, draw)
+    let client = Client::on_this_host(trusted);
+    let vault = Vault::new(client, store, table, draw)
         .map_err(|_| WillNotServe::Malformed("--vault-store is no URL the one parse takes"))?;
     Ok(Some(Arc::new(vault)))
 }
@@ -911,7 +918,14 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     .map_err(|_| WillNotServe::Node)?;
     keep_the_pointers(&node)?;
     let boot = Node::<Hosted<PlatformMachine>>::now_ms();
-    let vault = vault_of(&settings, seed, node_number, boot)?;
+    // The authorities every https call of this node trusts, read once (decision 143, item 12).
+    let trusted = match &settings.egress_authorities {
+        Some(file) => Authorities::from_pem(&read("the egress authorities", file)?).map_err(|_| {
+            WillNotServe::Malformed("--egress-authorities holds a block that is no authority's certificate")
+        })?,
+        None => Authorities::none(),
+    };
+    let vault = vault_of(&settings, seed, (node_number, boot), &trusted)?;
     let shell = Shell {
         api,
         node,
@@ -940,7 +954,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         outside_work,
         app_of,
         host.deadline_clock(),
-        jitter,
+        (jitter, &trusted),
         hear_grants,
     )?;
     say(&format!("serve: listening on {}", settings.listen));
@@ -987,6 +1001,7 @@ mod outside {
     use std::sync::Arc;
     use std::task::Context;
 
+    use temper_egress::authorities::Authorities;
     use temper_egress::client::Client;
     use temper_egress::door::{EgressDoor, Outcome};
     use temper_egress::effects::{DoorCall, DoorCalling};
@@ -1014,6 +1029,8 @@ mod outside {
         node: ThisNode,
         doors: Vec<Door>,
         door: EgressDoor,
+        /// The authorities this node's https calls trust, as its operator named them.
+        trusted: Authorities,
         modules: ModulesHere,
         /// What makes each draw of jitter its own: a digest of the root key's file and this boot.
         seed: KeyBytes,
@@ -1021,10 +1038,11 @@ mod outside {
     }
 
     impl OnThisHost {
-        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, seed: KeyBytes) -> Self {
+        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (seed, trusted): (KeyBytes, &Authorities)) -> Self {
             Self {
                 node,
-                door: EgressDoor::new(Client::on_this_host(), doors, &[]),
+                door: EgressDoor::new(Client::on_this_host(trusted), doors, &[]),
+                trusted: trusted.clone(),
                 doors: doors.to_vec(),
                 modules,
                 seed,
@@ -1041,7 +1059,12 @@ mod outside {
 
     impl Clone for OnThisHost {
         fn clone(&self) -> Self {
-            Self::of(self.node.clone(), &self.doors, self.modules.clone(), self.drawn())
+            Self::of(
+                self.node.clone(),
+                &self.doors,
+                self.modules.clone(),
+                (self.drawn(), &self.trusted),
+            )
         }
     }
 
@@ -1120,14 +1143,15 @@ mod outside {
     }
 
     /// Starts this node's outside work: each app here, what says which app an actor is of, the clock its module calls'
-    /// deadlines count, a seed of jitter, and what else hears of each commit, since a node tells one reader. An app that
+    /// deadlines count, a seed of jitter with the authorities its https calls trust, and what else hears of each commit,
+    /// since a node tells one reader. An app that
     /// declares no destination and no module can ask nothing, so its commits cost nothing here.
     pub fn start(
         node: &ThisNode,
         apps: Vec<AppHeld>,
         app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
         clock: DeadlineClock,
-        seed: KeyBytes,
+        (seed, trusted): (KeyBytes, &Authorities),
         mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
     ) -> Result<(), WillNotServe> {
         // What each app's bundle declares of its doors is copied whole, and nothing here writes one (S-EVOLVE-08).
@@ -1148,7 +1172,7 @@ mod outside {
             .into_iter()
             .map(|(prefix, doors)| AppsWork {
                 control: format!("{prefix}{CONTROL_ACTOR}"),
-                work: NodeWork::new(OnThisHost::of(node.clone(), &doors, modules.clone(), seed)),
+                work: NodeWork::new(OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted))),
                 prefix,
             })
             .collect();
