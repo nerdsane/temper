@@ -225,12 +225,18 @@ async fn connect(&self, target: &Target, bounds: Bounds) -> Result<Box<dyn Strea
 }
 
 /// The TLS every `https` connection gets, before any byte of a request.
-async fn guarded(&self, stream: Box<dyn Stream>, host: &str, bounds: Bounds) -> Result<Box<dyn Stream>, ClientError> {
+async fn guarded(
+    &self,
+    stream: Box<dyn Stream>,
+    host: &str,
+    bounds: Bounds,
+) -> Result<Box<dyn Stream>, ClientError> {
     let Ok(settings) = &self.guard else {
         return Err(ClientError::NotConnected(NetError::Handshake));
     };
     let name = ServerName::try_from(host.to_owned()).map_err(|_| ClientError::NotConnected(NetError::Handshake))?;
-    let tls = UnbufferedClientConnection::new(Arc::new(settings.clone()), name).map_err(|error| ClientError::NotConnected(refused(&error)))?;
+    let tls = UnbufferedClientConnection::new(Arc::new(settings.clone()), name)
+        .map_err(|error| ClientError::NotConnected(refused(&error)))?;
     let mut guarded = Guarded {
         stream,
         tls,
