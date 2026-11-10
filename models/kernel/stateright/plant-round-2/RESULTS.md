@@ -42,6 +42,48 @@ S-LOG-10 (an entry leaves the log only behind a durable snapshot and the columna
 - **C-3. The load half of "compaction runs when an actor next loads, or by a wake-up" is unguarded.** `a-load-never-compacts` changes nothing a property reads, because `at_rest_nothing_outlasts_the_window_in_the_log` leaves loads out of what "at rest" waits for, so the wake-up alone keeps it. That is sound for an idle actor. It means a host that never compacts on a load passes; for a busy actor whose wake-up is late or lost, nothing bounds the log. If SPEC means the load trigger as a promise, the model needs a property such as "after a load, no entry both guards allow to go is still in the log". If it is only a cost, nothing is owed. For the lead to decide.
 - `next-wake-up-set-from-before-the-compaction` is explained: it can only set the next wake-up for an entry at or before the oldest left, so the wake-up comes early and finds nothing more; an early wake-up costs a wake-up, not a promise. Its sibling `next-wake-up-skips-the-oldest-left`, which sets it late, is caught.
 
+## board
+
+S-VERIFY-02, S-EVOLVE-03 and S-EVOLVE-10 on one node, S-CLUSTER-02's start and S-CLUSTER-01's one-node form: the pointer, the row handlers read on `ctx.board()`, the drain, an older life, the answer. The README's findings F-1 to F-4 are the author's and are not counted again. workspace-temper-v2-3, 10 November, 02:56 to 03:00 UTC, at `938ec8d04` (this branch's `61c7ebda0` plus `plants/board.py`). Each search on one thread, but `control-two-asks` and the two-deploys plant on four.
+
+| Plant | What it removes or weakens (SPEC row) | Size | Caught by (shortest steps) |
+|---|---|---|---|
+| `control` | nothing | `default` | holds, 7,699 states |
+| `control-restart` | nothing | `restart` | holds, 22,471 states |
+| `control-two-from-one-base` | nothing | `two-from-one-base` | holds, 24,274 states; the 4 witnesses the author's RESULTS lists as not reached there (it has no moves) are not reached |
+| `control-two-actors` | nothing, at a size the model has and no check runs | `two-actors` | holds, 10,369 states |
+| `control-two-asks` | nothing | `two-asks` | holds, 977,774 states |
+| `control-bounds-lifted-work` | lift a bound: two actors, two reads | `default` ACTORS=2 READS=2 | holds, 382,301 states |
+| `control-bounds-lifted-restarts` | lift a bound: two restarts, no plant | `restart` RESTARTS=2 | **fails with no plant:** `a_position_never_goes_back_along_an_actors_log` (30), `no_move_lands_under_old_rules_after_the_answer` (32). The model's, not the protocol's: finding B-1 |
+| `a-move-takes-its-bundle-at-landing` | reorder: the position read at the start, the bundle at landing (S-EVOLVE-10) | `default` | `each_move_runs_under_what_the_pointer_named` (22) |
+| `drain-counts-only-moves` | rule narrowed: the drain skips open reads (S-CLUSTER-01, S-POLICY-04) | `default` | `a_read_after_the_answer_is_under_the_new_rules` (24) |
+| `drain-ends-once-a-write-has-landed` | guard weakened: a handler leaves the drain once its write lands, before its reply (S-CLUSTER-01) | `default` | `a_read_after_the_answer_is_under_the_new_rules` (24) |
+| `drain-ends-at-the-reply-before-the-write-lands` | guard weakened: the drain takes a reply as the end with the write still on its way ("can still land") | `default` | `no_move_lands_under_old_rules_after_the_answer` (25), `a_read_after_the_answer_is_under_the_new_rules` (26) |
+| `answer-once-adopted-not-once-drained` | guard weakened: answered at adoption, before the drain passes (S-CLUSTER-01, S-EVOLVE-03) | `default` | `no_move_lands_under_old_rules_after_the_answer` (23), `a_read_after_the_answer_is_under_the_new_rules` (23) |
+| `a-deploys-signal-to-its-node-is-lost` | message dropped: the deploy handler's word to its node (S-EVOLVE-03) | `default` | `the_row_catches_up_with_no_one_asking` (18) |
+| `restart-loses-the-older-lifes-owner-records` | message dropped: a restart forgets which actors the old life held (S-CLUSTER-01's default) | `restart` | `no_move_lands_under_old_rules_after_the_answer` (27) |
+| `the-older-life-settles-at-a-claim-before-its-snapshot` | guard weakened: the old life's actor counts as settled once claimed, before its first snapshot | `restart` | `no_move_lands_under_old_rules_after_the_answer` (30) |
+| `a-handler-starts-before-its-actors-first-snapshot` | guard weakened: a handler starts on a claimed actor before its first snapshot (section 0, S-CLUSTER-02) | `restart` | `a_position_never_goes_back_along_an_actors_log` (27) |
+| `a-restart-keeps-the-older-lifes-row` | step taken out: the new life serves the old row without reading the pointer (S-CLUSTER-02) | `restart` | `the_row_catches_up_with_no_one_asking` (20) |
+| `writes-land-out-of-their-handlers-order` | reorder: an actor's writes land in any order (S-VERIFY-02) | `default` | `a_position_never_goes_back_along_an_actors_log` (24) |
+| `the-control-actor-serves-before-its-snapshot` | guard weakened: the control actor serves before its first snapshot (section 0, S-VERIFY-02) | `restart` | `the_pointer_moves_only_from_its_parent` (11), `the_row_catches_up_with_no_one_asking` (20) |
+| `a-move-replies-before-its-write-lands` | rule taken out: a reply before its write lands (S-LOG-02) | `restart` | NOT CAUGHT, explained (28,048 states) |
+| `the-node-takes-a-signal-while-an-ask-is-out` | guard weakened: with an ask out, the turn still takes a signal (S-EVOLVE-03) | `default` | NOT CAUGHT, explained (7,836 states) |
+| `the-node-takes-a-signal-while-an-ask-is-out-two-deploys` | the same | `two-deploys` | NOT CAUGHT, explained (202,245 states) |
+| `starts-wait-while-a-deploy-is-unanswered` | step added: no handler starts from a deploy's landing to its answer, a freeze (S-EVOLVE-03, S-VERIFY-02) | `default` | **NOT CAUGHT** (5,922 states) |
+| `variant-window-across-lives-restart` | not a plant: section 0's restore window kept across lives (B-1) | `restart` | holds, 22,899 states |
+| `variant-window-across-lives-two-restarts` | the same, at two restarts | `restart` RESTARTS=2 | holds, 125,867 states, every witness reached |
+| `variant-window-across-lives-two-restarts-without-the-window` | the same, with `a_restore_stops_at_the_first_snapshot` out | `restart` RESTARTS=2 | 4 properties fail (13 to 31), so the variant still needs the rule |
+
+**Findings.**
+
+- **B-1. Past one restart the model reports failures the host can't have.** With RESTARTS=2 and no plant, two properties fail. Life 0 leaves a write on the wire; life 1 stores its first snapshot of that actor; a second restart clears the per-life `Actor::snapshot` flag, so `LateLands` lands life 0's write in life 2. On section 0's host the restore takes the newest area that holds a snapshot, life 1's, so life 0's file is in no later restore. The variant in `plants/board.py` keeps, per actor and for the control actor, the newest life whose first snapshot is stored, and tags each late write with its life; it holds at two restarts with every witness reached, and still fails without the author's restore rule. So the fault is the model's bookkeeping, on the side of too many runs, not too few: nothing it holds is weakened, but a chain of two failures can't be checked with it, the same reach the barrier review found missing in `barrier-on-host`. The model needs that per-actor fact in place of the flag. In the same code, `Restart` with no tail overwrites `control.late` with `None`, which drops an older life's late control entry.
+- **B-2. "No gap" has no property.** S-EVOLVE-03: the barrier "stops no new move", and "reads and moves continue across the deploy with no gap"; S-VERIFY-02: the app "serves its old hash with no gap while admission runs and across the flip". A freeze, with no handler allowed to start from a deploy's landing to its answer, passes every property and keeps every witness: `a_move_commits_while_a_deploy_waits_for_its_answer` is reached by a move that started before the landing. The model needs a property that while a deploy is unanswered, `Start` stays enabled on any actor with its first snapshot stored, a row and budget left (read through `next_state`, as `at_rest` is), or at the least a witness that a handler starts after a deploy landed and before its answer.
+- `a-move-replies-before-its-write-lands` is explained: the handler leaves `open` at the reply and its write never lands, so nothing under old rules lands after the answer. "A reply only once its write is durable" is S-LOG-02, which `node-core`'s `every_ok_reply_is_durable` holds; the drain's half of the same mistake is caught (`drain-ends-at-the-reply-before-the-write-lands`).
+- `the-node-takes-a-signal-while-an-ask-is-out`, at both sizes, is explained: each ask keeps its own `from_before_a_hearing` (the F-2 fix), so what was heard wanted is kept, and taking turns while an ask is out is safe. It is the guard F-2 made unnecessary.
+
+Not run: the ties, `races`, any plant at `two-asks`, and plants at two restarts on the variant.
+
 ## How to run it
 
 On a workspace, from a checkout of this branch:
