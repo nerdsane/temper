@@ -220,6 +220,7 @@ fn run(out: &str, program: &str, modules: &str) -> Result<String, String> {
         published: vec![],
         stored: Some(stored.as_slice().to_vec()),
         modules: named,
+        review: temper_ir::verdict_record::ModuleReviews::default(),
     };
     let text = record.text().map_err(|why| format!("no text: {why:?}"))?;
     let file = format!("{place}/{}", record.key.file_name());
