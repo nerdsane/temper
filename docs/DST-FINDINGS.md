@@ -928,7 +928,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Fixed:** 8488b837, on main at 14b6cb57. The start and grants turns read the cluster's clock until ebd168ea1, which hands them their node's, as `Node::now_ms` is on a real node: red at 9e9fa2a67, `a_node_asks_its_grants_again_by_its_own_clock` seeds 0 to 3, a node that asked its grants again after the wait passed on the cluster's clock and before it did on its own.
 
 
-## 110. A send from an actor named by its id alone went to its receiver's id alone, a path no node takes
+## 129. A send from an actor named by its id alone went to its receiver's id alone, a path no node takes
 
 - **Scenario:** none red yet. `two_quint_types_sharing_an_id_stay_two_records` (lang-146) passes without the fix, since its tour is asked as the door names it, `Tour-x`; the red that catches it, a bare-named message to an id two types share, is a scenario writer's to add.
 - **Found at:** reading `name_to_send_to` in `crates/temper-kernel/src/claims.rs` while writing that scenario (lang-146), and building the make (lang-code). Not by a DST run.

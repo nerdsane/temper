@@ -552,7 +552,7 @@ pub(crate) fn is_actor_of(me: &str, app: &App, record: &Name, id: &OpaqueId) -> 
 
 /// The bare name a send reaches this record's actor by: what the door names for its type and id, as a node is asked,
 /// whoever sends it, so two types sharing an id stay two records, each in an actor of its own (decision 146, DST-FINDINGS
-/// part 2). A registry actor is the kernel's, under its one name.
+/// 129). A registry actor is the kernel's, under its one name.
 pub(crate) fn name_to_send_to(app: &App, record: &Name, id: &OpaqueId) -> String {
     if names_a_registry(app, id) {
         return String::from(actor_of_record(app, record, id).as_str());
