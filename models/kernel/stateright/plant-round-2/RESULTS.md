@@ -84,6 +84,45 @@ S-VERIFY-02, S-EVOLVE-03 and S-EVOLVE-10 on one node, S-CLUSTER-02's start and S
 
 Not run: the ties, `races`, any plant at `two-asks`, and plants at two restarts on the variant.
 
+## grants
+
+S-POLICY-03, 04, 05, 09, 10 and 11 as entries of the control actor's log: who may change the owners and give a role, what an approval is bound to, who may approve, what a node may decide under. workspace-temper-v2-4, 10 November, 02:57 to 03:02 UTC, at `fb39f6bd9` (this branch's `61c7ebda0` plus `plants/grants.py`). Each search on one thread, but `control-long` and `control-lease-bounds-lifted` on four. Each control's state count is the author's. A row marked `+probe` is the same plant with one property added in the scratch copy: the property SPEC's words ask for, offered as a proposal, not a change to the model. Witnesses the author's RESULTS lists as not reached at a size are not reached there; no other witness moved but where a row says so.
+
+| Plant | What it removes or weakens (SPEC row) | Size | Caught by (shortest steps) |
+|---|---|---|---|
+| `control`, `control-two-versions`, `control-lost-tail`, `control-adoption`, `control-lease` | nothing | each named | holds: 32,187, 44,213, 200, 1,622 and 7,688 states |
+| `control-long` | lift a bound: four entries at the door | `long` | holds, 873,559 states |
+| `control-lease-bounds-lifted` | lift a bound: three changes, both leases lapse, a lost tail | `lease` ENTRIES=3 LEASES_LOST=2 TAILS_LOST=1 | holds, 289,814 states |
+| `last-owner-counted-with-the-erased` | guard weakened: the last-owner guard counts an erased owner's row (S-POLICY-09) | `default` | **NOT CAUGHT** (32,203 states); `+probe`: `probe_no_move_takes_the_last_live_owner` (6) |
+| `a-member-deploys` | guard weakened: a member with no owner grant moves the served version (S-POLICY-05, S-POLICY-10) | `default` | **NOT CAUGHT** (35,473 states); `+probe`: `probe_each_deploy_was_an_owners` (2) |
+| `a-member-makes-a-link` | guard weakened: a member makes an anyone-with-the-link grant (S-POLICY-11, S-POLICY-03) | `default` | **NOT CAUGHT** (35,641 states); `+probe`: `probe_each_link_change_was_an_owners` (2) |
+| `a-member-takes-a-role` | guard weakened: a member revokes another person's role (S-POLICY-03, 04) | `default` | **NOT CAUGHT** (32,637 states); `+probe`: `probe_each_role_taken_was_by_an_owner` (4) |
+| `the-approver-is-never-called` | message dropped: the approver is never called, and its answers still commit (S-POLICY-10) | `default` | **NOT CAUGHT** (13,979 states); `+probe` (4), and the probe fails with no plant in too (4) |
+| `approval-bound-to-the-content-at-its-ask` | an approval checked against what was live at the ask, not at the answer (S-POLICY-05's planted defect) | `two-versions` | `each_approval_took_effect_on_what_it_was_shown` (6) |
+| `platform-records-an-owner-beside-one-live-owner` | bound off by one: the platform records an owner while one live owner remains (S-POLICY-09, S-AUTH-03) | `default` | `each_change_of_owners_was_a_current_owners` (2) |
+| `an-erased-owner-still-acts` | guard weakened: the door lets an erased owner's pseudonym act (S-POLICY-09) | `default` | `each_change_of_owners_was_a_current_owners` (4), and four more (4 to 6) |
+| `a-lost-change-stays-in-the-doors-view` | message dropped: a lost commit stays in the door's memory (S-POLICY-04's planted defect, L2-105) | `default` TAILS_LOST=1 | `each_change_of_owners_was_a_current_owners` (4), and five more (4 to 6) |
+| `fold-forgets-a-revocation` | the shared fold keeps a revoked role (S-POLICY-04's projection) | `default` | NOT CAUGHT, explained |
+| `answer-counts-a-read-served-not-heard` | reorder: the barrier counts a read once served, before the node adopted it (S-POLICY-04, S-CLUSTER-01) | `adoption` | `no_node_decides_under_what_an_answered_change_replaced` (5) |
+| `renew-before-adopting-the-read-on-its-way` | reorder: a lapsed node renews before it adopts its caught-up read (S-POLICY-04) | `lease` | `no_node_decides_under_what_an_answered_change_replaced` (8) |
+| `renew-one-change-behind` | bound off by one: renews one change behind the log (S-POLICY-04, S-CLUSTER-01) | `lease` | `no_node_decides_under_what_an_answered_change_replaced` (7) |
+| `renew-caught-up-to-what-is-answered` | guard weakened: renews once every answered change is adopted, not every committed one (S-POLICY-04's words) | `lease` ENTRIES=3 | NOT CAUGHT, explained (58,724 states) |
+| `hear-renews-a-lost-lease` | the author's early draft, put back: any reply heard renews a lapsed lease (S-CLUSTER-01) | `lease` | `no_node_decides_under_what_an_answered_change_replaced` (8) |
+| `the-barrier-never-answers` | step taken out: no change is ever answered (S-POLICY-04) | `lease` | no property fails; only the witness `a_change_is_answered_with_a_node_behind_it_lost` goes unreached. Explained below, and it is G-6 |
+
+**Findings.**
+
+- **G-1. An approver's answer commits with no call to the approver, in the model as it stands.** With no plant, the probe `each_approver_answer_follows_its_call` fails in 4 steps: an ask, it lands, then `ByApprover { decision: 0 }` and it lands, with no `AskApprover` before it. The model proposes `ByApprover` for any decision at any time. S-POLICY-10: a request "first goes to the app's approver", and "the answer is journaled under the approver's version and the input hash". The model needs a guard on the step, `ByApprover { decision }` only for a decision in `approver_asked`, and that property.
+- **G-2. The last live owner can be taken once any owner has been erased.** First gives ownership to Second, First is erased, Second takes Second's own ownership: 6 steps with the guard counting an erased owner's row, and nothing fails, because `a_live_app_has_an_owner_unless_its_last_was_erased` excuses any `Erased` entry in the log, not only the erasure that left no live owner. S-POLICY-09: a change "never removes the last owner". The property should excuse only an erasure of the last live owner, or a property per `TakeOwner` should say that before it `from` was not a live owner or two were live.
+- **G-3. Nothing reads who moved the served version.** A member's deploy passes. S-POLICY-05: a change "takes effect only as a committed grant or the approved change"; S-POLICY-10: the standing policy changes "only by an owner's move". The model needs `each_deploy_was_an_owners`. Decision 134 (an agent acting for a person holds that person's grants at the policy door) widens who counts here, and the model's door still refuses an agent: the property should be written to that reading.
+- **G-4. Nothing reads who made a link grant.** A member's link passes. S-POLICY-11: "a move that policy allows makes such a grant"; S-POLICY-03: no principal gives "a grant that policy does not allow". `no_one_gave_what_they_may_not_give` reads only `GiveRole`; it should read `GiveLink` too.
+- **G-5 (minor). Nothing reads who revoked a role.** Taking a role away raises no one, so S-POLICY-03's proof doesn't need it, but it is still a grant change that must be "a move that policy allows" (S-POLICY-03, 04). The same property, extended to `TakeRole` and `TakeLink`.
+- **G-6 (minor). Nothing says a change is ever answered.** That is `barrier-on-host`'s "each change is answered", and here a stuck barrier shows only as one witness unreached at `lease`; at `adoption` that witness is unreached anyway, so a stuck barrier there shows nothing. A witness per size that some change is answered, or a cycles check as `barrier-on-host` runs, would read it.
+- `fold-forgets-a-revocation` is explained: the door and the properties share `fold`, so a mistake in the projection is invisible to the model, as its README says. `models/grants-tie`, which reads `grants_in` back against the code, is what would catch it (not run here).
+- `renew-caught-up-to-what-is-answered` is explained: a renewed node behind a committed but unanswered change holds that change's answer back, since `may_answer` waits for it, so "applies to every move and read decided after it is answered" still holds. SPEC's "every change committed meanwhile" is stronger than that promise needs here.
+
+Not run: the ties, `races`, and any plant at `long`.
+
 ## How to run it
 
 On a workspace, from a checkout of this branch:
