@@ -47,10 +47,6 @@ const NO_MODULE_TOOLS: &str = "no prover or toolchain was named to run, so this 
 const NOT_TEXT: &str = "parse and type-check into canonical IR: the spec is not UTF-8";
 /// What a bundle's bytes are called when they are one spec alone.
 const THE_SPEC: &str = "spec.qnt";
-/// The first line of a bundle of several files. No spec starts this way, as no accepted skin reads it.
-const BUNDLE_OF_FILES: &str = "temper-bundle\n";
-/// What a module source is called.
-const MODULE_SOURCE: &str = ".rs";
 /// Why a bundle with modules is refused with no reviewer configured.
 const NO_REVIEWER: &str = "no reviewer is configured, and a bundle with modules needs a pass on each";
 /// Why a bundle the loader took is refused all the same: nothing could serve it.
@@ -71,46 +67,59 @@ pub fn bundle_hash(bundle: &[u8]) -> String {
     temper_ir::hash::bundle_hash(bundle)
 }
 
-/// A bundle's bytes, from its spec and the module sources it names. One spec alone is its own bytes. Anything else is
-/// its files in the order of their paths, each after a line with its path and its length, so one set of files has one
-/// hash and nothing an author wrote can read as the start of another file.
+/// A bundle's bytes, from its spec and the module sources it names. One file alone is its own bytes. Several are each
+/// in the order of their paths, after a line with its length and its path, so one set of files has one hash and nothing
+/// an author wrote can read as the start of another file.
 pub fn bundle_of_files(files: &[BundleFile]) -> Vec<u8> {
-    if let [one] = files
-        && one.path.ends_with(".qnt")
-    {
+    if let [one] = files {
         return one.text.as_bytes().to_vec();
     }
     let mut sorted: Vec<&BundleFile> = files.iter().collect();
     sorted.sort_by(|one, other| one.path.cmp(&other.path));
-    let mut bytes = BUNDLE_OF_FILES.as_bytes().to_vec();
+    let mut bytes = Vec::new();
     for file in sorted {
-        bytes.extend_from_slice(format!("{} {}\n", file.path, file.text.len()).as_bytes());
+        bytes.extend_from_slice(format!("{} {}\n", file.text.len(), file.path).as_bytes());
         bytes.extend_from_slice(file.text.as_bytes());
         bytes.push(b'\n');
     }
     bytes
 }
 
-/// The files a bundle's bytes hold, or `None` if they are not what [`bundle_of_files`] writes.
+/// The files a bundle's bytes hold, or `None` if they begin as [`bundle_of_files`] writes several and don't go on so.
+/// Bytes whose first line is no file's heading are one spec alone, since no spec's first line is a length and a path.
 fn files_of_bundle(text: &str) -> Option<Vec<BundleFile>> {
-    let Some(mut rest) = text.strip_prefix(BUNDLE_OF_FILES) else {
-        return Some(alloc::vec![BundleFile {
+    let one_spec = || {
+        alloc::vec![BundleFile {
             path: THE_SPEC.to_string(),
             text: text.to_string(),
-        }]);
+        }]
     };
+    let mut rest = text;
     let mut files = Vec::new();
     while !rest.is_empty() {
-        let (heading, after) = rest.split_once('\n')?;
-        let (path, length) = heading.rsplit_once(' ')?;
-        let body = after.get(..length.parse().ok()?)?;
-        rest = after.get(body.len()..)?.strip_prefix('\n')?;
-        files.push(BundleFile {
-            path: path.to_string(),
-            text: body.to_string(),
-        });
+        match one_file(rest) {
+            Some((file, after)) => {
+                files.push(file);
+                rest = after;
+            }
+            None if files.is_empty() => return Some(one_spec()),
+            None => return None,
+        }
     }
-    Some(files)
+    Some(if files.is_empty() { one_spec() } else { files })
+}
+
+/// The file at the start of a bundle of several, and what follows it.
+fn one_file(text: &str) -> Option<(BundleFile, &str)> {
+    let (heading, after) = text.split_once('\n')?;
+    let (length, path) = heading.split_once(' ')?;
+    let body = after.get(..length.parse().ok()?)?;
+    let rest = after.get(body.len()..)?.strip_prefix('\n')?;
+    let file = BundleFile {
+        path: path.to_string(),
+        text: body.to_string(),
+    };
+    Some((file, rest))
 }
 
 /// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate. The sources come
@@ -298,10 +307,9 @@ pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, Stri
 
 /// The source a contract names, which the loader held the bundle to.
 fn source_named<'a>(contract: &ModuleContract, files: &'a [BundleFile]) -> Option<&'a str> {
-    let named = files.iter().find(|file| {
-        file.path.ends_with(MODULE_SOURCE)
-            && sha256(file.text.as_bytes()).0.as_slice() == contract.source_hash.as_slice()
-    });
+    let named = files
+        .iter()
+        .find(|file| sha256(file.text.as_bytes()).0.as_slice() == contract.source_hash.as_slice());
     named.map(|file| file.text.as_str())
 }
 

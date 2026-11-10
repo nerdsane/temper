@@ -841,8 +841,8 @@ const PROOF_PRELUDE: &str = r#"#[verifier::external_body]
 pub fn debug_message(message: &[u8]) -> (kept: bool) { false }
 "#;
 
-/// What Verus writes for this operator, of those a contract's constraint can say here.
-const fn sign_of(op: BinaryOp) -> Option<&'static str> {
+/// The symbol Verus writes for this operator, of those a contract's constraint can say here.
+const fn verus_operator(op: BinaryOp) -> Option<&'static str> {
     Some(match op {
         BinaryOp::Implies => "==>",
         BinaryOp::Iff | BinaryOp::Equal => "==",
@@ -884,7 +884,7 @@ fn spec_of(expr: &Expr) -> Result<String, String> {
         return Ok(held.to_decimal());
     }
     if let Expr::Field { of, field, .. } = expr {
-        return Ok(format!("{}.{}", spec_of(of)?, rust_name(field.as_str())));
+        return Ok(format!("({}).{}", spec_of(of)?, rust_name(field.as_str())));
     }
     if let Expr::Unary(UnaryOp::Not, of) = expr {
         return Ok(format!("(!{})", spec_of(of)?));
@@ -893,13 +893,20 @@ fn spec_of(expr: &Expr) -> Result<String, String> {
         return Ok(format!("(-{})", spec_of(of)?));
     }
     if let Expr::Binary(op, one, other) = expr {
-        let sign = sign_of(*op).ok_or_else(|| format!("{op:?} in a constraint has no form Verus reads here"))?;
-        return Ok(format!("({} {sign} {})", spec_of(one)?, spec_of(other)?));
+        let symbol =
+            verus_operator(*op).ok_or_else(|| format!("{op:?} in a constraint has no form Verus reads here"))?;
+        return Ok(format!("({} {symbol} {})", spec_of(one)?, spec_of(other)?));
     }
-    if let Expr::Many(op @ (ManyOp::And | ManyOp::Or), items) = expr {
-        let sign = if *op == ManyOp::And { " && " } else { " || " };
+    if let Expr::Many(op, items) = expr {
+        let joined_by = match op {
+            ManyOp::And => " && ",
+            ManyOp::Or => " || ",
+            ManyOp::MakeSet | ManyOp::MakeList => {
+                return Err(format!("this constraint has no form Verus reads here: {expr:?}"));
+            }
+        };
         let said: Vec<String> = items.iter().map(spec_of).collect::<Result<_, _>>()?;
-        return Ok(format!("({})", said.join(sign)));
+        return Ok(format!("({})", said.join(joined_by)));
     }
     if let Expr::If {
         condition,
@@ -988,36 +995,35 @@ pub struct ModuleToolPaths {
     /// Verus's driver, which admission runs as the `verus` launcher would, and the solver it was built against.
     pub rust_verify: String,
     pub verus_z3: String,
+    /// The pinned toolchain's libraries, which Verus's driver loads: the `lib` beside the locked rustc's `bin`.
+    pub toolchain_libraries: String,
     /// What compiles a built module for a node's engine (S-MODULE-03).
     pub module_compile: String,
 }
 
 impl ModuleToolPaths {
-    /// The paths of the tools beside these, as the lock resolves them: Verus's macro, driver and solver beside it.
-    pub fn beside(verus: &str, rustc: &str, module_compile: &str) -> Self {
-        let directory = verus.rsplit_once('/').map_or(".", |(directory, _)| directory);
+    /// The paths of the tools beside these, each given with the directory the lock found it in: Verus's macro, driver
+    /// and solver beside it, and the toolchain's libraries beside rustc's `bin`.
+    pub fn beside(
+        (verus_directory, verus): (&str, &str),
+        (rustc_directory, rustc): (&str, &str),
+        module_compile: &str,
+    ) -> Self {
         Self {
             verus: verus.to_string(),
             rustc: rustc.to_string(),
-            verus_macros: macros_beside(verus),
-            rust_verify: format!("{directory}/rust_verify"),
-            verus_z3: format!("{directory}/z3"),
+            verus_macros: macros_beside(verus_directory),
+            rust_verify: format!("{verus_directory}/rust_verify"),
+            verus_z3: format!("{verus_directory}/z3"),
+            toolchain_libraries: format!("{rustc_directory}/../lib"),
             module_compile: module_compile.to_string(),
         }
     }
-
-    /// The pinned toolchain's libraries, which Verus's driver loads: the `lib` beside the locked rustc's `bin`.
-    fn toolchain_libraries(&self) -> String {
-        let bin = self.rustc.rsplit_once('/').map_or(".", |(directory, _)| directory);
-        let sysroot = bin.rsplit_once('/').map_or(".", |(directory, _)| directory);
-        format!("{sysroot}/lib")
-    }
 }
 
-/// The macro beside a Verus found at this path.
-pub fn macros_beside(verus: &str) -> String {
-    let directory = verus.rsplit_once('/').map_or(".", |(directory, _)| directory);
-    format!("{directory}/libverus_builtin_macros.so")
+/// The macro in the directory of a Verus.
+pub fn macros_beside(verus_directory: &str) -> String {
+    format!("{verus_directory}/libverus_builtin_macros.so")
 }
 
 /// What a tool's run said, with where it ran taken out, so a verdict says the same at any store (S-VERIFY-07). A
@@ -1044,8 +1050,7 @@ fn prove(tools: &ModuleToolPaths, file: &str, directory: &str) -> Result<(), Str
     let args = [file.to_string(), "--crate-type=lib".to_string()];
     // Verus's driver, with what the launcher would give it and nothing else (Sesh, decision 120: "yes, let Verus have
     // those two settings"), each from the lock's paths.
-    let libraries = tools.toolchain_libraries();
-    let finished = run_verus_driver(&tools.rust_verify, &args, (&libraries, &tools.verus_z3))
+    let finished = run_verus_driver(&tools.rust_verify, &args, (&tools.toolchain_libraries, &tools.verus_z3))
         .map_err(|failure| format!("verus could not run: {} ({})", failure.doing, failure.kind))?;
     if finished.code == Some(0) && verus_proved_all(&finished.output) {
         return Ok(());
@@ -1092,7 +1097,12 @@ fn build(tools: &ModuleToolPaths, file: &str, interface: &str, out: &str, direct
 /// Where a store keeps what it built of one module (S-MODULE-03). A store is its app's, so this is by app and source.
 pub fn built_module_path(store: &str, contract: &ModuleContract) -> String {
     let source: String = contract.source_hash.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("{store}/modules/{}/{source}.wasm", contract.name.as_str())
+    format!("{}/{source}.wasm", built_module_directory(store, contract))
+}
+
+/// Where a module's builds are kept under the store, with the files its tools read.
+fn built_module_directory(store: &str, contract: &ModuleContract) -> String {
+    format!("{store}/modules/{}", contract.name.as_str())
 }
 
 /// Verus and the one toolchain, as admission runs them, each module's files kept beside what it builds to under the store.
@@ -1120,7 +1130,7 @@ impl ModuleTools for ModuleBuilder {
         let built = build_file(contract, source)?;
         let interface = interface_file(contract)?;
         let out = built_module_path(&self.store, contract);
-        let directory = out.rsplit_once('/').map_or(".", |(directory, _)| directory).to_string();
+        let directory = built_module_directory(&self.store, contract);
         let could_not = |failure: temper_io::IoFailure| format!("{} ({})", failure.doing, failure.kind);
         let scratch = format!("{directory}/work");
         make_directories(&scratch).map_err(could_not)?;
