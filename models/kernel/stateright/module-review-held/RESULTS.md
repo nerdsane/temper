@@ -1,6 +1,6 @@
 # Results of the module-review-held model
 
-Run on workspace `temper-v2-4`, 10 November 2026, at commit `869359a25`, whose `src/` is this folder's: each size with 4 threads, `races` and every plant on one thread, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. The rows for `checks/79-models-of-the-rest` that would pin the default size's and `new-verifier-refuses`'s words and state counts, and the race count, wait on Sesh's words on branch `work/models-held-a-review-pins`, so no gate runs this model until they land.
+Run on workspace `temper-v2-4`, 10 November 2026, at commit `869359a25`, whose `src/` is this folder's: each size with 4 threads, `races` and every plant on one thread, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins the default size's and `new-verifier-refuses`'s words and state counts, and the race count.
 
 ## Searches
 
@@ -67,7 +67,7 @@ The three new catches, each a shortest run:
 - `ends-unknown-while-its-holder-runs`: propose, begin, journal the start unknown under the holder that began it. A bundle with nothing wrong is refused.
 - `readmission-keeps-the-old-verdict-new-verifier-refuses`: bundle 0 proposed, both modules asked and passed, admitted under verifier 0, a new verifier, and the re-admission keeps the first verdict: admitted, though the new verifier's steps refuse it.
 
-`readmission-keeps-the-old-verdict` at `default` is explained, and is right to hold there: at `default` both verifiers' steps pass bundle 0 and refuse bundle 1, so a re-admission's verdict under the new verifier is the first verdict, and keeping it changes nothing. The same plant at `new-verifier-refuses`, the row above it, is caught, and the held rows for `checks/79-models-of-the-rest` run that size, so once they land the gate catches it.
+`readmission-keeps-the-old-verdict` at `default` is explained, and is right to hold there: at `default` both verifiers' steps pass bundle 0 and refuse bundle 1, so a re-admission's verdict under the new verifier is the first verdict, and keeping it changes nothing. The same plant at `new-verifier-refuses`, the row above it, is caught, and `checks/79-models-of-the-rest` runs that size, so the gate catches it.
 
 ## Not run
 
