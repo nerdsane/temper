@@ -1179,11 +1179,11 @@ impl Api {
                     return done(refused(Status::Malformed, "no_idempotency_key"));
                 };
                 match Self::job_of(route, key, request, nonce) {
-                    Ok(job) => self.go_on_from(first, job, now_ms),
+                    Ok(job) => self.go_on_from(first, job),
                     Err(refusal) => done(refusal),
                 }
             }
-            Ok(Read::Job(job)) => self.go_on_from(first, job, now_ms),
+            Ok(Read::Job(job)) => self.go_on_from(first, job),
             Err(refusal) => done(refusal),
         }
     }
@@ -1476,7 +1476,7 @@ impl Api {
     }
 
     /// Goes on from what the door said so far.
-    fn go_on_from(&self, verifying: Verifying, job: Job, now_ms: u64) -> Turn {
+    fn go_on_from(&self, verifying: Verifying, job: Job) -> Turn {
         match verifying {
             Verifying::Ask(door) => {
                 let (actor, body) = (door.log.clone(), door.body.clone());
@@ -1484,12 +1484,12 @@ impl Api {
             }
             Verifying::Done(Verification::Refused(reason)) => done(of_caller(reason)),
             Verifying::Done(Verification::Unavailable) => done(unavailable()),
-            Verifying::Done(Verification::Verified(caller)) => self.verified(*caller, job, now_ms),
+            Verifying::Done(Verification::Verified(caller)) => self.verified(*caller, job),
         }
     }
 
     /// Who is calling is known: this request's first move or read.
-    fn verified(&self, caller: VerifiedCaller, job: Job, now_ms: u64) -> Turn {
+    fn verified(&self, caller: VerifiedCaller, job: Job) -> Turn {
         match job {
             Job::Answer(answered) => done(answered),
             Job::Create {
@@ -1504,8 +1504,10 @@ impl Api {
                 let Some(actor) = actor_of(&set, &record) else {
                     return done(unavailable());
                 };
-                let job = Job::Move {
-                    app,
+                // A create is its first move, under the id it makes, decided as any move is.
+                let moving = Moving {
+                    principal: caller.principal.clone(),
+                    read: caller.read.clone(),
                     actor,
                     request,
                     set,
@@ -1515,7 +1517,10 @@ impl Api {
                     conditions,
                     made: true,
                 };
-                self.verified(caller, job, now_ms)
+                let at = At::AppToMove {
+                    moving: Box::new(moving),
+                };
+                Self::ask_its_log(&caller, app, at)
             }
             Job::OfApp { app, asked } => {
                 let serving = Serving {
@@ -1821,7 +1826,7 @@ impl Api {
         let ended = ended.into();
         let reply = ended.reply();
         match *asked.at {
-            At::Verifying { door, job } => self.go_on_from(self.door.heard(door, reply), job, now_ms),
+            At::Verifying { door, job } => self.go_on_from(self.door.heard(door, reply), job),
             At::MakingTenant => Self::heard_tenant(platform_reply(reply), platform_head(reply).as_ref()),
             At::Claiming {
                 key,
@@ -2449,11 +2454,17 @@ impl Api {
     }
 
     /// The actor a record of this set and id is in, under the version serving. A set's parents are that version's to say, and
-    /// a child of an entity group is in its root's actor (S-COMMIT-04), so a program that holds no IR for it has only what the
+    /// a child of an entity group is in its root's actor (S-COMMIT-04). That version may be one this program was started
+    /// with or one it finds as it runs, after a live deploy, and only a program that finds no IR for it has only what the
     /// path says.
-    fn actor_serving(&self, bundle: &str, set: &Name, record: &str, by_its_path: &ActorId) -> ActorId {
-        self.held
-            .get(bundle)
+    fn actor_serving(
+        &self,
+        (actors, bundle): (&str, &str),
+        set: &Name,
+        record: &str,
+        by_its_path: &ActorId,
+    ) -> ActorId {
+        self.held_of(actors, bundle)
             .and_then(|held| ActorId::new(&actor_at_the_door(&held.app, set, &OpaqueId::new(record.to_owned()))).ok())
             .unwrap_or_else(|| by_its_path.clone())
     }
@@ -2470,7 +2481,7 @@ impl Api {
             Ok(pointer) => pointer,
             Err(turn) => return turn,
         };
-        let bare = self.actor_serving(&bundle, &moving.set, &moving.record, &moving.actor);
+        let bare = self.actor_serving((actors, &bundle), &moving.set, &moving.record, &moving.actor);
         let actor = format!("{actors}{}", bare.as_str());
         let by_version = self.refused_by_version(actors, &bundle, &moving);
         let Moving {
@@ -2591,7 +2602,7 @@ impl Api {
             let answered = Self::of_a_read(refusal, reading.pinned.as_deref(), &bundle);
             return done(under_bundle(answered, &bundle));
         }
-        let bare = self.actor_serving(&bundle, &reading.set, &reading.record, &reading.actor);
+        let bare = self.actor_serving((actors, &bundle), &reading.set, &reading.record, &reading.actor);
         let actor = format!("{actors}{}", bare.as_str());
         let Reading {
             principal,
@@ -2962,7 +2973,7 @@ impl Api {
             trace_context: Vec::new(),
             platform_positions: authorizing.read.clone(),
         };
-        let bare = self.actor_serving(&authorizing.bundle, &asked.set, &asked.id, &asked.actor);
+        let bare = self.actor_serving((&actors, &authorizing.bundle), &asked.set, &asked.id, &asked.actor);
         let actor = format!("{actors}{}", bare.as_str());
         let asked = AskedMove {
             request,
