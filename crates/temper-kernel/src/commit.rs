@@ -3309,7 +3309,9 @@ impl MoveMachine {
             now: &now,
         };
         let declared = self.table.app().record(&asked.record);
-        let keys = declared.map(|record| record.alternate_ids.as_slice()).unwrap_or_default();
+        let keys = declared
+            .map(|record| record.alternate_ids.as_slice())
+            .unwrap_or_default();
         let Some(stored) = log.stored(&asked.record, &asked.id) else {
             return Ok(WhoHolds::answer_to_bytes(None)?);
         };
