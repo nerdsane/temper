@@ -1,0 +1,33 @@
+check: 49-one-log-schema-frozen
+why: S-LOG-04: a commit row's writer and reader leave out the module fields b3d483a28 added, still under version 1, so the build reads its own rows back and every rule before the frozen rows passes, while version 1's frozen rows, which hold them, read differently (finding 84, decision 145).
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index e673abaa5..0274b2e0b 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -97,7 +97,7 @@ use crate::log::{
+     write_value,
+ };
+ use crate::module_call::{
+-    AskedModule, CallsSoFar, ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, put_modules, read_modules,
++    AskedModule, CallsSoFar, ModuleEnded, ModuleEntry, WaitingCall, answer_as_input,
+ };
+ use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
+ use crate::outside::{Journaled, OutsideChange, journaled_in};
+@@ -1134,7 +1134,6 @@ impl CommitRecord {
+             fact.put(&mut out)?;
+         }
+         put_effects(&self.asked_effects, &self.effect_journal, &mut out)?;
+-        put_modules(&self.asked_modules, &self.module_journal, &mut out)?;
+         match &self.message_outcome {
+             Some(outcome) => {
+                 out.push(1);
+@@ -1200,7 +1199,7 @@ impl CommitRecord {
+             claims.push(ClaimFact::read(&mut reader)?);
+         }
+         let (asked_effects, effect_journal) = read_effects(&mut reader)?;
+-        let (asked_modules, module_journal) = read_modules(&mut reader)?;
++        let (asked_modules, module_journal) = (Vec::new(), Vec::new());
+         let message_outcome = if reader.present()? {
+             Some(MessageOutcome::read(&mut reader)?)
+         } else {
