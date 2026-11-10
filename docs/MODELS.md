@@ -173,7 +173,7 @@ Of the new models' rules (184 in all, with `module-review-held`'s 12), 35 are wa
 | `upload-held` P-1 | Sesh's pause (decision 157 item 21 (a)) doesn't keep F-1's promise. A hold on the app (S-EVOLVE-15's default) stops the moves to names and, as worded, doesn't pause the sweep; and the pause lifts at a recovery, so the sweep can come before the recovered actor's move to its name. The sweep as built, which asks each object's actor, holds at every size it ran, and without the timing rule the pause needs. A pause that also waits out a hold and a window past each end holds too | Sesh: which sweep (FOR-SESH-SHORT item 30) |
 | `compaction-held`'s reading | S-LOG-10's "compaction runs when an actor next loads" is in the promise's own text, so the model holds a load to compact what may go | Sesh: a reading, if the load is meant only as a cost |
 | `compaction`'s reading | S-LOG-10's "history from the log or the columnar copy" and "read only by the operator's tool" fit only if an entry stays in the log for its whole window. The model takes that | Sesh: a reading |
-| `permitted-follow-ons`' reading | An admitted bundle needs a declared path for a follow-on refused at fire time, since a grant can go first | Sesh: a reading |
+| `permitted-follow-ons`' reading | An admitted bundle needs a declared path for a follow-on refused at fire time, since a grant can go first | Sesh ruled, decision 157: a bundle declares a path for each follow-on that can be refused when it fires, and admission refuses one without; S-AUTH-06's reading in SPEC |
 
 ## What ran
 
