@@ -30,7 +30,9 @@
 //! that `?` calls, a depth kept in a struct's field and read back through another function, and a panic inside
 //! a call to `std` that has no checked form, such as `Vec::remove`, `Vec::resize`, `str::repeat`, `chunks(0)`,
 //! `BTreeMap::range(a..b)`, `clamp` or `String::truncate`. C-03's simulator run with bad bundles, corrupt rows and
-//! deep inputs, the scenario `app_input_crashes_nothing`, is what catches those, on the paths its inputs reach.
+//! deep inputs, the scenario `app_input_crashes_nothing`, is what catches those, on the paths its inputs reach. By
+//! Sesh's decision 164 (m), a wrapper's call to what it wraps is not read as it reaching itself, so neither is a
+//! chain of one type's wrappers over each other, through a trait object or a field's own impl.
 //!
 //! What this can't see of text on its way to the store, which no run catches either, since a key two records
 //! share crashes nothing, so it is for a reader to see: bytes made from text, kept in a struct's field and read
@@ -895,6 +897,8 @@ struct Function {
     bodies: Vec<Body>,
     /// What Verus proves of it.
     proved: Proved,
+    /// Which of its calls, by their place in `calls`, go through a trait to what its self holds in a field.
+    wrapped: BTreeSet<usize>,
 }
 
 /// A function's or a closure's MIR, as what flows where.
@@ -914,6 +918,10 @@ struct Body {
     blocks: Vec<Block>,
     /// The block its lines are being read into.
     reading: usize,
+    /// The places its MIR says hold `self`.
+    selves: Vec<String>,
+    /// Which of the function's calls, by their place in its `calls`, each statement that calls makes.
+    call_of: BTreeMap<usize, usize>,
 }
 
 /// One block of a body: the statements in it, as indexes into the body's, and where it goes on, with the local it
@@ -1016,21 +1024,34 @@ fn read_functions(root: Texts, mir: &str) -> Result<Vec<Function>> {
             if line.starts_with("assert(") && line.contains("attempt to shift") && !amount.starts_with("const ") {
                 function.shifts = true;
             }
-            if let Some(callee) = callee_of(line) {
+            let call_at = callee_of(line).map(|callee| {
                 if matches!(&callee, Callee::Through { trait_name, .. } if trait_name == "Index" || trait_name == "IndexMut")
                 {
                     function.indexes = true;
                 }
                 function.calls.push(callee);
-            }
+                function.calls.len() - 1
+            });
             function.named.extend(named_as_values(line));
             if let Some(body) = function.bodies.last_mut() {
                 function.formats.extend(formatted(line, body));
+                let before = body.statements.len();
                 read_line(body, line);
+                if let Some(at) = call_at.filter(|_| body.statements.len() > before) {
+                    body.call_of.insert(before, at);
+                }
             }
         }
     }
-    Ok(functions.into_values().collect())
+    let mut functions: Vec<Function> = functions.into_values().collect();
+    for function in &mut functions {
+        let wraps = |body: &Body| -> Vec<usize> {
+            let calls = body.call_of.iter().filter(|(statement, _)| calls_what_it_wraps(body, &body.statements[**statement]));
+            calls.map(|(_, at)| *at).collect()
+        };
+        function.wrapped = function.bodies.iter().flat_map(wraps).collect();
+    }
+    Ok(functions)
 }
 
 /// A body with what its signature, `(_1: &E, _2: DepthLeft`, says.
@@ -1065,6 +1086,10 @@ fn closure_type(parameters: &str) -> Option<String> {
 
 /// What a line of a body says: `let mut _3: T;` or `_3 = ...;`. A place on the left writes to its local.
 fn read_line(body: &mut Body, line: &str) {
+    if let Some(own) = line.strip_prefix("debug self => ") {
+        body.selves.push(own.trim_end_matches(';').to_string());
+        return;
+    }
     if let Some(number) = block_start(line) {
         if body.blocks.len() <= number {
             body.blocks.resize_with(number + 1, Block::default);
@@ -1551,9 +1576,13 @@ fn judge_functions(krate: &str, functions: &[Function], below: &[&str]) -> Vec<S
     let edges: Vec<Vec<usize>> = functions
         .iter()
         .map(|function| {
-            let reached = function.calls.iter().chain(&function.named);
-            let reached = reached.filter(|call| !is_plain_text_by_count(krate, function, call));
-            let called = reached.flat_map(|call| targets(functions, call));
+            let calls = function.calls.iter().enumerate().map(|(at, call)| (function.wrapped.contains(&at), call));
+            let reached = calls.chain(function.named.iter().map(|call| (false, call)));
+            let reached = reached.filter(|(_, call)| !is_plain_text_by_count(krate, function, call));
+            let called = reached.flat_map(|(wraps, call)| {
+                let targets = targets(functions, call).into_iter();
+                targets.filter(move |target| !(wraps && reaches_what_it_wraps(function, call, &functions[*target])))
+            });
             let formatted = function.formats.iter();
             let formatted = formatted.flat_map(|(trait_name, kind)| format_targets(functions, trait_name, kind));
             called.chain(formatted).collect()
@@ -2514,6 +2543,92 @@ fn formats_one_number(body: &Body, local: usize) -> bool {
         }
     }
     numbers == 1
+}
+
+/// Sesh's decision 164 (m): a wrapper's call to what it wraps isn't recursion. A call through a trait object, or
+/// through a field's own impl, on what self holds in a field, is not read as the wrapper reaching itself: it reaches no
+/// method of the wrapper's own type, unless the type it goes through names that type, as a field holding the type it
+/// is a field of does. A call on self itself, or on anything else, through a trait object or not, reads as before.
+fn reaches_what_it_wraps(function: &Function, call: &Callee, target: &Function) -> bool {
+    let (Some(own), Callee::Through { type_text, .. }) = (type_of_method(function), call) else { return false };
+    type_of_method(target) == Some(own) && !type_words(type_text).any(|word| word == own)
+}
+
+/// The type a method is of: its trait impl's type, or the type its inherent impl names. A free function has none, and
+/// neither does a method whose type a macro or the impl's generics decide.
+fn type_of_method(function: &Function) -> Option<&str> {
+    let identity = &function.identity;
+    if identity.any_type || identity.over_a_parameter || identity.derived {
+        return None;
+    }
+    match &identity.implements {
+        Some((_, of_type)) => Some(of_type.as_str()),
+        None if function.name.contains("<impl at ") => identity.path.iter().rev().nth(1).map(String::as_str),
+        None => None,
+    }
+}
+
+/// Is this a call through a trait on what self holds in a field? Its receiver, its first argument, comes on every way
+/// from a field of `self`, past what no call made: moves, copies, borrows and casts. `self` is a place the MIR says
+/// holds it, or a local every write of which copies or moves one, as an async body copies what it kept across an await.
+fn calls_what_it_wraps(body: &Body, statement: &Statement) -> bool {
+    let receiver = statement.reads.first().map_or(&[][..], |reads| &reads[..]);
+    let [start] = receiver else { return false };
+    if !matches!(statement.call, Some(Callee::Through { .. })) || body.selves.is_empty() {
+        return false;
+    }
+    let mut selves = body.selves.clone();
+    loop {
+        let copies_self = |value: &str| {
+            let value = value.trim_end_matches(';');
+            let value = value.strip_prefix("no_retag ").unwrap_or(value);
+            let value = value.strip_prefix("copy ").or_else(|| value.strip_prefix("move ")).unwrap_or(value);
+            selves.iter().any(|own| own == value)
+        };
+        let writes_of = |local: usize| body.statements.iter().filter(move |s| s.target == local);
+        let copies: BTreeSet<usize> = body.statements.iter().map(|s| s.target).collect();
+        let more: Vec<String> = copies
+            .into_iter()
+            .filter(|local| writes_of(*local).all(|s| s.call.is_none() && copies_self(&s.value)))
+            .map(|local| format!("_{local}"))
+            .filter(|local| !selves.contains(local))
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        selves.extend(more);
+    }
+    let field_of_self = |value: &str| {
+        let mut selves = selves.iter();
+        selves.any(|own| value.contains(&format!("(*{own}).")) || value.contains(&format!("({own}.")))
+    };
+    let mut pending = vec![*start];
+    let mut seen = BTreeSet::new();
+    let mut from_a_field = false;
+    while let Some(at) = pending.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let writes: Vec<&Statement> = body.statements.iter().filter(|s| s.target == at).collect();
+        if writes.is_empty() {
+            return false;
+        }
+        for write in writes {
+            if write.call.is_some() {
+                return false;
+            }
+            if field_of_self(&write.value) {
+                from_a_field = true;
+                continue;
+            }
+            let reads: Vec<usize> = write.reads.iter().flatten().copied().collect();
+            if reads.is_empty() {
+                return false;
+            }
+            pending.extend(reads);
+        }
+    }
+    from_a_field
 }
 
 /// Does its signature take the type that limits recursion?
