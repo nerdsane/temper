@@ -126,7 +126,7 @@ struct LeftIn {
 /// joined by `and`, `or` and `not`, where the status is read as `left` is. Anything else reads more than that status,
 /// and is none.
 fn statuses_where(condition: &Ir, left: &Ir, all: &BTreeSet<Name>) -> Option<BTreeSet<Name>> {
-    if let Ir::Binary(op @ (BinaryOp::Equal | BinaryOp::NotEqual), one, two) = condition {
+    let named = |one: &Ir, two: &Ir| {
         let status = |read: &Ir, status: &Ir| {
             if let Ir::Variant { name, payload: None } = status
                 && read == left
@@ -136,24 +136,25 @@ fn statuses_where(condition: &Ir, left: &Ir, all: &BTreeSet<Name>) -> Option<BTr
             }
             None
         };
-        let named = status(one, two).or_else(|| status(two, one))?;
-        let is = BTreeSet::from([named]);
-        return Some(if *op == BinaryOp::Equal {
-            is
-        } else {
-            all.difference(&is).cloned().collect()
+        status(one, two).or_else(|| status(two, one))
+    };
+    if let Ir::Binary(BinaryOp::Equal, one, two) = condition {
+        return named(one, two).map(|status| BTreeSet::from([status]));
+    }
+    if let Ir::Binary(BinaryOp::NotEqual, one, two) = condition {
+        let is = BTreeSet::from([named(one, two)?]);
+        return Some(all.difference(&is).cloned().collect());
+    }
+    if let Ir::Many(ManyOp::And, items) = condition {
+        return items.iter().try_fold(all.clone(), |so_far, item| {
+            let holds = statuses_where(item, left, all)?;
+            Some(so_far.intersection(&holds).cloned().collect())
         });
     }
-    if let Ir::Many(op @ (ManyOp::And | ManyOp::Or), items) = condition {
-        let both = *op == ManyOp::And;
-        let start = if both { all.clone() } else { BTreeSet::new() };
-        return items.iter().try_fold(start, |so_far, item| {
+    if let Ir::Many(ManyOp::Or, items) = condition {
+        return items.iter().try_fold(BTreeSet::new(), |so_far, item| {
             let holds = statuses_where(item, left, all)?;
-            Some(if both {
-                so_far.intersection(&holds).cloned().collect()
-            } else {
-                so_far.union(&holds).cloned().collect()
-            })
+            Some(so_far.union(&holds).cloned().collect())
         });
     }
     if let Ir::Unary(UnaryOp::Not, inner) = condition {
