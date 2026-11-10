@@ -841,6 +841,7 @@ fn rows_holding(held: &Held) -> Result<Rows, MachineError> {
         previous_hash: Vec::new(),
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
+        door_journal: Vec::new(),
     };
     rows.store(&seed)?;
     Ok(rows)
@@ -901,6 +902,7 @@ fn arm_a_fire(rows: &mut Rows) -> Result<u64, MachineError> {
         previous_hash: Vec::new(),
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
+        door_journal: Vec::new(),
     };
     rows.store(&arming)?;
     Ok(position)
@@ -1067,6 +1069,7 @@ fn refusal_row(cause: Cause, at: u64, request: &MoveRequest, wanted: &RefusedFor
         previous_hash: journaled.previous_hash.clone(),
         asked_modules: Vec::new(),
         module_journal: module_journal.into_iter().collect(),
+        door_journal: Vec::new(),
     }
 }
 

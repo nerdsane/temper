@@ -687,12 +687,10 @@ pub(crate) struct WaitingCall {
     pub(crate) door: Vec<DoorPlace>,
 }
 
-/// What a run's journal holds of one door call: its request's digest, the epoch of the holder that journaled its start, and
-/// its reply once it ended.
+/// What a run's journal holds of one door call: its request's digest, and its reply once it ended.
 #[derive(Clone, Debug)]
 pub(crate) struct DoorPlace {
     pub(crate) digest: Vec<u8>,
-    pub(crate) epoch: u64,
     pub(crate) reply: Option<DoorReply>,
 }
 
@@ -743,13 +741,10 @@ impl CallsSoFar {
                 continue;
             };
             match entry {
-                DoorEntry::Started {
-                    place, digest, epoch, ..
-                } => {
+                DoorEntry::Started { place, digest, .. } => {
                     if usize::try_from(*place).is_ok_and(|place| place == run.door.len()) {
                         run.door.push(DoorPlace {
                             digest: digest.clone(),
-                            epoch: *epoch,
                             reply: None,
                         });
                     }
