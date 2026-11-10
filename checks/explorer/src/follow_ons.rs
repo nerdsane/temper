@@ -19,7 +19,7 @@ use crate::fixtures::orders::{Move as OrderMove, Order, Orders, PAID};
 use crate::fixtures::pairs::{Move as PairMove, Pairs};
 use crate::fixtures::registry::Registry;
 use crate::fixtures::rounds::Rounds;
-use crate::gate_checks::{a_follow_on_on_the_status_left_is_seen, a_stale_follow_on_has_no_proof};
+use crate::gate_checks::{a_follow_on_on_the_status_left_is_seen, a_message_if_any_is_seen, a_stale_follow_on_has_no_proof};
 use crate::on_the_step::follow_ons_on_the_step;
 use crate::tlc::Tlc;
 
@@ -40,6 +40,7 @@ pub fn run(tlc: &Tlc, solvers: &str, scratch: &str, log: &mut Log) -> Result<(),
     a_false_send_under_a_limit(log);
     a_stale_follow_on_has_no_proof(&tools_at(solvers, scratch)?, log)?;
     a_follow_on_on_the_status_left_is_seen(&tools_at(solvers, scratch)?, log)?;
+    a_message_if_any_is_seen(&tools_at(solvers, scratch)?, log)?;
     println!(
         "not yet, so S-WORK-12 is not met in full: small apps go through the one step here, and the corpus's do not \
          yet; the proofs over solver terms are held here on the door's rule alone, so no corpus rule has been through \
