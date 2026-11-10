@@ -1785,6 +1785,67 @@ proof fn read_one_way(tokens: Seq<Token>, floor: TypeBinding, start: int, end: i
     }
 }
 
+// ---- declarations' heads ----
+
+/// The first token at or after `at` that is no doc comment: where a declaration starts, past its doc lines
+/// (`documentedDeclaration : DOCCOMMENT* declaration`).
+spec fn past_doc_lines(tokens: Seq<Token>, at: int) -> int
+    decreases tokens.len() - at,
+{
+    if 0 <= at < tokens.len() && tokens[at].kind == TokenKind::DocComment {
+        past_doc_lines(tokens, at + 1)
+    } else {
+        at
+    }
+}
+
+/// `qualId ':' type` from `start` to `end`, where no body is owed: the name as far as the grammar reads it, a `:`,
+/// and a type.
+spec fn typed_name_reads(tokens: Seq<Token>, start: int, end: int, name: QualifiedName, annotation: Type) -> bool {
+    &&& qualified_name_reads(tokens, start, name)
+    &&& kind_in(tokens, qualified_end(start, name)) == TokenKind::Colon
+    &&& type_reads(tokens, TypeBinding::Any, qualified_end(start, name) + 1, end, annotation)
+}
+
+/// `qualId ':' type` from `start`, read one way: no other reading of it ends elsewhere, or has another name or another
+/// type but for their text.
+spec fn one_typed_name(tokens: Seq<Token>, start: int, end: int, name: QualifiedName, annotation: Type) -> bool {
+    &&& typed_name_reads(tokens, start, end, name, annotation)
+    &&& forall|other_end: int, other_name: QualifiedName, other: Type|
+        #[trigger] typed_name_reads(tokens, start, other_end, other_name, other) ==> other_end == end
+            && same_qualified_name(name, other_name) && same_type(annotation, other)
+}
+
+/// What a declaration from `start` that opens with `const` or `var` reads as: `'const' qualId ':' type` or
+/// `'var' qualId ':' type`, one way. Of the other declarations this says nothing yet.
+spec fn declaration_head_read(tokens: Seq<Token>, start: int, end: int, kind: DeclarationKind) -> bool {
+    kind_in(tokens, start) == TokenKind::Const || kind_in(tokens, start) == TokenKind::Var ==> match kind {
+        DeclarationKind::Constant { name, annotation } => kind_in(tokens, start) == TokenKind::Const
+            && one_typed_name(tokens, start + 1, end, name, annotation),
+        DeclarationKind::Variable { name, annotation } => kind_in(tokens, start) == TokenKind::Var
+            && one_typed_name(tokens, start + 1, end, name, annotation),
+        _ => false,
+    }
+}
+
+/// A name the grammar reads as far as it goes, a `:` and a type that reads one way are `qualId ':' type`, one way.
+proof fn typed_name_once(tokens: Seq<Token>, start: int, end: int, name: QualifiedName, annotation: Type)
+    requires
+        the_qualified_name(tokens, start, name),
+        kind_in(tokens, qualified_end(start, name)) == TokenKind::Colon,
+        type_read(tokens, TypeBinding::Any, qualified_end(start, name) + 1, end, annotation),
+        no_other_type(tokens, TypeBinding::Any, qualified_end(start, name) + 1, end, annotation),
+    ensures
+        one_typed_name(tokens, start, end, name, annotation),
+{
+    assert forall|other_end: int, other_name: QualifiedName, other: Type|
+        #[trigger] typed_name_reads(tokens, start, other_end, other_name, other) implies other_end == end
+            && same_qualified_name(name, other_name) && same_type(annotation, other) by {
+        assert(qualified_name_reads(tokens, start, other_name));
+        assert(type_reads(tokens, TypeBinding::Any, qualified_end(start, name) + 1, other_end, other));
+    }
+}
+
 /// Whatever reads an item, where nothing is promised of it.
 spec fn any_reading<T>() -> spec_fn(Seq<Token>, int, int, T) -> bool {
     |tokens: Seq<Token>, start: int, end: int, read: T| true
@@ -3485,12 +3546,14 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
     }
 
     fn doc_lines(&mut self) -> Vec<DocLine<'text>>
-/*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
+/*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)),
+        final(self).position == past_doc_lines(old(self).tokens@, old(self).position as int), @*/ {
         let mut docs = Vec::new();
         while self.kind() == TokenKind::DocComment
         /*@
             invariant
                 keeps_on(*old(self), *self),
+                past_doc_lines(self.tokens@, self.position as int) == past_doc_lines(old(self).tokens@, old(self).position as int),
             decreases
                 self.left(),
         @*/
@@ -3582,9 +3645,12 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         ensures
             keeps_on(*old(self), *final(self)),
             declared is Ok ==> moved_past(*old(self), *final(self)),
+            declared matches Ok(declaration) ==> declaration_head_read(old(self).tokens@,
+                past_doc_lines(old(self).tokens@, old(self).position as int), final(self).position as int, declaration.kind),
     @*/ {
         self.type_variables.clear();
         let docs = self.doc_lines();
+        /*@ let ghost first = self.position as int; @*/
         let start = self.token().start;
         let depth = self.top.child();
         let here = self.kind();
@@ -3594,6 +3660,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             let name = self.qualified_name()?;
             self.require(TokenKind::Colon)?;
             let annotation = self.type_expression(TypeBinding::Any, false, depth)?;
+            /*@ proof { typed_name_once(self.tokens@, first + 1, self.position as int, name, annotation); } @*/
             if is_constant {
                 DeclarationKind::Constant { name, annotation }
             } else {
