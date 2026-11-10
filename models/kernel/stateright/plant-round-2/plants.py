@@ -136,7 +136,7 @@ def judge_small(code, stdout, stderr):
 
 def main():
     host = socket.gethostname()
-    if "workspace" not in host and not os.environ.get("PLANT_ANYWHERE"):
+    if not re.match(r"(workspace-)?temper-v2-\d+$", host) and not os.environ.get("PLANT_ANYWHERE"):
         raise SystemExit(f"plants.py: {host} is not a workspace; run it on one")
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
