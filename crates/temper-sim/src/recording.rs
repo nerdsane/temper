@@ -9,7 +9,7 @@ use crate::protocol::{Down, EpochRecord, Heard, Hold, Holder, LetGo, Load, Proto
 use std::collections::{BTreeMap, BTreeSet};
 use temperd_dst::exec::SimActor;
 use temperd_dst::replay::{parse_file_key, rebuild_commit};
-use temperd_dst::{Cluster, IoId, Notice, Step};
+use temperd_dst::{Cluster, Harm, IoId, Notice, Step};
 use temperd_execution::engine::{Done, Output as EngineOutput, Work};
 use temperd_execution::{Outcome, Outgoing};
 use temperd_messaging::SendError;
@@ -26,8 +26,9 @@ pub struct Recording {
     runs: BTreeMap<(u64, u64), Hold>,
     /// What each run returned to send, by node and work, until it commits.
     returned: BTreeMap<(u64, u64), Vec<Sent>>,
-    /// Nodes whose disk has changed where it lay. A fault did that, and no commit, so what such a
-    /// database shows says nothing about S-COMMIT-01.
+    /// Nodes whose disk a fault has changed where it lay, by the harness's record of what landed, until each is
+    /// lost with its disk. No commit did that, so what such a database shows says nothing about S-COMMIT-01. A step
+    /// that meant to damage a disk and changed nothing leaves the node judged as every other.
     damaged: BTreeSet<u64>,
     /// The streams a wake's frame came in on, which no node has answered yet. That answer says the wake
     /// got here, comes from no run, and its sender tells no caller of it, so it is nobody's reply.
@@ -43,6 +44,8 @@ pub struct Before {
     commit: Option<(Hold, u64)>,
     /// The stream a wake's frame gets, if this step reads one.
     wake_stream: Option<u64>,
+    /// How many faults the harness had seen land before this step.
+    landed: usize,
 }
 
 /// A bucket request this step applies.
@@ -151,7 +154,10 @@ fn says_result(result: &Result<Vec<u8>, SendError>) -> Option<Says> {
 
 /// What this step is about to do, read before it runs.
 pub fn before_step<A: SimActor>(step: &Step, cluster: &Cluster<A>) -> Before {
-    let mut before = Before::default();
+    let mut before = Before {
+        landed: cluster.landed.len(),
+        ..Before::default()
+    };
     match step {
         Step::Apply(id) => {
             let op = cluster.operations().find_map(|(on, op, _)| (on == *id).then_some(op));
@@ -305,14 +311,12 @@ impl Recording {
         if let Step::Outside(operations) = taken {
             outside_did(operations, cluster, &mut steps);
         }
-        match taken {
-            Step::CorruptDisk(node, _) | Step::CorruptDiskBytes(node, _) => {
-                self.damaged.insert(*node);
-            }
-            Step::LoseNode(node) => {
-                self.damaged.remove(node);
-            }
-            _ => {}
+        let landed = cluster.landed.get(before.landed..).unwrap_or_default();
+        for record in landed.iter().filter(|record| record.harm == Harm::DiskCorrupted) {
+            self.damaged.insert(record.node);
+        }
+        if let Step::LoseNode(node) = taken {
+            self.damaged.remove(node);
         }
         // Only a step that read the frame gave it this stream.
         if let Some(stream) = before
