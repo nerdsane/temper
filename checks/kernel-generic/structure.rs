@@ -151,7 +151,9 @@ const JUDGES_A_CHANGE: (&str, &str, [&str; 2]) = (
 );
 
 /// What the old reading of the word misread, and what it must still find: a file, its text, and whether a line is due.
-const JUDGES_A_CHANGE_CASES: [(&str, &str, bool); 8] = [
+/// The word alone in a file that names the module, as anything but the module's name, and the module's name in any other
+/// file, each still give one (Sesh, decision 164 (y): "Allow the four lines (Recommended)").
+const JUDGES_A_CHANGE_CASES: [(&str, &str, bool); 11] = [
     ("crates/temper-check/src/evolution.rs", "pub fn compared_with() {}", false),
     ("crates/temper-check/src/lib.rs", "pub mod evolution;", false),
     ("crates/temper-check/src/gate.rs", "let found = evolution::compared_with(old, new);", false),
@@ -160,6 +162,9 @@ const JUDGES_A_CHANGE_CASES: [(&str, &str, bool); 8] = [
     ("crates/temper-check/src/evolution.rs", "fn pick(selector: u8) {}", true),
     ("crates/temper-check/src/gate.rs", "let evolution_step = 1;", true),
     ("crates/temper-kernel/src/evolution.rs", "pub mod evolution;", true),
+    ("crates/temper-check/src/gate.rs", "let evolution = 1;", true),
+    ("crates/temper-check/src/lib.rs", "fn evolution() {}", true),
+    ("crates/temper-check/src/loader.rs", "use crate::evolution::compare;", true),
 ];
 
 /// Crates that read words of a language or a wire, none an app chose, each with what it reads.
