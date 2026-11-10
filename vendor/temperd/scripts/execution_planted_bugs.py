@@ -26,7 +26,7 @@ import threading
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import execution_conformance as ec
-from planted_bugs import LIMIT, patch, replace
+from planted_bugs import LIMIT, NotBuilt, end_run, must_compile, patch, replace, run_group
 from storage_conformance import ROOT, fixed_schedules, generate
 
 CORE = "crates/execution/src/core.rs"
@@ -411,12 +411,14 @@ BUGS = [
          "    let _ = bytes / SLOWEST_BYTES_PER_MS;\n    base_ms\n"),
     ]),
     (THREADS, "no-queue-limit", "Any number of messages may wait for the core thread", [
-        (RUNTIME, """        if self.queued.fetch_add(1, Ordering::Relaxed) >= QUEUED_MESSAGE_LIMIT {""",
-         """        if self.queued.fetch_add(1, Ordering::Relaxed) >= u64::MAX {"""),
+        (RUNTIME, """    pub fn send(&self, message: Message) {
+        if self.queued.fetch_add(1, Ordering::Relaxed) >= QUEUED_MESSAGE_LIMIT {""",
+         """    pub fn send(&self, message: Message) {
+        if self.queued.fetch_add(1, Ordering::Relaxed) >= u64::MAX {"""),
     ]),
     (THREADS, "starved-timers", "A steady stream of results keeps timers from running", [
-        (RUNTIME, """            if engine.next_wakeup_ms(now) == Some(0) {
-                step(&mut engine, &mut executor, Input::Timer);
+        (RUNTIME, """            if brain.next_wakeup_ms(now) == Some(0) {
+                step(&mut brain, &mut executor, Routed::Engine(Input::Timer));
             }
 """, ""),
     ]),
@@ -446,10 +448,7 @@ class Copy:
         self.binary = self.root / "target" / "debug" / "temperd-dst"
 
     def run(self, *args, timeout=LIMIT):
-        try:
-            return subprocess.run(list(map(str, args)), cwd=self.root, env=self.env, capture_output=True, text=True, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            return None
+        return run_group(args, self.root, self.env, timeout)
 
     def cargo_test(self, *selection):
         p = self.run("cargo", "test", "--no-fail-fast", *selection, "--", "--test-threads=1")
@@ -458,6 +457,7 @@ class Copy:
             return f"no result in {LIMIT} s"
         if not p.returncode:
             return None
+        must_compile(p)
         failed = sorted({line.split()[1] for line in p.stdout.splitlines() if line.startswith("test ") and line.endswith("FAILED")})
         if failed:
             return f"{len(failed)}: {', '.join(failed[:4])}"
@@ -476,7 +476,7 @@ class Copy:
         # In release, because a debug soak of this size takes most of an hour.
         build = self.run("cargo", "build", "--release", "-p", "temperd-dst", "--bins")
         if build is None or build.returncode:
-            return "the release build failed"
+            raise NotBuilt(build.stderr[-1500:] if build else "no result")
         release = self.root / "target" / "release" / "temperd-dst"
         p = self.run(release, "soak-execution", seeds, 1000, timeout=2 * LIMIT)
         if p is None:
@@ -551,6 +551,9 @@ class Copy:
             return f"no result in {LIMIT} s"
         if not p.returncode:
             return None
+        # A finding of the linter's own also ends in "could not compile".
+        if "nondeterministic" not in p.stderr:
+            must_compile(p)
         return next((line for line in p.stderr.splitlines() if line.startswith("error")), "failed")[:220]
 
     def storm_and_probes(self):
@@ -564,7 +567,7 @@ class Copy:
     def gates(self, traces, out, soak_seeds, group):
         build = self.run("cargo", "build", "-p", "temperd-dst", "--bins")
         if build is None or build.returncode:
-            return {"build": build.stderr[-1500:] if build else "no result"}
+            raise NotBuilt(build.stderr[-1500:] if build else "no result")
         found = {
             "written": self.written(),
             **self.storm_and_probes(),
@@ -611,6 +614,8 @@ def main():
     lock = threading.Lock()
     results = args.work / "results.jsonl"
 
+    not_built = []
+
     def record(entry):
         with lock:
             with results.open("a") as f:
@@ -633,6 +638,9 @@ def main():
             patch(copy.root, edits)
             found = copy.gates(schedule, args.work / f"journals-{slug}", args.soak, group)
             record({"group": group, "slug": slug, "what": what, "found": found})
+        except NotBuilt as e:
+            not_built.append(slug)
+            print(f"{slug} NOT MEASURED, it did not build:\n{e}", flush=True)
         finally:
             for name, text in originals.items():
                 (copy.root / name).write_text(text)
@@ -642,6 +650,7 @@ def main():
     with ThreadPoolExecutor(args.workers) as pool:
         for future in [pool.submit(plant, bug) for bug in chosen]:
             future.result()
+    end_run(not_built, len(chosen))
 
 
 if __name__ == "__main__":

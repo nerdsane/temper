@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import queue
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -33,6 +34,9 @@ LTX = "crates/storage/src/ltx.rs"
 LZ4 = "crates/storage/src/lz4_block.rs"
 NAMES = "crates/storage/src/names.rs"
 NODE = "crates/storage/src/node.rs"
+ENGINE = "crates/execution/src/engine.rs"
+ROUTER = "crates/messaging/src/router.rs"
+DST = "crates/dst/src/lib.rs"
 
 # (group, slug, what is wrong, [(file, old, new), ...])
 BUGS = [
@@ -78,24 +82,69 @@ BUGS = [
         .max_by_key(|e| listed.iter().filter(|n| n.epoch == *e).count())?;
 """),
     ]),
-    ("Reuse", "marker-survives-restart", "The reuse marker is kept on disk across a restart", [
+    # Node has no disk of its own since each actor's databases moved out of it, so this one is planted
+    # where the simulator rebuilds a node. It is a harness patch, plus accessors to reach the core, and
+    # it gives the same wrong state: a marker alive in a process that should have started with none.
+    ("Reuse", "marker-survives-restart", "The reuse marker survives a crash or power loss, planted in the simulator's restart", [
         (CORE, "    /// The epoch this process last evicted `actor` at. For observers only.\n",
-         """    pub fn remember_reuse(&mut self, actor: &str, epoch: u64) {
-        self.reuse.insert(actor.to_owned(), epoch);
+         """    pub fn reuse_markers(&self) -> BTreeMap<String, u64> {
+        self.reuse.clone()
+    }
+    pub fn set_reuse_markers(&mut self, markers: BTreeMap<String, u64>) {
+        self.reuse = markers;
     }
     /// The epoch this process last evicted `actor` at. For observers only.
 """),
-        (NODE, """            OwnerEffect::Restore(a) => {
-""", """            OwnerEffect::Restore(a) => {
-                let marker = self.disk.files.read(&format!("{}.reuse", self.dir(&a.actor)));
-                if let Ok(epoch) = String::from_utf8_lossy(&marker).parse::<u64>() {
-                    self.storage.remember_reuse(&a.actor, epoch);
-                }
+        (NODE, """    pub const fn storage(&self) -> &Storage {
+""", """    pub fn storage_mut(&mut self) -> &mut Storage {
+        &mut self.storage
+    }
+    #[must_use]
+    pub const fn storage(&self) -> &Storage {
 """),
-        (NODE, """            OwnerEffect::Evicted(a) => {
-""", """            OwnerEffect::Evicted(a) => {
-                let marker = format!("{}.reuse", self.dir(&a.actor));
-                let _ = self.disk.files.write(&marker, a.epoch.to_string().as_bytes());
+        (ENGINE, """    pub const fn node(&self) -> &Node {
+""", """    pub fn node_mut(&mut self) -> &mut Node {
+        &mut self.node
+    }
+    #[must_use]
+    pub const fn node(&self) -> &Node {
+"""),
+        (ROUTER, """    pub const fn engine(&self) -> &Engine {
+""", """    pub fn engine_mut(&mut self) -> &mut Engine {
+        &mut self.engine
+    }
+    #[must_use]
+    pub const fn engine(&self) -> &Engine {
+"""),
+        (DST, """    boots: BTreeMap<u64, u64>,
+""", """    boots: BTreeMap<u64, u64>,
+    carried_reuse: BTreeMap<u64, BTreeMap<String, u64>>,
+"""),
+        (DST, """            nodes: BTreeMap::new(),
+""", """            nodes: BTreeMap::new(),
+            carried_reuse: BTreeMap::new(),
+"""),
+        (DST, """        let host = self.nodes.remove(&n).ok_or("node not booted")?;
+""", """        let host = self.nodes.remove(&n).ok_or("node not booted")?;
+        self.carried_reuse.insert(n, host.node.storage().reuse_markers());
+"""),
+        (DST, """        let runner = match (self.exec_tuning, self.messaging_tuning) {
+""", """        let carried = self.carried_reuse.remove(&node).unwrap_or_default();
+        let mut runner = match (self.exec_tuning, self.messaging_tuning) {
+"""),
+        (DST, """        self.nodes.insert(
+            node,
+            Host {
+                node: runner,
+""", """        match &mut runner {
+            Runner::Plain(n) => n.storage_mut().set_reuse_markers(carried),
+            Runner::Engine(e) => e.node_mut().storage_mut().set_reuse_markers(carried),
+            Runner::Router(r) => r.engine_mut().node_mut().storage_mut().set_reuse_markers(carried),
+        }
+        self.nodes.insert(
+            node,
+            Host {
+                node: runner,
 """),
     ]),
     ("Reuse", "reuse-after-other-owner", "Reuse ignores claims since the eviction", [
@@ -210,6 +259,35 @@ def patch(root, edits):
         path.write_text(replace(path.read_text(), old, new, name))
 
 
+class NotBuilt(Exception):
+    """A planted bug that does not compile measured nothing, so it gets no row in the results."""
+
+
+def must_compile(p):
+    """Cargo's failure to compile a test target also exits nonzero, and must not read as a test noticing."""
+    if "could not compile" in p.stderr:
+        raise NotBuilt(p.stderr[-1500:])
+
+
+def end_run(not_built, total):
+    """Called after the last bug. A run with a bug it could not measure is a failed run."""
+    if not_built:
+        raise SystemExit(f"{len(not_built)} of {total} bugs not measured, because they did not build: {', '.join(not_built)}")
+
+
+def run_group(args, cwd, env, timeout):
+    """subprocess.run in its own process group, and a timeout kills the group. Killing cargo alone
+    leaves its test binary running, which slows the bugs after it and can change their results."""
+    p = subprocess.Popen(list(map(str, args)), cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.communicate()
+        return None
+    return subprocess.CompletedProcess(p.args, p.returncode, out, err)
+
+
 class Copy:
     """A scratch checkout with its own build directory."""
 
@@ -222,10 +300,7 @@ class Copy:
         self.binary = self.root / "target" / "debug" / "temperd-dst"
 
     def run(self, *args, timeout=LIMIT):
-        try:
-            return subprocess.run(list(map(str, args)), cwd=self.root, env=self.env, capture_output=True, text=True, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            return None
+        return run_group(args, self.root, self.env, timeout)
 
     def cargo_test(self, *selection):
         p = self.run("cargo", "test", "--no-fail-fast", "-p", "temperd-storage", "-p", "temperd-dst", *selection, "--", "--test-threads=1")
@@ -233,6 +308,7 @@ class Copy:
             return f"no result in {LIMIT} s"
         if not p.returncode:
             return None
+        must_compile(p)
         failed = sorted({line.split()[1] for line in p.stdout.splitlines() if line.startswith("test ") and line.endswith("FAILED")})
         if failed:
             return f"{len(failed)}: {', '.join(failed[:4])}"
@@ -302,7 +378,7 @@ class Copy:
     def gates(self, traces, out, soak_seeds=0):
         build = self.run("cargo", "build", "-p", "temperd-dst", "--bins")
         if build is None or build.returncode:
-            raise SystemExit(f"a planted bug did not build:\n{build and build.stderr[-1500:]}")
+            raise NotBuilt(build.stderr[-1500:] if build else "no result")
         found = {
             "written": self.written(),
             "storm": self.storm(),
@@ -351,6 +427,8 @@ def main():
     lock = threading.Lock()
     results = args.work / "results.jsonl"
 
+    not_built = []
+
     def record(entry):
         with lock:
             with results.open("a") as f:
@@ -373,6 +451,9 @@ def main():
             patch(copy.root, edits)
             found = copy.gates(schedule, args.work / f"journals-{slug}", args.soak)
             record({"group": group, "slug": slug, "what": what, "found": found})
+        except NotBuilt as e:
+            not_built.append(slug)
+            print(f"{slug} NOT MEASURED, it did not build:\n{e}", flush=True)
         finally:
             for name, text in originals.items():
                 (copy.root / name).write_text(text)
@@ -382,6 +463,7 @@ def main():
     with ThreadPoolExecutor(args.workers) as pool:
         for future in [pool.submit(plant, bug) for bug in chosen]:
             future.result()
+    end_run(not_built, len(chosen))
 
 
 if __name__ == "__main__":
