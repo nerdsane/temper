@@ -1038,11 +1038,13 @@ mod outside {
     }
 
     impl OnThisHost {
-        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (seed, trusted): (KeyBytes, &Authorities)) -> Self {
+        /// It takes its authorities whole and copies nothing, so `clone` calls this and this never calls back: a copy is the
+        /// caller's to make.
+        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (seed, trusted): (KeyBytes, Authorities)) -> Self {
             Self {
                 node,
-                door: EgressDoor::new(Client::on_this_host(trusted), doors, &[]),
-                trusted: trusted.clone(),
+                door: EgressDoor::new(Client::on_this_host(&trusted), doors, &[]),
+                trusted,
                 doors: doors.to_vec(),
                 modules,
                 seed,
@@ -1063,7 +1065,7 @@ mod outside {
                 self.node.clone(),
                 &self.doors,
                 self.modules.clone(),
-                (self.drawn(), &self.trusted),
+                (self.drawn(), self.trusted.clone()),
             )
         }
     }
@@ -1172,7 +1174,12 @@ mod outside {
             .into_iter()
             .map(|(prefix, doors)| AppsWork {
                 control: format!("{prefix}{CONTROL_ACTOR}"),
-                work: NodeWork::new(OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted))),
+                work: NodeWork::new(OnThisHost::of(
+                    node.clone(),
+                    &doors,
+                    modules.clone(),
+                    (seed, trusted.clone()),
+                )),
                 prefix,
             })
             .collect();
