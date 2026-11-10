@@ -340,7 +340,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel/src/platform.rs` and `control.rs`.
 - **Fixed:** this push. Those logs' commits hold only a `Fact`, each part read by its own type first (`crates/temper-kernel/src/facts.rs`), and the check holds that again.
 
-## 110. An ask about a move told a caller no statement permits what state a record is in
+## 120. An ask about a move told a caller no statement permits what state a record is in
 
 - **Scenario:** `an_ask_hears_what_its_move_would` seed 1, and `a_caller_no_statement_permits_reaches_nothing` seed 1 through the production API.
 - **Found at:** 16987a98, the door's landing, and on main since.
@@ -348,7 +348,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** fb8c055f1, policy first, which finding 56 records: the same bug, found by that unit on the same code while this round ran. This round's own fix, 7dc3cafd2, came out when main's merged in, since policy first decides before the step and an ask hears what its move would with nothing more.
 
-## 111. A node's door decided a first move with no policy door
+## 121. A node's door decided a first move with no policy door
 
 - **Scenario:** `a_guard_at_a_nodes_door_says_nothing_to_a_stranger` seed 1, and `an_ask_at_a_nodes_door_is_its_statements_to_answer` seed 1 on the branch `work/door-ask-at`, held off main until it passes 200 seeds.
 - **Found at:** 16987a98. Finding 44's fix sent a move on to its actor and left the rest.
@@ -356,7 +356,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** fb8c055f1, policy first, which hands a node's door the same policy door this round's 7dc3cafd2 did, with the same three lines. Finding 56's `a_nodes_door_asks_policy_first` is that unit's scenario of it. It costs one policy door per cold request on an actor with no files.
 
-## 112. A machine no host had handed a door read every field to anyone
+## 122. A machine no host had handed a door read every field to anyone
 
 - **Scenario:** `a_machine_no_one_handed_a_door_reads_nothing` seed 1.
 - **Found at:** 16987a98.
