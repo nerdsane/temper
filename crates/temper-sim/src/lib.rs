@@ -74,6 +74,8 @@ use temperd_dst::replay::parse_file_key;
 use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
 pub use temperd_dst::{IoId, Schedule, Step};
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
+/// How a node's messaging sends for a caller, the waits between its goes among it, as the pinned runtime has it.
+pub use temperd_messaging::Config as MessagingConfig;
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind as AnswerKind;
 use temperd_messaging::{NeverRan, SendError};
@@ -934,6 +936,11 @@ impl NodeView<'_> {
     #[must_use]
     pub const fn id(&self) -> u64 {
         self.id
+    }
+    /// This node takes new work, as a caller can tell from its answers: it is not shutting down.
+    #[must_use]
+    pub fn admitting(&self) -> bool {
+        self.cluster.engine(self.id).is_some_and(|e| e.execution().admitting())
     }
     /// The actors this node has a place for.
     #[must_use]

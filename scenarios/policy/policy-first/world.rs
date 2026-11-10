@@ -37,6 +37,7 @@ use temper_sim::{Event, Failure, FaultKind, Options, Request, Scenario, Schedule
 use temper_step::TransitionTable;
 
 use crate::Ending;
+use crate::client::{self, Ask, Is, Way};
 
 pub const CASE: &str = "Case";
 pub const STAFF: &str = "staff";
@@ -55,8 +56,6 @@ pub const AGENT: &str = "agent-of-carol";
 pub const NOBODY: &str = "nobody";
 /// The one node a script runs.
 pub const NODE: u64 = 1;
-/// Past the longest lease a seed can draw.
-const PAST_ANY_LEASE_MS: u64 = 25_000;
 /// How long a run goes on under the seed's faults.
 const STEPS_UNDER_FAULTS: usize = 1_500;
 
@@ -457,12 +456,9 @@ pub enum Drawn {
     Body(String, Vec<u8>),
 }
 
-/// What a run hears, and what it draws under faults.
+/// What a run hears, and what it draws under faults. A load's asks may be going on around a script's.
 #[derive(Debug, Default)]
 pub struct Ear {
-    /// What a script is asking, and how that ended. A load's asks may be going on around it.
-    awaited: Option<Vec<u8>>,
-    ended: Option<Event>,
     pub load: Vec<Drawn>,
     keys: u64,
     /// What each ask of a stranger has been answered.
@@ -534,11 +530,6 @@ impl Scenario for Ear {
                 ));
             }
         }
-        if let Event::Answered { body, .. } | Event::NotAnswered { body, .. } = event
-            && self.awaited.as_deref() == Some(body.as_slice())
-        {
-            self.ended = Some(event.clone());
-        }
         Ok(())
     }
 }
@@ -586,33 +577,30 @@ impl<M: MakesMachine> Script<M> {
         })
     }
 
-    /// One call to the actor, which must be answered.
+    /// One call to the actor, past the node's door, which must be answered.
     pub fn call(&mut self, actor: &str, body: &[u8]) -> Result<Event, Failure> {
-        self.ear.ended = None;
-        self.ear.awaited = Some(body.to_vec());
-        self.sim.send(NODE, actor, body, &mut self.ear)?;
-        self.sim.drive(&mut self.ear, |_| true, |_| false)?;
-        if self.ear.ended.is_none() {
-            self.sim.pass(PAST_ANY_LEASE_MS, &[NODE], &mut self.ear)?;
-        }
-        match self.ear.ended.take() {
-            Some(answered @ Event::Answered { .. }) => Ok(answered),
-            other => self.fail(format!("{actor} was asked and ended in {other:?}")),
-        }
+        self.answered(Way::Shell, actor, body).map(|(answered, _)| answered)
     }
 
     /// One call through the node's door, which lists an unloaded actor's files before anything claims it.
     pub fn at_the_door(&mut self, actor: &str, body: &[u8]) -> Result<Event, Failure> {
-        self.ear.ended = None;
-        self.ear.awaited = Some(body.to_vec());
-        self.sim.call(NODE, actor, body, &mut self.ear)?;
-        self.sim.drive(&mut self.ear, |_| true, |_| false)?;
-        if self.ear.ended.is_none() {
-            self.sim.pass(PAST_ANY_LEASE_MS, &[NODE], &mut self.ear)?;
-        }
-        match self.ear.ended.take() {
-            Some(answered @ Event::Answered { .. }) => Ok(answered),
-            other => self.fail(format!("{actor} was asked at the door and ended in {other:?}")),
+        self.answered(Way::Door, actor, body).map(|(answered, _)| answered)
+    }
+
+    /// The answer to this request, as the scenarios' one client asks it (decision 164 (h)), and how many times it was
+    /// asked.
+    fn answered(&mut self, way: Way, actor: &str, body: &[u8]) -> Result<(Event, usize), Failure> {
+        let ask = Ask {
+            way,
+            is: Is::of(body),
+            actor,
+            body,
+        };
+        let asked = client::ask(&mut self.sim, &mut self.ear, ask)?;
+        let at = if way == Way::Door { " at the door" } else { "" };
+        match asked.ended {
+            Some(answered @ Event::Answered { .. }) => Ok((answered, asked.tries)),
+            other => self.fail(format!("{actor} was asked{at} and ended in {other:?}")),
         }
     }
 
@@ -699,7 +687,8 @@ impl<M: MakesMachine> Script<M> {
         self.call(case, &body)
     }
 
-    /// This move commits, and this is the key it committed under.
+    /// This move commits, and this is the key it committed under. Asked again under its key, it is told the first
+    /// receipt (S-COMMIT-03).
     pub fn applies(
         &mut self,
         who: &Principal,
@@ -711,9 +700,10 @@ impl<M: MakesMachine> Script<M> {
         let body = request
             .to_bytes()
             .or_else(|why| self.fail(format!("a move has no form: {why:?}")))?;
-        let answered = self.call(case, &body)?;
+        let (answered, tries) = self.answered(Way::Shell, case, &body)?;
         match reply_of(&answered) {
             Some(MoveReply::Applied { .. }) => Ok(request.key),
+            Some(MoveReply::Replayed { .. }) if tries > 1 => Ok(request.key),
             other => self.fail(format!(
                 "{} moving {action} on {case} must apply, and it answered {other:?}",
                 who.id().as_str()
