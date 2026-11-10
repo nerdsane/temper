@@ -3347,6 +3347,7 @@ dependencies = [
  "temper-kernel",
  "temper-policy",
  "temper-step",
+ "temper-wasm",
  "temperd-execution",
  "temperd-ownership",
 ]

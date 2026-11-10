@@ -21,6 +21,7 @@ pub mod values;
 
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::pin::Pin;
 
 use temper_ir::hash::Hash;
 use temper_ir::kinds::App;
@@ -33,7 +34,7 @@ use temper_ir::limits::{
 };
 use temper_ir::values::{Name, Type, Value};
 pub use temper_kernel::module_call::FailedCall;
-use temper_kernel::module_call::{CallLimits, DeclaredInputs, ModuleDoor, ModuleEnded, RunStopped};
+use temper_kernel::module_call::{CallLimits, DeclaredInputs, DoorReply, DoorRequest, ModuleEnded};
 use temper_kernel::scope::{AppScope, Scoped};
 pub use temper_module_engine::ENGINE_PIN;
 use temper_module_load::{NotLoaded, load_what_was_named};
@@ -44,6 +45,23 @@ use crate::imports::{DEBUG_MESSAGE, DOOR_CALL, ImportRefused};
 
 /// What a component exports for the kernel to call.
 pub const THE_CALL: &str = "call";
+
+/// The kernel said a run is not to go on: it has ended, or it is not this holder's. The host drops its instance, and what
+/// the run came to is what the journal says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunStopped;
+
+/// A door call still under way, which comes to what the module is handed, or to the run's stop.
+pub type DoorAsking<'a> = Pin<Box<dyn Future<Output = Result<DoorReply, RunStopped>> + Send + 'a>>;
+
+/// What a calling module's run calls the door through: the node-local runner that asks its actor through the seam to
+/// journal each call's start, takes the gated reply as its go-ahead, sends it through the one egress door, and journals
+/// its end, or hands back a reply the journal already holds (S-MODULE-11). A pure module never calls it.
+pub trait ModuleDoor: Send {
+    /// The run's door call at this place, which has run this many instructions so far, charged if the kernel ends the run
+    /// here.
+    fn call(&mut self, place: u32, request: DoorRequest, instructions: Count) -> DoorAsking<'_>;
+}
 
 /// Why a host could not be made, a component not read, or not linked. Each is a refusal of the module, never a call.
 #[derive(Clone, Debug, PartialEq, Eq)]

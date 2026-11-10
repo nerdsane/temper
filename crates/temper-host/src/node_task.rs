@@ -19,9 +19,8 @@ use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard}
 use temper_ir::limits::{Count, EFFECT_JOURNAL_ASKS, Milliseconds};
 use temper_ir::values::{Name, Value};
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
-use temper_kernel::module_call::{
-    DoorAsking, DoorGoAhead, DoorHeard, DoorRequest, ModuleDoor, ModuleEnded, RunStopped,
-};
+use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorRequest, ModuleEnded};
+use temper_wasm::{DoorAsking, ModuleDoor, RunStopped};
 
 /// An ask that found no answer. What it did is not known, so nothing reads it as having happened or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -14,9 +14,9 @@ use temper_egress::effects::{DoorCall, DoorCalling};
 use temper_host::node_task::{AskFailed, Asking, NodeSeam, NodeWork, Running, Waiting};
 use temper_ir::limits::{Count, Milliseconds};
 use temper_ir::values::{Name, Value};
-use temper_kernel::module_call::{FailedCall, ModuleDoor, ModuleEnded};
+use temper_kernel::module_call::{FailedCall, ModuleEnded};
 use temper_kernel::scope::{RunningScope, ScopedMap, mint_running};
-use temper_wasm::AppModules;
+use temper_wasm::{AppModules, ModuleDoor};
 use temperd_dst::Schedule;
 
 use crate::{ModuleRun, OutsideWork};

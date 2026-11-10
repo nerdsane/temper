@@ -3,12 +3,9 @@
 //! takes only [`DeclaredInputs`], which only [`DeclaredInputs::gather`] makes, so a call can't start from anything this has
 //! not looked at.
 
-use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::future::Future;
-use core::pin::Pin;
 
 use temper_ir::errors::{InputError, LimitReached};
 use temper_ir::hash::sha256;
@@ -517,22 +514,6 @@ impl DoorGoAhead {
     }
 }
 
-/// The kernel said a run is not to go on: it has ended, or it is not this holder's. The host drops its instance, and what
-/// the run came to is what the journal says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RunStopped;
-
-/// A door call still under way, which comes to what the module is handed, or to the run's stop.
-pub type DoorAsking<'a> = Pin<Box<dyn Future<Output = Result<DoorReply, RunStopped>> + Send + 'a>>;
-
-/// What a calling module's run calls the door through: the node-local runner that asks its actor through the seam to
-/// journal each call's start, takes the gated reply as its go-ahead, sends it through the one egress door, and journals
-/// its end, or hands back a reply the journal already holds (S-MODULE-11). A pure module never calls it.
-pub trait ModuleDoor: Send {
-    /// The run's door call at this place, which has run this many instructions so far, charged if the kernel ends the run
-    /// here.
-    fn call(&mut self, place: u32, request: DoorRequest, instructions: Count) -> DoorAsking<'_>;
-}
 
 const fn failed_tag(failed: FailedCall) -> u8 {
     match failed {

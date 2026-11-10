@@ -24,10 +24,8 @@ use temper_ir::hash::sha256;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::limits::{Count, DESTINATION_DEADLINE_CEILING};
 use temper_ir::values::{Int, Name, Type, Value};
-use temper_kernel::module_call::{
-    DeclaredInputs, DoorAsking, DoorMethod, DoorReply, DoorRequest, Given, ModuleDoor, RunStopped,
-};
-use temper_wasm::{LoadedModule, ModuleHost};
+use temper_kernel::module_call::{DeclaredInputs, DoorMethod, DoorReply, DoorRequest, Given};
+use temper_wasm::{DoorAsking, LoadedModule, ModuleDoor, ModuleHost, RunStopped};
 
 /// A calling module of two calls at most: a POST with one header, and then, if its input names a path for it, a GET there,
 /// each to the one destination its contract declares. It answers what its last reply says, each arm of the reply's type

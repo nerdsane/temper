@@ -1042,11 +1042,11 @@ mod outside {
     use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
     use temper_ir::values::{Name, Value};
     use temper_kernel::control::CONTROL_ACTOR;
-    use temper_kernel::module_call::{FailedCall, ModuleDoor, ModuleEnded, RunStopped};
+    use temper_kernel::module_call::{FailedCall, ModuleEnded};
     use temper_kernel::platform::PlatformMachine;
     use temper_kernel::scope::{AppScope, ScopeHandle, ScopedMap};
     use temper_kernel::seal::KeyBytes;
-    use temper_wasm::{AppModules, DeadlineClock};
+    use temper_wasm::{AppModules, DeadlineClock, ModuleDoor, RunStopped};
     use temperd_runtime::node::{Asked, Confirmed, Node, on_a_thread, run_here};
 
     use super::{WillNotServe, node_failed};
