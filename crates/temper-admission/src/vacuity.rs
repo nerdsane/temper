@@ -12,7 +12,9 @@
 
 use temper_check::explorer::Budget;
 use temper_check::gate::bundle_hash;
-use temper_check::vacuity::{FAULTS_NOT_RUN, SeedAnswer, actions_never_enabled, rules_nothing_affects};
+use temper_check::vacuity::{
+    FAULTS_NOT_RUN, SeedAnswer, actions_never_enabled, inputs_nothing_reads, rules_nothing_affects,
+};
 use temper_io::run_with_input;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::FollowOn;
@@ -44,7 +46,8 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, String> {
                 .unwrap_or(usize::MAX)
         })
         .collect();
-    let step = AppOnTheStep::new(app.clone());
+    let one_value = inputs_nothing_reads(app);
+    let step = AppOnTheStep::trying_one_value_of(app.clone(), &one_value);
     let enabling = actions_never_enabled(&step, &Budget::CALIBRATED, &moves);
     if let Some(never) = enabling.never_enabled.first() {
         let action = app.actions.get(never.at).map_or("", |action| action.name.as_str());
@@ -68,6 +71,16 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, String> {
             enabling.not_shown.len()
         )]
     };
+    if !one_value.is_empty() {
+        let named: Vec<String> = one_value
+            .iter()
+            .map(|(action, key)| format!("{} of {}", key.as_str(), action.as_str()))
+            .collect();
+        lines.push(format!(
+            "vacuity: one value tried of each input nothing reads but to copy it where nothing reads it: {}",
+            named.join(", ")
+        ));
+    }
     for not_shown in &enabling.not_shown {
         lines.push(format!(
             "vacuity: vacuity not shown for {}: its search stopped at its budget: {}",
