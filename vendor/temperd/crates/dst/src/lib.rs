@@ -245,7 +245,7 @@ pub enum Step {
     TearDiskWork(u64, u64),
     /// This node's disk has no room at all, for so long on the run's clock if it says.
     NoRoom(u64, Option<u64>),
-    /// This node's disk has room again.
+    /// This node's disk has room again, whatever filled it, as `FillDisk` with `None` gives it.
     FreeDisk(u64),
     /// This node keeps this actor loaded, however long it is idle, until it lets it go.
     Pin(u64, String),
@@ -277,7 +277,8 @@ pub enum Step {
     ClockAhead(u64, u64),
     /// The node dies and its disk goes with it. A node booted after this starts with an empty disk.
     LoseNode(u64),
-    /// From now on this node's disk has this much room left, or with `None` all it wants.
+    /// From now on this node's disk has this much room left, or with `None` it has room again, whatever
+    /// filled it, as `FreeDisk` gives it.
     FillDisk(u64, Option<u64>),
     /// One byte of this node's disk changes where it lies, chosen by this seed.
     CorruptDisk(u64, u64),
@@ -1822,9 +1823,17 @@ impl<A: SimActor> Cluster<A> {
             }
             Step::FillDisk(n, room) => {
                 self.coverage.insert("a disk filled or got its room back");
-                let room = room.map(|room| usize::try_from(room).unwrap_or(usize::MAX));
-                self.disks.get(&n).ok_or("node never booted")?.fill(room);
-                Ok(())
+                match room {
+                    Some(room) => {
+                        let room = usize::try_from(room).unwrap_or(usize::MAX);
+                        self.disks
+                            .get(&n)
+                            .ok_or("node never booted")?
+                            .fill(Some(room));
+                        Ok(())
+                    }
+                    None => self.free_disk(n),
+                }
             }
             Step::SlowStore(seed) => {
                 self.make_store_slow(seed);

@@ -513,8 +513,8 @@ impl PlatformReply {
     /// What its caller hears: this reply and, if it is the receipt of a commit, where this log stands there (S-LOG-07).
     fn naming_its_head(&self, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let mut answer = self.to_bytes()?;
-        if let Self::Applied { position, .. } = self {
-            naming_head_at(*position, &mut answer, txn)?;
+        if let &Self::Applied { position, .. } = self {
+            naming_head_at(position, &mut answer, txn)?;
         }
         Ok(answer)
     }

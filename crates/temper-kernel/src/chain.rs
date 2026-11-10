@@ -15,7 +15,7 @@ use temper_ir::values::Value;
 
 use crate::MachineError;
 use crate::commit::CommitRecord;
-use crate::log::{Reader, log_key, put_bytes, put_count, read_value, write_value};
+use crate::log::{Reader, commit_row_at, put_bytes, put_count, read_value, write_value};
 use crate::{Row, Txn};
 
 /// The head at a commit, from the head before it and its row's bytes.
@@ -28,9 +28,9 @@ pub fn chain_head(previous: &[u8], row: &[u8]) -> Vec<u8> {
     sha256(&fed).0.to_vec()
 }
 
-/// The head of this log at this position, if the log holds it.
+/// The head of this log at this position, if the log holds it, from the row the log keeps there.
 pub(crate) fn head_at(position: u64, txn: &mut impl Txn) -> Result<Option<Vec<u8>>, MachineError> {
-    let Some(row) = txn.get(&log_key(position))? else {
+    let Some(row) = commit_row_at(position, txn)? else {
         return Ok(None);
     };
     let commit = CommitRecord::from_row(&row)?;

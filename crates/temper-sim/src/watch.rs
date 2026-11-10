@@ -676,7 +676,7 @@ impl<M: MakesMachine> Sim<M> {
                     self.lookout.full_until.remove(node);
                 }
             }
-            Step::FillDisk(node, None) => self.watch_disk_freed(*node)?,
+            Step::FillDisk(node, None) | Step::FreeDisk(node) => self.watch_disk_freed(*node)?,
             Step::Shutdown(node) => {
                 let now_ms = self.cluster.elapsed_ms();
                 let lost: Vec<u64> = self.lost_for_good().into_iter().collect();
