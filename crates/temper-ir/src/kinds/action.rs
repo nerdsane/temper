@@ -143,6 +143,14 @@ pub enum FollowOn {
     WhenLeft {
         statuses: Vec<Name>,
     },
+    /// The follow-on after this one happens only when this expression, read on the records before the move as that
+    /// follow-on's own are, holds this variant: a message to the record an optional id names, sent only while it
+    /// names one (S-WORK-01, S-IR-04, decision 146). Like `WhenLeft` it is itself nothing to carry out, so whatever
+    /// reads what an action may leave reads the next follow-on as one it may.
+    WhenHolds {
+        of: Expr,
+        variant: Name,
+    },
 }
 
 /*~ } ~*/

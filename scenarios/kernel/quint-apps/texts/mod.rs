@@ -14,6 +14,7 @@ mod shop_charge;
 mod shop_score;
 mod tallies;
 mod tours;
+mod watchers;
 
 /// A carrier's parcels: records, a child type, guards, a timer that arms itself again, intents, a rule on one record
 /// and a rule across moves.
@@ -102,6 +103,16 @@ pub const TOURS: Sample = Sample {
 pub const PAGERS: Sample = Sample {
     path: "pagers.qnt",
     text: pagers::TEXT,
+    modules: &[],
+    leaves_its_marked_part: true,
+    permits_every_move: false,
+};
+
+/// Tickets that tell the desk watching them, if one is: a message sent only while an optional Id field holds an Id, to the
+/// record that Id names, and left out while it holds none.
+pub const WATCHERS: Sample = Sample {
+    path: "watchers.qnt",
+    text: watchers::TEXT,
     modules: &[],
     leaves_its_marked_part: true,
     permits_every_move: false,

@@ -480,6 +480,21 @@ fn input_of_one() -> BTreeMap<Name, Expr> {
 
 /// A move that leaves its record open, with a follow-on for each of these statuses: the one it leaves, and another.
 const LEFT_IN: [(&str, &str); 2] = [("when_left_open", "Open"), ("when_left_done", "Done")];
+/// A message if any, to the record an optional id names: one whose value holds an id, so it goes, and one whose
+/// value holds none, so it doesn't.
+const IF_ANY: [(&str, bool); 2] = [("when_holds_some", true), ("when_holds_none", false)];
+
+/// An optional id of the fixture's record, holding one or none.
+fn optional_id(holds: bool) -> Expr {
+    let id = lit(Value::Id {
+        record: name(RECORD),
+        id: OpaqueId::new("another".to_owned()),
+    });
+    Expr::Variant {
+        name: name(if holds { "Some" } else { "None" }),
+        payload: holds.then(|| Box::new(id)),
+    }
+}
 
 /// Each kind of follow-on a move can leave, so that what it leaves is read over both.
 fn following() -> Vec<(&'static str, FollowOn)> {
@@ -652,6 +667,23 @@ pub fn the_app() -> App {
         };
         actions.push(Action {
             follow_ons: vec![FollowOn::WhenLeft { statuses: vec![name(status)] }, nudge],
+            ..action(called, from_open(), Vec::new())
+        });
+    }
+    // A message to the record an optional id names, as the skin writes a message if any: read only while it holds one.
+    for (called, holds) in IF_ANY {
+        let message = FollowOn::Message {
+            action: name("add"),
+            to: match_sum(optional_id(holds), "Some"),
+            input: input_of_one().into(),
+            paths: paths(),
+        };
+        let condition = FollowOn::WhenHolds {
+            of: optional_id(holds),
+            variant: name("Some"),
+        };
+        actions.push(Action {
+            follow_ons: vec![condition, message],
             ..action(called, from_open(), Vec::new())
         });
     }
@@ -868,6 +900,7 @@ pub fn expected() -> (BTreeSet<String>, BTreeSet<String>) {
     let mut applied: BTreeSet<String> = applying().iter().map(|(called, _)| (*called).to_owned()).collect();
     applied.extend(following().iter().map(|(called, _)| (*called).to_owned()));
     applied.extend(LEFT_IN.iter().map(|(called, _)| (*called).to_owned()));
+    applied.extend(IF_ANY.iter().map(|(called, _)| (*called).to_owned()));
     applied.extend(["open_or_add", "spawn", "set_child"].map(str::to_owned));
     let mut refused: BTreeSet<String> = stopping().iter().map(|(called, _)| (*called).to_owned()).collect();
     refused.extend(

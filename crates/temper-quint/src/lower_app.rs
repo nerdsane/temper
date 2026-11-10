@@ -14,7 +14,7 @@ use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
     Verifier, VerifierKind,
 };
-use temper_ir::kinds::expr::{BinaryOp, BindOp, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, MatchArm as IrArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
@@ -1783,7 +1783,9 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// The follow-ons a move's `follow` gives, each under the statuses a condition on the status the move leaves holds
     /// for, if it is under one: a `WhenLeft` with those statuses goes right before it, one under every status goes alone,
-    /// and one under none can't happen, so it goes nowhere (S-WORK-01, S-IR-04).
+    /// and one under none can't happen, so it goes nowhere (S-WORK-01, S-IR-04). A message if any goes right after the
+    /// `WhenHolds` its form gives it, and one follow-on stands under one condition at most, so a message if any under a
+    /// condition on the status left is refused.
     fn read_follows(
         &mut self,
         module: usize,
@@ -1798,8 +1800,16 @@ impl<'p, 'a> Reading<'p, 'a> {
             .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
         if let Some(items) = list_items(expr) {
             for item in items {
-                let follow_on = self.read_follow(module, item, env, below.child())?;
+                let (holds, follow_on) = self.read_follow(module, item, env, below.child())?;
                 if when.under != when.all {
+                    if holds.is_some() {
+                        return self.lowering.refuse_named(
+                            module,
+                            item.span,
+                            Reason::FollowOnNotLiteral,
+                            "SendToRecordIfAny",
+                        );
+                    }
                     if when.under.is_empty() {
                         continue;
                     }
@@ -1807,6 +1817,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         statuses: when.under.iter().cloned().collect(),
                     });
                 }
+                out.extend(holds);
                 out.push(follow_on);
             }
             return Ok(());
@@ -1859,13 +1870,16 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.lowering.refuse(module, expr.span, Reason::FollowOnNotLiteral)
     }
 
+    /// One follow-on of a `follow` list, with the `WhenHolds` it goes right after if its form gives it one: a message
+    /// if any goes under one on what its `to` holds, read on the records before the move, and goes, while that holds an
+    /// id, to the record the id names, which a match on that same value with its one arm reads (S-WORK-01, S-IR-04).
     fn read_follow(
         &mut self,
         module: usize,
         expr: &'a Expr<'a>,
         env: &Env<'a>,
         depth: DepthLeft,
-    ) -> Result<FollowOn, Refusal> {
+    ) -> Result<(Option<FollowOn>, FollowOn), Refusal> {
         let below = depth
             .deeper()
             .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
@@ -1881,7 +1895,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             let held = reading.literal_field(module, payload, label)?;
             reading.lowering.lower_value(module, held, env, below.child())
         };
-        Ok(match form {
+        let mut holds = None;
+        let follow_on = match form {
             "Intent" => {
                 let (action, input, _) = self.read_move_value(module, payload, env, below.child())?;
                 FollowOn::Intent {
@@ -1916,6 +1931,31 @@ impl<'p, 'a> Reading<'p, 'a> {
                 FollowOn::Message {
                     action,
                     to: to.expr,
+                    input: input.into(),
+                    paths,
+                }
+            }
+            "SendToRecordIfAny" => {
+                let to = value_of_field(self, "to")?;
+                let (action, input, _) =
+                    self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
+                let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
+                let some = self.lowering.name_of(module, "Some", expr.span)?;
+                let id = self.lowering.name_of(module, "id", expr.span)?;
+                holds = Some(FollowOn::WhenHolds {
+                    of: to.expr.clone(),
+                    variant: some.clone(),
+                });
+                FollowOn::Message {
+                    action,
+                    to: Ir::Match {
+                        on: Box::new(to.expr),
+                        arms: vec![IrArm {
+                            variant: some,
+                            bound: Some(id.clone()),
+                            body: Ir::Bound(id),
+                        }],
+                    },
                     input: input.into(),
                     paths,
                 }
@@ -1996,7 +2036,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .lowering
                     .refuse_named(module, expr.span, Reason::FollowOnNotLiteral, form);
             }
-        })
+        };
+        Ok((holds, follow_on))
     }
 
     fn lower_child_key(

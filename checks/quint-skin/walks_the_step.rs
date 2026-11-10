@@ -29,11 +29,12 @@ const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
 };
 /// The samples walked, each with its own file, and how many seeds and steps each takes.
-const SAMPLES: [(&str, &[&str]); 7] = [
+const SAMPLES: [(&str, &[&str]); 8] = [
     ("scenarios/kernel/quint-apps/texts/parcels.qnt", &[]),
     ("scenarios/kernel/quint-apps/texts/shelves.qnt", &[]),
     ("scenarios/kernel/quint-apps/texts/pagers.qnt", &[]),
     ("scenarios/kernel/quint-apps/texts/tours.qnt", &[]),
+    ("scenarios/kernel/quint-apps/texts/watchers.qnt", &[]),
     ("checks/admission-binary/app.qnt", &[]),
     ("checks/kernel-generic/registry/registry.qnt", &[]),
     (
@@ -577,12 +578,18 @@ fn quint_said(follow_ons: &Json) -> Vec<String> {
     follow_ons
         .items()
         .iter()
-        .map(|one| {
+        .filter_map(|one| {
             let value = one.get("value");
-            match one.get("tag").text().unwrap_or_default() {
+            Some(match one.get("tag").text().unwrap_or_default() {
                 "Intent" => format!("intent {}", move_of(value)),
                 "IntentOnChild" => format!("intent {}", move_of(value.get("msg"))),
                 "SendToRecord" => format!("send {}", move_of(value.get("msg"))),
+                // Sent only while its `to` holds an id, as the library's file says, and with none it is nothing.
+                "SendToRecordIfAny" => match value.get("to").get("tag").text() {
+                    Some("Some") => format!("send {}", move_of(value.get("msg"))),
+                    Some("None") => return None,
+                    other => format!("what is a message if any to {other:?}"),
+                },
                 "SendToApp" => format!("to another app {}", move_of(value.get("msg"))),
                 "ArmTimer" => format!("arm {}", plain(value.get("timer").text().unwrap_or_default())),
                 "CancelTimer" => format!("cancel {}", plain(value.text().unwrap_or_default())),
@@ -593,7 +600,7 @@ fn quint_said(follow_ons: &Json) -> Vec<String> {
                 "Make" => format!("make {}", move_of(value.get("msg"))),
                 "MakeIfMissing" => format!("make if missing {}", move_of(value.get("msg"))),
                 other => format!("what is {other}"),
-            }
+            })
         })
         .collect()
 }

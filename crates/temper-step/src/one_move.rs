@@ -346,9 +346,9 @@ fn refused(one: &Move, refusal: Refusal) -> StepOutcome /*@ named outcome @*/
 
 /*@
 /// What a move that happened left, as its action declares: every follow-on, in order and no other, the one right after
-/// a `WhenLeft` exactly where `kept` says the move left its record in a status it names, and nothing of a `WhenLeft`
-/// itself, so no timer of a move is lost on its way to the commit (S-COMMIT-01, S-WORK-01, S-WORK-08). With no `WhenLeft`
-/// among them, that is one of each.
+/// a condition exactly where `kept` says that condition held on the move (a `WhenLeft`'s status left, a `WhenHolds`'s
+/// variant held), and nothing of a condition itself, so no timer of a move is lost on its way to the commit
+/// (S-COMMIT-01, S-WORK-01, S-WORK-08). With no condition among them, that is one of each.
 pub open spec fn leaves_what_it_declares(action: Action, kept: Seq<bool>, planned: Seq<Planned<Value>>) -> bool {
     &&& plans_in_order(action.follow_ons@, kept, planned)
     &&& no_condition_in(action.follow_ons@) ==> {
@@ -376,7 +376,7 @@ pub open spec fn applied_as_declared(table: TransitionTable, one: Move, moved: M
     exists|action: Action, before: Tables<Value>, id: Value, answers: spec_fn(Asked<Value>) -> Option<Value>| {
         &&& table.the_app().declares(one.action, action)
         &&& copies_are_the_term::<OpaqueId>() ==> id == (Value::Id { record: action.record, id: one.record })
-        &&& leaves_what_it_declares(action, #[trigger] kept_by::<OnValues>(answers, table.the_app(), action, id, moved.next_tables(), action.follow_ons@.len()), moved.planned())
+        &&& leaves_what_it_declares(action, #[trigger] kept_by::<OnValues>(answers, table.the_app(), action, before, id, levels, moved.next_tables(), action.follow_ons@.len()), moved.planned())
         &&& #[trigger] all_passed::<OnValues>(answers, table.the_checks(), table.the_app(), action, before, moved.next_tables(), moved.wrote(), levels)
     }
 }
@@ -406,7 +406,7 @@ fn checked_transition<S: ValueSide>(
             // Under the move's answers, it planned what its action declares, each place kept as `kept_by` reads the
             // move, and every generated check passed.
             &&& exists|answers: spec_fn(Asked<S::Term>) -> Option<S::Term>| {
-                &&& plans_in_order(action.follow_ons@, kept_by::<S>(answers, table.app, *action, *id, moved.next, action.follow_ons@.len()), moved.follow_ons@)
+                &&& plans_in_order(action.follow_ons@, kept_by::<S>(answers, table.app, *action, *before, *id, depth.levels(), moved.next, action.follow_ons@.len()), moved.follow_ons@)
                 &&& #[trigger] all_passed::<S>(answers, table.checks@, table.app, *action, *before, moved.next, moved.written@, depth.levels())
             }
             &&& exists|answers: spec_fn(Asked<S::Term>) -> Option<S::Term>| decides_as::<S>(
@@ -439,7 +439,7 @@ fn checked_transition<S: ValueSide>(
     /*@
     proof {
         assert(all_passed::<S>(answers, table.checks@, table.app, *action, *before, moved.next, moved.written@, depth.levels()));
-        assert(plans_in_order(action.follow_ons@, kept_by::<S>(answers, table.app, *action, *id, moved.next, action.follow_ons@.len()), moved.follow_ons@));
+        assert(plans_in_order(action.follow_ons@, kept_by::<S>(answers, table.app, *action, *before, *id, depth.levels(), moved.next, action.follow_ons@.len()), moved.follow_ons@));
         assert(decides_as::<S>(answers, table.app, *action, *before, *id, depth.levels(), Decided::Applied(moved)));
     }
     @*/
@@ -487,11 +487,11 @@ fn step_within(table: &TransitionTable, actor: &ActorRecords, one: &Move, depth:
     /*@
     proof {
         let answers = choose|answers: spec_fn(Asked<Value>) -> Option<Value>| {
-            &&& plans_in_order(action.follow_ons@, kept_by::<OnValues>(answers, table.app, *action, id, left.next_tables(), action.follow_ons@.len()), left.planned())
+            &&& plans_in_order(action.follow_ons@, kept_by::<OnValues>(answers, table.app, *action, before, id, depth.levels(), left.next_tables(), action.follow_ons@.len()), left.planned())
             &&& #[trigger] all_passed::<OnValues>(answers, table.checks@, table.app, *action, before, left.next_tables(), left.wrote(), depth.levels())
         };
         assert(all_passed::<OnValues>(answers, table.the_checks(), table.the_app(), *action, before, left.next_tables(), left.wrote(), depth.levels()));
-        assert(leaves_what_it_declares(*action, kept_by::<OnValues>(answers, table.the_app(), *action, id, left.next_tables(), action.follow_ons@.len()), left.planned()));
+        assert(leaves_what_it_declares(*action, kept_by::<OnValues>(answers, table.the_app(), *action, before, id, depth.levels(), left.next_tables(), action.follow_ons@.len()), left.planned()));
         assert(table.the_app().declares(one.action, *action));
         assert(applied_as_declared(*table, *one, left, depth.levels()));
     }
