@@ -3,28 +3,28 @@ must-say: trace check: G-ACK
 why: A read's answer leaves when the message is handed to Execution, before any run or check, so a replaced holder can serve it.
 
 diff --git a/vendor/temperd/crates/messaging/src/core.rs b/vendor/temperd/crates/messaging/src/core.rs
-index a1acff09..c502e00a 100644
+index 714ca131f..040338d83 100644
 --- a/vendor/temperd/crates/messaging/src/core.rs
 +++ b/vendor/temperd/crates/messaging/src/core.rs
-@@ -1682,6 +1682,11 @@ impl Messaging {
+@@ -1937,6 +1937,11 @@ impl Messaging {
              self.held -= 1;
          }
          a.stage = ArrivalStage::WithExecution;
-+        let is_a_read = matches!(&a.payload, Payload::Body(body) if body.starts_with(b"read"));
++        let is_a_read = !a.wake && a.body.starts_with(b"read");
 +        let early = is_a_read.then_some(a.origin);
 +        if early.is_some() {
 +            a.origin = Origin::Here(u64::MAX);
 +        }
-         let actor = a.actor.clone();
-         self.out.push(match &mut a.payload {
-             Payload::Body(body) => Effect::Receive(Message {
-@@ -1697,6 +1702,9 @@ impl Messaging {
-                 entry: std::mem::take(entry),
-             },
-         });
+         if a.wake {
+             let actor = a.actor.clone();
+             let entry = String::from_utf8_lossy(&std::mem::take(&mut a.body)).into_owned();
+@@ -1952,6 +1957,9 @@ impl Messaging {
+             may_wait_for_room: a.may_wait,
+         };
+         self.out.push(Effect::Receive(message));
 +        if let Some(early) = early {
 +            self.answer(Now { mono_ms: 0, wall_ms: 0 }, early, (&temperd_execution::Outcome::Ok(vec![])).into());
 +        }
      }
-     fn answer(&mut self, now: Now, origin: Origin, answer: Answer) {
-         match origin {
+     /// How every wake handed over for this actor ended.
+     fn wake_answer(&mut self, now: Now, actor: &str, answer: &Answer) {
