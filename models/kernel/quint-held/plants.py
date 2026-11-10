@@ -52,10 +52,12 @@ runner.MODELS = {
         " no_delivery_before_its_due_time no_unloaded_actor_sleeps_past_a_due_timer",
         "witness_an_unloaded_actor_has_a_due_timer witness_a_fire_is_in_flight_when_its_holder_is_replaced"
         " witness_a_cancel_stops_a_due_timer witness_a_replace_races_a_fire witness_a_second_fire_is_written_and_stays_hidden"
-        " witness_a_give_up_follows_a_takeover witness_an_unloaded_actor_waits_on_two_timers"
-        " witness_a_failed_delivery_is_journaled_on_time",
+        " witness_a_give_up_follows_a_takeover witness_a_failed_delivery_is_journaled_on_time",
     ),
 }
+# Two timers with different due times are live together only with ARM_THIRD; a plant at such a size reaches for that witness too.
+TWO_TIMERS = "ARM_THIRD=TRUE STEALS=0"
+TWO_TIMERS_WITNESS = "witness_an_unloaded_actor_waits_on_two_timers"
 plant = runner.plant
 
 L = "log.tla"
@@ -80,6 +82,8 @@ PLANTS = [
           "no plant: the timers model at its default size, with its temporal property"),
     plant("control-timers-bounds-lifted", "timers FIRE_RETRIES=2 TIME_LIMIT=3 WORKERS=4", [],
           "lift a bound: two retries, time to 3, no plant"),
+    plant("control-timers-two-timers", f"timers {TWO_TIMERS} PROPERTY=every_timer_ends_under_a_fair_schedule", [],
+          "no plant: two timers live at once, with no steal, as results.txt's row (Q-2)"),
     # The log model.
     plant("reply-fence-gone-past-epoch-3", "log",
           [(L, RECHECK, RECHECK[:-1] + ' \\/ (log_kernel_me)["epoch"] >= 3)')],
@@ -134,6 +138,9 @@ PLANTS = [
     plant("unload-keeps-the-latest-due-time", "timers",
           [(T, 'IF live_344[timer_342]["due"] < due_340', 'IF live_344[timer_342]["due"] > due_340')],
           "guard weakened: an unload keeps the latest due time of its live timers, not the earliest (G-WAKE, WAKE_INDEX = NextDueInCommit)"),
+    plant("unload-keeps-the-latest-due-time-two-timers", f"timers {TWO_TIMERS}",
+          [(T, 'IF live_344[timer_342]["due"] < due_340', 'IF live_344[timer_342]["due"] > due_340')],
+          "the same, where two timers can be live at once (Q-2)"),
     plant("unload-with-a-due-timer", "timers PROPERTY=every_timer_ends_under_a_fair_schedule",
           [(T, '/\\ (\\A timer_560 \\in DOMAIN live:\n      (live)[timer_560]["due"] > timers_kernel_now)', "/\\ TRUE")],
           "guard weakened: an actor unloads with a timer already due, the guard README says keeps a cycle of unloads and loads from hiding a stuck timer"),
@@ -174,4 +181,8 @@ if __name__ == "__main__":
     chosen = [p for p in PLANTS if not wanted or p.name in wanted]
     out_dir = harness.STATE / "out" / "quint-held"
     out_dir.mkdir(parents=True, exist_ok=True)
-    runner.run_plants(chosen, out_dir)
+    timers = runner.MODELS["timers"]
+    for p in chosen:
+        witnesses = timers[3] + (" " + TWO_TIMERS_WITNESS if "ARM_THIRD=TRUE" in p.args else "")
+        runner.MODELS["timers"] = (*timers[:3], witnesses)
+        runner.run_plants([p], out_dir)
