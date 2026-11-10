@@ -657,7 +657,6 @@ struct Executor<A: Actor> {
     finishing: BTreeMap<u64, Arc<Slot>>,
     tasks: BTreeMap<u64, AbortHandle>,
     transport: Option<net::Transport>,
-    seam: bool,
     wakes: Arc<Mutex<WakeCounts>>,
     shared: Shared,
 }
@@ -711,7 +710,6 @@ impl<A: Actor> Executor<A> {
             finishing: BTreeMap::new(),
             tasks: BTreeMap::new(),
             transport,
-            seam: options.execution.seam,
             wakes,
             shared: options.shared.clone(),
         })
