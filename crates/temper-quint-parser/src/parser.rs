@@ -66,13 +66,49 @@ struct Refusal {
 
 impl Refusal {
     /// Is it the file's refusal whatever other readings there are?
-    fn is_final(&self) -> bool {
+    fn is_final(&self) -> bool /*@ named stands @*/
+    /*@ ensures stands == ends_every_reading(self.kind), @*/ {
         matches!(
             self.kind,
             ParseErrorKind::TooDeep(_) | ParseErrorKind::TooMuchReadingAgain(_)
         )
     }
 }
+
+/*@
+/// A refusal of this kind is the file's whatever other readings there are: nesting past its limit, or reading again
+/// past its limit.
+spec fn ends_every_reading(kind: ParseErrorKind) -> bool {
+    kind is TooDeep || kind is TooMuchReadingAgain
+}
+
+/// The furthest of these tokens into the file, or -1 if there are none.
+spec fn furthest_of(tokens: Seq<usize>) -> int
+    decreases tokens.len(),
+{
+    if tokens.len() == 0 {
+        -1
+    } else if tokens.last() as int > furthest_of(tokens.drop_last()) {
+        tokens.last() as int
+    } else {
+        furthest_of(tokens.drop_last())
+    }
+}
+
+/// One more token, and the furthest is the further of it and those before.
+proof fn furthest_with(tokens: Seq<usize>, token: usize)
+    ensures
+        furthest_of(tokens.push(token)) == (if token as int > furthest_of(tokens) {
+            token as int
+        } else {
+            furthest_of(tokens)
+        }),
+        furthest_of(Seq::<usize>::empty()) == -1,
+{
+    assert(tokens.push(token).drop_last() =~= tokens);
+    assert(tokens.push(token).last() == token);
+}
+@*/
 
 /*@ } @*/
 
@@ -483,6 +519,10 @@ struct Parser<'text, S> {
     faults: Vec<Refusal>,
     /// The dead end furthest into the file, which is the one to tell the author of.
     furthest: Option<Refusal>,
+    /*@
+    /// The token of every dead end a reading has come to and read again from, in the order they came.
+    dead_ends: Ghost<Seq<usize>>,
+    @*/
     /// The type variables the current declaration's types have named, each with its token.
     type_variables: Vec<(Name<'text>, usize)>,
     /// All the levels nesting may spend from the top of a declaration.
@@ -498,6 +538,15 @@ impl<'text, S> Parser<'text, S> {
     spec fn well(self) -> bool {
         &&& ends_with_its_end(self.tokens@)
         &&& self.tokens@.len() <= usize::MAX
+        &&& self.furthest_is_kept()
+    }
+
+    /// The furthest dead end kept is the furthest of those come to.
+    spec fn furthest_is_kept(self) -> bool {
+        match self.furthest {
+            Some(furthest) => furthest.token == furthest_of(self.dead_ends@),
+            None => self.dead_ends@.len() == 0,
+        }
     }
 
     /// The kind of the token at this index: past the last one, that token's.
@@ -584,6 +633,7 @@ fn parse_with<'text, S: Spelling<'text>>(
         taken: BTreeMap::new(),
         faults: Vec::new(),
         furthest: None,
+        /*@ dead_ends: Ghost(Seq::empty()), @*/
         type_variables: Vec::new(),
         top,
         readings_left: spelling.readings_allowed(),
@@ -802,7 +852,25 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
 
     /// The refusal to tell of this dead end: where the readings got furthest, or a fault of the last one if
     /// that comes first, as the author reads the file.
-    fn reported(&self, dead: Refusal) -> Refusal {
+    fn reported(&self, dead: Refusal) -> Refusal /*@ named told @*/
+    /*@
+        requires
+            self.well(),
+        ensures
+            ends_every_reading(dead.kind) ==> told == dead,
+            !ends_every_reading(dead.kind) ==> told.token == ({
+                let furthest = if furthest_of(self.dead_ends@) > dead.token as int {
+                    furthest_of(self.dead_ends@)
+                } else {
+                    dead.token as int
+                };
+                if self.faults@.len() > 0 && (self.faults@[0].token as int) < furthest {
+                    self.faults@[0].token as int
+                } else {
+                    furthest
+                }
+            }),
+    @*/ {
         if dead.is_final() {
             return dead;
         }
@@ -819,7 +887,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
     /// Takes the next reading of the latest decision since `since` that has one left, and says at which token. A
     /// decision with none left is forgotten, so this ends.
     fn next_reading(&mut self, since: usize) -> Option<usize>
-/*@ ensures final(self).tokens@ == old(self).tokens@, final(self).position == old(self).position, final(self).readings_left == old(self).readings_left, @*/
+/*@ ensures final(self).tokens@ == old(self).tokens@, final(self).position == old(self).position, final(self).readings_left == old(self).readings_left, final(self).furthest == old(self).furthest, final(self).dead_ends == old(self).dead_ends, @*/
     {
         loop
         /*@
@@ -827,6 +895,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 self.tokens@ == old(self).tokens@,
                 self.position == old(self).position,
                 self.readings_left == old(self).readings_left,
+                self.furthest == old(self).furthest,
+                self.dead_ends == old(self).dead_ends,
             decreases
                 self.decisions@.len(),
         @*/
@@ -847,7 +917,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
 
     /// Forgets the decisions from here on, which are met again as it reads.
     fn forget_decisions_from(&mut self, position: usize)
-    /*@ ensures final(self).tokens@ == old(self).tokens@, final(self).position == old(self).position, final(self).readings_left == old(self).readings_left, @*/
+    /*@ ensures final(self).tokens@ == old(self).tokens@, final(self).position == old(self).position, final(self).readings_left == old(self).readings_left, final(self).furthest == old(self).furthest, final(self).dead_ends == old(self).dead_ends, @*/
     {
         loop
         /*@
@@ -855,6 +925,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 self.tokens@ == old(self).tokens@,
                 self.position == old(self).position,
                 self.readings_left == old(self).readings_left,
+                self.furthest == old(self).furthest,
+                self.dead_ends == old(self).dead_ends,
             decreases
                 self.decisions@.len(),
         @*/
@@ -902,6 +974,15 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         if further {
             self.furthest = Some(dead);
         }
+        /*@ let ghost before = self.dead_ends@; @*/
+        /*@ self.dead_ends = Ghost(self.dead_ends@.push(dead.token)); @*/
+        /*@
+        proof {
+            furthest_with(before, dead.token);
+            assert(self.dead_ends@ == before.push(dead.token));
+            assert(self.furthest_is_kept());
+        }
+        @*/
         let Some(at) = self.next_reading(since) else {
             return Err(dead);
         };
