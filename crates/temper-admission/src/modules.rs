@@ -1139,7 +1139,7 @@ impl ModuleTools for ModuleBuilder {
 
 /// A built-in module: what ships with the kernel, built from its source by this same step and never taken from a binary
 /// (S-MODULE-03). `shipped` is the hash of what is shipped, which a clean rebuild must come to.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct BuiltInModule {
     pub contract: fn() -> ModuleContract,
     pub source: &'static str,
