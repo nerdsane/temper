@@ -1,0 +1,118 @@
+# One check per line: its name, then the arguments after `run.sh messages check`. RESULTS.md reports each.
+# The main case: the fence at the reply, every property, fast sizes first.
+r-slice --size=reply-slice --mode=dfs --sym
+r-slice-q --size=reply-slice --check=quiescence --mode=dfs --sym
+r-o0 --size=reply-o0 --set WORK=SendO --mode=dfs --sym
+r-o0-exact --size=reply-o0 --set WORK=SendO --set WITNESS=exact --mode=dfs --sym
+r-o0-q --size=reply-o0 --set WORK=SendO --check=quiescence --mode=dfs --sym
+r-o0-fair --size=reply-o0 --set WORK=SendO --check=fair
+r-c3 --size=reply-c3 --mode=dfs --sym
+r-w0m1 --size=reply-w0m1 --mode=dfs --sym
+r-w0m1-exact --size=reply-w0m1 --set WITNESS=exact --mode=dfs --sym
+r-w0m1-q --size=reply-w0m1 --check=quiescence --mode=dfs --sym
+r-idfix --size=reply-o1 --set WORK=SendO --set SKEW=0 --set MSG_BOUND=1 --set WINDOW=2 --set MAX_CRASHES=0 --set MAX_STEALS=0 --set MAX_DROPS=0 --set MAX_DEPLOYS=0 --set MAX_SKEWS=0 --mode=dfs --sym
+r-idfix-s2 --size=reply-o1 --set WORK=SendO --set MAX_TIME=6 --set MAX_CRASHES=0 --set MAX_STEALS=0 --set MAX_DROPS=0 --set MAX_DEPLOYS=0 --set MAX_SKEWS=0 --mode=dfs --sym
+r-slice-fair --size=reply-slice --check=fair
+r-s1 --size=reply-s1 --mode=dfs --sym
+r-s1-q --size=reply-s1 --check=quiescence --mode=dfs --sym
+r-snap --size=reply-snap --mode=dfs --sym
+r-snap-q --size=reply-snap --check=quiescence --mode=dfs --sym
+r-self --size=reply-self --mode=dfs --sym
+r-self-q --size=reply-self --check=quiescence --mode=dfs --sym
+r-w0-nofail --size=reply-w0 --set MAX_CRASHES=0 --set MAX_STEALS=0 --mode=dfs --sym
+r-w0 --size=reply-w0 --mode=dfs --sym
+r-e4 --size=reply-e4 --mode=dfs --sym
+r-e4-merged --size=reply-e4 --set WITNESS=merged --mode=dfs --sym
+r-n3 --size=reply-n3 --mode=dfs --sym
+# The same sizes with one fault less, for a machine too busy to finish them in the 20 minutes.
+r-self-nodrop --size=reply-self --set MAX_DROPS=0 --mode=dfs --sym
+r-n3-nodrop --size=reply-n3 --set MAX_DROPS=0 --mode=dfs --sym
+r-e4-nodrop --size=reply-e4 --set WITNESS=merged --set MAX_DROPS=0 --mode=dfs --sym
+r-w0-nodrop --size=reply-w0 --set MAX_CRASHES=0 --set MAX_STEALS=0 --set MAX_DROPS=0 --mode=dfs --sym
+# Random walks for what no complete search reaches. Each line's walks: 300,000, of at most 400 steps.
+r-sim-w0 --size=reply-w0 --mode=sim --runs=300000 --depth=400 --seed=11
+r-qsim-w0 --size=reply-w0 --check=quiescence --mode=sim --runs=300000 --depth=400 --seed=11
+r-sim-w1 --size=reply-w1 --mode=sim --runs=300000 --depth=400 --seed=11
+r-qsim-w1 --size=reply-w1 --check=quiescence --mode=sim --runs=300000 --depth=400 --seed=11
+r-sim-o1 --size=reply-o1 --mode=sim --runs=300000 --depth=400 --seed=11
+r-qsim-o1 --size=reply-o1 --check=quiescence --mode=sim --runs=300000 --depth=400 --seed=11
+r-sim-c3f --size=reply-c3 --set MAX_CRASHES=1 --set MAX_STEALS=1 --set MAX_DROPS=1 --mode=sim --runs=300000 --depth=400 --seed=11
+r-sim-e4 --size=reply-e4 --mode=sim --runs=300000 --depth=400 --seed=11
+r-sim-full --size=reply-full --mode=sim --runs=300000 --depth=400 --seed=11
+r-qsim-full --size=reply-full --check=quiescence --mode=sim --runs=300000 --depth=400 --seed=11
+# The comparison: the other log designs at the fast sizes, with the store fencing at the append.
+p-slice --size=slice --set LOG_DESIGN=PerNodeLogSealed --mode=dfs --sym
+z-slice --size=slice --set LOG_DESIGN=ZoneFollowers --mode=dfs --sym
+f-slice --size=slice --set LOG_DESIGN=Raft --mode=dfs --sym
+p-slice-q --size=slice --set LOG_DESIGN=PerNodeLogSealed --check=quiescence --mode=dfs --sym
+z-slice-q --size=slice --set LOG_DESIGN=ZoneFollowers --check=quiescence --mode=dfs --sym
+f-slice-q --size=slice --set LOG_DESIGN=Raft --check=quiescence --mode=dfs --sym
+p-o0 --size=o0 --set WORK=SendO --set LOG_DESIGN=PerNodeLogSealed --mode=dfs --sym
+z-o0 --size=o0 --set WORK=SendO --set LOG_DESIGN=ZoneFollowers --mode=dfs --sym
+f-o0 --size=o0 --set WORK=SendO --set LOG_DESIGN=Raft --mode=dfs --sym
+p-o0-exact --size=o0 --set WORK=SendO --set WITNESS=exact --set LOG_DESIGN=PerNodeLogSealed --mode=dfs --sym
+z-o0-exact --size=o0 --set WORK=SendO --set WITNESS=exact --set LOG_DESIGN=ZoneFollowers --mode=dfs --sym
+f-o0-exact --size=o0 --set WORK=SendO --set WITNESS=exact --set LOG_DESIGN=Raft --mode=dfs --sym
+p-o0-q --size=o0 --set WORK=SendO --set LOG_DESIGN=PerNodeLogSealed --check=quiescence --mode=dfs --sym
+z-o0-q --size=o0 --set WORK=SendO --set LOG_DESIGN=ZoneFollowers --check=quiescence --mode=dfs --sym
+f-o0-q --size=o0 --set WORK=SendO --set LOG_DESIGN=Raft --check=quiescence --mode=dfs --sym
+p-o0-fair --size=o0 --set WORK=SendO --set LOG_DESIGN=PerNodeLogSealed --check=fair
+z-o0-fair --size=o0 --set WORK=SendO --set LOG_DESIGN=ZoneFollowers --check=fair
+f-o0-fair --size=o0 --set WORK=SendO --set LOG_DESIGN=Raft --check=fair
+p-c3 --size=c3 --set LOG_DESIGN=PerNodeLogSealed --mode=dfs --sym
+z-c3 --size=c3 --set LOG_DESIGN=ZoneFollowers --mode=dfs --sym
+f-c3 --size=c3 --set LOG_DESIGN=Raft --mode=dfs --sym
+p-w0m1 --size=w0m1 --set LOG_DESIGN=PerNodeLogSealed --mode=dfs --sym
+z-w0m1 --size=w0m1 --set LOG_DESIGN=ZoneFollowers --mode=dfs --sym
+f-w0m1 --size=w0m1 --set LOG_DESIGN=Raft --mode=dfs --sym
+p-w0m1-exact --size=w0m1 --set LOG_DESIGN=PerNodeLogSealed --set WITNESS=exact --mode=dfs --sym
+z-w0m1-exact --size=w0m1 --set LOG_DESIGN=ZoneFollowers --set WITNESS=exact --mode=dfs --sym
+f-w0m1-exact --size=w0m1 --set LOG_DESIGN=Raft --set WITNESS=exact --mode=dfs --sym
+p-idfix --size=o1 --set WORK=SendO --set SKEW=0 --set MSG_BOUND=1 --set WINDOW=2 --set MAX_CRASHES=0 --set MAX_STEALS=0 --set MAX_DROPS=0 --set MAX_DEPLOYS=0 --set MAX_SKEWS=0 --mode=dfs --sym
+z-tailfix --size=o1 --set WORK=SendO --set MAX_STEALS=0 --set MAX_DROPS=0 --set MAX_DEPLOYS=0 --set MAX_SKEWS=0 --set LOG_DESIGN=ZoneFollowers --check=quiescence --mode=bfs
+f-tailfix --size=o1 --set WORK=SendO --set MAX_STEALS=0 --set MAX_DROPS=0 --set MAX_DEPLOYS=0 --set MAX_SKEWS=0 --set LOG_DESIGN=Raft --check=quiescence --mode=bfs
+# The findings' shortest runs.
+sh-tail-z --size=o1 --set WORK=SendO --set MAX_STEALS=0 --set MAX_DROPS=0 --set MAX_DEPLOYS=0 --set MAX_SKEWS=0 --set LOG_DESIGN=ZoneFollowers --set TICK_TO=first-bound --check=quiescence --mode=shortest --show=L-4
+sh-tail-f --size=o1 --set WORK=SendO --set MAX_STEALS=0 --set MAX_DROPS=0 --set MAX_DEPLOYS=0 --set MAX_SKEWS=0 --set LOG_DESIGN=Raft --set TICK_TO=first-bound --check=quiescence --mode=shortest --show=L-4
+sh-tail-r --size=reply-o1 --set WORK=SendO --set MAX_STEALS=0 --set MAX_DROPS=0 --set MAX_DEPLOYS=0 --set MAX_SKEWS=0 --set TICK_TO=first-bound --check=quiescence --mode=shortest --show=L-4
+sh-late-z --size=o1 --set WORK=SendO --set MAX_STEALS=0 --set MAX_DROPS=0 --set MAX_DEPLOYS=0 --set MAX_SKEWS=0 --set LOG_DESIGN=ZoneFollowers --set WITNESS=exact --mode=shortest --show=W-L4t
+sh-cp1-r --size=reply-slice --set WITNESS=exact --mode=shortest --show=W-M5
+sh-cp1-p --size=slice --set WITNESS=exact --mode=shortest --show=W-M5
+sh-record-r --size=reply-snap --set START=held --set WORK=SendC --set MAX_CRASHES=0 --set MAX_STEALS=0 --set REPEAT_ANSWER=FromRecord --check=quiescence --mode=shortest --show=L-4
+sh-record-p --size=snap --set START=held --set WORK=SendC --set MAX_CRASHES=0 --set MAX_STEALS=0 --set REPEAT_ANSWER=FromRecord --check=quiescence --mode=shortest --show=L-4
+sh-recommit-r --size=reply-o1 --set WORK=SendO --set SKEW=0 --set MSG_BOUND=1 --set WINDOW=2 --set MAX_CRASHES=0 --set MAX_STEALS=0 --set MAX_DROPS=0 --set MAX_DEPLOYS=0 --set MAX_SKEWS=0 --set WITNESS=exact --mode=shortest --show=W-M1k
+sh-unsent-r --size=reply-w0 --set START=held --set MAX_CRASHES=0 --set MAX_STEALS=0 --set WITNESS=exact --mode=shortest --show=W-U2
+sh-unsent2-r --size=reply-w0 --set START=held --set MAX_CRASHES=0 --set MAX_STEALS=0 --set WITNESS=exact --mode=shortest --show=W-U3
+sh-unsent-p --size=w0 --set START=held --set MAX_CRASHES=0 --set MAX_STEALS=0 --set WITNESS=exact --mode=shortest --show=W-U2
+sh-unsent2-p --size=w0 --set START=held --set MAX_CRASHES=0 --set MAX_STEALS=0 --set WITNESS=exact --mode=shortest --show=W-U3
+sh-compacted-p --size=snap --set START=held --set WORK=SendC --set WITNESS=exact --mode=shortest --show=W-BB
+sh-replaced-p --size=slice --set WITNESS=exact --mode=shortest --show=W-SD
+sh-amo-r --size=reply-slice --set START=held --set MAX_CRASHES=0 --set MAX_STEALS=0 --set MAX_DROPS=0 --set MSG_SEND=AtMostOnce --mode=shortest --show=M-2
+sh-amo-p --size=slice --set START=held --set MAX_CRASHES=0 --set MAX_STEALS=0 --set MAX_DROPS=0 --set MSG_SEND=AtMostOnce --mode=shortest --show=M-2
+sh-refusal3-r --size=reply-s1 --set MSG_REFUSAL=AppliedIdsOnly --mode=shortest --show=M-3
+sh-refusal2-r --size=reply-s1 --set MSG_REFUSAL=AppliedIdsOnly --mode=shortest --show=M-2
+sh-refusal3-p --size=s1 --set MSG_REFUSAL=AppliedIdsOnly --mode=shortest --show=M-3
+sh-refusal2-p --size=s1 --set MSG_REFUSAL=AppliedIdsOnly --mode=shortest --show=M-2
+sh-send-gate --size=reply-slice --set REPLY_CHECK=CommittedRecordsOnly --mode=shortest --show=M-4
+sh-send-gate-o0 --size=reply-o0 --set WORK=SendO --set REPLY_CHECK=CommittedRecordsOnly --mode=shortest --show=M-4
+sh-repeat-gate --size=reply-slice --set REPLY_CHECK=CommittedRecordsOnly --mode=shortest --show=S-2m
+sh-repeat-gate-o0 --size=reply-o0 --set WORK=SendO --set REPLY_CHECK=CommittedRecordsOnly --mode=shortest --show=S-2m
+sh-repeat-gate-m3 --size=reply-slice --set REPLY_CHECK=CommittedRecordsOnly --mode=shortest --show=M-3
+# Witnesses a merged search can hide, reached by the shortest search with the ghost in identity.
+sh-wm4-r --size=reply-o0 --set WORK=SendO --set WITNESS=exact --mode=shortest --show=W-M4
+sh-carry-r --size=reply-slice --set WITNESS=exact --mode=shortest --show=W-CARRY
+sh-cut-r --size=reply-slice --set WITNESS=exact --mode=shortest --show=W-CUT
+sh-again-r --size=reply-slice --set WITNESS=exact --mode=shortest --show=W-M1c
+sh-mr-r --size=reply-snap --set WITNESS=exact --mode=shortest --show=W-MR
+# Second values of the named choices, under the fence at the reply.
+v-order --size=reply-slice --set MSG_ORDER=Unordered --mode=dfs --sym
+v-rejection --size=reply-o0 --set WORK=SendO --set REJECTION=DroppedIfUndeclared --mode=dfs --sym
+v-rejection-q --size=reply-o0 --set WORK=SendO --set REJECTION=DroppedIfUndeclared --check=quiescence --mode=dfs --sym
+v-kept --size=reply-w0 --set DEDUP_MEMORY=KeptForever --mode=dfs --sym
+v-kept-q --size=reply-w0 --set DEDUP_MEMORY=KeptForever --check=quiescence --mode=dfs --sym
+v-takeover-fair --size=reply-o0 --set WORK=SendO --set TAKEOVER=WhenNextNeeded --check=fair
+v-refusal-s1 --size=reply-s1 --set MSG_REFUSAL=AppliedIdsOnly --mode=dfs --sym
+v-refusal-sim --size=reply-w1 --set MSG_REFUSAL=AppliedIdsOnly --mode=sim --runs=300000 --depth=400 --seed=11
+v-amo-sim --size=reply-w1 --set MSG_SEND=AtMostOnce --mode=sim --runs=300000 --depth=400 --seed=11
+v-amo-qsim --size=reply-w1 --set MSG_SEND=AtMostOnce --check=quiescence --mode=sim --runs=300000 --depth=400 --seed=11
+v-poll-sim --size=reply-w1 --set CHANGE_TAKES_EFFECT=WithinPollPeriod --mode=sim --runs=300000 --depth=400 --seed=11
