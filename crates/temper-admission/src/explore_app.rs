@@ -31,7 +31,7 @@
 //! cancel or fail pending work.
 
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Formatter};
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
@@ -1076,7 +1076,7 @@ fn caller_keys(input: &InputSchema) -> impl Iterator<Item = (&Name, &Type)> {
 }
 
 /// The search's reading of the app, worked out once.
-fn facts_of(app: &App, principal: &Principal) -> AppFacts<Pick> {
+fn facts_of(app: &App, principal: &Principal, one_value: &BTreeSet<(Name, Name)>) -> AppFacts<Pick> {
     let compared = Compared::of(app);
     let mut inputs = Vec::new();
     let mut action_inputs = Vec::new();
@@ -1087,7 +1087,20 @@ fn facts_of(app: &App, principal: &Principal) -> AppFacts<Pick> {
             inputs.push(InputFacts {
                 // Words for a report's reader: no code reads this back, so it is no identifier.
                 name: format!("{} of {}", key.as_str(), action.name.as_str()),
-                kind: kind_of_key(app, &compared, action, key, ty, principal),
+                kind: match kind_of_key(app, &compared, action, key, ty, principal) {
+                    // An id picks a record, so it keeps every value an id may take.
+                    kind @ InputKind::Id { .. } => kind,
+                    kind @ (InputKind::Unbounded { .. } | InputKind::Wide { .. }) => {
+                        if one_value.contains(&(action.name.clone(), key.clone())) {
+                            let value = some_value(ty, principal, DepthLeft::of(RECURSION)).ok().flatten();
+                            InputKind::Wide {
+                                small_set: value.map(Pick::Value).into_iter().collect(),
+                            }
+                        } else {
+                            kind
+                        }
+                    }
+                },
             });
         }
         branches.push(action.name.as_str().to_string());
@@ -1239,8 +1252,15 @@ enum Delivered<'a> {
 
 impl AppOnTheStep {
     pub fn new(app: App) -> Self {
+        Self::trying_one_value_of(app, &BTreeSet::new())
+    }
+
+    /// The app as the vacuity search drives it: each input named here, by its action's name and its own, takes one value,
+    /// since nothing reads it but to copy it where nothing reads it (`temper_check::vacuity::inputs_nothing_reads`), so
+    /// the search spends its budget on what can enable a move (Sesh, decision 153 (2)). The rules' searches try every value.
+    pub fn trying_one_value_of(app: App, one_value: &BTreeSet<(Name, Name)>) -> Self {
         let principal = Principal::verified(CallerKind::Person, OpaqueId::new(SEARCH_PRINCIPAL.to_string()), None);
-        let facts = facts_of(&app, &principal);
+        let facts = facts_of(&app, &principal, one_value);
         Self {
             read_rules: facts.rules.iter().map(|_| Shared::default()).collect(),
             offered: Shared::new(None),
