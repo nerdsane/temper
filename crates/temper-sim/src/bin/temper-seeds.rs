@@ -55,7 +55,7 @@ fn main() -> ExitCode {
     };
     let (hash, app) = match SeedInput::read(&text) {
         Ok((hash, app)) => (hash, every_move_permitted(app)),
-        Err(why) => return will_not_run(&format!("its input is no bundle's hash and app: {why}")),
+        Err(why) => return will_not_run(&why.to_string()),
     };
     let mut answer = SeedAnswer {
         bundle: hash.clone(),

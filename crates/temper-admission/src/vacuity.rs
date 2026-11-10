@@ -16,6 +16,7 @@ use temper_check::vacuity::{
     FAULTS_NOT_RUN, SeedAnswer, actions_never_enabled, inputs_nothing_reads, rules_nothing_affects,
 };
 use temper_io::run_with_input;
+use temper_ir::errors::SeedStepError;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::FollowOn;
 use temper_ir::seed_answer::SeedInput;
@@ -29,12 +30,12 @@ pub struct SeedTools {
 }
 
 /// What the vacuity checks found: the lines the verdict's basis gets, or why the bundle is refused.
-pub fn vacuity_of(app: &App) -> Result<Vec<String>, String> {
-    if let Some(vacuous) = rules_nothing_affects(app).first() {
-        return Err(format!(
-            "rule {} is vacuous: no action can affect it, since it reads only {}, which no action changes",
-            vacuous.rule, vacuous.reads
-        ));
+pub fn vacuity_of(app: &App) -> Result<Vec<String>, SeedStepError> {
+    if let Some(vacuous) = rules_nothing_affects(app).into_iter().next() {
+        return Err(SeedStepError::Vacuous {
+            rule: vacuous.rule,
+            reads: vacuous.reads,
+        });
     }
     let moves: Vec<usize> = app
         .actions
@@ -50,11 +51,10 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, String> {
     let step = AppOnTheStep::trying_one_value_of(app.clone(), &one_value);
     let enabling = actions_never_enabled(&step, &Budget::CALIBRATED, &moves);
     if let Some(never) = enabling.never_enabled.first() {
-        let action = app.actions.get(never.at).map_or("", |action| action.name.as_str());
-        return Err(format!(
-            "action {action} has no enabling state within the explorer's bounds, and no witness was given: {}",
-            never.search.join("; ")
-        ));
+        return Err(SeedStepError::NeverEnabled {
+            action: app.actions.get(never.at).map(|action| action.name.clone()),
+            search: never.search.clone(),
+        });
     }
     let action_of = |at: usize| app.actions.get(at).map_or("", |action| action.name.as_str());
     let mut lines = if enabling.not_shown.is_empty() {
@@ -94,15 +94,17 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, String> {
 
 /// What the seed program said of this bundle: the lines the verdict's basis gets, or why the bundle is refused. It is
 /// told nothing but the bundle, and a run that ends any way but passing or failing a seed is one that could not run.
-pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools) -> Result<Vec<String>, String> {
+pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools) -> Result<Vec<String>, SeedStepError> {
     let calls_out = |follow_on: &FollowOn| matches!(follow_on, FollowOn::OutsideCall { .. });
     let any_call = app.actions.iter().any(|action| action.follow_ons.iter().any(calls_out));
     let hash = bundle_hash(bundle);
     let Some(input) = SeedInput::of(&hash, app) else {
-        return Err("the app has no canonical bytes, so no seed could run it".to_string());
+        return Err(SeedStepError::NoCanonicalBytes);
     };
-    let finished = run_with_input(&tools.seeds, &[], &input)
-        .map_err(|failure| format!("the seed program could not run: {} ({})", failure.doing, failure.kind))?;
+    let finished = run_with_input(&tools.seeds, &[], &input).map_err(|failure| SeedStepError::CouldNotStart {
+        doing: failure.doing,
+        kind: failure.kind.to_string(),
+    })?;
     if !matches!(finished.code, Some(0 | 1)) {
         let said = finished
             .output
@@ -110,18 +112,18 @@ pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools) -> Result<Vec<Strin
             .chain(finished.errors.lines())
             .last()
             .unwrap_or_default();
-        return Err(format!(
-            "the seed program could not run: it ended with {:?}: {said}",
-            finished.code
-        ));
+        return Err(SeedStepError::EndedOtherwise {
+            code: finished.code,
+            said: said.to_string(),
+        });
     }
     let first = finished.output.lines().next().unwrap_or_default();
-    let answer = SeedAnswer::decoded(first).map_err(|why| format!("the seed program gave no answer: {why}"))?;
+    let answer = SeedAnswer::decoded(first)?;
     if let Some(why) = answer.refusal(&hash, any_call) {
         return Err(why);
     }
     if finished.code != Some(0) {
-        return Err("the seed program said a seed failed, and its answer names none".to_string());
+        return Err(SeedStepError::FailedUnnamed);
     }
     let mut lines: Vec<String> = answer
         .lines()
