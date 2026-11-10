@@ -698,6 +698,47 @@ spec fn type_read(tokens: Seq<Token>, floor: TypeBinding, start: int, end: int, 
     type_reads(tokens, floor, start, end, read) && well_bracketed(kinds_of(tokens), start, end)
 }
 
+// ---- one reading ----
+
+/// Two types are the same tree but for the text of their names, which is the file's at each name's span: the same
+/// forms, at the same spans.
+spec fn same_type(one: Type, other: Type) -> bool
+    decreases one,
+{
+    &&& one.span == other.span
+    &&& match (one.kind, other.kind) {
+        (TypeKind::Int, TypeKind::Int) => true,
+        (TypeKind::Str, TypeKind::Str) => true,
+        (TypeKind::Bool, TypeKind::Bool) => true,
+        (TypeKind::Unit, TypeKind::Unit) => true,
+        (TypeKind::Variable(a), TypeKind::Variable(b)) => a.span == b.span,
+        (TypeKind::Named(a), TypeKind::Named(b)) => same_qualified_name(a, b),
+        (TypeKind::Set(a), TypeKind::Set(b)) => same_type(*a, *b),
+        (TypeKind::List(a), TypeKind::List(b)) => same_type(*a, *b),
+        (TypeKind::Function { argument: a, result: r }, TypeKind::Function { argument: b, result: q }) =>
+            same_type(*a, *b) && same_type(*r, *q),
+        (TypeKind::Operator { arguments: a, result: r }, TypeKind::Operator { arguments: b, result: q }) =>
+            a@.len() == b@.len() && (forall|item: int| 0 <= item < a@.len() ==> same_type(#[trigger] a@[item], b@[item]))
+                && same_type(*r, *q),
+        (TypeKind::Tuple(a), TypeKind::Tuple(b)) =>
+            a@.len() == b@.len() && forall|item: int| 0 <= item < a@.len() ==> same_type(#[trigger] a@[item], b@[item]),
+        (TypeKind::Record(a), TypeKind::Record(b)) => {
+            &&& a.fields@.len() == b.fields@.len()
+            &&& forall|field: int| 0 <= field < a.fields@.len() ==> (#[trigger] a.fields@[field]).label.span
+                == b.fields@[field].label.span && same_type(a.fields@[field].field_type, b.fields@[field].field_type)
+            &&& match (a.rest, b.rest) {
+                (Some(x), Some(y)) => x.span == y.span,
+                (None, None) => true,
+                _ => false,
+            }
+        },
+        (TypeKind::Application { constructor: c, arguments: a }, TypeKind::Application { constructor: d, arguments: b }) =>
+            same_qualified_name(c, d) && a@.len() == b@.len()
+                && forall|item: int| 0 <= item < a@.len() ==> same_type(#[trigger] a@[item], b@[item]),
+        _ => false,
+    }
+}
+
 /// Whatever reads an item, where nothing is promised of it.
 spec fn any_reading<T>() -> spec_fn(Seq<Token>, int, int, T) -> bool {
     |tokens: Seq<Token>, start: int, end: int, read: T| true
