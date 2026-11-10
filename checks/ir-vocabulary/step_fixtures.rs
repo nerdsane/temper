@@ -988,8 +988,9 @@ impl Txn for Rows {
         Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
     }
 
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
         self.left += 1;
+        Ok(())
     }
 
     fn set_timer(&mut self, _name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {

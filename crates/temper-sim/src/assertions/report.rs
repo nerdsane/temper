@@ -65,14 +65,14 @@ impl ActorMachine for WritesAndTimers {
         txn.set_timer(&id, txn.now() + TIMER_DUE_IN_MS, b"", 0)?;
         if let Some(number) = id.parse::<u64>().ok().filter(|number| number % 4 == 0) {
             let to = ACTORS[usize::try_from(number).unwrap_or(0) % ACTORS.len()];
-            txn.send(to, number, format!("message {id}").into_bytes());
+            txn.send(to, number, format!("message {id}").into_bytes())?;
         }
         Ok(Vec::new())
     }
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
         if let Some(number) = timer.name.parse::<u64>().ok().filter(|number| number % 4 == 1) {
             let to = ACTORS[usize::try_from(number).unwrap_or(0) % ACTORS.len()];
-            txn.send(to, number, format!("timer message {number}").into_bytes());
+            txn.send(to, number, format!("timer message {number}").into_bytes())?;
         }
         Ok(())
     }
@@ -127,12 +127,12 @@ impl ActorMachine for SendsThenFails {
             txn.set_timer(&id, txn.now() + TIMER_DUE_IN_MS, b"", 0)?;
             return Ok(Vec::new());
         }
-        txn.send(ACTORS[0], 1, format!("from the failed run of {id}").into_bytes());
+        txn.send(ACTORS[0], 1, format!("from the failed run of {id}").into_bytes())?;
         Err(MachineError(format!("request {id} fails")))
     }
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
         let name = &timer.name;
-        txn.send(ACTORS[0], 1, format!("from the failed timer {name}").into_bytes());
+        txn.send(ACTORS[0], 1, format!("from the failed timer {name}").into_bytes())?;
         Err(MachineError(format!("timer {name} fails")))
     }
 }

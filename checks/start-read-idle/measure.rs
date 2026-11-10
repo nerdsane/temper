@@ -653,7 +653,9 @@ impl Txn for Rows {
         let under = self.rows.range(from..).take_while(|(key, _)| key.starts_with(prefix));
         Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
     }
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
+        Ok(())
+    }
     fn set_timer(&mut self, _name: &str, _deadline: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
         Ok(())
     }
@@ -746,8 +748,8 @@ struct TriesToWrite {
 impl ActorMachine for TriesToWrite {
     fn start(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
         let (now, epoch) = (txn.now(), txn.epoch());
-        txn.send("anyone", epoch, now.to_be_bytes().to_vec());
-        self.every_write_refused = txn.put(b"row", b"value").is_err()
+        self.every_write_refused = txn.send("anyone", epoch, now.to_be_bytes().to_vec()).is_err()
+            && txn.put(b"row", b"value").is_err()
             && txn.delete(b"row").is_err()
             && txn.set_timer("timer", now, b"", 0).is_err()
             && txn.cancel_timer("timer").is_err();
@@ -761,8 +763,8 @@ impl ActorMachine for TriesToWrite {
     }
 }
 
-/// A start's only write is its first snapshot, which the runtime stores (S-CLUSTER-02), so a machine's own write in one
-/// is refused, and what it sent goes nowhere.
+/// A start's only write is its first snapshot, which the runtime stores (S-CLUSTER-02), so a machine's own write or send
+/// in one is refused, and what it sent goes nowhere.
 fn a_start_writes_nothing(seed: u64, broken: &mut Vec<String>) -> Done<()> {
     const ACTOR: &str = "writer";
     let options = Options {

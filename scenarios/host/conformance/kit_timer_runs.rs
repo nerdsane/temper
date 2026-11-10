@@ -61,14 +61,14 @@ impl ActorMachine for TimerRuns {
         if attempt < failing {
             txn.put(&[FAILED_RUN_ROWS, attempt.to_string().as_bytes()].concat(), b"1")?;
             txn.set_timer(FAILED_RUN_TIMER, txn.now(), &[], 0)?;
-            txn.send(&failed_run_target(to), id + u64::from(attempt), run_message(id, epoch));
+            txn.send(&failed_run_target(to), id + u64::from(attempt), run_message(id, epoch))?;
             return Err(MachineError("this run of the timer fails".to_owned()));
         }
         txn.put(
             &[RUN_ROWS, attempt.to_string().as_bytes()].concat(),
             epoch.to_string().as_bytes(),
         )?;
-        txn.send(to, id, run_message(id, epoch));
+        txn.send(to, id, run_message(id, epoch))?;
         Ok(())
     }
 }

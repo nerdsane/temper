@@ -68,7 +68,9 @@ impl Txn for Rows {
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect())
     }
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
+        Ok(())
+    }
     fn set_timer(
         &mut self,
         _name: &str,

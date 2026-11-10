@@ -115,14 +115,14 @@ impl ActorMachine for Sample {
                 let id = number(1)?;
                 put_both(txn, id)?;
                 let to = words.get(2).ok_or_else(|| err("a relay has a target"))?;
-                txn.send(to, id, self::request("add", id));
+                txn.send(to, id, self::request("add", id))?;
                 seen(txn)
             }
             Some("fail") => {
                 let id = number(1)?;
                 put_both(txn, id)?;
                 txn.set_timer(DOOMED_TIMER, txn.now(), b"0", 0)?;
-                txn.send(DOOMED_ACTOR, id, self::request("add", id));
+                txn.send(DOOMED_ACTOR, id, self::request("add", id))?;
                 Err(err("this request always fails"))
             }
             Some("timed") => {

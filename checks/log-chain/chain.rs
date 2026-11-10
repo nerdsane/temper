@@ -171,8 +171,9 @@ impl Txn for Store {
         let under = self.rows.range(from.to_vec()..).take_while(|(key, _)| key.starts_with(prefix));
         Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
     }
-    fn send(&mut self, to: &str, _id: u64, body: Vec<u8>) {
+    fn send(&mut self, to: &str, _id: u64, body: Vec<u8>) -> Result<(), MachineError> {
         self.sends.push((to.to_owned(), body));
+        Ok(())
     }
     fn set_timer(&mut self, _: &str, _: u64, _: &[u8], _: u32) -> Result<(), MachineError> {
         Ok(())

@@ -3562,7 +3562,7 @@ impl MoveMachine {
             claim: wake.claim.clone(),
             holder: wake.holder.clone(),
         };
-        txn.send(claiming, log.next_position, check.to_bytes()?);
+        txn.send(claiming, log.next_position, check.to_bytes()?)?;
         wake_to_ask(at, &wake.to_bytes()?, txn)
     }
 
@@ -3582,7 +3582,7 @@ impl MoveMachine {
             claim: asked.claim.clone(),
             bound,
         };
-        txn.send(&asked.holder, log.next_position, ruling.to_bytes()?);
+        txn.send(&asked.holder, log.next_position, ruling.to_bytes()?)?;
         Ok(())
     }
 

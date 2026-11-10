@@ -74,8 +74,9 @@ pub trait Txn {
     /// returns.
     fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError>;
     /// A message to another actor, leaving with this transaction's changes or not at all. `to` is a bare name,
-    /// which the host sends under this machine's own scope.
-    fn send(&mut self, to: &str, id: u64, body: Vec<u8>);
+    /// which the host sends under this machine's own scope. `Err` means it was not written, so the run fails as it
+    /// would for a row (decision 164 (v)).
+    fn send(&mut self, to: &str, id: u64, body: Vec<u8>) -> Result<(), MachineError>;
     /// Run `name` at `deadline_ms`, replacing any timer of that name. A failed run may retry
     /// `retries` times.
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError>;

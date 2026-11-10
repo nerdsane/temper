@@ -361,8 +361,9 @@ impl Txn for Sending {
         Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
     }
 
-    fn send(&mut self, to: &str, _id: u64, body: Vec<u8>) {
+    fn send(&mut self, to: &str, _id: u64, body: Vec<u8>) -> Result<(), MachineError> {
         self.sent.push((to.to_string(), body));
+        Ok(())
     }
 
     fn set_timer(&mut self, _name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
