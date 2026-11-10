@@ -681,6 +681,38 @@ fn a_poison_actor_reloads_only_as_often_as_its_backoff_allows() {
     );
 }
 
+/// The runtime's core thread (`temperd-runtime`'s `core_thread`) steps the timers when the wait it
+/// read before a deadline runs out, and while results keep coming it looks every 50 ms but steps
+/// only on a next wakeup of 0. Here a message to another actor ends that wait just before the
+/// deadline and its work goes on past it, with no timer step, as on that thread. The engine has
+/// to read as due at once then, or the timer waits for whatever wakes the node next.
+#[test]
+fn a_deadline_that_passes_while_other_work_runs_is_a_wakeup_at_once() {
+    let mut c = cluster(&[1]);
+    let deadline = c.elapsed_ms() + 5_000;
+    send(&mut c, 1, A, 1, vec![set_timer("t", deadline, 0, 11)]).unwrap();
+    settle(&mut c).unwrap();
+    assert_eq!(c.engine(1).unwrap().timers().earliest_ms(A), Some(deadline));
+    let until_a_second_before = deadline - 1_000 - c.elapsed_ms();
+    pass(&mut c, until_a_second_before).unwrap();
+    c.step(Step::Advance(990)).unwrap();
+    // 10 ms before the deadline a message to another actor comes, and its work runs past it.
+    send(&mut c, 1, "account-7", 2, vec![Op::Read]).unwrap();
+    c.step(Step::Advance(40)).unwrap();
+    settle(&mut c).unwrap();
+    assert!(!c.coverage.contains("a timer fired"));
+    let wakeup = c.next_wakeup_ms(1);
+    assert_eq!(
+        wakeup,
+        Some(0),
+        "{A}'s timer was due 30 ms ago and no step has told it; the next wakeup reads \
+         {wakeup:?} ms, so the core thread's look steps no timer and its wait runs that long"
+    );
+    c.step(Step::Timer(1)).unwrap();
+    settle(&mut c).unwrap();
+    assert!(c.coverage.contains("a timer fired"));
+}
+
 fn wakes(c: &Cluster) -> usize {
     c.trace
         .iter()

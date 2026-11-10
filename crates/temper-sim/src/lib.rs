@@ -1940,8 +1940,8 @@ impl<M: MakesMachine> Sim<M> {
             let by = left.min(TICK_MS);
             left -= by;
             // A node whose wait for its next wakeup runs out in this tick takes its timer, as a node's core thread does
-            // when that wait times out, whatever the wakeup reads as once it has come: a due timer of an actor reads as
-            // no wakeup at all to the timers, who take it to be told already (temperd's runtime `core_thread`).
+            // when that wait times out, whatever the wakeup reads as once it has come, as one the tick's own work ended
+            // does (temperd's runtime `core_thread`).
             let waking: Vec<u64> = nodes
                 .iter()
                 .copied()
