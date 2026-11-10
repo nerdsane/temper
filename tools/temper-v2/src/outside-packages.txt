@@ -49,6 +49,8 @@ aws-types 1.7.0 registry+https://github.com/rust-lang/crates.io-index
 axum 0.8.9 registry+https://github.com/rust-lang/crates.io-index
 axum-core 0.5.6 registry+https://github.com/rust-lang/crates.io-index
 backtrace 0.3.76 registry+https://github.com/rust-lang/crates.io-index
+bank 0.1.0
+bank-actor 0.1.0
 base16ct 1.0.0 registry+https://github.com/rust-lang/crates.io-index
 base64 0.22.1 registry+https://github.com/rust-lang/crates.io-index
 base64 0.23.1 registry+https://github.com/rust-lang/crates.io-index
@@ -403,9 +405,11 @@ synstructure 0.13.2 registry+https://github.com/rust-lang/crates.io-index
 synstructure 0.14.0 registry+https://github.com/rust-lang/crates.io-index
 target-lexicon 0.13.5 registry+https://github.com/rust-lang/crates.io-index
 temper-sdk 0.1.0
+temperd 0.1.0
 temperd-dst 0.1.0
 temperd-execution 0.1.0
 temperd-loopback 0.1.0
+temperd-macros 0.1.0
 temperd-messaging 0.1.0
 temperd-ownership 0.1.0
 temperd-probe 0.1.0
@@ -413,6 +417,7 @@ temperd-runtime 0.1.0
 temperd-s3 0.1.0
 temperd-simdisk 0.1.0
 temperd-storage 0.1.0
+temperd-testing 0.1.0
 temperd-timers 0.1.0
 term 1.2.1 registry+https://github.com/rust-lang/crates.io-index
 termcolor 1.4.1 registry+https://github.com/rust-lang/crates.io-index

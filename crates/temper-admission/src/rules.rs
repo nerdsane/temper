@@ -42,6 +42,8 @@ pub struct RuleJudgement {
     pub not_asked: Option<String>,
     /// What the checker refused in a solver's proof of it.
     pub refused: Option<RefusedProof>,
+    /// What would fix it, if it was rejected.
+    pub fix: Option<&'static str>,
 }
 
 /// What the second step made of an app.
@@ -263,6 +265,7 @@ pub fn judge_rules_under(
             spent,
             not_asked,
             refused,
+            fix: issued.suggested_fix(),
         });
     }
     let explored = report

@@ -395,6 +395,12 @@ fn the_gate_writes_each_verdict(tools: &Tools, log: &mut Log) -> Result<(), Stri
         format!("a rejected rule refuses at this step, by name: {:?}", record.refused_at),
     );
     log.check(
+        record.refused_at.as_deref().is_some_and(|step| {
+            step.contains("(rejected-false: ") && step.contains("change the rule, or the moves that break it")
+        }),
+        format!("and it says which of the three it is and what would fix it: {:?}", record.refused_at),
+    );
+    log.check(
         record
             .basis
             .bounds

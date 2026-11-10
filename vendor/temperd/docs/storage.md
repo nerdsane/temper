@@ -212,31 +212,35 @@ An unoptimized simulation takes longer, because the audit decompresses and check
 | Bug | Written | Storm | Model-based | Journals | Model rule removal |
 | --- | --- | --- | --- | --- | --- |
 | Durable reported when the upload is sent | 49 | Yes | 42/42, 41/41 | 21 | `DURABLE_EARLY`, `ACK_EARLY` |
-| The file after TXID 2 is numbered 4 | 17 | Yes | 16/42, 28/41 | 13 | `UPLOAD_OUT_OF_ORDER`, `OUT_OF_ORDER` (nearest) |
+| The file after TXID 2 is numbered 4 | 17 | Yes | 16/42, 28/41 | 12 | `UPLOAD_OUT_OF_ORDER`, `OUT_OF_ORDER` (nearest) |
 | TXID 1 stored under a plain file's name | 50 | Yes | 42/42, 32/41 | 15 | `FIRST_FILE_NOT_SNAPSHOT` |
 | Restore reads only the epoch before its own | 2 | Yes | 3/42 | 0 | `PREVIOUS_EPOCH_ONLY` |
 | Restore carries on past a missing TXID, with the checks that stop it removed | 7 | Yes | 1/42 | 1 | `APPLY_ACROSS_GAP` |
 | Restore picks the epoch with the most files | 4 | Yes | 17/42 | 1 | `LONGEST_EPOCH_WINS` |
-| Reuse marker kept on disk across a restart | 1 | Soak only, seed 973 | 1/42 | 1 | `REUSE_AFTER_POWER_LOSS` |
-| Reuse ignores claims since the eviction | 1 | No | 4/42 | 0 | `REUSE_AFTER_OTHER_OWNER` |
+| Reuse marker survives a crash or power loss, as a harness patch | 1 | Yes | 20/42 | 1 | `REUSE_AFTER_POWER_LOSS` |
+| Reuse ignores claims since the eviction | 1 | Soak only, seed 1799 | 4/42 | 0 | `REUSE_AFTER_OTHER_OWNER` |
 | Capturer reads frames with no commit after them | 2 | Yes | 3/41 | 0 | `READ_UNCOMMITTED` |
-| Checkpoint runs on frames not yet copied | 1 | Soak only, seed 3497 | 0 | 2 | `CHECKPOINT_UNCOPIED` |
+| Checkpoint runs on frames not yet copied | 1 | No | 0 | 2 | `CHECKPOINT_UNCOPIED` |
 | Checkpoint runs after the log was reset under the reader | 1 | No | 0 | 0 | None |
-| Capturer keeps its position across a log reset | 4 | Yes | 2/41 | 0 | `IGNORE_WAL_RESET` |
+| Capturer keeps its position across a log reset | 4 | Yes | 2/41 | 1 | `IGNORE_WAL_RESET` |
 | A file keeps a page's oldest version | 7 | Yes | 3/42, 6/41 | 3 | `MERGE_OLDEST` |
 | Reply bound to the next TXID when handled | 13 | Yes | 28/42, 33/41 | 8 | `GUESS_TXID` |
 | Format: a rebuild does not check the rolling checksums | 4 | No | 0 | 0 | None |
-| Format: a change file's post-apply checksum leaves out its pages | 47 | Yes | 18/42, 9/41 | 0 | None |
+| Format: a change file's post-apply checksum leaves out its pages | 50 | Yes | 18/42, 9/41 | 0 | None |
 | Format: a decoder does not check the file checksum | 5 | No | 0 | 0 | None |
 | Format: the compressor's table survives from the block before | 2 | No | 0 | 0 | None |
 | `Node`: storage response delivered to ownership | 50 | Yes | 42/42, 41/41 | 0 | None |
 | `Node`: `Bound` never reaches ownership | 25 | Yes | 35/42, 22/41 | 6 | None |
 | `Node`: `Durable` never reaches ownership | 30 | Yes | 40/42, 22/41 | 0 | None |
-| `Node`: an unload does not stop the storage core | 0 | No | 13/42 | 0 | None |
+| `Node`: an unload does not stop the storage core | 0 | Soak only, seed 1575 | 13/42 | 0 | None |
 
-Of the 22 bugs, written tests caught 21, model-based tests 17, 400-seed storms 14, and journals 10. Soak added 2. Nothing missed all of them. Four were caught by written tests alone: a checkpoint after a log reset and three of the format bugs. One was caught by model-based tests alone (an unload that does not stop the storage core).
+These rows ran at `ec92879`, on a 16-core machine with two other planted-bug scripts beside this one. Of the 22 bugs, written tests caught 21, model-based tests 17, 400-seed storms 15, and journals 11. Soak added 2, `reuse-after-other-owner` and `unload-keeps-uploading`. Nothing missed all of them. Four were caught by written tests alone: a checkpoint after a log reset and three of the format bugs. No written test caught an unload that does not stop the storage core, and model-based tests and the soak did.
 
 Three of the format bugs have nothing to act on in a storm. Their damage appears only when a file is already wrong, or when the same page is compressed after a different one. Written tests cover those, against the bytes of the reference implementation.
+
+`Node` has had no disk since each actor's databases moved out of it, and the original bug wrote its marker through that disk. It stopped compiling, so it is now planted where the simulator rebuilds a node: `Cluster::die` keeps the storage core's reuse map and `Cluster::boot` hands it to the new core. That gives the same wrong state with a harness patch, plus accessors in the scratch copy, and no production code path writes the marker. The audit fails it in the storm: at `0a12561` that was seed 77 with "reused a local file after a restart or after another owner", in the storm and in the soak. Its row above was measured this way at `ec92879`, where the storm's failure means no soak runs. The earlier row, soak only at seed 973 and 1 of 42 model-based traces, came from the disk version on an older tree, so the two do not compare as rates.
+
+Since these rows were first measured, before the swarm, journals have come to catch the capturer keeping its position across a log reset. The soak on storm misses now catches `reuse-after-other-owner` and `unload-keeps-uploading`, and no longer catches `checkpoint-uncopied`, which written tests and journals still catch.
 
 The same person chose the bugs and wrote the tests, so these rates are not an estimate of how many unknown bugs the tests would catch.
 

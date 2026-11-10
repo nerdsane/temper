@@ -20,7 +20,8 @@ docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/n
 work="$(mktemp -d)" || exit 2
 bucket=temper-messages-check-$$
 trap 'docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
-cargo build -q --locked -p temper-serve -p temper-admission || exit 2
+# temper-sim builds the seed program, temper-seeds, which admission runs as one of its tools (S-VERIFY-10).
+cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim || exit 2
 
 broken=0
 wrong() { echo "serve-messages: $1"; broken=1; }
