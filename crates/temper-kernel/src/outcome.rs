@@ -138,9 +138,25 @@ impl<'a> CallEnded<'a> {
 impl<'a> From<Option<&'a [u8]>> for CallEnded<'a> {
     /// A reply, or for one who heard none and knows no more of it, what may have run.
     fn from(reply: Option<&'a [u8]>) -> Self {
-        reply.map_or(Self::MayHaveRun, Self::Replied)
+        // Verus takes no constructor as a function value, so the two cases are said apart.
+        match reply {
+            Some(bytes) => Self::Replied(bytes),
+            None => Self::MayHaveRun,
+        }
     }
 }
+
+/*@
+impl<'a> vstd::std_specs::convert::FromSpecImpl<Option<&'a [u8]>> for CallEnded<'a> {
+    open spec fn obeys_from_spec() -> bool { true }
+    open spec fn from_spec(reply: Option<&'a [u8]>) -> CallEnded<'a> {
+        match reply {
+            Some(bytes) => CallEnded::Replied(bytes),
+            None => CallEnded::MayHaveRun,
+        }
+    }
+}
+@*/
 
 /*@ } @*/
 

@@ -2,7 +2,10 @@
 //! shipments, each in an actor of its own, whose move sends a message to a line of an order. A line's sku is a unique key. It is
 //! served as a real program serves one: through the one loader, with the API holding what the verdict holds, so a path's id
 //! is read by what its type declares. Each scenario's last part runs here too, under the seed's faults.
-use super::world::{Claims, Issuer, SIGNS_PEOPLE, Stop, Work, World, goes, loaded, move_path, ran_on, said, written};
+use super::world::{
+    AGENT_KINDS, Claims, Issuer, REVIEWER, SIGNS_PEOPLE, Stop, Work, World, goes, loaded, move_path, ran_on, said,
+    written,
+};
 use crate::Ending;
 use std::sync::OnceLock;
 use temper_api::{ApiAnswer, ApiRequest};
@@ -101,6 +104,7 @@ module groups {
   import order_record as order_record
   import shipment_record as shipment_record
 
+  pure val agent_kinds: List[str] = ["reviewer"]
   pure val statements: List[Statement] = [
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Order", moves: ["open_order", "add_line"] }), when: Always },
     { decide: Permit, who: CallerAgent, what: MovesOf({ record: "Order", moves: ["open_order", "add_line"] }), when: Always },
@@ -108,6 +112,7 @@ module groups {
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Shipment", moves: ["load_up", "send_off"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Order", fields: AllFields }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Line", fields: AllFields }), when: Always },
+    { decide: Permit, who: CallerAgentOfKind("reviewer"), what: ReadsOf({ record: "Line", fields: OnlyFields(["status"]) }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Shipment", fields: AllFields }), when: Always },
   ]
   // temper:generated begin
@@ -154,7 +159,14 @@ pub fn ran(seed: u64, script: impl FnOnce(&mut GroupsWorld) -> Result<(), Stop>)
 pub fn served(world: &mut GroupsWorld, seed: u64, subject: &str) -> Result<(String, String, Issuer), Stop> {
     let tenant = world.tenant()?;
     let site = Issuer::drawn(seed, "https://t.example/site", 1);
-    world.bind(&tenant, &site, "records", &[SIGNS_PEOPLE])?;
+    // Its binding lists the one kind of program the app names, which may read a line's status and never its sku.
+    world.shell.kinds_listed = vec![REVIEWER.to_owned()];
+    world.bind(
+        &tenant,
+        &site,
+        "records",
+        &[SIGNS_PEOPLE, (AGENT_KINDS, &format!(r#"["{REVIEWER}"]"#))],
+    )?;
     let person = site.signed(&Claims::of("records", subject, world.now_ms()));
     let app = world.installed(&person, groups_bundle())?;
     world.holds_ir(groups_bundle(), groups_app().clone());

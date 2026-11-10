@@ -70,8 +70,24 @@ pub enum NetError {
     Closed,
     /// This network has no TLS. A connection that asked for it is refused and is never made plain.
     NoTls,
+    /// The far side's certificate is not one this connection's trust takes for the name it asked for, so nothing
+    /// was sent on it.
+    Certificate(CertificateRefused),
+    /// The far side broke TLS's rules, or ended the handshake with an alert, so nothing was sent on it.
+    Handshake,
     /// Any other failure, as the operating system names it.
     Failed(ErrorKind),
+}
+
+/// Why a far side's certificate was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CertificateRefused {
+    /// No root this connection trusts signed it, or a signature on the way there does not hold.
+    Untrusted,
+    /// Its time has ended, or not yet begun, by the clock this connection reads.
+    Expired,
+    /// It names other servers than the one asked for.
+    OtherName,
 }
 
 /// The real network: this host's resolver and sockets. Each step is done by the time it returns, so it
