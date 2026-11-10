@@ -486,11 +486,11 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 79. 1,024 connections that send nothing shut every other caller out for 30 s, with no answer
 
-- **Scenario:** none: it is the listener's real sockets, `crates/temper-io/src/listen.rs`, which the simulator doesn't run. Used as a user, `docs/used-as-a-user/user-breaker.md`, `user-breaker/e_idle.py`.
+- **Scenario:** `a_caller_past_the_cap_is_told_the_node_is_busy`, seeds 0 to 3 at f7cbab3b, the first commit where the simulator runs the listener a node runs, `take_connections`, on its own connections, with real nodes behind it. Until then it was the listener's real sockets, which the simulator didn't run. DST reproduced this and did not find it. Used as a user, `docs/used-as-a-user/user-breaker.md`, `user-breaker/e_idle.py`.
 - **Found at:** 8fafb5b8, whose `temper-serve` is main's b57684ea, on `workspace-temper-v2-4`.
 - **Wrong:** with 1,023 connections open and silent, other callers' reads answered 200. With 1,024, which is `REQUESTS_AT_ONCE`, or 1,100, every other caller's connection was closed with nothing written: `ConnectionResetError` or `RemoteDisconnected`, 4 of 4 tries at 1 s and again at 21 s. At 33 s the node had closed all 1,024, past `REQUEST_READ_WITHIN`'s 30 s, and calls answered 200 again. So one client on a bad network that leaves sockets open, or one that opens 1,024 every 30 s, keeps a node from everyone, and a caller can't tell a full node from a dead one. `take_connections` drops a connection past the cap at accept with no answer, and a connection that has sent no byte holds its place as long as one halfway through a request.
 - **Where:** our code: `take_connections` in `crates/temper-io/src/listen.rs`, with `REQUESTS_AT_ONCE` and `REQUEST_READ_WITHIN` in `crates/temper-ir/src/limits.rs`.
-- **Fixed:** open. What a node owes a caller past its cap, and how long a silent connection may hold a place, are S-DOOR-06's and its limits', not a user's to change.
+- **Fixed:** in the push that adds this line, as decision 155 rules: a connection past `REQUESTS_AT_ONCE` hears `temper_api::http::busy()`, a 503 `busy` that names that limit and the reason written for it, with a `retry-after` of `REQUEST_READ_WITHIN` in seconds, and is then closed. No limit changed. Starvation itself is unchanged: silent connections still hold their places for their whole `REQUEST_READ_WITHIN`, which a shorter first-byte deadline would end, and that would be a new limit for Sesh's words.
 
 ## 80. An idempotency key past its limit is answered as no key
 
@@ -572,6 +572,31 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** 19f2a4962: the route takes the segment as it came, and a verified caller hears `no_such` of a handle that can be no name, as the platform log says of one no app declares. `checks/44-vault-runs` holds it over real HTTP, beside another tenant's person kept out. Part 2's finding 103 reads the same failure as the scenario's, since it fills no `{handle}`. The lead ruled it the route's: a route on the list answers as declared whatever its segment holds. With this the scenario passes as it is written.
 
+## 124. A refusal written to a caller still sending was lost to the connection's reset
+
+- **Scenario:** `a_body_past_its_cap_is_heard_refused`, seeds 0 to 3 at f9330504, once the simulator's connections reset as a real stack does. Found first by `checks/44-listener`, whose case of a body past its cap heard `000` where it should have heard 413, at e7ed3043c. So DST reproduced this and did not find it.
+- **Found at:** e7ed3043c, by `checks/44-listener`.
+- **Wrong:** a request whose head declares a body past `REQUEST_BODY` is refused as soon as its head is read, with its caller still sending. The listener wrote the 413 and closed at once. A close with the caller's bytes unread, or with more of them on the way, resets the connection, and a caller that hadn't yet read the answer lost it. A real client would see this too, so the bug was the listener's, and not the check's. The busy line decision 155 gives a connection past `REQUESTS_AT_ONCE` was lost the same way, since it was written with the caller's request unread.
+- **Where:** our code, `take_connections` and `one_request` in `crates/temper-io/src/listen.rs`.
+- **Fixed:** 345e24e9, on `work/listen-seam` until it lands. After a refusal, the listener ends its writing, and reads and drops what keeps coming until the caller closes or the request's deadline passes, and only then closes. Past the cap, it reads without waiting what has already come before it closes. A caller still sending at that moment can still be reset, which `docs/NOT-WIRED.md` says.
+
+## 114. A door gave up on one failed request of the bucket
+
+- **Scenario:** `a_door_asks_a_dropped_listing_again` seeds 0 to 3 at 3c1ca9d6, red on main's code, and the door family at d478c24dd: in 74 of the 123 policy-first seeds of finding 113, a fault had dropped a listing's request or lost its reply, and the caller was told `NeverRan`.
+- **Found at:** d478c24dd, by the red owner's run of the door family at 80 seeds, split by cause by the DST audit (dst-fix-prod), with the lead's ruling that one transient failure of the bucket should fail no caller.
+- **Wrong:** `temperd_storage::names::Listing` ended a listing on its first failed page, and `Node::has_files` asked each page once, so one 503 or one lost reply from the bucket failed a caller's read or move. The S3 client retries nothing, for a conditional write that landed would come back refused, and the storage core asks again for its own requests: the door's listing was the one read of the bucket a node never asked again, though a List writes nothing.
+- **Where:** the pinned runtime, `vendor/temperd/crates/storage/src/names.rs` and `vendor/temperd/crates/runtime/src/node.rs`, and the simulated bucket that runs the same listing, `vendor/temperd/crates/dst/src/lib.rs`.
+- **Fixed:** this push. A failed page is asked again up to `LISTING_ASKS` (3) times, after 100 ms and then 200 ms, the storage core's first wait: `Node::has_files` waits on its own thread, and the simulated bucket holds the ask until the run's clock passes its wait. `Sim::fail_listings` drops every ask, the asks again too.
+
+## 132. A module call refused past its input ceiling is stored by its amount, and read back against the reader's own ceiling
+
+- **Scenario:** none yet, so no red exists. It needs two builds with different values of `MODULE_CALL_INPUT_CEILING`: one that writes the row and one that reads it back. No scenario runs two builds over one log, and no frozen row in `checks/log-frozen` holds such an ending.
+- **Found at:** f72cfaa51, by reading the code while proving how a row spells a record (proof-commit-path, C-12). DST didn't find it.
+- **Wrong:** `InputRefusedFor::OverInputLimit(reached)` is made only from `MODULE_CALL_INPUT_CEILING.within(...)`, in `gather`. `ModuleEnded::put` writes only `reached.amount`, and `ModuleEnded::read` builds the rest again by calling `within` on that amount against the reading build's own ceiling (`Limit::within` takes the resource, the limit and the reason from the ceiling). In one build that gives back what was written, so replay agrees with the first run. A log has to read forever, though, and the row doesn't hold the limit it was refused at. If a later build raises the ceiling past a stored amount, `within` passes and the reader refuses the row as "an input past its limit that is not", which stops that actor's fold on every old row of it. If a later build lowers the ceiling, the row reads back naming a limit it was never refused at. Either way the change acts as a change to the row's form with no `LOG_SCHEMA_VERSION` bump, which S-LOG-04 and decision 145 rule out.
+- **Where:** our code, `crates/temper-kernel/src/module_call.rs`: `gather` (line 433 at f72cfaa51) makes the ending, `ModuleEnded::put` (line 193) writes the amount alone, and `ModuleEnded::read` (line 216) calls `MODULE_CALL_INPUT_CEILING.within` again. Also `Limit::within` in `crates/temper-ir/src/limits.rs` (line 106).
+- **Owner:** the claims builder (`work/claims-code`), whose schema 2 bumps `LOG_SCHEMA_VERSION`.
+- **Fixed:** open. Proposed fix: in the next `LOG_SCHEMA_VERSION` bump, the one the claims branch's schema 2 already brings, the row also carries the limit the call was refused at, and the reader rebuilds the refusal from what the row holds, not from its own ceiling. Version 2's frozen rows should then hold such an ending. A red would write a row under one ceiling and read it under a raised one.
+
 # Part 2: bugs in the DST harness itself
 
 ## 103. A scenario of the API's routes fills no `{handle}`, so it has failed since the vault's route was listed
@@ -595,8 +620,8 @@ This record starts from what was written down by 9 November, so some details are
 - **Scenario:** `a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there` seed 1, trace `b5ef6c56b62ec5fd`, in the gate's per-commit part at 1762198d, ff9d9256, c2ed155c and aa644185, with `transition 1043: node 2 is cut off from the bucket, so no listing of nothing-1 can have ended, and its door told a read Some(Absent { reflects: Reflects { actor: "nothing-1", position: None } })`. At 0136937c, main just before the latest temperd landed, the same part passed it on seeds 0 to 2.
 - **Found at:** 29e686ab, the merge that brought the latest temperd to main. It fails there the same way, with the same trace. That merge changes neither `Sim::call` nor the scenario. The pinned runtime's new steps change what seed 1 draws, and so the seed now reaches this.
 - **Wrong:** round 1 found node 2 cut off and asked its door to read `nothing-1`. Node 2 was lost for good at 117,383 ms with that listing still out, so that ask was told nothing, which is right. The round's second ask was also of node 2, and it went to node 1, because `Sim::call` gives a call asked of a node lost for good to the first node up. Node 1 was not cut off, so its listing ended with no files and its "absent" was right. `says_nothing_of_it` then checked whether node 2 was cut off, not the node whose door answered. No door behind a cut said "absent". Prints on a build of 29e686ab that never lands (cd7eedc5 and 10507701) showed this: the cut on nodes 2 and 3 from 86,534 ms, node 2 lost and not returning at 117,383 ms, and the next call asked of node 2 going to node 1, whose listing went out and ended at 117,383 ms.
-- **Where:** the scenario, `scenarios/kernel/start-path/a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there.rs`, which only its writer may edit. It could judge the node that `Sim::call` gives the call to, or stop asking a node once it is lost for good.
-- **Fixed:** open.
+- **Where:** the scenario, `scenarios/kernel/start-path/a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there.rs`, which only its writer may edit. Its writer is gone, so the lead gave it to the agent that found this.
+- **Fixed:** e5057742. `Sim::call` now says whose door took the call, `starting.rs`'s `whose_door_of` passes that on, and the scenario judges that node by its own cut. A node lost for good is still asked, as a real caller asks it. The red of seed 1 on main is at 7b559cf3, from a run at 65caae3f. The fix changes the scenario's own file, so that red can't join a green, and the scenario counts for nothing until it has a red of its file as it now stands.
 
 ## 87. The chain's floor met a seed that drew no fault that brings a holder back
 
@@ -927,6 +952,23 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** `until_answered` waited between tries with `Sim::pass`, which moves work and timers along and supervises only on the seam. A node that a drawn fault left stopped, booted but shutting down, stayed that way through every wait, and as the first node up it was asked each time: six tries in a row heard `NeverRan(Refused(ShuttingDown))`. A real caller waits on a cluster whose supervisor goes on replacing what has stopped, as the seed's own schedule does.
 - **Where:** the scenarios' setup helper, `crates/temper-scenarios/src/grants.rs`, and `Sim::supervise_now` beside `Sim::pass`.
 - **Fixed:** this push. Each wait ends with the supervisor's turn, and the next try asks a node up.
+
+## 131. A timer step left the look at the timers the pace owed due at once
+
+- **Scenario:** `a_personal_value_leaves_only_by_a_declared_door` seeds 231 and 239, in the gate's new seeds at 27cbd5f4e and again at 185388dfa: "node 1 still asks for a timer after one ran: execution Some(0), ownership None, storage None".
+- **Found at:** 27cbd5f4e. It holds `ee80d348d`, from which the simulator passes an actor's fire pace on, so B-10's pace runs in DST.
+- **Wrong:** the pace (e2f2b16b) turns an overdue timer away while its group has `at_once` runs out, and only a look at the timers asks it again. When one of those runs or held replies ends with a timer waiting, `Paces::ended` asks for a look at once. A timer step takes the core's look first, `Execution::timer` calling `Paces::looked`, and the rest of the step comes after: the node's own timer, the timers' look, and what follows from each. So a run of the group that ended later in that step asked for a look the step had already taken, and the step ended with a timer due at once. The vendored harness fails a run for that. On a real node the core thread steps a due timer at most once a millisecond, so the timer turned away started a millisecond late.
+- **Shown:** with a print of what the core held due after that step, on a scratch commit that didn't land: at both seeds the one due thing was the pace's look, `look_at_ms: Some(0)`, with the app's group at `out: 0` and no longer waiting.
+- **Where:** the vendored runtime, `Engine::step` in `vendor/temperd/crates/execution/src/engine.rs`, with `Paces` in `crates/execution/src/core/pace.rs`.
+- **Fixed:** this push. A timer step that would end owing the pace a look takes it before it ends: the core and the timers look again (`Execution::owes_a_look`). A look is owed only after a run or reply the group counted ended, and a run started in a step ends in a later one, so a step looks again only finitely often. A run in which no timer step ended owing one, which is every run the harness passed, goes as it did.
+
+## 134. The simulator dropped a door's ask across a cut from the bucket
+
+- **Scenario:** `a_door_asks_a_dropped_listing_again` seed 228, on `work/start-path-asks-again` at b6560f039 (main's door code and simulator), "Drop(Door(RequestId { process: Process { node: 2, boot: 1 }, sequence: 23 })) crossed a partition". The simulator stopped the run, and no assertion failed.
+- **Found at:** b6560f039, by the DST audit (dst-fix-prod), running start-path at seed 228 from the gate's continuous lane.
+- **Wrong:** `Sim::door_lists` took `Step::Drop` of a door's first ask as soon as the ask was made, for `fail_listings` and for `drop_a_doors_next_ask` (finding 114). Its node was cut off from the bucket by a partition the seed drew, and a step that crosses a cut is refused, so the run ended on the harness's own error. A request behind a cut goes nowhere until the cut lets it go.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
+- **Fixed:** this push. A drop the scenario asked for is taken once the request may cross, unless the bucket has answered it by then. With no cut, nothing changes.
 
 ## Not sure
 
