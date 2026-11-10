@@ -2,6 +2,12 @@
 
 One start path that adds no move (S-CLUSTER-02), ready means recovered (S-CLUSTER-03) and failure that stays in its actor or app (S-TENANT-05), on the real machines through the simulator.
 
+## Red of finding 108
+
+`a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there` judged each answer by the cut of the node it asked. A call asked of a node lost for good is taken by the first node up, so on seed 1 it held node 2's cut against node 1's right answer. Here is that seed failing on main, through `ws-run`. The fix changes the scenario's own file and `starting.rs`, so this red can't join a green. The scenario counts for nothing until it has a red of its file as it now stands.
+
+scenario=a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there seed=1 commit=65caae3f9f93c9453b840f4c9d32e47eede6a68e assertion=transition 1043: node 2 is cut off from the bucket, so no listing of nothing-1 can have ended, and its door told a read Some(Absent { reflects: Reflects { actor: "nothing-1", position: None } })
+
 ## `a_failed_control_actor_fails_its_app` stays out, for its writer
 
 Its last version, whose last step is a caller's read of the control actor's pointer, is at `d534559a`, which this merge brings into main's history. It is not in `mod.rs` and its file is not in the tree. On main's code merged in at `d5d8a6eb`, with nothing taken out, it failed on 37 of seeds 0 to 198, in two shapes. The traces, from a build that printed each step and the control actor's stored files, show a correct machine can't pass either:
