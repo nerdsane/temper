@@ -355,6 +355,14 @@ impl ModuleReview {
     }
 }
 
+impl ModuleReview {
+    /// The ask ghost keeps only the asks of runs still going, so it adds no state once a run has ended or died.
+    fn forget_ended_asks(next: &mut State) {
+        let proposals = &next.proposals;
+        next.asked.retain(|(q, life, _)| proposals[*q as usize].attempt.as_ref().is_some_and(|a| a.life == *life));
+    }
+}
+
 impl Model for ModuleReview {
     type State = State;
     type Action = Step;
@@ -473,6 +481,7 @@ impl Model for ModuleReview {
                 if !matches!(proposal.standing, Standing::Started(_)) || (replaced && self.has(UNKNOWN)) {
                     // The end of a run whose holder is gone, or whose proposal already ended, is refused, and the task ends.
                     proposal.attempt = None;
+                    Self::forget_ended_asks(&mut next);
                     return Some(next);
                 }
                 // The journal's word for the holder that began it, beside the run's own (MR-R3-3): a run that takes the new
@@ -565,10 +574,7 @@ impl Model for ModuleReview {
                 next.readmission_admitted_a_step_refusal |= admitted_a_step_refusal;
             }
         }
-        // The ghost keeps only the asks of runs still going, so it adds no state once a run has ended or died.
-        let live = |(q, life, _): &(u8, u8, u8)| next.proposals[*q as usize].attempt.as_ref().is_some_and(|a| a.life == *life);
-        let kept: Vec<(u8, u8, u8)> = next.asked.iter().copied().filter(live).collect();
-        next.asked = kept;
+        Self::forget_ended_asks(&mut next);
         Some(next)
     }
 
