@@ -357,6 +357,12 @@ fn follow_on_exprs(follow_on: &FollowOn) -> Vec<&Expr> {
             all.extend(change.scope.iter().chain(&change.expiry).chain(&change.budget));
             all
         }
+        FollowOn::Make { id, input, .. } => {
+            let mut all = Vec::from([id]);
+            all.extend(input.iter().map(|(_, value)| value));
+            all
+        }
+        FollowOn::WhenLeft { .. } => Vec::new(),
     }
 }
 

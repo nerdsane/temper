@@ -23,7 +23,7 @@ pid=
 rustc --edition 2024 -o "$base/fill" -L "dependency=$built/deps" \
     --extern "temper_check=$built/libtemper_check.rlib" --extern "temper_ir=$built/libtemper_ir.rlib" \
     "$root/checks/authoring-pilot/fill.rs" || exit 1
-for name in dead-action unaffected-rule lamp; do
+for name in dead-action unaffected-rule domain-inputs lamp; do
     "$base/fill" "$root/checks/vacuity-and-seeds/$name.qnt" "$base/specs/$name.qnt" "$base/specs/$name.read" || exit 1
 done
 
@@ -35,12 +35,15 @@ operator=https://operator.first-run.invalid/ site=https://site.first-run.invalid
 printf '%s\nk1\n%s\n%s\n' "$operator" "$ox" "$oy" >"$keys/operator-issuer"
 $token sign "$keys/operator.pem" k1 "$operator" platform operator >"$keys/platform.token"
 $token sign "$keys/site.pem" k1 "$site" records subject-ann >"$keys/ann.token"
+"$root/tools/first-run/node-keys.sh" "$keys"
 umask 022
 
 start_node() {
     "$built/temper-serve" --listen ":$port" --bucket-endpoint "$endpoint" --bucket "$bucket" \
         --bucket-keys "$bucket_keys" --node 1 --data "$base/data" --root-key "$keys/root" \
-        --platform-issuer "$keys/operator-issuer" --stores "$base/stores" "$@" >>"$base/out/node.log" 2>&1 &
+        --platform-issuer "$keys/operator-issuer" --messaging ":$((port + 1))" --node-authority "$keys/node-authority.pem" \
+        --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" --stores "$base/stores" "$@" \
+        >>"$base/out/node.log" 2>&1 &
     pid=$!
     echo "\$ temper-serve --listen :$port --bucket $bucket --data $base/data --stores $base/stores $*  # pid $pid"
 }
