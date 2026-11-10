@@ -11,7 +11,7 @@
 //! order's status again from the second bundle would read it `Planned`, take the `Ship` and make a second label, where
 //! a read of the log's end need not show it.
 use super::shipping::{both_bundles, name_of};
-use super::truth::{Caller, Run, note, number_of, read, read_of, scripted, status_is, until_it_fires, write};
+use super::truth::{Caller, Hears, Run, note, number_of, read, read_of, scripted, status_is, until_it_fires, write};
 use crate::Ending;
 use temper_kernel::commit::{CommitRecord, RefusedFor};
 use temper_kernel::outcome::WriteOutcome;
@@ -73,7 +73,7 @@ fn reads_as_stored(
 
 /// A `Ship` of the shipped order, asked from this node, which this number keys: refused for its status, since the
 /// order is `Shipped` as its commit stored it and `Ship` takes only `Planned`, so the log is as it was, with one label.
-fn ship_is_refused(run: &mut Run<Caller>, node: u64, value: i128) -> Result<(), Failure> {
+fn ship_is_refused<S: Hears>(run: &mut Run<S>, node: u64, value: i128) -> Result<(), Failure> {
     let before = run.log_on(node, ORDER)?;
     match run.write(node, ORDER, &write("Ship", ORDER, value))? {
         Some(WriteOutcome::Refused {
