@@ -424,6 +424,8 @@ pub struct Ear {
     /// What each of these must be told whenever it is answered, and never that it applied: refusals a script has
     /// already held, which no move the load draws can change.
     pub held: Vec<(Drawn, TypedRefusal)>,
+    /// How many answers to those read as their script held, so a run in which none was answered says so.
+    held_answered: usize,
     keys: u64,
 }
 
@@ -472,12 +474,13 @@ impl Scenario for Ear {
                     "{drawn:?} must be refused under the seed's faults, and it applied"
                 ));
             }
-            if let Some(told) = event.refusal()
-                && told != *wanted
-            {
-                return Err(format!(
-                    "{drawn:?} must read {wanted:?} under the seed's faults, and it read {told:?}"
-                ));
+            if let Some(told) = event.refusal() {
+                if told != *wanted {
+                    return Err(format!(
+                        "{drawn:?} must read {wanted:?} under the seed's faults, and it read {told:?}"
+                    ));
+                }
+                self.held_answered += 1;
             }
         }
         if matches!(event, Event::Answered { .. } | Event::NotAnswered { .. }) {
@@ -648,10 +651,16 @@ impl<T: MoveTable> Script<T> {
     pub fn under_faults(&mut self, held: Vec<(Drawn, TypedRefusal)>, also: Vec<Drawn>) -> Result<(), Failure> {
         self.ear.load = held.iter().map(|(drawn, _)| drawn.clone()).chain(also).collect();
         self.ear.held = held;
+        self.ear.held_answered = 0;
         self.sim.run_for(STEPS_UNDER_FAULTS, &mut self.ear)?;
         self.sim.quiet(&mut self.ear)?;
         self.ear.load.clear();
-        self.ear.held.clear();
+        let held = std::mem::take(&mut self.ear.held);
+        if !held.is_empty() && self.ear.held_answered == 0 {
+            return self.fail(
+                "no refusal held here was answered under the seed's faults, so this says nothing of them",
+            );
+        }
         Ok(())
     }
 
