@@ -953,6 +953,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the scenarios' setup helper, `crates/temper-scenarios/src/grants.rs`, and `Sim::supervise_now` beside `Sim::pass`.
 - **Fixed:** this push. Each wait ends with the supervisor's turn, and the next try asks a node up.
 
+## 134. The simulator dropped a door's ask across a cut from the bucket
+
+- **Scenario:** `a_door_asks_a_dropped_listing_again` seed 228, on `work/start-path-asks-again` at b6560f039 (main's door code and simulator), "Drop(Door(RequestId { process: Process { node: 2, boot: 1 }, sequence: 23 })) crossed a partition". The simulator stopped the run, and no assertion failed.
+- **Found at:** b6560f039, by the DST audit (dst-fix-prod), running start-path at seed 228 from the gate's continuous lane.
+- **Wrong:** `Sim::door_lists` took `Step::Drop` of a door's first ask as soon as the ask was made, for `fail_listings` and for `drop_a_doors_next_ask` (finding 114). Its node was cut off from the bucket by a partition the seed drew, and a step that crosses a cut is refused, so the run ended on the harness's own error. A request behind a cut goes nowhere until the cut lets it go.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
+- **Fixed:** this push. A drop the scenario asked for is taken once the request may cross, unless the bucket has answered it by then. With no cut, nothing changes.
+
 ## Not sure
 
 - **`one_handler_at_a_time`**, every seed from 0 to 199, first listed at fd857a42. A stalled node and its replacement each ran the same actor. No code changed: 3d5a9abc changed the promise to one handler per node. So the code or the promise may have been wrong, and the record doesn't say which.
