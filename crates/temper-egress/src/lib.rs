@@ -1,5 +1,6 @@
 //! The one way out: the kernel's only HTTP client, and the egress door on top of it.
 
+pub mod authorities;
 pub mod client;
 pub mod door;
 pub mod effects;

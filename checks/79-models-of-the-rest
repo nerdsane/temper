@@ -62,7 +62,7 @@ def build(crate, copy, target):
     package = re.search(r'^name = "(.*)"', manifest.read_text(), re.M)[1]
     built = subprocess.run(
         ["cargo", "build", "--release", "--offline", "--locked", "-q", "--manifest-path", str(manifest)],
-        env=dict(os.environ, CARGO_TARGET_DIR=target),
+        env=dict(os.environ, CARGO_TARGET_DIR=target, CARGO_BUILD_BUILD_DIR=os.environ.get("TEMPER_V2_SHARED_BUILD", target)),
         capture_output=True,
         text=True,
     )

@@ -64,10 +64,12 @@ pub enum Route {
     AskDecision {
         app: AppId,
     },
-    /// A person's write of one of the app's vault keys, whose body is the value (S-DOOR-03).
+    /// A person's write of one of the app's vault keys, whose body is the value (S-DOOR-03). The handle is the path's
+    /// segment as it came, since a handle that names no key is this route's `no_such`, told only to a verified caller,
+    /// and no undeclared route.
     WriteVaultKey {
         app: AppId,
-        handle: Name,
+        handle: String,
     },
     /// A current owner gives a grant, or takes one away (S-POLICY-03, S-POLICY-09).
     ChangeGrant {
@@ -354,7 +356,7 @@ fn post_route(segments: &[&str]) -> Option<Route> {
         [APPS, id, DECISIONS] => Some(Route::AskDecision { app: app_named(id)? }),
         [APPS, id, VAULT, handle] => Some(Route::WriteVaultKey {
             app: app_named(id)?,
-            handle: Name::parse(handle).ok()?,
+            handle: decoded(handle)?,
         }),
         [APPS, id, GRANTS] => Some(Route::ChangeGrant {
             app: app_named(id)?,

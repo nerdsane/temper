@@ -60,7 +60,8 @@ impl<S: Scenario> Scenario for Hearing<'_, S> {
 }
 
 /// Asks this of this actor through the first node up's door, under whatever the seed draws while that door lists, and
-/// asks it again with time passing until it is answered. `None` if it never is.
+/// asks it again with time passing until it is answered, while the cluster's supervisor brings back what is down and
+/// replaces what has stopped. `None` if it never is.
 pub fn until_answered<M: MakesMachine, S: Scenario>(
     sim: &mut Sim<M>,
     scenario: &mut S,
@@ -84,6 +85,8 @@ pub fn until_answered<M: MakesMachine, S: Scenario>(
         if hearing.reply.is_some() {
             return Ok(hearing.reply);
         }
+        // A caller who waits is waiting on a cluster whose supervisor goes on, and a node that stopped is replaced.
+        sim.supervise_now(&mut hearing)?;
     }
     Ok(None)
 }

@@ -180,6 +180,12 @@ const PLAIN_TEXT_BY_COUNT: [(&str, &str, &str); 2] = [
     ("temper-ir", "Name", "( Arc < String > )"),
     ("temper-ir", "Text", "{ utf8 : Arc < Vec < u8 > > , }"),
 ];
+/// The one trait object an `Arc` may hold in a kernel crate, by file and by what it holds, to the token: rustls's clock for
+/// a certificate's dates, in the kernel's one HTTP client, which rustls's API takes behind an `Arc` and no other way. Sesh's
+/// TLS yes (decision 138, item 7; the lead's reading recorded under it): it holds no tenant's or app's state, and one
+/// serves every connection. An `Arc` over anything else there, or over it anywhere else, is refused as before, and
+/// `the_rustls_clock_alone` holds that this line lets nothing else by.
+const RUSTLS_CLOCK: (&str, &str) = ("crates/temper-egress/src/client.rs", "dyn TimeProvider");
 /// What a `ScopedMap` in a static may sit behind.
 const LOCKS: [&str; 4] = ["Mutex", "RwLock", "OnceLock", "LazyLock"];
 /// What makes a static more than a constant. Any `Atomic` type or collection counts too.
@@ -436,6 +442,7 @@ fn check(built: &Path) -> Result<Vec<String>> {
         broken.extend(found.into_iter().map(|line| format!("{}: {line}", source.file)));
     }
     broken.extend(definitions_in_place(&sources));
+    broken.extend(the_rustls_clock_alone(&types));
     for (file, keyed) in NODE_CATALOG_SCOPES {
         let found = sources.iter().find(|source| source.file == file);
         if !found.is_some_and(|source| at_top_level(&spaced(&source.tokens), keyed)) {
@@ -1056,6 +1063,9 @@ fn shared_holders(source: &Source, types: &Types) -> Vec<String> {
         };
         let Some(held) = held else { continue };
         let held = &tokens[held];
+        if (source.file.as_str(), spaced(held).as_str()) == RUSTLS_CLOCK {
+            continue;
+        }
         let what = types
             .unkeyed(&source.krate, held, &mut BTreeSet::new())
             .or_else(|| {
@@ -1075,6 +1085,41 @@ fn shared_holders(source: &Source, types: &Types) -> Vec<String> {
         }
     }
     found
+}
+
+/// The line for rustls's clock lets by that one holder in that one file and nothing else: an `Arc` over another trait
+/// object in the client, or over the clock in another file, is refused as before.
+fn the_rustls_clock_alone(types: &Types) -> Vec<String> {
+    let found = |file: &str, text: &str| {
+        let source = Source {
+            file: file.to_string(),
+            krate: "temper-egress".to_string(),
+            spells_no_path: false,
+            tokens: scan(text).tokens,
+            text: text.to_string(),
+        };
+        !shared_holders(&source, types).is_empty()
+    };
+    let (client, clock) = RUSTLS_CLOCK;
+    let held = format!("fn f(held: Arc<{clock}>) {{}}");
+    let mut broken = Vec::new();
+    if found(client, &held) {
+        broken.push(format!("{client}: an Arc over {clock}, which the line for rustls's clock lets by, is refused"));
+    }
+    for (file, text) in [
+        (client, "fn f(held: Arc<dyn Network>) {}".to_string()),
+        (client, "fn f(held: Arc<dyn TimeProvider + Send>) {}".to_string()),
+        (client, "fn f(held: Arc<Vec<dyn TimeProvider>>) {}".to_string()),
+        ("crates/temper-egress/src/vault.rs", held.clone()),
+        ("crates/temper-serve/src/bin/temper-serve.rs", held.clone()),
+    ] {
+        if !found(file, &text) {
+            broken.push(format!(
+                "{file}: `{text}` gets by: the line for rustls's clock lets by more than {clock} in {client}"
+            ));
+        }
+    }
+    broken
 }
 
 fn leaks(source: &Source) -> Vec<String> {

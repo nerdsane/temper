@@ -486,11 +486,11 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 79. 1,024 connections that send nothing shut every other caller out for 30 s, with no answer
 
-- **Scenario:** none: it is the listener's real sockets, `crates/temper-io/src/listen.rs`, which the simulator doesn't run. Used as a user, `docs/used-as-a-user/user-breaker.md`, `user-breaker/e_idle.py`.
+- **Scenario:** `a_caller_past_the_cap_is_told_the_node_is_busy`, seeds 0 to 3 at f7cbab3b, the first commit where the simulator runs the listener a node runs, `take_connections`, on its own connections, with real nodes behind it. Until then it was the listener's real sockets, which the simulator didn't run. DST reproduced this and did not find it. Used as a user, `docs/used-as-a-user/user-breaker.md`, `user-breaker/e_idle.py`.
 - **Found at:** 8fafb5b8, whose `temper-serve` is main's b57684ea, on `workspace-temper-v2-4`.
 - **Wrong:** with 1,023 connections open and silent, other callers' reads answered 200. With 1,024, which is `REQUESTS_AT_ONCE`, or 1,100, every other caller's connection was closed with nothing written: `ConnectionResetError` or `RemoteDisconnected`, 4 of 4 tries at 1 s and again at 21 s. At 33 s the node had closed all 1,024, past `REQUEST_READ_WITHIN`'s 30 s, and calls answered 200 again. So one client on a bad network that leaves sockets open, or one that opens 1,024 every 30 s, keeps a node from everyone, and a caller can't tell a full node from a dead one. `take_connections` drops a connection past the cap at accept with no answer, and a connection that has sent no byte holds its place as long as one halfway through a request.
 - **Where:** our code: `take_connections` in `crates/temper-io/src/listen.rs`, with `REQUESTS_AT_ONCE` and `REQUEST_READ_WITHIN` in `crates/temper-ir/src/limits.rs`.
-- **Fixed:** open. What a node owes a caller past its cap, and how long a silent connection may hold a place, are S-DOOR-06's and its limits', not a user's to change.
+- **Fixed:** in the push that adds this line, as decision 155 rules: a connection past `REQUESTS_AT_ONCE` hears `temper_api::http::busy()`, a 503 `busy` that names that limit and the reason written for it, with a `retry-after` of `REQUEST_READ_WITHIN` in seconds, and is then closed. No limit changed. Starvation itself is unchanged: silent connections still hold their places for their whole `REQUEST_READ_WITHIN`, which a shorter first-byte deadline would end, and that would be a new limit for Sesh's words.
 
 ## 80. An idempotency key past its limit is answered as no key
 
@@ -564,7 +564,31 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `run_who_holds` in `crates/temper-kernel/src/commit.rs`, and the claim's bookkeeping in `crates/temper-kernel/src/claims.rs`.
 - **Fixed:** this push. A claim carries the record it is for, and the registry actor keeps that record's id with the claim, the one record S-COMMIT-04 holds the value to. A conflict asks the registry actor which record holds the value now (`WhoClaimed`), then asks that record's actor about it alone. That actor compares only what `AuthorizedRead::fields()` lets the caller read. A taken answer and every scenario's text stay as they were, and 49-read-door is unchanged.
 
-## 112. A platform log took another body, or another caller, under a used key as a new move
+## 116. A route on the kernel's list was an undeclared route for a handle it couldn't read
+
+- **Scenario:** `an_app_is_described_from_what_it_serves`, every seed of 200 on main.
+- **Found at:** 22328ea60, which added `POST /apps/{app}/vault/{handle}`.
+- **Wrong:** `route.rs` read the vault handle with `Name::parse` while it parsed the path, so a segment that can be no name made the whole path an undeclared route, answered before any credential was read. The scenario sends each route on the kernel's list with the parts it can't fill left in, and `{handle}` is one, so a listed route said it wasn't there.
+- **Where:** our code.
+- **Fixed:** 19f2a4962: the route takes the segment as it came, and a verified caller hears `no_such` of a handle that can be no name, as the platform log says of one no app declares. `checks/44-vault-runs` holds it over real HTTP, beside another tenant's person kept out. Part 2's finding 103 reads the same failure as the scenario's, since it fills no `{handle}`. The lead ruled it the route's: a route on the list answers as declared whatever its segment holds. With this the scenario passes as it is written.
+
+## 124. A refusal written to a caller still sending was lost to the connection's reset
+
+- **Scenario:** `a_body_past_its_cap_is_heard_refused`, seeds 0 to 3 at f9330504, once the simulator's connections reset as a real stack does. Found first by `checks/44-listener`, whose case of a body past its cap heard `000` where it should have heard 413, at e7ed3043c. So DST reproduced this and did not find it.
+- **Found at:** e7ed3043c, by `checks/44-listener`.
+- **Wrong:** a request whose head declares a body past `REQUEST_BODY` is refused as soon as its head is read, with its caller still sending. The listener wrote the 413 and closed at once. A close with the caller's bytes unread, or with more of them on the way, resets the connection, and a caller that hadn't yet read the answer lost it. A real client would see this too, so the bug was the listener's, and not the check's. The busy line decision 155 gives a connection past `REQUESTS_AT_ONCE` was lost the same way, since it was written with the caller's request unread.
+- **Where:** our code, `take_connections` and `one_request` in `crates/temper-io/src/listen.rs`.
+- **Fixed:** 345e24e9, on `work/listen-seam` until it lands. After a refusal, the listener ends its writing, and reads and drops what keeps coming until the caller closes or the request's deadline passes, and only then closes. Past the cap, it reads without waiting what has already come before it closes. A caller still sending at that moment can still be reset, which `docs/NOT-WIRED.md` says.
+
+## 114. A door gave up on one failed request of the bucket
+
+- **Scenario:** `a_door_asks_a_dropped_listing_again` seeds 0 to 3 at 3c1ca9d6, red on main's code, and the door family at d478c24dd: in 74 of the 123 policy-first seeds of finding 113, a fault had dropped a listing's request or lost its reply, and the caller was told `NeverRan`.
+- **Found at:** d478c24dd, by the red owner's run of the door family at 80 seeds, split by cause by the DST audit (dst-fix-prod), with the lead's ruling that one transient failure of the bucket should fail no caller.
+- **Wrong:** `temperd_storage::names::Listing` ended a listing on its first failed page, and `Node::has_files` asked each page once, so one 503 or one lost reply from the bucket failed a caller's read or move. The S3 client retries nothing, for a conditional write that landed would come back refused, and the storage core asks again for its own requests: the door's listing was the one read of the bucket a node never asked again, though a List writes nothing.
+- **Where:** the pinned runtime, `vendor/temperd/crates/storage/src/names.rs` and `vendor/temperd/crates/runtime/src/node.rs`, and the simulated bucket that runs the same listing, `vendor/temperd/crates/dst/src/lib.rs`.
+- **Fixed:** this push. A failed page is asked again up to `LISTING_ASKS` (3) times, after 100 ms and then 200 ms, the storage core's first wait: `Node::has_files` waits on its own thread, and the simulated bucket holds the ask until the run's clock passes its wait. `Sim::fail_listings` drops every ask, the asks again too.
+
+## 130. A platform log took another body, or another caller, under a used key as a new move
 
 - **Scenario:** `a_platform_key_with_another_body_is_a_conflict` seed 0 and `a_platform_key_from_another_caller_is_a_conflict` seed 0, over the production API to a tenant's log, red at 1afc3946 on the branch `user/idempotent-retries` (`scenarios/kernel/idempotent-retries/RED.md`). Its first user found it over real HTTP, `docs/used-as-a-user/units.md`. This was the branch's finding 86, a number main gave to another at the same time.
 - **Found at:** 1afc3946, main with only those two scenarios added.
@@ -580,7 +604,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 22328ea6, which lists `POST /apps/{app}/vault/{handle}` in `KERNEL_ROUTES`, read from the code; seen failing at the three commits above.
 - **Wrong:** the scenario asks each listed route with its placeholders filled, and fills `{tenant}`, `{app}`, `{proposal}`, `{owner}` and `{readable}`, not `{handle}`. So it asks for a vault key named `{handle}`, which `Name::parse` in `post_route` refuses, and reads the route as undeclared though it is declared. The route is not wrong. Whether this scenario fails in the gate's dst part was not looked up.
 - **Where:** the scenario, `scenarios/read/api-and-install/an_app_is_described_from_what_it_serves.rs`, which only its writer may edit.
-- **Fixed:** open.
+- **Fixed:** by finding 116's route change (19f2a4962), which the lead ruled the route's, not the scenario's: a listed route answers as declared whatever its segment holds, so the scenario passes as it is written.
 
 ## 104. A scenario wrote a number with a leading zero and expected it taken
 
@@ -595,8 +619,8 @@ This record starts from what was written down by 9 November, so some details are
 - **Scenario:** `a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there` seed 1, trace `b5ef6c56b62ec5fd`, in the gate's per-commit part at 1762198d, ff9d9256, c2ed155c and aa644185, with `transition 1043: node 2 is cut off from the bucket, so no listing of nothing-1 can have ended, and its door told a read Some(Absent { reflects: Reflects { actor: "nothing-1", position: None } })`. At 0136937c, main just before the latest temperd landed, the same part passed it on seeds 0 to 2.
 - **Found at:** 29e686ab, the merge that brought the latest temperd to main. It fails there the same way, with the same trace. That merge changes neither `Sim::call` nor the scenario. The pinned runtime's new steps change what seed 1 draws, and so the seed now reaches this.
 - **Wrong:** round 1 found node 2 cut off and asked its door to read `nothing-1`. Node 2 was lost for good at 117,383 ms with that listing still out, so that ask was told nothing, which is right. The round's second ask was also of node 2, and it went to node 1, because `Sim::call` gives a call asked of a node lost for good to the first node up. Node 1 was not cut off, so its listing ended with no files and its "absent" was right. `says_nothing_of_it` then checked whether node 2 was cut off, not the node whose door answered. No door behind a cut said "absent". Prints on a build of 29e686ab that never lands (cd7eedc5 and 10507701) showed this: the cut on nodes 2 and 3 from 86,534 ms, node 2 lost and not returning at 117,383 ms, and the next call asked of node 2 going to node 1, whose listing went out and ended at 117,383 ms.
-- **Where:** the scenario, `scenarios/kernel/start-path/a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there.rs`, which only its writer may edit. It could judge the node that `Sim::call` gives the call to, or stop asking a node once it is lost for good.
-- **Fixed:** open.
+- **Where:** the scenario, `scenarios/kernel/start-path/a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there.rs`, which only its writer may edit. Its writer is gone, so the lead gave it to the agent that found this.
+- **Fixed:** e5057742. `Sim::call` now says whose door took the call, `starting.rs`'s `whose_door_of` passes that on, and the scenario judges that node by its own cut. A node lost for good is still asked, as a real caller asks it. The red of seed 1 on main is at 7b559cf3, from a run at 65caae3f. The fix changes the scenario's own file, so that red can't join a green, and the scenario counts for nothing until it has a red of its file as it now stands.
 
 ## 87. The chain's floor met a seed that drew no fault that brings a holder back
 
@@ -919,6 +943,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** `asked_until_answered` took an ask that none of its 8 tries got answered as done, so a move the script stood on, such as the one that opens the record, could go unmade, and what failed was something after it, or nothing.
 - **Where:** the scenarios' setup helper, `crates/temper-scenarios/src/grants.rs`.
 - **Fixed:** this push. Such an ask fails the script where it stands, and says so.
+
+## 112. A setup ask's waits ran no supervisor, so a node that had stopped was asked to the end
+
+- **Scenario:** `a_read_is_decided_for_who_asks` seeds 4, 7, 16, 25, 29, 34, 39, 41, 51, 55, 59, 60 and 77, and `reads_and_guards_go_through_the_door` seeds 4, 16 and 67, at bffec57d4 (fb8f5e625 on main), each failing on finding 111's "was asked 8 times through a door, with time passing between, and never answered". Seed 7 of the first and seed 4 of the second were traced, try by try, on a scratch commit never pushed (49ca70df).
+- **Found at:** bffec57d4, once finding 111 made an ask never answered fail where it stood. Before that, a seed like the first's seed 7 passed with its ask unanswered.
+- **Wrong:** `until_answered` waited between tries with `Sim::pass`, which moves work and timers along and supervises only on the seam. A node that a drawn fault left stopped, booted but shutting down, stayed that way through every wait, and as the first node up it was asked each time: six tries in a row heard `NeverRan(Refused(ShuttingDown))`. A real caller waits on a cluster whose supervisor goes on replacing what has stopped, as the seed's own schedule does.
+- **Where:** the scenarios' setup helper, `crates/temper-scenarios/src/grants.rs`, and `Sim::supervise_now` beside `Sim::pass`.
+- **Fixed:** this push. Each wait ends with the supervisor's turn, and the next try asks a node up.
 
 ## Not sure
 

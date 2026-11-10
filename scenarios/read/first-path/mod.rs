@@ -12,6 +12,7 @@ mod an_outage_is_no_verdict_on_a_credential;
 mod history_route_walks_a_records_pages;
 mod marks_say_who_makes_an_app;
 mod read_route_answers_what_the_door_minted;
+mod the_platform_logs_run_again_once_disks_have_room;
 mod two_tenants_race_for_one_pair;
 mod what_is_no_id_is_no_outage;
 mod world;
@@ -66,5 +67,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "what_is_no_id_is_no_outage",
         run: what_is_no_id_is_no_outage::run,
+    },
+    Entry {
+        name: "the_platform_logs_run_again_once_disks_have_room",
+        run: the_platform_logs_run_again_once_disks_have_room::run,
     },
 ];
