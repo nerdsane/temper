@@ -30,6 +30,10 @@ crate temper-api kernel
 crate temper-egress kernel http
 crate temper-wasm kernel
 uses temper-wasm wasmtime
+# What the engine that compiles a module and the engine that runs it agree on, and what a module may import, carved out of
+# temper-wasm so the pinned module compiler links nothing but this and wasmtime (Sesh, decision 118).
+crate temper-module-engine kernel
+uses temper-module-engine wasmtime
 # The one exception to "kernel crates forbid unsafe". A node loads what admission compiled, so serving links no compiler
 # (no-serve), and the one way to do that is `Component::deserialize`, which is `unsafe`. Sesh, on "one small crate may use
 # unsafe to load precompiled modules": "yes (recommneded) to all decisions". It holds that one call, behind a check that the
