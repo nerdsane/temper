@@ -68,6 +68,21 @@ Columns: moves, replies and reads are the first two promises. answered is the th
 
 `--check=cycles`, one thread: no state reaches itself at `slice` (7,920,390 states), `small-n3` (19,055,044), `two-nohandoff` (5,352,063) or `one` (10,272), so L-7 read at the ends of runs is exact at those sizes.
 
+## Later runs, 10 November
+
+By an agent that did not write this model, on this folder unchanged since `4863de625`, from the model's own binary with a 10G address-space cap (`../run.sh`'s systemd scope has no user bus on the workspaces). Workspace temper-v2-3.
+
+| Run | States | s | Result |
+|---|---|---|---|
+| `small-two`, DFS, `--time=1100` | 30,056,202 | 247.1 | every property holds, every witness reached |
+| `small-two --check=cycles` | 30,056,202 | 619.3, one thread | no state reaches itself, so every run ends |
+
+So two changes at once are checked with hand-offs too. The `small-two` row above stopped at its 240 s limit, and no result came from the model.
+
+**What "adopted kept" is.** `each_adopted_change_is_in_every_later_restore` is S-POLICY-04's "nothing takes effect before its commit", not only P4's cause. With G-RELEASED out it is the only property that fails, at one change (the table above) and at two with hand-offs cut (`small-two HANDOFFS=0`, `PLANT=AdoptStoredChange` 12,438,608 states, `PLANT=PublishBeforeCheck` 15,571,967, on a copy whose added switches were off and whose `small` count matched this one's). The three promises above it hold without G-RELEASED here only because a change's id is never reused. So G-RELEASED is that promise's rule, and `../barrier-on-host-asks` names the property for it.
+
+`../barrier-on-host-asks` also makes steps of three things this model takes as given: the node list (the answer here looks at every life at the moment it answers), a handler running across the adopt, and a node-local task's replies.
+
 ## Shortest runs
 
 A restore shows as `id:rules`, with `!` when the record landed late. `adopted/acked` lists each node. Actor a0 is the control actor, a1 is b.
