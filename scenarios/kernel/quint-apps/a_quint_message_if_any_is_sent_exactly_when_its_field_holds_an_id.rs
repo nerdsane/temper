@@ -4,11 +4,12 @@
 //! Under the seed's faults and its workload, through the one loader, the real door and the real machine as a node's program
 //! runs them, a message sent only when an optional Id field holds an Id is in a commit exactly when that field held one
 //! before the move, and goes to the record that Id names. Some tickets here start watched by a desk and some by none, and
-//! the clients nudge them, pass them on and watch and unwatch them as they please. Then on every log every node holds,
-//! each nudge and each hand-over a ticket committed is held to the ticket as that log held it before the move: with a
-//! desk named it holds one message to that desk at the place the text gives it, with none it holds no message, and a nudge
-//! asks for its count either way, last. Every decision of such a message, on every log of every node, is in the actor the
-//! door names for the desk its commit planned it to, and no other.
+//! the clients nudge them, pass them on and watch and unwatch them as they please. Once the faults end, each log of the
+//! script's tickets and desks is read from the node holding it, woken if it sleeps, and so is every other log a node up
+//! holds then. On each, each nudge and each hand-over a ticket committed is held to the ticket as that log held it before
+//! the move: with a desk named it holds one message to that desk at the place the text gives it, with none it holds no
+//! message, and a nudge asks for its count either way, last. Every decision of such a message on those logs is in the
+//! actor the door names for the desk its commit planned it to, and no other.
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::principal::Cause;
@@ -18,7 +19,7 @@ use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::served::ServedMachine;
 use temper_sim::{Failure, Sim};
 
-use super::desks::{actor, asked, before, commits, desk, planned, watcher};
+use super::desks::{actor, asked, before, commits, desk, log_of, planned, watcher};
 use super::held_logs::name;
 use super::running::{Run, STEPS, ended, started_as_a_node_runs, stopped};
 use super::texts::WATCHERS;
@@ -112,31 +113,52 @@ fn as_its_field_held(place: &str, log: &[CommitRecord], commit: &CommitRecord, r
     Ok(())
 }
 
-/// Every log every node up holds, each commit of a nudge or a hand-over held to its ticket, and every decision of a message
-/// noted where it is.
-fn every_log(sim: &Sim<ServedMachine>) -> Result<Read, String> {
+/// One log, read: each commit of a nudge or a hand-over held to its ticket, and every decision of a message noted where it is.
+fn one_log(read: &mut Read, (actor_here, place): (&str, &str), log: &[CommitRecord]) -> Result<(), String> {
+    for commit in log {
+        as_its_field_held(place, log, commit, read)?;
+        if commit.cause == CommitCause::Move(Cause::Message) && commit.message_outcome.is_none() {
+            read.decided_in
+                .entry(commit.key.clone())
+                .or_default()
+                .insert(actor_here.to_owned());
+        }
+    }
+    Ok(())
+}
+
+/// The script's tickets' and desks' logs, each from the node holding it, woken if it sleeps, and then every other log a node
+/// up holds now: an actor nothing asks unloads, so what a node holds once the faults end may be none of them.
+fn every_log(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<Read, Failure> {
     let mut read = Read::default();
+    let scripted = DESKS
+        .map(|id| ("Desk", id))
+        .into_iter()
+        .chain(TICKETS.map(|id| ("Ticket", id)));
+    let scripted: Vec<(&str, &str)> = scripted.collect();
+    for &(record, id) in &scripted {
+        let log = log_of(sim, run, seed, (record, id, true))?;
+        let here = actor(record, id);
+        let place = format!("{here} on its holder");
+        one_log(&mut read, (here.as_str(), place.as_str()), &log).map_err(|why| stopped(sim, seed, why))?;
+    }
+    let held: Vec<String> = scripted.iter().map(|&(record, id)| actor(record, id)).collect();
     for node in sim.world().nodes() {
         for actor_here in node.actors() {
-            let Some(rows) = node.rows(&actor_here, LOG_PREFIX)? else {
+            let rows = node
+                .rows(&actor_here, LOG_PREFIX)
+                .map_err(|why| stopped(sim, seed, why))?;
+            let Some(rows) = rows.filter(|_| !held.contains(&actor_here)) else {
                 continue;
             };
             let place = format!("{actor_here} on node {}", node.id());
             let mut log = Vec::with_capacity(rows.len());
             for (_, row) in &rows {
-                let commit =
-                    CommitRecord::from_row(row).map_err(|why| format!("{place}: a row does not read: {why:?}"))?;
+                let commit = CommitRecord::from_row(row)
+                    .map_err(|why| stopped(sim, seed, format!("{place}: a row does not read: {why:?}")))?;
                 log.push(commit);
             }
-            for commit in &log {
-                as_its_field_held(&place, &log, commit, &mut read)?;
-                if commit.cause == CommitCause::Move(Cause::Message) && commit.message_outcome.is_none() {
-                    read.decided_in
-                        .entry(commit.key.clone())
-                        .or_default()
-                        .insert(actor_here.clone());
-                }
-            }
+            one_log(&mut read, (actor_here.as_str(), place.as_str()), &log).map_err(|why| stopped(sim, seed, why))?;
         }
     }
     Ok(read)
@@ -179,7 +201,7 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     }
     faults_then_quiet(sim, run)?;
 
-    let read = every_log(sim).map_err(|why| stopped(sim, seed, why))?;
+    let read = every_log(sim, run, seed)?;
     for (key, actors) in &read.decided_in {
         let Some(to) = read.planned_to.get(key) else {
             continue;
