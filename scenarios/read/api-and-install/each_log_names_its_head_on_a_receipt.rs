@@ -41,9 +41,12 @@ fn bytes_of(hex: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// Each log's positions and the heads its answers named there, by the log's actor.
+type HeadsOf = BTreeMap<String, Vec<(u64, Vec<u8>)>>;
+
 /// What each log's answers named, as a tool keeps it.
 #[derive(Clone, Default)]
-struct Kept(Rc<RefCell<BTreeMap<String, Vec<(u64, Vec<u8>)>>>>);
+struct Kept(Rc<RefCell<HeadsOf>>);
 
 impl Kept {
     /// What this answer names of this actor's log. It names a position and a head, or it is no receipt.
