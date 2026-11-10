@@ -1,14 +1,14 @@
 //! What the trace check reads of the executor, as a step runs. It changes nothing a run does: each of
 //! these only looks.
 use super::{Cluster, Job, TaskBody};
+use crate::exec::SimActor;
 use std::fmt::Write;
 use temperd_execution::Firing;
-use temperd_execution::actor::Actor;
 use temperd_execution::engine::Done;
 use temperd_ownership::Activation;
 use temperd_storage::db::TimerRow;
 
-impl<A: Actor> Cluster<A> {
+impl<A: SimActor> Cluster<A> {
     /// What this work reports when `Step::Report` next runs it. `Execution` keeps no record of a
     /// run's sends or commit that anyone outside can read, and this is the moment they are known.
     #[must_use]

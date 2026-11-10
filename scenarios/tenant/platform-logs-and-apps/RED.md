@@ -59,6 +59,56 @@ scenario=a_deleted_tenant_is_gone_for_good seed=1 commit=fc08fa397d1f6294d139131
 scenario=a_deleted_app_is_gone_for_good seed=1 commit=fc08fa397d1f6294d1391311f347682a34354a56 assertion=record_vault_entry by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "a vault's key names its app, and this machine can't resolve one yet" }, read: [PlatformPosition { log: "tdc88c0cdb296e7d50b720b13e951a41c-platform", position: 3 }] }
 scenario=caller_text_moves_no_key seed=1 commit=fc08fa397d1f6294d1391311f347682a34354a56 assertion=record_vault_entry by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "a vault's key names its app, and this machine can't resolve one yet" }, read: [PlatformPosition { log: "tdc88c0cdb296e7d50b720b13e951a41c-platform", position: 5 }] }
 
+## One key, one write, every row, a deleted tenant under faults, and the rules on every view
+
+The audit of this unit found these. Each scenario below changed, or is new, and `script.rs` and `load.rs` changed with them, so only the lines below count for these four. Each ran on the real path through the simulator.
+
+Two things were wrong in the code, and neither is fixed by these commits. A retry after another move under its key ran again, and made a second app. The same key, caller and move with other input was told the first receipt and did nothing, so a rotation read as done while the old keys stayed. S-LOG-11 puts a platform log under the commit rules of any other actor, where one key with another action, other params or another principal is a typed conflict that writes nothing. `PlatformRefusal::KeyConflict` is here for that, and no move uses it yet. The scenario fails on the code as it stands, at the commit below. The view's rule fires first, as the rename under the create's key commits.
+
+scenario=another_move_under_a_key_is_no_second_delivery seed=0 commit=514435c415188042bfb7a4b2f348dc299a56c5d3 assertion=transition 166: tdc88c0cdb296e7d50b720b13e951a41c-platform holds one key at 1 and 2: Caller("4")
+
+Green needs: the first commit under a key kept, not the last, input compared as resolved (`handle` commits no input today, so a commit's digest covers nothing), and everything else under that key refused as `KeyConflict`.
+
+The table now takes its actions from `PlatformAction::ALL` with no wildcard in `cell`, so a new action does not build without a row. Its three missing rows were right in the code, so the commits below take each out, and the commit after these lines puts them back.
+
+Anyone may ask whose a pair is.
+
+scenario=every_row_of_the_table_is_held seed=0 commit=5b1fb8f4e2caaa432c89651e5bd54aecf55a3b76 assertion=resolve_issuer by Nobody on cluster-platform: the table says not allowed, and it answered Refused { reason: BadInput { why: "this move takes other inputs" }, read: [PlatformPosition { log: "cluster-platform", position: 3 }] }
+
+A person may revoke an identity.
+
+scenario=every_row_of_the_table_is_held seed=0 commit=31f41b93eeba411ec409dea04e3321e4635a21bd assertion=revoke_identity by Person on tdc88c0cdb296e7d50b720b13e951a41c-platform: the table says not allowed, and it answered Refused { reason: BadInput { why: "this move takes other inputs" }, read: [PlatformPosition { log: "tdc88c0cdb296e7d50b720b13e951a41c-platform", position: 2 }] }
+
+Anyone may read a standing.
+
+scenario=every_row_of_the_table_is_held seed=0 commit=861f2506a76b099c4599831a2d8ce89985af9325 assertion=read_standing by Person on tdc88c0cdb296e7d50b720b13e951a41c-platform: the table says not allowed, and it answered Refused { reason: BadInput { why: "this move takes other inputs" }, read: [PlatformPosition { log: "tdc88c0cdb296e7d50b720b13e951a41c-platform", position: 2 }] }
+
+A deleted tenant's log is asked while the faults are on, for a read or a move, and must say it is gone. Its script takes any refusal, so a log that says it never was passes the script and fails here, at the answer, under the seed's faults.
+
+scenario=a_deleted_tenant_is_gone_for_good seed=0 commit=5b1fb8f4e2caaa432c89651e5bd54aecf55a3b76 assertion=transition 1891: a deleted tenant's log answered Refused { reason: NoSuch, read: [PlatformPosition { log: "t52713d89eabb580481a6c102045fd8f1-platform", position: 0 }] }
+
+The rules on every view run in every look and every script here, on rows nobody was answered about. Each below fails inside a node, and the last is the id drawn with no epoch, which until now only `two_holders_of_one_position_draw_two_ids` caught, with its faults off.
+
+A tenant's delete destroys a deleted app's keys again.
+
+scenario=every_view_of_a_platform_log_holds_its_rules seed=0 commit=31f41b93eeba411ec409dea04e3321e4635a21bd assertion=transition 1606: t426371e4cac07f99924b22cdc9e9858d-platform destroys t426371e4cac07f99924b22cdc9e9858d-ac1809b2c4cca62b6212f942c2c90bb1d-/app at 6 and 11
+
+A rename changes an app's installing owner.
+
+scenario=every_view_of_a_platform_log_holds_its_rules seed=0 commit=861f2506a76b099c4599831a2d8ce89985af9325 assertion=transition 1280: t6f575988fc751ff919085bfa62d6c733-platform at 3 has app 41d1b786fb1c574a27c43631a9697833 installed by Some(User(OpaqueId("whoever renamed it"))), and it was Some(User(OpaqueId("ann")))
+
+A deleted tenant's log still takes moves.
+
+scenario=every_view_of_a_platform_log_holds_its_rules seed=2 commit=14d80d01c8592ef9275f53c9ba4c8355c0cfe203 assertion=transition 2189: tf3599d8fca3e7ae5df18367b81649965-platform holds rotate_keys at 5, after its tenant's delete at 4
+
+An id is drawn from its log and position alone.
+
+scenario=every_view_of_a_platform_log_holds_its_rules seed=0 commit=349923cfcf344f5e71e6a680dd22a84d43e86be6 assertion=transition 2430: the id Text("be8f2a9e5c37f4816c47e290b703bb45") was drawn by two moves: ("cluster-platform", Caller("75")) and ("cluster-platform", Caller("78"))
+
+The simulator changed under all of these: the Takeover fault keeps a platform request on the log it names (DST finding 15), and the look now fails if an answer comes from any other log, where it used to pass over one.
+
+Left as they are: `two_holders_of_one_position_draw_two_ids` runs with no drawn faults, since it stages one set interleaving. The second half of `the_key_table_does_what_a_commit_names` still runs `KeyTable` on a map in the scenario with a hand-played crash, the same on every seed, so that half is no DST. It covers S-LOG-04, which is held, and it stays until a key table runs on a simulated store, as taking it out now would lose the one thing that fails when a key's object goes before its id.
+
 ## What these do not reach yet
 
 Each waits on a machine that is not there, so no scenario here can run it. Whoever counts these rows should know they rest on it.
@@ -129,3 +179,17 @@ S-DOOR-09 and C-03, on the real machine, before `crates/temper-kernel/src/facts.
 scenario=caller_text_stops_at_its_type seed=1 commit=4a47a5001c757537229857031c279fc19c659a7c assertion=record_platform_issuer by Principal { kind: Platform, id: OpaqueId(platform, 8), acting_for: None, agent_kind: None } on cluster-platform should have been refused, and got Applied { position: 4, read: [PlatformPosition { log: "cluster-platform", position: 3 }], made: {} }
 scenario=caller_text_stops_at_its_type seed=2 commit=4a47a5001c757537229857031c279fc19c659a7c assertion=record_platform_issuer by Principal { kind: Platform, id: OpaqueId(platform, 8), acting_for: None, agent_kind: None } on cluster-platform should have been refused, and got Applied { position: 4, read: [PlatformPosition { log: "cluster-platform", position: 3 }], made: {} }
 scenario=caller_text_stops_at_its_type seed=3 commit=4a47a5001c757537229857031c279fc19c659a7c assertion=record_platform_issuer by Principal { kind: Platform, id: OpaqueId(platform, 8), acting_for: None, agent_kind: None } on cluster-platform should have been refused, and got Applied { position: 4, read: [PlatformPosition { log: "cluster-platform", position: 3 }], made: {} }
+
+## Two scenarios build on main again, and count a new holder's rows
+
+The builder found three things wrong in two scenarios here once main was merged in. `another_move_under_a_key_is_no_second_delivery` gave back its tenant's log as main's `Text` where it says `String`, so it did not build, and counted 0 rows on a log no node had loaded, which is how a log with no pending work stands after its holder dies and before anyone asks it, so a create delivered again under a new holder read as taking its log from 0 to 3 rows on a correct machine. Its holder's death now ends with a read of the pair's binding, so a new holder has loaded the log before its rows are counted. `every_row_of_the_table_is_held` had no row for six actions main added, so it did not build, and one flag per row, the cluster's log or a tenant's, which can't say that both take `read_commit`. Each row now says each log apart. Nothing either asserts is weaker.
+
+Both ran on the real path through the simulator, on a branch from before the one-write machine (f0593ea25) with main merged in.
+
+One key is one write. The machine isn't there, so a rename under the create's key commits beside it.
+
+scenario=another_move_under_a_key_is_no_second_delivery seed=0 commit=2880f56ae39faf7391dd04c0713d772a28680c99 assertion=transition 166: tdc88c0cdb296e7d50b720b13e951a41c-platform holds one key at 1 and 2: Caller("4")
+
+Every row of the table. Main has each row right, so the commit below takes one out, a tenant's log taking `read_commit`, which the old table could not say, and the commit after these lines puts it back.
+
+scenario=every_row_of_the_table_is_held seed=0 commit=e9e63ebacd723c5df233dd3016e1ebb7e02058d2 assertion=read_commit by Platform on tdc88c0cdb296e7d50b720b13e951a41c-platform: the table says it gets past it, and it answered Refused { reason: NotAllowed, read: [PlatformPosition { log: "tdc88c0cdb296e7d50b720b13e951a41c-platform", position: 2 }] }

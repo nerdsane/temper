@@ -13,6 +13,7 @@
 //! them to their terms without asking them, and keeps a record of what each really did.
 #![forbid(unsafe_code)]
 
+pub mod admission_seeds;
 pub mod assertions;
 pub mod clients;
 pub mod conformance;
@@ -53,7 +54,7 @@ use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
 use temper_kernel::history::{HistoryOutcome, history_outcome};
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal, read_outcome, write_outcome};
 use temper_kernel::overdue::StatedOverdue;
-use temper_kernel::platform::CLUSTER_LOG;
+use temper_kernel::platform::{CLUSTER_LOG, PlatformRequest};
 use temper_kernel::refusal::TypedRefusal;
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, ScopedMap, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
@@ -65,12 +66,12 @@ use temper_kernel::{ActorMachine, MakesMachine, Row};
 use temper_wasm::{AppModules, ModuleHost};
 pub use temperd_dst::exec::JobKind;
 use temperd_dst::exec::{ExecTuning, Op};
+use temperd_dst::exec::{Opaque, SimActor};
 use temperd_dst::messaging::MessagingTuning;
 use temperd_dst::net::wake_sent;
 use temperd_dst::replay::parse_file_key;
 use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
 pub use temperd_dst::{IoId, Schedule, Step};
-use temperd_execution::actor::Actor;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind as AnswerKind;
@@ -640,10 +641,11 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
-/// Is this a move on a record that is its own actor? A takeover's fault can't aim it at another actor,
-/// where its record is not, as a real caller's routing never would.
-fn is_a_move_on_its_own_actor(request: &Request) -> bool {
+/// Does this request's actor come with it? A takeover's fault can't aim it at another actor, as a real caller's
+/// routing never would: a move on a record that is its own actor, or an ask of the one platform log it means.
+fn keeps_its_actor(request: &Request) -> bool {
     MoveRequest::from_bytes(&request.body).is_ok_and(|asked| asked.record.as_str() == request.actor)
+        || PlatformRequest::from_bytes(&request.body).is_ok()
 }
 
 /// Does this request name its actor whole, as the runtime holds it? Its sender aimed it at that actor, so a takeover's
@@ -785,7 +787,8 @@ pub enum Event {
 
 impl Event {
     /// How this call ended, in the terms the kernel reads, if this is a call ending.
-    fn call_ended(&self) -> Option<(&str, CallEnded<'_>)> {
+    #[must_use]
+    pub fn call_ended(&self) -> Option<(&str, CallEnded<'_>)> {
         match self {
             Self::Answered { actor, reply, .. } => Some((actor, CallEnded::Replied(reply))),
             Self::NotAnswered { actor, told, .. } => Some((
@@ -861,7 +864,7 @@ trait Peek {
     fn stored_keys(&self, actor: &str) -> Vec<String>;
     fn board_rows(&self, node: u64) -> Vec<Row>;
 }
-impl<A: Actor> Peek for Cluster<A> {
+impl<A: SimActor> Peek for Cluster<A> {
     fn board_rows(&self, node: u64) -> Vec<Row> {
         Self::board_rows(self, node)
     }
@@ -1219,12 +1222,12 @@ const MOST_STEPS_BETWEEN_A_TURN: usize = 16;
 /// What a node's turn at its apps' pointers reads of the simulated node and bucket, by the same reads as the checks
 /// here. A listing and an owner read therefore take no step of their own and can't fail here. They only say when an
 /// answer may come, and nothing in them can make one come too soon but a read that says what the bucket does not hold.
-struct OnThisNode<'a, A: Actor> {
+struct OnThisNode<'a, A: SimActor> {
     cluster: &'a Cluster<A>,
     node: u64,
 }
 
-impl<A: Actor> NodeFacts for OnThisNode<'_, A> {
+impl<A: SimActor> NodeFacts for OnThisNode<'_, A> {
     fn now_ms(&self) -> u64 {
         self.cluster.elapsed_ms()
     }
@@ -1274,7 +1277,7 @@ impl<A: Actor> NodeFacts for OnThisNode<'_, A> {
 /// One run of one seed.
 #[derive(Debug)]
 pub struct Sim<M: MakesMachine> {
-    cluster: Cluster<Hosted<M>>,
+    cluster: Cluster<Opaque<Hosted<M>>>,
     seed: u64,
     options: Options,
     /// Each kind of choice has a stream of its own, so more of one moves no draw of another.
@@ -1724,7 +1727,11 @@ impl<M: MakesMachine> Sim<M> {
         }
         let name = runtime_name(actor);
         let has_files = self.door_lists(from, &name, scenario)?;
-        let now_ms = self.cluster.elapsed_ms();
+        // The door reads its node's own clock, as a real node's reads `Node::now_ms` and a handler here reads its node's.
+        let now_ms = self
+            .cluster
+            .now_on(from)
+            .map_or_else(|| self.cluster.elapsed_ms(), |now| now.wall_ms);
         let on_board = |key: &[u8]| self.cluster.board_get(from, key);
         // The door is the node's, so what it decides under is what that life of the node was started with.
         let given = self.cluster.given_of(from);
@@ -2460,7 +2467,7 @@ impl<M: MakesMachine> Sim<M> {
             node,
             actor: runtime_name(&request.actor),
             id: call,
-            program: vec![Op::Body(request.body)],
+            program: vec![Op::Raw(request.body)],
             limit_ms: None,
             wait_ms: None,
             has_caller: true,
@@ -2689,7 +2696,7 @@ impl<M: MakesMachine> Sim<M> {
             && let Some(request) = scenario.next_request(&mut self.work)
         {
             let epoch = self.cluster.owner_of(&actor).map(|owner| owner.epoch);
-            let request = if is_a_move_on_its_own_actor(&request) || names_its_actor_whole(&request) {
+            let request = if keeps_its_actor(&request) || names_its_actor_whole(&request) {
                 request
             } else {
                 Request {
@@ -2945,7 +2952,7 @@ impl<M: MakesMachine> Sim<M> {
                     node,
                     actor,
                     id: self.next_call,
-                    program: vec![Op::Body(body)],
+                    program: vec![Op::Raw(body)],
                     limit_ms: None,
                     wait_ms: None,
                     has_caller: true,
@@ -3138,7 +3145,7 @@ impl<M: MakesMachine> Sim<M> {
                 node,
                 actor: CLUSTER_LOG.to_owned(),
                 id: self.next_call,
-                program: vec![Op::Body(body)],
+                program: vec![Op::Raw(body)],
                 limit_ms: None,
                 wait_ms: None,
                 has_caller: true,
@@ -3234,7 +3241,7 @@ impl<M: MakesMachine> Sim<M> {
                     node,
                     actor: runtime_name(&control),
                     id: self.next_call,
-                    program: vec![Op::Body(body)],
+                    program: vec![Op::Raw(body)],
                     limit_ms: None,
                     wait_ms: None,
                     has_caller: true,

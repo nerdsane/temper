@@ -1,14 +1,15 @@
 #!/bin/bash
 # The real run: tools/first-run/run.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys> [what ends the last life]
-# From a checkout with temper-serve and temper-admission built. Bucket, admission and node are separate processes. Every
+# From a checkout with temper-serve, temper-admission and temper-seeds built. Bucket, admission and node are separate processes. Every
 # key is made here, for this run, and nothing prints one. The last life ends by kill -9, or by the command named, after
 # which it waits for the node to end by itself.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 base=$1 endpoint=$2 bucket=$3 bucket_keys=$4 ends_last_life=${5:-}
 built=${CARGO_TARGET_DIR:-$root/target}/debug
-# Admission's pinned tools, where a workspace keeps them, with the toolchain's own rustc and not what stands in for it.
-tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$PATH
+# Admission's pinned tools, where a workspace keeps them, with the toolchain's own rustc and not what stands in for it, and
+# the seed program built beside admission, which the lock pins by admission's own source tree.
+tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
 token="python3 -I $root/tools/first-run/token.py"
 spec=$root/docs/first-run/spec.qnt
 port=${FIRST_RUN_PORT:-18080}

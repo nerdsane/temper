@@ -48,10 +48,14 @@ pub fn ended_key(setting: u64) -> Vec<u8> {
 fn blob_key(id: u64) -> Vec<u8> {
     format!("blob/{id:016}").into_bytes()
 }
-fn id_of(value: &[u8]) -> InTxn<u64> {
-    Ok(u64::from_be_bytes(
-        value.try_into().map_err(|_| "a log row is not an ID")?,
-    ))
+/// The test actor's row in the log, if this row is one. Another type's rows can sit under the same
+/// prefix, and they have other shapes.
+fn log_row(key: &[u8], value: &[u8]) -> Option<u64> {
+    let position = std::str::from_utf8(key.strip_prefix(b"log/")?).ok()?;
+    if position.len() != 16 || !position.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(u64::from_be_bytes(value.try_into().ok()?))
 }
 
 /// One call on the test actor. A write adds its ID to the log and a large row beside
@@ -78,10 +82,11 @@ pub fn write_log(txn: &mut Txn<'_>, id: u64) -> InTxn<Vec<u64>> {
 }
 /// The test actor's log, as a handler sees it.
 pub fn read_log(txn: &mut Txn<'_>) -> InTxn<Vec<u64>> {
-    txn.list(b"log/")?
+    Ok(txn
+        .list(b"log/")?
         .iter()
-        .map(|(_, value)| id_of(value))
-        .collect()
+        .filter_map(|(key, value)| log_row(key, value))
+        .collect())
 }
 
 /// The write's second row, early and far larger than the page cache. SQLite spills
@@ -92,16 +97,15 @@ pub fn spill(txn: &mut Txn<'_>, id: u64) -> InTxn<()> {
 /// Both of the test actor's tables, as a handler sees them.
 pub fn read_state(txn: &mut Txn<'_>) -> InTxn<ActorState> {
     let blobs = txn.list(b"blob/")?;
-    let ids = blobs.iter().map(|(key, _)| {
+    let ids = blobs.iter().filter_map(|(key, _)| {
         let id = key
             .strip_prefix(b"blob/")
             .and_then(|id| std::str::from_utf8(id).ok());
         id.and_then(digits)
-            .ok_or_else(|| "a blob row has a bad key".to_owned())
     });
     Ok(ActorState {
         log: read_log(txn)?,
-        blobs: ids.collect::<Result<_>>()?,
+        blobs: ids.collect(),
         rows: hash_rows(txn.list(b"")?.iter()),
     })
 }
@@ -541,7 +545,10 @@ pub fn read_timers(mut image: Vec<u8>) -> Result<TimerImage> {
         let Some((kind, setting)) = rest.split_once('/') else {
             continue;
         };
-        let setting = digits(setting).ok_or("a timer row has a bad key")?;
+        // Another type's row can sit under this prefix.
+        let Some(setting) = digits(setting) else {
+            continue;
+        };
         match kind {
             "fired" => out.fired.insert(setting),
             "ended" => out.ended.insert(setting),
@@ -551,6 +558,25 @@ pub fn read_timers(mut image: Vec<u8>) -> Result<TimerImage> {
     }
     drop(kv);
     Ok(out)
+}
+
+/// One row of `_temperd_kv` in a database image, read through plain SQL.
+pub fn read_value(mut image: Vec<u8>, key: &[u8]) -> Result<Option<Vec<u8>>> {
+    let text = |e: rusqlite::Error| e.to_string();
+    if image.len() < 100 {
+        return Err("a database image is too short".into());
+    }
+    image[18] = 1;
+    image[19] = 1;
+    let mut c = Connection::open_in_memory().map_err(text)?;
+    let size = image.len();
+    c.deserialize_read_exact(MAIN_DB, image.as_slice(), size, true)
+        .map_err(text)?;
+    c.query_row("SELECT value FROM _temperd_kv WHERE key = ?1", [key], |r| {
+        r.get(0)
+    })
+    .optional()
+    .map_err(text)
 }
 
 /// What the test actor's tables hold in a database image.
@@ -643,11 +669,14 @@ fn read_new_image(mut image: Vec<u8>) -> Result<(ActorState, u64)> {
         .map_err(text)?;
     for row in rows {
         let (key, value) = row.map_err(text)?;
-        if key.starts_with(b"log/") {
-            state.log.push(id_of(&value)?);
-        } else if let Some(id) = key.strip_prefix(b"blob/") {
-            let id = std::str::from_utf8(id).ok().and_then(digits);
-            state.blobs.insert(id.ok_or("a blob row has a bad key")?);
+        if let Some(id) = log_row(&key, &value) {
+            state.log.push(id);
+        } else if let Some(id) = key
+            .strip_prefix(b"blob/")
+            .and_then(|id| std::str::from_utf8(id).ok())
+            .and_then(digits)
+        {
+            state.blobs.insert(id);
         }
         state.rows = state
             .rows

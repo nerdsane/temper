@@ -5,9 +5,12 @@ use rcgen::{
     BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
     KeyUsagePurpose,
 };
+use std::fs;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use temper_sdk::determinism::time;
 use temperd_messaging::wire::{Answer, Envelope, envelope};
 use temperd_runtime::{TLS_NAME, Tls, spawn};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -17,6 +20,23 @@ use tokio::sync::watch;
 use tonic::Request;
 use tonic::transport::{Certificate, ClientTlsConfig, Endpoint};
 use tonic_prost::ProstCodec;
+
+/// A new directory of its own. Copies of a test can run at once, and the clock here starts at zero
+/// in each process, so only creating the directory can show that its name is free.
+#[must_use]
+pub fn scratch_dir(prefix: &str, name: &str) -> PathBuf {
+    let parent = std::env::temp_dir();
+    fs::create_dir_all(&parent).unwrap();
+    let mut number = time::monotonic().as_nanos();
+    loop {
+        let dir = parent.join(format!("{prefix}-{number}-{name}"));
+        match fs::create_dir(&dir) {
+            Ok(()) => return dir,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
+            Err(e) => panic!("{}: {e}", dir.display()),
+        }
+    }
+}
 
 /// The threads the proxies run on.
 #[must_use]
@@ -108,8 +128,16 @@ impl Proxy {
         spawn::task(on, async move {
             let listener = TcpListener::from_std(std).unwrap();
             loop {
-                let Ok((client, _)) = listener.accept().await else {
-                    return;
+                // A failed accept, out of files or buffers on a loaded machine, would end this loop
+                // for good, and every later connect would wait in the backlog for a handshake nobody
+                // answers. It is said, and the loop goes on.
+                let (client, _) = match listener.accept().await {
+                    Ok(accepted) => accepted,
+                    Err(error) => {
+                        eprintln!("proxy: an accept failed, and the proxy goes on: {error}");
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                        continue;
+                    }
                 };
                 run.accepted.fetch_add(1, Ordering::SeqCst);
                 let this = run.clone();
