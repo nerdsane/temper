@@ -22,7 +22,7 @@ use wasmtime::component::Component;
 
 /// The engine a module compiles under: what it shares with the engine that runs it, and what only a compiler reads.
 fn engine() -> Result<Engine, String> {
-    let mut settings = engine_settings().map_err(|refused| refused.0)?;
+    let mut settings = engine_settings()?;
     settings.cranelift_nan_canonicalization(true);
     Engine::new(&settings).map_err(|error| error.to_string())
 }

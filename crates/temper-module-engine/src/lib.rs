@@ -23,8 +23,8 @@ const ENGINE_TARGET: &str = "x86_64-unknown-linux-gnu";
 /// relaxed or not, which on this target would need processor features the compiler is told of only by an `unsafe` setting.
 /// So the same call on the same module runs the same on any node. The compiler's engine adds what only a compiler reads,
 /// NaN canonicalisation among it.
-pub fn engine_settings() -> Result<Config, EngineRefused> {
-    let refused = |error: wasmtime::Error| EngineRefused(error.to_string());
+pub fn engine_settings() -> Result<Config, String> {
+    let refused = |error: wasmtime::Error| error.to_string();
     let mut settings = Config::new();
     settings
         .consume_fuel(true)
@@ -86,7 +86,3 @@ pub fn allowed(engine: &Engine, form: Form, component: &Component) -> Result<(),
     }
     Ok(())
 }
-
-/// Why wasmtime took none of the settings both engines share, in its own words.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EngineRefused(pub String);

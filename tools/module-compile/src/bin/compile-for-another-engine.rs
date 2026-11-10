@@ -12,7 +12,7 @@ use wasmtime::component::Component;
 use wasmtime::{Config, Engine, ModuleVersionStrategy};
 
 fn settings(differs_by: &str) -> Result<Config, String> {
-    let mut settings = temper_module_engine::engine_settings().map_err(|refused| refused.0)?;
+    let mut settings = temper_module_engine::engine_settings()?;
     match differs_by {
         "pin" => {
             settings

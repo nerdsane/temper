@@ -179,7 +179,7 @@ impl DeadlineClock {
 
 /// The settings both engines share, as the one crate the compiler links says them.
 pub fn engine_settings() -> Result<Config, LoadRefused> {
-    temper_module_engine::engine_settings().map_err(|refused| LoadRefused::Engine(refused.0))
+    temper_module_engine::engine_settings().map_err(LoadRefused::Engine)
 }
 
 /// The one engine and the one linker. What a module may import is the same for every app.
