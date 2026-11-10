@@ -985,7 +985,10 @@ fn is_a_message_if_any(follow_on: &FollowOn, of: &Expr, variant: &Name) -> bool 
     let [arm] = arms.as_slice() else {
         return false;
     };
-    let gives_what_it_binds = arm.bound.as_ref().is_some_and(|bound| arm.body == Expr::Bound(bound.clone()));
+    let gives_what_it_binds = arm
+        .bound
+        .as_ref()
+        .is_some_and(|bound| arm.body == Expr::Bound(bound.clone()));
     **on == *of && arm.variant == *variant && gives_what_it_binds
 }
 
