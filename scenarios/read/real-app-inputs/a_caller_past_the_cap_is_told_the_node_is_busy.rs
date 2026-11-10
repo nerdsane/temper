@@ -144,21 +144,30 @@ fn script(world: &mut World<SampleNode>, seed: u64) -> Result<(), Stop> {
     let (heard, _) = called(world, &mut door, &read)?;
     read_back(&heard, "held", "the same read once the silent connections were let go")?;
 
-    // Under the seed's faults more notes are written, and each is read back through the listener after.
+    // Under the seed's faults more notes are written. Once they are over, each write is asked again under its key
+    // through the listener, as a caller that heard nothing would, and each note is read back through it.
     let mut work = Vec::new();
-    let mut reads = Vec::new();
+    let mut asked = Vec::new();
     for at in 0..WORK {
         let id = format!("w{at}");
         let says = format!("written {at}");
         let write = world.post(&move_path(&app, NOTE, &id, "write"), Some(&ann), &write_of(&says));
         work.push(Work::good(&write));
-        reads.push((
-            world.get(&format!("/apps/{app}/tdata/{NOTE}('{id}')"), Some(&ann)),
-            says,
-        ));
+        let read = world.get(&format!("/apps/{app}/tdata/{NOTE}('{id}')"), Some(&ann));
+        asked.push((write, read, says));
     }
     world.under_faults(work)?;
-    for (read, says) in &reads {
+    for (write, _, _) in &asked {
+        let (heard, _) = called(world, &mut door, write)?;
+        if !heard.starts_with("HTTP/1.1 200") {
+            return Err(format!(
+                "a write asked again under its key through the listener, once the faults were over, should have \
+                 gone through, and heard {heard:?}"
+            )
+            .into());
+        }
+    }
+    for (_, read, says) in &asked {
         let (heard, _) = called(world, &mut door, read)?;
         read_back(
             &heard,

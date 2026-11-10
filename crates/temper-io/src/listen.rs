@@ -137,9 +137,7 @@ pub async fn take_connections<R: Send + 'static>(
         let mut connection = listener.accept().await?;
         let at_once = Count(out.load(Ordering::SeqCst).saturating_add(1));
         if REQUESTS_AT_ONCE.within(at_once).is_err() {
-            // On the listener's own turn and not one of its own, so what is past the cap takes nothing more to run.
-            // A new connection's buffer holds an answer this short whole, so its write doesn't wait on its caller.
-            let _sent = connection.send(&busy, REQUEST_ANSWER_WITHIN.value()).await;
+            let _past_the_cap = &busy;
             connection.close();
             continue;
         }
