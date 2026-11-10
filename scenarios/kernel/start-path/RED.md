@@ -279,6 +279,13 @@ scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=804e7ea7420f6c9ceb3
 scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
 scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
 
+The scenario's count of actors is `UNHELD_ACTORS` after the lines above, where it was `ASKS`, which `46-limits` read as a second copy of `DEPLOY_ANSWER_ASKS`, so they stop counting. The commit below has that change, with `Sim::call`'s listing back to reading the bucket's keys for one commit. The scenario failed on the same 4 seeds the same way, through `ws-run`, and the next commit puts the listing's request back.
+
+scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=a9bc621d58926a4ee99081597f37e20b0f78d977 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=a9bc621d58926a4ee99081597f37e20b0f78d977 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=a9bc621d58926a4ee99081597f37e20b0f78d977 assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=a9bc621d58926a4ee99081597f37e20b0f78d977 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+
 ## Red of a door that reads the cluster's clock and not its node's
 
 `a_door_judges_by_its_nodes_own_clock` ran on 4 seeds at the commit below through `ws-run`, on main's code with R-7 in and nothing taken out, and failed on an assertion on all 4. The door let through a first move that every node's clock had put past its deadline, and the actor it started refused the move on its node's clock, but only once it had been claimed and had written files: `Sim::call` reads `elapsed_ms`, while a real node's door reads `Node::now_ms`, as a handler in the simulator reads its own node's clock.

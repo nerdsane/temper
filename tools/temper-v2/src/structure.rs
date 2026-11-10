@@ -132,10 +132,11 @@ const ONE_UNSAFE_PINNED_MANIFEST: &str = "checks/one-unsafe-call/Cargo.toml.line
 /// Where a Rust file of v2's own lives, and nowhere under these holds `unsafe` but that one file.
 const OWN_CODE: [&str; 3] = ["crates", "scenarios", "tools"];
 /// The crate whose source says which engine an artefact is for, with the manifests that pin that engine and the two locks.
-const ENGINE_PIN_FILE: &str = "crates/temper-wasm/src/lib.rs";
+const ENGINE_PIN_FILE: &str = "crates/temper-module-engine/src/lib.rs";
 const ENGINE_PIN_NAME: &str = "ENGINE_PIN";
-const ENGINE_MANIFESTS: [&str; 3] = [
+const ENGINE_MANIFESTS: [&str; 4] = [
     "crates/temper-wasm/Cargo.toml",
+    "crates/temper-module-engine/Cargo.toml",
     "crates/temper-module-load/Cargo.toml",
     "tools/module-compile/Cargo.toml",
 ];

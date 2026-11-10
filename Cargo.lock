@@ -3230,6 +3230,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "temper-module-engine"
+version = "0.1.0"
+dependencies = [
+ "wasmtime",
+]
+
+[[package]]
 name = "temper-module-load"
 version = "0.1.0"
 dependencies = [
@@ -3301,7 +3308,6 @@ dependencies = [
 name = "temper-sim"
 version = "0.1.0"
 dependencies = [
- "temper-check",
  "temper-egress",
  "temper-host",
  "temper-io",
@@ -3334,6 +3340,7 @@ version = "0.1.0"
 dependencies = [
  "temper-ir",
  "temper-kernel",
+ "temper-module-engine",
  "temper-module-load",
  "wasmtime",
 ]
@@ -3385,6 +3392,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "temper-sdk",
  "temperd-probe",
 ]
