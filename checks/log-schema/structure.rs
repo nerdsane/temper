@@ -79,6 +79,14 @@ const FILE_WRITERS: [&str; 2] = [
     "crates/temper-admission/src/store.rs",
     "crates/temper-admission/src/solvers.rs",
 ];
+/// Which files may write a file through the I/O crate, and whether each may: admission's module step may, and another
+/// file of admission, one under a directory of the step's name, and one of its name in another crate still may not.
+const FILE_WRITERS_CASES: [(&str, bool); 4] = [
+    ("crates/temper-admission/src/modules.rs", true),
+    ("crates/temper-admission/src/gate.rs", false),
+    ("crates/temper-admission/src/modules/work.rs", false),
+    ("crates/temper-check/src/modules.rs", false),
+];
 
 fn main() -> ExitCode {
     finish("one-log-schema", check())
@@ -92,6 +100,11 @@ struct Found {
 }
 
 fn check() -> Result<Vec<String>> {
+    for (file, may) in FILE_WRITERS_CASES {
+        if may_write_a_file(file) != may {
+            return Err(format!("{file} may write a file through the I/O crate: {}, and it may: {may}", !may));
+        }
+    }
     let built = env::args().nth(1).ok_or("usage: structure <directory to build in>")?;
     let workspace = workspace()?;
     let kernel = workspace.crates.iter().filter(|member| member.is_kernel());
@@ -121,7 +134,7 @@ fn check() -> Result<Vec<String>> {
                 "{at}: this writes an actor's rows in a form of its own, beside the commit"
             )),
             DURABLE_FILE | PLAIN_FILE => {
-                if !FILE_WRITERS.contains(&call.file.as_str()) {
+                if !may_write_a_file(&call.file) {
                     broken.push(format!(
                         "{at}: a file is a store outside the logs, and the entry lists the only ones"
                     ));
@@ -178,6 +191,11 @@ fn check() -> Result<Vec<String>> {
         }
     }
     Ok(broken)
+}
+
+/// Whether this file is one `FILE_WRITERS` names.
+fn may_write_a_file(file: &str) -> bool {
+    FILE_WRITERS.contains(&file)
 }
 
 /// Whether this line of the I/O crate's file sits in the body of one of its writers. Clippy says which line a
