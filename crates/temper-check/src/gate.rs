@@ -11,8 +11,10 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt;
 
 use temper_ir::encoding::value_to_ir_bytes;
+use temper_ir::errors::LimitReached;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
 use temper_ir::kinds::module::ModuleContract;
@@ -124,13 +126,21 @@ fn one_file(text: &str) -> Option<(BundleFile, &str)> {
 
 /// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate. The sources come
 /// back beside what it took, for the module steps to be given.
-fn load_bundle(bundle: &str) -> Result<(Admitted, Vec<BundleFile>), Result<LoadRefusal, &'static str>> {
-    let files = files_of_bundle(bundle).ok_or(Err(NOT_A_BUNDLE))?;
+fn load_bundle(bundle: &str) -> Result<(Admitted, Vec<BundleFile>), NotLoaded> {
+    let files = files_of_bundle(bundle).ok_or(NotLoaded::NotABundle)?;
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
-    let admitted = load(&files, &ceilings).map_err(Ok)?;
+    let admitted = load(&files, &ceilings).map_err(NotLoaded::Refused)?;
     Ok((admitted, files))
+}
+
+/// Why the one loader took no bundle from these bytes.
+enum NotLoaded {
+    /// They hold several files, and don't go on as a bundle of them does.
+    NotABundle,
+    /// The loader refused what they hold.
+    Refused(LoadRefusal),
 }
 
 /// What the steps made of these bytes.
@@ -351,11 +361,13 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
             );
         };
         if let Err(why) = tools.prove_and_build(contract, source) {
-            return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why)));
+            return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why.to_string())));
         }
         match tools.compile_for_a_node(contract) {
             Ok(hash) => compiled.push(format!("{name} {hash}")),
-            Err(why) => return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why))),
+            Err(why) => {
+                return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why.to_string())));
+            }
         }
         let answer = stored
             .iter()
@@ -452,8 +464,8 @@ fn rejections_said(review: &ModuleReviews) -> Vec<(String, String)> {
 struct NoModuleTools;
 
 impl ModuleTools for NoModuleTools {
-    fn prove_and_build(&mut self, _: &ModuleContract, _: &str) -> Result<(), String> {
-        Err(NO_MODULE_TOOLS.to_string())
+    fn prove_and_build(&mut self, _: &ModuleContract, _: &str) -> Result<(), ModuleStepFailed> {
+        Err(ModuleStepFailed::NoTools)
     }
 }
 
@@ -468,8 +480,8 @@ pub fn judge_with_modules(
         return Judged::stopped_at(PARSE, NOT_TEXT.to_string());
     };
     match load_bundle(text) {
-        Err(Err(why)) => Judged::stopped_at(PARSE, why.to_string()),
-        Err(Ok(refusal)) => {
+        Err(NotLoaded::NotABundle) => Judged::stopped_at(PARSE, NOT_A_BUNDLE.to_string()),
+        Err(NotLoaded::Refused(refusal)) => {
             let instead = refusal
                 .instead()
                 .map(|instead| format!(": instead, {instead}"))
@@ -578,15 +590,76 @@ pub trait Reviewer {
     fn review(&mut self, ask: &ReviewAsk<'_>) -> Option<ReviewAnswer>;
 }
 
+/// Why a module's own steps did not take it (S-MODULE-08, S-MODULE-03): each says what its author can act on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModuleStepFailed {
+    /// Its source holds what only generated text may, or is not closed in its own place.
+    Source(&'static str),
+    /// Its source names this, a way to have Verus trust what it did not prove or to reach past its one import.
+    Names(&'static str),
+    /// What its contract declares has no form the step generates, in words naming which part.
+    NoForm(String),
+    /// Past the depth the step reads a contract or a constraint to.
+    Limit(LimitReached),
+    /// A tool the step runs could not run: which, what it was doing, and how it failed.
+    CouldNotRun {
+        tool: &'static str,
+        doing: &'static str,
+        kind: String,
+    },
+    /// A tool ran and did not do what it was run for, with what it said, where it ran taken out.
+    Refused {
+        tool: &'static str,
+        would_not: &'static str,
+        said: String,
+    },
+    /// This run names no prover or toolchain, so the step can't run.
+    NoTools,
+    /// Nothing here compiles a module for a node.
+    NoCompiler,
+}
+
+impl fmt::Display for ModuleStepFailed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Source(why) => f.write_str(why),
+            Self::Names(escape) => write!(f, "it names {escape}, a way to have Verus trust what it did not prove"),
+            Self::NoForm(why) => f.write_str(why),
+            Self::Limit(reached) => write!(
+                f,
+                "its contract or a constraint goes past the limit of {} on {}",
+                reached.limit, reached.resource
+            ),
+            Self::CouldNotRun { tool, doing, kind } => write!(f, "{tool} could not run: {doing} ({kind})"),
+            Self::Refused { tool, would_not, said } => write!(f, "{tool} did not {would_not}: {said}"),
+            Self::NoTools => f.write_str(NO_MODULE_TOOLS),
+            Self::NoCompiler => f.write_str("nothing compiles a module for a node here"),
+        }
+    }
+}
+
+/// A check or a tool that reports in words takes the step's own.
+impl From<ModuleStepFailed> for String {
+    fn from(failed: ModuleStepFailed) -> Self {
+        failed.to_string()
+    }
+}
+
+impl From<LimitReached> for ModuleStepFailed {
+    fn from(reached: LimitReached) -> Self {
+        Self::Limit(reached)
+    }
+}
+
 /// What proves and builds a module, Verus and the one pinned toolchain, which run as processes outside this crate
 /// (S-MODULE-03, S-MODULE-08).
 pub trait ModuleTools {
     /// Proves this source against this contract and builds it, or says why that failed.
-    fn prove_and_build(&mut self, contract: &ModuleContract, source: &str) -> Result<(), String>;
+    fn prove_and_build(&mut self, contract: &ModuleContract, source: &str) -> Result<(), ModuleStepFailed>;
     /// What a node runs of the module last built for this contract, compiled for its engine by the pinned compiler, by
     /// the hash a verdict names it under, in hex (S-MODULE-03, C-15).
-    fn compile_for_a_node(&mut self, contract: &ModuleContract) -> Result<String, String> {
-        Err(format!("nothing compiles {} for a node here", contract.name.as_str()))
+    fn compile_for_a_node(&mut self, _: &ModuleContract) -> Result<String, ModuleStepFailed> {
+        Err(ModuleStepFailed::NoCompiler)
     }
 }
 

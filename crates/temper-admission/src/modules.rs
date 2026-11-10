@@ -9,12 +9,13 @@
 
 use std::collections::BTreeSet;
 
-use temper_check::gate::ModuleTools;
+use temper_check::gate::{ModuleStepFailed, ModuleTools};
 use temper_io::{make_directories, run_verus_driver, run_with_input, write_text};
+use temper_ir::errors::LimitReached;
 use temper_ir::hash::Hash;
 use temper_ir::kinds::expr::{BinaryOp, Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
-use temper_ir::limits::{Count, MODULE_FLAT_PARAMETERS, MODULE_TOOL_SAID_CHARACTERS};
+use temper_ir::limits::{Count, DepthLeft, MODULE_FLAT_PARAMETERS, MODULE_TOOL_SAID_CHARACTERS, RECURSION};
 use temper_ir::values::{Name, Type, Value};
 
 /// What an author's source may not name, whatever else it does: each is a way to have Verus trust what it did not prove,
@@ -42,7 +43,7 @@ const TRUST_ESCAPES: &[&str] = &[
 
 /// The name of each word of Rust an author wrote, past its comments and its literals, or why it does not read as Rust's
 /// tokens. A raw identifier is the same name as a plain one.
-fn words_of(source: &str) -> Result<BTreeSet<String>, String> {
+fn words_of(source: &str) -> Result<BTreeSet<String>, ModuleStepFailed> {
     let mut words = BTreeSet::new();
     let mut opened: u64 = 0;
     let mut rest = source.as_bytes();
@@ -64,14 +65,16 @@ fn words_of(source: &str) -> Result<BTreeSet<String>, String> {
             words.insert(String::from_utf8_lossy(word).into_owned());
             rest.len().saturating_sub(name.len()).saturating_add(length)
         } else if byte == b'#' {
-            return Err("it holds an attribute, and generated text alone may".to_string());
+            return Err(ModuleStepFailed::Source(
+                "it holds an attribute, and generated text alone may",
+            ));
         } else {
             match byte {
                 b'{' | b'(' | b'[' => opened = opened.saturating_add(1),
                 b'}' | b')' | b']' => {
-                    opened = opened
-                        .checked_sub(1)
-                        .ok_or("it closes more than it opens, so it could write past its own place")?;
+                    opened = opened.checked_sub(1).ok_or(ModuleStepFailed::Source(
+                        "it closes more than it opens, so it could write past its own place",
+                    ))?;
                 }
                 _ => {}
             }
@@ -80,7 +83,9 @@ fn words_of(source: &str) -> Result<BTreeSet<String>, String> {
         rest = rest.get(length..).unwrap_or_default();
     }
     if opened != 0 {
-        return Err("it opens more than it closes, so it could swallow what is generated after it".to_string());
+        return Err(ModuleStepFailed::Source(
+            "it opens more than it closes, so it could swallow what is generated after it",
+        ));
     }
     Ok(words)
 }
@@ -90,7 +95,7 @@ const fn is_word_byte(byte: u8) -> bool {
 }
 
 /// A block comment's length. They nest.
-fn end_of_block_comment(rest: &[u8]) -> Result<usize, String> {
+fn end_of_block_comment(rest: &[u8]) -> Result<usize, ModuleStepFailed> {
     let mut opened: u64 = 0;
     let mut left = rest;
     loop {
@@ -104,13 +109,15 @@ fn end_of_block_comment(rest: &[u8]) -> Result<usize, String> {
                 return Ok(rest.len().saturating_sub(left.len()));
             }
         } else {
-            left = left.get(1..).ok_or("a comment does not end")?;
+            left = left
+                .get(1..)
+                .ok_or(ModuleStepFailed::Source("a comment does not end"))?;
         }
     }
 }
 
 /// A string's length, from its opening quote.
-fn end_of_string(rest: &[u8]) -> Result<usize, String> {
+fn end_of_string(rest: &[u8]) -> Result<usize, ModuleStepFailed> {
     let mut left = rest.get(1..).unwrap_or_default();
     loop {
         if let Some(after) = left.strip_prefix(b"\\") {
@@ -118,14 +125,14 @@ fn end_of_string(rest: &[u8]) -> Result<usize, String> {
         } else if let Some(after) = left.strip_prefix(b"\"") {
             return Ok(rest.len().saturating_sub(after.len()));
         } else {
-            left = left.get(1..).ok_or("a string does not end")?;
+            left = left.get(1..).ok_or(ModuleStepFailed::Source("a string does not end"))?;
         }
     }
 }
 
 /// A raw string's length, if one starts here, as `r"`, `r#"`, `br"` or `cr"` and so on.
-fn raw_string_length(rest: &[u8]) -> Option<Result<usize, String>> {
-    let prefix = [&b"r"[..], &b"br"[..], &b"cr"[..]]
+fn raw_string_length(rest: &[u8]) -> Option<Result<usize, ModuleStepFailed>> {
+    let prefix = [b"r".as_slice(), b"br".as_slice(), b"cr".as_slice()]
         .into_iter()
         .find(|one| rest.starts_with(one))?;
     let after = rest.get(prefix.len()..)?;
@@ -140,7 +147,7 @@ fn raw_string_length(rest: &[u8]) -> Option<Result<usize, String>> {
     let found = body.windows(closing.len()).position(|one| one == closing.as_slice());
     Some(match found {
         Some(end) => Ok(opening.saturating_add(end).saturating_add(closing.len())),
-        None => Err("a raw string does not end".to_string()),
+        None => Err(ModuleStepFailed::Source("a raw string does not end")),
     })
 }
 
@@ -165,15 +172,13 @@ fn end_of_char_or_lifetime(rest: &[u8]) -> usize {
 
 /// Why this source is refused before anything runs over it, if it is: no assume, admit, external_body or other trust
 /// escape in module source (S-MODULE-08).
-pub fn module_source_refusal(source: &str) -> Option<String> {
+pub fn module_source_refusal(source: &str) -> Option<ModuleStepFailed> {
     let words = match words_of(source) {
         Ok(words) => words,
         Err(why) => return Some(why),
     };
     let escape = TRUST_ESCAPES.iter().find(|word| words.contains(**word))?;
-    Some(format!(
-        "it names {escape}, a way to have Verus trust what it did not prove"
-    ))
+    Some(ModuleStepFailed::Names(*escape))
 }
 
 // ---- the types a contract declares, as Rust's and as the component's ----
@@ -230,7 +235,14 @@ fn declared_name(path: &[&str]) -> String {
     path.join("_")
 }
 
-fn shape_of(ty: &Type, path: &[&str], answer: bool, declared: &mut Vec<Declared>) -> Result<Shape, String> {
+fn shape_of(
+    ty: &Type,
+    path: &[&str],
+    answer: bool,
+    declared: &mut Vec<Declared>,
+    depth: DepthLeft,
+) -> Result<Shape, ModuleStepFailed> {
+    let below = depth.deeper()?;
     let nested = |name: &str| {
         let mut longer = path.to_vec();
         longer.push(name);
@@ -242,7 +254,9 @@ fn shape_of(ty: &Type, path: &[&str], answer: bool, declared: &mut Vec<Declared>
         Type::Milliseconds => Shape::Unsigned,
         Type::Text | Type::Id(_) | Type::ForeignId(_) | Type::User => Shape::Text,
         Type::Blob | Type::Principal if answer => {
-            return Err("its answer holds a blob or a principal, which only the kernel makes".to_string());
+            return Err(ModuleStepFailed::NoForm(
+                "its answer holds a blob or a principal, which only the kernel makes".to_string(),
+            ));
         }
         Type::Blob => {
             let name = "Blob".to_string();
@@ -280,11 +294,11 @@ fn shape_of(ty: &Type, path: &[&str], answer: bool, declared: &mut Vec<Declared>
         Type::Record(fields) => {
             let mut held = Vec::new();
             for (field, field_type) in fields.iter() {
-                let below = nested(field.as_str());
-                let below: Vec<&str> = below.iter().map(String::as_str).collect();
+                let within = nested(field.as_str());
+                let within: Vec<&str> = within.iter().map(String::as_str).collect();
                 held.push((
                     field.as_str().to_string(),
-                    shape_of(field_type, &below, answer, declared)?,
+                    shape_of(field_type, &within, answer, declared, below.child())?,
                 ));
             }
             let name = declared_name(path);
@@ -298,26 +312,26 @@ fn shape_of(ty: &Type, path: &[&str], answer: bool, declared: &mut Vec<Declared>
             Shape::Record(name)
         }
         Type::List(item) | Type::Set(item) => {
-            let below = nested("item");
-            let below: Vec<&str> = below.iter().map(String::as_str).collect();
-            Shape::List(Box::new(shape_of(item, &below, answer, declared)?))
+            let within = nested("item");
+            let within: Vec<&str> = within.iter().map(String::as_str).collect();
+            Shape::List(Box::new(shape_of(item, &within, answer, declared, below.child())?))
         }
         Type::Map(key, value) => {
             let (of_key, of_value) = (nested("key"), nested("value"));
             let of_key: Vec<&str> = of_key.iter().map(String::as_str).collect();
             let of_value: Vec<&str> = of_value.iter().map(String::as_str).collect();
             Shape::List(Box::new(Shape::Pair(
-                Box::new(shape_of(key, &of_key, answer, declared)?),
-                Box::new(shape_of(value, &of_value, answer, declared)?),
+                Box::new(shape_of(key, &of_key, answer, declared, below.child())?),
+                Box::new(shape_of(value, &of_value, answer, declared, below.child())?),
             )))
         }
         Type::Sum(variants) => {
             let mut cases = Vec::new();
             for (variant, payload) in variants.iter() {
-                let below = nested(variant.as_str());
-                let below: Vec<&str> = below.iter().map(String::as_str).collect();
+                let within = nested(variant.as_str());
+                let within: Vec<&str> = within.iter().map(String::as_str).collect();
                 let payload = match payload {
-                    Some(payload) => Some(shape_of(payload, &below, answer, declared)?),
+                    Some(payload) => Some(shape_of(payload, &within, answer, declared, below.child())?),
                     None => None,
                 };
                 cases.push((variant.as_str().to_string(), payload));
@@ -341,18 +355,24 @@ fn declare(declared: &mut Vec<Declared>, one: Declared) {
     }
 }
 
-fn rust_of(shape: &Shape) -> String {
-    match shape {
+fn rust_of(shape: &Shape, depth: DepthLeft) -> Result<String, LimitReached> {
+    let below = depth.deeper()?;
+    Ok(match shape {
         Shape::Bool => "bool".to_string(),
         Shape::Signed => "i64".to_string(),
         Shape::Unsigned => "u64".to_string(),
         Shape::Byte => "u8".to_string(),
         Shape::Text => "String".to_string(),
-        Shape::List(item) => format!("Vec<{}>", rust_of(item)),
-        Shape::Pair(one, other) => format!("({}, {})", rust_of(one), rust_of(other)),
-        Shape::Optional(held) => format!("Option<{}>", rust_of(held)),
+        Shape::List(item) => format!("Vec<{}>", rust_of(item, below.child())?),
+        Shape::Pair(one, other) => format!("({}, {})", rust_of(one, below.child())?, rust_of(other, below.child())?),
+        Shape::Optional(held) => format!("Option<{}>", rust_of(held, below.child())?),
         Shape::Record(name) | Shape::Sum(name) => name.clone(),
-    }
+    })
+}
+
+/// A whole type of a contract as Rust's: a shape is never deeper than the contract it was read from.
+fn rust_type(shape: &Shape) -> Result<String, LimitReached> {
+    rust_of(shape, DepthLeft::of(RECURSION))
 }
 
 /// Rust's own words, which a field or a case may be named too. Verus reads a raw name on a field and not on a case, so
@@ -378,18 +398,28 @@ fn wit_name(name: &str) -> String {
     format!("%{}", label_of(name))
 }
 
-fn wit_of(shape: &Shape) -> String {
-    match shape {
+fn wit_of(shape: &Shape, depth: DepthLeft) -> Result<String, LimitReached> {
+    let below = depth.deeper()?;
+    Ok(match shape {
         Shape::Bool => "bool".to_string(),
         Shape::Signed => "s64".to_string(),
         Shape::Unsigned => "u64".to_string(),
         Shape::Byte => "u8".to_string(),
         Shape::Text => "string".to_string(),
-        Shape::List(item) => format!("list<{}>", wit_of(item)),
-        Shape::Pair(one, other) => format!("tuple<{}, {}>", wit_of(one), wit_of(other)),
-        Shape::Optional(held) => format!("option<{}>", wit_of(held)),
+        Shape::List(item) => format!("list<{}>", wit_of(item, below.child())?),
+        Shape::Pair(one, other) => format!(
+            "tuple<{}, {}>",
+            wit_of(one, below.child())?,
+            wit_of(other, below.child())?
+        ),
+        Shape::Optional(held) => format!("option<{}>", wit_of(held, below.child())?),
         Shape::Record(name) | Shape::Sum(name) => wit_name(name),
-    }
+    })
+}
+
+/// A whole type of a contract as the interface language's.
+fn wit_type(shape: &Shape) -> Result<String, LimitReached> {
+    wit_of(shape, DepthLeft::of(RECURSION))
 }
 
 /// What the generated text is made from: the contract's two types and all they declare.
@@ -401,13 +431,27 @@ struct Interface {
 }
 
 impl Interface {
-    fn of(contract: &ModuleContract) -> Result<Interface, String> {
+    fn of(contract: &ModuleContract) -> Result<Interface, ModuleStepFailed> {
         if let ModuleForm::Calling { .. } = contract.form {
-            return Err("a calling module has no generated door function yet (S-MODULE-11)".to_string());
+            return Err(ModuleStepFailed::NoForm(
+                "a calling module has no generated door function yet (S-MODULE-11)".to_string(),
+            ));
         }
         let mut declared = Vec::new();
-        let input = shape_of(&contract.input, &["Input"], false, &mut declared)?;
-        let answer = shape_of(&contract.answer, &["Answer"], true, &mut declared)?;
+        let input = shape_of(
+            &contract.input,
+            &["Input"],
+            false,
+            &mut declared,
+            DepthLeft::of(RECURSION),
+        )?;
+        let answer = shape_of(
+            &contract.answer,
+            &["Answer"],
+            true,
+            &mut declared,
+            DepthLeft::of(RECURSION),
+        )?;
         Ok(Interface {
             input,
             answer,
@@ -416,14 +460,14 @@ impl Interface {
     }
 
     /// The Rust declarations, the same in what Verus proves and what rustc builds.
-    fn rust_types(&self) -> String {
+    fn rust_types(&self) -> Result<String, LimitReached> {
         let mut text = String::new();
         for one in &self.declared {
             match one {
                 Declared::Record { name, fields } => {
                     text.push_str(&format!("pub struct {name} {{\n"));
                     for (field, shape) in fields {
-                        text.push_str(&format!("    pub {}: {},\n", rust_name(field), rust_of(shape)));
+                        text.push_str(&format!("    pub {}: {},\n", rust_name(field), rust_type(shape)?));
                     }
                     text.push_str("}\n");
                 }
@@ -431,7 +475,7 @@ impl Interface {
                     text.push_str(&format!("pub enum {name} {{\n"));
                     for (case, payload) in cases {
                         match payload {
-                            Some(shape) => text.push_str(&format!("    {}({}),\n", rust_name(case), rust_of(shape))),
+                            Some(shape) => text.push_str(&format!("    {}({}),\n", rust_name(case), rust_type(shape)?)),
                             None => text.push_str(&format!("    {},\n", rust_name(case))),
                         }
                     }
@@ -442,62 +486,62 @@ impl Interface {
         for (alias, shape) in [("Input", &self.input), ("Answer", &self.answer)] {
             let declares_it = matches!(shape, Shape::Record(name) | Shape::Sum(name) if name == alias);
             if !declares_it {
-                text.push_str(&format!("pub type {alias} = {};\n", rust_of(shape)));
+                text.push_str(&format!("pub type {alias} = {};\n", rust_type(shape)?));
             }
         }
-        text
+        Ok(text)
     }
 
     /// `call: func(input: I) -> option<A>`, as `temper_wasm` calls it, in the language rustc's linker reads.
-    fn wit(&self) -> String {
+    fn wit(&self) -> Result<String, LimitReached> {
         let mut text = String::from("package temper:module;\nworld module {\n");
         text.push_str("  import debug-message: func(message: list<u8>) -> bool;\n");
         for one in &self.declared {
             match one {
                 Declared::Record { name, fields } => {
-                    let held: Vec<String> = fields
-                        .iter()
-                        .map(|(field, shape)| format!("{}: {}", wit_name(field), wit_of(shape)))
-                        .collect();
+                    let mut held = Vec::new();
+                    for (field, shape) in fields {
+                        held.push(format!("{}: {}", wit_name(field), wit_type(shape)?));
+                    }
                     text.push_str(&format!("  record {} {{ {} }}\n", wit_name(name), held.join(", ")));
                 }
                 Declared::Sum { name, cases } => {
-                    let held: Vec<String> = cases
-                        .iter()
-                        .map(|(case, payload)| match payload {
-                            Some(shape) => format!("{}({})", wit_name(case), wit_of(shape)),
+                    let mut held = Vec::new();
+                    for (case, payload) in cases {
+                        held.push(match payload {
+                            Some(shape) => format!("{}({})", wit_name(case), wit_type(shape)?),
                             None => wit_name(case),
-                        })
-                        .collect();
+                        });
+                    }
                     text.push_str(&format!("  variant {} {{ {} }}\n", wit_name(name), held.join(", ")));
                 }
             }
         }
         text.push_str(&format!(
             "  export call: func(input: {}) -> option<{}>;\n}}\n",
-            wit_of(&self.input),
-            wit_of(&self.answer)
+            wit_type(&self.input)?,
+            wit_type(&self.answer)?
         ));
-        text
+        Ok(text)
     }
 
     /// Each type's crossing of the component's boundary, in the canonical ABI's layout and flattening.
-    fn crossings(&self) -> String {
+    fn crossings(&self) -> Result<String, LimitReached> {
         let mut text = String::new();
         for one in &self.declared {
             match one {
-                Declared::Record { name, fields } => text.push_str(&record_crossing(name, fields)),
-                Declared::Sum { name, cases } => text.push_str(&sum_crossing(name, cases)),
+                Declared::Record { name, fields } => text.push_str(&record_crossing(name, fields)?),
+                Declared::Sum { name, cases } => text.push_str(&sum_crossing(name, cases)?),
             }
         }
-        text
+        Ok(text)
     }
 
     /// The function the component's `call` lifts: its input as the ABI hands it, the author's function, and its answer
     /// where the ABI looks for it. An input of more than 16 flat values comes by a pointer.
-    fn export(&self) -> String {
-        let input = rust_of(&self.input);
-        let flat = flat_types(&self.input, &self.declared);
+    fn export(&self) -> Result<String, LimitReached> {
+        let input = rust_type(&self.input)?;
+        let flat = flat_types(&self.input, &self.declared, DepthLeft::of(RECURSION))?;
         let too_many =
             u64::try_from(flat.len()).map_or(true, |count| MODULE_FLAT_PARAMETERS.within(Count(count)).is_err());
         let (parameters, read) = if too_many {
@@ -521,7 +565,7 @@ impl Interface {
                 format!("<{input} as Crosses>::from_flat(&[{}])", widened.join(", ")),
             )
         };
-        format!(
+        Ok(format!(
             r#"#[unsafe(export_name = "call")]
 pub unsafe extern "C" fn the_call({parameters}) -> *mut u8 {{
     unsafe {{
@@ -533,22 +577,23 @@ pub unsafe extern "C" fn the_call({parameters}) -> *mut u8 {{
     }}
 }}
 "#
-        )
+        ))
     }
 }
 
-fn flat_types(shape: &Shape, declared: &[Declared]) -> Vec<&'static str> {
-    match shape {
+fn flat_types(shape: &Shape, declared: &[Declared], depth: DepthLeft) -> Result<Vec<&'static str>, LimitReached> {
+    let below = depth.deeper()?;
+    Ok(match shape {
         Shape::Bool | Shape::Byte => vec!["i32"],
         Shape::Signed | Shape::Unsigned => vec!["i64"],
         Shape::Text | Shape::List(_) => vec!["i32", "i32"],
         Shape::Pair(one, other) => {
-            let mut flat = flat_types(one, declared);
-            flat.extend(flat_types(other, declared));
+            let mut flat = flat_types(one, declared, below.child())?;
+            flat.extend(flat_types(other, declared, below.child())?);
             flat
         }
         Shape::Optional(held) => {
-            let mut flat = flat_types(held, declared);
+            let mut flat = flat_types(held, declared, below.child())?;
             flat.insert(0, "i32");
             flat
         }
@@ -557,14 +602,17 @@ fn flat_types(shape: &Shape, declared: &[Declared]) -> Vec<&'static str> {
                 Declared::Record { name: held, .. } | Declared::Sum { name: held, .. } => held == name,
             });
             match found {
-                Some(Declared::Record { fields, .. }) => fields
-                    .iter()
-                    .flat_map(|(_, field)| flat_types(field, declared))
-                    .collect(),
+                Some(Declared::Record { fields, .. }) => {
+                    let mut flat = Vec::new();
+                    for (_, field) in fields {
+                        flat.extend(flat_types(field, declared, below.child())?);
+                    }
+                    flat
+                }
                 Some(Declared::Sum { cases, .. }) => {
                     let mut joined: Vec<&'static str> = Vec::new();
                     for payload in cases.iter().filter_map(|(_, payload)| payload.as_ref()) {
-                        for (at, one) in flat_types(payload, declared).into_iter().enumerate() {
+                        for (at, one) in flat_types(payload, declared, below.child())?.into_iter().enumerate() {
                             match joined.get_mut(at) {
                                 Some(held) if *held != one => *held = "i64",
                                 Some(_) => {}
@@ -578,19 +626,19 @@ fn flat_types(shape: &Shape, declared: &[Declared]) -> Vec<&'static str> {
                 None => Vec::new(),
             }
         }
-    }
+    })
 }
 
 /// `Crosses` for a record: its fields in the order the IR's record holds them.
-fn record_crossing(name: &str, fields: &[(String, Shape)]) -> String {
-    let flat: Vec<String> = fields
-        .iter()
-        .map(|(_, shape)| format!("<{} as Crosses>::FLAT", rust_of(shape)))
-        .collect();
+fn record_crossing(name: &str, fields: &[(String, Shape)]) -> Result<String, LimitReached> {
+    let mut flat = Vec::new();
+    for (_, shape) in fields {
+        flat.push(format!("<{} as Crosses>::FLAT", rust_type(shape)?));
+    }
     let mut align = "1".to_string();
     let mut size = "0".to_string();
     for (_, shape) in fields {
-        let ty = rust_of(shape);
+        let ty = rust_type(shape)?;
         align = format!("largest({align}, <{ty} as Crosses>::ALIGN)");
         size = format!("aligned({size}, <{ty} as Crosses>::ALIGN) + <{ty} as Crosses>::SIZE");
     }
@@ -599,7 +647,7 @@ fn record_crossing(name: &str, fields: &[(String, Shape)]) -> String {
     let mut store = String::from("let mut offset = 0;\n");
     let mut made = Vec::new();
     for (index, (field, shape)) in fields.iter().enumerate() {
-        let ty = rust_of(shape);
+        let ty = rust_type(shape)?;
         let field = rust_name(field);
         from_flat.push_str(&format!(
             "let f{index} = <{ty} as Crosses>::from_flat(&flat[at..]); at += <{ty} as Crosses>::FLAT;\n"
@@ -618,7 +666,7 @@ fn record_crossing(name: &str, fields: &[(String, Shape)]) -> String {
         flat.join(" + ")
     };
     let made = made.join(", ");
-    format!(
+    Ok(format!(
         r#"impl Crosses for {name} {{
     const FLAT: usize = {flat};
     const ALIGN: usize = {align};
@@ -628,14 +676,14 @@ fn record_crossing(name: &str, fields: &[(String, Shape)]) -> String {
     unsafe fn store(self, to: *mut u8) {{ unsafe {{ {store} let _ = offset; let _ = to; }} }}
 }}
 "#
-    )
+    ))
 }
 
 /// `Crosses` for a sum: a one-byte case, and the largest payload after it. In flat form its payloads share their places.
-fn sum_crossing(name: &str, cases: &[(String, Option<Shape>)]) -> String {
-    let payloads = cases.iter().filter_map(|(_, payload)| payload.as_ref().map(rust_of));
+fn sum_crossing(name: &str, cases: &[(String, Option<Shape>)]) -> Result<String, LimitReached> {
     let (mut flat, mut align, mut size) = ("0".to_string(), "1".to_string(), "0".to_string());
-    for ty in payloads {
+    for payload in cases.iter().filter_map(|(_, payload)| payload.as_ref()) {
+        let ty = rust_type(payload)?;
         flat = format!("largest({flat}, <{ty} as Crosses>::FLAT)");
         align = format!("largest({align}, <{ty} as Crosses>::ALIGN)");
         size = format!("largest({size}, <{ty} as Crosses>::SIZE)");
@@ -645,7 +693,7 @@ fn sum_crossing(name: &str, cases: &[(String, Option<Shape>)]) -> String {
         let case = rust_name(case);
         match payload {
             Some(shape) => {
-                let ty = rust_of(shape);
+                let ty = rust_type(shape)?;
                 from_flat.push_str(&format!(
                     "{index} => Self::{case}(<{ty} as Crosses>::from_flat(&flat[1..])),\n"
                 ));
@@ -663,7 +711,7 @@ fn sum_crossing(name: &str, cases: &[(String, Option<Shape>)]) -> String {
             }
         }
     }
-    format!(
+    Ok(format!(
         r#"impl {name} {{
     const PAYLOAD: usize = aligned(1, <Self as Crosses>::ALIGN);
 }}
@@ -676,7 +724,7 @@ impl Crosses for {name} {{
     unsafe fn store(self, to: *mut u8) {{ unsafe {{ match self {{ {store} }} }} }}
 }}
 "#
-    )
+    ))
 }
 
 /// What every built module holds, outside module source (S-MODULE-08): an allocator that only grows, since an instance
@@ -873,7 +921,8 @@ const fn verus_operator(op: BinaryOp) -> Option<&'static str> {
 
 /// A constraint in Verus's own terms, or why it can't be stated: only what this prints can be proved, and a contract
 /// states little (S-MODULE-08).
-fn spec_of(expr: &Expr) -> Result<String, String> {
+fn spec_of(expr: &Expr, depth: DepthLeft) -> Result<String, ModuleStepFailed> {
+    let below = depth.deeper()?;
     if let Expr::Bound(name) = expr {
         return Ok(rust_name(name.as_str()));
     }
@@ -884,28 +933,41 @@ fn spec_of(expr: &Expr) -> Result<String, String> {
         return Ok(held.to_decimal());
     }
     if let Expr::Field { of, field, .. } = expr {
-        return Ok(format!("({}).{}", spec_of(of)?, rust_name(field.as_str())));
+        return Ok(format!(
+            "({}).{}",
+            spec_of(of, below.child())?,
+            rust_name(field.as_str())
+        ));
     }
     if let Expr::Unary(UnaryOp::Not, of) = expr {
-        return Ok(format!("(!{})", spec_of(of)?));
+        return Ok(format!("(!{})", spec_of(of, below.child())?));
     }
     if let Expr::Unary(UnaryOp::Negate, of) = expr {
-        return Ok(format!("(-{})", spec_of(of)?));
+        return Ok(format!("(-{})", spec_of(of, below.child())?));
     }
     if let Expr::Binary(op, one, other) = expr {
-        let symbol =
-            verus_operator(*op).ok_or_else(|| format!("{op:?} in a constraint has no form Verus reads here"))?;
-        return Ok(format!("({} {symbol} {})", spec_of(one)?, spec_of(other)?));
+        let symbol = verus_operator(*op)
+            .ok_or_else(|| ModuleStepFailed::NoForm(format!("{op:?} in a constraint has no form Verus reads here")))?;
+        return Ok(format!(
+            "({} {symbol} {})",
+            spec_of(one, below.child())?,
+            spec_of(other, below.child())?
+        ));
     }
     if let Expr::Many(op, items) = expr {
         let joined_by = match op {
             ManyOp::And => " && ",
             ManyOp::Or => " || ",
             ManyOp::MakeSet | ManyOp::MakeList => {
-                return Err(format!("this constraint has no form Verus reads here: {expr:?}"));
+                return Err(ModuleStepFailed::NoForm(
+                    "a set or a list in a constraint has no form Verus reads here".to_string(),
+                ));
             }
         };
-        let said: Vec<String> = items.iter().map(spec_of).collect::<Result<_, _>>()?;
+        let mut said = Vec::new();
+        for item in items {
+            said.push(spec_of(item, below.child())?);
+        }
         return Ok(format!("({})", said.join(joined_by)));
     }
     if let Expr::If {
@@ -916,13 +978,17 @@ fn spec_of(expr: &Expr) -> Result<String, String> {
     {
         return Ok(format!(
             "(if {} {{ {} }} else {{ {} }})",
-            spec_of(condition)?,
-            spec_of(then)?,
-            spec_of(otherwise)?
+            spec_of(condition, below.child())?,
+            spec_of(then, below.child())?,
+            spec_of(otherwise, below.child())?
         ));
     }
-    Err(format!("this constraint has no form Verus reads here: {expr:?}"))
+    Err(ModuleStepFailed::NoForm(SPEC_FORMS.to_string()))
 }
+
+/// What a constraint can say and be proved, which is all a refused one is told.
+const SPEC_FORMS: &str = "this constraint has no form Verus reads here: a constraint reads names, fields, true and false, \
+    whole numbers, !, -, the comparisons, +, -, *, ==>, && and ||, and if";
 
 /// The source's own place, the same in both files, so what Verus proved is what rustc builds.
 fn module_source_text(source: &str) -> String {
@@ -931,10 +997,10 @@ fn module_source_text(source: &str) -> String {
 
 /// The specification the author can't edit: whatever `call` says of itself, it must come to this. It holds what the
 /// contract marks as never failing, and that it returns only the contract's types, which the signature makes rustc's.
-fn the_obligation(contract: &ModuleContract) -> Result<String, String> {
+fn the_obligation(contract: &ModuleContract) -> Result<String, ModuleStepFailed> {
     let mut ensures = String::new();
     for constraint in contract.constraints.iter().filter(|one| one.must_never_fail) {
-        let holds = spec_of(&constraint.holds)?;
+        let holds = spec_of(&constraint.holds, DepthLeft::of(RECURSION))?;
         let bound: &Name = &constraint.answer;
         ensures.push_str(&format!(
             "        answer matches Some({}) ==> {holds},\n",
@@ -952,37 +1018,37 @@ fn the_obligation(contract: &ModuleContract) -> Result<String, String> {
 }
 
 /// What Verus reads of this module: the types and the obligation generated from its contract, around its source.
-pub fn proof_file(contract: &ModuleContract, source: &str) -> Result<String, String> {
+pub fn proof_file(contract: &ModuleContract, source: &str) -> Result<String, ModuleStepFailed> {
     if let Some(why) = module_source_refusal(source) {
         return Err(why);
     }
     let interface = Interface::of(contract)?;
     Ok(format!(
         "#![allow(unused, non_camel_case_types, non_snake_case)]\nuse vstd::prelude::*;\nverus! {{\n{}{PROOF_PRELUDE}{}{}}}\n",
-        interface.rust_types(),
+        interface.rust_types()?,
         module_source_text(source),
         the_obligation(contract)?,
     ))
 }
 
 /// What rustc reads of this module: the generated glue around the same source.
-pub fn build_file(contract: &ModuleContract, source: &str) -> Result<String, String> {
+pub fn build_file(contract: &ModuleContract, source: &str) -> Result<String, ModuleStepFailed> {
     if let Some(why) = module_source_refusal(source) {
         return Err(why);
     }
     let interface = Interface::of(contract)?;
     Ok(format!(
         "{BUILD_RUNTIME}verus! {{\n{}{}}}\n{}{}",
-        interface.rust_types(),
+        interface.rust_types()?,
         module_source_text(source),
-        interface.crossings(),
-        interface.export(),
+        interface.crossings()?,
+        interface.export()?,
     ))
 }
 
 /// The interface rustc's linker makes the component from, generated from the contract.
-pub fn interface_file(contract: &ModuleContract) -> Result<String, String> {
-    Ok(Interface::of(contract)?.wit())
+pub fn interface_file(contract: &ModuleContract) -> Result<String, ModuleStepFailed> {
+    Ok(Interface::of(contract)?.wit()?)
 }
 
 /// Where admission's tools are. Each path was compared with the lock, and the macro ships with Verus.
@@ -1050,24 +1116,40 @@ fn verus_proved_all(output: &str) -> bool {
 
 /// Verus over a module's generated file. A run that failed, or could not run, or said anything but that it proved all it
 /// was given, is a refusal and never a warning.
-fn prove(tools: &ModuleToolPaths, file: &str, directory: &str) -> Result<(), String> {
+fn prove(tools: &ModuleToolPaths, file: &str, directory: &str) -> Result<(), ModuleStepFailed> {
     let args = [file.to_string(), "--crate-type=lib".to_string()];
     // Verus's driver, with what the launcher would give it and nothing else (Sesh, decision 120: "yes, let Verus have
     // those two settings"), each from the lock's paths.
     let finished = run_verus_driver(&tools.rust_verify, &args, (&tools.toolchain_libraries, &tools.verus_z3))
-        .map_err(|failure| format!("verus could not run: {} ({})", failure.doing, failure.kind))?;
+        .map_err(|failure| could_not_run("verus", &failure))?;
     if finished.code == Some(0) && verus_proved_all(&finished.output) {
         return Ok(());
     }
-    Err(format!(
-        "verus did not prove it: {}",
-        what_it_said(&finished.output, &finished.errors, directory)
-    ))
+    Err(ModuleStepFailed::Refused {
+        tool: "verus",
+        would_not: "prove it",
+        said: what_it_said(&finished.output, &finished.errors, directory),
+    })
+}
+
+/// A tool that could not be run, or a file of a module's that could not be written, by what was being done.
+fn could_not_run(tool: &'static str, failure: &temper_io::IoFailure) -> ModuleStepFailed {
+    ModuleStepFailed::CouldNotRun {
+        tool,
+        doing: failure.doing,
+        kind: failure.kind.to_string(),
+    }
 }
 
 /// The one toolchain over a module's generated file, with no dependency to link and no path from where it ran left in
 /// what it writes, so one source and one toolchain give one component, wherever they ran.
-fn build(tools: &ModuleToolPaths, file: &str, interface: &str, out: &str, directory: &str) -> Result<(), String> {
+fn build(
+    tools: &ModuleToolPaths,
+    file: &str,
+    interface: &str,
+    out: &str,
+    directory: &str,
+) -> Result<(), ModuleStepFailed> {
     let args = [
         "--edition=2021",
         "--crate-type=cdylib",
@@ -1087,15 +1169,15 @@ fn build(tools: &ModuleToolPaths, file: &str, interface: &str, out: &str, direct
     args.push(format!("-Clink-arg=--component-type={interface}"));
     args.push(format!("-o{out}"));
     args.push(file.to_string());
-    let finished = run_with_input(&tools.rustc, &args, "")
-        .map_err(|failure| format!("rustc could not run: {} ({})", failure.doing, failure.kind))?;
+    let finished = run_with_input(&tools.rustc, &args, "").map_err(|failure| could_not_run("rustc", &failure))?;
     if finished.code == Some(0) {
         return Ok(());
     }
-    Err(format!(
-        "rustc did not build it: {}",
-        what_it_said(&finished.output, &finished.errors, directory)
-    ))
+    Err(ModuleStepFailed::Refused {
+        tool: "rustc",
+        would_not: "build it",
+        said: what_it_said(&finished.output, &finished.errors, directory),
+    })
 }
 
 /// Where a store keeps what it built of one module (S-MODULE-03). A store is its app's, so this is by app and source.
@@ -1128,14 +1210,14 @@ fn on_one_line(text: &str) -> String {
 }
 
 impl ModuleTools for ModuleBuilder {
-    fn prove_and_build(&mut self, contract: &ModuleContract, source: &str) -> Result<(), String> {
+    fn prove_and_build(&mut self, contract: &ModuleContract, source: &str) -> Result<(), ModuleStepFailed> {
         let tools = &self.tools;
         let proved = proof_file(contract, source)?;
         let built = build_file(contract, source)?;
         let interface = interface_file(contract)?;
         let out = built_module_path(&self.store, contract);
         let directory = built_module_directory(&self.store, contract);
-        let could_not = |failure: temper_io::IoFailure| format!("{} ({})", failure.doing, failure.kind);
+        let could_not = |failure: temper_io::IoFailure| could_not_run("admission", &failure);
         let scratch = format!("{directory}/work");
         make_directories(&scratch).map_err(could_not)?;
         let (proof_at, build_at, interface_at) = (
@@ -1153,20 +1235,20 @@ impl ModuleTools for ModuleBuilder {
     /// The pinned compiler over what was built for this contract, for the engine a node runs it on. It writes what a node
     /// runs beside the verdict under its own hash and prints that hash, which the verdict names, and a node loads nothing
     /// that does not come to it (C-15), so admission reads nothing back.
-    fn compile_for_a_node(&mut self, contract: &ModuleContract) -> Result<String, String> {
+    fn compile_for_a_node(&mut self, contract: &ModuleContract) -> Result<String, ModuleStepFailed> {
         let built = built_module_path(&self.store, contract);
-        let could_not = |failure: temper_io::IoFailure| format!("{} ({})", failure.doing, failure.kind);
-        make_directories(&self.artefacts).map_err(could_not)?;
+        make_directories(&self.artefacts).map_err(|failure| could_not_run("admission", &failure))?;
         let (tools, args) = (&self.tools, ["artefact".to_string(), built, self.artefacts.clone()]);
         let finished = run_with_input(&tools.module_compile, &args, "")
-            .map_err(|failure| format!("the module compiler could not run: {}", could_not(failure)))?;
+            .map_err(|failure| could_not_run("the module compiler", &failure))?;
         let hash = finished.output.trim().to_string();
         let is_a_hash = Hash::of_hex(&hash).is_some();
         if finished.code != Some(0) || !is_a_hash {
-            return Err(format!(
-                "the module compiler did not compile it: {}",
-                on_one_line(&hash)
-            ));
+            return Err(ModuleStepFailed::Refused {
+                tool: "the module compiler",
+                would_not: "compile it",
+                said: on_one_line(&hash),
+            });
         }
         Ok(hash)
     }
