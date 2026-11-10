@@ -332,7 +332,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: what `vendor/temperd/crates/runtime/src/node.rs` starts a node on.
 - **Fixed:** this push. `Config::waits_for_its_lease`, on in `Config::of_a_node`, holds what comes in until the node has its lease, as the seam does. It leaves the seam off on a real node, where a lapsed lease ends the process, which `checks/44-serve-runs` holds, and it is one line to take back if the lead turns the seam on there.
 
-## 55. A log the kernel runs committed whatever a caller sent it
+## 100. A log the kernel runs committed whatever a caller sent it
 
 - **Scenario:** `caller_text_stops_at_its_type` seed 1, and `a_proposal_holds_only_bundle_hashes` seed 1.
 - **Found at:** 4a47a500, on seeds 1 to 3 of each.
@@ -347,6 +347,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** a repeat of a create-app read what it made from the commit, and had been told to say where the app's actors are. Its first delivery wrote its answer by hand and left that out, so the two answers differed, and the route that tells a new app's control actor its first owner had no name to send to.
 - **Where:** our code.
 - **Fixed:** c900235f, on that branch: the first answer says it too.
+
+## 99. A commit kept a caller's key and trace context as whatever came
+
+- **Scenario:** `a_key_and_a_trace_stop_at_their_types` seed 1, and `a_control_key_stops_at_its_type` seed 1.
+- **Found at:** c2c12bb48, on seeds 1 to 3 of each.
+- **Wrong:** A key of any bytes within its bound went in a commit, so one with line ends or a control character did, and a control actor took any at all. A trace context was any bytes. So what a caller pasted there reached the log untyped, against S-DOOR-09 and C-03.
+- **Where:** our code, `crates/temper-kernel/src/commit.rs` and `control.rs`.
+- **Fixed:** this push. A key is a `CallerKey`, refused like a missing one when it is no key, and a trace context a `TraceContext`, a W3C traceparent, and one that is not is ignored as W3C says a receiver does: each in `crates/temper-kernel/src/facts.rs`, read at the commit line itself, and `checks/44-secret-type` holds that.
 
 ## 57. Admission refused every bundle: this release's key named a checker that no longer ran
 
@@ -370,7 +378,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** d638a821.
 - **Wrong:** an actor's directory under `--data` is named by its whole name, here 73 bytes before the id, and a real disk refuses a name past 255 bytes. So an id past about 182 bytes in that app could never be written, while `RECORD_ID` allows 1024. The node logged `the store gave up on <actor>: File name too long (os error 36)` 270 times for the 255-byte id and 539 for the 300-byte one, for one request each: an error that can't go away was retried as if it could, and the caller heard nothing.
 - **Where:** the pinned runtime's naming of an actor's files (`vendor/temperd`), with `RECORD_ID` in `crates/temper-ir/src/limits.rs`.
-- **Fixed:** in the push that adds this line, for the disk: `local_segment` in `vendor/temperd/crates/storage/src/local.rs` names an actor's directory by a digest of its name when its segment is past 255 bytes, and keeps every shorter one as it was. With it the scenario passes, ids of 183, 184, 255, 510 and 800 bytes, and six more near 800 under the seed's faults. Still open: S3 takes a key of at most 1,024 bytes, and an actor's stored files are keyed by its whole segment, about 104 bytes past its id in that app, so an id past about 920 bytes there can't be stored in a real bucket, while `RECORD_ID` allows 1,024; the simulated bucket now refuses such a key as S3 does, and a scratch run at d0945927 told an id of 1,024 bytes 503 `unknown` (finding 78). No scenario on main asks for one. And a store that meets an error that can't go away still tries again as if it could.
+- **Fixed:** in the push that adds this line, for the disk: `local_segment` in `vendor/temperd/crates/storage/src/local.rs` names an actor's directory by a digest of its name when its segment is past 255 bytes, and keeps every shorter one as it was. With it the scenario passes, ids of 183, 184, 255, 510 and 800 bytes, and six more near 800 under the seed's faults. Still open: S3 takes a key of at most 1,024 bytes, and an actor's stored files are keyed by its whole segment, about 104 bytes past its id in that app, so an id past about 920 bytes there can't be stored in a real bucket, while `RECORD_ID` allows 1,024; the simulated bucket now refuses such a key as S3 does, and a scratch run at d0945927 told an id of 1,024 bytes 503 `unknown` (finding 78). No scenario on main asks for one. And a store that meets an error that can't go away still tries again as if it could. And in wire-reads' push, for an actor's name, which closes the S3 part above: it holds an id as it is up to 800 bytes (`ID_IN_AN_ACTORS_NAME`), and past that, or where the id can't stand in a name, its digest, so every key a bucket keeps of an actor stays inside 1,024 bytes and an id up to `RECORD_ID` is stored. `any_id_names_one_actor` makes and reads one of 1,024 bytes, and `docs/used-as-a-user/wire-reads.md` one of 1,000 on a real node.
 
 ## 60. A node with no verdict for an app that has records started its actors again and again
 
@@ -439,7 +447,7 @@ This record starts from what was written down by 9 November, so some details are
 ## 74. A move's answer names no chain head
 
 - **Scenario:** `a_receipt_names_its_head` seed 0, red at 1406620b, on the local branch `work/uft-red`: `a move's answer names no chain head: {"actor":"...-Note-n1","position":0,"chain_head":"", ...}`. Used as a user on a real `temper-serve` at 18c715b1: every `"mark":"recorded"` and `"mark":"replayed"` answer said `"chain_head":""`, while each read named a head.
-- **Found at:** 1406620b.
+- **Found at:** 1406620b. Seen as a user too, on a real `temper-serve` at afc1f0d7 and bc358546 (`docs/used-as-a-user/wire-door.md`), and in `docs/used-as-a-user/user-big-app/runs/`.
 - **Wrong:** S-LOG-07 says every receipt names the chain head at the position it reflects, so an owner's tool has something to keep. A move's answer goes out through `naming_its_head` (`crates/temper-kernel/src/commit.rs`), which asks `head_at` for the commit's row, and the API's `head_text` reads none. Where the head is lost was not found.
 - **Where:** our code.
 - **Fixed:** open.
@@ -474,7 +482,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** S-IR-05's default says a record id is opaque, and `café 日本語`, `customer:one/two` and `a'b` stay valid. A first move of `Tag('a%27b')`, `Tag('caf%C3%A9%20%E6%97%A5%E6%9C%AC%E8%AA%9E')`, `Tag('customer%3Aone%2Ftwo')` and `Tag('asha%40shop.invalid')` each answered 404 `undeclared_route`, while `Tag('plain')` answered 200. The route names a record's actor `<Set>-<id>` (`name_at_the_door`) and `ActorId::new` takes only letters, digits, `-` and `_`, so `actor_of` gives nothing and the route reads as no route. An app whose ids are emails, or hold a space, a colon or a quote, can make no record.
 - **Also shown, the same run:** an id of 1,024 bytes, `RECORD_ID`'s bound, answered 503 `unknown`, as finding 59's open part says: its actor's keys pass S3's 1,024 bytes, which the simulated bucket now refuses as S3 does.
 - **Where:** our code: `crates/temper-api/src/route.rs` (`actor_of`), `crates/temper-kernel/src/claims.rs` (`name_at_the_door`), `crates/temper-ir/src/scope.rs` (`ActorId::new`).
-- **Fixed:** open. Naming an actor for any valid id needs one encoding the door, the kernel's claims and its sends all read, and a rule for the actors already named, which is the lead's.
+- **Fixed:** in wire-reads' push, the same one as finding 97: `name_at_the_door` names an actor by an id that can't stand in a name, or one past 800 bytes (`ID_IN_AN_ACTORS_NAME`), by its digest, and the door, a conflict and a send all name it there, so `any_id_names_one_actor` moves and reads `café 日本語`, `customer:one/two`, `a'b`, `dot.in.it`, 200 bytes and 1,024 bytes through the route. Still the lead's: a rule for an actor already named by an id that now goes by its digest, one starting with `_`, since no other id that goes by its digest could name an actor before. None is known to exist.
 
 ## 79. 1,024 connections that send nothing shut every other caller out for 30 s, with no answer
 
@@ -532,7 +540,31 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `Api::heard` and the routes behind it in `crates/temper-api/src/lib.rs`, and `reply_of` in `crates/temper-serve/src/main.rs`, now `src/bin/temper-serve.rs`.
 - **Fixed:** this push: `temper-serve`'s `ended_of` hands the API how each ask ended, and a failure is answered `503` with `"failed"` naming its code and `"words"` that code's one sentence. A reply the vault could not carry out is still unknown.
 
+## 97. A child a move made could be reached by no request, and a conflict over its value named no one
+
+- **Scenario:** `a_child_is_reached_by_its_id`, `any_id_names_one_actor`, `a_conflict_names_the_child_that_holds_a_value` and `a_message_reaches_a_child_of_another_group`, seed 1 each, with `a_repeat_must_ask_what_its_first_asked`, `a_read_finds_only_the_record_it_names`, `a_commit_holds_each_follow_on_as_declared` and `a_read_is_decided_for_who_asks` once their ids said SPEC's form. Their lines are in the `RED.md` beside each.
+- **Found at:** 0dfb80024 and 740f69ba1, on the branch `work/wire-reads`.
+- **Wrong:** the step wrote a child's id as `<length>:<parent><own>`, while the door, a send and `actor_of_record` read SPEC's `<parent>.<own>` from the right, so the line an order's move made sat in its order's log under an id nothing could name. Once the step wrote SPEC's form, a read or move of `Line('o1.l1')` was still an undeclared route, and so was any root's id with a dot, since an actor's name can't hold one. A conflict over a value a child held read the holder's id from the claiming actor's name, which is its root's, so it named no one.
+- **Where:** our code: `OpaqueId::child` in `crates/temper-ir/src/values.rs`, `crates/temper-kernel/src/claims.rs`, and the routes in `crates/temper-api`.
+- **Fixed:** this push. The step writes `<parent>.<own>` and refuses a part with a dot; the door names a record's actor by its type's parents, and an id that can't stand in a name by its digest; a conflict asks the claiming actor which of its records holds the slot, under that actor's read door.
+
 # Part 2: bugs in the DST harness itself
+
+## 103. A scenario of the API's routes fills no `{handle}`, so it has failed since the vault's route was listed
+
+- **Scenario:** `an_app_is_described_from_what_it_serves` seeds 0 and 1, at c1a212c1, 4ead8576 and 2b2acc31, with `POST /apps/{app}/vault/{handle} is on the list and undeclared: 404 {"code":"undeclared_route","names":"POST /apps/1/vault/{handle}"}`.
+- **Found at:** 22328ea6, which lists `POST /apps/{app}/vault/{handle}` in `KERNEL_ROUTES`, read from the code; seen failing at the three commits above.
+- **Wrong:** the scenario asks each listed route with its placeholders filled, and fills `{tenant}`, `{app}`, `{proposal}`, `{owner}` and `{readable}`, not `{handle}`. So it asks for a vault key named `{handle}`, which `Name::parse` in `post_route` refuses, and reads the route as undeclared though it is declared. The route is not wrong. Whether this scenario fails in the gate's dst part was not looked up.
+- **Where:** the scenario, `scenarios/read/api-and-install/an_app_is_described_from_what_it_serves.rs`, which only its writer may edit.
+- **Fixed:** open.
+
+## 104. A scenario wrote a number with a leading zero and expected it taken
+
+- **Scenario:** `a_read_gives_what_a_move_takes` seeds 0 to 2, at c1a212c1, before it reached main: `a write again, once the faults are over should have gone through, and got 400 ... WrongType`.
+- **Found at:** c1a212c1, its first run past its first assertion.
+- **Wrong:** under faults it wrote `0` and then thirty digits as its first record's kept `total`. No number is written that way, and `Int::from_decimal` rightly refuses it, so the scenario's own expectation was wrong.
+- **Where:** the scenario.
+- **Fixed:** 599358fd, before it reached main: each record's digits start at 1, and its red was taken again, at 599358fd and then at d45e66b8.
 
 ## 87. The chain's floor met a seed that drew no fault that brings a holder back
 
@@ -767,11 +799,12 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 72. The turn audit reads an overdue timer's pace as a broken turn
 
-- **Scenario:** `timers_fire_once_under_heavy_load` at ad900b58 on main, 25 of 200 seeds: 17, 20, 30, 31, 34, 42, 48, 56, 58, 65, 70, 94, 96, 106, 108, 116, 133, 136, 137, 141, 145, 157, 161, 169 and 184, each `two messages ran in a row on load-N-M while a timer was due`. Main is red on these until Sesh answers.
-- **Found at:** ad900b58, the first commit with both 7410524e, the bucket's ceiling for heavy scenarios (finding 50), and e2f2b16b, the pace for overdue timers (B-10). With only the ceiling, at 7410524e, 1,000 seeds passed. With only the pace, the gate at a24e6008 failed only `answers_hold_under_heavy_load`.
-- **Wrong:** at the ceiling a node starts more than 8 of an app's overdue fires a second, so B-10's pace turns an overdue timer away and, as e2f2b16b says, lets a waiting message go first. The vendored turn audit, `vendor/temperd/crates/dst/src/timers_audit.rs` `turns`, still holds that a message and a due timer take turns, so it fails the run. Nothing was lost and nothing starved: the timer runs at its next look.
+- **Scenario:** `timers_fire_once_under_heavy_load` at ad900b58 on main, 25 of 200 seeds: 17, 20, 30, 31, 34, 42, 48, 56, 58, 65, 70, 94, 96, 106, 108, 116, 133, 136, 137, 141, 145, 157, 161, 169 and 184. And `a_follow_on_acts_as_its_cause_stored` seed 18 from 81a1efcd, which quint-reds bisected to the push that brought the pace. Each says `two messages ran in a row on <actor> while a timer was due`.
+- **Found at:** ad900b58 for the first, the first commit with both 7410524e, the bucket's ceiling for heavy scenarios (finding 50), and e2f2b16b, the pace for overdue timers (B-10). With only the ceiling, at 7410524e, 1,000 seeds passed. 81a1efcd for the second.
+- **Wrong:** B-10's pace lets a node start at most 8 of an app's overdue fires a second, and as e2f2b16b says, a timer it turns away lets a waiting message go first. The vendored turn audit, `vendor/temperd/crates/dst/src/timers_audit.rs` `turns`, still holds that a message and a due timer take turns, so it fails the run when a turned-away timer's actor runs its second message.
+- **Shown:** with prints in the pace and the core, at ad900b58. Seed 58: a node came back, and timers 25 to 43 seconds overdue on 8 other tickets started in its first 403 ms. The ninth, `load-0-0`'s, was turned away by the rate, and its messages ran. Seed 94: the same, 8 starts between 1,732 and 2,395 ms. Seed 18 of the other: one overdue `nudge` started 8 times in one millisecond, each rolled back on a full disk, and its retry with it, the loop of finding 25. So in every case the pace counted real starts, and no run that found nothing due was among them: the guess that those eat the rate was wrong.
 - **Where:** the simulator, in the vendored harness's audit, which e2f2b16b didn't change.
-- **Fixed:** open, for Sesh, since a fix changes what a check accepts. On branch `scratch/pace-audit`, 1bb6f546: the core says for itself when the pace let a message by (`View::let_by_pace`), and the audit allows that turn and no other. 03525ac9 plants a starved timer with no pace behind it (`plants/S-WORK-03/messages-always-go-ahead-of-a-due-timer.patch`), which the audit must still fail. The scenario's load stays as it is.
+- **Fixed:** 1bb6f546, on Sesh's yes at decision 138: "DST's timer audit allows a message to go first only where the node's own record says the pace held that timer back (`let_by_pace`), and a timer starved with no pace still fails, as on `work/pace-audit`." In 1bb6f546 the core says for itself when the pace let a message by (`View::let_by_pace`), and the audit allows that one turn and no other. With it, both heavy scenarios pass 200 seeds and seed 18 passes. 03525ac9 plants a timer starved with no pace behind it (`plants/S-WORK-03/messages-always-go-ahead-of-a-due-timer.patch`), and `temper-v2 plant S-WORK-03` says `timers_fire_once_under_heavy_load` caught it. The scenario's load stays as it is.
 
 ## 81. The simulator's door counted another actor's files as its own
 
@@ -797,6 +830,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the scenarios.
 - **Fixed:** this push, under a new red at 7157fc2a: a new app reads ready under no bundle, its maker taking her own ownership is refused `last_owner`, which only a first owner on its control actor's log gives, and once its idle time has passed it reads asleep with no node holding it. The route and `state_of` did not change.
 
+## 98. The assertion library's report sent the kernel's moves to actors their records don't name
+
+- **Scenario:** `checks/45-assertion-backends`, the kernel's machine on seeds 0 to 15, red on main at 11c171973 with `a_restore_holds_every_answered_write said nothing of the kernel's own machine` and `the library holds 0 of 0 replies' own writes as owed`.
+- **Found at:** e18eae673, where S-COMMIT-04 holds a move's record to its actor.
+- **Wrong:** the report's workload in `crates/temper-sim/src/assertions/report.rs` sent a move on `note-<n>` to actor `a`, `b` or `c`. Since e18eae673 the move machine refuses such a move as naming no record, so every move of the kernel's machine there was refused, no reply rested on a write, and the property that judges a restore against answered writes heard nothing of the kernel's machine. A restore of it that lost an answered commit would have passed.
+- **Where:** the harness, the assertion library's report.
+- **Fixed:** 7e08b0e21. Each move names the note of the actor it goes to, and the one action opens it, so the first move there makes it and each later one writes it again. At 0b2a32f4e, the same code, the kernel's machine gave 174 replies on its 16 seeds, each held as owed, and the property heard it 55 times.
+
 # Not sorted
 
 ## 42. The simulator's node under the seam served before its first snapshot
@@ -806,6 +847,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** `start_after_snapshot: !sim.options.seam` ran a holder's start hook, and then callers' handlers, with its first snapshot still on its way, for any machine on the seam. No node of ours asks for that: S-CLUSTER-03 says the first snapshot comes first. So a run with the seam on never saw what a real machine's start does.
 - **Where:** the simulator.
 - **Fixed:** this push. A machine says what it starts on, `ActorMachine::STARTS_ON_ITS_FIRST_SNAPSHOT`, and all of ours say so. S-LOG-06's kit keeps its sample machine, which does not, since `kit_restore_starts_from_a_first_snapshot` stages that window on purpose. It passes both before and after.
+
+## 101. A proposal in a start-path scenario named no bundle
+
+- **Scenario:** `a_read_of_no_control_actor_claims_nothing` seeds 0 and 1, told `Refused { reason: NotABundle }`.
+- **Found at:** the keeper's run at a21ed3ef, after 41c584967 made a control actor refuse a bundle that is no hash, as decision 102 asks. The last `dst all` before that push ran at e6435c7d, before this scenario came in by a merge, and the push's final merges had none.
+- **Wrong:** Its proposal named `a-later-bundle` on `bundle-of-orders`, neither a hash. The scenario's input was what was wrong, and the refusal stays.
+- **Where:** the scenario, `scenarios/kernel/start-path/a_read_of_no_control_actor_claims_nothing.rs`, and `starting.rs`.
+- **Fixed:** this push. Both name a hash. It failed again on what it is about at c2c12bb48, with `told_on_nothing` taken out, and that commit's lines are in its `RED.md`. While it failed, nothing after its proposal step ran, the look under faults included.
 
 ## 96. Once every node's disk had room again, the platform logs never ran again
 
@@ -827,6 +876,8 @@ This record starts from what was written down by 9 November, so some details are
 - **`timers_fire_after_every_node_restarts`**, seed 58 and seed 34 on the timer branch's schedules, seed 838 on main at 095d54a9, and **`lost_nodes_timers_fire_with_nothing_asking`**, seed 179 on the timer branch, seed 1386 on main at 095d54a9. "Had not fired", with the fire in the log. Traced on seed 58: the fire commits, the next timer run starts in the same step and holds the database, a crash lands inside that run, and nothing brings the actor back, so `Watching` in `tickets.rs` never reads the row. About 1 run in 400. Seeds 0 to 199 miss it on today's schedule, and it can come back when a schedule moves. It came back: `lost_nodes_timers_fire_with_nothing_asking` seed 184, on the gate at 29baab93 and again at 229d3186, said node 1 lost `l2` and no other node fired it. Traced at 229d3186: node 3 takes `l2` by its wake entry at 60474 ms and commits the fire at 60924 ms, and `CrashInWork` lands on node 3 at 74704 ms. Every read of `l2` from the fire until the end of the run gets nothing, and asked at the end its log holds the request and one fire, with one delivery, so the fire happened and the watch could not see it. Not shown on this seed: what held the database between the fire and the crash. Since the push that holds this line, that scenario and `timer_out_of_retries_ends_in_a_journaled_give_up` read what no view saw from the real log, as `timers_fire_after_every_node_restarts` already did, so a view that can't be read fails none of them. `actor_that_cannot_run_delays_only_its_own_timers` and `timer_fires_on_an_unloaded_actor` still read `first_fire_ms` from views, with no crash in their faults to my reading, and `log_with_a_live_arming_has_its_timer` needs a view, since only one shows the timer beside the arming. It came back again: seeds 184 and 865 at ff96bf73, and 567 and 822 at c66f35bb, each with one fire in the log, from before anything asked. On seed 184 at ff96bf73, `l1` on the same node shows the window: reads got nothing from its fire's commit at 61,368 ms until a later run that wrote nothing at 74,704 ms, and then read both rows. Since 77ab99d2 the scenario reads the fire from the log, as `timers_fire_after_every_node_restarts` does, and it passed 1,000 of 1,000 at 0815ff12.
 - **`a_restore_holds_every_answered_write`**, in `a_fire_is_one_append_of_the_whole_move` seed 106 and `a_delivery_fires_only_a_live_due_arming` seed 131 on the timer branch, and in `commit_holds_the_whole_move` seed 165 and `kernel_commit_is_one_append_as_the_platform` seed 64 on main at 52a52618. Traced on the first: a copied frame ran one request twice, the first run's check let go, and the second run's write, not yet in the bucket, was counted as answered, because what a request made is kept by request and not by run. So a false alarm in the assertion library. Not seen since main's d58fcf1e runs a frame once.
 - **`audit_stopped_drain`**, an auditor's scratch scenario at f2d01c76, seed not recorded, not committed. A drained node with its process up swallows wakes too, and this also fails with the wake looped back as the runtime came. The auditor didn't count it, because a real drain ends when the process exits, and the report still lists it as open.
+- **`a_status_says_what_each_app_stands_as`** and **`a_wait_on_a_status_costs_nothing`**, seed 1, at a4a5738b and 3e69e273, which hold main's code as it was then, and again at bc358546: a new app with no bundle reads `"state":"ready"` where the scenario says `asleep`, its control actor loaded by the first owner's write. Not looked into, so the record doesn't say whether the code or the scenario is wrong.
+- **`an_app_is_described_from_what_it_serves`**, seed 1, at the same commits: `POST /apps/{app}/vault/{handle} is on the list and undeclared: 404 {"code":"undeclared_route","names":"POST /apps/1/vault/{handle}"}`. Not looked into either.
 
 ## 82. The simulator's nodes took part in Messaging, which no real node did
 
@@ -835,3 +886,12 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** every simulated node runs the router and its transport, while `temperd_runtime::node::Node::start` started the engine alone, and its event loop dropped what a handler sent. So each scenario where a handler sends passed on a path no real node ran, `as_a_node_runs` among them, which reads only `seam` and `waits_for_its_lease` from what a node is.
 - **Where:** the simulator's claim to run nodes as a node's program does: `Options::as_a_node_runs`, `crates/temper-sim/src/lib.rs`. The code that was missing was the node's.
 - **Fixed:** this push, by the node: it starts the router and its transport over mutual TLS, and `temper-serve` won't start without its Messaging port and certificate, so the two now run the same path. `docs/used-as-a-user/wire-way-in.md`.
+
+## 102. The simulator's door read the cluster's clock and not its node's
+
+- **Scenario:** `a_door_judges_by_its_nodes_own_clock` seeds 0 to 3, red at 663fe99c with the door's clock as it was for one commit.
+- **Found at:** the DST audit (dst-fix-prod), reading `Sim::call` beside `temper-serve`'s `Shell::ask`.
+- **Wrong:** `Sim::call` handed `at_the_door` the cluster's `elapsed_ms`, while a real node's door reads `Node::now_ms`, its own wall clock, and a handler in the simulator reads its own node's. So a skewed clock never reached a door: one let through a first move its node's clock had put past its guard, and the actor it started refused the move on that clock, having been claimed for nothing.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
+- **Fixed:** 8488b837, on main at 14b6cb57. The start and grants turns still read the cluster's clock, which stays open.
+

@@ -935,25 +935,31 @@ fn names_of_bounds<V>(facts: &AppFacts<V>, instance: &Instance<V>, left: &[usize
     @*/
     {
         /*@ let ghost held = inputs@; @*/
-        if let Some(values) = instance.inputs.get(at) {
-            let text = match printed.get(at) {
-                Some(text) => text.clone(),
-                None => String::new(),
+        let Some(values) = instance.inputs.as_slice().get(at) else {
+            return BoundNames {
+                records,
+                inputs,
+                renamed,
+                not_renamed,
             };
-            inputs.push((input_name(facts, values.input), text));
-            /*@
-            proof {
-                assert forall|one: int| 0 <= one < at + 1 && instance.inputs@.len() == printed@.len() implies {
-                    &&& (#[trigger] inputs@[one]).0@ == input_called(*facts, instance.inputs@[one].input)
-                    &&& inputs@[one].1 == printed@[one]
-                } by {
-                    if one < at {
-                        assert(inputs@[one] == held[one]);
-                    }
+        };
+        let text = match printed.get(at) {
+            Some(text) => text.clone(),
+            None => String::new(),
+        };
+        inputs.push((input_name(facts, values.input), text));
+        /*@
+        proof {
+            assert forall|one: int| 0 <= one < at + 1 && instance.inputs@.len() == printed@.len() implies {
+                &&& (#[trigger] inputs@[one]).0@ == input_called(*facts, instance.inputs@[one].input)
+                &&& inputs@[one].1 == printed@[one]
+            } by {
+                if one < at {
+                    assert(inputs@[one] == held[one]);
                 }
             }
-            @*/
         }
+        @*/
         at = at.saturating_add(1);
     }
     BoundNames {

@@ -40,14 +40,15 @@ use temper_ir::sorted::SortedMap;
 use temper_ir::values::Time;
 pub use temper_ir::values::{Int, Name, OpaqueId, Value};
 
+use crate::chain::{HeadNamed, head_named_after, naming_head_at};
 pub use crate::commit::PlatformPosition as LogPosition;
 use crate::commit::{
     CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, blamed_on_a_row, commit_time_after,
 };
 use crate::dedup::{DedupEntry, fingerprint, params_digest};
 use crate::facts::{
-    AgentKinds, Audience, Binding, Fact, IssuerUrl, KeySet, NodeCertificate, Person, ReadableName, Registered,
-    SealedSubject, line_in,
+    AgentKinds, Audience, Binding, CallerKey, Fact, IssuerUrl, KeySet, NodeCertificate, Person, ReadableName,
+    Registered, SealedSubject, line_in,
 };
 use crate::keys::{KeyId, TenantKey, VaultKey, bytes_of_hex, hex_of};
 use crate::log::{Reader, commit_rows, feed, put_count, put_text, read_value, write_value};
@@ -474,6 +475,15 @@ impl PlatformReply {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        Ok(Self::read_naming_its_head(bytes)?.0)
+    }
+
+    /// Where the log stands that this reply is a receipt of, if it says (S-LOG-07).
+    pub fn head_named(bytes: &[u8]) -> Result<Option<HeadNamed>, MachineError> {
+        Ok(Self::read_naming_its_head(bytes)?.1)
+    }
+
+    fn read_naming_its_head(bytes: &[u8]) -> Result<(Self, Option<HeadNamed>), MachineError> {
         let mut reader = Reader::over(bytes);
         let reply = match reader.byte()? {
             b'a' => Self::Applied {
@@ -496,8 +506,17 @@ impl PlatformReply {
                 .into());
             }
         };
-        reader.finished()?;
-        Ok(reply)
+        let head = head_named_after(&mut reader)?;
+        Ok((reply, head))
+    }
+
+    /// What its caller hears: this reply and, if it is the receipt of a commit, where this log stands there (S-LOG-07).
+    fn naming_its_head(&self, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let mut answer = self.to_bytes()?;
+        if let Self::Applied { position, .. } = self {
+            naming_head_at(*position, &mut answer, txn)?;
+        }
+        Ok(answer)
     }
 }
 
@@ -1875,9 +1894,10 @@ impl ActorMachine for PlatformMachine {
         let facts = Facts::fold(txn)?;
         let word = Name::parse(request.action.word())?;
         let record = OpaqueId::parse(fact::PLATFORM_ISSUER)?;
+        let typed_key = CallerKey::parse(&key).ok_or_else(|| MachineError(String::from("a number that is no key")))?;
         let mut read = facts.read_by_a_decision(log);
         if !request.action.only_reads()
-            && let Some(first) = facts.receipts.get(&CommitKey::Caller(key.clone()))
+            && let Some(first) = facts.receipts.get(&CommitKey::of_caller(&typed_key))
         {
             let digest = params_digest(&record, &request.input)?;
             let reply = if DedupEntry::of(first)?.fingerprint == fingerprint(&word, &digest, &request.principal)? {
@@ -1892,7 +1912,7 @@ impl ActorMachine for PlatformMachine {
                     read,
                 }
             };
-            return reply.to_bytes();
+            return reply.naming_its_head(txn);
         }
         let asked = Asked {
             request: &request,
@@ -1934,7 +1954,7 @@ impl ActorMachine for PlatformMachine {
                 }
             }
         };
-        reply.to_bytes()
+        reply.naming_its_head(txn)
     }
 
     /// A platform log arms no timer.

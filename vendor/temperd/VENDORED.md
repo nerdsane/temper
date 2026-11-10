@@ -4,20 +4,19 @@ A copy of temperd, private until the swap. How it ships in the public repo is se
 
 ## What it is
 
-One merge, with three parents, of these commits of `upstream/temperd`:
+A 3-way merge of `upstream/temperd`'s main, into this tree, on 9 November, then a second as main moved that day:
 
-| Branch | Commit |
+| Side | What |
 | --- | --- |
-| main | 52b9a62391ead0b9a7161d7f831f99234731ccb5 |
-| durable-timers | 641b9410a6ba9d8daa8326a06b801840d9f1dd4e |
-| messaging | 25eb7c8b16119c37ae6e90500c51ba2bd01fe91b |
+| Theirs | main at cd0735c8f79c2f5b336920e254625a6220cfa651. The first merge took c4340b500d0a80de96cf7c9f1a6c314a3fe456cf, and the second took the 17 commits after it. Main holds messaging at 48c1b1a3b6 and durable-timers at 641b9410a6 |
+| Base | this tree at its first commit, `ba20753f`: one merge of main 52b9a62391, durable-timers 641b9410a6 and messaging 25eb7c8b16, commit bd9a7342ca81452986ed57b739b7a28f0fef4402 of a scratch clone, never pushed |
+| Ours | this tree, with every patch below |
 
-The merge is commit bd9a7342ca81452986ed57b739b7a28f0fef4402 of a scratch clone, never pushed. This
-tree starts as that merge's tree, with no `.git`.
+So upstream's main is now the only pin. The merges' commits here are "Vendored runtime: upstream's main at c4340b500d" and "Vendored runtime: upstream's main at cd0735c8f7".
 
-## What the merge had to settle
+## What the first merge had to settle
 
-Every line below is in the merge itself, so a patch list starts clean.
+These lines are in the base, so they hold for reading the older rows below. Upstream's main settled each again in its own way, and where the two differ upstream's stands, but for what "Upstream's main, what was kept" below says.
 
 - Where both branches added to one list, both stay: the workspace members and `scripts/check.sh`,
   `IoId`, `Step`, the harness's journals, the soak commands, the swarm's kinds, the docs' tables.
@@ -25,12 +24,55 @@ Every line below is in the merge itself, so a patch list starts clean.
 - `Output::Held` carries an optional message and the entries it retires, so Messaging's harness and
   journal read it that way. Their tuning and bucket reads take the new fields and `Delete`.
 - The harness's mailbox check, new with timers, reads through a router's names for messages.
-- A wake loops back to its own node on a node with Messaging too, as the timers branch left it.
 - `NEVER_TAKEN` is an exact list. The timer storm's gains the seven give-up probes, since only
   Messaging gives up a record. The messaging storm's loses "give-up asked of a node not live", which
   it now takes.
 
-Its quick tests pass on the merge: `scripts/run_tests.py --lane free`, 479 tests, 0 failed, 1 ignored.
+## Upstream's main: what was dropped, what was kept, what is new
+
+The 3-way had 28 files of conflicts and `VENDORED.md`, about 3,240 lines between the markers.
+
+### Dropped, because upstream has the same fix
+
+Where both fixed the same thing, upstream's design stands, unless it loses something a scenario holds. Each row here stays under "Patches" for the record, and no longer describes this tree.
+
+| Our row | Upstream's | What differs |
+| --- | --- | --- |
+| "a wake for an actor another node owns reaches that node", "a timer's wake goes to the node that owns its actor", "a node that admits nothing refuses a wake", "Merge of the two wake patches" | 0a12561183 and what followed it to main: a wake takes the send loop as a send with `wake: true`, `Event::WakeTaken`, `WakeRefused` and `WakeMoved` answer every wake for an actor, `Effect::WakeEnded` says how one ended, and a node with no lease drops one with `Effect::WakeDropped` | Ours carried a wake in `Payload`, answered it as soon as Execution had it, and sent a moved wake on one way. Upstream's sender hears how each ended and follows a moved answer itself, which is the better design. `Todo::TakeWake`, `Event::WakeMoved { entry }`, `transmit_wake`, `Timers::waiting_wakes` and `Execution::refusal` being asked by the router all go |
+| "Cluster runs any Actor", "the audit treats any other actor as opaque", as far as the bound on the harness | db2452b04f and ccc768c73e: `SimActor`, with `WRITES_PROGRAMS` | The bound is upstream's, and see `Opaque` below for what it could not hold |
+| "a step can carry another actor's message body" | `Op::Raw` | One name, the upstream's. `Op::Body` goes |
+| "Vendored messaging: a wake is not sent on from a refused load" (Sesh's ruling that this forwarding goes) | The same send loop | Upstream forwards nothing either. A node that finds the owner moved tells the wake's sender, as it tells any message's, and the sender follows that one answer on its own wake, under `refusal_limit`. So `Output::WakeMoved` and `Event::WakeMoved` carry the address again and answer a waiting sender, and no frame leaves the node that refused |
+
+### Kept, because upstream's would lose something a scenario holds
+
+- **`Opaque` beside `SimActor`.** `crates/dst/src/exec.rs`: `Opaque<A>` makes any actor a `SimActor`, and `SimActor::OPAQUE` turns on the audit our rows describe. Upstream's `SimActor` needs an `impl` beside the type, and `temper-host` links no harness, by C-02's lints, so v2's actor can't have one. `temper-sim` runs `Cluster<Opaque<Hosted<M>>>`. Upstream's `sent_by` takes the type's word for who sent what. Ours, `delivered_opaque`, counts each run of each message, which is what finding 20's and 32's scenarios rest on. Upstream's types go on taking upstream's path. `Opaque` passes on every default of `Actor` it wraps, `fire_pace` included: a build that missed it fired an app's overdue timers past their pace, which `84-overdue-timers` (B-10) caught before it landed.
+- **`Actor::Given` beside upstream's `Shared`.** Both give an actor's code what its node's program holds. `Ctx::shared` reaches it from every handler, and `activate(given, ctx)` only at activation, which is what S-IR-01's rule that no handler reaches node state asks. `Options::shared` and `Ctx::shared` are here for upstream's crates. A node of ours gives `()`, so a handler that asked would read nothing. The linter's row for `temper-host` lists `temperd_execution::actor` as a whole, so it would not refuse the call.
+- **Wakes stop at half of a peer's limit, and a wake that never left owes no backoff.** Upstream's `docs/timers.md` names the failure these two fix, soak seed 4693, and keeps it as a limit. Both now sit on upstream's send path: `go` in `crates/messaging/src/core.rs`, `Effect::WakeNotSent`.
+- **A wake's entry must name its actor.** Upstream checks only that an entry is UTF-8. A wake's cleanup deletes any key it names but the actor's current, so ours stays, in `arrived`.
+- **What v2's simulator reads:** `Messaging::wakes_out`, now over a send's `wake` and `body`; `Counts::wakes_delivered` and `wakes_ended`, beside upstream's `WakeCounts`; `Frame::wake_entry`, `wake_sent`, `next_stream_id`.
+- **Everything else below**, which upstream has no version of: a frame runs once, the give-up record, the seam, `Given`, the linter's rows, the simulated disk's faults, and the harness's reads. Upstream changed nothing under `determinism/`.
+
+### New from upstream, and not yet used here
+
+`crates/temperd` (the typed `#[actor]` API, `Dispatch`, `Requests`, `System`), `crates/macros`, `crates/testing`, `apps/bank`, `apps/bank-actor`, `crates/ownership/src/boot.rs` (a node's starts counted in the bucket), `Release` with `WrongRelease` and `CannotRun` (rolling deploys), `Lease::actor_types`, `Ctx::now_ms`, and the models and scripts behind them. `crates/temperd`, `crates/testing` and `crates/runtime`'s new tests take a `Given` of `()` and an epoch where upstream's take neither, and those edits are in the merge's commit.
+
+Bugs fixed that this tree lacked: S3's 409 and a due timer starved by a queue that keeps emptying, which each have a row below; `Ctx::send` refused on a hook's read-only context, so `Ctx::send` returns a `Result`, and `Ctx::send_outgoing` carries `limit_ms` and `kept`; `Txn::sql` binds values.
+
+`temper-host` calls `Ctx::send` with `.ok()`. A machine's `Txn::send` can't fail, and `StartTxn::send` keeps a start from ever coming there, so nothing is lost by it, and carrying the `Result` up would change the kernel's seam for a failure that can't happen.
+
+### What changed in upstream's own files here, for temperd's author
+
+Each is in the merges' commits or the ones right after them, and none changes what a test asserts:
+
+- `crates/temperd`, `crates/testing` and the runtime's new tests give an actor a `Given` of `()`, pass it to each handler, `on_timer` and `on_give_up`, and give `Ctx::handler` and `Ctx::hook` an epoch and a node's board, which this tree's `Actor` and `Ctx` take. Where `Dispatch` makes a stand-in `Ctx` to swap in for a moment, its board is a fresh one, since nothing reads it before the real one is put back.
+- `Ctx` holds upstream's run time and shared value beside this tree's board, so `Ctx::handler` and `Ctx::hook` take all three.
+- `crates/messaging/src/core/tests.rs`: upstream's wake tests sent one frame twice and named an entry of no actor. Here a frame runs once and a wake's entry must name its actor, so each frame gets its own sequence and each entry names its actor, by `actor_segment`.
+- `NEVER_TAKEN`, an exact list in each storm: four probes are now taken, so they leave their lists. `crates/testing/tests/storm.rs`: "timers: a rollback deleted the entry it took". `crates/testing/tests/release_storm.rs`: "timers: a wake came before the node had a lease". `crates/dst/tests/wakes_storm.rs`: "messaging: pick chose this node" and "timers: a scanner lost its record".
+- `crates/runtime/tests/messaging.rs`: `a_wake_crosses_the_network_to_the_node_the_record_names` waits on `fired(9)`, what the test actor's one `on_timer` here counts. The merge left the actor with two `on_timer`s, and this tree's counts a fire apart from a handler's start.
+- `crates/dst/src/timers_audit.rs`: `local_value` and `local_timers` give a store's `Failure` as a `String`, as they did, now that this tree's store says its failure by a type.
+- `scripts/check_fast.py` builds `node_start` in the timed lane, as `scripts/run_tests.py` runs it.
+- `rustfmt.toml` here is this tree's, which the 3-way had taken for a file upstream deleted.
+- `crates/temperd/tests/real_threads.rs`: `an_application_hears_a_probe_that_fails` asserts the whole reason as this tree says it, "S3 startup conditional-write probe failed: Create was told Conflict", since the row "a startup probe says what it was told" names the write and its answer.
 
 ## Patches
 
@@ -78,7 +120,7 @@ Each is one commit on this repo's history, small enough to offer back.
 | Vendored harness: the audit compares every row of any actor | `crates/dst`: `ActorState::rows`, `hash_rows`, `Audit::owner_rows` | What files rebuild to said nothing about an actor whose rows are not the test actor's |
 | Vendored harness: a reply of any actor needs a passed check | `crates/dst`: `OpaqueReply`, `Audit::release`, `outcome`, `bound`, `delivered_opaque`, `Exec::sent_by` | A reply leaves only after a check begun once it was durable, and a send only with a released success, whichever actor it is |
 | Vendored runtime: a door can list an actor's files on a real node | `crates/runtime/src/node.rs`: `Node::has_files`, `Node::given` | S-CLUSTER-02: a request on an actor with no files is answered with no claim, which needs a read-only listing and the bundles a door reads, off any handler |
-| Vendored ownership: a startup probe says what it was told | `crates/ownership/src/lease.rs` | A node that stops at start says which probe failed and on what, so an overloaded bucket reads as that |
+| Vendored ownership: a startup probe says what it was told | `crates/ownership/src/lease.rs` | A node that stops at start says which probe failed and on what, so an overloaded bucket reads as that. A 409 is named as the conflict it acts as, so a stop on one reads as a stop on the other (`a_409_does_what_a_conflict_does_on_claims_handoffs_give_ups_leases_and_probes`) |
 | Vendored runtime: a door's listing runs on the node's own pool | `crates/runtime/src/node.rs`: `Node::has_files`, `crates/runtime/src/lib.rs`: `Runtime::control_handle`, `crates/runtime/tests/node_listing.rs`, a timed test in `scripts/run_tests.py` | `has_files` ran on a current-thread runtime of its own over the node's one bucket client. A connection it opened was driven only while a listing ran, so the node's next call that took it from the shared pool never heard back: a start probe or a renewal ran out its deadline and the node stopped. It now waits on the node's control pool, so the client has one runtime for every call. The test is real threads and loopback HTTP, not DST: the simulator's bucket has no pool |
 | Vendored runtime: a node takes part in Messaging | `crates/runtime/src/node.rs`: `NodeSettings::messaging`, `NodeMessaging`, `Node::start`, `Node::ask`, `hear_events`, and `crates/runtime/tests/node_listing.rs`, which gives its node a port and an identity from its own authority | `Node::start` started the engine alone and its event loop dropped `Event::Deliver`, so nothing a handler sent left its node. It now starts the router and its transport, over mutual TLS under the operator's authority, on the port its settings name, which its lease tells other nodes. An ask is a Messaging call under its budget, `retry::send_with_budget`, whose end comes back as `Event::Finished`, and a handler's message that ends in error is printed, since nobody waits for it |
 | Vendored execution: a node with no lease yet holds what comes in | `crates/execution`: `Config::waits_for_its_lease`, on in `Config::of_a_node`, `crates/dst/src/exec.rs`: `ExecTuning::waits_for_its_lease` | S-CLUSTER-03: a request that arrives before an actor is ready waits. The seam already held it, and a node runs with no seam, so a node refused it. Off, nothing changes for the harness |
@@ -183,6 +225,8 @@ Each is one commit on this repo's history, small enough to offer back.
 | Vendored harness: a run says its scan period, and how often its cores check themselves | `crates/dst/src/exec.rs`: `ExecTuning::scan_ms`, `crates/dst/src/lib.rs`: `Cluster::validate_cores_every` | So a limit outside the runtime sets the scan period, and a run of many thousands of actors can pay for itself, since each look reads every loaded actor. By default the runtime's scan period and every step |
 | Vendored bucket client, ownership, storage and timers: S3's 409 is not a conflict, from upstream's 2145081d9a | `crates/ownership/src/store.rs`: `Response::Contended`, `Response::to_a_refused_write`. `crates/s3`: asks it. `crates/timers/src/core.rs`: an entry that hears one is sent again, up to `entry_limit_ms`. `crates/ownership`, `crates/storage`: everyone else reads it as a conflict. `crates/dst`: `Step::ContendEntries`, `entries_contended`. Upstream's tests in `crates/dst/tests/ownership.rs`, `crates/s3/tests/contract.rs`, `crates/storage/tests/core.rs`, `crates/timers/tests/core.rs` | S3's 409 says a conditional write met another operation in progress and wrote nothing, and says nothing of its condition. The client read it as a conflict, and the timers core reads a conflict on an entry as an earlier send having landed, so a reply said Ok with no entry in the bucket, and once its actor left memory the timer never ran (S-WORK-03, `docs/DST-FINDINGS.md`, finding 55). This is upstream's fix with one change. Upstream decides in `crates/s3`, which the simulator never runs, so here `Response::to_a_refused_write` decides, and the real client and the simulator's bucket both ask it, so a scenario runs what ships. Our `adopt_written` needs nothing: a 409 is not one of the answers it takes for landed, so it tries again at the next timer |
 | Vendored runtime: a due timer gets its step when the core's queue empties, from upstream's deff810227 | `crates/runtime/src/lib.rs`: `core_thread`. Upstream's tests in `crates/runtime/tests/real_threads.rs` and `crates/runtime/tests/messaging.rs`, with one of ours beside them, `a_denser_stream_leaves_renewals_on_time` | A stream with gaps under 1 ms kept a node from renewing its lease. Each empty queue reset the fixed-rate look at the timers, and a message ended each wait before it timed out. An empty queue now takes a due timer itself, once a millisecond at most. The simulator never runs `core_thread`, so no scenario can reach this and it is no DST finding. Before the fix, on a workspace at load 18 of 16: 24 senders starved renewals for 6,141 to 8,606 ms, on 3 runs of 3, against a limit of 5,333. Upstream's 4 senders passed on all 3, at 4,164 to 5,160 ms, so that test alone can't tell on a busy machine, which is why ours is beside it |
+| Vendored storage: a failure says what it comes to by a type | `crates/storage/src/failure.rs`: `Failure`, `FailureKind`, and `crates/storage`, `crates/execution` and `crates/runtime`, whose failure of a store carries one, `Ctx::store_failure` | The kernel told a stored file that does not read, and a disk that refused, from the words of a message. A hook's error that held one of those words, a word its app chose among them, read as the store's. Text is `Other`, and only `decode_objects`, a SQLite error's code and an I/O error's kind say more |
+| Vendored runtime tests: the racing-cuts test can't hang, and its proxy goes on past a failed accept | `crates/runtime/tests/tonic_behaviour.rs`: `ROUND_LIMIT`, on each round's wait and its race; `crates/runtime/tests/common/mod.rs`: `Proxy::start` | `calls_racing_cuts_were_not_sent_twice` ran 4,105 s with 8 s of CPU once, in the whole timed lane at a load of about 50, and was killed. It touches no code of the runtime's: tonic, a proxy and a server. It did not hang again in 18 runs: 3 on main's copy, 3 on this one, and 12 with prints of each 100th round and of the proxy's failures, at loads of 80 to 170, each in 83 to 132 s, with no failure printed. What hung is not shown. The test's calls have no deadline, and the proxy's accept loop ended for good on any failed accept, which would leave every later connect in the backlog waiting for a handshake nobody answers, with nothing running. So a round now fails by name after 120 s, and the proxy says a failed accept and goes on. What the test asserts is unchanged |
 | Vendored harness: the simulated disk and bucket refuse what a real disk and S3 refuse | `crates/simdisk/src/lib.rs`: `NAME_MAX`, `takes_name`, and `write_if_room` and the VFS's open asking it. `crates/dst/src/disk.rs`: `create_dir_all` asks it. `crates/dst/src/bucket.rs`: `KEY_MOST`, which `execute` asks of every key and prefix | A real disk refuses a part of a path past 255 bytes, and S3 a key past 1,024 bytes. The simulated disk took any name and the bucket any key, so no seed could reach what a long record id does to a node (DST findings 61), and a scenario could pass on a key no real bucket holds |
 | Vendored storage: an actor whose name is longer than a disk takes keeps its files under a digest of it | `crates/storage/src/local.rs`: `NAME_MAX`, `local_segment`, which `LocalActors::dir` names an actor's directory by | An actor's directory on a node's disk was named by its key's whole segment, and a real disk refuses a name past 255 bytes, so an actor whose name holds a record id past about 183 bytes could never be stored: the store gave up on it hundreds of times for one request (DST findings 59). A segment that fits is kept as it was, so no actor stored today moves. One that does not is `~` and the hex of its name's SHA-256, and no segment holds `~`. The bucket's keys are unchanged |
 | Vendored harness: an actor's objects are those in its own folder | `crates/dst/src/lib.rs`: `stored_keys` and `rot_stored_files` read under `actors/<actor>/`, and `first_page` answers one page of a listing as the bucket answers a request for it, through `MemoryBucket::list_page`, which refuses a prefix past `KEY_MOST` as `execute` does | Both read under `actors/<actor>` with no slash, so the files of an actor whose name starts with another's counted, and rotted, as the other's. v2's simulator answered a door's listing from them, so a read of an actor with no files beside `<actor>-next`, which has some, went to the actor and claimed it, where a real node's door (`crates/runtime/src/node.rs`: `Node::has_files`, one page under `names::list_prefix`) answers it absent with no claim (`docs/DST-FINDINGS.md`, finding 81). Only v2's simulator asks, so nothing here is for offering |
@@ -194,17 +238,21 @@ With these patches, on November 8, before the merges with main: `scripts/run_tes
 
 On the tree merged with main, on November 9: `--lane free`, 511 tests, 8 failed, 1 ignored. The 8 are the storms' `a_seed_reproduces_...` and `..._replays_exactly_after_a_json_round_trip` tests, and the same 8 fail on main without these patches. `--lane timed`, 33 tests, 1 failed, 7 ignored: `a_thousand_loaded_actors_all_answer`, which fails the same way on main without them. `scripts/timers_models.py` finishes as above, and `cargo clippy` and `cargo fmt` are clean as above. The rest of `scripts/check.sh` has not been run there either. The rows "a new run reads its images anew" and "the helpers hear how a start ended" answer for those 8 and for that one.
 
-`docs/messaging.md`, which `crates/messaging` and `models/messaging.qnt` cite, is not in this tree, and the wire's tags it would list are not checked against anything here.
-
 ## For temperd's author
 
-The merge kept the timers branch's stand-in, so a wake looped back to its scanner. With Messaging merged, that was the one thing left between timers and working on more than one node. A scan's wake now takes a message's path, on the wire's existing tag 8. It has no budget, so a failure of any kind leaves the entry for a later scan. An old node refuses a wake frame as a kind it does not run, which ends the wake, so nodes can be replaced one at a time.
+Upstream's main is now the base, so the rows above that upstream's own work replaced need no offering. Of what is left, these change behaviour and may be worth a look, each with its row above:
 
-Another patch of ours, "a wake for an actor another node owns reaches that node", landed apart from this one on the same tag, and the merge row above says how they fit. Of it, nothing is left: a load refused because the owner moved after the lookup was sent on as a one-way frame until Sesh ruled it out, and a later scan does that now.
+- **A frame runs once.** A frame that arrived twice ran its message twice, so a caller told refused, or that its message never ran, could have it run all the same. `atMostOnce` and `retryMeansNotRun` in `models/messaging.qnt` hold only over a wire with no copies, and the test actor's storms take none. Upstream's main has none of this.
+- **Wakes stop at half of a peer's waiting limit, and a wake that never left owes no backoff.** Together these answer soak seed 4693 in upstream's `docs/timers.md`, which it keeps as a limit: wakes in key order that fill a limit on every scan keep a later key out.
+- **A wake's entry must name its actor.** A wake's cleanup deletes any key it names but the actor's current, and upstream checks only that an entry is UTF-8.
+- **A due timer's retry on a full disk, a give-up's record, a confirmed commit told, a start's outcome told, the seam.** These are what a host needs that the runtime had no way to give, and each is off unless asked for.
+- **`Response::to_a_refused_write`.** Upstream's 409 fix, decided where the simulated bucket can ask it too, so a run goes through the mapping that ships.
 
-That first change alone has a bug, which the second messaging patch above fixes, so offer the two together. As first written, a node answered a wake as soon as it handed it to Execution, and a node that has stopped loads nothing and says nothing. A stopped owner with its process up then answered every wake as delivered, the sender kept its route, and the timer never ran. A node that admits nothing now refuses a wake, for the reason it would give a message.
+The linter's rows are this project's, and the structure lints beside them are generic.
 
+The questions left are under "Limits" in `docs/timers.md`: chiefly an elected scanner cut off from its peers and holding its record while the other nodes wait, and who ends the process of a node that has stopped.
 The other two behaviour patches are smaller. Wakes stop at half of a peer's waiting limit, so a backlog leaves callers the other half. And a wake that met that limit never left, so it owes no backoff and the next scan sends it, because otherwise entries that had backed off together could keep one from ever going. The rest are the checks that go with them.
 
 The questions left are under "Limits" in `docs/timers.md`: chiefly where to place an actor nobody owns, an elected scanner cut off from its peers and holding its record while the other nodes wait, and who ends the process of a node that has stopped.
 | Vendored storage: a failure says what it comes to by a type | `crates/storage/src/failure.rs`: `Failure`, `FailureKind`, and `crates/storage`, `crates/execution` and `crates/runtime`, whose failure of a store carries one, `Ctx::store_failure` | The kernel told a stored file that does not read, and a disk that refused, from the words of a message. A hook's error that held one of those words, a word its app chose among them, read as the store's. Text is `Other`, and only `decode_objects`, a SQLite error's code and an I/O error's kind say more |
+| Vendored execution and harness: a message a timer's pace let by is the core's to say | `crates/execution/src/core.rs`: `Running::let_by_pace`, `View::let_by_pace`; `crates/dst/src/timers_audit.rs`: `turns`. The pace for overdue timers turns an overdue timer away and lets a waiting message go first, and the turn audit read that as two messages in a row while a timer was due. The core now says when it did that, and the audit allows that one message turn and no other. A message that goes ahead of a due timer with no pace behind it still fails the audit. Sesh's yes, decision 138. |

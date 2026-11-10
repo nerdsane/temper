@@ -1178,7 +1178,7 @@ fn instance_with<V: InputValue>(facts: &AppFacts<V>, rule: &RuleFacts, each: &Re
     @*/
     {
         /*@ let ghost held = instance.inputs@; @*/
-        let Some(asked) = facts.inputs.get(input) else {
+        let Some(asked) = facts.inputs.as_slice().get(input) else {
             return instance;
         };
         /*@ proof { assert(facts.inputs@[input as int] == *asked); } @*/

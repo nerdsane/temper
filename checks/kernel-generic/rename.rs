@@ -836,6 +836,8 @@ fn armed_in_the_log(one: &MoveRequest, rows: &mut Rows<'_>) -> Result<MoveReques
         module_journal: Vec::new(),
     };
     let row = arming.to_row().map_err(|why| format!("{why:?}"))?;
+    // It stands in for the commit that armed it, so the next commit's reading its head is a read of what this log wrote.
+    rows.written.insert(log_key(armed_at));
     rows.rows.insert(log_key(armed_at), row);
     Ok(MoveRequest {
         key: fire_key(armed_at, &timer),
