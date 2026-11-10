@@ -142,8 +142,9 @@ const NO_EVOLUTION: [Said; 18] = [
 /// The admission gate's step that judges a proposed change against the records stored under the version it replaces
 /// (S-EVOLVE-02). S-EVOLVE-14 leaves admitting or refusing a change to the kernel, and forbids only logic that chooses
 /// what to change, which this step has none of. So its module may be called evolution: its own file by that name, and the
-/// word alone where its crate names the module. Any other name that says evolution, such as `evolution_record`, and a
-/// selector, a promotion step or any other word of `NO_EVOLUTION`, stays forbidden there too (Sesh, item 27).
+/// word alone where its crate names the module, as `mod evolution` or a path `evolution ::`, and as nothing else there.
+/// Any other name that says evolution, such as `evolution_record`, and a selector, a promotion step or any other word of
+/// `NO_EVOLUTION`, stays forbidden there too (Sesh, item 27, and decision 164 (y): "Allow the four lines (Recommended)").
 const JUDGES_A_CHANGE: (&str, &str, [&str; 2]) = (
     "evolution",
     "crates/temper-check/src/evolution.rs",
@@ -847,15 +848,18 @@ fn said_in(shown: &str, text: &str, list: &[Said]) -> Vec<String> {
     if let Some(said) = says_any(&words_of(shown), path_list) {
         broken.push(format!("{shown}: its path says {}", said.what));
     }
-    let names_the_step = shown == file || naming.contains(&shown);
     let speaks_smt = SMT_WORDS.1.iter().any(|prefix| shown.starts_with(prefix));
     let is_said = |words: &[String]| {
         let smt_alone = |said: &&Said| speaks_smt && said.words.iter().all(|one| SMT_WORDS.0.contains(one));
         says_any(words, &all).filter(|said| !smt_alone(said)).map(|said| said.what)
     };
-    for token in scan(text).tokens {
-        let words = words_of(&token);
-        if names_the_step && words == [word] {
+    let tokens = scan(text).tokens;
+    for (at, token) in tokens.iter().enumerate() {
+        let words = words_of(token);
+        // Where the crate names the module, the word is its name only as `mod evolution` or `evolution ::`.
+        let after_mod = at.checked_sub(1).and_then(|before| tokens.get(before)).is_some_and(|before| before == "mod");
+        let names_the_module = token == word && (after_mod || tokens.get(at + 1).is_some_and(|next| next == "::"));
+        if (shown == file && words == [word]) || (naming.contains(&shown) && names_the_module) {
             continue;
         }
         if let Some(what) = is_said(&words) {
