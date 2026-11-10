@@ -227,6 +227,12 @@ const ONLY_THE_FAILURE: [(&str, &str); 2] = [("Result", "map_err"), ("Option", "
 const TYPED_FORM_CRATE: &str = "temper_ir";
 /// What the type that limits recursion is called (`crates/temper-ir/src/limits.rs`).
 const DEPTH: &str = "DepthLeft";
+/// How a crate on temper-ir prints temper-ir's levels below one call, which only `DepthLeft::deeper` and
+/// `DepthLeft::whole` make: by its name alone in a signature, which the compiler does only when no other type in reach
+/// has that name, or by its path. temper-ir prints its own by its name or its module's.
+const BELOW_ON_TEMPER_IR: [&str; 2] = ["Below", "temper_ir::limits::Below"];
+const BELOW_IN_TEMPER_IR: [&str; 2] = ["Below", "limits::Below"];
+const BELOW_BY_PATH: [&str; 1] = ["temper_ir::limits::Below"];
 /// What builds a workspace crate with its MIR.
 const WITH_MIR: &str = "tools/temper-v2/src/structure/rustc-with-mir";
 /// What `checks/crates.txt` says of the one crate with one `unsafe` call, which `checks/49-one-unsafe-call` holds to that.
@@ -303,9 +309,22 @@ fn check() -> Result<Vec<String>> {
     let mut crossing = Crossing::default();
     for (name, mir) in in_dependency_order(&kernel, compile_to_mir(root, &kernel)?) {
         let text = fs::read_to_string(&mir).map_err(|e| format!("{}: {e}", mir.display()))?;
-        let functions = read_functions(Texts::Tree(root), &text)?;
+        let mut functions = read_functions(Texts::Tree(root), &text)?;
         functions_read += functions.len();
-        let mut found = judge_functions(&name, &functions);
+        // What Verus proves of each function of a core crate, as its files say.
+        if let Some(member) = kernel.iter().find(|member| member.name == name && member.is_core()) {
+            let of_this_crate = sources.iter().filter(|(other, ..)| other.name == name);
+            let files: Vec<(String, Vec<Defined>)> = of_this_crate
+                .map(|(_, file, _, source)| {
+                    let module = file_module(&member.dir, &real_path(&root.join(file)));
+                    (file.clone(), defined(module.as_deref(), source))
+                })
+                .collect();
+            for function in &mut functions {
+                function.proved = proved(function, &files);
+            }
+        }
+        let mut found = judge_functions(&name, &functions, &below_forms(&kernel, &name));
         found.extend(dropped_store_failures(&name, &functions, &mut crossing.store_failures));
         found.extend(text_to_the_store(&name, &functions, &mut crossing));
         broken.extend(found.into_iter().map(|line| format!("{name}: {line}")));
@@ -874,6 +893,8 @@ struct Function {
     shifts: bool,
     /// Its own body, then its closures', each with its own numbering of locals.
     bodies: Vec<Body>,
+    /// What Verus proves of it.
+    proved: Proved,
 }
 
 /// A function's or a closure's MIR, as what flows where.
@@ -1458,7 +1479,7 @@ fn is_plain_text_by_count(krate: &str, function: &Function, call: &Callee) -> bo
         .any(|row| row.0 == krate && row.1 == owner && row.2 == type_text.trim_start_matches('&').trim())
 }
 
-fn judge_functions(krate: &str, functions: &[Function]) -> Vec<String> {
+fn judge_functions(krate: &str, functions: &[Function], below: &[&str]) -> Vec<String> {
     let edges: Vec<Vec<usize>> = functions
         .iter()
         .map(|function| {
@@ -1506,16 +1527,15 @@ fn judge_functions(krate: &str, functions: &[Function]) -> Vec<String> {
         if !reached[index] {
             continue;
         }
-        let takes_depth = function
-            .parameters
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|word| word == DEPTH);
+        let takes_depth = takes_a_depth(function);
         let spends_depth = calls_depth(function, "deeper");
         if !takes_depth {
-            found.push(format!(
-                "{} is recursive and takes no {DEPTH}: give it the typed depth limit",
-                function.name
-            ));
+            if !spends_what_is_below(functions, &edges, index, below) {
+                found.push(format!(
+                    "{} is recursive and takes no {DEPTH}: give it the typed depth limit",
+                    function.name
+                ));
+            }
         } else if !spends_depth {
             found.push(format!(
                 "{} is recursive and never calls {DEPTH}::deeper, so its limit limits nothing",
@@ -1643,6 +1663,77 @@ fn depth_handed_on(functions: &[Function], edges: &[Vec<usize>], index: usize) -
         }
     }
     found
+}
+
+/// Sesh's decision 164 (m): a recursive function may take `Below`, the levels `DepthLeft::deeper` leaves for one call,
+/// in place of a `DepthLeft`, when its own cycle holds a call of `deeper` and Verus proves it ends. So its own signature
+/// takes temper-ir's `Below`, Verus proves it ends, a function of its cycle calls `deeper`, nothing it reaches makes
+/// levels anew, and no call of its own that comes back to it hands on the levels it took, or a child of them, unspent,
+/// unless to a function that takes a `DepthLeft`, takes no `Below` and calls `deeper`, whose own lines say whether it
+/// spends what it took. A closure of its own that calls back into its cycle, past such a function, is read as handing
+/// them on.
+fn spends_what_is_below(functions: &[Function], edges: &[Vec<usize>], index: usize, below: &[&str]) -> bool {
+    let function = &functions[index];
+    let below_parameters = |body: &Body| -> BTreeSet<usize> {
+        let is_below = |kind: &String| below.contains(&referent(kind));
+        body.parameters.iter().copied().filter(|p| body.types.get(p).is_some_and(is_below)).collect()
+    };
+    let takes_below = |other: &Function| other.bodies.iter().any(|body| !body.is_closure && !below_parameters(body).is_empty());
+    if !takes_below(function) || !function.proved.ends {
+        return false;
+    }
+    let reached = reached_from(edges, index);
+    let in_its_cycle = |other: usize| other == index || (reached[other] && reached_from(edges, other)[index]);
+    let spender = |other: &Function| takes_a_depth(other) && !takes_below(other) && calls_depth(other, "deeper");
+    let cycle_calls_deeper = (0..functions.len()).any(|other| reached[other] && in_its_cycle(other) && calls_depth(&functions[other], "deeper"));
+    let makes_anew = functions.iter().zip(&reached).any(|(other, seen)| *seen && (calls_depth(other, "whole") || calls_depth(other, "of")));
+    if !cycle_calls_deeper || makes_anew {
+        return false;
+    }
+    let spends = |statement: &Statement| {
+        matches!(&statement.call, Some(Callee::Path(path)) if path.len() >= 2 && path[path.len() - 2] == DEPTH && path[path.len() - 1] == "deeper")
+    };
+    function.bodies.iter().all(|body| {
+        let held = flows(body, below_parameters(body), false, &spends);
+        body.statements.iter().all(|statement| {
+            let Some(call) = &statement.call else { return true };
+            let gets_it = body.is_closure || statement.reads.iter().flatten().any(|local| held.contains(local));
+            let comes_back = |target: &usize| in_its_cycle(*target) && !spender(&functions[*target]);
+            !gets_it || spends(statement) || !targets(functions, call).iter().any(comes_back)
+        })
+    })
+}
+
+/// Which of these forms temper-ir's `Below` prints as in this crate's signatures.
+fn below_forms(kernel: &[&Crate], name: &str) -> Vec<&'static str> {
+    if name == "temper-ir" {
+        return BELOW_IN_TEMPER_IR.to_vec();
+    }
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![name.to_string()];
+    while let Some(next) = pending.pop() {
+        if seen.insert(next.clone()) {
+            let member = kernel.iter().find(|member| member.name == next);
+            pending.extend(member.iter().flat_map(|member| member.dependencies.iter().cloned()));
+        }
+    }
+    if seen.contains("temper-ir") { BELOW_ON_TEMPER_IR.to_vec() } else { BELOW_BY_PATH.to_vec() }
+}
+
+/// What a type refers to, past its references and their lifetimes: `temper_ir::limits::Below` in `&'a temper_ir::limits::Below`.
+fn referent(text: &str) -> &str {
+    let mut text = text.trim();
+    loop {
+        let before = text;
+        text = text.trim_start_matches('&').trim_start();
+        if text.starts_with('\'') {
+            text = text.split_once(' ').map_or("", |(_, rest)| rest);
+        }
+        text = text.strip_prefix("mut ").unwrap_or(text);
+        if text == before {
+            return text;
+        }
+    }
 }
 
 /// What a door's argument is for. `put`'s second past the transaction is the row's value and so is a timer's
@@ -2355,6 +2446,11 @@ fn formats_one_number(body: &Body, local: usize) -> bool {
     numbers == 1
 }
 
+/// Does its signature take the type that limits recursion?
+fn takes_a_depth(function: &Function) -> bool {
+    function.parameters.split(|c: char| !c.is_alphanumeric()).any(|word| word == DEPTH)
+}
+
 /// Does this function call this method of the type that limits recursion?
 fn calls_depth(function: &Function, method: &str) -> bool {
     function.calls.iter().any(|call| {
@@ -2526,6 +2622,222 @@ fn mir_target(root: &std::path::Path) -> std::path::PathBuf {
     root.join(target).join("mir")
 }
 
+// ---- what Verus proves, as the tree says ----
+
+/// What `checks/49-core-proofs` proves of a function. It hands Verus each core crate with its marks opened as
+/// `checks/core-proofs/open_marks.py` opens them, and Verus proves each function inside a `verus!` mark against what
+/// that function's own marks say, and that it ends, by what they say decreases. A function of no core crate, outside
+/// such a mark, or that this can't find in its file, is proved of nothing here.
+#[derive(Clone, Copy, Default)]
+struct Proved {
+    /// It is inside a `verus!` mark of a core crate.
+    by_verus: bool,
+    /// And its own marks, between its signature and its body, say what decreases.
+    ends: bool,
+}
+
+/// A function as its file defines it, with a body.
+struct Defined {
+    name: String,
+    /// The line of the `impl` it is a method of.
+    in_impl: Option<usize>,
+    /// The modules it sits in, from the crate's root, if it sits in modules alone.
+    module: Option<Vec<String>>,
+    proved: Proved,
+}
+
+/// The modules a crate's file is, by where it sits under `src`: `src/checker/text.rs` is `checker::text`. A file anywhere
+/// else is a crate of its own, a test's or a binary's, whose functions this matches to nothing.
+fn file_module(crate_dir: &Path, file: &Path) -> Option<Vec<String>> {
+    let inside = file.strip_prefix(crate_dir).ok()?.strip_prefix("src").ok()?;
+    let mut parts: Vec<String> = inside.iter().map(|part| part.to_string_lossy().to_string()).collect();
+    let last = parts.pop()?;
+    let stem = last.strip_suffix(".rs")?;
+    if parts.first().is_some_and(|first| first == "bin") || (parts.is_empty() && stem == "main") {
+        return None;
+    }
+    if !matches!(stem, "lib" | "mod") {
+        parts.push(stem.to_string());
+    }
+    Some(parts)
+}
+
+/// A file's tokens and comments in the order rustc reads them, each with the line it starts on and whether it is a
+/// comment. `None` when the scan can't be laid back on the text, which matches nothing to it.
+fn placed(text: &str) -> Option<Vec<(String, usize, bool)>> {
+    let scanned = reading::source::scan(text);
+    if scanned.unterminated {
+        return None;
+    }
+    let chars: Vec<char> = text.strip_prefix('\u{feff}').unwrap_or(text).chars().collect();
+    let (mut tokens, mut comments) = (scanned.tokens.into_iter(), scanned.comments.into_iter());
+    let (mut at, mut line) = (0, 1);
+    let mut placed = Vec::new();
+    loop {
+        while chars.get(at).is_some_and(|c| c.is_whitespace()) {
+            line += usize::from(chars[at] == '\n');
+            at += 1;
+        }
+        if at == chars.len() {
+            break;
+        }
+        let is_comment = chars[at] == '/' && matches!(chars.get(at + 1), Some('/' | '*'));
+        let piece = if is_comment { comments.next()? } else { tokens.next()? };
+        let piece_chars: Vec<char> = piece.chars().collect();
+        // A raw identifier's token leaves off its `r#`.
+        let skip = if chars[at..].starts_with(&piece_chars) {
+            0
+        } else if !is_comment && chars[at..].starts_with(&['r', '#']) && chars[at + 2..].starts_with(&piece_chars) {
+            2
+        } else {
+            return None;
+        };
+        let end = at + skip + piece_chars.len();
+        placed.push((piece, line, is_comment));
+        line += chars[at..end].iter().filter(|c| **c == '\n').count();
+        at = end;
+    }
+    (tokens.next().is_none() && comments.next().is_none()).then_some(placed)
+}
+
+/// Each function a file defines with a body, where it sits, and whether a `verus!` mark holds it and its own marks
+/// say what decreases. The marks are read as `open_marks.py` reads them: `/*~` and `~*/` are `/*@` and `@*/`, and a
+/// block opens with `/*@ verus! { @*/` or `/*@ data { @*/` and closes with `/*@ } @*/`.
+fn defined(module: Option<&[String]>, text: &str) -> Vec<Defined> {
+    enum Scope {
+        Module(String),
+        Impl(usize),
+        Other,
+    }
+    let Some(placed) = placed(text) else { return Vec::new() };
+    let is_mark = |comment: &str| comment.starts_with("/*@") || comment.starts_with("/*~");
+    let says_decreases = |comment: &str| comment.split(|c: char| !c.is_alphanumeric() && c != '_').any(|word| word == "decreases");
+    let mut scopes: Vec<(Scope, usize)> = Vec::new();
+    let mut marks: Vec<bool> = Vec::new();
+    let (mut parens, mut header) = (0_usize, 0);
+    let mut found = Vec::new();
+    for (at, (piece, _, is_comment)) in placed.iter().enumerate() {
+        if *is_comment {
+            match piece.replace("/*~", "/*@").replace("~*/", "@*/").as_str() {
+                "/*@ verus! { @*/" => marks.push(true),
+                "/*@ data { @*/" => marks.push(false),
+                "/*@ } @*/" => {
+                    marks.pop();
+                }
+                _ => {}
+            }
+            continue;
+        }
+        match piece.as_str() {
+            "(" | "[" => parens += 1,
+            ")" | "]" => parens = parens.saturating_sub(1),
+            ";" if parens == 0 => header = at + 1,
+            "}" => {
+                parens = scopes.pop().map_or(0, |(_, outside)| outside);
+                header = at + 1;
+            }
+            "{" => {
+                // What the header says it opens: its first item word outside brackets, past its attributes.
+                let words: Vec<usize> = (header..at).filter(|i| !placed[*i].2).collect();
+                let mut depth = 0_usize;
+                let mut item = None;
+                for (k, i) in words.iter().enumerate() {
+                    match placed[*i].0.as_str() {
+                        "(" | "[" => depth += 1,
+                        ")" | "]" => depth = depth.saturating_sub(1),
+                        "fn" | "impl" | "mod" | "trait" | "struct" | "enum" | "union" | "macro_rules" if depth == 0 => {
+                            item = Some(k);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                let name_after = |k: usize| {
+                    let name = words.get(k + 1).map(|i| placed[*i].0.as_str())?;
+                    name.starts_with(|c: char| c.is_alphabetic() || c == '_').then(|| name.to_string())
+                };
+                let scope = match item.map(|k| (k, placed[words[k]].0.as_str())) {
+                    Some((k, "fn")) => match name_after(k) {
+                        Some(name) => {
+                            let in_modules = scopes.iter().all(|(scope, _)| matches!(scope, Scope::Module(_)));
+                            let path = module.filter(|_| in_modules).map(|module| {
+                                let inline = scopes.iter().filter_map(|(scope, _)| match scope {
+                                    Scope::Module(name) => Some(name.clone()),
+                                    Scope::Impl(_) | Scope::Other => None,
+                                });
+                                module.iter().cloned().chain(inline).collect()
+                            });
+                            let own_marks = placed[words[k]..at].iter().filter(|(text, _, comment)| *comment && is_mark(text));
+                            found.push(Defined {
+                                name,
+                                in_impl: match scopes.last() {
+                                    Some((Scope::Impl(line), _)) => Some(*line),
+                                    _ => None,
+                                },
+                                module: path,
+                                proved: Proved {
+                                    by_verus: marks.last() == Some(&true),
+                                    ends: marks.last() == Some(&true) && own_marks.clone().any(|(text, ..)| says_decreases(text)),
+                                },
+                            });
+                            Scope::Other
+                        }
+                        None => Scope::Other,
+                    },
+                    Some((k, "impl")) => Scope::Impl(placed[words[k]].1),
+                    Some((k, "mod")) => name_after(k).map_or(Scope::Other, Scope::Module),
+                    _ => Scope::Other,
+                };
+                scopes.push((scope, parens));
+                parens = 0;
+                header = at + 1;
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// What Verus proves of a function read from the MIR, from where its file defines it. A method is found by the
+/// `impl` its name gives the line of, and a free function by its name in the modules its path names, the one function
+/// of that name the crate defines outside an `impl` there. One of that name inside another function, a trait or a file
+/// of no module matches it to nothing, since the compiler's short path for one could be the other's.
+fn proved(function: &Function, files: &[(String, Vec<Defined>)]) -> Proved {
+    let found: Vec<&Defined> = match function.name.find("<impl at ") {
+        Some(start) => {
+            let span = &function.name[start + "<impl at ".len()..];
+            let span = span.split('>').next().unwrap_or_default();
+            let start = span.rsplit_once(": ").map_or("", |(start, _)| start);
+            let mut parts = start.rsplitn(3, ':');
+            let (_, line, file) = (parts.next(), parts.next().and_then(|n| n.parse::<usize>().ok()), parts.next());
+            let method = function.identity.path.last();
+            let in_file = files.iter().filter(|(name, _)| Some(name.as_str()) == file);
+            in_file
+                .flat_map(|(_, defined)| defined)
+                .filter(|defined| line.is_some() && defined.in_impl == line && Some(&defined.name) == method)
+                .collect()
+        }
+        None => {
+            let Some((name, modules)) = function.identity.path.split_last() else { return Proved::default() };
+            let free: Vec<&Defined> = files
+                .iter()
+                .flat_map(|(_, defined)| defined)
+                .filter(|defined| defined.in_impl.is_none() && defined.name == *name)
+                .collect();
+            if free.iter().any(|defined| defined.module.is_none()) {
+                return Proved::default();
+            }
+            free.into_iter()
+                .filter(|defined| defined.module.as_ref().is_some_and(|module| module.ends_with(modules)))
+                .collect()
+        }
+    };
+    match found[..] {
+        [one] => one.proved,
+        _ => Proved::default(),
+    }
+}
+
 // ---- cases ----
 
 /// A case the reading must get right: a file as its source says and the MIR the compiler writes of it, and whether a
@@ -2551,7 +2863,16 @@ fn cases() -> Result<()> {
     let mut wrong = Vec::new();
     for case in &all {
         let functions = read_functions(Texts::Case { file: case.file, text: case.source }, &case.mir)?;
-        let found = judge_functions(case.krate, &functions);
+        let mut functions = functions;
+        if case.core {
+            let dir: PathBuf = Path::new(case.file).iter().take(2).collect();
+            let defined = defined(file_module(&dir, Path::new(case.file)).as_deref(), case.source);
+            let files = [(case.file.to_string(), defined)];
+            for function in &mut functions {
+                function.proved = proved(function, &files);
+            }
+        }
+        let found = judge_functions(case.krate, &functions, &BELOW_ON_TEMPER_IR);
         if found.iter().any(|line| line.contains(case.line)) != case.found {
             let crate_is = if case.core { "a core crate" } else { "a kernel crate" };
             wrong.push(format!("{} (in {crate_is}) read as {found:?}", case.what));
