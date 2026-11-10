@@ -28,7 +28,6 @@ use temper_ir::limits::{
 };
 
 use crate::IoFailure;
-use crate::net::{NetError, Pending};
 
 /// The host a listener's name with none binds to.
 const LOOPBACK: &str = "127.0.0.1";
@@ -48,19 +47,33 @@ pub fn bind_address(named: &str) -> String {
     }
 }
 
+/// One step of a connection, still under way.
+pub type Waiting<'a, T> = Pin<Box<dyn Future<Output = Result<T, Ended>> + Send + 'a>>;
+
+/// Why a step of a connection, or the listener, did not do what was asked. It holds nothing a caller sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// It took longer than it was given.
+    TimedOut,
+    /// The connection ended under way.
+    Closed,
+    /// Any other failure, as the operating system names it.
+    Failed(ErrorKind),
+}
+
 /// Where connections come in: this host's one listener, or the simulator's.
 pub trait Listener: Send + Sync {
     /// The next connection to come in. An error is the listener's own, and it stops taking connections.
-    fn accept(&self) -> Pending<'_, Box<dyn Connection>>;
+    fn accept(&self) -> Waiting<'_, Box<dyn Connection>>;
 }
 
 /// One connection a listener took.
 pub trait Connection: Send {
     /// The next bytes its caller sent, waiting no longer than this. None at all means its caller has closed it.
-    fn receive(&mut self, within: Milliseconds) -> Pending<'_, Vec<u8>>;
+    fn receive(&mut self, within: Milliseconds) -> Waiting<'_, Vec<u8>>;
 
     /// Sends all of these bytes, within this long.
-    fn send<'a>(&'a mut self, bytes: &'a [u8], within: Milliseconds) -> Pending<'a, ()>;
+    fn send<'a>(&'a mut self, bytes: &'a [u8], within: Milliseconds) -> Waiting<'a, ()>;
 
     /// Ends the connection both ways. It is done with.
     fn close(&mut self);
@@ -131,7 +144,7 @@ pub async fn take_connections<R: Send + 'static>(
     busy: Arc<Vec<u8>>,
     reading: Reads<R>,
     answering: Answers<R>,
-) -> Result<(), NetError> {
+) -> Result<(), Ended> {
     let out = Arc::new(AtomicU64::new(0));
     loop {
         let mut connection = listener.accept().await?;
@@ -182,11 +195,9 @@ pub fn take_requests<R: Send + 'static>(
     taken.map_err(|failure| IoFailure {
         doing: "taking a connection",
         kind: match failure {
-            NetError::Failed(kind) => kind,
-            NetError::TimedOut => ErrorKind::TimedOut,
-            NetError::Closed => ErrorKind::ConnectionAborted,
-            NetError::Refused => ErrorKind::ConnectionRefused,
-            NetError::NoSuchName | NetError::NoTls | NetError::Certificate(_) | NetError::Handshake => ErrorKind::Other,
+            Ended::Failed(kind) => kind,
+            Ended::TimedOut => ErrorKind::TimedOut,
+            Ended::Closed => ErrorKind::ConnectionAborted,
         },
     })
 }
@@ -196,7 +207,7 @@ pub fn take_requests<R: Send + 'static>(
 pub struct OsListener(TcpListener);
 
 impl Listener for OsListener {
-    fn accept(&self) -> Pending<'_, Box<dyn Connection>> {
+    fn accept(&self) -> Waiting<'_, Box<dyn Connection>> {
         let taken = self.0.accept().map_err(classify).map(|(stream, _)| {
             let connection: Box<dyn Connection> = Box::new(OsConnection {
                 stream,
@@ -215,14 +226,14 @@ struct OsConnection {
 }
 
 impl OsConnection {
-    fn read_some(&mut self, within: Milliseconds) -> Result<Vec<u8>, NetError> {
+    fn read_some(&mut self, within: Milliseconds) -> Result<Vec<u8>, Ended> {
         if within.0 == 0 {
-            return Err(NetError::TimedOut);
+            return Err(Ended::TimedOut);
         }
         if self.chunk.is_empty() {
             let room = usize::try_from(A_READ_OF_A_REQUEST.value().0).unwrap_or(usize::MAX);
             if self.chunk.try_reserve_exact(room).is_err() {
-                return Err(NetError::Failed(ErrorKind::OutOfMemory));
+                return Err(Ended::Failed(ErrorKind::OutOfMemory));
             }
             self.chunk.resize(room, 0);
         }
@@ -238,9 +249,9 @@ impl OsConnection {
         }
     }
 
-    fn send_all(&mut self, bytes: &[u8], within: Milliseconds) -> Result<(), NetError> {
+    fn send_all(&mut self, bytes: &[u8], within: Milliseconds) -> Result<(), Ended> {
         if within.0 == 0 {
-            return Err(NetError::TimedOut);
+            return Err(Ended::TimedOut);
         }
         self.stream
             .set_write_timeout(Some(Duration::from_millis(within.0)))
@@ -250,11 +261,11 @@ impl OsConnection {
 }
 
 impl Connection for OsConnection {
-    fn receive(&mut self, within: Milliseconds) -> Pending<'_, Vec<u8>> {
+    fn receive(&mut self, within: Milliseconds) -> Waiting<'_, Vec<u8>> {
         Box::pin(ready(self.read_some(within)))
     }
 
-    fn send<'a>(&'a mut self, bytes: &'a [u8], within: Milliseconds) -> Pending<'a, ()> {
+    fn send<'a>(&'a mut self, bytes: &'a [u8], within: Milliseconds) -> Waiting<'a, ()> {
         Box::pin(ready(self.send_all(bytes, within)))
     }
 
@@ -301,16 +312,16 @@ fn run_here<T>(mut work: Pin<Box<dyn Future<Output = T> + Send + '_>>) -> T {
     }
 }
 
-fn classify(error: std::io::Error) -> NetError {
+fn classify(error: std::io::Error) -> Ended {
     let kind = error.kind();
     if matches!(kind, ErrorKind::TimedOut | ErrorKind::WouldBlock) {
-        NetError::TimedOut
+        Ended::TimedOut
     } else if matches!(
         kind,
         ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof
     ) {
-        NetError::Closed
+        Ended::Closed
     } else {
-        NetError::Failed(kind)
+        Ended::Failed(kind)
     }
 }

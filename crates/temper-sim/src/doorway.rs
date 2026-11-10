@@ -16,9 +16,8 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
-use temper_io::listen::{Answers, Connection, Listener, Turns, take_connections};
+use temper_io::listen::{Answers, Connection, Ended, Listener, Turns, Waiting, take_connections};
 pub use temper_io::listen::{Reading, Reads};
-use temper_io::net::{NetError, Pending};
 use temper_ir::limits::Milliseconds;
 use temperd_dst::Schedule;
 
@@ -28,7 +27,7 @@ const LARGEST_PIECE: usize = 512;
 /// Work under way on the doorway's scheduler.
 type Work = Pin<Box<dyn Future<Output = ()> + Send>>;
 /// The listener itself, under way.
-type Listening = Pin<Box<dyn Future<Output = Result<(), NetError>> + Send>>;
+type Listening = Pin<Box<dyn Future<Output = Result<(), Ended>> + Send>>;
 
 /// What one caller's connection holds.
 #[derive(Debug, Default)]
@@ -65,7 +64,7 @@ pub struct Doorway<R> {
     door: Arc<Mutex<Door<R>>>,
     listening: Option<Listening>,
     /// Why the listener stopped, if it has.
-    pub stopped: Option<NetError>,
+    pub stopped: Option<Ended>,
 }
 
 impl<R: Send + 'static> Doorway<R> {
@@ -201,7 +200,7 @@ struct SimListener<R> {
 }
 
 impl<R: Send + 'static> Listener for SimListener<R> {
-    fn accept(&self) -> Pending<'_, Box<dyn Connection>> {
+    fn accept(&self) -> Waiting<'_, Box<dyn Connection>> {
         Box::pin(Accepting {
             door: self.door.clone(),
         })
@@ -213,7 +212,7 @@ struct Accepting<R> {
 }
 
 impl<R: Send + 'static> Future for Accepting<R> {
-    type Output = Result<Box<dyn Connection>, NetError>;
+    type Output = Result<Box<dyn Connection>, Ended>;
 
     fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
         let mut door = held(&self.door);
@@ -236,7 +235,7 @@ struct SimConnection<R> {
 }
 
 impl<R: Send + 'static> Connection for SimConnection<R> {
-    fn receive(&mut self, within: Milliseconds) -> Pending<'_, Vec<u8>> {
+    fn receive(&mut self, within: Milliseconds) -> Waiting<'_, Vec<u8>> {
         Box::pin(Receiving {
             door: self.door.clone(),
             caller: self.caller,
@@ -245,7 +244,7 @@ impl<R: Send + 'static> Connection for SimConnection<R> {
         })
     }
 
-    fn send<'a>(&'a mut self, bytes: &'a [u8], _within: Milliseconds) -> Pending<'a, ()> {
+    fn send<'a>(&'a mut self, bytes: &'a [u8], _within: Milliseconds) -> Waiting<'a, ()> {
         let mut door = held(&self.door);
         door.changes = door.changes.saturating_add(1);
         let sent = match door.calls.get_mut(&self.caller) {
@@ -253,7 +252,7 @@ impl<R: Send + 'static> Connection for SimConnection<R> {
                 call.heard.extend_from_slice(bytes);
                 Ok(())
             }
-            _ => Err(NetError::Closed),
+            _ => Err(Ended::Closed),
         };
         Box::pin(std::future::ready(sent))
     }
@@ -276,7 +275,7 @@ struct Receiving<R> {
 }
 
 impl<R> Future for Receiving<R> {
-    type Output = Result<Vec<u8>, NetError>;
+    type Output = Result<Vec<u8>, Ended>;
 
     fn poll(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
         let shared = self.door.clone();
@@ -289,7 +288,7 @@ impl<R> Future for Receiving<R> {
             .get(&self.caller)
             .map(|call| (call.sent.len(), call.caller_closed))
         else {
-            return Poll::Ready(Err(NetError::Closed));
+            return Poll::Ready(Err(Ended::Closed));
         };
         if waiting > 0 {
             let piece = door.pieces.choose(LARGEST_PIECE).saturating_add(1).min(waiting);
@@ -305,7 +304,7 @@ impl<R> Future for Receiving<R> {
             return Poll::Ready(Ok(Vec::new()));
         }
         if now >= until {
-            return Poll::Ready(Err(NetError::TimedOut));
+            return Poll::Ready(Err(Ended::TimedOut));
         }
         Poll::Pending
     }
