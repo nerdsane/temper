@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A person writes a vault key over real HTTP: the real temper-serve, on a real bucket, keeping the key table and the
 # vault's sealed values on a store of its own over the kernel's one client. Bucket, store and node are separate
-# processes. A write takes its version by compare-and-set, an agent and the platform's route are kept out, and the value
+# processes. A write takes its version by compare-and-set, an agent, the platform's route and another tenant's person are
+# kept out, a handle no key can have is the route's no_such and no undeclared route, and the value
 # is in no file the run left and no line the node said, in plain text, hex or base64. No fault runs here, and the
 # simulator is where the faults are (scenarios/door/vault). Exit 1 means a promise is broken, and exit 2 that this could
 # not run.
@@ -10,6 +11,12 @@
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
 # reads = ["crate:temper-serve", "tools/first-run", "version:python3", ".cargo"]
 set -u
+# Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
+# directory when the runner names one, so no other check's build of these crates with other features replaces
+# what this one links or runs.
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
 image=chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
 root=$(pwd)
 command -v docker >/dev/null || { echo "vault-runs: no docker here, so this can't run"; exit 2; }
@@ -43,6 +50,8 @@ printf '%s\nk1\n%s\n%s\n' "$operator" "$ox" "$oy" >"$keys/operator-issuer"
 $token sign "$keys/operator.pem" k1 "$operator" platform operator >"$keys/platform.token"
 $token sign "$keys/site.pem" k1 "$site" records subject-ann >"$keys/ann.token"
 $token sign "$keys/site.pem" k1 "$site" records subject-ann first-run-agent >"$keys/agent.token"
+# A person of another tenant, which the same site signs in under another audience.
+$token sign "$keys/site.pem" k1 "$site" elsewhere subject-bea >"$keys/bea.token"
 (umask 077; "$root/tools/first-run/node-keys.sh" "$keys")
 
 port=$((20000 + RANDOM % 20000)) store_port=$((40000 + RANDOM % 10000)) node_port=$((50000 + RANDOM % 10000))
@@ -105,6 +114,11 @@ expect 200 "a new tenant"
 tenant=$(said tenant)
 call platform "/tenants/$tenant/issuers" "$(body "{\"issuer\":\"$site\",\"audience\":\"records\",\"keys\":[{\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"$sx\",\"y\":\"$sy\"}],\"signs_people_in\":true,\"manages_apps\":true}")"
 expect 200 "a binding"
+call platform /tenants "$(body '{}')"
+expect 200 "another tenant"
+other=$(said tenant)
+call platform "/tenants/$other/issuers" "$(body "{\"issuer\":\"$site\",\"audience\":\"elsewhere\",\"keys\":[{\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"$sx\",\"y\":\"$sy\"}],\"signs_people_in\":true}")"
+expect 200 "another tenant's binding"
 call ann /apps "$(body '{"readable_name":"notes"}')"
 expect 200 "a new app"
 app=$(said app)
@@ -126,6 +140,11 @@ call platform "/apps/$app/vault/api_token" "$work/out/value" "x-temper-vault-ver
 expect 403 "the platform's write by a person's route"
 call ann "/apps/$app/vault/api_token" "$work/out/value"
 expect 400 "a write that compares against nothing"
+call bea "/apps/$app/vault/api_token" "$work/out/value" "x-temper-vault-version: $version"
+expect 404 "another tenant's person's write"
+call ann "/apps/$app/vault/%7Bhandle%7D" "$work/out/value" "x-temper-vault-version: 0"
+expect 404 "a write of a handle no key can have"
+[ "$(said code)" = no_such ] || wrong "a handle no key can have is $(said code), and the route's no_such"
 call ann "/apps/$app/vault/api_token" "$work/out/value" "x-temper-vault-version: $version"
 expect 200 "a person's write at the version it read"
 call ann "/apps/$app/vault/of_ann" "$work/out/value" "x-temper-vault-version: 0" "x-temper-vault-user: user-ann"

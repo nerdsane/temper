@@ -507,7 +507,7 @@ proof fn ends_go_on(ends: Ends, bytes: Seq<u8>, at: int, later: int)
 @*/
 
 /// Is this byte from one to the other? Counted from the first, a byte before it comes out past any that are.
-fn in_range(byte: u8, from: u8, to: u8) -> bool /*@ named holds @*/
+pub(crate) fn in_range(byte: u8, from: u8, to: u8) -> bool /*@ named holds @*/
 /*@
     requires
         from <= to,

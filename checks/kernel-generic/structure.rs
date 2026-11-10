@@ -140,7 +140,7 @@ const NO_EVOLUTION: [Said; 18] = [
 ];
 
 /// Crates that read words of a language or a wire, none an app chose, each with what it reads.
-const READS_ITS_OWN_WORDS: [(&str, &str); 10] = [
+const READS_ITS_OWN_WORDS: [(&str, &str); 11] = [
     ("temper-quint-parser", "the words of the Quint it parses"),
     ("temper-quint", "the library's forms and operators, by the words its skin defines"),
     ("temper-admission", "what its solvers and tools print, and its own command line"),
@@ -150,6 +150,7 @@ const READS_ITS_OWN_WORDS: [(&str, &str); 10] = [
     ("temper-api", "the words of HTTP and the OData subset"),
     ("temper-policy", "the words of Cedar"),
     ("temper-wasm", "the names a module's interface defines"),
+    ("temper-module-engine", "the names of what a module may import"),
     ("temper-serve", "its own command line and settings"),
 ];
 

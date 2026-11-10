@@ -18,6 +18,7 @@ use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::kinds::App;
+use temper_ir::kinds::policy::Grantable;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, POLICY_WORK, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
@@ -955,6 +956,12 @@ impl<N: MakesMachine> World<N> {
         }
     }
 
+    /// From here on the API finds what a bundle it was not started with lowers to here, as `temper-serve` finds a version
+    /// deployed while it ran in admission's store.
+    pub fn api_finds_others_in(&mut self, finds: Box<dyn temper_api::FindsBundles>) {
+        self.shell.api.find_others_in(finds);
+    }
+
     /// From here on the API holds what this bundle lowers to, as a node's program holds what the verdict it serves holds.
     pub fn api_holds(&mut self, bundle: &str) {
         self.shell
@@ -1017,14 +1024,17 @@ impl<N: MakesMachine> World<N> {
     /// until the evolution check lands, so this asks the actor as the route would. Its answer needs a barrier across this
     /// run's nodes, which waits on `cluster-and-barrier`, so a script goes on from here by starting every node again, and
     /// each start reads the pointer. The verdict is what admission's tools wrote of it, made beforehand and read as a store
-    /// holds it.
+    /// holds it. Only an owner may deploy (S-POLICY-09), so it asks as the app's owner, the one its control actor's grants
+    /// name: the person who made it.
     pub fn deploys_the_later_version(&mut self, actors: &str) -> Result<(), Stop> {
         let control = format!("{actors}{CONTROL_ACTOR}");
-        let person = Principal::verified(
-            CallerKind::Person,
-            OpaqueId::new("the-deployer".to_owned()),
-            Some(OpaqueId::new("the-deployer".to_owned())),
-        );
+        let ControlReply::Grants { grants, .. } = self.of_control(&control, &ControlRequest::Grants)? else {
+            return Err("the app's control actor did not say its grants".into());
+        };
+        let Some(owner) = grants.into_iter().find(|one| one.gives == Grantable::Ownership) else {
+            return Err("the app's control actor names no owner".into());
+        };
+        let person = Principal::verified(CallerKind::Person, owner.holder.clone(), Some(owner.holder));
         let versions = THIS_RELEASE;
         let propose = ControlRequest::Propose {
             bundle: later_hash(),
