@@ -556,6 +556,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-quint-parser/src/parser.rs`.
 - **Fixed:** in the push that adds this line. Each form that holds more expressions is read by a function of its own (`block`, `if_chain`, `match_expression`, `parenthesized`, `braced`, `list`, `named`), each proved to end and keep to its depth as `primary` was. At opt-level 0 `primary`'s frame is 4,008 bytes and a nesting of `f(...)` about 17 KB, and none of the deep inputs overflows 2 MiB at opt-level 0 or 1.
 
+## 109. A conflict named the record holding a value to a caller who may read the record but not the value's fields
+
+- **Scenario:** `a_conflict_names_the_child_that_holds_a_value`, seeds 0 to 3 at fe41b492f, told `409 {"code":"key_held","key":"by_sku","by":"o1.l1",...}` by a reviewer program that may read a line's status and not its sku.
+- **Found at:** f9dc801c9 (the child-id work, `work/wire-reads`), where a conflict began asking the claiming actor who holds the value. Seen by reading the code for 49-read-door, which has been red since 7054a6f68 on `commit::run_who_holds` calling `ActorRecords::ids_of`.
+- **Wrong:** `run_who_holds` compared every stored record of the type with the value's slot before the door decided anything, then minted the whole record for the caller. A caller the door lets read a line's status but not its sku was still told which line holds a sku, and so what that line's sku is. It also found the record by scanning the actor's fold, which only `others_of_type` may do.
+- **Where:** our code: `run_who_holds` in `crates/temper-kernel/src/commit.rs`, and the claim's bookkeeping in `crates/temper-kernel/src/claims.rs`.
+- **Fixed:** this push. A claim carries the record it is for, and the registry actor keeps that record's id with the claim, the one record S-COMMIT-04 holds the value to. A conflict asks the registry actor which record holds the value now (`WhoClaimed`), then asks that record's actor about it alone. That actor compares only what `AuthorizedRead::fields()` lets the caller read. A taken answer and every scenario's text stay as they were, and 49-read-door is unchanged.
+
 # Part 2: bugs in the DST harness itself
 
 ## 103. A scenario of the API's routes fills no `{handle}`, so it has failed since the vault's route was listed
