@@ -9,8 +9,10 @@ module messaging_placement {
   pure val NODES = Set(1, 2, 3)
   pure val ACTORS = Set(1, 2)
   pure val MSGS = Set(1, 2, 3)
-  pure def senderOf(m: int): int = if (m == 2) 2 else 1
-  pure def actorOf(m: int): int = if (m == 3) 2 else 1
+  // Message 4 and actor 3 are only for bounds that need two nodes full at once. Each full node needs a running actor of its own, and
+  // the message being refused needs another.
+  pure def senderOf(m: int): int = if (m == 2 or m == 4) 2 else 1
+  pure def actorOf(m: int): int = if (m == 3) 2 else if (m == 4) 3 else 1
   pure val LOADED_LIMIT = 1
   pure val REFUSAL_LIMIT = 3
   pure val RETRY_LIMIT = 2
@@ -21,16 +23,17 @@ module messaging_placement {
   // at: the node of the latest attempt. passes: attempts on a node other than the one before.
   // proofs: refusals and failed opens. drained: a refusal from a node shutting down arrived.
   // flaggedWithRoom: this send asked for the wait while a lease showed room.
+  // full: the nodes that refused this send for lack of room. backToRefused: it was placed on one of them while another showed room.
   type Msg = { st: str, hasCaller: bool, target: int, at: int, refusals: int, retries: int, mayWait: bool,
     outcome: str, why: str, to: int, ran: int, passes: int, proofs: int, failedAt: int, drained: bool,
-    flaggedWithRoom: bool, sawFull: bool }
+    flaggedWithRoom: bool, sawFull: bool, full: Set[int], backToRefused: bool }
   type Node = { up: bool, live: bool, draining: bool, count: int, shown: int, holds: Set[int] }
   type State = { msgs: int -> Msg, nodes: int -> Node, owner: int -> int, epoch: int -> int, faults: bool, mut: str }
   var s: State
 
   pure val noMsg: Msg = { st: "idle", hasCaller: true, target: 0, at: 0, refusals: 0, retries: 0, mayWait: false,
     outcome: "none", why: "", to: 0, ran: 0, passes: 0, proofs: 0, failedAt: 0, drained: false,
-    flaggedWithRoom: false, sawFull: false }
+    flaggedWithRoom: false, sawFull: false, full: Set(), backToRefused: false }
   pure val freshNode: Node = { up: true, live: true, draining: false, count: 0, shown: 0, holds: Set() }
   pure val initial: State = { msgs: MSGS.mapBy(_ => noMsg), nodes: NODES.mapBy(_ => freshNode),
     owner: ACTORS.mapBy(_ => 0), epoch: ACTORS.mapBy(_ => 0), faults: true, mut: "NONE" }
@@ -42,6 +45,8 @@ module messaging_placement {
   action init_IGNORE_FULL_FLAG = s' = { ...initial, mut: "IGNORE_FULL_FLAG" }
   action init_WAIT_FIRST = s' = { ...initial, mut: "WAIT_FIRST" }
   action init_STOP_KEEPS_SENDS = s' = { ...initial, mut: "STOP_KEEPS_SENDS" }
+  action init_PICK_LAST_ONLY = s' = { ...initial, mut: "PICK_LAST_ONLY" }
+  action init_DRAIN_STAYS_HERE = s' = { ...initial, mut: "DRAIN_STAYS_HERE" }
 
   def g(m) = s.msgs.get(m)
   def nd(n) = s.nodes.get(n)
@@ -96,12 +101,29 @@ module messaging_placement {
   pure def waitOrEnd(y: Msg, mut: str): Msg =
     if (y.retries >= RETRY_LIMIT and mut != "DRAIN_NO_BUDGET") neverRan(y)
     else { ...y, st: "backoff", retries: y.retries + 1, failedAt: 0 }
+  // This node refused the send as shutting down, and nothing names this node, so it has no handoff left to wait for.
+  def refusedByOwnDrain(m) = g(m).at == senderOf(m) and g(m).why == "shutdown" and s.owner.get(actorOf(m)) != senderOf(m)
+    and named(m) == senderOf(m)
+  def leavesNow(m) = refusedByOwnDrain(m) and s.mut != "DRAIN_STAYS_HERE"
   action lookup(m) = { val y = g(m) val t = named(m)
-    all { y.st == "resolve",
+    all { y.st == "resolve", not(leavesNow(m)),
       if (y.failedAt != 0 and t == y.failedAt) {
         if (y.hasCaller and s.mut != "DRAIN_HOLDS_CALLER") s' = setMsg(s, m, neverRan(y))
         else s' = setMsg(s, m, waitOrEnd({ ...y, target: t }, s.mut))
       } else s' = setMsg(s, m, { ...y, st: "open", target: t, failedAt: 0 }) } }
+  // The lookup found the actor free, so the sender goes to the other node showing the most room, skipping every node that refused
+  // this send for lack of room, or lets the message wait on any other live node if none is left. That node may refuse in its turn.
+  // With no such node, or after a failed open, the send draws on its budget.
+  action lookupLeaves(m, p) = { val y = g(m)
+    val others = NODES.filter(q => q != senderOf(m) and nd(q).live)
+    val skipped = if (s.mut == "PICK_LAST_ONLY") Set() else y.full
+    val shown = others.filter(q => not(skipped.contains(q)) and showsRoom(q))
+    val fewest = shown.fold(99, (b, q) => if (nd(q).shown < b) nd(q).shown else b)
+    all { y.st == "resolve", leavesNow(m),
+      if (others.size() == 0 or y.failedAt != 0) s' = setMsg(s, m, waitOrEnd(y, s.mut))
+      else if (shown.size() > 0) all { shown.contains(p), nd(p).shown == fewest,
+        s' = setMsg(s, m, { ...y, st: "open", target: p, backToRefused: y.backToRefused or y.full.contains(p) }) }
+      else all { others.contains(p), s' = setMsg(s, m, { ...y, st: "open", target: p, mayWait: true }) } } }
   action transmit(m) = { val y = g(m)
     all { y.st == "open", nd(y.target).up,
       s' = setMsg(s, m, { ...y, st: "wire", at: y.target,
@@ -155,12 +177,15 @@ module messaging_placement {
   action replyArrive(m) = all { g(m).st == "reply", s' = setMsg(s, m, { ...g(m), st: "done", outcome: "ok" }) }
 
   // ---- What comes back ----
-  // `p` is the node the sender picks when it has to. It reads every lease and takes the most room.
+  // `p` is the node the sender picks when it has to. It reads every lease, skips every node that has refused this send for lack of
+  // room, and takes the most room.
   action refusalArrive(m, p) = { val y = g(m)
     val n = y.refusals + 1
-    val shown = NODES.filter(q => q != y.at and showsRoom(q))
+    val full = if (y.why == "capacity") y.full.union(Set(y.at)) else y.full
+    val skipped = if (s.mut == "PICK_LAST_ONLY") Set(y.at) else full.union(Set(y.at))
+    val shown = NODES.filter(q => not(skipped.contains(q)) and showsRoom(q))
     val fewest = shown.fold(99, (b, q) => if (nd(q).shown < b) nd(q).shown else b)
-    val z = { ...y, proofs: y.proofs + 1 }
+    val z = { ...y, proofs: y.proofs + 1, full: full }
     all { y.st == "refused",
       if (y.why == "shutdown") {
         val w = { ...z, drained: true }
@@ -172,7 +197,8 @@ module messaging_placement {
       else if (y.mayWait) s' = setMsg(s, m, neverRan({ ...z, refusals: n }))
       else if (shown.size() > 0 and s.mut != "WAIT_FIRST")
         all { shown.contains(p), nd(p).shown == fewest,
-          s' = setMsg(s, m, { ...z, st: "open", target: p, refusals: n, sawFull: true }) }
+          s' = setMsg(s, m, { ...z, st: "open", target: p, refusals: n, sawFull: true,
+            backToRefused: y.backToRefused or full.contains(p) }) }
       else all { nd(p).up,
         s' = setMsg(s, m, { ...z, st: "open", target: p, refusals: n, mayWait: true, sawFull: true,
           flaggedWithRoom: y.flaggedWithRoom or shown.size() > 0 }) } } }
@@ -180,7 +206,7 @@ module messaging_placement {
   action sendStep = { nondet m = MSGS.oneOf() nondet w = Bool.oneOf() send(m, w) }
   action messageStep = { nondet m = MSGS.oneOf()
     any { lookup(m), transmit(m), openFail(m), backoffEnd(m), arrive(m), roomFreed(m), roomOut(m), finish(m), replyArrive(m) } }
-  action choiceStep = { nondet m = MSGS.oneOf() nondet p = NODES.oneOf() any { refusalArrive(m, p), passEarly(m, p) } }
+  action choiceStep = { nondet m = MSGS.oneOf() nondet p = NODES.oneOf() any { refusalArrive(m, p), passEarly(m, p), lookupLeaves(m, p) } }
   action nodeStep = { nondet n = NODES.oneOf() any { crash(n), expire(n), restart(n), drain(n), drainFinish(n), publish(n) } }
   action idleStep = { nondet n = NODES.oneOf() nondet a = ACTORS.oneOf() closeIdle(n, a) }
   action step = any { sendStep, messageStep, choiceStep, nodeStep, idleStep, stopFaults }
@@ -199,7 +225,7 @@ module messaging_placement {
     nondet choice = 0.to(19).oneOf()
     if (choice == 0) any { crash(n), drain(n), restart(n), stopFaults, s' = s }
     else if (choice <= 4) any { publish(n), closeIdle(n, a), expire(n), drainFinish(n), roomOut(m), openFail(m), passEarly(m, p), s' = s }
-    else any { send(m, w), lookup(m), transmit(m), backoffEnd(m), arrive(m), roomFreed(m), finish(m), replyArrive(m), refusalArrive(m, p), s' = s }
+    else any { send(m, w), lookup(m), lookupLeaves(m, p), transmit(m), backoffEnd(m), arrive(m), roomFreed(m), finish(m), replyArrive(m), refusalArrive(m, p), s' = s }
   }
 
   // ---- Properties ----
@@ -218,8 +244,13 @@ module messaging_placement {
   val neverRanMeansNotRun = MSGS.forall(m => g(m).outcome != "neverRan" or g(m).ran == 0)
   // A send that started on a node has ended by the time that node has stopped, because nothing is left to end it.
   val stopEndsSends = MSGS.forall(m => nd(senderOf(m)).up or g(m).st == "idle" or g(m).st == "done")
+  // A send is placed only on a node that has not refused it for lack of room, so a refusal is never spent twice on one full node.
+  val refusedNodesSkipped = MSGS.forall(m => not(g(m).backToRefused))
+  // A send its own stopping node refused does not go back there once nothing names that node. Going back is all it did before,
+  // until its budget ended, with other nodes live.
+  val drainedSendLeaves = MSGS.forall(m => not(g(m).st == "open" and g(m).target == senderOf(m) and refusedByOwnDrain(m)))
   val safety = loadedBounded and noPassWithoutProof and drainEnds and waitOnlyWithFlag and waitOnlyWhenAllFull
-    and atMostOnce and neverRanMeansNotRun and stopEndsSends
+    and atMostOnce and neverRanMeansNotRun and stopEndsSends and refusedNodesSkipped and drainedSendLeaves
 
   // With faults stopped, every send that has started ends.
   val allEnded = MSGS.forall(m => g(m).st == "idle" or g(m).st == "done")
@@ -230,6 +261,8 @@ module messaging_placement {
   val witnessWaited = not(MSGS.exists(m => g(m).st == "roomwait"))
   val witnessDrainedCaller = not(MSGS.exists(m => g(m).drained and g(m).hasCaller and g(m).outcome == "neverRan"))
   val witnessDrainedHandlerOk = not(MSGS.exists(m => g(m).drained and not(g(m).hasCaller) and g(m).outcome == "ok"))
+  // A handler's message left its own stopping node and ran on another.
+  val witnessLeftOwnDrain = not(MSGS.exists(m => g(m).outcome == "ok" and g(m).drained and g(m).at != senderOf(m) and nd(senderOf(m)).draining))
   val witnessDrainedHandlerOut = not(MSGS.exists(m => g(m).drained and not(g(m).hasCaller) and g(m).outcome == "neverRan"))
   // A sender chose a node from its lease, and that node refused for lack of room.
   val witnessStaleLease = not(MSGS.exists(m => g(m).sawFull and g(m).st == "refused" and g(m).why == "capacity"))

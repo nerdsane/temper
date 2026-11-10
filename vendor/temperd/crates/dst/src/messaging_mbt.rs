@@ -211,8 +211,9 @@ impl World {
                 Effect::Finish { call, result } => {
                     self.finished.insert(call, result);
                 }
-                Effect::Wake { .. } | Effect::WakeNotSent { .. } => {
-                    return Err("the model has no timers, so no wake".into());
+                // Model 1 has no wake kind, as the plan says. The Rust tests check the join.
+                Effect::Wake { .. } | Effect::WakeEnded { .. } | Effect::WakeNotSent { .. } => {
+                    return Err("this model sends no wakes".into());
                 }
             }
         }
@@ -235,6 +236,7 @@ impl World {
                 keys: NODES.iter().map(|n| lease_key(*n)).collect(),
                 next: None,
             },
+            Operation::Delete { .. } => Response::Deleted,
             Operation::Get { key } if *key == owner_key(ACTOR) => {
                 if s.owner == 0 && s.epoch == 0 {
                     return Response::Missing;
@@ -264,6 +266,7 @@ impl World {
                     holder: self.process(of),
                     revoked: false,
                     revision: 1,
+                    actor_types: vec![],
                     expires_ms: if live {
                         self.now.wall_ms + 10_000
                     } else {
@@ -275,9 +278,7 @@ impl World {
                     serde_json::to_vec(&lease).unwrap_or_default(),
                 )
             }
-            Operation::Put { .. } | Operation::Delete { .. } => {
-                Response::Failed("the core wrote through a read".into())
-            }
+            Operation::Put { .. } => Response::Failed("the core wrote through a read".into()),
         }
     }
     fn is_pick(&self, request: &temperd_ownership::Request) -> bool {
