@@ -556,7 +556,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-quint-parser/src/parser.rs`.
 - **Fixed:** in the push that adds this line. Each form that holds more expressions is read by a function of its own (`block`, `if_chain`, `match_expression`, `parenthesized`, `braced`, `list`, `named`), each proved to end and keep to its depth as `primary` was. At opt-level 0 `primary`'s frame is 4,008 bytes and a nesting of `f(...)` about 17 KB, and none of the deep inputs overflows 2 MiB at opt-level 0 or 1.
 
-## 108. A conflict named the record holding a value to a caller who may read the record but not the value's fields
+## 109. A conflict named the record holding a value to a caller who may read the record but not the value's fields
 
 - **Scenario:** `a_conflict_names_the_child_that_holds_a_value`, seeds 0 to 3 at fe41b492f, told `409 {"code":"key_held","key":"by_sku","by":"o1.l1",...}` by a reviewer program that may read a line's status and not its sku.
 - **Found at:** f9dc801c9 (the child-id work, `work/wire-reads`), where a conflict began asking the claiming actor who holds the value. Seen by reading the code for 49-read-door, which has been red since 7054a6f68 on `commit::run_who_holds` calling `ActorRecords::ids_of`.
