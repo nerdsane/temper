@@ -40,3 +40,21 @@ scenario=a_refusal_says_nothing_its_caller_may_not_read seed=2 commit=6df174e282
 scenario=an_ask_files_one_decision seed=0 commit=6df174e282dc964becaf86705c4024ef05aafa40 assertion=transition 118: carol may not Hold t00000000000000000000000000000007-a00000000000000000000000000000001-t1, and was not told a refusal
 scenario=an_ask_files_one_decision seed=1 commit=6df174e282dc964becaf86705c4024ef05aafa40 assertion=transition 118: carol may not Hold t00000000000000000000000000000007-a00000000000000000000000000000001-t1, and was not told a refusal
 scenario=an_ask_files_one_decision seed=2 commit=6df174e282dc964becaf86705c4024ef05aafa40 assertion=transition 120: carol may not Hold t00000000000000000000000000000007-a00000000000000000000000000000001-t1, and was not told a refusal
+
+The lines above, at 6df174e2, were taken before the scenarios were laid out as rustfmt lays them, and before `Script::under_faults` failed a run in which no refusal it holds was answered. So the red was taken once more at the commit below, on the files as they stand, with the same unfinished kernel:
+
+scenario=a_forbid_names_its_statement seed=0 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 46: bob moving Open on t1 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_forbid_names_its_statement seed=1 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 46: bob moving Open on t1 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_forbid_names_its_statement seed=2 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 46: bob moving Open on t1 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=no_statement_says_who_would_pass seed=0 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 46: bob moving Open on t763 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=no_statement_says_who_would_pass seed=1 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 46: bob moving Open on t921 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=no_statement_says_who_would_pass seed=2 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 46: bob moving Open on t263 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_state_and_a_guard_say_what_would_pass seed=0 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 46: bob moving Open on t496 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_state_and_a_guard_say_what_would_pass seed=1 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 46: bob moving Open on t369 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_state_and_a_guard_say_what_would_pass seed=2 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 46: bob moving Open on t37 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_refusal_says_nothing_its_caller_may_not_read seed=0 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 76: bob moving Open on t0 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_refusal_says_nothing_its_caller_may_not_read seed=1 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 76: bob moving Open on t0 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=a_refusal_says_nothing_its_caller_may_not_read seed=2 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 78: bob moving Open on t0 must apply, and it answered Some(Refused { reason: NoKey })
+scenario=an_ask_files_one_decision seed=0 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 118: carol may not Hold t00000000000000000000000000000007-a00000000000000000000000000000001-t1, and was not told a refusal
+scenario=an_ask_files_one_decision seed=1 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 118: carol may not Hold t00000000000000000000000000000007-a00000000000000000000000000000001-t1, and was not told a refusal
+scenario=an_ask_files_one_decision seed=2 commit=7847f82ccf170bcc677ab3d2fc90d60eec0e32fa assertion=transition 120: carol may not Hold t00000000000000000000000000000007-a00000000000000000000000000000001-t1, and was not told a refusal
