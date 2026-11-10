@@ -6,11 +6,15 @@
 //! another label (L2-080, L2-081), a `Note` would be refused by a guard, a timer's fire that was refused would
 //! now apply, and a rule is false of a shipped order. Then the actor is rebuilt by the second bundle's machine,
 //! on a new holder after a crash, and on another after a node is lost with its disk. Each time the records read
-//! as they were stored, the log is what it was, row for row, and no label has appeared.
+//! as they were stored, the log is what it was, row for row, and no label has appeared. Then a `Ship` of the shipped
+//! order is refused for its status and writes nothing, since a move is decided on the fold too: a fold that said the
+//! order's status again from the second bundle would read it `Planned`, take the `Ship` and make a second label, where
+//! a read of the log's end need not show it.
 use super::shipping::{both_bundles, name_of};
 use super::truth::{Caller, Run, note, number_of, read, read_of, scripted, status_is, until_it_fires, write};
 use crate::Ending;
 use temper_kernel::commit::{CommitRecord, RefusedFor};
+use temper_kernel::outcome::WriteOutcome;
 use temper_sim::{Failure, Options, Step};
 
 const ORDER: &str = "shipped";
@@ -67,6 +71,33 @@ fn reads_as_stored(
     Ok(())
 }
 
+/// A `Ship` of the shipped order, asked from this node, which this number keys: refused for its status, since the
+/// order is `Shipped` as its commit stored it and `Ship` takes only `Planned`, so the log is as it was, with one label.
+fn ship_is_refused(run: &mut Run<Caller>, node: u64, value: i128) -> Result<(), Failure> {
+    let before = run.log_on(node, ORDER)?;
+    match run.write(node, ORDER, &write("Ship", ORDER, value))? {
+        Some(WriteOutcome::Refused {
+            reason: RefusedFor::WrongStatus,
+            ..
+        }) => {}
+        other => {
+            return run.fail(format!(
+                "on node {node} a Ship of an order its commit stored as Shipped was told {other:?}"
+            ));
+        }
+    }
+    let after = run.log_on(node, ORDER)?;
+    let labels = labels_in(&after);
+    if after != before || labels.len() != 1 {
+        return run.fail(format!(
+            "on node {node} a refused Ship left the log at {} commits from {}, with the labels {labels:?}",
+            after.len(),
+            before.len()
+        ));
+    }
+    Ok(())
+}
+
 fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
     run.committed(1, ORDER, &write("Open", ORDER, 1))?;
     run.committed(1, ORDER, &note(ORDER, 2, "stored"))?;
@@ -87,6 +118,7 @@ fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
     run.deploys_the_second_bundle(1)?;
     let log_before = run.log_on(1, ORDER)?;
     reads_as_stored(run, 1, shipped.position, &closed_log)?;
+    ship_is_refused(run, 1, 21)?;
 
     run.sim.apply(Step::Crash(1), &mut run.checks)?;
     run.pass(LEASE_PASSED_MS, &[2, 3])?;
@@ -95,6 +127,7 @@ fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
     if log_after != log_before {
         return run.fail("a new holder's log of the shipped order is not what its commits stored");
     }
+    ship_is_refused(run, 2, 22)?;
 
     run.sim.apply(Step::LoseNode(2), &mut run.checks)?;
     run.pass(LEASE_PASSED_MS, &[3])?;
@@ -103,6 +136,7 @@ fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
     if log_after != log_before {
         return run.fail("after a node was lost with its disk, the log of the shipped order is not what it was");
     }
+    ship_is_refused(run, 3, 23)?;
     // Only the second bundle declares this move, so what read all that above was its machine.
     run.committed(3, CLOSED, &write("UsePriority", CLOSED, 13))?;
     Ok(())
