@@ -229,8 +229,11 @@ fn missing_names(action: &Action, new: &App) -> Vec<Name> {
                 None => named.push(timer.clone()),
                 Some(now) => named.push(now.fires.clone()),
             },
-            FollowOn::ToOtherApp(_) | FollowOn::CancelTimer { .. } | FollowOn::Grant(_) | FollowOn::WhenLeft { .. } => {
-            }
+            FollowOn::ToOtherApp(_)
+            | FollowOn::CancelTimer { .. }
+            | FollowOn::Grant(_)
+            | FollowOn::WhenLeft { .. }
+            | FollowOn::WhenHolds { .. } => {}
         }
     }
     let lacks = |name: &Name| new.action(name).is_none() && new.timer(name).is_none();

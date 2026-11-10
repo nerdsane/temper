@@ -172,6 +172,9 @@ pub enum Problem {
     StatusesBeforeNoFollowOn,
     /// A follow-on's statuses are none, out of their order, or repeated, so they are no one set (S-IR-04).
     StatusesNotOneSet,
+    /// A condition on what a value holds stands before no message to the record that variant's payload names, read by
+    /// a match on that same value with that one arm, so no message if any is its own (S-IR-04, decision 146).
+    HoldsBeforeNoMessage,
     /// A declaration nests past the limit.
     Limit(LimitReached),
 }
@@ -544,6 +547,7 @@ fn follow_on_expressions(follow_on: &FollowOn) -> Vec<&Expr> {
             found.extend(input.values());
         }
         FollowOn::WhenLeft { .. } => {}
+        FollowOn::WhenHolds { of, .. } => found.push(of),
     }
     found
 }
@@ -625,7 +629,8 @@ impl<'a> FormatText<'a> {
                 | FollowOn::OutsideCall { .. }
                 | FollowOn::ModuleCall { .. }
                 | FollowOn::Grant(_)
-                | FollowOn::WhenLeft { .. } => None,
+                | FollowOn::WhenLeft { .. }
+                | FollowOn::WhenHolds { .. } => None,
             };
             let Some((target, input)) = reached else { continue };
             for (key, value) in input {
@@ -913,18 +918,30 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
         for follow_on in &action.follow_ons {
             check_follow_on(app, action, follow_on, &site)?;
         }
-        check_statuses_left(action, record)?;
+        check_conditions(action, record)?;
     }
     Ok(())
 }
 
-/// Each `WhenLeft` names its record's statuses, as one set in their order, and stands right before the follow-on it is
-/// for, which is no `WhenLeft` itself (S-IR-04, S-WORK-01).
-fn check_statuses_left(action: &Action, record: &Record) -> Result<(), LoaderRefusal> {
+/// Each condition on a follow-on stands right before the follow-on it is for, which is no condition itself, so a
+/// follow-on stands under one at most (S-IR-04, S-WORK-01): a `WhenLeft` names its record's statuses, as one set in
+/// their order, and a `WhenHolds` stands before a message whose receiver is the payload of that variant of that same
+/// value, read by a match with that one arm, so the message is read only where the condition holds.
+fn check_conditions(action: &Action, record: &Record) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
     for (at, follow_on) in action.follow_ons.iter().enumerate() {
+        let next = action.follow_ons.get(at.saturating_add(1));
         let statuses = match follow_on {
             FollowOn::WhenLeft { statuses } => statuses,
+            FollowOn::WhenHolds { of, variant } => {
+                refuse_if(
+                    !next.is_some_and(|next| is_a_message_if_any(next, of, variant)),
+                    kind,
+                    &action.name,
+                    Problem::HoldsBeforeNoMessage,
+                )?;
+                continue;
+            }
             FollowOn::Intent { .. }
             | FollowOn::Message { .. }
             | FollowOn::ToOtherApp(_)
@@ -935,9 +952,8 @@ fn check_statuses_left(action: &Action, record: &Record) -> Result<(), LoaderRef
             | FollowOn::Grant(_)
             | FollowOn::Make { .. } => continue,
         };
-        let next = action.follow_ons.get(at.saturating_add(1));
         refuse_if(
-            next.is_none_or(|next| matches!(next, FollowOn::WhenLeft { .. })),
+            next.is_none_or(|next| matches!(next, FollowOn::WhenLeft { .. } | FollowOn::WhenHolds { .. })),
             kind,
             &action.name,
             Problem::StatusesBeforeNoFollowOn,
@@ -954,6 +970,23 @@ fn check_statuses_left(action: &Action, record: &Record) -> Result<(), LoaderRef
         }
     }
     Ok(())
+}
+
+/// Whether this follow-on is a message to the record the payload of this variant of this value names: its receiver
+/// a match on that same value with one arm, of that variant, giving what it binds.
+fn is_a_message_if_any(follow_on: &FollowOn, of: &Expr, variant: &Name) -> bool {
+    let FollowOn::Message {
+        to: Expr::Match { on, arms },
+        ..
+    } = follow_on
+    else {
+        return false;
+    };
+    let [arm] = arms.as_slice() else {
+        return false;
+    };
+    let gives_what_it_binds = arm.bound.as_ref().is_some_and(|bound| arm.body == Expr::Bound(bound.clone()));
+    **on == *of && arm.variant == *variant && gives_what_it_binds
 }
 
 fn check_sources(action: &Action, record: &Record) -> Result<(), LoaderRefusal> {
@@ -1239,8 +1272,8 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
             check_action_input(app, action, target, input)?;
             check_paths(app, action, paths)?;
         }
-        // Its statuses are the action's to check, with the follow-on they are for.
-        FollowOn::WhenLeft { .. } => {}
+        // A condition is the action's to check, with the follow-on it is for, and what it reads is checked below.
+        FollowOn::WhenLeft { .. } | FollowOn::WhenHolds { .. } => {}
     }
     for expr in follow_on_expressions(follow_on) {
         site.check(expr)?;

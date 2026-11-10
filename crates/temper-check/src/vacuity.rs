@@ -20,11 +20,12 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, Sources, Target};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::values::Name;
 use temper_step::explore::{ExploreStep, RuleFacts, RuleKind};
+use temper_step::interpret::follow_on_exprs;
 
 use crate::explorer::Budget;
 use crate::explorer::bounds::instance_for;
@@ -318,51 +319,6 @@ impl ExprReads {
             }
         }
         reads
-    }
-}
-
-/// The expression that picks a target's record, if it names one.
-fn target_exprs(on: &Target) -> Vec<&Expr> {
-    match on {
-        Target::This => Vec::new(),
-        Target::Child { id, .. } => Vec::from([id]),
-    }
-}
-
-/// Every expression a follow-on of a move holds.
-fn follow_on_exprs(follow_on: &FollowOn) -> Vec<&Expr> {
-    let target = target_exprs;
-    match follow_on {
-        FollowOn::Intent { on, input, .. } => {
-            let mut all = target(on);
-            all.extend(input.iter().map(|(_, value)| value));
-            all
-        }
-        FollowOn::Message { to, input, .. } => {
-            let mut all = Vec::from([to]);
-            all.extend(input.iter().map(|(_, value)| value));
-            all
-        }
-        FollowOn::ToOtherApp(message) => {
-            let mut all: Vec<&Expr> = message.foreign_id.iter().collect();
-            all.extend(message.input.iter().map(|(_, value)| value));
-            all
-        }
-        FollowOn::ArmTimer { input, .. } => input.iter().map(|(_, value)| value).collect(),
-        FollowOn::CancelTimer { .. } => Vec::new(),
-        FollowOn::OutsideCall { request, .. } => Vec::from([request]),
-        FollowOn::ModuleCall { input, .. } => Vec::from([input]),
-        FollowOn::Grant(change) => {
-            let mut all = Vec::from([&change.holder]);
-            all.extend(change.scope.iter().chain(&change.expiry).chain(&change.budget));
-            all
-        }
-        FollowOn::Make { id, input, .. } => {
-            let mut all = Vec::from([id]);
-            all.extend(input.iter().map(|(_, value)| value));
-            all
-        }
-        FollowOn::WhenLeft { .. } => Vec::new(),
     }
 }
 

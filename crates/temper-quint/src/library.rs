@@ -232,11 +232,13 @@ module temper {
   /// `a` is this record's move values, `m` the values naming another record's or app's actions, `q` what it asks.
   /// A make names a root record type by its wire name, the new record's id as text from the sender's fields, input or
   /// time, and that type's initial action as `msg`. Made if missing, a record that is there already is left as it is,
-  /// and the sender goes on by its applied path. One id may name a record of each type.
+  /// and the sender goes on by its applied path. One id may name a record of each type. A message if any goes only
+  /// while `to` holds an id, read on the records before the move, to the record it names; with none it goes nowhere.
   type Follow[a, m, q] =
     | Intent(a)
     | IntentOnChild({ child: Id, msg: m })
     | SendToRecord({ to: Id, msg: m, paths: Paths })
+    | SendToRecordIfAny({ to: Opt[Id], msg: m, paths: Paths })
     | SendToApp({ alias: str, msg: m, foreign_id: Opt[ForeignId], paths: Paths })
     | ArmTimer({ timer: str, input: a })
     | CancelTimer(str)

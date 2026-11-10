@@ -344,8 +344,10 @@ fn refused(one: &Move, refusal: Refusal) -> StepOutcome /*@ named outcome @*/
 
 /*@
 /// What a move that happened left, as its action declares: every follow-on, in order and no other, but one after a
-/// `WhenLeft` naming no status the move left its record in, so no timer of a move is lost on its way to the commit
-/// (S-COMMIT-01, S-WORK-01, S-WORK-08). Leaving one out so is decision 146's item 16, which Sesh approved.
+/// `WhenLeft` naming no status the move left its record in, and one after a `WhenHolds` whose expression held no
+/// such variant, so no timer of a move is lost on its way to the commit (S-COMMIT-01, S-WORK-01, S-WORK-08). Leaving
+/// one out on the status left is decision 146's item 16, which Sesh approved; leaving a message out while the
+/// optional id it goes to holds none is decision 146 too, and no words of Sesh's name it.
 pub open spec fn leaves_what_it_declares(action: Action, planned: Seq<Planned<Value>>) -> bool {
     plans_in_order(action.follow_ons@, planned)
 }
