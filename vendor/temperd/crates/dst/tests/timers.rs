@@ -692,10 +692,7 @@ fn a_deadline_that_passes_while_other_work_runs_is_a_wakeup_at_once() {
     let deadline = c.elapsed_ms() + 5_000;
     send(&mut c, 1, A, 1, vec![set_timer("t", deadline, 0, 11)]).unwrap();
     settle(&mut c).unwrap();
-    assert_eq!(
-        c.engine(1).unwrap().timers().earliest_ms(A),
-        Some(deadline)
-    );
+    assert_eq!(c.engine(1).unwrap().timers().earliest_ms(A), Some(deadline));
     let until_a_second_before = deadline - 1_000 - c.elapsed_ms();
     pass(&mut c, until_a_second_before).unwrap();
     c.step(Step::Advance(990)).unwrap();
