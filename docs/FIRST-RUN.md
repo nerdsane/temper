@@ -73,7 +73,7 @@ By name, with the lines above in. Findings that name no file of this work are li
 ## Again, by hand
 
 ```bash
-cargo build -p temper-serve -p temper-admission
+cargo build -p temper-serve -p temper-admission -p temper-sim
 docker run -d --name temper-first-run-s3 --user "$(id -u):$(id -g)" -p 127.0.0.1:18333:8333 \
   -v "$data:/data" -v "$secrets/s3.json:/s3.json:ro" docker.io/chrislusf/seaweedfs:latest \
   server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 -volume.max=200 -master.volumeSizeLimitMB=128

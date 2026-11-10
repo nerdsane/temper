@@ -46,17 +46,34 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, String> {
     let step = AppOnTheStep::new(app.clone());
     let enabling = actions_never_enabled(&step, &Budget::CALIBRATED, &moves);
     if let Some(never) = enabling.never_enabled.first() {
+        let action = app.actions.get(never.at).map_or("", |action| action.name.as_str());
         return Err(format!(
-            "action {} has no enabling state within the explorer's bounds, and no witness was given: {}",
-            never.action,
+            "action {action} has no enabling state within the explorer's bounds, and no witness was given: {}",
             never.search.join("; ")
         ));
     }
-    let mut lines = vec![format!(
-        "vacuity: each of {} rules reads what some move writes, and each of {} actions is enabled",
-        app.rules.len(),
-        app.actions.len()
-    )];
+    let action_of = |at: usize| app.actions.get(at).map_or("", |action| action.name.as_str());
+    let mut lines = if enabling.not_shown.is_empty() {
+        vec![format!(
+            "vacuity: each of {} rules reads what some move writes, and each of {} actions is enabled",
+            app.rules.len(),
+            app.actions.len()
+        )]
+    } else {
+        vec![format!(
+            "vacuity: each of {} rules reads what some move writes; of {} actions, {} were not shown enabled or dead",
+            app.rules.len(),
+            app.actions.len(),
+            enabling.not_shown.len()
+        )]
+    };
+    for not_shown in &enabling.not_shown {
+        lines.push(format!(
+            "vacuity: vacuity not shown for {}: its search stopped at its budget: {}",
+            action_of(not_shown.at),
+            not_shown.search.first().map_or("", String::as_str)
+        ));
+    }
     lines.extend(enabling.searched.iter().map(|search| format!("vacuity: {search}")));
     Ok(lines)
 }
