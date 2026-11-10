@@ -58,6 +58,20 @@ The shortest runs:
 - **E-2**, `child-committed-before-its-claim`: the same four steps. The second spawn writes `a.b.x` and then hears value 0 is held, so the conflict leaves a record made, holding a value `a.x` holds, and with no initial action that committed.
 - **E-3**, `get-or-create-on-a-request`: Request((Parent, "a")). A request on a root nobody opened creates it.
 
+## Not run
+
+Any size larger than the lifted bounds above, a chain of parents beyond one, a message to an id nobody made, and anything against code: nothing walks this model against the program.
+
+## Plant round 3 (10 November)
+
+An independent round (`RESULTS-round-3.md`, `plants-round-3.py`) ran 12 plants of its own (and one the author had) at `default`, `small` and `long` on workspace-temper-v2-2. It found five things this model doesn't read. Each comes with a reading that holds with no plant at all three sizes (494, 55 and 1,892 states, the three together) and catches its plant:
+
+- EG3-1: a spawn by a parent nobody opened passes. Reading: `a_child_is_made_only_by_a_parent_that_exists` (1 step).
+- EG3-2: a refused request that moves another record, or a move applied to the group's root and not the record it names, passes. Reading: `a_move_changes_only_the_record_it_names` (2 steps each).
+- EG3-3: a create or spawn onto a held id is no step, so "refused as a typed conflict ... and leaves every record untouched" for an id is never read, and a create that restarts its root passes. Step: the create or spawn offered and refused. Reading: `a_create_onto_a_held_id_leaves_every_record_untouched` (3 steps).
+- EG3-4: no size gives a group two children, so one value given twice inside a group can't happen. A size with a third part holds alone (895 states) and catches it in 3 steps.
+- EG3-5: no message goes to an id nobody made, so S-COMMIT-04's planted defect by the message path can't act. Step: the send, and its landing refused as not found (8,788, 315 and 70,940 states). With it, a landing that makes the record is caught in 2 steps.
+
 ## Plant round 3's findings, closed (models-round4, 10 November)
 
 EG3-1 to EG3-5 are in the model now, and the step `SpawnAs` with its rule `a_spawn_makes_only_its_own_child` (README, "From the third plant round"). Runs on workspace-temper-v2-10 through `run/ws-run` (a run slot), at `work/models-round4` d6d098e0f:
@@ -72,17 +86,3 @@ EG3-1 to EG3-5 are in the model now, and the step `SpawnAs` with its rule `a_spa
 The counts grow with the new steps (a create or spawn onto a held id, a send to an id nobody made) and the part `y`; `SpawnAs` adds none, since its rule refuses every spawn it would add. At `small`, `a_conflict_is_named` is reached now, which it wasn't before. `races`: 7 races, each as required; without `a_spawn_makes_only_its_own_child`, `Open("a")` and `SpawnAs { parent: "a", id: "a.b.x", value: 0 }` break `what_the_step_made_is_reached_by_its_id` in 2 steps.
 
 Plant round 3's plants, rerun by its own harness (its guards and landing re-anchored onto the text EG3-3 and EG3-5 wrote, the same wrong changes): every finding's plant is caught now, at each size: `a-spawn-by-a-parent-nobody-made` by `a_child_is_made_only_by_a_parent_that_exists` (1); `a-refused-request-moves-the-groups-root` and `a-move-lands-on-the-first-record-of-its-actor` by `a_move_changes_only_the_record_it_names` (2); `a-create-onto-an-existing-root-opens-it-afresh` by `a_create_onto_a_held_id_leaves_every_record_untouched` (3); `a-claim-its-own-actor-holds-is-granted-again` by `a_value_is_held_by_one_record` and `a_move_giving_a_held_value_leaves_every_record_untouched` (3), at `small` too now; `a-message-to-an-absent-id-makes-it` by `a_record_exists_only_by_its_initial_action` (2). `a-spawn-onto-an-existing-child-makes-it-again` is caught at `default` and `long` (`a_create_onto_a_held_id_leaves_every_record_untouched`, 3) and still can't act at `small`. The round's two size plants and its plant with the send no longer apply: the model has what they added. This model's own 17 plants (`plants.py`, `spawn-onto-an-existing-id` and `a-message-is-dropped` re-anchored): each as the table above records, at the new counts, `a-message-is-dropped` still not caught, as explained.
-
-## Not run
-
-Any size larger than the lifted bounds above, a chain of parents beyond one, a message to an id nobody made, and anything against code: nothing walks this model against the program.
-
-## Plant round 3 (10 November)
-
-An independent round (`RESULTS-round-3.md`, `plants-round-3.py`) ran 12 plants of its own (and one the author had) at `default`, `small` and `long` on workspace-temper-v2-2. It found five things this model doesn't read. Each comes with a reading that holds with no plant at all three sizes (494, 55 and 1,892 states, the three together) and catches its plant:
-
-- EG3-1: a spawn by a parent nobody opened passes. Reading: `a_child_is_made_only_by_a_parent_that_exists` (1 step).
-- EG3-2: a refused request that moves another record, or a move applied to the group's root and not the record it names, passes. Reading: `a_move_changes_only_the_record_it_names` (2 steps each).
-- EG3-3: a create or spawn onto a held id is no step, so "refused as a typed conflict ... and leaves every record untouched" for an id is never read, and a create that restarts its root passes. Step: the create or spawn offered and refused. Reading: `a_create_onto_a_held_id_leaves_every_record_untouched` (3 steps).
-- EG3-4: no size gives a group two children, so one value given twice inside a group can't happen. A size with a third part holds alone (895 states) and catches it in 3 steps.
-- EG3-5: no message goes to an id nobody made, so S-COMMIT-04's planted defect by the message path can't act. Step: the send, and its landing refused as not found (8,788, 315 and 70,940 states). With it, a landing that makes the record is caught in 2 steps.

@@ -83,6 +83,16 @@ What the new rows show, in words:
 - **`a-move-replies-before-its-write-lands`**, which the round explained as `node-core`'s S-LOG-02, is caught here in 10 steps: a move starts, replies with its write still on its way, and leaves `open`. That is S-LOG-02 for a handler's own reply, and the drain's premise.
 - **`the-node-takes-a-signal-while-an-ask-is-out`**, at both sizes, is still not caught, and should not be: each ask keeps its own `from_before_a_hearing` (`../board`'s F-2 fix), so what was heard wanted is kept, and taking a turn while an ask is out is safe. SPEC asks for no such wait. It is the guard F-2 made unnecessary, as the round said.
 
+## Not run
+
+Three restarts; two restarts at `two-actors`, `two-asks` or `two-deploys`; the ties, which compile `../board`'s source, so nothing walks this model against the code; any plant at `two-asks` but the control.
+
+## Plant round 3 (an independent round)
+
+Twelve plants by an agent that wrote none of this model (`plants-round-3.py`, `RESULTS-round-3.md`), at every size above, on workspace-temper-v2-5. Ten caught. `the-signal-waits-for-the-deploy-to-land` is safe here: a late deploy lands only before a life's control snapshot, and that life's first read of the pointer follows it (S-CLUSTER-02's start). One finding:
+
+**BH-R3-1. An admission's end can be journaled twice.** No property needs `EndAdmission`'s guard against a second end: with it gone and the deploy reading the latest end, a proposal refused and then ended as admitted deploys (10 steps), and every property holds at four sizes (`two-asks` ran out of memory). S-VERIFY-02 (a refused admission ends in a typed outcome), S-VERIFY-08 (final for that proposal), S-WORK-07 (one end). Proposed property: `a_deploy_follows_the_first_end_of_its_proposal`, which holds on this model at every size above and fails on the plant in 10 steps.
+
 ## Plant round 3's miss, closed (models-round4, 10 November)
 
 BH-R3-1's two properties, `a_deploy_follows_the_first_end_of_its_proposal` and `a_proposal_ends_once`, are in the model now (README, "From the third plant round"). Runs on workspace-temper-v2-10 through `run/ws-run` (a run slot), at the sources of `work/models-round4` da94b5b1e:
@@ -98,13 +108,3 @@ BH-R3-1's two properties, `a_deploy_follows_the_first_end_of_its_proposal` and `
 The counts are those before: the properties read the control log and change no step. `races`: 14 races, each as required.
 
 Plant round 3's twelve plants, rerun by its own harness: each caught where it was, and `an-admission-ends-twice-and-the-deploy-reads-the-last` now caught at `default`, `restart`, RESTARTS=2 and `two-from-one-base` by `a_proposal_ends_once` (8) and `a_deploy_follows_the_first_end_of_its_proposal` (10); at `two-asks` the plant ran out of its 8 GB again, as in the round, so no result there. `the-signal-waits-for-the-deploy-to-land` still holds, safe (README). This model's own 27 plants (`plants.py`): each as the table above records, `the-node-takes-a-signal-while-an-ask-is-out` (both sizes) and `b-1-a-restart-drops-an-older-lifes-late-control-entry` still holding, as explained.
-
-## Not run
-
-Three restarts; two restarts at `two-actors`, `two-asks` or `two-deploys`; the ties, which compile `../board`'s source, so nothing walks this model against the code; any plant at `two-asks` but the control.
-
-## Plant round 3 (an independent round)
-
-Twelve plants by an agent that wrote none of this model (`plants-round-3.py`, `RESULTS-round-3.md`), at every size above, on workspace-temper-v2-5. Ten caught. `the-signal-waits-for-the-deploy-to-land` is safe here: a late deploy lands only before a life's control snapshot, and that life's first read of the pointer follows it (S-CLUSTER-02's start). One finding:
-
-**BH-R3-1. An admission's end can be journaled twice.** No property needs `EndAdmission`'s guard against a second end: with it gone and the deploy reading the latest end, a proposal refused and then ended as admitted deploys (10 steps), and every property holds at four sizes (`two-asks` ran out of memory). S-VERIFY-02 (a refused admission ends in a typed outcome), S-VERIFY-08 (final for that proposal), S-WORK-07 (one end). Proposed property: `a_deploy_follows_the_first_end_of_its_proposal`, which holds on this model at every size above and fails on the plant in 10 steps.

@@ -69,6 +69,19 @@ The three new catches, each a shortest run:
 
 `readmission-keeps-the-old-verdict` at `default` is explained, and is right to hold there: at `default` both verifiers' steps pass bundle 0 and refuse bundle 1, so a re-admission's verdict under the new verifier is the first verdict, and keeping it changes nothing. The same plant at `new-verifier-refuses`, the row above it, is caught, and `checks/79-models-of-the-rest` runs that size, so the gate catches it.
 
+## Not run
+
+`races` at any size but each rule's own; any plant at `new-verifier-refuses` but the two above; plants aimed at what this model adds, by an agent that didn't write it (the round's were written for `../module-review`); a reviewer that comes back; and anything against code, since nothing on `main` runs module review.
+
+## Plant round 3 (an independent round)
+
+Six plants by an agent that wrote none of this model (`plants-round-3.py`, `RESULTS-round-3.md`; two more were the author's in effect), at every size above, on workspace-temper-v2-5. Two caught. Four findings, each with a proposed property that holds on this model at every size and fails on its plant:
+
+- **MR-R3-1.** A silence asked again until the reviewer answers holds a proposal for good once the reviewer has gone, and the model is never at rest, so `at_rest_every_proposal_has_ended` can't see it (S-VERIFY-08, S-VERIFY-01). Proposed: `a_fully_heard_admission_can_end`, read through `next_state` (6 steps on the plant).
+- **MR-R3-2.** A later holder can journal unknown a proposal it never began, refusing it with no admission run; R-3's property reads only a start (S-VERIFY-01). Proposed: `a_proposal_ends_unknown_only_from_a_start` (3 steps).
+- **MR-R3-3.** `an_admission_ends_under_the_holder_that_began_it` reads the run's own word for its holder, so a run that takes the new holder's epoch at a crash ends under it unseen (S-VERIFY-01, S-WORK-07). Proposed: the same property, also read from the journaled start (6 steps).
+- **MR-R3-4.** Nothing reads which reviewer version an answer is stored under; one stored under the version configured when it was heard passes (S-VERIFY-08, decision 157's reading). Proposed: `each_answer_is_stored_under_the_version_it_was_asked_of` (5 steps).
+
 ## Plant round 3's misses, closed (models-round4, 10 November)
 
 The four properties the third round's misses asked for are in the model now (README, "From the third plant round"): `a_fully_heard_admission_can_end`, `a_proposal_ends_unknown_only_from_a_start`, `each_answer_is_stored_under_the_version_it_was_asked_of`, and `an_admission_ends_under_the_holder_that_began_it` read from the journaled start too. Runs on workspace-temper-v2-10 through `run/ws-run` (a run slot), at the sources of `work/models-round4` da94b5b1e:
@@ -85,16 +98,3 @@ The four properties the third round's misses asked for are in the model now (REA
 The counts are those before: the ghosts add no state. `races`: 12 races, each as required.
 
 Plant round 3's six plants (and the two it dropped as the author's), rerun by its own harness: each caught where it was, and its four misses now caught at every size where they can act: `a-silence-is-asked-again-until-answered` by `a_fully_heard_admission_can_end` in 6 at all five sizes; `a-later-holder-ends-an-unbegun-proposal-unknown` by `a_proposal_ends_unknown_only_from_a_start` in 3, and `a-crash-hands-the-running-admission-to-the-new-holder` by `an_admission_ends_under_the_holder_that_began_it` in 6, each at `default`, `one` and `new-verifier-refuses` (`two-reviewers` and `three` have no crash); `an-answer-is-stored-under-the-version-configured-when-heard` by `each_answer_is_stored_under_the_version_it_was_asked_of` in 5 at all but `three`, where the reviewer never changes. This model's own 18 plants (`plants.py`), rerun: each as the table above records, `readmission-keeps-the-old-verdict` still not caught, as explained.
-
-## Not run
-
-`races` at any size but each rule's own; any plant at `new-verifier-refuses` but the two above; plants aimed at what this model adds, by an agent that didn't write it (the round's were written for `../module-review`); a reviewer that comes back; and anything against code, since nothing on `main` runs module review.
-
-## Plant round 3 (an independent round)
-
-Six plants by an agent that wrote none of this model (`plants-round-3.py`, `RESULTS-round-3.md`; two more were the author's in effect), at every size above, on workspace-temper-v2-5. Two caught. Four findings, each with a proposed property that holds on this model at every size and fails on its plant:
-
-- **MR-R3-1.** A silence asked again until the reviewer answers holds a proposal for good once the reviewer has gone, and the model is never at rest, so `at_rest_every_proposal_has_ended` can't see it (S-VERIFY-08, S-VERIFY-01). Proposed: `a_fully_heard_admission_can_end`, read through `next_state` (6 steps on the plant).
-- **MR-R3-2.** A later holder can journal unknown a proposal it never began, refusing it with no admission run; R-3's property reads only a start (S-VERIFY-01). Proposed: `a_proposal_ends_unknown_only_from_a_start` (3 steps).
-- **MR-R3-3.** `an_admission_ends_under_the_holder_that_began_it` reads the run's own word for its holder, so a run that takes the new holder's epoch at a crash ends under it unseen (S-VERIFY-01, S-WORK-07). Proposed: the same property, also read from the journaled start (6 steps).
-- **MR-R3-4.** Nothing reads which reviewer version an answer is stored under; one stored under the version configured when it was heard passes (S-VERIFY-08, decision 157's reading). Proposed: `each_answer_is_stored_under_the_version_it_was_asked_of` (5 steps).

@@ -91,9 +91,6 @@ pub struct State {
     pub swept_at: Option<u8>,
     /// Ghost (UR3-1): a sweep ran less than a window after the one before it.
     pub two_sweeps_in_a_window: bool,
-    /// Ghost (plant round 4): a sweep that ran left an object past its window whose actor answers and that no commit of that
-    /// actor names, read off the log here and not off the sweep's own rule.
-    pub a_sweep_left_what_its_actor_lets_go: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -448,7 +445,6 @@ impl Model for Upload {
             refused_for_another_actors_key: false,
             swept_at: None,
             two_sweeps_in_a_window: false,
-            a_sweep_left_what_its_actor_lets_go: false,
         }]
     }
 
@@ -494,12 +490,6 @@ impl Model for Upload {
         if step == Step::Sweep {
             next.two_sweeps_in_a_window |= s.swept_at.is_some_and(|at| s.now < at + self.size.window);
             next.swept_at = Some(s.now);
-            // Each old object's actor is asked on its own (S-READ-08), and a failed actor delays no other (S-TENANT-05): what an
-            // answering actor's log names nothing of, past its window, doesn't outlast a sweep that ran.
-            let named_by_its_actor = |one: &Unnamed| s.log.iter().any(|commit| commit.record == one.record && commit.hash == one.hash);
-            next.a_sweep_left_what_its_actor_lets_go |= next.unnamed.iter().any(|one| {
-                s.now >= one.uploaded + self.size.window && !s.failed[one.record as usize] && !named_by_its_actor(one)
-            });
         }
         // Which step took the last copy of bytes a commit names, if one did.
         for commit in &s.log {

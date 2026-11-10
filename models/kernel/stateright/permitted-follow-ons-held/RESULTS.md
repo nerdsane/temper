@@ -65,6 +65,14 @@ What the round's findings come to here:
 - **`a-refusal-is-journaled-only-for-a-revocation`**, which the round explained as unreachable (a member's revocation was the only way a fire could be refused), is caught now: an owner's revocation refuses a fire too, and its refusal isn't journaled.
 - **`door-at-fire-asks-the-arming-statement`** is still not caught, and it changes nothing a run can do here: every admitted bundle's follow-on statement lets everyone its arming statement lets (that is the obligation), and only someone the arming statement lets can arm, so at fire the two statements give the same word for the armer. They differ only if the policy changes between arming and fire, a redeploy, which is S-POLICY-04's barrier and outside this model. No property was added for it, since it would fail on no run.
 
+## Not run
+
+The ties (nothing is tied), any size above four grant changes, two owners or two members, a policy that changes between arming and fire, and a plant round by an agent that didn't write this model: this model's new parts are the round's own proposals, written in by an agent that wrote neither model, so a reader of its own is still owed.
+
+## Plant round 3 (10 November)
+
+**A reading from plant round 3 (`RESULTS-round-3.md`).** No property reads that a fire its armer may make passes: every admitted bundle has a declared path, so a door at fire that refuses wrongly (asking for another identity than the stored armer, reading another principal's grant, or keeping a denial past a grant given back) takes the path, journals the refusal, and every property holds. S-AUTH-06 proves the follow-on "permitted, for the identity it will act as", and S-AUTH-07's planted defect is a fire meeting another decision than it would have. The property `a_fire_its_armer_may_make_passes` (an armed record whose armer holds, at that moment, a grant the follow-on's statement lets, is moved by its fire to `Passed`, read through `next_state`) holds with no plant at every size and catches all three in 1 to 3 steps. Proposed as this model's seventh property; it needs no new rule, since the door as written keeps it.
+
 ## Plant round 3's misses, closed (models-round4, 10 November)
 
 `a_fire_its_armer_may_make_passes` is this model's seventh property now (README, "From the third plant round"). Runs on workspace-temper-v2-10 through `run/ws-run` (a run slot), at the sources of `work/models-round4` da94b5b1e:
@@ -79,11 +87,3 @@ What the round's findings come to here:
 The counts are those before. `races`: 5 races, each as required.
 
 Plant round 3's six plants, rerun by its own harness: its three misses are caught by `a_fire_its_armer_may_make_passes` wherever they can act: `fire-acts-as-the-owner` at every size in 1 step (`Arm(Member)`), `door-reads-the-members-grant-for-every-armer` at `revocation`, `comes-back` and REVOCATIONS=4 in 2, `door-keeps-a-refusal-after-a-grant-is-given-back` at `comes-back` and REVOCATIONS=4 in 3. Where they hold, no grant changes (`default`) or none is given back (`default`, `revocation`), so they change nothing a run can do. Its other three come out as before. This model's own 20 plants (`plants.py`), rerun: each as recorded above, the `door-at-fire-asks-the-arming-statement` three still not caught, as explained.
-
-## Not run
-
-The ties (nothing is tied), any size above four grant changes, two owners or two members, a policy that changes between arming and fire, and a plant round by an agent that didn't write this model: this model's new parts are the round's own proposals, written in by an agent that wrote neither model, so a reader of its own is still owed.
-
-## Plant round 3 (10 November)
-
-**A reading from plant round 3 (`RESULTS-round-3.md`).** No property reads that a fire its armer may make passes: every admitted bundle has a declared path, so a door at fire that refuses wrongly (asking for another identity than the stored armer, reading another principal's grant, or keeping a denial past a grant given back) takes the path, journals the refusal, and every property holds. S-AUTH-06 proves the follow-on "permitted, for the identity it will act as", and S-AUTH-07's planted defect is a fire meeting another decision than it would have. The property `a_fire_its_armer_may_make_passes` (an armed record whose armer holds, at that moment, a grant the follow-on's statement lets, is moved by its fire to `Passed`, read through `next_state`) holds with no plant at every size and catches all three in 1 to 3 steps. Proposed as this model's seventh property; it needs no new rule, since the door as written keeps it.

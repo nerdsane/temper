@@ -65,6 +65,14 @@ The shortest runs:
 - `snapshot-counts-at-its-start`: Commit(0), Tick, Tick, BeginSnapshot, BeginColumnar, FinishColumnar, CompactOnAWakeUp; and for dedup, Commit(0), BeginSnapshot, Repeat(0).
 - The others' runs are each plant's output file on the workspace (`~/.local/state/held-plants/compaction-held/out/`), and the round's caught runs are the same length.
 
+## Not run
+
+Any size larger than the lifted bounds above, a second actor, and anything against code, since nothing on `main` compacts.
+
+## Plant round 3 (10 November): CR3-1, a snapshot or copy known only by the position it names
+
+An independent round's plants `a-snapshot-names-the-length-at-its-finish` and `the-copy-names-the-length-at-its-seal` (`plants-round-3.py`, `RESULTS-round-3.md`) have the stored snapshot, or the sealed copy, name the log's length at its finish while it folded what it read at its start. Neither is caught at `default` or `three-moves`, and neither changes the reachable states (23,678 and 598,322): nothing here keeps what a write read when it began, so a snapshot or copy that names more than it holds is the same state as one begun later. S-LOG-10 lets an entry go only once a durable snapshot covers its position and the columnar copy holds it, and section 4 has each name the position it reflects. Proposed: a ghost of what each write read at its start, kept to its finish and cleared by a crash, and properties `a_stored_snapshot_holds_what_it_names` and `the_sealed_copy_holds_what_it_names`. With them in, the control holds with its own state counts and each plant is caught (RESULTS-round-3.md, run 2). Not in the model yet: changing `src/` is C-11's new-beside-old question for the lead and Sesh.
+
 ## Plant round 3's misses, closed (models-round4, 10 November)
 
 CR3-1's ghosts and its two properties, `a_stored_snapshot_holds_what_it_names` and `the_sealed_copy_holds_what_it_names`, are in the model now (README, "From the third plant round"). Runs on workspace-temper-v2-10 through `run/ws-run` (a run slot), at the sources of `work/models-round4` da94b5b1e:
@@ -78,11 +86,3 @@ CR3-1's ghosts and its two properties, `a_stored_snapshot_holds_what_it_names` a
 The counts are those before: the ghosts add no state. `races`: 10 races, each as required.
 
 Plant round 3's eleven plants, rerun by its own harness: each caught as `RESULTS-round-3.md` has it, and its two misses now caught at both sizes in 4 steps, `a-snapshot-names-the-length-at-its-finish` by `a_stored_snapshot_holds_what_it_names` and `the-copy-names-the-length-at-its-seal` by `the_sealed_copy_holds_what_it_names`. This model's own 17 plants (`plants.py`), rerun: each comes to what the table above records, `next-wake-up-set-from-before-the-compaction` still not caught, as explained.
-
-## Not run
-
-Any size larger than the lifted bounds above, a second actor, and anything against code, since nothing on `main` compacts.
-
-## Plant round 3 (10 November): CR3-1, a snapshot or copy known only by the position it names
-
-An independent round's plants `a-snapshot-names-the-length-at-its-finish` and `the-copy-names-the-length-at-its-seal` (`plants-round-3.py`, `RESULTS-round-3.md`) have the stored snapshot, or the sealed copy, name the log's length at its finish while it folded what it read at its start. Neither is caught at `default` or `three-moves`, and neither changes the reachable states (23,678 and 598,322): nothing here keeps what a write read when it began, so a snapshot or copy that names more than it holds is the same state as one begun later. S-LOG-10 lets an entry go only once a durable snapshot covers its position and the columnar copy holds it, and section 4 has each name the position it reflects. Proposed: a ghost of what each write read at its start, kept to its finish and cleared by a crash, and properties `a_stored_snapshot_holds_what_it_names` and `the_sealed_copy_holds_what_it_names`. With them in, the control holds with its own state counts and each plant is caught (RESULTS-round-3.md, run 2). Not in the model yet: changing `src/` is C-11's new-beside-old question for the lead and Sesh.

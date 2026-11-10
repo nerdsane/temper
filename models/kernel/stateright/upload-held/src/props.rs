@@ -27,12 +27,25 @@ fn at_most_one_sweep_a_window(_: &Upload, s: &State) -> bool {
 }
 
 /// Plant round 4, S-READ-08 ("asks each old object's actor ... and keeps the object if one does or if the actor doesn't
-/// answer") and S-TENANT-05 (a failure "never stops, blocks or delays serving any other actor"): a sweep that runs takes each
-/// object past its window whose actor answers and whose actor's log names nothing of it. `unnamed_bytes_do_not_stay_for_good`
-/// reads only at rest, which a failed actor never is, and not just after a sweep, so a sweep that stops at the first actor that
-/// doesn't answer, leaving other actors' old bytes for a later window, passes it and fails this.
-fn a_sweep_takes_each_old_object_its_actor_lets_go(_: &Upload, s: &State) -> bool {
-    !s.a_sweep_left_what_its_actor_lets_go
+/// answer") and S-TENANT-05 (a failure "never stops, blocks or delays serving any other actor"), read through `next_state`:
+/// while a sweep is due and not paused, it can run, and it takes each object past its window whose actor answers and whose
+/// actor's log names nothing of it. `unnamed_bytes_do_not_stay_for_good` reads only at rest, which a failed actor never is, and
+/// not just after a sweep, so a sweep that stops at the first actor that doesn't answer, leaving other actors' old bytes for a
+/// later window, passes it and fails this. What the actor's log names is read here, not from the sweep's own rule.
+fn a_sweep_takes_each_old_object_its_actor_lets_go(m: &Upload, s: &State) -> bool {
+    let due = s.last_sweep.is_none_or(|last| s.now >= last + m.size.window);
+    if !due || m.pauses(s) {
+        return true;
+    }
+    let named_by_its_actor = |one: &Unnamed| s.log.iter().any(|commit| commit.record == one.record && commit.hash == one.hash);
+    let lets_go: Vec<&Unnamed> = s
+        .unnamed
+        .iter()
+        .filter(|one| s.now >= one.uploaded + m.size.window && !s.failed[one.record as usize] && !named_by_its_actor(one))
+        .collect();
+    lets_go.is_empty()
+        || <Upload as stateright::Model>::next_state(m, s, Step::Sweep)
+            .is_some_and(|after| lets_go.iter().all(|one| !after.unnamed.contains(*one)))
 }
 
 /// UR3-1 (plant round 3), S-READ-08: the sweep runs "at most once per window", read off a ghost of when each sweep ran, set in
