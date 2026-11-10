@@ -658,8 +658,8 @@ fn frame(part: &[u8], framed: &mut Vec<u8>) {
     framed.extend_from_slice(part);
 }
 
-/// A key for a platform log: a digest of what a request asks, so a repeat of it is the same move. A platform log's
-/// keys are numbers.
+/// A key for a platform log: a digest of these parts, the caller's key alone for a request, so a repeat of it is the
+/// same key, and the log compares what else it asks. A platform log's keys are numbers.
 fn platform_key(what: &[&[u8]]) -> u64 {
     let mut framed = Vec::new();
     for part in what {
@@ -1402,10 +1402,9 @@ impl Api {
         wait_ms: Option<u64>,
     ) -> Option<Job> {
         let body = request.body.as_slice();
+        // A platform log's key is the caller's key alone, and the log compares what else a repeat asks (S-COMMIT-03).
         // A vault write's body is the value, so nothing kept is worked out from it.
-        let vault_write = matches!(route, Route::WriteVaultKey { .. });
-        let keyed_body: &[u8] = if vault_write { &[] } else { body };
-        let numbered = platform_key(&[key.as_bytes(), request.path.as_bytes(), keyed_body]);
+        let numbered = platform_key(&[key.as_bytes()]);
         Some(match route {
             Route::WriteVaultKey { app, handle } => {
                 (!body.is_empty()).then_some(())?;

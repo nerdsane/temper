@@ -621,6 +621,13 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel/src/module_call.rs`: `gather` (line 433 at f72cfaa51) makes the ending, `ModuleEnded::put` (line 193) writes the amount alone, and `ModuleEnded::read` (line 216) calls `MODULE_CALL_INPUT_CEILING.within` again. Also `Limit::within` in `crates/temper-ir/src/limits.rs` (line 106).
 - **Owner:** the claims builder (`work/claims-code`), whose schema 2 bumps `LOG_SCHEMA_VERSION`.
 - **Fixed:** open. Proposed fix: in the next `LOG_SCHEMA_VERSION` bump, the one the claims branch's schema 2 already brings, the row also carries the limit the call was refused at, and the reader rebuilds the refusal from what the row holds, not from its own ceiling. Version 2's frozen rows should then hold such an ending. A red would write a row under one ceiling and read it under a raised one.
+## 130. A platform log took another body, or another caller, under a used key as a new move
+
+- **Scenario:** `a_platform_key_with_another_body_is_a_conflict` seed 0 and `a_platform_key_from_another_caller_is_a_conflict` seed 0, over the production API to a tenant's log, red at 1afc3946 on the branch `user/idempotent-retries` (`scenarios/kernel/idempotent-retries/RED.md`). Its first user found it over real HTTP, `docs/used-as-a-user/units.md`. This was the branch's finding 86, a number main gave to another at the same time.
+- **Found at:** 1afc3946, main with only those two scenarios added.
+- **Wrong:** on `POST /apps`, Ann's second body under her key `k-z` made a second app, and Cara's request under Ann's key `k-w` made one too, each answered 200, not `409 key_conflict`. The API keyed a platform log by the caller's key, path and body, so another body was another key, and the log never saw a key used twice. At 1afc3946 the log also took a key found with another principal as new; finding 86's fix (f0593ea2) has since made a platform log answer anything under a used key but its first write's own repeat `KeyConflict`, which only a key the API sends unchanged can reach.
+- **Where:** our code, `job_with` in `crates/temper-api/src/lib.rs`.
+- **Fixed:** in the push that adds this line. The API keys a platform log by the caller's key alone, so another body or route under one key is the same key at the log, which compares the rest and answers `409 key_conflict`, committing nothing. A vault write's body still goes into nothing kept.
 
 # Part 2: bugs in the DST harness itself
 

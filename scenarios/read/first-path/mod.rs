@@ -19,6 +19,7 @@ mod two_tenants_race_for_one_pair;
 mod what_is_no_id_is_no_outage;
 mod world;
 pub use world::{Claims, Issuer, Marks, bind_body};
+pub use world::{Expect, Stop, Work, World, code_of, goes, number, ran, said};
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
