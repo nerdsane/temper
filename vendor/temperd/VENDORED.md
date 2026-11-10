@@ -167,27 +167,27 @@ lines in B-13's list, under Sesh's standing OK for new dependencies with allowed
 
 ### What DST says without the dropped fixes
 
-`60-dst` at the gate's seeds (every scenario on seeds 0 to 2 and each seed its RED.md names, the first run twice) on
-this tree, at b60a71e91 on workspace 4, against main f793732b2 on workspace 9: 419 scenarios each, 1,390 seed lines
-each. Main has 7 red; this tree has those 7 with the same words, and 28 more in 8 scenarios, each a fix dropped here:
+`60-dst` at the gate's seeds (every scenario on seeds 0 to 2 and each seed its RED.md names, the first run twice), 419
+scenarios and 1,390 seed lines each time, against main f793732b2, which still carried every fix (7 red):
 
-- A frame that arrives twice runs twice (DST findings 20, 32): `a_copied_frame_changes_no_answer` 0 to 2,
-  `a_copy_read_while_its_first_runs` 0 to 2, `a_copy_outlasts_the_boots_a_node_remembers` 0 to 2, and
-  `outcomes_tell_the_truth_under_faults` at its RED.md seed 189. Each caller is told `NoSuchRecord` while the actor's
-  log holds its move.
-- An actor named past a disk's or a bucket key's limit can't be stored (DST findings 59, 78):
-  `a_long_id_is_kept_as_a_short_one` 0 to 3, `any_valid_id_reaches_its_record` 0 to 7, `any_id_names_one_actor` 0 to 2,
-  each a 503 where the move should go through.
-- Wakes fill a peer's whole waiting limit: `wake_burst_leaves_a_caller_room` 0 to 2, the caller told `TooManyWaiting`.
+- **Decision 169's tree** (b60a71e91, workspace 4): main's 7 with the same words, and 28 more in 8 scenarios, each a
+  fix dropped there: a frame that arrives twice runs twice (`a_copied_frame_changes_no_answer`,
+  `a_copy_read_while_its_first_runs`, `a_copy_outlasts_the_boots_a_node_remembers`, `outcomes_tell_the_truth_under_faults`
+  at its RED.md seed 189), an actor named past a disk's or a key's limit can't be stored (`a_long_id_is_kept_as_a_short_one`,
+  `any_valid_id_reaches_its_record`, `any_id_names_one_actor`), and wakes fill a peer's limit
+  (`wake_burst_leaves_a_caller_room`). 1,153 traces differ from main's.
+- **With decision 172's three back** (901531f05, main 3178b0744 merged in, workspace 4, in the landing run's `60-dst`):
+  those 28 are green and main's 7 red with the same words, and one more is red:
+  `a_personal_value_leaves_only_by_a_declared_door` at its RED.md seed 239, DST-FINDINGS 131 in its own words ("node 1
+  still asks for a timer after one ran: execution Some(0)"). 131's fix is dropped. The pace it meets is this tree's own
+  `FirePace`, kept frozen. 780 traces differ from main's.
+- **What moves the traces**, by one run that changes one thing: decision 169's tree with only the wire's `attempt` field
+  back (a commit that never lands, 6ed1458d0, workspace 9). Against decision 169's tree, 1,090 of the 1,390 traces
+  change, so that one field, which every frame carries, moves most of them. It is not all of it: against main, 829 still
+  differ, and with all of decision 172 back, 780. The rest come from the other fixes dropped, and no run here says which.
 
-No scenario went red at these seeds for 131, 143, 152, the scanner's write, the full-disk retry, the probe's words, the
-simulated disk's shared memory or the statement cache. 1,153 of the 1,390 traces differ from main's. That is read, not
-measured: every frame on the simulated wire is shorter by the dropped `attempt` field, so a run over Messaging hashes
-other bytes, and the 60 scenarios whose traces all stayed are ones that run no router, such as
-`timer_is_delivered_on_one_node` and `lease_lapse_stops_the_node`. The vendored crates' free lane on the same tree:
-850 tests, 1 failed, 2 ignored; the one is `release_storm`'s exact list of probes never taken, which fails the same way
-on main f793732b2 and on f35507223 before it.
-
+The vendored crates' free lane on decision 169's tree: 850 tests, 1 failed, 2 ignored. The one is `release_storm`'s exact
+list of probes never taken, which fails the same way on main f793732b2 and on f35507223 before it.
 ## Patches
 
 Each is one commit on this repo's history, small enough to offer back.
