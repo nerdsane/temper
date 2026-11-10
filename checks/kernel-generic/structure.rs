@@ -192,10 +192,15 @@ const READS_ITS_OWN_TEXT: [(&str, &str); 9] = [
 
 /// Functions of the kernel, by name, that read what the kernel itself calls an actor or a row, each with what it reads.
 /// Only that function: the rest of its file reads no text (decisions 99 and 109).
-const READS_ITS_OWN_NAME: [(&str, &str); 3] = [
+const READS_ITS_OWN_NAME: [(&str, &str); 4] = [
     ("is_control_actor", "what the kernel calls the actor that holds an app's control log"),
     ("state_of", "the same, to say how an app stands by what that actor's start came to"),
     ("tail_from", "the one row the kernel's read model keeps, which no app can name"),
+    // Sesh, decision 164 (y): "Allow the four lines (Recommended)".
+    (
+        "name_at_the_door",
+        "the mark the kernel writes in front of a digest in an actor's name, which an id standing for itself must not start with",
+    ),
 ];
 
 /// Whom `READS_ITS_OWN_NAME` lets read its own words: a crate, a function's name, and whether it may. Only that name in
