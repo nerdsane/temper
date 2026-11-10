@@ -150,3 +150,65 @@ PLANTS = [
         SIZES,
     ),
 ]
+
+# The finding of the two plants above that nothing catches (RESULTS-round-3.md): a snapshot or a copy is known here only by the
+# position it names, so one that names more than it folded is a state the model already reaches by a later start. These add a
+# ghost of what each write read when it began, and a property each that reads the ghost; run alone (they must hold) and with
+# each plant (they must catch it).
+GHOSTS = [
+    (
+        "src/model.rs",
+        "    pub a_load_compacted: bool,\n}",
+        "    pub a_load_compacted: bool,\n"
+        "    /// Ghost (round 3): the log's length when the snapshot being written began, which is what it folds.\n"
+        "    pub snapshot_folding: Option<u8>,\n"
+        "    /// Ghost (round 3): what the stored snapshot folded.\n"
+        "    pub snapshot_holds_to: u8,\n"
+        "    /// Ghost (round 3): the log's length when the copy being written began, which is what it copies.\n"
+        "    pub columnar_copying: Option<u8>,\n"
+        "    /// Ghost (round 3): what the sealed copy holds.\n"
+        "    pub columnar_holds_to: u8,\n}",
+    ),
+    (
+        "src/model.rs",
+        "            a_load_compacted: false,\n        }]",
+        "            a_load_compacted: false,\n"
+        "            snapshot_folding: None,\n            snapshot_holds_to: 0,\n"
+        "            columnar_copying: None,\n            columnar_holds_to: 0,\n        }]",
+    ),
+    ("src/model.rs", "next.snapshot_writing = Some(s.truth.len() as u8);",
+     "next.snapshot_writing = Some(s.truth.len() as u8);\n                next.snapshot_folding = Some(s.truth.len() as u8);"),
+    ("src/model.rs", "next.snapshot_stored_to = to;",
+     "next.snapshot_stored_to = to;\n                next.snapshot_holds_to = s.snapshot_folding.unwrap_or(s.snapshot_holds_to);\n"
+     "                next.snapshot_folding = None;"),
+    ("src/model.rs", "next.columnar_writing = Some(s.truth.len() as u8);",
+     "next.columnar_writing = Some(s.truth.len() as u8);\n                next.columnar_copying = Some(s.truth.len() as u8);"),
+    ("src/model.rs", "next.columnar_sealed_to = to;",
+     "next.columnar_sealed_to = to;\n                next.columnar_holds_to = s.columnar_copying.unwrap_or(s.columnar_holds_to);\n"
+     "                next.columnar_copying = None;"),
+    ("src/model.rs", "next.crashes += 1;",
+     "next.crashes += 1;\n                next.snapshot_folding = None;\n                next.columnar_copying = None;"),
+    (
+        "src/props.rs",
+        '        Property::sometimes("an_entry_goes_behind_both"',
+        '        Property::always("a_stored_snapshot_holds_what_it_names", |_: &Compaction, s: &State| {\n'
+        "            s.snapshot_stored_to <= s.snapshot_holds_to\n"
+        "        }),\n"
+        '        Property::always("the_sealed_copy_holds_what_it_names", |_: &Compaction, s: &State| {\n'
+        "            s.columnar_sealed_to <= s.columnar_holds_to\n"
+        "        }),\n"
+        '        Property::sometimes("an_entry_goes_behind_both"',
+    ),
+]
+
+OVER_SNAPSHOT = ("src/model.rs", "let to = s.snapshot_writing?;", "s.snapshot_writing?;\n                let to = s.truth.len() as u8;")
+OVER_COPY = ("src/model.rs", "let to = s.columnar_writing?;", "s.columnar_writing?;\n                let to = s.truth.len() as u8;")
+
+PLANTS += [
+    Plant("finding-ghosts-alone", "check", GHOSTS,
+          "the finding's proposed ghosts and two properties, no plant: they must hold, and the state count is the control's", SIZES),
+    Plant("finding-ghosts-with-a-snapshot-named-at-its-finish", "check", GHOSTS + [OVER_SNAPSHOT],
+          "a-snapshot-names-the-length-at-its-finish against the finding's ghost: it must be caught", SIZES),
+    Plant("finding-ghosts-with-the-copy-named-at-its-seal", "check", GHOSTS + [OVER_COPY],
+          "the-copy-names-the-length-at-its-seal against the finding's ghost: it must be caught", SIZES),
+]

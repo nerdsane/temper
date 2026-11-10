@@ -151,3 +151,69 @@ DUPLICATES = [
         SIZES,
     ),
 ]
+
+# The findings of plants above (RESULTS-round-3.md), each as a change to this model run alone and with the plant it answers.
+# 1. at_most_one_sweep_a_window reads swept_early, which the sweep's own step computes from the last_sweep its guard reads, so
+#    a sweep that keeps that time wrong breaks the bound unseen. A ghost of when each sweep ran, kept apart, reads it.
+SWEEP_GHOST = [
+    (
+        "src/model.rs",
+        "    pub refused_for_another_actors_key: bool,\n}",
+        "    pub refused_for_another_actors_key: bool,\n"
+        "    /// Ghost (round 3): when the last sweep that took anything ran, kept apart from what the sweep's guard reads.\n"
+        "    pub swept_at: Option<u8>,\n"
+        "    /// Ghost (round 3): two sweeps ran inside one window.\n"
+        "    pub two_sweeps_in_a_window: bool,\n}",
+    ),
+    (
+        "src/model.rs",
+        "            refused_for_another_actors_key: false,\n        }]",
+        "            refused_for_another_actors_key: false,\n            swept_at: None,\n            two_sweeps_in_a_window: false,\n        }]",
+    ),
+    (
+        "src/model.rs",
+        "        let mut next = self.step(s, step)?;\n",
+        "        let mut next = self.step(s, step)?;\n"
+        "        if step == Step::Sweep {\n"
+        "            next.two_sweeps_in_a_window |= s.swept_at.is_some_and(|at| s.now < at + self.size.window);\n"
+        "            next.swept_at = Some(s.now);\n"
+        "        }\n",
+    ),
+    (
+        "src/props.rs",
+        '        Property::sometimes("a_committed_upload_reads_before_its_move"',
+        '        Property::always("no_two_sweeps_in_one_window", |_: &Upload, s: &State| !s.two_sweeps_in_a_window),\n'
+        '        Property::sometimes("a_committed_upload_reads_before_its_move"',
+    ),
+]
+CUTOFF = ("src/model.rs", "next.last_sweep = Some(s.now);", "next.last_sweep = Some(s.now.saturating_sub(self.size.window));")
+
+# 2. unnamed_bytes_do_not_stay_for_good is read at rest, and the size's last tick is a rest time cannot pass, so bytes whose
+#    window ends at that tick count as kept for good. Read with time able to go on one tick, a sweep a tick late passes and
+#    one that keeps bytes for good still fails.
+HORIZON = [(
+    "src/props.rs",
+    "s.unnamed.iter().all(|one| s.now < one.uploaded + m.size.window)",
+    "s.unnamed.iter().all(|one| s.now < one.uploaded + m.size.window || (s.now == m.size.max_time && s.now == one.uploaded + m.size.window))",
+)]
+TICK_LATE = (
+    "src/model.rs",
+    "next.unnamed.retain(|one| (waits && s.now < one.uploaded + window) || self.keeps(s, one));",
+    "next.unnamed.retain(|one| (waits && s.now <= one.uploaded + window) || self.keeps(s, one));",
+)
+BY_HASH = (
+    "src/model.rs",
+    KEEPS,
+    KEEPS.replace("Upload::waits_on(s, one)", "s.log.iter().any(|commit| commit.hash == one.hash)"),
+)
+
+PLANTS += [
+    Plant("finding-sweep-ghost-alone", "check", SWEEP_GHOST,
+          "the finding's ghost and property, no plant: it must hold", SIZES),
+    Plant("finding-sweep-ghost-with-the-cutoff-as-the-time", "check", SWEEP_GHOST + [CUTOFF],
+          "a-sweep-records-its-cutoff-as-its-time against the ghost: it must be caught", SIZES),
+    Plant("finding-horizon-with-a-tick-late-sweep", "check", HORIZON + [TICK_LATE],
+          "the-sweep-takes-only-what-is-a-tick-past-the-window with the at-rest reading able to go on a tick: it must pass", SIZES),
+    Plant("finding-horizon-with-the-sweep-asking-by-hash", "check", HORIZON + [BY_HASH],
+          "the-sweep-asks-the-log-by-hash-not-the-objects-actor with that reading: it must still be caught", SIZES),
+]
