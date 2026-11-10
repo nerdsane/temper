@@ -1517,7 +1517,10 @@ impl AppOnTheStep {
         input: &BTreeMap<Name, Value>,
         cause: Cause,
     ) -> Ran {
-        let Some((place, declared)) = place.and_then(|at| self.app().actions.get(at).map(|declared| (at, declared))) else {
+        let Some(place) = place else {
+            return Ran::Refused;
+        };
+        let Some(declared) = self.app().actions.get(place) else {
             return Ran::Refused;
         };
         if self.source_refuses(state, declared, record) {
