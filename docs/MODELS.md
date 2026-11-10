@@ -133,7 +133,7 @@ Every row with route `proven` is here, and every row whose promise is about orde
 | S-EVOLVE-15 | dst | `conversion` | No move, fire or intent but its release, an intent refused naming Quarantine, an outcome held, a release to a valid state | A hold on the app, by S-EVOLVE-15's default; a run's pause |
 | S-OBSERVE-03 | dst | `telemetry` | One event per confirmed commit, re-sent under its id, with no commit of its own and no delay to a move, an outage losing none | What's in it |
 | S-OBSERVE-07 | dst | `refusal-counts` | One commit a period, each key once, only a crash loses a count | Causes, and a refusal from another tenant |
-| C-11 | proven | Every model above | This page | `promises/held.txt` holds this row. An independent plant round on the `on-host` models and on these new ones is still owed |
+| C-11 | proven | Every model above | This page | `promises/held.txt` holds this row. The independent plant round it waited on has run: `kernel/stateright/plant-round-2`, on the `on-host` models and on these new ones, 10 November, on main at `ed49b0ed2`, `0d9ccc898` and `428bc748d` (`RESULTS.md`, `RESULTS-2.md`, `RESULTS-3.md`). What it found goes into a model beside each with `-held` in its name, C-11's default; each such model's gate rows wait on Sesh's words on a branch of their own, so until they land no gate runs it |
 | C-12 | proven | None: `checks/49-core-proofs`, `49-lean-*` | The core's code | Its own not-yet list |
 | B-01 | budget | `log` SC-5r, proof | No confirmed move lost, by design | The number is the simulator's |
 
