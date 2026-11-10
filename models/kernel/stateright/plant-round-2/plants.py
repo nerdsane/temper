@@ -57,7 +57,10 @@ def load(model):
 def copy_tree(dest):
     if dest.exists():
         shutil.rmtree(dest)
-    shutil.copytree(STATERIGHT, dest, ignore=shutil.ignore_patterns("target", "runs.log", "plant-round*", ".git"))
+    # Fresh times on every file, so Cargo builds each plant again: a copy that kept the files' times would look older
+    # than the last plant's build, and a plant would run the binary of the plant before it.
+    shutil.copytree(STATERIGHT, dest, ignore=shutil.ignore_patterns("target", "runs.log", "plant-round*", ".git"),
+                    copy_function=shutil.copy)
 
 
 def apply(root, model, edits):
