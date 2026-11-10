@@ -172,3 +172,14 @@ Again on main as it stood when this was ready to land, since `running.rs` and `t
 scenario=a_personal_value_leaves_only_by_a_declared_door seed=0 commit=9e9a5beb50892e0ae6904a311c18312fb8ac0ca8 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
 scenario=a_personal_value_leaves_only_by_a_declared_door seed=1 commit=9e9a5beb50892e0ae6904a311c18312fb8ac0ca8 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
 scenario=a_personal_value_leaves_only_by_a_declared_door seed=2 commit=9e9a5beb50892e0ae6904a311c18312fb8ac0ca8 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
+
+## The whole-form fixture holds a Make and a MakeIfMissing
+
+`checks/49-quint-skin`'s read-or-refused wants the whole-form fixture to hold every follow-on the library lists, and decision 146 adds `Make` and `MakeIfMissing`. So the shop's `remind` makes a customer under the order's code and makes it again only if missing, in `checks/quint-skin/shop/shop.qnt` and, byte for byte, in `texts/shop.rs`, and the order's `Msg` gains `DoJoin`. The two scenarios that load the shop run that text. At the commit below the library's text lists neither form, as a tree before decision 146's makes does, so the one loader refuses the shop naming `Make`, and each failed there on its own assertion on seeds 0, 1 and 2, through `ws-run`. Two commits later the two lines are back in the library byte for byte.
+
+scenario=a_quint_shop_runs_under_faults seed=0 commit=fbb78bfd043ec6ae9c3991ae27f5bd82d4498c18 assertion=the one loader refused shop.qnt: Spec(Refusal { location: Location { line: 314, column: 7 }, reason: UnknownName, naming: Some(Name("Make")) })
+scenario=a_quint_shop_runs_under_faults seed=1 commit=fbb78bfd043ec6ae9c3991ae27f5bd82d4498c18 assertion=the one loader refused shop.qnt: Spec(Refusal { location: Location { line: 314, column: 7 }, reason: UnknownName, naming: Some(Name("Make")) })
+scenario=a_quint_shop_runs_under_faults seed=2 commit=fbb78bfd043ec6ae9c3991ae27f5bd82d4498c18 assertion=the one loader refused shop.qnt: Spec(Refusal { location: Location { line: 314, column: 7 }, reason: UnknownName, naming: Some(Name("Make")) })
+scenario=a_verifier_no_kernel_ships_is_refused seed=0 commit=fbb78bfd043ec6ae9c3991ae27f5bd82d4498c18 assertion=a route whose verifier is no_such_verifier was refused as UnknownName
+scenario=a_verifier_no_kernel_ships_is_refused seed=1 commit=fbb78bfd043ec6ae9c3991ae27f5bd82d4498c18 assertion=a route whose verifier is no_such_verifier was refused as UnknownName
+scenario=a_verifier_no_kernel_ships_is_refused seed=2 commit=fbb78bfd043ec6ae9c3991ae27f5bd82d4498c18 assertion=a route whose verifier is no_such_verifier was refused as UnknownName
