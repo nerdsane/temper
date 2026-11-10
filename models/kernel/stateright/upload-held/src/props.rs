@@ -49,10 +49,11 @@ fn a_key_reused_on_another_actor_is_a_different_write(_: &Upload, s: &State) -> 
 }
 
 /// Bytes no commit names don't stay for good: at rest, past the window, the unnamed prefix holds nothing unnamed by a commit
-/// that has outlasted it. The sweep is enabled at every state past its window, so a run that ends has swept.
+/// that has outlasted it. The sweep is enabled at every state past its window, so a run that ends has swept. A pause still
+/// running at rest is the pause with a window's, whose window past a release the size's last tick cuts off.
 fn unnamed_bytes_do_not_stay_for_good(m: &Upload, s: &State) -> bool {
     let a_sweep_is_due = s.last_sweep.is_none_or(|last| s.now >= last + m.size.window);
-    !m.at_rest(s) || !a_sweep_is_due || s.unnamed.iter().all(|one| s.now < one.uploaded + m.size.window)
+    !m.at_rest(s) || !a_sweep_is_due || m.pauses(s) || s.unnamed.iter().all(|one| s.now < one.uploaded + m.size.window)
 }
 
 /// F-1, now that a sweep is chosen: no sweep takes the last copy of bytes a committed move names. `../upload` pins this failing

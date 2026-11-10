@@ -251,7 +251,7 @@ impl Upload {
     }
 
     /// Whether the sweep pauses now.
-    fn pauses(&self, s: &State) -> bool {
+    pub fn pauses(&self, s: &State) -> bool {
         let failed = s.failed.iter().any(|one| *one);
         match self.size.sweep {
             Sweep::Asks => false,
