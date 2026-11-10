@@ -82,12 +82,16 @@ fn is_string_pairs(ty: &Type) -> bool {
 
 fn is_request(ty: &Type, destinations: &[String]) -> bool {
     let methods: Vec<String> = DoorMethod::ALL.into_iter().map(method_label).collect();
-    is_record(ty, &[DESTINATION, METHOD, PATH, HEADERS, BODY], |name, field| match name {
-        DESTINATION => is_named_cases(field, destinations),
-        METHOD => is_named_cases(field, &methods),
-        HEADERS => is_string_pairs(field),
-        _ => matches!(field, Type::String),
-    })
+    is_record(
+        ty,
+        &[DESTINATION, METHOD, PATH, HEADERS, BODY],
+        |name, field| match name {
+            DESTINATION => is_named_cases(field, destinations),
+            METHOD => is_named_cases(field, &methods),
+            HEADERS => is_string_pairs(field),
+            _ => matches!(field, Type::String),
+        },
+    )
 }
 
 fn is_reply(ty: &Type) -> bool {
