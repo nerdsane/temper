@@ -123,6 +123,63 @@ S-POLICY-03, 04, 05, 09, 10 and 11 as entries of the control actor's log: who ma
 
 Not run: the ties, `races`, and any plant at `long`.
 
+## permitted-follow-ons
+
+S-AUTH-06 (what admission's proof of a follow-on has to say, over a family of bundles) and S-AUTH-04 (the door at fire). Decision 157's reading is the author's and is not counted again. workspace-temper-v2-3, 10 November, 02:57 to 02:59 UTC, at `dbf05a7be` (this branch's `61c7ebda0` plus the two plants files). A row marked `+proposed` is the plant with a candidate property or step added in the scratch copy, to show that the fix catches it; each candidate also holds on the model with no plant (`proposed-properties-hold`, 35 states, and 54 with a role given back; the owner-revocation step, 75).
+
+| Plant | What it removes or weakens (SPEC row) | Size | Caught by (shortest steps) |
+|---|---|---|---|
+| `control` | nothing | `default` | holds, 16 states; `a_revoked_member_takes_the_declared_path` not reached, as at the author's `default` |
+| `control-revocation` | nothing | `revocation` | holds, 35 states |
+| `control-bounds-lifted` | lift a bound: REVOCATIONS=3 | `revocation` | holds, 35 states: the same space, since a role can be revoked only once (P-4) |
+| `obligation-dropped` | SPEC's planted defect: admission drops the follow-on obligation, so L2-045's bundle is admitted | `default` | `what_is_admitted_runs_its_follow_on_for_each_armer` (1) |
+| `obligation-asks-only-the-member` | guard weakened: a bundle anyone may arm is checked for the member alone ("any principal the policy lets arm") | `default` | `what_is_admitted_runs_its_follow_on_for_each_armer` (1) |
+| `door-ignores-a-revocation` | guard weakened: at fire the door doesn't read what the armer holds now (S-AUTH-06, S-AUTH-04) | `revocation` | **NOT CAUGHT** (32 states; a witness goes unreached); `+proposed` (3) |
+| `door-reads-the-grant-as-it-was-at-arming` | reorder: the door decides at arming and applies it at fire | `revocation` | **NOT CAUGHT** (44 states); `+proposed` (3) |
+| `refused-fire-leaves-the-record-armed` | rule out (`undecided_is_refused`) and a refused fire with no path leaves the record armed, not marked Stuck ("never leaves its record stuck") | `revocation` | **NOT CAUGHT** (67 states); `+proposed` (2) |
+| `declared-path-step-dropped` | message dropped: a fire the door refuses is lost, so the declared path is never taken | `revocation` | **NOT CAUGHT** (32 states; a witness goes unreached); `+proposed` (2) |
+| `owner-armed-bundles-need-no-path` | guard weakened: admission asks for a declared path only where a member can arm | `revocation` | **NOT CAUGHT** (47 states); with an owner's grant revocable, `a_refused_follow_on_leaves_no_record_stuck` (3) |
+| `door-at-fire-asks-the-arming-statement` | guard weakened: at fire the door asks the arming statement, not the follow-on's (S-AUTH-04) | `revocation` | NOT CAUGHT, explained |
+| `a-refusal-is-journaled-only-for-a-revocation` | a refusal at fire is journaled only when the role was revoked (S-WORK-09) | `revocation` | NOT CAUGHT, explained |
+| `a-role-comes-back` | lift a bound, no plant: a role revoked and given back | `revocation` REVOCATIONS=2 | holds, 54 states |
+
+**Findings.**
+
+- **P-1. The door at fire is not read.** S-AUTH-06: "at fire time the follow-on still passes the one door". `no_follow_on_goes_through_with_no_permit` reads a ghost that only the branch for the removed rule sets, so a door that ignores a revocation, or applies at fire what it decided at arming, passes. Proposed: the fire sets a ghost from the grants it meets, and `a_follow_on_passes_only_with_the_role_it_needs_at_fire` says a passed fire had `pass.lets(who)` and, for a member, the role held at fire. It catches both plants in 3 steps.
+- **P-2. "Stuck" is read from a label, not from the record.** S-AUTH-06: a refused follow-on "never leaves its record stuck, unable to move again although its state has an outgoing action". A refused fire that leaves the record armed, or a refusal path that is lost, is never labelled Stuck, so `a_refused_follow_on_leaves_no_record_stuck` holds. Proposed: `an_armed_record_is_moved_by_its_fire`, that the status is never Stuck and an armed record's fire gives it another status. It catches both in 2 steps.
+- **P-3. An owner's grant is never taken back.** Decision 157 reads that a path is needed "since a grant can be taken back between arming and firing", and the model takes back only a member's role, so admission excusing owner-armed bundles from a declared path is not caught. Proposed: a step that takes back an owner's grant (another owner removes them, as in `grants`). With it the plant is caught in 3 steps and the model holds without it.
+- **P-4 (minor).** REVOCATIONS above 1 changes nothing, since nothing gives a role back; `a-role-comes-back` shows the model holds when one can.
+- `door-at-fire-asks-the-arming-statement` is explained: in an admitted bundle the follow-on's statement allows everyone the arming statement allows, and the policy doesn't change between arming and fire here. A redeploy between them is S-POLICY-04's barrier, not this model's.
+- `a-refusal-is-journaled-only-for-a-revocation` is explained: in this family a revocation is the only way a fire can be refused.
+
+## module-review
+
+S-VERIFY-08's review step, with S-VERIFY-01 and S-EVOLVE-12: a pass on each module, a rejection final, no reviewer a typed refusal, each answer stored through replay, re-admission and a new reviewer. The README's two readings for Sesh (decision 157) are the author's and are not counted again. workspace-temper-v2-3, 10 November, 02:59 to 03:05 UTC, at `dbf05a7be`. `+proposed` rows as above; each candidate holds with no plant (373,148 states, or 746,296 with the reviewer-gone step). Each control's state count and unreached witnesses are the author's.
+
+| Plant | What it removes or weakens (SPEC row) | Size | Caught by (shortest steps) |
+|---|---|---|---|
+| `control`, `control-one`, `control-two-reviewers`, `control-three` | nothing | each named | holds: 373,148, 3,614, 338,636 and 24,011 states |
+| `control-bounds-lifted` | lift a bound: two crashes, two reviewer changes | `one` CRASHES=2 REVIEWER_CHANGES=2 | holds, 21,493 states |
+| `control-new-verifier-refuses` | nothing, at a size edited in the copy so the new verifier's steps refuse bundle 0 | `default`, edited | holds, 373,148 states; `a_readmission_under_another_reviewer_keeps_the_stored_review` not reached there |
+| `a-silence-reads-as-a-pass` | guard weakened: a deadline's silence gives no reason ("no reviewer ... reachable refuses it with a typed reason"; #181) | `default` | `an_admitted_bundle_has_a_pass_on_each_module` (7), `a_bundle_no_reviewer_answered_is_refused_with_a_typed_reason` (7) |
+| `a-silence-goes-unsaid-beside-a-rejection` | a refusal naming a rejection leaves out that another module went unanswered | `default` | `a_bundle_no_reviewer_answered_is_refused_with_a_typed_reason` (7) |
+| `approval-passes-a-refusal-for-no-reviewer` | guard weakened: an approval may pass a refusal for no reviewer (S-VERIFY-01, "counted as failed") | `default` | `an_admitted_bundle_has_a_pass_on_each_module` (6) |
+| `approval-passes-a-refusal-a-step-made` | guard weakened: an approval may pass a refusal a deterministic step made | `default` | `no_bundle_a_deterministic_step_refused_is_admitted` (8) |
+| `end-waits-only-for-asks-in-flight` | reorder: admission ends before a module is asked ("a pass ... on each module") | `default` | `an_admitted_bundle_has_a_pass_on_each_module` (3), and three more (4 to 5) |
+| `a-rejection-is-final-only-under-its-reviewer-version` | a rejected module is asked again once a new reviewer version is configured ("final for that proposal") | `default` | `no_proposal_the_reviewer_rejected_is_admitted` (10) |
+| `a-crash-forgets-the-start` | message dropped: a crash loses admission's journaled start, and the proposal begins again | `default` | `no_proposal_the_reviewer_rejected_is_admitted` (11) |
+| `replay-asks-again-after-a-silence` | a replay or re-admission asks again where the stored answer is a silence ("never ask again") | `default` | `replay_and_readmission_ask_the_reviewer_nothing` (8), `a_replay_comes_to_the_verdict_first_reached` (8) |
+| `the-deadline-never-fires` | message dropped: the deadline's Nothing never comes | `default` | **NOT CAUGHT** (119,780 states; a witness goes unreached); with a reviewer that can go for good, `at_rest_every_proposal_has_ended` (5) |
+| `readmission-keeps-the-old-verdict` | rule out: a background re-admission keeps the first verdict and runs nothing new (S-EVOLVE-12) | `default` | **NOT CAUGHT** (373,148 states) |
+| `readmission-keeps-the-old-verdict-new-verifier-refuses` | the same, where the new verifier's steps refuse the bundle | `default`, edited | **NOT CAUGHT** (373,148 states); `+proposed` (9) |
+| `ends-unknown-while-its-holder-runs` | guard weakened: an admission is journaled unknown, so refused, while its holder still runs (S-VERIFY-01) | `default` | **NOT CAUGHT** (1,113,156 states); `+proposed` (3) |
+
+**Findings.**
+
+- **R-1. Nothing makes the deadline necessary.** S-VERIFY-08: "no reviewer configured or reachable refuses it with a typed reason". The model's reviewer can always still answer, so `at_rest_every_proposal_has_ended` never needs the deadline's Nothing, and taking the deadline out shows only as a witness unreached. Proposed: a step `ReviewerGone`, after which only the deadline answers. With it the plant fails in 5 steps.
+- **R-2. No size lets a new verifier's steps refuse anything.** S-VERIFY-08 and S-EVOLVE-12 promise background re-admission under the new verifier. Every size has `steps_pass [[true,true],[false,false]]`, so a verifier change never changes a step's verdict, and a re-admission that runs nothing new passes; it passes too at a size where the new verifier refuses bundle 0, since `a_readmission_refuses_only_for_the_new_verifier` reads only the other direction. Proposed: a size with `[true,false]`, with its own witness pins (one witness is unreached there), and `a_readmission_refuses_what_the_new_verifiers_steps_refuse`, which catches the plant in 9 steps.
+- **R-3 (minor). A proposal can end unknown while its holder still runs.** S-VERIFY-01 refuses a bundle "only for a false or unproven claim or a failed gate step", and a start ends unknown when it has no end. Ending a running admission unknown refuses a good bundle, and no property reads it. Proposed: `a_proposal_ends_unknown_only_once_its_holder_changed`, a ghost set at `EndsUnknown` while the life that began it is current. It catches the plant in 3 steps.
+
 ## How to run it
 
 On a workspace, from a checkout of this branch:
