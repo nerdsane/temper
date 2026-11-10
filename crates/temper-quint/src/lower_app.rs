@@ -1727,18 +1727,15 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// The statuses a run of conditions holds for, all of them or any.
-    fn statuses_joined<'e>(
+    fn statuses_joined(
         &mut self,
         module: usize,
-        (items, span): (impl IntoIterator<Item = &'e Expr<'a>>, Span),
+        (items, span): (impl IntoIterator<Item = &'a Expr<'a>>, Span),
         both: bool,
         env: &Env<'a>,
         depth: DepthLeft,
         (left, all): (&Ir, &BTreeSet<Name>),
-    ) -> Result<Option<BTreeSet<Name>>, Refusal>
-    where
-        'a: 'e,
-    {
+    ) -> Result<Option<BTreeSet<Name>>, Refusal> {
         let below = depth
             .deeper()
             .map_err(|reached| self.lowering.limit_at(module, span, reached))?;
