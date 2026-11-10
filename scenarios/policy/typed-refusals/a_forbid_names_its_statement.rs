@@ -13,11 +13,11 @@ use super::desk::{
 };
 use crate::Ending;
 use temper_kernel::commit::MoveTable;
-use temper_kernel::refusal::{HowToAsk, RefusedBy, TypedRefusal, WouldPass};
+use temper_kernel::refusal::{HowToAsk, RefusedBy, TypedRefusal, WouldLetThrough};
 use temper_sim::{Failure, Schedule};
 
 /// The name a forbid of `Purge` gets under this table, which must say this of what would pass.
-fn name_of_the_forbid<T: MoveTable>(seed: u64, would_pass: WouldPass) -> Result<String, Ending> {
+fn name_of_the_forbid<T: MoveTable>(seed: u64, would_pass: WouldLetThrough) -> Result<String, Ending> {
     let mut script = Script::<T>::start(seed, one_node()).map_err(could_not_start)?;
     let mut held = None;
     let went = (|| -> Result<(), Failure> {
@@ -61,7 +61,7 @@ fn a_condition_can_stop_holding(seed: u64) -> Ending {
         let RefusedBy::Statement { .. } = &told.refused_by else {
             return script.fail(format!("a forbid decided this, and its refusal names none: {told:?}"));
         };
-        if told.would_pass != WouldPass::ForbidNoLongerHolding || told.how_to_ask != HowToAsk::NoDecisionHelps {
+        if told.would_pass != WouldLetThrough::ForbidNoLongerHolding || told.how_to_ask != HowToAsk::NoDecisionHelps {
             return script.fail(format!(
                 "a forbid with a condition must say so, and no decision helps: {told:?}"
             ));
@@ -75,15 +75,15 @@ fn a_condition_can_stop_holding(seed: u64) -> Ending {
 }
 
 pub fn run(seed: u64) -> Ending {
-    let first = match name_of_the_forbid::<Served>(seed, WouldPass::Nothing) {
+    let first = match name_of_the_forbid::<Served>(seed, WouldLetThrough::Nothing) {
         Ok(name) => name,
         Err(ending) => return ending,
     };
-    let moved = match name_of_the_forbid::<ServedMoved>(seed, WouldPass::Nothing) {
+    let moved = match name_of_the_forbid::<ServedMoved>(seed, WouldLetThrough::Nothing) {
         Ok(name) => name,
         Err(ending) => return ending,
     };
-    let changed = match name_of_the_forbid::<ServedChanged>(seed, WouldPass::ForbidNoLongerHolding) {
+    let changed = match name_of_the_forbid::<ServedChanged>(seed, WouldLetThrough::ForbidNoLongerHolding) {
         Ok(name) => name,
         Err(ending) => return ending,
     };

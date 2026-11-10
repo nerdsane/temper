@@ -152,7 +152,10 @@ impl Location {
     /*@ ensures location == location_at(bytes@, offset as int), @*/ {
         let length = bytes.len();
         let on_a_character = match bytes.get(offset) {
-            Some(byte) => *byte < 0x80 || *byte >= 0xC0,
+            Some(byte) => {
+                /*@ proof { let b: u8 = *byte; assert(((b & 0x80u8) == 0u8 || (b & 0x40u8) != 0u8) == (b < 0x80u8 || b >= 0xC0u8)) by (bit_vector); } @*/
+                (*byte & 0x80) == 0 || (*byte & 0x40) != 0
+            }
             None => false,
         };
         let place = if offset == 0 || offset == length || on_a_character {
@@ -194,7 +197,10 @@ impl Location {
         {
             /*@ proof { characters_are_at_most(bytes@, start as int, on as int); } @*/
             let starts = match bytes.get(on) {
-                Some(byte) => *byte < 0x80 || *byte >= 0xC0,
+                Some(byte) => {
+                    /*@ proof { let b: u8 = *byte; assert(((b & 0x80u8) == 0u8 || (b & 0x40u8) != 0u8) == (b < 0x80u8 || b >= 0xC0u8)) by (bit_vector); } @*/
+                    (*byte & 0x80) == 0 || (*byte & 0x40) != 0
+                }
                 None => false,
             };
             if starts {

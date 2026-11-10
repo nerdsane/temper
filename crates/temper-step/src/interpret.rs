@@ -1,7 +1,8 @@
 //! The one step: what an expression means, and what one action does (S-VERIFY-05, C-01).
 //!
-//! This file holds the one `match` that gives the IR's kinds their meaning, and [`cedar_form`] says what those of a
-//! policy statement's condition mean in Cedar's forms. It runs over any
+//! This file holds the one `match` that gives the IR's kinds their meaning, [`cedar_form`] says what those of a
+//! policy statement's condition mean in Cedar's forms, and [`reads_and_writes`] says what an app's moves read and
+//! write, by where its kinds put each expression. It runs over any
 //! [`ValueSide`]: the runtime, the simulator and the explorer pass values through `one_move::step`, and
 //! the prover calls [`transition`] and [`evaluate`] with solver terms. A guard, an effect and a follow-on
 //! all read the records as they were before the move, so the next records are one expression.
@@ -34,6 +35,7 @@ use crate::value_side::{Step, StepError, ValueSide};
 
 pub mod cedar_form;
 pub mod printed_form;
+pub mod reads_and_writes;
 
 /*@ verus! { @*/
 
@@ -2998,6 +3000,32 @@ pub fn compared_literals(expr: &Expr) -> Vec<&Value> {
     literals
 }
 
+/// Each literal member of a set or a list this expression asks whether something is in, written as a literal set or
+/// list or made of literals, so the vacuity search gives an input from a named set its members (S-VERIFY-10).
+pub fn set_members(expr: &Expr) -> Vec<&Value> {
+    let mut members = Vec::new();
+    let mut pending = alloc::vec![expr];
+    while let Some(current) = pending.pop() {
+        if let Expr::Binary(BinaryOp::Contains, set, _) = current {
+            if let Expr::Literal(Value::Set(items)) = set.as_ref() {
+                members.extend(items.iter());
+            }
+            if let Expr::Literal(Value::List(items)) = set.as_ref() {
+                members.extend(items.iter());
+            }
+            if let Expr::Many(ManyOp::MakeSet | ManyOp::MakeList, items) = set.as_ref() {
+                for item in items {
+                    if let Expr::Literal(value) = item {
+                        members.push(value);
+                    }
+                }
+            }
+        }
+        pending.extend(current.parts());
+    }
+    members
+}
+
 /// The type of each table this expression goes through by its ids, once for each time it does (S-VERIFY-04).
 pub fn tables_gone_through(expr: &Expr) -> Vec<&Name> {
     let mut tables = Vec::new();
@@ -3168,4 +3196,35 @@ pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<&'a 
         | FollowOn::Grant(_) => None,
     });
     sends.collect()
+}
+
+/// One name of its app a follow-on leaves work for: an action an intent or a message moves, or that an outcome path of
+/// a message or a call goes to, or a timer it arms. A version that comes after must still hold each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FollowOnName<'a> {
+    Action(&'a Name),
+    Timer(&'a Name),
+}
+
+/// What this follow-on names of its app, in the order it names them: an intent's action, a message's action and then
+/// its paths, a call's paths, an armed timer. A follow-on to another app, a timer's cancel and a grant name none.
+pub fn names_of_a_follow_on(follow_on: &FollowOn) -> Vec<FollowOnName<'_>> {
+    let mut named = Vec::new();
+    match follow_on {
+        FollowOn::Intent { action, .. } => named.push(FollowOnName::Action(action)),
+        FollowOn::Message { action, paths, .. } => {
+            named.push(FollowOnName::Action(action));
+            name_the_paths(paths, &mut named);
+        }
+        FollowOn::OutsideCall { paths, .. } | FollowOn::ModuleCall { paths, .. } => name_the_paths(paths, &mut named),
+        FollowOn::ArmTimer { timer, .. } => named.push(FollowOnName::Timer(timer)),
+        FollowOn::ToOtherApp(_) | FollowOn::CancelTimer { .. } | FollowOn::Grant(_) => {}
+    }
+    named
+}
+
+/// The actions an outcome's paths go to: applied, failed, unknown, refused.
+fn name_the_paths<'a>(paths: &'a OutcomePaths, named: &mut Vec<FollowOnName<'a>>) {
+    let each = [&paths.applied, &paths.failed, &paths.unknown, &paths.refused];
+    named.extend(each.into_iter().flatten().map(FollowOnName::Action));
 }

@@ -1,0 +1,48 @@
+# The permitted-follow-ons-held model
+
+`../permitted-follow-ons` with what the second plant round found it doesn't read (`../plant-round-2/RESULTS.md`, P-1 to P-4), made into parts of a new model beside it, as C-11's default puts anything new: `../permitted-follow-ons`'s logic is unchanged. What S-AUTH-06's proof has to keep, over a family of small bundles of one shape: every one admission admits runs its follow-on for each identity that can arm it, passes the door at fire only with what its armer holds then, and never leaves a record stuck. It is small, checked to a stated size, and proves nothing for any size. S-AUTH-06's route is admission's proof of each real bundle, and no check covers that row, so **this doesn't meet it**. It says what such a proof must say.
+
+## What it is
+
+The same 18 bundles as `../permitted-follow-ons`: an action, who may arm it, a follow-on that needs a role, and a refused path or none, of which `admits` lets some through, and the search runs each one admitted. L2-045 is `arm: Both, pass: Owners`. What it adds:
+
+- **The door at fire, read by what the fire met (P-1).** The fire sets the ghost `passed_without_the_role` from the grants it meets, apart from the door: the follow-on's statement and what its armer holds at that moment. `a_follow_on_passes_only_with_the_role_it_needs_at_fire` reads it. In `../permitted-follow-ons`, `no_follow_on_goes_through_with_no_permit` reads a ghost that only the branch for the removed rule sets, so a door that ignored a revocation, or applied at fire what it decided at arming, passed.
+- **A stuck record, read by its shape (P-2).** `an_armed_record_is_moved_by_its_fire` says no record is labelled stuck and an armed record's fire, through the model's own `next_state`, gives it another status. A refused fire that leaves the record armed, or a refusal whose path is lost, is a record "unable to move again although its state has an outgoing action", and no label says so.
+- **An owner's grant taken back (P-3).** `RevokeOwner`: another owner removes this one, as `../grants` lets a current owner do (S-POLICY-09: never the last, so there is another). Decision 157 reads that a path is needed "since a grant can be taken back between arming and firing", and an owner's can be too. The door at fire reads it, and that is the rule `a_fire_reads_what_an_owner_holds_now`.
+- **A grant given back (P-4).** `GiveBack`: a grant taken back is given again. `REVOCATIONS` now counts grant changes, a taking back or a giving back, so a bound above 1 is a different space, and `comes-back` (3 changes) reaches a fire that meets a grant given back while its timer waited.
+
+`props.rs` reads the running record, never `admits`, and never the door.
+
+## Promises and what fails without each rule
+
+`permitted-follow-ons-held-model rules` lists them, and `races` takes each out and prints the shortest run. All 5 are as required.
+
+| Rule | SPEC | What fails without it |
+|---|---|---|
+| `the_obligation_covers_every_armer` | S-AUTH-06 | `what_is_admitted_runs_its_follow_on_for_each_armer` |
+| `undecided_is_refused` | S-AUTH-06 | `a_refused_follow_on_leaves_no_record_stuck` |
+| `a_fire_still_passes_the_door` | S-AUTH-06, S-AUTH-04 | `no_follow_on_goes_through_with_no_permit` |
+| `a_refusal_at_fire_is_journaled` | S-AUTH-06, S-WORK-09 | `a_refused_path_is_journaled` |
+| `a_fire_reads_what_an_owner_holds_now` (new) | S-AUTH-06, S-AUTH-04 | `a_follow_on_passes_only_with_the_role_it_needs_at_fire` |
+
+`undecided_is_refused` is the reading `../permitted-follow-ons` has, which Sesh gave in decision 157: an admitted bundle declares a path for each follow-on that can be refused when it fires. Here an owner's grant can go first as well as a member's, so an owner-only bundle needs a path too.
+
+The first four rules are `../permitted-follow-ons`' author's. The fifth, the two properties and the two steps are this model's, from the round's proposals: the round ran each as a scratch edit and showed it caught its plants and held with none.
+
+## What it leaves out
+
+What `../permitted-follow-ons` leaves out: the policy doesn't change between arming and fire, so a redeploy in between is S-POLICY-04's barrier, not this model's; one owner and one member stand for everyone; a follow-on acts as who armed it (S-AUTH-07), with no app or platform follow-on.
+
+## How the code is tied
+
+No admission step checks this yet. `checks/49-no-raising` is the nearest, for S-POLICY-03. Nothing is tied.
+
+## Runs
+
+```sh
+cargo run --release --offline --locked -- check
+cargo run --release --offline --locked -- check --size=revocation
+cargo run --release --offline --locked -- check --size=comes-back
+cargo run --release --offline --locked -- races
+python3 -I plants.py        # the round's plants, on a workspace; see its docstring
+```

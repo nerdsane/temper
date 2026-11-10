@@ -2095,6 +2095,25 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
     }
 }
 
+/// The app's policy as it is asked of a record that isn't there ([`PolicyDoor::of_nothing`]). It is a door, so it is held
+/// here, where a machine holds its door (decision 99).
+#[derive(Clone, Copy, Debug)]
+pub struct DoorOfNothing<'a>(&'a dyn PolicyDoor);
+
+impl<'a> DoorOfNothing<'a> {
+    /// This door, as the one that answers for a record that isn't there.
+    #[must_use]
+    pub const fn new(door: &'a dyn PolicyDoor) -> Self {
+        Self(door)
+    }
+
+    /// The door that answers for a record that isn't there.
+    #[must_use]
+    pub const fn door(self) -> &'a dyn PolicyDoor {
+        self.0
+    }
+}
+
 /// What the app's policy says of this move before any of it runs, asked with `ask`, whose answer `goes_on` says is a
 /// permit: of a record that stands at these fields, or of nothing. A statement reads the record as it stands (S-AUTH-05),
 /// so this can be asked first, and one that reads a record that isn't there holds nothing ([`PolicyDoor::of_nothing`]). A
@@ -2117,7 +2136,7 @@ pub fn asked_first<R>(
         );
     }
     let of_nothing = PolicyRequest::before_its_step(one, declared, None, authority);
-    let said = ask(door.of_nothing(), &of_nothing);
+    let said = ask(door.of_nothing().door(), &of_nothing);
     if matches!(declared.sources, Sources::Statuses(_)) || goes_on(&said) {
         return said;
     }
@@ -3284,7 +3303,10 @@ impl MoveMachine {
         });
         let mut answer = reply.to_bytes(told.as_ref())?;
         if reply.says_where_it_reads() {
-            let head = log.last_position().map(|last| head_at(last, txn)).transpose()?;
+            let head = match log.last_position() {
+                Some(last) => Some(head_at(last, txn)?),
+                None => None,
+            };
             put_bytes(&head.flatten().unwrap_or_default(), &mut answer)?;
         }
         Ok(answer)
@@ -3310,7 +3332,9 @@ impl MoveMachine {
             now: &now,
         };
         let declared = self.table.app().record(&asked.record);
-        let keys = declared.map_or(&[][..], |record| record.alternate_ids.as_slice());
+        let keys = declared
+            .map(|record| record.alternate_ids.as_slice())
+            .unwrap_or_default();
         let Some(stored) = log.stored(&asked.record, &asked.id) else {
             return Ok(WhoHolds::answer_to_bytes(None)?);
         };
@@ -3624,8 +3648,8 @@ impl MoveMachine {
 
 /// What a move's caller hears: its reply, and if the move is in the log, the chain head at its position (S-LOG-07).
 fn naming_its_head(reply: &MoveReply, mut answer: Vec<u8>, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-    if let MoveReply::Applied { position } | MoveReply::Replayed { position } = reply {
-        put_bytes(&head_at(*position, txn)?.unwrap_or_default(), &mut answer)?;
+    if let &(MoveReply::Applied { position } | MoveReply::Replayed { position }) = reply {
+        put_bytes(&head_at(position, txn)?.unwrap_or_default(), &mut answer)?;
     }
     Ok(answer)
 }

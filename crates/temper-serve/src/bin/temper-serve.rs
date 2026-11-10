@@ -22,7 +22,7 @@ use temper_api::http::{Framing, frame, framed};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, Turn};
 use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
-use temper_egress::vault::Vault;
+use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::pointers::{Asked as AskedOfActor, NodeFacts, NodeWork, OpenWork, Pointers, Standing};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
@@ -68,7 +68,9 @@ enum WillNotServe {
     Usage(&'static str),
     File(&'static str, IoFailure),
     Malformed(&'static str),
-    Node,
+    /// The node did not start or run: what it was doing, and the kind of failure the system said.
+    Node(IoFailure),
+    ModuleHost,
     Listener(IoFailure),
 }
 
@@ -79,9 +81,21 @@ impl WillNotServe {
             Self::Usage(what) => format!("usage: {what}"),
             Self::File(what, failure) => format!("{what}: {} ({})", failure.doing, failure.kind),
             Self::Malformed(what) => String::from(*what),
-            Self::Node => String::from("the node did not start"),
+            Self::Node(failure) => format!("the node did not start: {} ({})", failure.doing, failure.kind),
+            Self::ModuleHost => String::from("the module host did not start"),
             Self::Listener(failure) => format!("the listener: {} ({})", failure.doing, failure.kind),
         }
+    }
+}
+
+/// Why the node did not start or run, while it was doing this: the kind of failure the system said, as it came, and
+/// nothing else of it.
+fn node_failed(doing: &'static str) -> impl Fn(std::io::Error) -> WillNotServe {
+    move |failure| {
+        WillNotServe::Node(IoFailure {
+            doing,
+            kind: failure.kind(),
+        })
     }
 }
 
@@ -533,7 +547,7 @@ struct Shell {
     apps: Vec<NamedApp>,
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
-    vault: Option<Arc<Vault<RootKey>>>,
+    vault: Option<Arc<Vault<RootKey, ShellDraws>>>,
     /// What this node holds of each app's grants that a machine may be waiting on.
     followed: Vec<FollowedGrants>,
     /// What it follows of the grants of each app it found as it ran.
@@ -710,15 +724,39 @@ fn may_seal(asked: &[u8]) -> bool {
     PlatformRequest::from_bytes(asked).is_ok_and(|request| request.action == PlatformAction::WriteVaultKey)
 }
 
-/// The vault this node keeps on the operator's store, if it was told of one: under the root key, in the bucket's name.
-/// Its randomness is a digest of the root key's file, this node, this boot and how many came before it, since a program
-/// of ours reads no other source, and only who holds the root can work it out.
+/// The vault's randomness on this node: a digest of the root key's file, this node, this boot and how many came before
+/// it, since a program of ours reads no other source, and only who holds the root can work it out.
+struct ShellDraws {
+    seed: KeyBytes,
+    node: u64,
+    boot: u64,
+    count: AtomicU64,
+}
+
+impl Draws for ShellDraws {
+    fn draw(&self) -> u64 {
+        let count = self.count.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+        let mut framed = b"vault".to_vec();
+        framed.extend_from_slice(&self.seed);
+        framed.extend_from_slice(&self.node.to_be_bytes());
+        framed.extend_from_slice(&self.boot.to_be_bytes());
+        framed.extend_from_slice(&count.to_be_bytes());
+        let mut drawn = [0; size_of::<u64>()];
+        for (to, from) in drawn.iter_mut().zip(sha256(&framed).0) {
+            *to = from;
+        }
+        u64::from_be_bytes(drawn)
+    }
+}
+
+/// The vault this node keeps on the operator's store, if it was told of one: under the root key, in the bucket's name,
+/// with [`ShellDraws`] for its randomness.
 fn vault_of(
     settings: &Settings,
     seed: KeyBytes,
     (node, boot): (u64, u64),
     trusted: &Authorities,
-) -> Result<Option<Arc<Vault<RootKey>>>, WillNotServe> {
+) -> Result<Option<Arc<Vault<RootKey, ShellDraws>>>, WillNotServe> {
     let Some(store) = &settings.vault_store else {
         return Ok(None);
     };
@@ -727,20 +765,12 @@ fn vault_of(
         RootKey::from_configuration(KeyMaterial::from_bytes(seed)),
     )
     .map_err(|_| WillNotServe::Malformed("--bucket is no one segment"))?;
-    let mut count = 0_u64;
-    let draw = Box::new(move || {
-        count = count.saturating_add(1);
-        let mut framed = b"vault".to_vec();
-        framed.extend_from_slice(&seed);
-        framed.extend_from_slice(&node.to_be_bytes());
-        framed.extend_from_slice(&boot.to_be_bytes());
-        framed.extend_from_slice(&count.to_be_bytes());
-        let mut drawn = [0; size_of::<u64>()];
-        for (to, from) in drawn.iter_mut().zip(sha256(&framed).0) {
-            *to = from;
-        }
-        u64::from_be_bytes(drawn)
-    });
+    let draw = ShellDraws {
+        seed,
+        node,
+        boot,
+        count: AtomicU64::new(0),
+    };
     let client = Client::on_this_host(trusted);
     let vault = Vault::new(client, store, table, draw)
         .map_err(|_| WillNotServe::Malformed("--vault-store is no URL the one parse takes"))?;
@@ -839,7 +869,7 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>) -> Result<(), WillNot
             }
         }
     })
-    .map_err(|_| WillNotServe::Node)
+    .map_err(node_failed("keeping its pointers"))
 }
 
 /// A cluster's first start: what the node asks its log when it boots, which records the issuer the operator named if
@@ -888,7 +918,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         key: read("the node's key", &settings.node_key)?.into_bytes(),
     };
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
-    let host = ModuleHost::new().map_err(|_| WillNotServe::Node)?;
+    let host = ModuleHost::new().map_err(|_| WillNotServe::ModuleHost)?;
     let (bundles, followed, outside_work) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api, &host)?;
     let mut given = Given::from(bundles);
     let mut learned = None;
@@ -915,7 +945,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         },
         given,
     )
-    .map_err(|_| WillNotServe::Node)?;
+    .map_err(node_failed("starting the node"))?;
     keep_the_pointers(&node)?;
     let boot = Node::<Hosted<PlatformMachine>>::now_ms();
     // The authorities every https call of this node trusts, read once (decision 143, item 12).
@@ -1019,7 +1049,7 @@ mod outside {
     use temper_wasm::{AppModules, DeadlineClock};
     use temperd_runtime::node::{Asked, Confirmed, Node, on_a_thread, run_here};
 
-    use super::WillNotServe;
+    use super::{WillNotServe, node_failed};
 
     type ThisNode = Node<Hosted<PlatformMachine>>;
 
@@ -1038,11 +1068,13 @@ mod outside {
     }
 
     impl OnThisHost {
-        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (seed, trusted): (KeyBytes, &Authorities)) -> Self {
+        /// It takes its authorities whole and copies nothing, so `clone` calls this and this never calls back: a copy is the
+        /// caller's to make.
+        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (seed, trusted): (KeyBytes, Authorities)) -> Self {
             Self {
                 node,
-                door: EgressDoor::new(Client::on_this_host(trusted), doors, &[]),
-                trusted: trusted.clone(),
+                door: EgressDoor::new(Client::on_this_host(&trusted), doors, &[]),
+                trusted,
                 doors: doors.to_vec(),
                 modules,
                 seed,
@@ -1063,7 +1095,7 @@ mod outside {
                 self.node.clone(),
                 &self.doors,
                 self.modules.clone(),
-                (self.drawn(), &self.trusted),
+                (self.drawn(), self.trusted.clone()),
             )
         }
     }
@@ -1172,7 +1204,12 @@ mod outside {
             .into_iter()
             .map(|(prefix, doors)| AppsWork {
                 control: format!("{prefix}{CONTROL_ACTOR}"),
-                work: NodeWork::new(OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted))),
+                work: NodeWork::new(OnThisHost::of(
+                    node.clone(),
+                    &doors,
+                    modules.clone(),
+                    (seed, trusted.clone()),
+                )),
                 prefix,
             })
             .collect();
@@ -1197,6 +1234,6 @@ mod outside {
                 app.work.turn(turn);
             }
         })
-        .map_err(|_| WillNotServe::Node)
+        .map_err(node_failed("running off its handlers"))
     }
 }

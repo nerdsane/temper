@@ -458,6 +458,7 @@ impl Engine {
     }
 
     pub fn step(&mut self, now: Now, input: Input) -> Vec<Output> {
+        let a_look = matches!(input, Input::Timer);
         match input {
             Input::Boot => self.tell_node(NodeInput::Owner(OwnerEvent::Start)),
             Input::Receive(m) => self.tell_core(Event::Receive(m)),
@@ -508,6 +509,14 @@ impl Engine {
         loop {
             self.run(now);
             self.schedule(now);
+            // A run or ticket that ended in this look at the timers can make room for an overdue timer its pace turned
+            // away, which only a look asks again. The core took this look before that, so the one it owes now is taken
+            // here, and the step leaves nothing due at once. Each owed look follows an end of a run this group counted,
+            // and a run started here ends in a later step, so this asks again only finitely often.
+            if a_look && self.todo.is_empty() && self.core.owes_a_look(now) {
+                self.tell_core(Event::Timer);
+                self.tell_timers(TimerEvent::Timer);
+            }
             if self.todo.is_empty() {
                 break;
             }
