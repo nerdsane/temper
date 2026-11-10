@@ -86,7 +86,7 @@ This agrees with the recommendation in FOR-SESH-SHORT item 30: keep the sweep as
 | `sweep-one-tick-early` | `default` | caught (4) | `a_commit_names_only_bytes_the_store_has` (4), the at-rest property (7) |
 | `sweep-twice-in-a-window-by-one` | `default` | caught (7) | `at_most_one_sweep_a_window` (7) |
 | `an-empty-sweep-counts` | `default` | not caught, explained | not caught, 151,240 states: as the round explained, it delays removal only within the once-a-window bound SPEC allows |
-| `an-empty-sweep-counts-larger` | `two-records` UPLOADS 3, MAX_TIME 5 | not caught, explained | RESULT_LARGER |
+| `an-empty-sweep-counts-larger` | `two-records` UPLOADS 3, MAX_TIME 5 | not caught, explained | not caught, 48,383,716 states, every witness reached: explained, as above |
 | `bytes-stored-after-the-commit` | `default` | caught (2) | `a_commit_names_only_bytes_the_store_has` (2) |
 | `commit-past-its-deadline-by-one` | `default` | caught (5) | `a_commit_names_only_bytes_the_store_has` (5), the at-rest property (7) |
 | `move-to-name-loses-the-copy` (U-2) | `default` | caught (5), only through a second commit of that hash | `no_other_step_loses_a_committed_uploads_bytes` (3); also `a_commit_names_only_bytes_the_store_has` (5) and the at-rest property (7) |
