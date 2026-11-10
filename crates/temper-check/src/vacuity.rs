@@ -195,7 +195,11 @@ pub fn what_affects(reads: &RuleReads, writes: &Writes) -> Option<String> {
         return Some("it reads a created or updated time, or a record this can't tie to its fields".to_string());
     }
     if let Some((record, field)) = reads.fields.iter().find(|read| writes.fields.contains(*read)) {
-        return Some(format!("a move changes the field {} of a {}", field.as_str(), record.as_str()));
+        return Some(format!(
+            "a move changes the field {} of a {}",
+            field.as_str(),
+            record.as_str()
+        ));
     }
     if let Some(record) = reads.tables.iter().find(|record| writes.created.contains(*record)) {
         return Some(format!("a move creates a {}", record.as_str()));
