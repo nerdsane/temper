@@ -1375,10 +1375,9 @@ impl Api {
         wait_ms: Option<u64>,
     ) -> Option<Job> {
         let body = request.body.as_slice();
+        // A platform log's key is the caller's key alone, and the log compares what else a repeat asks (S-COMMIT-03).
         // A vault write's body is the value, so nothing kept is worked out from it.
-        let vault_write = matches!(route, Route::WriteVaultKey { .. });
-        let keyed_body: &[u8] = if vault_write { &[] } else { body };
-        let numbered = platform_key(&[key.as_bytes(), request.path.as_bytes(), keyed_body]);
+        let numbered = platform_key(&[key.as_bytes()]);
         Some(match route {
             Route::WriteVaultKey { app, handle } => {
                 (!body.is_empty()).then_some(())?;
