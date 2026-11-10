@@ -4,10 +4,10 @@ why: S-IR-04: the step leaves out the last follow-on a move asks for, so what th
 diff --git a/crates/temper-step/src/interpret.rs b/crates/temper-step/src/interpret.rs
 --- a/crates/temper-step/src/interpret.rs
 +++ b/crates/temper-step/src/interpret.rs
-@@ -2883,6 +2883,7 @@
+@@ -3023,6 +3023,7 @@ pub fn transition<S: ValueSide>(
          }
      }
-     /*@ proof { assert(action.follow_ons@.take(action.follow_ons@.len() as int) =~= action.follow_ons@); } @*/
+     @*/
 +    follow_ons.pop();
      Ok(Decided::Applied(Transition {
          next: writes.next,
