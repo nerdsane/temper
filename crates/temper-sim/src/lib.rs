@@ -1926,12 +1926,20 @@ impl<M: MakesMachine> Sim<M> {
         while left > 0 {
             let by = left.min(TICK_MS);
             left -= by;
+            // A node whose wait for its next wakeup runs out in this tick takes its timer, as a node's core thread does
+            // when that wait times out, whatever the wakeup reads as once it has come: a due timer of an actor reads as
+            // no wakeup at all to the timers, who take it to be told already (temperd's runtime `core_thread`).
+            let waking: Vec<u64> = nodes
+                .iter()
+                .copied()
+                .filter(|node| self.cluster.next_wakeup_ms(*node).is_some_and(|wait| wait <= by))
+                .collect();
             self.take(Step::Advance(by), scenario)?;
             self.work_of_a_tick(scenario, mine)?;
             for node in nodes {
                 if self.cluster.booted(*node)
                     && !self.cluster.paused(*node)
-                    && self.cluster.next_wakeup_ms(*node) == Some(0)
+                    && (waking.contains(node) || self.cluster.next_wakeup_ms(*node) == Some(0))
                 {
                     self.take(Step::Timer(*node), scenario)?;
                     self.work_of_a_tick(scenario, mine)?;
