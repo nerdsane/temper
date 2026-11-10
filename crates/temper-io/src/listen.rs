@@ -126,7 +126,12 @@ async fn one_request<R>(
         match reading(&held) {
             Reading::More => {}
             Reading::Whole(request) => break answering(request).await,
-            Reading::Answer(answer) => break answer,
+            Reading::Answer(refusal) => {
+                let _sent = connection.send(&refusal, REQUEST_ANSWER_WITHIN.value()).await;
+                connection.finish_writing();
+                drain_until(connection, turns, read_until).await;
+                return;
+            }
         }
         let left = read_until.saturating_sub(turns.now_ms());
         if left == 0 {
@@ -140,6 +145,22 @@ async fn one_request<R>(
     };
     // What it came to is the caller's to hear or not: the connection ends either way.
     let _sent = connection.send(&answer, REQUEST_ANSWER_WITHIN.value()).await;
+}
+
+/// Reads and drops what a caller goes on sending after its refusal was written, until it closes or the deadline its
+/// request had passes, so that the connection's close resets nothing the caller hadn't yet read.
+async fn drain_until(connection: &mut dyn Connection, turns: &dyn Turns, until: u64) {
+    loop {
+        let left = until.saturating_sub(turns.now_ms());
+        if left == 0 {
+            return;
+        }
+        match connection.receive(Milliseconds(left)).await {
+            Ok(bytes) if bytes.is_empty() => return,
+            Ok(_) => {}
+            Err(_) => return,
+        }
+    }
 }
 
 /// Takes connections from this listener for as long as it gives them, each run on `turns`, with no more out at once
@@ -159,7 +180,11 @@ pub async fn take_connections<R: Send + 'static>(
         if REQUESTS_AT_ONCE.within(at_once).is_err() {
             // On the listener's own turn and not one of its own, so what is past the cap takes nothing more to run.
             // A new connection's buffer holds an answer this short whole, so its write doesn't wait on its caller.
+            // What has come of its request is read before it closes, so the close resets nothing; a caller still
+            // sending then can still be reset, which waiting on it would cost what the cap bounds (decision 155).
             let _sent = connection.send(&busy, REQUEST_ANSWER_WITHIN.value()).await;
+            connection.finish_writing();
+            let _taken = connection.take_what_came();
             connection.close();
             continue;
         }
@@ -246,13 +271,13 @@ impl OsConnection {
     }
 
     fn read_some(&mut self, within: Milliseconds) -> Result<Vec<u8>, Ended> {
-        if within.0 == 0 {
+        let Milliseconds(ms) = within;
+        let wait = Duration::from_millis(ms);
+        if wait.is_zero() {
             return Err(Ended::TimedOut);
         }
         self.room()?;
-        self.stream
-            .set_read_timeout(Some(Duration::from_millis(within.0)))
-            .map_err(classify)?;
+        self.stream.set_read_timeout(Some(wait)).map_err(classify)?;
         loop {
             match self.stream.read(&mut self.chunk) {
                 Ok(read) => return Ok(self.chunk.get(..read).unwrap_or_default().to_vec()),
@@ -263,12 +288,12 @@ impl OsConnection {
     }
 
     fn send_all(&mut self, bytes: &[u8], within: Milliseconds) -> Result<(), Ended> {
-        if within.0 == 0 {
+        let Milliseconds(ms) = within;
+        let wait = Duration::from_millis(ms);
+        if wait.is_zero() {
             return Err(Ended::TimedOut);
         }
-        self.stream
-            .set_write_timeout(Some(Duration::from_millis(within.0)))
-            .map_err(classify)?;
+        self.stream.set_write_timeout(Some(wait)).map_err(classify)?;
         self.stream.write_all(bytes).map_err(classify)
     }
 }
