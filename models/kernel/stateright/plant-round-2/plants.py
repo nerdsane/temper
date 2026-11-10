@@ -26,6 +26,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+
 HERE = Path(__file__).resolve().parent
 STATERIGHT = HERE.parent
 STATE = Path(os.environ.get("PLANT_STATE", Path.home() / ".local/state/plant-round-2"))
