@@ -14,21 +14,27 @@ CONSTANT
   *)
   FIRE_RETRIES
 
-(*
-  @type: (() => Str);
-*)
-FIRST == "first"
+CONSTANT
+  (*
+    @type: Bool;
+  *)
+  ARM_THIRD
 
 (*
   @type: (() => Str);
 *)
-SECOND == "second"
+FIRST == "first"
 
 CONSTANT
   (*
     @type: Set(Str);
   *)
   NODE_NAMES
+
+(*
+  @type: (() => Str);
+*)
+SECOND == "second"
 
 (*
   @type: (() => Str);
@@ -56,77 +62,77 @@ CONSTANT
 (*
   @type: (((Str -> { due: Int, retries: Int }), Str) => (Str -> { due: Int, retries: Int }));
 *)
-without(live_128, timer_128) ==
-  [ each_126 \in DOMAIN live_128 \ {timer_128} |-> live_128[each_126] ]
+without(live_135, timer_135) ==
+  [ each_133 \in DOMAIN live_135 \ {timer_135} |-> live_135[each_133] ]
 
 (*
   @type: ((Seq(Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }))) => Bool);
 *)
-timers_kernel_starts_with_snap(timers_kernel_area_1707) ==
-  Len(timers_kernel_area_1707) > 0
-    /\ (CASE VariantTag(timers_kernel_area_1707[(0 + 1)]) = "Snap"
+timers_kernel_starts_with_snap(timers_kernel_area_1714) ==
+  Len(timers_kernel_area_1714) > 0
+    /\ (CASE VariantTag(timers_kernel_area_1714[(0 + 1)]) = "Snap"
         -> LET (*
           @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) => Bool);
         *)
-        __QUINT_LAMBDA0(timers_kernel___1701) == TRUE
+        __QUINT_LAMBDA0(timers_kernel___1708) == TRUE
         IN
-        __QUINT_LAMBDA0(VariantGetUnsafe("Snap", timers_kernel_area_1707[
+        __QUINT_LAMBDA0(VariantGetUnsafe("Snap", timers_kernel_area_1714[
           (0 + 1)
         ]))
-      [] VariantTag(timers_kernel_area_1707[(0 + 1)]) = "Stored"
+      [] VariantTag(timers_kernel_area_1714[(0 + 1)]) = "Stored"
         -> LET (*
           @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
         *)
-        __QUINT_LAMBDA1(timers_kernel___1704) == FALSE
+        __QUINT_LAMBDA1(timers_kernel___1711) == FALSE
         IN
-        __QUINT_LAMBDA1(VariantGetUnsafe("Stored", timers_kernel_area_1707[
+        __QUINT_LAMBDA1(VariantGetUnsafe("Stored", timers_kernel_area_1714[
           (0 + 1)
         ])))
 
 (*
   @type: ((Seq(Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }))) => Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
 *)
-timers_kernel_commits_of(timers_kernel_area_1684) ==
+timers_kernel_commits_of(timers_kernel_area_1691) ==
   LET (*
     @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) => Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
   *)
-  __QUINT_LAMBDA4(timers_kernel_commits_1682, timers_kernel_entry_1682) ==
-    CASE VariantTag(timers_kernel_entry_1682) = "Stored"
+  __QUINT_LAMBDA4(timers_kernel_commits_1689, timers_kernel_entry_1689) ==
+    CASE VariantTag(timers_kernel_entry_1689) = "Stored"
         -> LET (*
           @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
         *)
-        __QUINT_LAMBDA2(timers_kernel_commit_1677) ==
-          Append(timers_kernel_commits_1682, timers_kernel_commit_1677)
+        __QUINT_LAMBDA2(timers_kernel_commit_1684) ==
+          Append(timers_kernel_commits_1689, timers_kernel_commit_1684)
         IN
-        __QUINT_LAMBDA2(VariantGetUnsafe("Stored", timers_kernel_entry_1682))
-      [] VariantTag(timers_kernel_entry_1682) = "Snap"
+        __QUINT_LAMBDA2(VariantGetUnsafe("Stored", timers_kernel_entry_1689))
+      [] VariantTag(timers_kernel_entry_1689) = "Snap"
         -> LET (*
           @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) => Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
         *)
-        __QUINT_LAMBDA3(timers_kernel___1680) == timers_kernel_commits_1682
+        __QUINT_LAMBDA3(timers_kernel___1687) == timers_kernel_commits_1689
         IN
-        __QUINT_LAMBDA3(VariantGetUnsafe("Snap", timers_kernel_entry_1682))
+        __QUINT_LAMBDA3(VariantGetUnsafe("Snap", timers_kernel_entry_1689))
   IN
-  ApaFoldSeqLeft(__QUINT_LAMBDA4, <<>>, timers_kernel_area_1684)
+  ApaFoldSeqLeft(__QUINT_LAMBDA4, <<>>, timers_kernel_area_1691)
 
 (*
   @type: ((Seq(Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }))) => Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
 *)
-timers_kernel_snap_list(timers_kernel_area_1726) ==
-  CASE VariantTag(timers_kernel_area_1726[(0 + 1)]) = "Snap"
+timers_kernel_snap_list(timers_kernel_area_1733) ==
+  CASE VariantTag(timers_kernel_area_1733[(0 + 1)]) = "Snap"
       -> LET (*
         @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) => Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
       *)
-      __QUINT_LAMBDA5(timers_kernel_list_1721) == timers_kernel_list_1721
+      __QUINT_LAMBDA5(timers_kernel_list_1728) == timers_kernel_list_1728
       IN
-      __QUINT_LAMBDA5(VariantGetUnsafe("Snap", timers_kernel_area_1726[(0 + 1)]))
-    [] VariantTag(timers_kernel_area_1726[(0 + 1)]) = "Stored"
+      __QUINT_LAMBDA5(VariantGetUnsafe("Snap", timers_kernel_area_1733[(0 + 1)]))
+    [] VariantTag(timers_kernel_area_1733[(0 + 1)]) = "Stored"
       -> LET (*
         @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
       *)
-      __QUINT_LAMBDA6(timers_kernel___1724) == <<>>
+      __QUINT_LAMBDA6(timers_kernel___1731) == <<>>
       IN
-      __QUINT_LAMBDA6(VariantGetUnsafe("Stored", timers_kernel_area_1726[
+      __QUINT_LAMBDA6(VariantGetUnsafe("Stored", timers_kernel_area_1733[
         (0 + 1)
       ]))
 
@@ -139,29 +145,29 @@ VARIABLE
 (*
   @type: ((Str) => Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }));
 *)
-timers_kernel_Cancel(timers_kernel___CancelParam_1537) ==
-  Variant("Cancel", timers_kernel___CancelParam_1537)
+timers_kernel_Cancel(timers_kernel___CancelParam_1544) ==
+  Variant("Cancel", timers_kernel___CancelParam_1544)
 
 (*
   @type: (((Str -> { due: Int, retries: Int }), Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str })) => Bool);
 *)
-allowed(live_292, effect_292) ==
-  CASE VariantTag(effect_292) = "Cancel"
+allowed(live_299, effect_299) ==
+  CASE VariantTag(effect_299) = "Cancel"
       -> LET (*
         @type: ((Str) => Bool);
       *)
-      __QUINT_LAMBDA18(timer_284) == timer_284 \in DOMAIN live_292
+      __QUINT_LAMBDA18(timer_291) == timer_291 \in DOMAIN live_299
       IN
-      __QUINT_LAMBDA18(VariantGetUnsafe("Cancel", effect_292))
-    [] VariantTag(effect_292) = "Replace"
+      __QUINT_LAMBDA18(VariantGetUnsafe("Cancel", effect_299))
+    [] VariantTag(effect_299) = "Replace"
       -> LET (*
         @type: (({ due: Int, old: Str, timer: Str }) => Bool);
       *)
-      __QUINT_LAMBDA19(replace_287) == replace_287["old"] \in DOMAIN live_292
+      __QUINT_LAMBDA19(replace_294) == replace_294["old"] \in DOMAIN live_299
       IN
-      __QUINT_LAMBDA19(VariantGetUnsafe("Replace", effect_292))
+      __QUINT_LAMBDA19(VariantGetUnsafe("Replace", effect_299))
     [] OTHER
-      -> (LET (*@type: ((c) => Bool); *) __QUINT_LAMBDA20(id__290) == TRUE IN
+      -> (LET (*@type: ((c) => Bool); *) __QUINT_LAMBDA20(id__297) == TRUE IN
       __QUINT_LAMBDA20({}))
 
 (*
@@ -172,87 +178,87 @@ timers_kernel_Nothing == Variant("Nothing", [tag |-> "UNIT"])
 (*
   @type: ((e) => Nothing({ tag: Str }) | Some(e));
 *)
-timers_kernel_Some(timers_kernel___SomeParam_1478) ==
-  Variant("Some", timers_kernel___SomeParam_1478)
+timers_kernel_Some(timers_kernel___SomeParam_1485) ==
+  Variant("Some", timers_kernel___SomeParam_1485)
 
 (*
   @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }, Str) => Bool);
 *)
-fired(commit_722, timer_722) ==
-  CASE VariantTag(commit_722["effect"]) = "Fire"
+fired(commit_729, timer_729) ==
+  CASE VariantTag(commit_729["effect"]) = "Fire"
       -> LET (*
         @type: (({ at: Int, timer: Str }) => Bool);
       *)
-      __QUINT_LAMBDA24(fire_717) == fire_717["timer"] = timer_722
+      __QUINT_LAMBDA24(fire_724) == fire_724["timer"] = timer_729
       IN
-      __QUINT_LAMBDA24(VariantGetUnsafe("Fire", commit_722["effect"]))
+      __QUINT_LAMBDA24(VariantGetUnsafe("Fire", commit_729["effect"]))
     [] OTHER
-      -> (LET (*@type: ((g) => Bool); *) __QUINT_LAMBDA25(id__720) == FALSE IN
+      -> (LET (*@type: ((g) => Bool); *) __QUINT_LAMBDA25(id__727) == FALSE IN
       __QUINT_LAMBDA25({}))
 
 (*
   @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }, Str) => Bool);
 *)
-stopped_by_client(commit_751, timer_751) ==
-  CASE VariantTag(commit_751["effect"]) = "Cancel"
+stopped_by_client(commit_758, timer_758) ==
+  CASE VariantTag(commit_758["effect"]) = "Cancel"
       -> LET (*
         @type: ((Str) => Bool);
       *)
-      __QUINT_LAMBDA26(cancelled_743) == cancelled_743 = timer_751
+      __QUINT_LAMBDA26(cancelled_750) == cancelled_750 = timer_758
       IN
-      __QUINT_LAMBDA26(VariantGetUnsafe("Cancel", commit_751["effect"]))
-    [] VariantTag(commit_751["effect"]) = "Replace"
+      __QUINT_LAMBDA26(VariantGetUnsafe("Cancel", commit_758["effect"]))
+    [] VariantTag(commit_758["effect"]) = "Replace"
       -> LET (*
         @type: (({ due: Int, old: Str, timer: Str }) => Bool);
       *)
-      __QUINT_LAMBDA27(replace_746) == replace_746["old"] = timer_751
+      __QUINT_LAMBDA27(replace_753) == replace_753["old"] = timer_758
       IN
-      __QUINT_LAMBDA27(VariantGetUnsafe("Replace", commit_751["effect"]))
+      __QUINT_LAMBDA27(VariantGetUnsafe("Replace", commit_758["effect"]))
     [] OTHER
-      -> (LET (*@type: ((h) => Bool); *) __QUINT_LAMBDA28(id__749) == FALSE IN
+      -> (LET (*@type: ((h) => Bool); *) __QUINT_LAMBDA28(id__756) == FALSE IN
       __QUINT_LAMBDA28({}))
 
 (*
   @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }, Str) => Bool);
 *)
-is_retry_of(commit_774, timer_774) ==
-  CASE VariantTag(commit_774["effect"]) = "FireRetry"
+is_retry_of(commit_781, timer_781) ==
+  CASE VariantTag(commit_781["effect"]) = "FireRetry"
       -> LET (*
         @type: (({ at: Int, timer: Str }) => Bool);
       *)
-      __QUINT_LAMBDA29(retry_769) == retry_769["timer"] = timer_774
+      __QUINT_LAMBDA29(retry_776) == retry_776["timer"] = timer_781
       IN
-      __QUINT_LAMBDA29(VariantGetUnsafe("FireRetry", commit_774["effect"]))
+      __QUINT_LAMBDA29(VariantGetUnsafe("FireRetry", commit_781["effect"]))
     [] OTHER
-      -> (LET (*@type: ((i) => Bool); *) __QUINT_LAMBDA30(id__772) == FALSE IN
+      -> (LET (*@type: ((i) => Bool); *) __QUINT_LAMBDA30(id__779) == FALSE IN
       __QUINT_LAMBDA30({}))
 
 (*
   @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }, Str) => Bool);
 *)
-is_give_up_of(commit_797, timer_797) ==
-  CASE VariantTag(commit_797["effect"]) = "GiveUp"
+is_give_up_of(commit_804, timer_804) ==
+  CASE VariantTag(commit_804["effect"]) = "GiveUp"
       -> LET (*
         @type: (({ at: Int, timer: Str }) => Bool);
       *)
-      __QUINT_LAMBDA31(give_up_792) == give_up_792["timer"] = timer_797
+      __QUINT_LAMBDA31(give_up_799) == give_up_799["timer"] = timer_804
       IN
-      __QUINT_LAMBDA31(VariantGetUnsafe("GiveUp", commit_797["effect"]))
+      __QUINT_LAMBDA31(VariantGetUnsafe("GiveUp", commit_804["effect"]))
     [] OTHER
-      -> (LET (*@type: ((j) => Bool); *) __QUINT_LAMBDA32(id__795) == FALSE IN
+      -> (LET (*@type: ((j) => Bool); *) __QUINT_LAMBDA32(id__802) == FALSE IN
       __QUINT_LAMBDA32({}))
 
 (*
   @type: (({ due: Int, timer: Str }) => Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }));
 *)
-timers_kernel_Arm(timers_kernel___ArmParam_1531) ==
-  Variant("Arm", timers_kernel___ArmParam_1531)
+timers_kernel_Arm(timers_kernel___ArmParam_1538) ==
+  Variant("Arm", timers_kernel___ArmParam_1538)
 
 (*
   @type: (({ due: Int, old: Str, timer: Str }) => Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }));
 *)
-timers_kernel_Replace(timers_kernel___ReplaceParam_1543) ==
-  Variant("Replace", timers_kernel___ReplaceParam_1543)
+timers_kernel_Replace(timers_kernel___ReplaceParam_1550) ==
+  Variant("Replace", timers_kernel___ReplaceParam_1550)
 
 (*
   @type: (() => Follower({ tag: Str }) | Holder({ tag: Str }) | Recovering({ tag: Str }));
@@ -262,7 +268,7 @@ timers_kernel_Holder == Variant("Holder", [tag |-> "UNIT"])
 (*
   @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), Str) => Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
 *)
-timers_kernel_with_key(timers_kernel_log_1829, timers_kernel_key_1829) ==
+timers_kernel_with_key(timers_kernel_log_1836, timers_kernel_key_1836) ==
   LET (*
     @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), { effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
   *)
@@ -270,20 +276,20 @@ timers_kernel_with_key(timers_kernel_log_1829, timers_kernel_key_1829) ==
     IF LET (*
       @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
     *)
-    __QUINT_LAMBDA86(timers_kernel_commit_1827) ==
-      timers_kernel_commit_1827["key"] = timers_kernel_key_1829
+    __QUINT_LAMBDA86(timers_kernel_commit_1834) ==
+      timers_kernel_commit_1834["key"] = timers_kernel_key_1836
     IN
     __QUINT_LAMBDA86(__QUINT_LAMBDA87)
     THEN Append(__quint_var16, __QUINT_LAMBDA87)
     ELSE __quint_var16
   IN
-  ApaFoldSeqLeft(__QUINT_LAMBDA88, <<>>, timers_kernel_log_1829)
+  ApaFoldSeqLeft(__QUINT_LAMBDA88, <<>>, timers_kernel_log_1836)
 
 (*
   @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
 *)
-timers_kernel_Stored(timers_kernel___StoredParam_1585) ==
-  Variant("Stored", timers_kernel___StoredParam_1585)
+timers_kernel_Stored(timers_kernel___StoredParam_1592) ==
+  Variant("Stored", timers_kernel___StoredParam_1592)
 
 (*
   @type: (() => Str);
@@ -293,20 +299,20 @@ timers_kernel_NO_KEY == ""
 (*
   @type: (({ at: Int, timer: Str }) => Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }));
 *)
-timers_kernel_Fire(timers_kernel___FireParam_1549) ==
-  Variant("Fire", timers_kernel___FireParam_1549)
+timers_kernel_Fire(timers_kernel___FireParam_1556) ==
+  Variant("Fire", timers_kernel___FireParam_1556)
 
 (*
   @type: (({ at: Int, timer: Str }) => Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }));
 *)
-timers_kernel_FireRetry(timers_kernel___FireRetryParam_1555) ==
-  Variant("FireRetry", timers_kernel___FireRetryParam_1555)
+timers_kernel_FireRetry(timers_kernel___FireRetryParam_1562) ==
+  Variant("FireRetry", timers_kernel___FireRetryParam_1562)
 
 (*
   @type: (({ at: Int, timer: Str }) => Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }));
 *)
-timers_kernel_GiveUp(timers_kernel___GiveUpParam_1561) ==
-  Variant("GiveUp", timers_kernel___GiveUpParam_1561)
+timers_kernel_GiveUp(timers_kernel___GiveUpParam_1568) ==
+  Variant("GiveUp", timers_kernel___GiveUpParam_1568)
 
 (*
   @type: (() => Follower({ tag: Str }) | Holder({ tag: Str }) | Recovering({ tag: Str }));
@@ -321,8 +327,8 @@ timers_kernel_Recovering == Variant("Recovering", [tag |-> "UNIT"])
 (*
   @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) => Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
 *)
-timers_kernel_Snap(timers_kernel___SnapParam_1579) ==
-  Variant("Snap", timers_kernel___SnapParam_1579)
+timers_kernel_Snap(timers_kernel___SnapParam_1586) ==
+  Variant("Snap", timers_kernel___SnapParam_1586)
 
 (*
   @type: (() => Set(Str));
@@ -332,12 +338,12 @@ TIMERS == { (FIRST), (SECOND), (THIRD) }
 (*
   @type: ((Str) => Bool);
 *)
-handler_always_fails(timer_42) == timer_42 = SECOND
+handler_always_fails(timer_44) == timer_44 = SECOND
 
 (*
   @type: ((Str) => Int);
 *)
-due_of(timer_53) == IF timer_53 = FIRST THEN 1 ELSE 2
+due_of(timer_55) == IF timer_55 = FIRST THEN 1 ELSE 2
 
 (*
   @type: (() => Str);
@@ -357,31 +363,31 @@ timers_kernel_now == timers_kernel_state["now"]
 (*
   @type: (((Str -> { due: Int, retries: Int })) => Nothing({ tag: Str }) | Some(Int));
 *)
-earliest_due(live_337) ==
+earliest_due(live_344) ==
   LET (*
     @type: ((Nothing({ tag: Str }) | Some(Int), Str) => Nothing({ tag: Str }) | Some(Int));
   *)
-  __QUINT_LAMBDA23(earliest_335, timer_335) ==
-    CASE VariantTag(earliest_335) = "Nothing"
+  __QUINT_LAMBDA23(earliest_342, timer_342) ==
+    CASE VariantTag(earliest_342) = "Nothing"
         -> LET (*
           @type: (({ tag: Str }) => Nothing({ tag: Str }) | Some(Int));
         *)
-        __QUINT_LAMBDA21(id__330) ==
-          timers_kernel_Some(live_337[timer_335]["due"])
+        __QUINT_LAMBDA21(id__337) ==
+          timers_kernel_Some(live_344[timer_342]["due"])
         IN
-        __QUINT_LAMBDA21(VariantGetUnsafe("Nothing", earliest_335))
-      [] VariantTag(earliest_335) = "Some"
+        __QUINT_LAMBDA21(VariantGetUnsafe("Nothing", earliest_342))
+      [] VariantTag(earliest_342) = "Some"
         -> LET (*
           @type: ((Int) => Nothing({ tag: Str }) | Some(Int));
         *)
-        __QUINT_LAMBDA22(due_333) ==
-          IF live_337[timer_335]["due"] < due_333
-          THEN timers_kernel_Some(live_337[timer_335]["due"])
-          ELSE earliest_335
+        __QUINT_LAMBDA22(due_340) ==
+          IF live_344[timer_342]["due"] < due_340
+          THEN timers_kernel_Some(live_344[timer_342]["due"])
+          ELSE earliest_342
         IN
-        __QUINT_LAMBDA22(VariantGetUnsafe("Some", earliest_335))
+        __QUINT_LAMBDA22(VariantGetUnsafe("Some", earliest_342))
   IN
-  ApaFoldSet(__QUINT_LAMBDA23, (timers_kernel_Nothing), (DOMAIN live_337))
+  ApaFoldSet(__QUINT_LAMBDA23, (timers_kernel_Nothing), (DOMAIN live_344))
 
 (*
   @type: (() => Int);
@@ -411,7 +417,7 @@ timers_kernel_late_writes == timers_kernel_state["late_writes"]
 (*
   @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), Str) => Int);
 *)
-retries_of(log_813, timer_813) ==
+retries_of(log_820, timer_820) ==
   Len(LET (*
     @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), { effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
   *)
@@ -419,18 +425,18 @@ retries_of(log_813, timer_813) ==
     IF LET (*
       @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
     *)
-    __QUINT_LAMBDA66(commit_810) == is_retry_of(commit_810, timer_813)
+    __QUINT_LAMBDA66(commit_817) == is_retry_of(commit_817, timer_820)
     IN
     __QUINT_LAMBDA66(__QUINT_LAMBDA67)
     THEN Append(__quint_var11, __QUINT_LAMBDA67)
     ELSE __quint_var11
   IN
-  ApaFoldSeqLeft(__QUINT_LAMBDA68, <<>>, log_813))
+  ApaFoldSeqLeft(__QUINT_LAMBDA68, <<>>, log_820))
 
 (*
   @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), Str) => Bool);
 *)
-gave_up(log_831, timer_831) ==
+gave_up(log_838, timer_838) ==
   Len(LET (*
     @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), { effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
   *)
@@ -438,13 +444,13 @@ gave_up(log_831, timer_831) ==
     IF LET (*
       @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
     *)
-    __QUINT_LAMBDA69(commit_826) == is_give_up_of(commit_826, timer_831)
+    __QUINT_LAMBDA69(commit_833) == is_give_up_of(commit_833, timer_838)
     IN
     __QUINT_LAMBDA69(__QUINT_LAMBDA70)
     THEN Append(__quint_var12, __QUINT_LAMBDA70)
     ELSE __quint_var12
   IN
-  ApaFoldSeqLeft(__QUINT_LAMBDA71, <<>>, log_831))
+  ApaFoldSeqLeft(__QUINT_LAMBDA71, <<>>, log_838))
     > 0
 
 (*
@@ -481,8 +487,8 @@ timers_kernel_MAX_CRASHES == CRASHES
 (*
   @type: ((Str) => Bool);
 *)
-timers_kernel_removed(timers_kernel_rule_1467) ==
-  timers_kernel_REMOVED = timers_kernel_rule_1467
+timers_kernel_removed(timers_kernel_rule_1474) ==
+  timers_kernel_REMOVED = timers_kernel_rule_1474
 
 (*
   @type: (() => Bool);
@@ -495,32 +501,32 @@ tick ==
 (*
   @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
 *)
-delivered_early(commit_877) ==
-  CASE VariantTag(commit_877["effect"]) = "Fire"
+delivered_early(commit_884) ==
+  CASE VariantTag(commit_884["effect"]) = "Fire"
       -> LET (*
         @type: (({ at: Int, timer: Str }) => Bool);
       *)
-      __QUINT_LAMBDA33(fire_866) == fire_866["at"] < due_of(fire_866["timer"])
+      __QUINT_LAMBDA33(fire_873) == fire_873["at"] < due_of(fire_873["timer"])
       IN
-      __QUINT_LAMBDA33(VariantGetUnsafe("Fire", commit_877["effect"]))
-    [] VariantTag(commit_877["effect"]) = "FireRetry"
+      __QUINT_LAMBDA33(VariantGetUnsafe("Fire", commit_884["effect"]))
+    [] VariantTag(commit_884["effect"]) = "FireRetry"
       -> LET (*
         @type: (({ at: Int, timer: Str }) => Bool);
       *)
-      __QUINT_LAMBDA34(retry_869) ==
-        retry_869["at"] < due_of(retry_869["timer"])
+      __QUINT_LAMBDA34(retry_876) ==
+        retry_876["at"] < due_of(retry_876["timer"])
       IN
-      __QUINT_LAMBDA34(VariantGetUnsafe("FireRetry", commit_877["effect"]))
-    [] VariantTag(commit_877["effect"]) = "GiveUp"
+      __QUINT_LAMBDA34(VariantGetUnsafe("FireRetry", commit_884["effect"]))
+    [] VariantTag(commit_884["effect"]) = "GiveUp"
       -> LET (*
         @type: (({ at: Int, timer: Str }) => Bool);
       *)
-      __QUINT_LAMBDA35(give_up_872) ==
-        give_up_872["at"] < due_of(give_up_872["timer"])
+      __QUINT_LAMBDA35(give_up_879) ==
+        give_up_879["at"] < due_of(give_up_879["timer"])
       IN
-      __QUINT_LAMBDA35(VariantGetUnsafe("GiveUp", commit_877["effect"]))
+      __QUINT_LAMBDA35(VariantGetUnsafe("GiveUp", commit_884["effect"]))
     [] OTHER
-      -> (LET (*@type: ((k) => Bool); *) __QUINT_LAMBDA36(id__875) == FALSE IN
+      -> (LET (*@type: ((k) => Bool); *) __QUINT_LAMBDA36(id__882) == FALSE IN
       __QUINT_LAMBDA36({}))
 
 (*
@@ -534,33 +540,35 @@ CLIENT_MOVES ==
       effect |->
         timers_kernel_Replace([old |-> FIRST,
           timer |-> SECOND,
-          due |-> due_of((SECOND))])],
-    [key |-> "arm-third",
-      effect |-> timers_kernel_Arm([timer |-> THIRD, due |-> due_of((THIRD))])] }
+          due |-> due_of((SECOND))])] }
+    \union (IF ARM_THIRD
+    THEN {[key |-> "arm-third",
+      effect |-> timers_kernel_Arm([timer |-> THIRD, due |-> due_of((THIRD))])]}
+    ELSE {})
 
 (*
   @type: (() => Bool);
 *)
 witness_an_unloaded_actor_has_a_due_timer ==
-  ~(\E n_1190 \in NODE_NAMES:
+  ~(\E n_1197 \in NODE_NAMES:
     LET (*
       @type: (() => { epoch: Int, in_flight: Nothing({ tag: Str }) | Some({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }), loaded: Bool, next_due: Nothing({ tag: Str }) | Some(Int), role: Follower({ tag: Str }) | Holder({ tag: Str }) | Recovering({ tag: Str }), view: Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) });
     *)
-    me == (timers_kernel_nodes)[n_1190]
+    me == (timers_kernel_nodes)[n_1197]
     IN
     ((me)["role"] = timers_kernel_Holder /\ ~((me)["loaded"]))
       /\ (CASE VariantTag((me)["next_due"]) = "Some"
           -> LET (*
             @type: ((Int) => Bool);
           *)
-          __QUINT_LAMBDA39(due_1183) == timers_kernel_now >= due_1183
+          __QUINT_LAMBDA39(due_1190) == timers_kernel_now >= due_1190
           IN
           __QUINT_LAMBDA39(VariantGetUnsafe("Some", (me)["next_due"]))
         [] VariantTag((me)["next_due"]) = "Nothing"
           -> LET (*
             @type: (({ tag: Str }) => Bool);
           *)
-          __QUINT_LAMBDA40(id__1186) == FALSE
+          __QUINT_LAMBDA40(id__1193) == FALSE
           IN
           __QUINT_LAMBDA40(VariantGetUnsafe("Nothing", (me)["next_due"]))))
 
@@ -568,54 +576,54 @@ witness_an_unloaded_actor_has_a_due_timer ==
   @type: (() => Bool);
 *)
 witness_a_fire_is_in_flight_when_its_holder_is_replaced ==
-  ~(\E n_1233 \in NODE_NAMES:
+  ~(\E n_1240 \in NODE_NAMES:
     LET (*
       @type: (() => { epoch: Int, in_flight: Nothing({ tag: Str }) | Some({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }), loaded: Bool, next_due: Nothing({ tag: Str }) | Some(Int), role: Follower({ tag: Str }) | Holder({ tag: Str }) | Recovering({ tag: Str }), view: Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) });
     *)
-    me == (timers_kernel_nodes)[n_1233]
+    me == (timers_kernel_nodes)[n_1240]
     IN
     (me)["epoch"] < timers_kernel_store_epoch
       /\ (CASE VariantTag((me)["in_flight"]) = "Nothing"
           -> LET (*
             @type: (({ tag: Str }) => Bool);
           *)
-          __QUINT_LAMBDA41(id__1226) == FALSE
+          __QUINT_LAMBDA41(id__1233) == FALSE
           IN
           __QUINT_LAMBDA41(VariantGetUnsafe("Nothing", (me)["in_flight"]))
         [] VariantTag((me)["in_flight"]) = "Some"
           -> LET (*
             @type: (({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }) => Bool);
           *)
-          __QUINT_LAMBDA44(part_1229) ==
-            CASE VariantTag(part_1229["entry"]) = "Stored"
+          __QUINT_LAMBDA44(part_1236) ==
+            CASE VariantTag(part_1236["entry"]) = "Stored"
                 -> LET (*
                   @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
                 *)
-                __QUINT_LAMBDA42(commit_1219) == fired(commit_1219, (FIRST))
+                __QUINT_LAMBDA42(commit_1226) == fired(commit_1226, (FIRST))
                 IN
-                __QUINT_LAMBDA42(VariantGetUnsafe("Stored", part_1229["entry"]))
-              [] VariantTag(part_1229["entry"]) = "Snap"
+                __QUINT_LAMBDA42(VariantGetUnsafe("Stored", part_1236["entry"]))
+              [] VariantTag(part_1236["entry"]) = "Snap"
                 -> LET (*
                   @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) => Bool);
                 *)
-                __QUINT_LAMBDA43(id__1222) == FALSE
+                __QUINT_LAMBDA43(id__1229) == FALSE
                 IN
-                __QUINT_LAMBDA43(VariantGetUnsafe("Snap", part_1229["entry"]))
+                __QUINT_LAMBDA43(VariantGetUnsafe("Snap", part_1236["entry"]))
           IN
           __QUINT_LAMBDA44(VariantGetUnsafe("Some", (me)["in_flight"]))))
 
 (*
   @type: ((Str, { epoch: Int, in_flight: Nothing({ tag: Str }) | Some({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }), loaded: Bool, next_due: Nothing({ tag: Str }) | Some(Int), role: Follower({ tag: Str }) | Holder({ tag: Str }) | Recovering({ tag: Str }), view: Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) }, Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) => Bool);
 *)
-timers_kernel_stage(timers_kernel_n_1918, timers_kernel_memory_1918, timers_kernel_entry_1918) ==
+timers_kernel_stage(timers_kernel_n_1925, timers_kernel_memory_1925, timers_kernel_entry_1925) ==
   LET (*
     @type: (() => { entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int });
   *)
   timers_kernel_part ==
-    [epoch |-> timers_kernel_memory_1918["epoch"],
+    [epoch |-> timers_kernel_memory_1925["epoch"],
       position |->
-        Len((timers_kernel_areas)[timers_kernel_memory_1918["epoch"]]),
-      entry |-> timers_kernel_entry_1918]
+        Len((timers_kernel_areas)[timers_kernel_memory_1925["epoch"]]),
+      entry |-> timers_kernel_entry_1925]
   IN
   timers_kernel_state'
     := [
@@ -624,9 +632,9 @@ timers_kernel_stage(timers_kernel_n_1918, timers_kernel_memory_1918, timers_kern
           !["nodes"] =
             [
               (timers_kernel_nodes) EXCEPT
-                ![timers_kernel_n_1918] =
+                ![timers_kernel_n_1925] =
                   [
-                    timers_kernel_memory_1918 EXCEPT
+                    timers_kernel_memory_1925 EXCEPT
                       !["in_flight"] = timers_kernel_Some((timers_kernel_part))
                   ]
             ]
@@ -637,26 +645,26 @@ timers_kernel_stage(timers_kernel_n_1918, timers_kernel_memory_1918, timers_kern
 (*
   @type: ((Str) => Bool);
 *)
-timers_kernel_serving(timers_kernel_n_1874) ==
-  (timers_kernel_nodes)[timers_kernel_n_1874]["role"] = timers_kernel_Holder
-    /\ (timers_kernel_nodes)[timers_kernel_n_1874]["loaded"]
-    /\ (timers_kernel_nodes)[timers_kernel_n_1874]["in_flight"]
+timers_kernel_serving(timers_kernel_n_1881) ==
+  (timers_kernel_nodes)[timers_kernel_n_1881]["role"] = timers_kernel_Holder
+    /\ (timers_kernel_nodes)[timers_kernel_n_1881]["loaded"]
+    /\ (timers_kernel_nodes)[timers_kernel_n_1881]["in_flight"]
       = timers_kernel_Nothing
 
 (*
   @type: ((Str) => Bool);
 *)
-timers_kernel_holds_current_epoch(timers_kernel_n_1849) ==
-  (timers_kernel_nodes)[timers_kernel_n_1849]["role"] /= timers_kernel_Follower
-    /\ (timers_kernel_nodes)[timers_kernel_n_1849]["epoch"]
+timers_kernel_holds_current_epoch(timers_kernel_n_1856) ==
+  (timers_kernel_nodes)[timers_kernel_n_1856]["role"] /= timers_kernel_Follower
+    /\ (timers_kernel_nodes)[timers_kernel_n_1856]["epoch"]
       = timers_kernel_store_epoch
 
 (*
   @type: ((Str) => Bool);
 *)
-timers_kernel_crash(timers_kernel_n_2288) ==
+timers_kernel_crash(timers_kernel_n_2295) ==
   timers_kernel_now <= timers_kernel_MAX_TIME
-    /\ (timers_kernel_nodes)[timers_kernel_n_2288]["role"]
+    /\ (timers_kernel_nodes)[timers_kernel_n_2295]["role"]
       /= timers_kernel_Follower
     /\ timers_kernel_state["crashes"] < timers_kernel_MAX_CRASHES
     /\ timers_kernel_state'
@@ -666,7 +674,7 @@ timers_kernel_crash(timers_kernel_n_2288) ==
             !["nodes"] =
               [
                 (timers_kernel_nodes) EXCEPT
-                  ![timers_kernel_n_2288] = timers_kernel_NEW_NODE
+                  ![timers_kernel_n_2295] = timers_kernel_NEW_NODE
               ]
         ] EXCEPT
           !["crashes"] = timers_kernel_state["crashes"] + 1
@@ -680,13 +688,13 @@ timers_kernel_init ==
     = [store_epoch |-> 0,
       areas |->
         [
-          timers_kernel___2302 \in
+          timers_kernel___2309 \in
             0 .. (1 + timers_kernel_MAX_CRASHES) + timers_kernel_MAX_STEALS |->
             <<>>
         ],
       nodes |->
         [
-          timers_kernel___2308 \in timers_kernel_NODES |->
+          timers_kernel___2315 \in timers_kernel_NODES |->
             timers_kernel_NEW_NODE
         ],
       wire |-> {},
@@ -699,15 +707,15 @@ timers_kernel_init ==
 (*
   @type: (((Int -> Seq(Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })))) => Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
 *)
-timers_kernel_restore(timers_kernel_all_areas_1787) ==
+timers_kernel_restore(timers_kernel_all_areas_1794) ==
   LET (*
     @type: (() => Set(Int));
   *)
   timers_kernel_snapped ==
     {
-      timers_kernel_e_1742 \in DOMAIN timers_kernel_all_areas_1787:
-        timers_kernel_starts_with_snap(timers_kernel_all_areas_1787[
-          timers_kernel_e_1742
+      timers_kernel_e_1749 \in DOMAIN timers_kernel_all_areas_1794:
+        timers_kernel_starts_with_snap(timers_kernel_all_areas_1794[
+          timers_kernel_e_1749
         ])
     }
   IN
@@ -717,10 +725,10 @@ timers_kernel_restore(timers_kernel_all_areas_1787) ==
   THEN LET (*
     @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), Int) => Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
   *)
-  __QUINT_LAMBDA7(timers_kernel_commits_1761, timers_kernel_e_1761) ==
-    timers_kernel_commits_1761
-      \o timers_kernel_commits_of(timers_kernel_all_areas_1787[
-        timers_kernel_e_1761
+  __QUINT_LAMBDA7(timers_kernel_commits_1768, timers_kernel_e_1768) ==
+    timers_kernel_commits_1768
+      \o timers_kernel_commits_of(timers_kernel_all_areas_1794[
+        timers_kernel_e_1768
       ])
   IN
   ApaFoldSet(__QUINT_LAMBDA7, <<>>, (timers_kernel_snapped))
@@ -728,14 +736,14 @@ timers_kernel_restore(timers_kernel_all_areas_1787) ==
     @type: (() => Seq(Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })));
   *)
   timers_kernel_newest_area ==
-    timers_kernel_all_areas_1787[
+    timers_kernel_all_areas_1794[
       LET (*
         @type: ((Int, Int) => Int);
       *)
-      __QUINT_LAMBDA8(timers_kernel_a_1774, timers_kernel_b_1774) ==
-        IF timers_kernel_a_1774 > timers_kernel_b_1774
-        THEN timers_kernel_a_1774
-        ELSE timers_kernel_b_1774
+      __QUINT_LAMBDA8(timers_kernel_a_1781, timers_kernel_b_1781) ==
+        IF timers_kernel_a_1781 > timers_kernel_b_1781
+        THEN timers_kernel_a_1781
+        ELSE timers_kernel_b_1781
       IN
       ApaFoldSet(__QUINT_LAMBDA8, 0, (timers_kernel_snapped))
     ]
@@ -747,67 +755,67 @@ timers_kernel_restore(timers_kernel_all_areas_1787) ==
   @type: (() => Bool);
 *)
 no_delivery_before_its_due_time ==
-  \A part_1056 \in timers_kernel_wire:
-    CASE VariantTag(part_1056["entry"]) = "Stored"
+  \A part_1063 \in timers_kernel_wire:
+    CASE VariantTag(part_1063["entry"]) = "Stored"
         -> LET (*
           @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
         *)
-        __QUINT_LAMBDA37(commit_1051) == ~(delivered_early(commit_1051))
+        __QUINT_LAMBDA37(commit_1058) == ~(delivered_early(commit_1058))
         IN
-        __QUINT_LAMBDA37(VariantGetUnsafe("Stored", part_1056["entry"]))
-      [] VariantTag(part_1056["entry"]) = "Snap"
+        __QUINT_LAMBDA37(VariantGetUnsafe("Stored", part_1063["entry"]))
+      [] VariantTag(part_1063["entry"]) = "Snap"
         -> LET (*
           @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) => Bool);
         *)
-        __QUINT_LAMBDA38(id__1054) == TRUE
+        __QUINT_LAMBDA38(id__1061) == TRUE
         IN
-        __QUINT_LAMBDA38(VariantGetUnsafe("Snap", part_1056["entry"]))
+        __QUINT_LAMBDA38(VariantGetUnsafe("Snap", part_1063["entry"]))
 
 (*
   @type: (((Str -> { due: Int, retries: Int }), { effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => (Str -> { due: Int, retries: Int }));
 *)
-after_commit(live_244, commit_244) ==
-  CASE VariantTag(commit_244["effect"]) = "Arm"
+after_commit(live_251, commit_251) ==
+  CASE VariantTag(commit_251["effect"]) = "Arm"
       -> LET (*
         @type: (({ due: Int, timer: Str }) => (Str -> { due: Int, retries: Int }));
       *)
-      __QUINT_LAMBDA56(arm_224) ==
+      __QUINT_LAMBDA56(arm_231) ==
         LET (*
           @type: (() => (Str -> { due: Int, retries: Int }));
         *)
-        __quint_var4 == live_244
+        __quint_var4 == live_251
         IN
         LET (*@type: (() => Set(Str)); *) __quint_var5 == DOMAIN __quint_var4 IN
         [
-          __quint_var6 \in {arm_224["timer"]} \union __quint_var5 |->
-            IF __quint_var6 = arm_224["timer"]
-            THEN [due |-> arm_224["due"], retries |-> 0]
+          __quint_var6 \in {arm_231["timer"]} \union __quint_var5 |->
+            IF __quint_var6 = arm_231["timer"]
+            THEN [due |-> arm_231["due"], retries |-> 0]
             ELSE (__quint_var4)[__quint_var6]
         ]
       IN
-      __QUINT_LAMBDA56(VariantGetUnsafe("Arm", commit_244["effect"]))
-    [] VariantTag(commit_244["effect"]) = "Cancel"
+      __QUINT_LAMBDA56(VariantGetUnsafe("Arm", commit_251["effect"]))
+    [] VariantTag(commit_251["effect"]) = "Cancel"
       -> LET (*
         @type: ((Str) => (Str -> { due: Int, retries: Int }));
       *)
-      __QUINT_LAMBDA57(timer_227) ==
+      __QUINT_LAMBDA57(timer_234) ==
         IF timers_kernel_removed("CANCEL-REMOVES")
-        THEN live_244
-        ELSE without(live_244, timer_227)
+        THEN live_251
+        ELSE without(live_251, timer_234)
       IN
-      __QUINT_LAMBDA57(VariantGetUnsafe("Cancel", commit_244["effect"]))
-    [] VariantTag(commit_244["effect"]) = "Replace"
+      __QUINT_LAMBDA57(VariantGetUnsafe("Cancel", commit_251["effect"]))
+    [] VariantTag(commit_251["effect"]) = "Replace"
       -> LET (*
         @type: (({ due: Int, old: Str, timer: Str }) => (Str -> { due: Int, retries: Int }));
       *)
-      __QUINT_LAMBDA58(replace_230) ==
+      __QUINT_LAMBDA58(replace_237) ==
         LET (*
           @type: (() => (Str -> { due: Int, retries: Int }));
         *)
         kept ==
           IF timers_kernel_removed("REPLACE-CANCELS")
-          THEN live_244
-          ELSE without(live_244, replace_230["old"])
+          THEN live_251
+          ELSE without(live_251, replace_237["old"])
         IN
         LET (*
           @type: (() => (Str -> { due: Int, retries: Int }));
@@ -816,72 +824,72 @@ after_commit(live_244, commit_244) ==
         IN
         LET (*@type: (() => Set(Str)); *) __quint_var8 == DOMAIN __quint_var7 IN
         [
-          __quint_var9 \in {replace_230["timer"]} \union __quint_var8 |->
-            IF __quint_var9 = replace_230["timer"]
-            THEN [due |-> replace_230["due"], retries |-> 0]
+          __quint_var9 \in {replace_237["timer"]} \union __quint_var8 |->
+            IF __quint_var9 = replace_237["timer"]
+            THEN [due |-> replace_237["due"], retries |-> 0]
             ELSE (__quint_var7)[__quint_var9]
         ]
       IN
-      __QUINT_LAMBDA58(VariantGetUnsafe("Replace", commit_244["effect"]))
-    [] VariantTag(commit_244["effect"]) = "Fire"
+      __QUINT_LAMBDA58(VariantGetUnsafe("Replace", commit_251["effect"]))
+    [] VariantTag(commit_251["effect"]) = "Fire"
       -> LET (*
         @type: (({ at: Int, timer: Str }) => (Str -> { due: Int, retries: Int }));
       *)
-      __QUINT_LAMBDA59(fire_233) == without(live_244, fire_233["timer"])
+      __QUINT_LAMBDA59(fire_240) == without(live_251, fire_240["timer"])
       IN
-      __QUINT_LAMBDA59(VariantGetUnsafe("Fire", commit_244["effect"]))
-    [] VariantTag(commit_244["effect"]) = "FireRetry"
+      __QUINT_LAMBDA59(VariantGetUnsafe("Fire", commit_251["effect"]))
+    [] VariantTag(commit_251["effect"]) = "FireRetry"
       -> LET (*
         @type: (({ at: Int, timer: Str }) => (Str -> { due: Int, retries: Int }));
       *)
-      __QUINT_LAMBDA61(retry_236) ==
+      __QUINT_LAMBDA61(retry_243) ==
         IF timers_kernel_removed("RETRY-COUNTED")
-          \/ ~(retry_236["timer"] \in DOMAIN live_244)
-        THEN live_244
+          \/ ~(retry_243["timer"] \in DOMAIN live_251)
+        THEN live_251
         ELSE LET (*
           @type: (() => (Str -> { due: Int, retries: Int }));
         *)
-        __quint_var10 == live_244
+        __quint_var10 == live_251
         IN
         [
           (__quint_var10) EXCEPT
-            ![retry_236["timer"]] =
+            ![retry_243["timer"]] =
               LET (*
                 @type: (({ due: Int, retries: Int }) => { due: Int, retries: Int });
               *)
-              __QUINT_LAMBDA60(each_213) ==
-                [ each_213 EXCEPT !["retries"] = each_213["retries"] + 1 ]
+              __QUINT_LAMBDA60(each_220) ==
+                [ each_220 EXCEPT !["retries"] = each_220["retries"] + 1 ]
               IN
-              __QUINT_LAMBDA60((__quint_var10)[retry_236["timer"]])
+              __QUINT_LAMBDA60((__quint_var10)[retry_243["timer"]])
         ]
       IN
-      __QUINT_LAMBDA61(VariantGetUnsafe("FireRetry", commit_244["effect"]))
-    [] VariantTag(commit_244["effect"]) = "GiveUp"
+      __QUINT_LAMBDA61(VariantGetUnsafe("FireRetry", commit_251["effect"]))
+    [] VariantTag(commit_251["effect"]) = "GiveUp"
       -> LET (*
         @type: (({ at: Int, timer: Str }) => (Str -> { due: Int, retries: Int }));
       *)
-      __QUINT_LAMBDA62(give_up_239) == without(live_244, give_up_239["timer"])
+      __QUINT_LAMBDA62(give_up_246) == without(live_251, give_up_246["timer"])
       IN
-      __QUINT_LAMBDA62(VariantGetUnsafe("GiveUp", commit_244["effect"]))
-    [] VariantTag(commit_244["effect"]) = "Move"
+      __QUINT_LAMBDA62(VariantGetUnsafe("GiveUp", commit_251["effect"]))
+    [] VariantTag(commit_251["effect"]) = "Move"
       -> LET (*
         @type: ((Str) => (Str -> { due: Int, retries: Int }));
       *)
-      __QUINT_LAMBDA63(id__242) == live_244
+      __QUINT_LAMBDA63(id__249) == live_251
       IN
-      __QUINT_LAMBDA63(VariantGetUnsafe("Move", commit_244["effect"]))
+      __QUINT_LAMBDA63(VariantGetUnsafe("Move", commit_251["effect"]))
 
 (*
   @type: (({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }, { after_replacement: Set({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), after_takeover: Set({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) }) => Bool);
 *)
-timers_kernel_store_receive(timers_kernel_part_2125, timers_kernel_late_writes_after_2125) ==
+timers_kernel_store_receive(timers_kernel_part_2132, timers_kernel_late_writes_after_2132) ==
   LET (*
     @type: (() => Seq(Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })));
   *)
-  timers_kernel_area == (timers_kernel_areas)[timers_kernel_part_2125["epoch"]]
+  timers_kernel_area == (timers_kernel_areas)[timers_kernel_part_2132["epoch"]]
   IN
   (timers_kernel_removed("G-POS")
-      \/ timers_kernel_part_2125["position"] = Len((timers_kernel_area)))
+      \/ timers_kernel_part_2132["position"] = Len((timers_kernel_area)))
     /\ timers_kernel_state'
       := [
         [
@@ -889,19 +897,19 @@ timers_kernel_store_receive(timers_kernel_part_2125, timers_kernel_late_writes_a
             !["areas"] =
               [
                 (timers_kernel_areas) EXCEPT
-                  ![timers_kernel_part_2125["epoch"]] =
-                    Append((timers_kernel_area), timers_kernel_part_2125[
+                  ![timers_kernel_part_2132["epoch"]] =
+                    Append((timers_kernel_area), timers_kernel_part_2132[
                       "entry"
                     ])
               ]
         ] EXCEPT
-          !["late_writes"] = timers_kernel_late_writes_after_2125
+          !["late_writes"] = timers_kernel_late_writes_after_2132
       ]
 
 (*
   @type: ((Str, Int) => Bool);
 *)
-timers_kernel_take_the_next_epoch(timers_kernel_n_1974, timers_kernel_steals_after_1974) ==
+timers_kernel_take_the_next_epoch(timers_kernel_n_1981, timers_kernel_steals_after_1981) ==
   LET (*
     @type: (() => Int);
   *)
@@ -910,7 +918,7 @@ timers_kernel_take_the_next_epoch(timers_kernel_n_1974, timers_kernel_steals_aft
     THEN timers_kernel_store_epoch
     ELSE timers_kernel_store_epoch + 1
   IN
-  ~(timers_kernel_holds_current_epoch(timers_kernel_n_1974))
+  ~(timers_kernel_holds_current_epoch(timers_kernel_n_1981))
     /\ timers_kernel_state'
       := [
         [
@@ -921,7 +929,7 @@ timers_kernel_take_the_next_epoch(timers_kernel_n_1974, timers_kernel_steals_aft
             !["nodes"] =
               [
                 (timers_kernel_nodes) EXCEPT
-                  ![timers_kernel_n_1974] =
+                  ![timers_kernel_n_1981] =
                     [
                       [
                         (timers_kernel_NEW_NODE) EXCEPT
@@ -931,23 +939,23 @@ timers_kernel_take_the_next_epoch(timers_kernel_n_1974, timers_kernel_steals_aft
                     ]
               ]
         ] EXCEPT
-          !["steals"] = timers_kernel_steals_after_1974
+          !["steals"] = timers_kernel_steals_after_1981
       ]
 
 (*
   @type: ((Str) => Bool);
 *)
-timers_kernel_recheck(timers_kernel_n_2251) ==
+timers_kernel_recheck(timers_kernel_n_2258) ==
   LET (*
     @type: (() => { epoch: Int, in_flight: Nothing({ tag: Str }) | Some({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }), loaded: Bool, next_due: Nothing({ tag: Str }) | Some(Int), role: Follower({ tag: Str }) | Holder({ tag: Str }) | Recovering({ tag: Str }), view: Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) });
   *)
-  timers_kernel_me == (timers_kernel_nodes)[timers_kernel_n_2251]
+  timers_kernel_me == (timers_kernel_nodes)[timers_kernel_n_2258]
   IN
   CASE VariantTag((timers_kernel_me)["in_flight"]) = "Nothing"
       -> LET (*
         @type: (({ tag: Str }) => Bool);
       *)
-      __QUINT_LAMBDA93(timers_kernel___2245) ==
+      __QUINT_LAMBDA93(timers_kernel___2252) ==
         FALSE /\ timers_kernel_state' := timers_kernel_state
       IN
       __QUINT_LAMBDA93(VariantGetUnsafe("Nothing", (timers_kernel_me)[
@@ -957,33 +965,33 @@ timers_kernel_recheck(timers_kernel_n_2251) ==
       -> LET (*
         @type: (({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }) => Bool);
       *)
-      __QUINT_LAMBDA96(timers_kernel_part_2248) ==
+      __QUINT_LAMBDA96(timers_kernel_part_2255) ==
         LET (*
           @type: (() => Seq(Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })));
         *)
         timers_kernel_area ==
-          (timers_kernel_areas)[timers_kernel_part_2248["epoch"]]
+          (timers_kernel_areas)[timers_kernel_part_2255["epoch"]]
         IN
         (timers_kernel_removed("G-ACK")
-            \/ (timers_kernel_part_2248["position"] < Len((timers_kernel_area))
-              /\ (timers_kernel_area)[(timers_kernel_part_2248["position"] + 1)]
-                = timers_kernel_part_2248["entry"]))
+            \/ (timers_kernel_part_2255["position"] < Len((timers_kernel_area))
+              /\ (timers_kernel_area)[(timers_kernel_part_2255["position"] + 1)]
+                = timers_kernel_part_2255["entry"]))
           /\ ((timers_kernel_removed("G-RECHECK")
               \/ (timers_kernel_me)["epoch"] = timers_kernel_store_epoch)
             \/ (timers_kernel_removed("G-RECHECK-PAST-3")
               /\ (timers_kernel_me)["epoch"] >= 3))
           /\ timers_kernel_state'
-            := (CASE VariantTag(timers_kernel_part_2248["entry"]) = "Snap"
+            := (CASE VariantTag(timers_kernel_part_2255["entry"]) = "Snap"
                 -> LET (*
                   @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) => { answers: Set({ asked: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), commit: { effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str } }), areas: (Int -> Seq(Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }))), crashes: Int, late_writes: { after_replacement: Set({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), after_takeover: Set({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) }, nodes: (Str -> { epoch: Int, in_flight: Nothing({ tag: Str }) | Some({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }), loaded: Bool, next_due: Nothing({ tag: Str }) | Some(Int), role: Follower({ tag: Str }) | Holder({ tag: Str }) | Recovering({ tag: Str }), view: Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) }), now: Int, steals: Int, store_epoch: Int, wire: Set({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }) });
                 *)
-                __QUINT_LAMBDA94(timers_kernel___2234) ==
+                __QUINT_LAMBDA94(timers_kernel___2241) ==
                   [
                     timers_kernel_state EXCEPT
                       !["nodes"] =
                         [
                           (timers_kernel_nodes) EXCEPT
-                            ![timers_kernel_n_2251] =
+                            ![timers_kernel_n_2258] =
                               [
                                 [
                                   [
@@ -997,26 +1005,26 @@ timers_kernel_recheck(timers_kernel_n_2251) ==
                         ]
                   ]
                 IN
-                __QUINT_LAMBDA94(VariantGetUnsafe("Snap", timers_kernel_part_2248[
+                __QUINT_LAMBDA94(VariantGetUnsafe("Snap", timers_kernel_part_2255[
                   "entry"
                 ]))
-              [] VariantTag(timers_kernel_part_2248["entry"]) = "Stored"
+              [] VariantTag(timers_kernel_part_2255["entry"]) = "Stored"
                 -> LET (*
                   @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => { answers: Set({ asked: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), commit: { effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str } }), areas: (Int -> Seq(Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }))), crashes: Int, late_writes: { after_replacement: Set({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), after_takeover: Set({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) }, nodes: (Str -> { epoch: Int, in_flight: Nothing({ tag: Str }) | Some({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }), loaded: Bool, next_due: Nothing({ tag: Str }) | Some(Int), role: Follower({ tag: Str }) | Holder({ tag: Str }) | Recovering({ tag: Str }), view: Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) }), now: Int, steals: Int, store_epoch: Int, wire: Set({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }) });
                 *)
-                __QUINT_LAMBDA95(timers_kernel_commit_2237) ==
+                __QUINT_LAMBDA95(timers_kernel_commit_2244) ==
                   [
                     [
                       timers_kernel_state EXCEPT
                         !["nodes"] =
                           [
                             (timers_kernel_nodes) EXCEPT
-                              ![timers_kernel_n_2251] =
+                              ![timers_kernel_n_2258] =
                                 [
                                   [
                                     (timers_kernel_me) EXCEPT
                                       !["view"] =
-                                        Append((timers_kernel_me)["view"], timers_kernel_commit_2237)
+                                        Append((timers_kernel_me)["view"], timers_kernel_commit_2244)
                                   ] EXCEPT
                                     !["in_flight"] = timers_kernel_Nothing
                                 ]
@@ -1024,11 +1032,11 @@ timers_kernel_recheck(timers_kernel_n_2251) ==
                     ] EXCEPT
                       !["answers"] =
                         timers_kernel_answers
-                          \union {[asked |-> timers_kernel_commit_2237["effect"],
-                            commit |-> timers_kernel_commit_2237]}
+                          \union {[asked |-> timers_kernel_commit_2244["effect"],
+                            commit |-> timers_kernel_commit_2244]}
                   ]
                 IN
-                __QUINT_LAMBDA95(VariantGetUnsafe("Stored", timers_kernel_part_2248[
+                __QUINT_LAMBDA95(VariantGetUnsafe("Stored", timers_kernel_part_2255[
                   "entry"
                 ])))
       IN
@@ -1054,64 +1062,64 @@ a_part_lands ==
 (*
   @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) => (Str -> { due: Int, retries: Int }));
 *)
-live_timers(log_261) ==
+live_timers(log_268) ==
   LET (*
     @type: (((Str -> { due: Int, retries: Int }), { effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => (Str -> { due: Int, retries: Int }));
   *)
-  __QUINT_LAMBDA82(live_259, commit_259) == after_commit(live_259, commit_259)
+  __QUINT_LAMBDA82(live_266, commit_266) == after_commit(live_266, commit_266)
   IN
-  ApaFoldSeqLeft(__QUINT_LAMBDA82, (SetAsFun({})), log_261)
+  ApaFoldSeqLeft(__QUINT_LAMBDA82, (SetAsFun({})), log_268)
 
 (*
   @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) => Bool);
 *)
-every_fire_found_its_timer_live(log_926) ==
+every_fire_found_its_timer_live(log_933) ==
   LET (*
     @type: (({ holds: Bool, live: (Str -> { due: Int, retries: Int }) }, { effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => { holds: Bool, live: (Str -> { due: Int, retries: Int }) });
   *)
-  __QUINT_LAMBDA85(so_far_922, commit_922) ==
-    [live |-> after_commit(so_far_922["live"], commit_922),
+  __QUINT_LAMBDA85(so_far_929, commit_929) ==
+    [live |-> after_commit(so_far_929["live"], commit_929),
       holds |->
-        so_far_922["holds"]
-          /\ (CASE VariantTag(commit_922["effect"]) = "Fire"
+        so_far_929["holds"]
+          /\ (CASE VariantTag(commit_929["effect"]) = "Fire"
               -> LET (*
                 @type: (({ at: Int, timer: Str }) => Bool);
               *)
-              __QUINT_LAMBDA83(fire_914) ==
-                fire_914["timer"] \in DOMAIN (so_far_922["live"])
+              __QUINT_LAMBDA83(fire_921) ==
+                fire_921["timer"] \in DOMAIN (so_far_929["live"])
               IN
-              __QUINT_LAMBDA83(VariantGetUnsafe("Fire", commit_922["effect"]))
+              __QUINT_LAMBDA83(VariantGetUnsafe("Fire", commit_929["effect"]))
             [] OTHER
               -> (LET (*
                 @type: ((l) => Bool);
               *)
-              __QUINT_LAMBDA84(id__917) == TRUE
+              __QUINT_LAMBDA84(id__924) == TRUE
               IN
               __QUINT_LAMBDA84({})))]
   IN
-  ApaFoldSeqLeft(__QUINT_LAMBDA85, [live |-> SetAsFun({}), holds |-> TRUE], log_926)[
+  ApaFoldSeqLeft(__QUINT_LAMBDA85, [live |-> SetAsFun({}), holds |-> TRUE], log_933)[
     "holds"
   ]
 
 (*
   @type: ((Str) => Bool);
 *)
-timers_kernel_acquire_lost_actor(timers_kernel_n_1992) ==
-  ~(\E timers_kernel_other_1983 \in timers_kernel_NODES:
-      timers_kernel_holds_current_epoch(timers_kernel_other_1983))
-    /\ timers_kernel_take_the_next_epoch(timers_kernel_n_1992, timers_kernel_state[
+timers_kernel_acquire_lost_actor(timers_kernel_n_1999) ==
+  ~(\E timers_kernel_other_1990 \in timers_kernel_NODES:
+      timers_kernel_holds_current_epoch(timers_kernel_other_1990))
+    /\ timers_kernel_take_the_next_epoch(timers_kernel_n_1999, timers_kernel_state[
       "steals"
     ])
 
 (*
   @type: ((Str) => Bool);
 *)
-timers_kernel_steal(timers_kernel_n_2019) ==
+timers_kernel_steal(timers_kernel_n_2026) ==
   timers_kernel_now <= timers_kernel_MAX_TIME
-    /\ (\E timers_kernel_other_2004 \in timers_kernel_NODES:
-      timers_kernel_holds_current_epoch(timers_kernel_other_2004))
+    /\ (\E timers_kernel_other_2011 \in timers_kernel_NODES:
+      timers_kernel_holds_current_epoch(timers_kernel_other_2011))
     /\ timers_kernel_state["steals"] < timers_kernel_MAX_STEALS
-    /\ timers_kernel_take_the_next_epoch(timers_kernel_n_2019, (timers_kernel_state[
+    /\ timers_kernel_take_the_next_epoch(timers_kernel_n_2026, (timers_kernel_state[
       "steals"
     ]
       + 1))
@@ -1123,21 +1131,21 @@ no_fire_before_its_due_time ==
   LET (*
     @type: ((Bool, { effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
   *)
-  __QUINT_LAMBDA11(holds_1036, commit_1036) ==
-    holds_1036
-      /\ (CASE VariantTag(commit_1036["effect"]) = "Fire"
+  __QUINT_LAMBDA11(holds_1043, commit_1043) ==
+    holds_1043
+      /\ (CASE VariantTag(commit_1043["effect"]) = "Fire"
           -> LET (*
             @type: (({ at: Int, timer: Str }) => Bool);
           *)
-          __QUINT_LAMBDA9(fire_1030) ==
-            fire_1030["at"] >= due_of(fire_1030["timer"])
+          __QUINT_LAMBDA9(fire_1037) ==
+            fire_1037["at"] >= due_of(fire_1037["timer"])
           IN
-          __QUINT_LAMBDA9(VariantGetUnsafe("Fire", commit_1036["effect"]))
+          __QUINT_LAMBDA9(VariantGetUnsafe("Fire", commit_1043["effect"]))
         [] OTHER
           -> (LET (*
             @type: ((a) => Bool);
           *)
-          __QUINT_LAMBDA10(id__1033) == TRUE
+          __QUINT_LAMBDA10(id__1040) == TRUE
           IN
           __QUINT_LAMBDA10({})))
   IN
@@ -1155,8 +1163,8 @@ witness_a_cancel_stops_a_due_timer ==
       IF LET (*
         @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
       *)
-      __QUINT_LAMBDA12(commit_1288) ==
-        commit_1288["effect"] = timers_kernel_Cancel((FIRST))
+      __QUINT_LAMBDA12(commit_1295) ==
+        commit_1295["effect"] = timers_kernel_Cancel((FIRST))
       IN
       __QUINT_LAMBDA12(__QUINT_LAMBDA13)
       THEN Append(__quint_var0, __QUINT_LAMBDA13)
@@ -1172,21 +1180,21 @@ witness_a_failed_delivery_is_journaled_on_time ==
   ~(LET (*
     @type: ((Bool, { effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
   *)
-  __QUINT_LAMBDA17(found_1445, commit_1445) ==
-    found_1445
-      \/ (CASE VariantTag(commit_1445["effect"]) = "FireRetry"
+  __QUINT_LAMBDA17(found_1452, commit_1452) ==
+    found_1452
+      \/ (CASE VariantTag(commit_1452["effect"]) = "FireRetry"
           -> LET (*
             @type: (({ at: Int, timer: Str }) => Bool);
           *)
-          __QUINT_LAMBDA15(retry_1439) ==
-            retry_1439["at"] >= due_of(retry_1439["timer"])
+          __QUINT_LAMBDA15(retry_1446) ==
+            retry_1446["at"] >= due_of(retry_1446["timer"])
           IN
-          __QUINT_LAMBDA15(VariantGetUnsafe("FireRetry", commit_1445["effect"]))
+          __QUINT_LAMBDA15(VariantGetUnsafe("FireRetry", commit_1452["effect"]))
         [] OTHER
           -> (LET (*
             @type: ((b) => Bool);
           *)
-          __QUINT_LAMBDA16(id__1442) == FALSE
+          __QUINT_LAMBDA16(id__1449) == FALSE
           IN
           __QUINT_LAMBDA16({})))
   IN
@@ -1196,7 +1204,7 @@ witness_a_failed_delivery_is_journaled_on_time ==
   @type: (() => Bool);
 *)
 witness_a_second_fire_is_written_and_stays_hidden ==
-  ~(\E old_epoch_1271 \in DOMAIN timers_kernel_areas:
+  ~(\E old_epoch_1278 \in DOMAIN timers_kernel_areas:
     Len(LET (*
         @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), { effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
       *)
@@ -1204,14 +1212,14 @@ witness_a_second_fire_is_written_and_stays_hidden ==
         IF LET (*
           @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
         *)
-        __QUINT_LAMBDA45(commit_1249) == fired(commit_1249, (FIRST))
+        __QUINT_LAMBDA45(commit_1256) == fired(commit_1256, (FIRST))
         IN
         __QUINT_LAMBDA45(__QUINT_LAMBDA46)
         THEN Append(__quint_var1, __QUINT_LAMBDA46)
         ELSE __quint_var1
       IN
       ApaFoldSeqLeft(__QUINT_LAMBDA47, <<>>, (timers_kernel_commits_of((timers_kernel_areas)[
-        old_epoch_1271
+        old_epoch_1278
       ]))))
         > 0
       /\ Len(LET (*
@@ -1221,8 +1229,8 @@ witness_a_second_fire_is_written_and_stays_hidden ==
         IF LET (*
           @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
         *)
-        __QUINT_LAMBDA48(commit_1265) ==
-          fired(commit_1265, (FIRST)) /\ commit_1265["epoch"] > old_epoch_1271
+        __QUINT_LAMBDA48(commit_1272) ==
+          fired(commit_1272, (FIRST)) /\ commit_1272["epoch"] > old_epoch_1278
         IN
         __QUINT_LAMBDA48(__QUINT_LAMBDA49)
         THEN Append(__quint_var2, __QUINT_LAMBDA49)
@@ -1242,7 +1250,7 @@ witness_a_replace_races_a_fire ==
       IF LET (*
         @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
       *)
-      __QUINT_LAMBDA51(commit_1302) == stopped_by_client(commit_1302, (FIRST))
+      __QUINT_LAMBDA51(commit_1309) == stopped_by_client(commit_1309, (FIRST))
       IN
       __QUINT_LAMBDA51(__QUINT_LAMBDA52)
       THEN Append(__quint_var3, __QUINT_LAMBDA52)
@@ -1250,30 +1258,30 @@ witness_a_replace_races_a_fire ==
     IN
     ApaFoldSeqLeft(__QUINT_LAMBDA53, <<>>, (timers_kernel_restored)))
       > 0
-    /\ (\E part_1323 \in timers_kernel_wire:
-      CASE VariantTag(part_1323["entry"]) = "Stored"
+    /\ (\E part_1330 \in timers_kernel_wire:
+      CASE VariantTag(part_1330["entry"]) = "Stored"
           -> LET (*
             @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
           *)
-          __QUINT_LAMBDA54(commit_1318) == fired(commit_1318, (FIRST))
+          __QUINT_LAMBDA54(commit_1325) == fired(commit_1325, (FIRST))
           IN
-          __QUINT_LAMBDA54(VariantGetUnsafe("Stored", part_1323["entry"]))
-        [] VariantTag(part_1323["entry"]) = "Snap"
+          __QUINT_LAMBDA54(VariantGetUnsafe("Stored", part_1330["entry"]))
+        [] VariantTag(part_1330["entry"]) = "Snap"
           -> LET (*
             @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) => Bool);
           *)
-          __QUINT_LAMBDA55(id__1321) == FALSE
+          __QUINT_LAMBDA55(id__1328) == FALSE
           IN
-          __QUINT_LAMBDA55(VariantGetUnsafe("Snap", part_1323["entry"]))))
+          __QUINT_LAMBDA55(VariantGetUnsafe("Snap", part_1330["entry"]))))
 
 (*
   @type: ((Str) => Bool);
 *)
-wake_for_due_timer(n_633) ==
+wake_for_due_timer(n_640) ==
   LET (*
     @type: (() => { epoch: Int, in_flight: Nothing({ tag: Str }) | Some({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }), loaded: Bool, next_due: Nothing({ tag: Str }) | Some(Int), role: Follower({ tag: Str }) | Holder({ tag: Str }) | Recovering({ tag: Str }), view: Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) });
   *)
-  me == (timers_kernel_nodes)[n_633]
+  me == (timers_kernel_nodes)[n_640]
   IN
   (me)["role"] = timers_kernel_Holder
     /\ ~((me)["loaded"])
@@ -1281,14 +1289,14 @@ wake_for_due_timer(n_633) ==
         -> LET (*
           @type: ((Int) => Bool);
         *)
-        __QUINT_LAMBDA64(due_608) == timers_kernel_now >= due_608
+        __QUINT_LAMBDA64(due_615) == timers_kernel_now >= due_615
         IN
         __QUINT_LAMBDA64(VariantGetUnsafe("Some", (me)["next_due"]))
       [] VariantTag((me)["next_due"]) = "Nothing"
         -> LET (*
           @type: (({ tag: Str }) => Bool);
         *)
-        __QUINT_LAMBDA65(id__611) == FALSE
+        __QUINT_LAMBDA65(id__618) == FALSE
         IN
         __QUINT_LAMBDA65(VariantGetUnsafe("Nothing", (me)["next_due"])))
     /\ timers_kernel_state'
@@ -1297,7 +1305,7 @@ wake_for_due_timer(n_633) ==
           !["nodes"] =
             [
               (timers_kernel_nodes) EXCEPT
-                ![n_633] =
+                ![n_640] =
                   [
                     [
                       [ (me) EXCEPT !["view"] = timers_kernel_restored ] EXCEPT
@@ -1312,7 +1320,7 @@ wake_for_due_timer(n_633) ==
   @type: (() => Bool);
 *)
 a_cancelled_or_replaced_timer_never_fires ==
-  \A timer_973 \in TIMERS:
+  \A timer_980 \in TIMERS:
     Len(LET (*
         @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), { effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
       *)
@@ -1320,7 +1328,7 @@ a_cancelled_or_replaced_timer_never_fires ==
         IF LET (*
           @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
         *)
-        __QUINT_LAMBDA72(commit_957) == stopped_by_client(commit_957, timer_973)
+        __QUINT_LAMBDA72(commit_964) == stopped_by_client(commit_964, timer_980)
         IN
         __QUINT_LAMBDA72(__QUINT_LAMBDA73)
         THEN Append(__quint_var13, __QUINT_LAMBDA73)
@@ -1335,7 +1343,7 @@ a_cancelled_or_replaced_timer_never_fires ==
         IF LET (*
           @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
         *)
-        __QUINT_LAMBDA75(commit_967) == fired(commit_967, timer_973)
+        __QUINT_LAMBDA75(commit_974) == fired(commit_974, timer_980)
         IN
         __QUINT_LAMBDA75(__QUINT_LAMBDA76)
         THEN Append(__quint_var14, __QUINT_LAMBDA76)
@@ -1348,10 +1356,10 @@ a_cancelled_or_replaced_timer_never_fires ==
   @type: (() => Bool);
 *)
 a_give_up_is_recorded_after_every_retry ==
-  \A timer_1140 \in TIMERS:
-    retries_of((timers_kernel_restored), timer_1140) <= FIRE_RETRIES
-      /\ (~(gave_up((timers_kernel_restored), timer_1140))
-        \/ retries_of((timers_kernel_restored), timer_1140) = FIRE_RETRIES)
+  \A timer_1147 \in TIMERS:
+    retries_of((timers_kernel_restored), timer_1147) <= FIRE_RETRIES
+      /\ (~(gave_up((timers_kernel_restored), timer_1147))
+        \/ retries_of((timers_kernel_restored), timer_1147) = FIRE_RETRIES)
 
 (*
   @type: (() => Bool);
@@ -1361,9 +1369,9 @@ witness_a_give_up_follows_a_takeover ==
     /\ LET (*
       @type: ((Bool, { effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
     *)
-    __QUINT_LAMBDA81(found_1360, commit_1360) ==
-      found_1360
-        \/ (is_retry_of(commit_1360, (SECOND))
+    __QUINT_LAMBDA81(found_1367, commit_1367) ==
+      found_1367
+        \/ (is_retry_of(commit_1367, (SECOND))
           /\ Len(LET (*
             @type: ((Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), { effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
           *)
@@ -1371,9 +1379,9 @@ witness_a_give_up_follows_a_takeover ==
             IF LET (*
               @type: (({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) => Bool);
             *)
-            __QUINT_LAMBDA78(other_1353) ==
-              is_give_up_of(other_1353, (SECOND))
-                /\ other_1353["epoch"] > commit_1360["epoch"]
+            __QUINT_LAMBDA78(other_1360) ==
+              is_give_up_of(other_1360, (SECOND))
+                /\ other_1360["epoch"] > commit_1367["epoch"]
             IN
             __QUINT_LAMBDA78(__QUINT_LAMBDA79)
             THEN Append(__quint_var15, __QUINT_LAMBDA79)
@@ -1387,11 +1395,11 @@ witness_a_give_up_follows_a_takeover ==
 (*
   @type: ((Str, { effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), key: Str }) => Bool);
 *)
-request(n_415, move_415) ==
+request(n_422, move_422) ==
   LET (*
     @type: (() => { epoch: Int, in_flight: Nothing({ tag: Str }) | Some({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }), loaded: Bool, next_due: Nothing({ tag: Str }) | Some(Int), role: Follower({ tag: Str }) | Holder({ tag: Str }) | Recovering({ tag: Str }), view: Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) });
   *)
-  me == (timers_kernel_nodes)[n_415]
+  me == (timers_kernel_nodes)[n_422]
   IN
   LET (*
     @type: (() => { epoch: Int, in_flight: Nothing({ tag: Str }) | Some({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }), loaded: Bool, next_due: Nothing({ tag: Str }) | Some(Int), role: Follower({ tag: Str }) | Holder({ tag: Str }) | Recovering({ tag: Str }), view: Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) });
@@ -1410,12 +1418,12 @@ request(n_415, move_415) ==
   timers_kernel_now <= timers_kernel_MAX_TIME
     /\ (me)["role"] = timers_kernel_Holder
     /\ (me)["in_flight"] = timers_kernel_Nothing
-    /\ Len((timers_kernel_with_key((memory)["view"], move_415["key"]))) = 0
-    /\ allowed((live_timers((memory)["view"])), move_415["effect"])
-    /\ timers_kernel_stage(n_415, (memory), (timers_kernel_Stored([epoch |->
+    /\ Len((timers_kernel_with_key((memory)["view"], move_422["key"]))) = 0
+    /\ allowed((live_timers((memory)["view"])), move_422["effect"])
+    /\ timers_kernel_stage(n_422, (memory), (timers_kernel_Stored([epoch |->
         (me)["epoch"],
-      key |-> move_415["key"],
-      effect |-> move_415["effect"]])))
+      key |-> move_422["key"],
+      effect |-> move_422["effect"]])))
 
 (*
   @type: (() => Bool);
@@ -1430,10 +1438,10 @@ nothing_left_to_do ==
 *)
 a_fire_applies_once ==
   every_fire_found_its_timer_live((timers_kernel_restored))
-    /\ (\A timer_945 \in TIMERS:
+    /\ (\A timer_952 \in TIMERS:
       Cardinality({
-        answer_940 \in timers_kernel_answers:
-          fired(answer_940["commit"], timer_945)
+        answer_947 \in timers_kernel_answers:
+          fired(answer_947["commit"], timer_952)
       })
         <= 1)
 
@@ -1446,17 +1454,17 @@ a_replace_leaves_one_timer_live ==
   *)
   live == DOMAIN (live_timers((timers_kernel_restored)))
   IN
-  \A move_1006 \in CLIENT_MOVES:
-    CASE VariantTag(move_1006["effect"]) = "Replace"
+  \A move_1013 \in CLIENT_MOVES:
+    CASE VariantTag(move_1013["effect"]) = "Replace"
         -> LET (*
           @type: (({ due: Int, old: Str, timer: Str }) => Bool);
         *)
-        __QUINT_LAMBDA89(replace_1001) ==
-          ~(replace_1001["old"] \in live /\ replace_1001["timer"] \in live)
+        __QUINT_LAMBDA89(replace_1008) ==
+          ~(replace_1008["old"] \in live /\ replace_1008["timer"] \in live)
         IN
-        __QUINT_LAMBDA89(VariantGetUnsafe("Replace", move_1006["effect"]))
+        __QUINT_LAMBDA89(VariantGetUnsafe("Replace", move_1013["effect"]))
       [] OTHER
-        -> (LET (*@type: ((m) => Bool); *) __QUINT_LAMBDA90(id__1004) == TRUE IN
+        -> (LET (*@type: ((m) => Bool); *) __QUINT_LAMBDA90(id__1011) == TRUE IN
         __QUINT_LAMBDA90({}))
 
 (*
@@ -1468,42 +1476,42 @@ witness_an_unloaded_actor_waits_on_two_timers ==
   *)
   live == live_timers((timers_kernel_restored))
   IN
-  ~(\E n_1414 \in NODE_NAMES:
+  ~(\E n_1421 \in NODE_NAMES:
     LET (*
       @type: (() => { epoch: Int, in_flight: Nothing({ tag: Str }) | Some({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }), loaded: Bool, next_due: Nothing({ tag: Str }) | Some(Int), role: Follower({ tag: Str }) | Holder({ tag: Str }) | Recovering({ tag: Str }), view: Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) });
     *)
-    me == (timers_kernel_nodes)[n_1414]
+    me == (timers_kernel_nodes)[n_1421]
     IN
     (((me)["role"] = timers_kernel_Holder /\ ~((me)["loaded"]))
         /\ (me)["epoch"] = timers_kernel_store_epoch)
-      /\ (\E a_1410 \in DOMAIN live:
-        \E b_1408 \in DOMAIN live: (live)[a_1410]["due"] < (live)[b_1408]["due"]))
+      /\ (\E a_1417 \in DOMAIN live:
+        \E b_1415 \in DOMAIN live: (live)[a_1417]["due"] < (live)[b_1415]["due"]))
 
 (*
   @type: ((Str) => Bool);
 *)
-unload(n_581) ==
+unload(n_588) ==
   LET (*
     @type: (() => { epoch: Int, in_flight: Nothing({ tag: Str }) | Some({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }), loaded: Bool, next_due: Nothing({ tag: Str }) | Some(Int), role: Follower({ tag: Str }) | Holder({ tag: Str }) | Recovering({ tag: Str }), view: Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) });
   *)
-  me == (timers_kernel_nodes)[n_581]
+  me == (timers_kernel_nodes)[n_588]
   IN
   LET (*
     @type: (() => (Str -> { due: Int, retries: Int }));
   *)
   live == live_timers((me)["view"])
   IN
-  timers_kernel_serving(n_581)
+  timers_kernel_serving(n_588)
     /\ live /= SetAsFun({})
-    /\ (\A timer_553 \in DOMAIN live:
-      (live)[timer_553]["due"] > timers_kernel_now)
+    /\ (\A timer_560 \in DOMAIN live:
+      (live)[timer_560]["due"] > timers_kernel_now)
     /\ timers_kernel_state'
       := [
         timers_kernel_state EXCEPT
           !["nodes"] =
             [
               (timers_kernel_nodes) EXCEPT
-                ![n_581] =
+                ![n_588] =
                   [
                     [
                       [ (me) EXCEPT !["view"] = <<>> ] EXCEPT
@@ -1530,14 +1538,14 @@ no_unloaded_actor_sleeps_past_a_due_timer ==
     @type: (() => Bool);
   *)
   one_is_due ==
-    \E timer_1073 \in DOMAIN live:
-      (live)[timer_1073]["due"] <= timers_kernel_now
+    \E timer_1080 \in DOMAIN live:
+      (live)[timer_1080]["due"] <= timers_kernel_now
   IN
-  \A n_1116 \in NODE_NAMES:
+  \A n_1123 \in NODE_NAMES:
     LET (*
       @type: (() => { epoch: Int, in_flight: Nothing({ tag: Str }) | Some({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }), loaded: Bool, next_due: Nothing({ tag: Str }) | Some(Int), role: Follower({ tag: Str }) | Holder({ tag: Str }) | Recovering({ tag: Str }), view: Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) });
     *)
-    me == (timers_kernel_nodes)[n_1116]
+    me == (timers_kernel_nodes)[n_1123]
     IN
     (((me)["role"] = timers_kernel_Holder /\ ~((me)["loaded"]))
         /\ (me)["epoch"] = timers_kernel_store_epoch)
@@ -1546,69 +1554,69 @@ no_unloaded_actor_sleeps_past_a_due_timer ==
           -> LET (*
             @type: ((Int) => Bool);
           *)
-          __QUINT_LAMBDA91(due_1109) == due_1109 <= timers_kernel_now
+          __QUINT_LAMBDA91(due_1116) == due_1116 <= timers_kernel_now
           IN
           __QUINT_LAMBDA91(VariantGetUnsafe("Some", (me)["next_due"]))
         [] VariantTag((me)["next_due"]) = "Nothing"
           -> LET (*
             @type: (({ tag: Str }) => Bool);
           *)
-          __QUINT_LAMBDA92(id__1112) == FALSE
+          __QUINT_LAMBDA92(id__1119) == FALSE
           IN
           __QUINT_LAMBDA92(VariantGetUnsafe("Nothing", (me)["next_due"])))
 
 (*
   @type: ((Str, Str) => Bool);
 *)
-start_fire(n_524, timer_524) ==
+start_fire(n_531, timer_531) ==
   LET (*
     @type: (() => { epoch: Int, in_flight: Nothing({ tag: Str }) | Some({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }), loaded: Bool, next_due: Nothing({ tag: Str }) | Some(Int), role: Follower({ tag: Str }) | Holder({ tag: Str }) | Recovering({ tag: Str }), view: Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) });
   *)
-  me == (timers_kernel_nodes)[n_524]
+  me == (timers_kernel_nodes)[n_531]
   IN
   LET (*
     @type: (() => (Str -> { due: Int, retries: Int }));
   *)
   live == live_timers((me)["view"])
   IN
-  LET (*@type: (() => Bool); *) is_live == timer_524 \in DOMAIN live IN
+  LET (*@type: (() => Bool); *) is_live == timer_531 \in DOMAIN live IN
   LET (*
     @type: (() => Bool);
   *)
-  is_due == is_live /\ timers_kernel_now >= (live)[timer_524]["due"]
+  is_due == is_live /\ timers_kernel_now >= (live)[timer_531]["due"]
   IN
   LET (*
     @type: (() => Bool);
   *)
   retries_left ==
-    (is_live /\ (live)[timer_524]["retries"] < FIRE_RETRIES)
+    (is_live /\ (live)[timer_531]["retries"] < FIRE_RETRIES)
       /\ ~(timers_kernel_removed("RETRIES-FIRST"))
   IN
-  timers_kernel_serving(n_524)
+  timers_kernel_serving(n_531)
     /\ (timers_kernel_removed("G-LIVE") \/ is_live)
     /\ ((timers_kernel_removed("G-DUE") \/ ~is_live) \/ is_due)
     /\ ((~(timers_kernel_removed("GIVE-UP")) \/ retries_left)
-      \/ ~(handler_always_fails(timer_524)))
-    /\ timers_kernel_stage(n_524, (me), (timers_kernel_Stored([epoch |->
+      \/ ~(handler_always_fails(timer_531)))
+    /\ timers_kernel_stage(n_531, (me), (timers_kernel_Stored([epoch |->
         (me)["epoch"],
       key |-> timers_kernel_NO_KEY,
       effect |->
-        IF ~(handler_always_fails(timer_524))
-        THEN timers_kernel_Fire([timer |-> timer_524, at |-> timers_kernel_now])
+        IF ~(handler_always_fails(timer_531))
+        THEN timers_kernel_Fire([timer |-> timer_531, at |-> timers_kernel_now])
         ELSE IF retries_left
-        THEN timers_kernel_FireRetry([timer |-> timer_524,
+        THEN timers_kernel_FireRetry([timer |-> timer_531,
           at |-> timers_kernel_now])
-        ELSE timers_kernel_GiveUp([timer |-> timer_524,
+        ELSE timers_kernel_GiveUp([timer |-> timer_531,
           at |-> timers_kernel_now])])))
 
 (*
   @type: ((Str) => Bool);
 *)
-timers_kernel_recover(timers_kernel_n_2083) ==
+timers_kernel_recover(timers_kernel_n_2090) ==
   LET (*
     @type: (() => { epoch: Int, in_flight: Nothing({ tag: Str }) | Some({ entry: Snap(Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str })) | Stored({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }), epoch: Int, position: Int }), loaded: Bool, next_due: Nothing({ tag: Str }) | Some(Int), role: Follower({ tag: Str }) | Holder({ tag: Str }) | Recovering({ tag: Str }), view: Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }) });
   *)
-  timers_kernel_me == (timers_kernel_nodes)[timers_kernel_n_2083]
+  timers_kernel_me == (timers_kernel_nodes)[timers_kernel_n_2090]
   IN
   LET (*
     @type: (() => Seq({ effect: Arm({ due: Int, timer: Str }) | Cancel(Str) | Fire({ at: Int, timer: Str }) | FireRetry({ at: Int, timer: Str }) | GiveUp({ at: Int, timer: Str }) | Move(Str) | Replace({ due: Int, old: Str, timer: Str }), epoch: Int, key: Str }));
@@ -1628,7 +1636,7 @@ timers_kernel_recover(timers_kernel_n_2083) ==
           !["nodes"] =
             [
               (timers_kernel_nodes) EXCEPT
-                ![timers_kernel_n_2083] =
+                ![timers_kernel_n_2090] =
                   [
                     [
                       [
@@ -1641,7 +1649,7 @@ timers_kernel_recover(timers_kernel_n_2083) ==
                   ]
             ]
       ]
-    ELSE timers_kernel_stage(timers_kernel_n_2083, [
+    ELSE timers_kernel_stage(timers_kernel_n_2090, [
       (timers_kernel_me) EXCEPT
         !["view"] = timers_kernel_view
     ], (timers_kernel_Snap((timers_kernel_view)))))

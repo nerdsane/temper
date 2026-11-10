@@ -11,7 +11,7 @@ file here changes. RESULTS.md says what each found. On a workspace, never on the
 PLANT_HARNESS names another copy of the round's harness; PLANT_STATE where scratch copies and output go.
 
 A plant's text is the round's where this folder's module has it. Quint numbers each name it compiles, and the text here changed,
-so most names carry other numbers here: those plants make the same edit with this module's numbers (`timer_524` where the round
+so most names carry other numbers here: those plants make the same edit with this module's numbers (`timer_531` where the round
 had `timer_496`, the same parameter of `start_fire`). Where the text itself changed, a plant makes the round's change to the new
 text, and its `aims` says so: a give-up is now a record with a time, and the reply's fence has a rule past epoch 3 beside it.
 The round's two `+probe` rows aren't here: their probe is this folder's `no_delivery_before_its_due_time`, so the plain plant
@@ -64,13 +64,13 @@ T = "timers.tla"
 RECHECK = '(log_kernel_removed("G-RECHECK")\n              \\/ (log_kernel_me)["epoch"] = log_kernel_store_epoch)'
 DUE = '((timers_kernel_removed("G-DUE") \\/ ~is_live) \\/ is_due)'
 WAKE = '[ (me) EXCEPT !["view"] = timers_kernel_restored ] EXCEPT\n                        !["loaded"] = TRUE\n                    ] EXCEPT\n                      !["next_due"] = timers_kernel_Nothing\n                  ]\n            ]\n      ]'
-STAGE_FIRE = "    /\\ timers_kernel_stage(n_524, (me), (timers_kernel_Stored([epoch |->"
+STAGE_FIRE = "    /\\ timers_kernel_stage(n_531, (me), (timers_kernel_Stored([epoch |->"
 # The round's give-up kept only in memory, with this folder's give-up record, which names the holder's clock.
 GIVE_UP_IN_MEMORY = (
-    '    /\\ IF handler_always_fails(timer_524) /\\ ~retries_left\n'
-    '       THEN timers_kernel_state\' := [timers_kernel_state EXCEPT !["nodes"] = [(timers_kernel_nodes) EXCEPT ![n_524] ='
+    '    /\\ IF handler_always_fails(timer_531) /\\ ~retries_left\n'
+    '       THEN timers_kernel_state\' := [timers_kernel_state EXCEPT !["nodes"] = [(timers_kernel_nodes) EXCEPT ![n_531] ='
     ' [(me) EXCEPT !["view"] = Append((me)["view"], [epoch |-> (me)["epoch"], key |-> timers_kernel_NO_KEY,'
-    ' effect |-> timers_kernel_GiveUp([timer |-> timer_524, at |-> timers_kernel_now])])]]]\n'
+    ' effect |-> timers_kernel_GiveUp([timer |-> timer_531, at |-> timers_kernel_now])])]]]\n'
 )
 
 PLANTS = [
@@ -115,33 +115,33 @@ PLANTS = [
           "reorder of where a part lands: a write lands in the current epoch's area, not its own (4.9; round 1 planted this in the Stateright log model)"),
     # The timers model.
     plant("a-failing-delivery-before-its-due-time", "timers",
-          [(T, DUE, "(" + DUE + " \\/ handler_always_fails(timer_524))")],
+          [(T, DUE, "(" + DUE + " \\/ handler_always_fails(timer_531))")],
           "guard weakened: G-DUE only for a handler that works, so a failing handler is tried, retried and given up before its due time (S-WORK-03, S-5(a))"),
     plant("give-up-records-nothing", "timers",
           [(T, STAGE_FIRE, GIVE_UP_IN_MEMORY + STAGE_FIRE.replace("    /\\ ", "       ELSE "))],
           "message dropped, SPEC's own variant for S-WORK-03: the host gives up on a timer, forgets it, and records nothing;"
           " the give-up it keeps in memory is this folder's record, with its time"),
     plant("a-late-working-timer-is-retried-and-given-up", "timers",
-          [(T, "IF ~(handler_always_fails(timer_524))\n        THEN timers_kernel_Fire(",
-            "IF ~(handler_always_fails(timer_524)) /\\ timers_kernel_now < 2\n        THEN timers_kernel_Fire(")],
+          [(T, "IF ~(handler_always_fails(timer_531))\n        THEN timers_kernel_Fire(",
+            "IF ~(handler_always_fails(timer_531)) /\\ timers_kernel_now < 2\n        THEN timers_kernel_Fire(")],
           "guard weakened: a working timer delivered late is journaled as failed and given up, never fired (S-WORK-03; round 1's F-T1 on another checker)"),
     plant("wake-loads-an-empty-view", "timers",
           [(T, WAKE, WAKE.replace('!["view"] = timers_kernel_restored', '!["view"] = <<>>'))],
           "guard weakened: G-LOAD at the wake: a woken actor loads nothing, not the restore (S-WORK-03, S-LOG-06)"),
     plant("wake-one-tick-late", "timers",
-          [(T, "__QUINT_LAMBDA64(due_608) == timers_kernel_now >= due_608", "__QUINT_LAMBDA64(due_608) == timers_kernel_now >= due_608 + 1")],
+          [(T, "__QUINT_LAMBDA64(due_615) == timers_kernel_now >= due_615", "__QUINT_LAMBDA64(due_615) == timers_kernel_now >= due_615 + 1")],
           "bound: the kept due time wakes the actor one tick after it, not at it (S-WORK-03)"),
     plant("unload-keeps-the-latest-due-time", "timers",
-          [(T, 'IF live_337[timer_335]["due"] < due_333', 'IF live_337[timer_335]["due"] > due_333')],
+          [(T, 'IF live_344[timer_342]["due"] < due_340', 'IF live_344[timer_342]["due"] > due_340')],
           "guard weakened: an unload keeps the latest due time of its live timers, not the earliest (G-WAKE, WAKE_INDEX = NextDueInCommit)"),
     plant("unload-with-a-due-timer", "timers PROPERTY=every_timer_ends_under_a_fair_schedule",
-          [(T, '/\\ (\\A timer_553 \\in DOMAIN live:\n      (live)[timer_553]["due"] > timers_kernel_now)', "/\\ TRUE")],
+          [(T, '/\\ (\\A timer_560 \\in DOMAIN live:\n      (live)[timer_560]["due"] > timers_kernel_now)', "/\\ TRUE")],
           "guard weakened: an actor unloads with a timer already due, the guard README says keeps a cycle of unloads and loads from hiding a stuck timer"),
     plant("cancel-allowed-on-a-timer-no-longer-live", "timers",
-          [(T, "__QUINT_LAMBDA18(timer_284) == timer_284 \\in DOMAIN live_292", "__QUINT_LAMBDA18(timer_284) == TRUE")],
+          [(T, "__QUINT_LAMBDA18(timer_291) == timer_291 \\in DOMAIN live_299", "__QUINT_LAMBDA18(timer_291) == TRUE")],
           "guard weakened: `allowed` lets a cancel commit for a timer that has fired or ended (3.2)"),
     plant("a-retry-counts-twice", "timers FIRE_RETRIES=2",
-          [(T, '[ each_213 EXCEPT !["retries"] = each_213["retries"] + 1 ]', '[ each_213 EXCEPT !["retries"] = each_213["retries"] + 2 ]')],
+          [(T, '[ each_220 EXCEPT !["retries"] = each_220["retries"] + 1 ]', '[ each_220 EXCEPT !["retries"] = each_220["retries"] + 2 ]')],
           "bound: the fold counts a journaled retry twice, so a give-up comes a retry early (FIRE_FAILS, 3.10)"),
 ]
 

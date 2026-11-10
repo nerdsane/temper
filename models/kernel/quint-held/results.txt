@@ -1,5 +1,5 @@
 # draft rows, counts to be filled
-log | - | nothing | 1 states, depth 1
+log | - | nothing | 222708 states, depth 27
 log | REMOVED=G-BUMP | x | 1 states of trace
 log | REMOVED=G-RECHECK | x | 1 states of trace
 log | REMOVED=G-RECHECK-REPEAT | x | 1 states of trace
@@ -10,7 +10,7 @@ log | REMOVED=G-FP | x | 1 states of trace
 log | REMOVED=G-LOAD | x | 1 states of trace
 log | REMOVED=SNAP-FIRST | x | 1 states of trace
 log | REMOVED=RESTORE-NEWEST | x | 1 states of trace
-log | REMOVED=G-RECHECK-PAST-3 | nothing | 1 states, depth 1
+log | REMOVED=G-RECHECK-PAST-3 | nothing | 222708 states, depth 27
 log | REMOVED=G-RECHECK-PAST-3 STEALS=2 | an_answered_commit_survives_every_later_restore | 1 states of trace
 log | INVARIANT=witness_two_nodes_hold_at_once | witness_two_nodes_hold_at_once | 1 states of trace
 log | INVARIANT=witness_the_fence_holds_an_answer_back | witness_the_fence_holds_an_answer_back | 1 states of trace
@@ -18,7 +18,8 @@ log | INVARIANT=witness_a_write_lands_after_replacement | witness_a_write_lands_
 log | INVARIANT=witness_a_repeat_reaches_the_new_holder | witness_a_repeat_reaches_the_new_holder | 1 states of trace
 log | INVARIANT=witness_an_answer_outlives_a_takeover | witness_an_answer_outlives_a_takeover | 1 states of trace
 log | INVARIANT=a_write_after_the_takeover_never_becomes_visible | a_write_after_the_takeover_never_becomes_visible | 1 states of trace
-timers | PROPERTY=every_timer_ends_under_a_fair_schedule | nothing | 1 states, depth 1
+timers | PROPERTY=every_timer_ends_under_a_fair_schedule | nothing | 178133 states, depth 35
+timers | ARM_THIRD=TRUE STEALS=0 PROPERTY=every_timer_ends_under_a_fair_schedule | nothing | 62606 states, depth 33
 timers | REMOVED=G-LIVE | x | 1 states of trace
 timers | REMOVED=G-DUE | x | 1 states of trace
 timers | REMOVED=G-WAKE | x | 1 states of trace
@@ -30,6 +31,8 @@ timers | REMOVED=RETRY-COUNTED | x | 1 states of trace
 timers | REMOVED=G-RECHECK | x | 1 states of trace
 timers | REMOVED=G-LOAD | x | 1 states of trace
 timers | REMOVED=SNAP-FIRST | x | 1 states of trace
+timers | REMOVED=G-WAKE ARM_THIRD=TRUE STEALS=0 | x | 1 states of trace
+timers | REMOVED=G-DUE ARM_THIRD=TRUE STEALS=0 | x | 1 states of trace
 timers | REMOVED=G-WAKE INVARIANT=a_fire_applies_once | deadlock | 1 states of trace
 timers | REMOVED=G-WAKE DEADLOCK=off INVARIANT=a_fire_applies_once PROPERTY=every_timer_ends_under_a_fair_schedule | every_timer_ends_under_a_fair_schedule | trace not pinned
 timers | INVARIANT=witness_an_unloaded_actor_has_a_due_timer | witness_an_unloaded_actor_has_a_due_timer | 1 states of trace
@@ -38,5 +41,5 @@ timers | INVARIANT=witness_a_cancel_stops_a_due_timer | witness_a_cancel_stops_a
 timers | INVARIANT=witness_a_replace_races_a_fire | witness_a_replace_races_a_fire | 1 states of trace
 timers | INVARIANT=witness_a_second_fire_is_written_and_stays_hidden | witness_a_second_fire_is_written_and_stays_hidden | 1 states of trace
 timers | INVARIANT=witness_a_give_up_follows_a_takeover | witness_a_give_up_follows_a_takeover | 1 states of trace
-timers | INVARIANT=witness_an_unloaded_actor_waits_on_two_timers | witness_an_unloaded_actor_waits_on_two_timers | 1 states of trace
 timers | INVARIANT=witness_a_failed_delivery_is_journaled_on_time | witness_a_failed_delivery_is_journaled_on_time | 1 states of trace
+timers | ARM_THIRD=TRUE STEALS=0 INVARIANT=witness_an_unloaded_actor_waits_on_two_timers | witness_an_unloaded_actor_waits_on_two_timers | 1 states of trace
