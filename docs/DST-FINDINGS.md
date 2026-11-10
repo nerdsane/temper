@@ -580,6 +580,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `take_connections` and `one_request` in `crates/temper-io/src/listen.rs`.
 - **Fixed:** 345e24e9, on `work/listen-seam` until it lands. After a refusal, the listener ends its writing, and reads and drops what keeps coming until the caller closes or the request's deadline passes, and only then closes. Past the cap, it reads without waiting what has already come before it closes. A caller still sending at that moment can still be reset, which `docs/NOT-WIRED.md` says.
 
+## 114. A door gave up on one failed request of the bucket
+
+- **Scenario:** `a_door_asks_a_dropped_listing_again` seeds 0 to 3 at 3c1ca9d6, red on main's code, and the door family at d478c24dd: in 74 of the 123 policy-first seeds of finding 113, a fault had dropped a listing's request or lost its reply, and the caller was told `NeverRan`.
+- **Found at:** d478c24dd, by the red owner's run of the door family at 80 seeds, split by cause by the DST audit (dst-fix-prod), with the lead's ruling that one transient failure of the bucket should fail no caller.
+- **Wrong:** `temperd_storage::names::Listing` ended a listing on its first failed page, and `Node::has_files` asked each page once, so one 503 or one lost reply from the bucket failed a caller's read or move. The S3 client retries nothing, for a conditional write that landed would come back refused, and the storage core asks again for its own requests: the door's listing was the one read of the bucket a node never asked again, though a List writes nothing.
+- **Where:** the pinned runtime, `vendor/temperd/crates/storage/src/names.rs` and `vendor/temperd/crates/runtime/src/node.rs`, and the simulated bucket that runs the same listing, `vendor/temperd/crates/dst/src/lib.rs`.
+- **Fixed:** this push. A failed page is asked again up to `LISTING_ASKS` (3) times, after 100 ms and then 200 ms, the storage core's first wait: `Node::has_files` waits on its own thread, and the simulated bucket holds the ask until the run's clock passes its wait. `Sim::fail_listings` drops every ask, the asks again too.
+
 # Part 2: bugs in the DST harness itself
 
 ## 103. A scenario of the API's routes fills no `{handle}`, so it has failed since the vault's route was listed
