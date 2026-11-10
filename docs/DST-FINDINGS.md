@@ -978,6 +978,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, in the vendored harness, `vendor/temperd/crates/dst/src/lib.rs` and `crates/dst/src/conditions.rs`.
 - **Fixed:** this push. What a skew moved by is counted as an `i128` and saturates into an `i64`, the skew a restart keeps saturates, and time passing stops a wall clock at `u64::MAX`. A run whose clocks never came near the top goes as it did.
 
+## 150. The simulator's pass took an actor's due timer only when another wakeup came
+
+- **Scenario:** `a_stopped_rule_refuses_every_move` seed 305: "a fire that would break the rule came due, and no commit of it says the rule refused it".
+- **Found at:** 93c99fd1b, at seeds 240 to 439 (dst-more-seeds), and once more with the same trace. It fails the same on `work/dst-further-seeds`, whose fix for seed 103 (finding 136) reads the owner's log.
+- **Wrong:** a scratch print of the tally's node each second of the bell's wait (never pushed) showed the bell due at the node's 1891542 ms. A second before, the node's next wakeup was the bell's, 1000 ms away; a tick later the node's timers named none for it, since they leave out an actor already due as told (`Timers::next_wakeup_ms`), and the next was 5666 ms away. `Sim::pass_where` takes a node's timer only when its next wakeup reads 0 after a tick, so it took none, and the bell fired after the scenario's 5 seconds past it. A node's core thread takes its timer when its wait for the next wakeup times out, whatever that wakeup reads as by then (temperd's runtime `core_thread`), and the harness's own `pass_with` takes one each tick. So under `pass` an actor's timer came only with some other wakeup, a few seconds late as a rule, and past a scenario's margin when the other wakeup was far.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs` (`Sim::pass_where`).
+- **Fixed:** a node whose wait for its next wakeup runs out within a tick takes its timer at that tick's end. Runs whose pass crossed an actor's due timer now fire it in the tick it came due, so their traces change.
+- **Also seen, by reading only:** the runtime's own loop has a narrower form of this. When a message's handling runs past a timer's due moment, the next wait is read after it, and the due actor is left out of it; the busy look every `BUSY_TIMER_LOOK_MS` asks for a next wakeup of 0, which a due actor never gives. Not run.
+
 ## Not sure
 
 - **`one_handler_at_a_time`**, every seed from 0 to 199, first listed at fd857a42. A stalled node and its replacement each ran the same actor. No code changed: 3d5a9abc changed the promise to one handler per node. So the code or the promise may have been wrong, and the record doesn't say which.
