@@ -146,13 +146,14 @@ impl<A: SimActor> Cluster<A> {
         }
         Ok(())
     }
-    /// This node's disk has room again.
+    /// This node's disk has room again, whatever filled it: what `Step::NoRoom` took and what
+    /// `Step::FillDisk` left it. One step that says a disk has room means that alone (DST finding 96: a
+    /// scenario that filled with one and freed with the other kept every disk full).
     pub(super) fn free_disk(&mut self, node: u64) -> Result<(), String> {
         self.conditions.filled_until.remove(&node);
-        self.disks
-            .get(&node)
-            .ok_or("node never booted")?
-            .set_full(false);
+        let disk = self.disks.get(&node).ok_or("node never booted")?;
+        disk.set_full(false);
+        disk.fill(None);
         Ok(())
     }
     /// One piece of disk work, whose reads fail part way through while it runs.

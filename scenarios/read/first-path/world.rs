@@ -700,6 +700,21 @@ impl World {
         Ok(())
     }
 
+    /// Every node's disk has room again, as an operator who frees space gives it, once each fill has lasted as long as
+    /// the run timed it, and the nodes have the time a lease takes to see it.
+    pub fn disks_are_freed(&mut self) -> Result<(), Stop> {
+        let up = self.up();
+        let until_ms = up.iter().filter_map(|node| self.sim.disk_full_until(*node)).max();
+        if let Some(wait_ms) = until_ms.map(|until_ms| until_ms.saturating_sub(self.now_ms())) {
+            self.sim.pass(wait_ms.saturating_add(1), &up, &mut self.shell)?;
+        }
+        for node in &up {
+            self.sim.apply(Step::FreeDisk(*node), &mut self.shell)?;
+        }
+        self.sim.pass(LEASE_PASSED_MS, &up, &mut self.shell)?;
+        Ok(())
+    }
+
     /// One request to its answer, with every node's disk filling as it is about to ask an actor of this name.
     pub fn http_with_disks_full_at(&mut self, request: &ApiRequest, actor: &str) -> Result<ApiAnswer, Stop> {
         let now_ms = self.now_ms();
