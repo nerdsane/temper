@@ -9,7 +9,10 @@
 //! every later restore stored, up to the position it names, with what none of them stored read as its declared default,
 //! one way, whichever bundle served it (L2-080, L2-081, L2-089). Once the faults end, a deploy they left short of
 //! moving the pointer goes on until it has, and each order is rebuilt twice more, so what the second bundle's machine
-//! read is held to a restore.
+//! read is held to a restore. Whether every node then serves the second bundle is the barrier's answer, which the
+//! workload asks for and counts, and this doesn't require: on a cluster whose actors sit on other nodes `AnswerOf`
+//! says `Waiting` for good until `cluster-and-barrier` (docs/NOT-WIRED.md), so S-COMMIT-05 is held here on the pointer
+//! that moved, not on that answer.
 //!
 //! Before the faults, one order arms a timer, so that a fire comes whatever the workload manages, and one is opened,
 //! shipped and left alone, so that what the first bundle stored meets the second bundle's machine with nothing written

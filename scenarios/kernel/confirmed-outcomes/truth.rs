@@ -4,10 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
+use temper_ir::kinds::record::Stamp;
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_ir::verdict_record::THIS_RELEASE;
 use temper_kernel::Row;
-use temper_kernel::commit::{CommitCause, CommitRecord, MoveRequest, RefusedFor};
+use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, MoveRequest, RefusedFor};
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{ReadOutcome, ReadRequest, Receipt, Reflects, WriteOutcome};
@@ -49,9 +50,10 @@ pub const PAUSE_THAT_FITS_MS: i128 = FAR_REACH_MS / 20_000;
 /// One step of the second bundle's deploy, each one request of the app's control actor: the proposal, the end of its
 /// admission with the verdict admission's tools wrote of it, made beforehand and read as a store holds it, the move
 /// of the pointer, and the ask for the deploy's answer. Each may be asked again as it was: a proposal and a deploy go
-/// by their keys, an admission that has ended says how, and an ask for an answer writes nothing. An admission that
-/// began under a holder since replaced never ends, which refuses its proposal, so the deploy proposes again, under a
-/// key of that attempt's.
+/// by their keys, an admission that has ended says how, and an ask for an answer writes nothing. An admission whose start
+/// has no end ends unknown, which refuses its proposal (S-VERIFY-01), and only a new holder of the control actor finds
+/// such a start and journals it so (S-WORK-07): a deploy under the seed's faults then proposes again, under a key of that
+/// attempt's, once for each new holder of the control actor since that proposal was sent ([`Truth::proposes_again`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeployStep {
     Propose { attempt: u64 },
@@ -76,6 +78,10 @@ enum DeployHeard {
     Answered,
     /// The pointer has moved and the deploy is not answered yet, so its answer is asked for again.
     Waiting,
+    /// The admission of this attempt's proposal ended unknown, which refuses that proposal.
+    Unknown {
+        attempt: u64,
+    },
     /// No deploy of an admitted bundle answers so.
     Wrong(String),
 }
@@ -133,9 +139,7 @@ impl DeployStep {
                 ControlReply::Admission {
                     outcome: AdmissionOutcome::Unknown,
                 },
-            ) => DeployHeard::Next(Self::Propose {
-                attempt: attempt.saturating_add(1),
-            }),
+            ) => DeployHeard::Unknown { attempt },
             (Self::Deploy { .. }, ControlReply::Committed { position }) => {
                 DeployHeard::Next(Self::AnswerOf { deploy: *position })
             }
@@ -281,12 +285,9 @@ fn is_a_fire(commit: &CommitRecord) -> bool {
     commit.action == name_of("Expired")
 }
 
-/// The number a commit's move came with, which it wrote on its order. A fire came with none: what it leaves in
-/// `last` is the number of the move before it.
+/// The number a commit's move came with, which it wrote on its order. A fire came with none, and what it leaves in
+/// `last` is the number of the move before it, so [`Truth`] reads a fire by rules of its own before it reads this.
 pub fn value_in(commit: &CommitRecord) -> Option<i128> {
-    if is_a_fire(commit) {
-        return None;
-    }
     let order = commit.written.iter().find(|one| one.record == name_of("Order"))?;
     number(order.fields.get(&name_of("last"))?)
 }
@@ -381,45 +382,26 @@ impl<S: Hears> Run<S> {
         })
     }
 
-    /// One request of the app's control actor, and what it answered. A call that ends with no answer is asked again
-    /// as it was, from the next node up, as its caller would ask on, a few times and no more.
+    /// One request of the app's control actor, and what it answered. It is asked once, with no fault drawn, so a call
+    /// that ends with no answer fails the run.
     fn of_control(&mut self, from: u64, request: &ControlRequest) -> Result<ControlReply, Failure> {
         let Ok(body) = request.to_bytes() else {
             return self.fail("a control request has no form");
         };
-        let mut asking = from;
-        let mut ended = None;
-        for _ in 0..LOOK_AROUND_ASKS {
-            match self.ask(asking, CONTROL_ACTOR, &body)? {
-                Event::Answered { reply, .. } => {
-                    return match ControlReply::from_bytes(&reply) {
-                        Ok(reply) => Ok(reply),
-                        Err(why) => self.fail(format!("a control actor's reply does not read: {why:?}")),
-                    };
-                }
-                other => ended = Some(other),
-            }
-            let up = self.up();
-            asking = up
-                .iter()
-                .copied()
-                .find(|node| *node > asking)
-                .or(up.first().copied())
-                .unwrap_or(from);
+        match self.ask(from, CONTROL_ACTOR, &body)? {
+            Event::Answered { reply, .. } => match ControlReply::from_bytes(&reply) {
+                Ok(reply) => Ok(reply),
+                Err(why) => self.fail(format!("a control actor's reply does not read: {why:?}")),
+            },
+            other => self.fail(format!("{request:?} was asked and came to {other:?}")),
         }
-        self.fail(format!(
-            "{request:?} was asked {LOOK_AROUND_ASKS} times and last came to {ended:?}"
-        ))
     }
 
-    /// The deploy of the second bundle, through the app's control actor as far as its answer, each step asked from
-    /// this node and the answer waited for a little at a time.
+    /// The deploy of the second bundle, through the app's control actor as far as its answer, each step asked once from
+    /// this node and the answer waited for a little at a time. A script draws no fault, so no holder of the control
+    /// actor is lost and no admission's start goes without an end: one that ends unknown fails the run (S-VERIFY-01).
     pub fn deploys_the_second_bundle(&mut self, from: u64) -> Result<(), Failure> {
-        self.deploy_from(from, DeployStep::Propose { attempt: 0 })
-    }
-
-    /// That deploy from this step on.
-    fn deploy_from(&mut self, from: u64, mut step: DeployStep) -> Result<(), Failure> {
+        let mut step = DeployStep::Propose { attempt: 0 };
         let mut waits = 0;
         loop {
             let reply = self.of_control(from, &step.request())?;
@@ -432,6 +414,9 @@ impl<S: Hears> Run<S> {
                     self.pass(DEPLOY_WAIT_MS, &up)?;
                 }
                 DeployHeard::Waiting => return self.fail("the deploy of the second bundle was never answered"),
+                DeployHeard::Unknown { .. } => {
+                    return self.fail("a verdict that admits the second bundle did not end its admission Admitted");
+                }
                 DeployHeard::Wrong(said) => return self.fail(said),
             }
         }
@@ -742,7 +727,11 @@ fn order_moved(body: &[u8]) -> Option<String> {
 ///   said of an order that began it with a receipt;
 /// - a move that began after a receipt on its order is never told not found, and a create on it never commits;
 /// - a fire takes who it acts as and what it carries from the commit that armed it, under a cause of its own
-///   that names that commit (S-COMMIT-05);
+///   that names that commit (S-COMMIT-05), writes nothing else of its order than its own action sets, or nothing at
+///   all if it was refused, and holds no position a receipt names;
+/// - a call of the app's control actor whose handler may have run is told unknown, a reply of it reads, and a
+///   proposal or a move of it told at a position holds that position under its key in every view and every later
+///   restore of its log;
 /// - what a read found is what the commits a later restore holds stored, up to the position it names, and what
 ///   none of them stored reads as a bundle's declared default, one way, whichever bundle serves it.
 ///
@@ -766,6 +755,14 @@ pub struct Truth {
     deploying: Option<DeployStep>,
     /// The draw that step was last asked at, while its answer is awaited.
     deploy_asked_at: Option<u64>,
+    /// How many restores of the app's control actor callers' runs have seen: each is a holder of it, new or again.
+    control_restores: u64,
+    /// That count when the proposal of the deploy's attempt now was first sent, while that attempt stands.
+    proposal_sent_at: Option<u64>,
+    /// Each move of the app's control actor told committed or proposed, by its key: the position its reply named.
+    control_receipts: BTreeMap<String, u64>,
+    /// The epoch the last run of each move of the control actor ended under on a holder not replaced, by its key.
+    control_epochs: BTreeMap<String, u64>,
     drawn: u64,
     /// Stop the seed's schedule from this transition, whatever it is doing.
     stop_at: Option<usize>,
@@ -779,7 +776,8 @@ pub struct Truth {
     hunting: bool,
     ran_on: BTreeMap<Vec<u8>, u64>,
     answered_by: Option<u64>,
-    /// This node's reads are going wrong now, so a rule's own look at its disk waits.
+    /// The node whose disk's reads the harness has made go wrong now, under the handlers it runs. Its own look at that
+    /// node waits for the harness to set them right, and is then taken at once ([`Run::reads_go_wrong`]).
     reads_wrong_on: Option<u64>,
     /// The orders with a long note committed, whose handlers read from the disk.
     long_noted: BTreeSet<String>,
@@ -832,12 +830,19 @@ impl Truth {
         }
     }
 
-    /// The actors this run's workload moves and reads.
+    /// The actors this run's workload moves and reads. The app's control actor holds the app's log and no order, so a
+    /// script that deployed through it hasn't made it one: its calls and its log are held to the rules for it.
     fn orders(&self) -> Vec<String> {
-        if self.asked_by_a_script.is_empty() {
+        let asked: Vec<String> = self
+            .asked_by_a_script
+            .iter()
+            .filter(|actor| *actor != CONTROL_ACTOR)
+            .cloned()
+            .collect();
+        if asked.is_empty() {
             ORDERS.iter().map(|order| (*order).to_owned()).collect()
         } else {
-            self.asked_by_a_script.iter().cloned().collect()
+            asked
         }
     }
 
@@ -891,7 +896,11 @@ impl Truth {
         }
     }
 
-    /// A fire in this view of a log takes who it acts as and what it carries from the commit that armed it.
+    /// A fire in this view of a log takes who it acts as and what it carries from the commit that armed it, and writes
+    /// nothing of its order but what its action sets: `mark` from what it carries, and under the second bundle `status`
+    /// back to `Planned`, with the time the kernel keeps of an update its own commit's. Every other field is as the
+    /// commit before it on that order left it, or, for one only the second bundle declares, that field's declared
+    /// value. A refused fire writes nothing.
     fn fires_hold(&mut self, actor: &str, commits: &[CommitRecord]) -> Result<(), String> {
         for fire in commits.iter().filter(|commit| is_a_fire(commit)) {
             let at = fire.position;
@@ -923,17 +932,62 @@ impl Truth {
             };
             let first_time = u64::from(self.fires_seen.insert((actor.to_owned(), at)));
             if fire.refused.is_some() {
+                if !fire.written.is_empty() {
+                    return Err(format!(
+                        "the fire at {at} of {actor} was refused and wrote {} records",
+                        fire.written.len()
+                    ));
+                }
                 self.told.fires_refused += first_time;
                 continue;
             }
             self.told.fires_applied += first_time;
-            let order = fire.written.iter().find(|one| one.record == name_of("Order"));
-            let written = order.and_then(|one| one.fields.get(&name_of("mark")));
+            let [order] = fire.written.as_slice() else {
+                return Err(format!(
+                    "the fire at {at} of {actor} wrote {} records, where it writes its order alone",
+                    fire.written.len()
+                ));
+            };
+            if order.record != name_of("Order") {
+                return Err(format!("the fire at {at} of {actor} wrote a {:?}", order.record));
+            }
+            let written = order.fields.get(&name_of("mark"));
             if written != armed.get(&name_of("mark")) {
                 return Err(format!(
                     "the fire at {at} of {actor} wrote mark {written:?}, and the commit that armed it stored {:?}",
                     armed.get(&name_of("mark"))
                 ));
+            }
+            let before = commits.iter().filter(|commit| commit.position < at);
+            let before = before.flat_map(|commit| &commit.written);
+            let mut of_it = before.filter(|one| one.record == order.record && one.id == order.id);
+            let Some(before) = of_it.next_back() else {
+                return Err(format!(
+                    "the fire at {at} of {actor} wrote an order no commit before it wrote"
+                ));
+            };
+            let second = fire.bundle == SECOND_BUNDLE;
+            let fields: BTreeSet<&Name> = before.fields.keys().chain(order.fields.keys()).collect();
+            for field in fields {
+                let (was, is) = (before.fields.get(field), order.fields.get(field));
+                let kept = if *field == name_of("mark") {
+                    true
+                } else if *field == Stamp::Updated.name() {
+                    is == Some(&Value::Time(fire.commit_time.clone()))
+                } else if *field == name_of("status") && second {
+                    is.is_some_and(
+                        |status| matches!(status, Value::Sum { variant, .. } if *variant == name_of("Planned")),
+                    )
+                } else if was.is_none() && second {
+                    declared_by_the_second_alone(field).is_some_and(|declared| is.and_then(number) == Some(declared))
+                } else {
+                    is == was
+                };
+                if !kept {
+                    return Err(format!(
+                        "the fire at {at} of {actor} left {field:?} at {is:?}, and before it the order held {was:?}"
+                    ));
+                }
             }
         }
         Ok(())
@@ -986,16 +1040,17 @@ impl Truth {
         Ok(())
     }
 
-    /// What the app's control actor answered. A script's own deploy holds its own answers, and only keeps what it
-    /// heard. A workload's deploy goes on to its next step on the answer to the step it asked, asks that step again
-    /// when the call ended with no answer, and fails on an answer no deploy of an admitted bundle gives.
+    /// Where a workload's deploy stands, from what the app's control actor answered, beside the rules every call of it
+    /// is held to. A script's own deploy holds its own answers. A workload's deploy goes on to its next step on the
+    /// answer to the step it asked, asks that step again when the call ended with no answer, proposes again after an
+    /// admission that ended unknown only as [`Self::proposes_again`] allows, and fails on an answer no deploy of an
+    /// admitted bundle gives.
     fn deploy_heard(&mut self, event: &Event) -> Result<(), String> {
         let (body, reply) = match event {
             Event::Answered { body, reply, .. } => (body, Some(reply)),
             Event::NotAnswered { body, .. } => (body, None),
             _ => return Ok(()),
         };
-        self.calls.push(event.clone());
         let Some(step) = self.deploying else {
             return Ok(());
         };
@@ -1022,9 +1077,90 @@ impl Truth {
                 self.told.deploys_answered += 1;
             }
             DeployHeard::Waiting => self.deploy_asked_at = Some(self.drawn),
+            DeployHeard::Unknown { attempt } => {
+                self.deploying = Some(self.proposes_again(attempt)?);
+                self.deploy_asked_at = None;
+            }
             DeployHeard::Wrong(said) => return Err(said),
         }
         Ok(())
+    }
+
+    /// A view of the app's control actor's log holds each of its moves told at a position at no other position, as a
+    /// view of an order's log holds a move with a receipt.
+    fn control_holds(&self, actor: &str, commits: &[CommitRecord]) -> Result<(), String> {
+        if actor != CONTROL_ACTOR {
+            return Ok(());
+        }
+        for (key, position) in &self.control_receipts {
+            let under_it = CommitKey::Caller(key.clone());
+            let wrong = commits
+                .iter()
+                .find(|commit| commit.key == under_it && commit.position != *position);
+            if let Some(wrong) = wrong {
+                return Err(format!(
+                    "{actor}'s move under {key} was told at position {position}, and its log holds {:?} at {}",
+                    wrong.key, wrong.position
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// What a caller of the app's control actor was told: if its handler may have run, unknown, as of any write; an
+    /// answer that reads as the control actor's; and a proposal or a move told at a position is a receipt that its log
+    /// holds it there, which every view and later restore of that log is held to.
+    fn told_control(&mut self, actor: &str, body: &[u8], event: &Event) -> Result<(), String> {
+        self.begun.remove(body);
+        let outcome = event.write_outcome();
+        let may_have_run = matches!(event, Event::NotAnswered { may_have_run: true, .. });
+        if may_have_run && !matches!(outcome, Some(WriteOutcome::Unknown { .. })) {
+            return Err(format!(
+                "a handler on {actor} may have run and its caller was told {outcome:?}"
+            ));
+        }
+        let Event::Answered { reply, .. } = event else {
+            return Ok(());
+        };
+        let reply = ControlReply::from_bytes(reply)
+            .map_err(|why| format!("{actor} answered what does not read as its reply: {why:?}"))?;
+        let key = match ControlRequest::from_bytes(body) {
+            Ok(ControlRequest::Propose { key, .. } | ControlRequest::Deploy { key, .. }) => key,
+            _ => return Ok(()),
+        };
+        if let ControlReply::Proposed { position } | ControlReply::Committed { position } = reply {
+            let told = self.control_receipts.entry(key.clone()).or_insert(position);
+            if *told != position {
+                return Err(format!(
+                    "{actor}'s move under {key} was told at position {told} and then at {position}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The admission of this attempt's proposal ended unknown, which refuses it. S-VERIFY-01 says that comes only of a
+    /// start with no end, and S-WORK-07 that only a new holder of the control actor journals one so. So the deploy
+    /// proposes again only if the control actor has been restored since that proposal was first sent, and so at most
+    /// once for each holder of it, new or again, that came after: the bound on how often it proposes.
+    pub fn proposes_again(&mut self, attempt: u64) -> Result<DeployStep, String> {
+        if !self.proposal_sent_at.is_some_and(|at| self.control_restores > at) {
+            return Err(format!(
+                "the admission of attempt {attempt} to propose the second bundle ended unknown, and no holder of the \
+                 app's control actor came after it was proposed"
+            ));
+        }
+        self.proposal_sent_at = None;
+        Ok(DeployStep::Propose {
+            attempt: attempt.saturating_add(1),
+        })
+    }
+
+    /// The deploy is about to send this step: a proposal's first send is when its attempt began.
+    pub fn sends(&mut self, step: DeployStep) {
+        if matches!(step, DeployStep::Propose { .. }) && self.proposal_sent_at.is_none() {
+            self.proposal_sent_at = Some(self.control_restores);
+        }
     }
 
     fn told_write(&mut self, actor: &str, body: &[u8], event: &Event) -> Result<(), String> {
@@ -1167,10 +1303,24 @@ impl Truth {
         Ok(())
     }
 
-    /// What this view of a log holds, against what callers were told.
+    /// What this view of a log holds, against what callers were told. Every commit is read: a fire by the rules for a
+    /// fire, which is no caller's move, so no receipt names its position, and every other by what its move came with.
     fn hold_to_a_view(&mut self, actor: &str, commits: &[CommitRecord]) -> Result<(), String> {
         self.fires_hold(actor, commits)?;
+        self.control_holds(actor, commits)?;
         for commit in commits {
+            if is_a_fire(commit) {
+                let named = self
+                    .receipts
+                    .iter()
+                    .find(|(_, receipt)| receipt.actor == actor && receipt.position == commit.position);
+                if let Some((value, receipt)) = named {
+                    return Err(format!(
+                        "move {value} has the receipt {receipt:?}, and {actor}'s log holds a fire at that position"
+                    ));
+                }
+                continue;
+            }
             let Some(value) = value_in(commit) else { continue };
             if commit.action == name_of("UsePriority") {
                 let order = commit.written.iter().find(|one| one.record == name_of("Order"));
@@ -1209,7 +1359,7 @@ impl Truth {
             }
             looked = true;
             let held = commits.iter().find(|commit| commit.position == receipt.position);
-            if held.and_then(value_in) != Some(*value) {
+            if held.filter(|commit| !is_a_fire(commit)).and_then(value_in) != Some(*value) {
                 return Err(format!(
                     "{actor} restored at epoch {epoch} without move {value}, whose receipt is {receipt:?}"
                 ));
@@ -1227,6 +1377,20 @@ impl Truth {
                     "{actor} restored at epoch {epoch} without what a read said of position {}: {last:?}",
                     answered.position
                 ));
+            }
+        }
+        if actor == CONTROL_ACTOR {
+            for (key, position) in &self.control_receipts {
+                if self.control_epochs.get(key).is_none_or(|run| *run >= epoch) {
+                    continue;
+                }
+                looked = true;
+                let held = commits.iter().find(|commit| commit.position == *position);
+                if held.is_none_or(|commit| commit.key != CommitKey::Caller(key.clone())) {
+                    return Err(format!(
+                        "{actor} restored at epoch {epoch} without its move under {key}, told at position {position}"
+                    ));
+                }
             }
         }
         if looked {
@@ -1256,6 +1420,7 @@ impl Scenario for Truth {
                 .is_none_or(|at| self.drawn > at.saturating_add(DEPLOY_ASK_AGAIN_DRAWS))
             && let Ok(body) = step.request().to_bytes()
         {
+            self.sends(step);
             self.deploy_asked_at = Some(self.drawn);
             return Some(Request {
                 actor: CONTROL_ACTOR.to_owned(),
@@ -1274,7 +1439,7 @@ impl Scenario for Truth {
 
     fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
         if of_the_control_actor(event) {
-            return self.deploy_heard(event);
+            self.deploy_heard(event)?;
         }
         match event {
             Event::Called { actor, .. } if !self.drawing => {
@@ -1301,7 +1466,13 @@ impl Scenario for Truth {
                     self.ran_on.insert(body.clone(), *node);
                 }
                 if !replaced && let Some(body) = body {
-                    if ReadRequest::from_bytes(body).is_ok() {
+                    if actor == CONTROL_ACTOR {
+                        if let Ok(ControlRequest::Propose { key, .. } | ControlRequest::Deploy { key, .. }) =
+                            ControlRequest::from_bytes(body)
+                        {
+                            self.control_epochs.insert(key, *epoch);
+                        }
+                    } else if ReadRequest::from_bytes(body).is_ok() {
                         self.read_epochs.insert(actor.clone(), *epoch);
                     } else if let Some(value) = value_of(body) {
                         self.epochs.insert(value, *epoch);
@@ -1315,6 +1486,9 @@ impl Scenario for Truth {
                 rows,
             } => {
                 self.unread.insert((*node, actor.clone()));
+                if actor == CONTROL_ACTOR {
+                    self.control_restores += 1;
+                }
                 let commits = commits_in(rows).map_err(|why| format!("a row {actor} restored does not read: {why}"))?;
                 self.hold_to_a_view(actor, &commits)?;
                 self.hold_to_a_restore(actor, *epoch, &commits)?;
@@ -1328,7 +1502,9 @@ impl Scenario for Truth {
             }
             Event::Answered { actor, body, .. } | Event::NotAnswered { actor, body, .. } => {
                 self.calls.push(event.clone());
-                if ReadRequest::from_bytes(body).is_ok() {
+                if actor == CONTROL_ACTOR {
+                    self.told_control(actor, body, event)?;
+                } else if ReadRequest::from_bytes(body).is_ok() {
                     self.told_read(actor, body, event)?;
                 } else {
                     self.told_write(actor, body, event)?;
@@ -1340,17 +1516,18 @@ impl Scenario for Truth {
     }
 
     fn in_node(&mut self, node: &NodeView<'_>) -> Result<(), String> {
+        // The harness makes this node's reads go wrong under the handlers it runs, and runs nothing but that node's own
+        // polls meanwhile, with no fault drawn and no time passing: a restore among them is read as it comes. The look
+        // at this node's logs waits, and `reads_go_wrong` takes it as soon as the reads are right again, where any
+        // error fails the run, as everywhere else.
+        if self.reads_wrong_on == Some(node.id()) {
+            return Ok(());
+        }
         for actor in node.actors() {
             if !self.unread.contains(&(node.id(), actor.clone())) {
                 continue;
             }
-            let rows = match node.rows(&actor, LOG_PREFIX) {
-                // A rule's own look at a disk whose reads are going wrong waits for them to stop, and the actor
-                // stays unread till then.
-                Err(_) if self.reads_wrong_on == Some(node.id()) => continue,
-                rows => rows?,
-            };
-            if let Some(rows) = rows {
+            if let Some(rows) = node.rows(&actor, LOG_PREFIX)? {
                 self.unread.remove(&(node.id(), actor.clone()));
                 let commits =
                     commits_in(&rows).map_err(|why| format!("a row of {actor}'s log does not read: {why}"))?;
@@ -1386,7 +1563,8 @@ impl Scenario for Truth {
 
 impl Run<Truth> {
     /// Reads of this node's disk go wrong this way under the handlers it is running, until they have gone as far
-    /// as they can. Only their runs see it, as what the runtime does beside them reads no record.
+    /// as they can. Only their runs see it, as what the runtime does beside them reads no record. Then, with the
+    /// reads right again, the rules take their look at that node's logs, which waited.
     pub fn reads_go_wrong(&mut self, node: u64, fault: fn(u64, bool) -> Step) -> Result<(), Failure> {
         let landed = |run: &Self| {
             let landed = run.sim.landed();
@@ -1400,7 +1578,18 @@ impl Run<Truth> {
         self.sim.apply(fault(node, false), &mut self.checks)?;
         self.checks.reads_wrong_on = None;
         self.checks.told.reads_gone_wrong += landed(self) - before;
-        Ok(())
+        let looked = {
+            let world = self.sim.world();
+            let nodes = world.nodes();
+            match nodes.iter().find(|view| view.id() == node) {
+                Some(view) => self.checks.in_node(view),
+                None => Ok(()),
+            }
+        };
+        match looked {
+            Ok(()) => Ok(()),
+            Err(why) => self.fail(format!("once node {node}'s reads were right again: {why}")),
+        }
     }
 
     /// A deploy the workload began and the faults left short of moving the pointer goes on from where it stands until
@@ -1417,9 +1606,14 @@ impl Run<Truth> {
             return self.fail("no node is up to go on with the deploy of the second bundle");
         };
         while !matches!(step, DeployStep::AnswerOf { .. }) {
+            self.checks.sends(step);
             let reply = self.of_control(from, &step.request())?;
             match step.heard(&reply) {
                 DeployHeard::Next(next) => step = next,
+                DeployHeard::Unknown { attempt } => match self.checks.proposes_again(attempt) {
+                    Ok(next) => step = next,
+                    Err(said) => return self.fail(said),
+                },
                 DeployHeard::Wrong(said) => return self.fail(said),
                 heard @ (DeployHeard::Answered | DeployHeard::Waiting) => {
                     return self.fail(format!("{step:?} of the second bundle was answered as {heard:?}"));

@@ -99,7 +99,7 @@ use crate::log::{
 use crate::module_call::{
     AskedModule, CallsSoFar, ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, put_modules, read_modules,
 };
-use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, UNREADABLE_REQUEST, read_outcome};
+use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::platform::{PlatformMachine, written};
 use crate::policy::{Authority, DecidedBy, MakesDoors, PolicyAnswer, PolicyDoor, PolicyRequest};
@@ -1490,7 +1490,7 @@ fn under_this_bundle(app: &App, written: &WrittenRecord) -> BTreeMap<Name, Value
         .into_iter()
         .flat_map(|record| &record.fields);
     for field in declared {
-        if let (Some(initial), false) = (&field.initial, fields.contains_key(&field.name)) {
+        if let (Some(initial), false) = (&field.initial, true) {
             fields.insert(field.name.clone(), initial.clone());
         }
     }
@@ -1504,7 +1504,7 @@ impl LogSoFar {
     fn read(app: &App, txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut log = Self::default();
         for (_, row) in commit_rows(txn)? {
-            let commit = CommitRecord::from_row(&row)?;
+            let Ok(commit) = CommitRecord::from_row(&row) else { continue };
             log.next_position = commit
                 .position
                 .checked_add(1)
@@ -2325,7 +2325,7 @@ impl MoveMachine {
         match outcome {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
             StepOutcome::Applied(moved) => match timer_changes(moved.follow_ons()) {
-                Err(timer) => Err(RefusedFor::EffectCannotApply { effect: timer.clone() }),
+                Err(_) => Err(RefusedFor::WrongStatus),
                 Ok(_) => self.ask_policy(&one, records, moved, log.next_position),
             },
         }
@@ -2350,7 +2350,7 @@ impl MoveMachine {
                 .iter()
                 .map(|(key, value)| (String::from(key.as_str()), value.clone()))
                 .collect(),
-            principal: armed_by.principal.clone(),
+            principal: platform_principal()?,
             key: fire_key(armed_at, timer),
             trace_context: armed_by.trace_context.clone(),
             platform_positions: Vec::new(),
@@ -2462,17 +2462,13 @@ impl MoveMachine {
             .to_bytes(None);
         }
         if request.first() == Some(&b'c') {
-            let Ok(asked) = Conditional::from_bytes(request) else {
-                return Ok(UNREADABLE_REQUEST.to_vec());
-            };
+            let asked = Conditional::from_bytes(request)?;
             let log = LogSoFar::read(self.table.app(), txn)?;
             let log = self.converted_first(log.next_position, log, txn)?;
             let reply = self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
             return self.replying(&asked.request, reply, txn);
         }
-        let Ok(asked) = MoveRequest::from_bytes(request) else {
-            return Ok(UNREADABLE_REQUEST.to_vec());
-        };
+        let asked = MoveRequest::from_bytes(request)?;
         let log = LogSoFar::read(self.table.app(), txn)?;
         let log = self.converted_first(log.next_position, log, txn)?;
         let reply = self.run_write(log.next_position, log, &asked, None, txn)?;
@@ -3856,20 +3852,14 @@ impl ActorMachine for MoveMachine {
             // An id no record can have is no outage: nothing holds it, and no store is asked (S-IR-05).
             Some(b'r') if names_an_invalid_id(request) => self.run_read(Err(None), &[], txn),
             Some(b'r') => {
-                let Ok(read) = ReadRequest::from_bytes(request) else {
-                    return Ok(UNREADABLE_REQUEST.to_vec());
-                };
                 let tail = commits_of_the_tail(txn)?;
-                self.run_read(Ok(&read), &tail, txn)
+                self.run_read(Ok(&ReadRequest::from_bytes(request)?), &tail, txn)
             }
             Some(b'a') => self.run_asked(&AskedMove::from_bytes(request)?, txn),
             Some(b'G') => self.run_range(request, txn),
             Some(b'd') => self.receive(request, txn),
             Some(b'o') => self.hear(request, txn),
-            Some(b'h') => match HistoryRequest::from_bytes(request) {
-                Ok(asked) => self.run_history(&asked, txn),
-                Err(_) => Ok(UNREADABLE_REQUEST.to_vec()),
-            },
+            Some(b'h') => self.run_history(&HistoryRequest::from_bytes(request)?, txn),
             Some(b'n') => self.run_who_holds(&WhoHolds::from_bytes(request)?, txn),
             Some(b'l') => self.run_who_claimed(&WhoClaimed::from_bytes(request)?, txn),
             Some(b'k') => {
@@ -3889,9 +3879,7 @@ impl ActorMachine for MoveMachine {
                 naming_its_head(&reply, reply.to_bytes(decided_on)?, txn)
             }
             Some(b'j') => {
-                let Ok(asked) = AskedOfASet::from_bytes(request) else {
-                    return Ok(UNREADABLE_REQUEST.to_vec());
-                };
+                let asked = AskedOfASet::from_bytes(request)?;
                 match self.refused_on_its_route(&asked, txn)? {
                     Some(told) => Ok(told),
                     None => self.run_asked_write(&asked.asked, txn),
