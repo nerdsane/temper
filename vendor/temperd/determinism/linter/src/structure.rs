@@ -106,6 +106,15 @@ const THROUGH_IO: &[Rule] = &[
     NoSuppression,
     NoPanic,
 ];
+/// The crate of the one way out: as [`THROUGH_IO`], and it puts rustls's TLS on every https connection, by
+/// rustls's types and the certificate and name types rustls hands on (Sesh, decisions 138 item 7 and 143 item 12).
+const EGRESS: &[Rule] = &[
+    NoTests,
+    NoWorld(&[IO_FAILURE_KIND]),
+    ListedReach(&[IO_CRATE, "rustls", "rustls_pki_types"]),
+    NoSuppression,
+    NoPanic,
+];
 /// The same, for the install gate, whose binaries call its library.
 const ADMISSION: &[Rule] = &[
     NoTests,
@@ -151,6 +160,7 @@ const SERVE: &[Rule] = &[
     NoWorld(&[IO_FAILURE_KIND, "std::io::error::Error"]),
     ListedReach(&[
         IO_CRATE,
+        "temper_egress::authorities",
         "temper_egress::client::Client",
         "temper_egress::client::target::ParseRefused",
         "temper_egress::door",
@@ -179,10 +189,19 @@ const SIMULATOR: &[Rule] = &[
         "std::sync::poison::PoisonError",
     ]),
     ListedReach(&[
+        "elliptic_curve",
+        "hybrid_array",
+        "p256",
+        "primeorder",
+        "rcgen",
+        "rustls",
+        "rustls_pki_types",
+        "sec1",
+        "temper_egress::client::World",
+        "temper_io::net::CertificateRefused",
         "temper_io::net::NetError",
         "temper_io::net::Network",
         "temper_io::net::Pending",
-        "temper_io::net::Protection",
         "temper_io::net::Stream",
         "temper_sim",
         "temperd_dst",
@@ -214,6 +233,9 @@ const SIMULATOR: &[Rule] = &[
         "temperd_storage::node::Node",
         "temperd_storage::node::Notice",
         "temperd_timers::core::Timers",
+        "time::error::component_range::ComponentRange",
+        "time::offset_date_time::OffsetDateTime",
+        "typenum",
         // Sesh, decision 143, 9: the runtime's and egress's own production code, which the simulator drives as a node
         // does. None of them reads a clock, randomness, a file or the network.
         // A node's settings as a value, which `Config::of_a_node` builds from arguments, and a constant.
@@ -321,7 +343,7 @@ static CRATES: &[(&str, &[Rule])] = &[
     ("temper-serve", SERVE),
     ("temper-admission", ADMISSION),
     ("temper-bundle", THROUGH_IO),
-    ("temper-egress", THROUGH_IO),
+    ("temper-egress", EGRESS),
     ("temper-io", KERNEL_WITH_IO),
     ("temper-sim", SIMULATOR),
     ("temper-scenarios", SCENARIOS),

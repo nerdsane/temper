@@ -5,6 +5,9 @@
 use crate::Entry;
 
 mod a_binding_lists_its_agents_kinds;
+mod a_body_past_its_cap_is_heard_refused;
+mod a_caller_past_the_cap_is_told_the_node_is_busy;
+mod a_child_is_reached_after_a_live_deploy;
 mod a_child_is_reached_by_its_id;
 mod a_conflict_names_the_child_that_holds_a_value;
 mod a_kind_comes_from_its_credential_alone;
@@ -27,6 +30,10 @@ mod groups;
 mod world;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_child_is_reached_after_a_live_deploy",
+        run: a_child_is_reached_after_a_live_deploy::run,
+    },
     Entry {
         name: "a_child_is_reached_by_its_id",
         run: a_child_is_reached_by_its_id::run,
@@ -94,6 +101,14 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_program_id_that_is_no_text_is_no_person",
         run: a_program_id_that_is_no_text_is_no_person::run,
+    },
+    Entry {
+        name: "a_caller_past_the_cap_is_told_the_node_is_busy",
+        run: a_caller_past_the_cap_is_told_the_node_is_busy::run,
+    },
+    Entry {
+        name: "a_body_past_its_cap_is_heard_refused",
+        run: a_body_past_its_cap_is_heard_refused::run,
     },
     Entry {
         name: "any_valid_id_reaches_its_record",

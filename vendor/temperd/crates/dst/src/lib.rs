@@ -561,6 +561,8 @@ struct Flight {
     sent_wall: u64,
     /// What a slow store charges for this trip.
     store_price: u64,
+    /// The run's clock before which this is not yet sent: a door's listing that asks a failed page again waits first.
+    not_before: u64,
 }
 
 /// Fields drop in order: connections close before their disks go, and the run ends last.
@@ -1105,7 +1107,8 @@ impl<A: SimActor> Cluster<A> {
                     self.deliverable(id).then_some(Step::Deliver(id))
                 } else {
                     let mine = matches!(id, IoId::Storage(r) if Some(r.process) == restoring);
-                    (restoring.is_none() || mine).then_some(Step::Apply(id))
+                    ((restoring.is_none() || mine) && self.wall >= f.not_before)
+                        .then_some(Step::Apply(id))
                 }
             })
             .collect();
@@ -1127,7 +1130,7 @@ impl<A: SimActor> Cluster<A> {
     pub fn loss_steps(&self) -> Vec<Step> {
         self.io
             .iter()
-            .filter(|(id, _)| self.deliverable(**id))
+            .filter(|(id, f)| self.deliverable(**id) && self.wall >= f.not_before)
             .map(|(&id, f)| {
                 if f.result.is_some() {
                     Step::Lose(id)
@@ -1208,6 +1211,13 @@ impl<A: SimActor> Cluster<A> {
     /// What this node's listing of an actor's files found, once it has ended: `None` inside if it failed. Told once.
     pub fn listing_ended(&mut self, id: IoId) -> Option<Option<bool>> {
         self.listings_ended.remove(&id)
+    }
+    /// This request is out and may reach the bucket now: it has been sent, its wait is over, and nothing has answered it.
+    #[must_use]
+    pub fn unanswered(&self, id: IoId) -> bool {
+        self.io
+            .get(&id)
+            .is_some_and(|f| f.result.is_none() && self.wall >= f.not_before)
     }
     /// Every object the bucket holds for this actor, under its own folder: an actor whose name starts with this
     /// one's is another actor.
@@ -2307,6 +2317,7 @@ impl<A: SimActor> Cluster<A> {
                             sent_at,
                             sent_wall: self.wall,
                             store_price,
+                            not_before: 0,
                         },
                     );
                 }
@@ -2684,6 +2695,17 @@ impl<A: SimActor> Cluster<A> {
                         let next = listing.next_ask();
                         self.listings.insert(id, listing);
                         self.process(process.node, vec![Output::Send(id, next)])
+                    }
+                    // The node waits this long and asks the same page again, as a real node's door does.
+                    Listed::AskAgainAfter(ms) => {
+                        let next = listing.next_ask();
+                        self.listings.insert(id, listing);
+                        self.process(process.node, vec![Output::Send(id, next)])?;
+                        let not_before = self.wall.saturating_add(ms);
+                        if let Some(flight) = self.io.get_mut(&id) {
+                            flight.not_before = not_before;
+                        }
+                        Ok(())
                     }
                     Listed::Ended(has_files) => {
                         self.listings_ended.insert(id, has_files);
