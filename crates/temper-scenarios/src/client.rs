@@ -116,6 +116,9 @@ pub struct Asked {
     pub ended: Option<Event>,
     /// How many times it was asked.
     pub tries: usize,
+    /// A try before the last may have run, as it was told or as it heard nothing, so the client sent the same body
+    /// again under its key, and a receipt it hears now may be S-COMMIT-03's first one.
+    pub sent_again_unknown: bool,
 }
 
 /// Asks, and asks again only as this module says a real client may, for as long as a node promises its caller, and
@@ -128,7 +131,11 @@ pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: 
         awaited: ask.body,
         ended: None,
     };
-    let mut asked = Asked { ended: None, tries: 0 };
+    let mut asked = Asked {
+        ended: None,
+        tries: 0,
+        sent_again_unknown: false,
+    };
     let goes = MessagingConfig::default();
     let mut delay_ms = goes.first_delay_ms;
     loop {
@@ -156,15 +163,23 @@ pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: 
             delay_ms = delay_ms.saturating_mul(2).min(goes.most_delay_ms);
             run_until(sim, &mut hearing, again_ms, |_, hearing| hearing.ended.is_some())?;
             if hearing.ended.is_none() {
-                // A schedule with nothing more to do lets no time pass, and a try then only asks into the same moment.
-                if sim.world().elapsed_ms() == now_ms {
+                // A schedule with nothing more to do lets no time pass, and a try then only asks into the same moment;
+                // and past its time a client sends nothing more.
+                let then_ms = sim.world().elapsed_ms();
+                if then_ms == now_ms || then_ms >= asking_until {
                     return Ok(asked);
                 }
+                asked.sent_again_unknown |= may_have_run(asked.ended.as_ref());
                 break;
             }
         }
     }
     Ok(asked)
+}
+
+/// It may have run, as it was told or as it heard nothing.
+fn may_have_run(ended: Option<&Event>) -> bool {
+    ended.is_none_or(|ended| matches!(ended.call_ended(), Some((_, CallEnded::MayHaveRun))))
 }
 
 /// The seed's schedule runs, one transition at a time, until `done` holds, the run's clock reaches `until_ms`, or the

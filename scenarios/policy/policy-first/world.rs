@@ -587,9 +587,9 @@ impl<M: MakesMachine> Script<M> {
         self.answered(Way::Door, actor, body).map(|(answered, _)| answered)
     }
 
-    /// The answer to this request, as the scenarios' one client asks it (decision 164 (h)), and how many times it was
-    /// asked.
-    fn answered(&mut self, way: Way, actor: &str, body: &[u8]) -> Result<(Event, usize), Failure> {
+    /// The answer to this request, as the scenarios' one client asks it (decision 164 (h)), and whether it was sent
+    /// again under its key after a try that may have run.
+    fn answered(&mut self, way: Way, actor: &str, body: &[u8]) -> Result<(Event, bool), Failure> {
         let ask = Ask {
             way,
             is: Is::of(body),
@@ -599,7 +599,7 @@ impl<M: MakesMachine> Script<M> {
         let asked = client::ask(&mut self.sim, &mut self.ear, ask)?;
         let at = if way == Way::Door { " at the door" } else { "" };
         match asked.ended {
-            Some(answered @ Event::Answered { .. }) => Ok((answered, asked.tries)),
+            Some(answered @ Event::Answered { .. }) => Ok((answered, asked.sent_again_unknown)),
             other => self.fail(format!("{actor} was asked{at} and ended in {other:?}")),
         }
     }
@@ -687,8 +687,8 @@ impl<M: MakesMachine> Script<M> {
         self.call(case, &body)
     }
 
-    /// This move commits, and this is the key it committed under. Asked again under its key, it is told the first
-    /// receipt (S-COMMIT-03).
+    /// This move commits, and this is the key it committed under. Asked again under its key after a try that may have
+    /// run, it is told the first receipt (S-COMMIT-03).
     pub fn applies(
         &mut self,
         who: &Principal,
@@ -700,10 +700,10 @@ impl<M: MakesMachine> Script<M> {
         let body = request
             .to_bytes()
             .or_else(|why| self.fail(format!("a move has no form: {why:?}")))?;
-        let (answered, tries) = self.answered(Way::Shell, case, &body)?;
+        let (answered, sent_again_unknown) = self.answered(Way::Shell, case, &body)?;
         match reply_of(&answered) {
             Some(MoveReply::Applied { .. }) => Ok(request.key),
-            Some(MoveReply::Replayed { .. }) if tries > 1 => Ok(request.key),
+            Some(MoveReply::Replayed { .. }) if sent_again_unknown => Ok(request.key),
             other => self.fail(format!(
                 "{} moving {action} on {case} must apply, and it answered {other:?}",
                 who.id().as_str()
