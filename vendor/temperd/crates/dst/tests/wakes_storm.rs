@@ -26,6 +26,7 @@ const REACHED: [&str; 12] = [
 /// being taken fails the test.
 const NEVER_TAKEN: [&str; 42] = [
     "execution: commit failed",
+    "execution: handler returned OK past its limit",
     "execution: load waited behind leftover work",
     "messaging: a lookup named a new address and closed the old connection",
     "messaging: a named node without the actor type gave up the record",
@@ -39,7 +40,6 @@ const NEVER_TAKEN: [&str; 42] = [
     "messaging: arrival with no body",
     "messaging: caller's limit passed with an attempt out",
     "messaging: caller's limit passed with no attempt out",
-    "messaging: give-up outcome unknown",
     "messaging: lease listing took a second page",
     "messaging: no node can run this, and the send ended",
     "messaging: open ran past its limit",
