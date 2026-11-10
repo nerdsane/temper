@@ -198,6 +198,7 @@ const SIMULATOR: &[Rule] = &[
         "rustls_pki_types",
         "sec1",
         "temper_egress::client::World",
+        "temper_io::net::CertificateRefused",
         "temper_io::net::NetError",
         "temper_io::net::Network",
         "temper_io::net::Pending",
