@@ -978,6 +978,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, in the vendored harness, `vendor/temperd/crates/dst/src/lib.rs` and `crates/dst/src/conditions.rs`.
 - **Fixed:** this push. What a skew moved by is counted as an `i128` and saturates into an `i64`, the skew a restart keeps saturates, and time passing stops a wall clock at `u64::MAX`. A run whose clocks never came near the top goes as it did.
 
+## 149. The simulator dropped a door's ask of the bucket while its node was stalled
+
+- **Scenario:** `a_read_of_no_platform_log_claims_nothing` seeds 315, 331, 336, 354, 393, 405 and 408: "response delivery to paused node".
+- **Found at:** 93c99fd1b, at seeds 240 to 439 (dst-more-seeds), and once more on the same commit with the same traces.
+- **Wrong:** a scenario that says each of a door's listings fails (`Sim::fail_listings`) has `Sim::door_lists` drop each of the door's asks of the bucket, by a `Step::Drop` it takes itself while the listing is out. It checked that the ask was unanswered and that no cut held it, not that its node was running. The seed's schedule goes on while a listing is out, and had stalled the node, and the harness delivers no outcome to a stalled node's request, a drop included (`Cluster::deliver`; its own steps never offer one, `Cluster::deliverable`), so it refused the step and the run failed on the simulator's word. Since finding 114 a door asks a lost page again, so a listing stays out longer, and finding 134 moved the drop into the loop for a scenario's one dropped ask too. No production code decided anything wrong.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs` (`Sim::door_lists`).
+- **Fixed:** a stalled node's ask is dropped once the node runs again, and until then the bucket does not take it (`Sim::held_for_its_drop`, in the steps work and the seed's schedule may take), since it is lost on its way; the rest of the seed's schedule goes on. Dropping it later alone was not enough: on a first try the bucket answered the stalled node's ask meanwhile, and the scenario's read, whose listing was to fail, was answered. Only a run that would have failed this way takes a different step.
+
 ## 150. The simulator's pass took an actor's due timer only when another wakeup came
 
 - **Scenario:** `a_stopped_rule_refuses_every_move` seed 305: "a fire that would break the rule came due, and no commit of it says the rule refused it".
