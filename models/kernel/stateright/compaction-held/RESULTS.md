@@ -1,14 +1,14 @@
 # Results of the compaction-held model
 
-10 November 2026, on workspace temper-v2-4, one thread for each search, under a 10G address-space cap, by plain ssh since every run slot in the pool was taken. The model's source ran as committed at `COMMIT`. Every search below ran to its end. "holds" means the search finished with the property holding at that size; nothing here is a proof. `checks/79-models-of-the-rest` pins each word and each state count of the three gate rows.
+10 November 2026, one thread for each search, under a 10G address-space cap, by plain ssh since every run slot in the pool was taken. The searches and races ran on workspace temper-v2-10 at `0d1207904`, and the plants on temper-v2-4 at `1a7858ecf`, which has the same model source. The seconds are only a guide: both machines were shared, at loads of 30 to 50 on 16 cores. Every search below ran to its end. "holds" means the search finished with the property holding at that size; nothing here is a proof. `checks/79-models-of-the-rest` pins each word and each state count of the three gate rows: `default`, `three-moves` and `races`.
 
 ## Searches
 
 | Arguments | States | Depth | Seconds | Properties | Witnesses not reached |
 |---|---:|---:|---:|---|---|
 | `--size=default` | 23,678 | 18 | 0.3 | 7 hold | none |
-| `--size=three-moves` | 598,322 | 20 | 4.6 | 7 hold | none |
-| `--size=three-moves --set MAX_TIME=5 --set CRASHES=2 --set WINDOW=3` | 4,164,153 | | | 7 hold | none |
+| `--size=three-moves` | 598,322 | 20 | 11.6 | 7 hold | none |
+| `--size=three-moves --set MAX_TIME=5 --set CRASHES=2 --set WINDOW=3` | 4,164,153 | 23 | 42.5 | 7 hold | none |
 
 `../compaction` has 1,822 and 10,650 states at the first two. The rise is the repeat past the window, which commits again and so runs on through compaction, and the load, a step even when it takes nothing.
 

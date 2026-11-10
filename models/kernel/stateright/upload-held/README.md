@@ -50,7 +50,7 @@ A record's bytes are there for it when they stand under their name or under the 
 
 ## Findings, for Sesh and the lead
 
-See RESULTS.md, "Which sweep holds the promise".
+**P-1. Sesh's pause, as SPEC words it, does not keep the promise, and the sweep as built does** (RESULTS.md, "Which sweep holds the promise"). The pause fails two ways. A hold on the app (S-EVOLVE-15's default) stops the moves to names while no actor has failed, so the sweep goes on and takes them (6 steps). And the pause lifts at a recovery, so the sweep can come before the recovered actor's move to its name (7 steps). The pause also rests on a timing rule, that an actor that runs moves its committed bytes within the window, which the built sweep doesn't need. A pause that also waits out a hold and a window past each end holds at the default size. That is a SPEC change, and it still needs the app to learn of each failure across nodes, which isn't built. Which sweep stands is Sesh's (FOR-SESH-SHORT item 30). Nothing here says the built code is wrong. No walk ties this model to it.
 
 ## What it leaves out
 
