@@ -1474,11 +1474,15 @@ impl Asked<'_> {
         Ok(Decided::Found(app.clone()))
     }
 
-    /// The app, if this caller may change it, by the same owner a rename or a delete asks for (S-EVOLVE-01).
+    /// The app, if this caller may change an app at all: a person, or an agent under a binding that manages apps. Which
+    /// of them may change this one is who owns it now, by its control actor's grants, which the route reads next and the
+    /// control actor holds again (S-EVOLVE-01, S-POLICY-09).
     fn read_app_to_change(&self) -> Result<Decided, PlatformRefusal> {
         let [value] = taken(self.request, [field::APP])?;
         let (_, app) = self.live_app(value)?;
-        self.owner_of(app, false)?;
+        if self.who.person().is_none() {
+            return Err(PlatformRefusal::NotAllowed);
+        }
         Ok(Decided::Found(app.clone()))
     }
 
