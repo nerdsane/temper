@@ -19,6 +19,7 @@ use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
 use temper_ir::verdict_record::{Basis, PinnedTool, RuleVerdict, THIS_RELEASE, VerdictKey, VerdictRecord};
 
 use crate::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
+use crate::evolution::{NOT_CHECKED, compare};
 use crate::loader::{Admitted, BundleFile, LoadRefusal, load};
 use crate::loader_checks::Ceilings;
 use crate::loader_checks::raising::a_move_that_raises;
@@ -29,7 +30,7 @@ pub const RULE_VERDICTS: &str = "a verdict for every rule";
 pub const STORED_RECORDS: &str = "the evolution check against stored records";
 pub const MODULES: &str = "the modules the spec names, each proved and built from its own source";
 const REVIEW: &str = "module review";
-const VACUITY: &str = "the vacuity and seed checks";
+pub const VACUITY: &str = "the vacuity and seed checks";
 
 /// Every step, as S-VERIFY-01 lists them.
 pub const STEPS: &[&str] = &[PARSE, RULE_VERDICTS, STORED_RECORDS, MODULES, REVIEW, VACUITY];
@@ -122,22 +123,97 @@ impl Judged {
     }
 }
 
-/// What comes after the first step, with what gives a bundle's rules their verdicts.
-fn judge_loaded(app: &App, rule_step: impl FnOnce(&App) -> Judged) -> Judged {
+/// What the last step, the vacuity and seed checks (S-VERIFY-10), made of an app the steps before it passed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LastStep {
+    /// Why it refuses the bundle, if it does.
+    pub refused: Option<String>,
+    /// What it ran and found, for the verdict's basis, each a line with no line's end in it.
+    pub bounds: Vec<String>,
+    /// Every part of it ran, the seeds included. Until then the basis names the step as not run.
+    pub whole: bool,
+}
+
+impl LastStep {
+    /// Nothing of it ran, as when no tool it needs was named.
+    pub fn not_run() -> Self {
+        Self::default()
+    }
+}
+
+/// A bundle past every step before the last, with what the last made of it.
+fn after_the_last(mut judged: Judged, last: LastStep) -> Judged {
+    judged.bounds.extend(last.bounds);
+    if last.refused.is_some() || last.whole {
+        judged.steps_not_run.retain(|step| step != VACUITY);
+    }
+    if let Some(why) = last.refused {
+        judged.refused_at = Some(format!("{VACUITY}: {why}"));
+    }
+    judged
+}
+
+/// What comes after the first step, with what gives a bundle's rules their verdicts and what runs the last step.
+fn judge_loaded(app: &App, rule_step: impl FnOnce(&App) -> Judged, last_step: impl FnOnce(&App) -> LastStep) -> Judged {
     if let Some(raises) = a_move_that_raises(app) {
         return Judged::stopped_at(RULE_VERDICTS, format!("{RULE_VERDICTS}: the raising proof: {raises:?}"));
     }
     if !app.module_contracts.is_empty() {
         return Judged::stopped_at(MODULES, NO_MODULE_STEPS.to_string());
     }
-    if app.rules.is_empty() {
-        return Judged::admitted_with_nothing_to_ask();
+    let judged = if app.rules.is_empty() {
+        Judged::admitted_with_nothing_to_ask()
+    } else {
+        rule_step(app)
+    };
+    if judged.refused_at.is_some() {
+        return judged;
     }
-    rule_step(app)
+    after_the_last(judged, last_step(app))
 }
 
-/// What the gate makes of these bytes, given its rule step.
-pub fn judge(bundle: &[u8], rule_step: impl FnOnce(&App) -> Judged) -> Judged {
+/// The version a proposal replaces, as its deploy left it: its IR and its hash, which a converter names.
+pub struct Parent<'a> {
+    pub app: &'a App,
+    pub hash: &'a [u8],
+}
+
+/// Why a version whose records strand is refused, though S-EVOLVE-02 sends such records to Quarantine: no pass after
+/// a deploy sends them there yet, and a record left in a state its version does not hold is the silent strand this
+/// step is for (L2-167).
+const STRANDS_REFUSED: &str = "no pass after a deploy sends a stranded record to Quarantine yet, so a version whose stored records would strand is refused";
+
+/// Why a version whose rules differ from its parent's is refused: whether a new rule holds of every state the old
+/// version allows takes the prover over both versions, which has not landed, and a step that can't run fails.
+const RULES_CHANGED: &str = "a rule that is new or changed in this version would have to hold of every state the old version allows, which takes the prover over both versions, and that has not landed";
+
+/// The evolution check of this version against the one it replaces (S-EVOLVE-02): what it compared, or why it refuses,
+/// each line naming the record type, which part of the strand definition it fails and what would fix it (S-EVOLVE-13).
+pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, String> {
+    let compared = compare(parent.app, app, parent.hash);
+    let mut said: Vec<String> = compared.refused.iter().map(|refused| refused.says()).collect();
+    if !compared.strands.is_empty() {
+        said.push(STRANDS_REFUSED.to_string());
+        said.extend(compared.strands.iter().map(|strand| strand.says()));
+    }
+    if app.rules != parent.app.rules {
+        said.push(RULES_CHANGED.to_string());
+    }
+    if !said.is_empty() {
+        return Err(format!("{STORED_RECORDS}: {}", said.join("; ")));
+    }
+    let parent_hash = parent.hash.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    Ok(alloc::vec![format!(
+        "{STORED_RECORDS}: compared with the version of hash {parent_hash}: every status, field, timer and action its records, timers and intents can hold is this version's, no type changes its group or gains a unique key, and its rules are the old version's, which every stored state already met; not checked: {NOT_CHECKED}"
+    )])
+}
+
+/// What the gate makes of these bytes, given its rule step and its last step.
+pub fn judge(
+    bundle: &[u8],
+    rule_step: impl FnOnce(&App) -> Judged,
+    last_step: impl FnOnce(&App) -> LastStep,
+) -> Judged {
     match core::str::from_utf8(bundle).map(load_bytes) {
         Err(_) => Judged::stopped_at(PARSE, NOT_TEXT.to_string()),
         Ok(Err(refusal)) => {
@@ -148,7 +224,7 @@ pub fn judge(bundle: &[u8], rule_step: impl FnOnce(&App) -> Judged) -> Judged {
             Judged::stopped_at(PARSE, format!("{PARSE}: {refusal:?}{instead}"))
         }
         Ok(Ok(admitted)) => {
-            let judged = judge_loaded(&admitted.ir, rule_step);
+            let judged = judge_loaded(&admitted.ir, rule_step, last_step);
             Judged {
                 admitted: Some(admitted),
                 ..judged
@@ -160,7 +236,11 @@ pub fn judge(bundle: &[u8], rule_step: impl FnOnce(&App) -> Judged) -> Judged {
 /// The verdict on a bundle from nothing but its bytes, with no solver named: past its first step a rule stops this, a
 /// step that can't run counting as failed.
 pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord {
-    let judged = judge(bundle, |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()));
+    let judged = judge(
+        bundle,
+        |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()),
+        |_| LastStep::not_run(),
+    );
     verdict_record_of(bundle, judged, pinned_tools)
 }
 
@@ -188,6 +268,7 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         sheet: Vec::new(),
         published: Vec::new(),
         stored: None,
+        modules: Vec::new(),
     };
     if let Some(admitted) = &judged.admitted {
         let sheet = policy_sheet(&SheetFacts {

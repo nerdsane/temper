@@ -856,10 +856,10 @@ pub open spec fn frees_match(trees: Seq<Tm>, free: Seq<TermId>, t: Tm, bound: in
 }
 
 /// BTreeMap's lookups say what they do only of a key whose order is lawful, and they tell keys apart by
-/// what a proof can tell apart. `Node`'s order is rustc's derived one, which reads a list's items, so two
-/// lists with the same items are one key. Lists of sorts, terms and names are no more than their items.
+/// what a proof can tell apart. A list of terms' order is rustc's derived one, which reads its items, so two
+/// lists with the same items are one key. Lists of sorts, terms and names are no more than their items. An
+/// arena finds its nodes by `Index`, which rests on no order.
 pub open spec fn keys_are_lawful() -> bool {
-    &&& vstd::std_specs::btree::key_obeys_cmp_spec::<Node>()
     &&& vstd::std_specs::btree::key_obeys_cmp_spec::<Vec<TermId>>()
     &&& forall|a: Vec<TermId>, b: Vec<TermId>| #[trigger] same_ids(a, b) ==> a == b
 }
@@ -897,10 +897,18 @@ struct Entry {
     nodes: u64,
 }
 
+/// Where each node of an arena is: a table of slots, each empty, as 0, or holding an id and one more.
+struct Index {
+    slots: Vec<usize>,
+    /// What each id's node hashes to, by id.
+    prints: Vec<usize>,
+    /*@ far: Ghost<Seq<nat>>, @*/
+}
+
 /// One arena of terms, with the declarations they are built from.
 pub struct Terms {
     entries: Vec<Entry>,
-    ids: BTreeMap<Node, TermId>,
+    ids: Index,
     sorts: Vec<SortNode>,
     sort_ids: BTreeMap<SortNode, SortId>,
     names: Vec<String>,
@@ -914,6 +922,618 @@ pub struct Terms {
 /*@ } @*/
 
 /*@ verus! { @*/
+
+// ---- where each node is ----
+//
+// An arena finds a node it already holds by hashing it, so asking costs a few reads and not a walk down a tree of
+// nodes, which compared a list at every step. Nothing here is trusted: what a node hashes to is a spec function, the
+// table's code is proved to find every node it was given, and a node it doesn't find is no node it holds.
+
+/// Whether two quantifiers are one.
+fn same_quantifier(a: Quantifier, b: Quantifier) -> bool /*@ named same @*/
+/*@ ensures same == (a == b), @*/ {
+    match (a, b) {
+        (Quantifier::Forall, Quantifier::Forall) | (Quantifier::Exists, Quantifier::Exists) => true,
+        (Quantifier::Forall, Quantifier::Exists) | (Quantifier::Exists, Quantifier::Forall) => false,
+    }
+}
+
+/// Whether two nodes say one thing.
+fn same_node(a: &Node, b: &Node) -> bool /*@ named same @*/
+/*@ ensures same == a.same_as(*b), @*/ {
+    match (a, b) {
+        (Node::Bool(x), Node::Bool(y)) => *x == *y,
+        (Node::Int(x), Node::Int(y)) => *x == *y,
+        (Node::Var { name: x, sort: s }, Node::Var { name: y, sort: t }) => *x == *y && *s == *t,
+        (Node::Op { op: o, args: x }, Node::Op { op: p, args: y }) => *o == *p && same_list(x.as_slice(), y.as_slice()),
+        (Node::Call { symbol: o, args: x }, Node::Call { symbol: p, args: y }) => {
+            *o == *p && same_list(x.as_slice(), y.as_slice())
+        }
+        (Node::Is { constructor: o, of: x }, Node::Is { constructor: p, of: y }) => *o == *p && *x == *y,
+        (
+            Node::Quantified {
+                quantifier: o,
+                vars: x,
+                body: b,
+            },
+            Node::Quantified {
+                quantifier: p,
+                vars: y,
+                body: c,
+            },
+        ) => same_quantifier(*o, *p) && *b == *c && same_list(x.as_slice(), y.as_slice()),
+        (Node::Purified { of: x }, Node::Purified { of: y }) => *x == *y,
+        (Node::Witness { of: x, index: i }, Node::Witness { of: y, index: j }) => *x == *y && *i == *j,
+        _ => false,
+    }
+}
+
+/*@
+/// One word mixed into a hash.
+spec fn mix(h: usize, w: usize) -> usize {
+    (h ^ w).wrapping_mul(0x9E37_79B9)
+}
+
+/// These ids mixed in, in order.
+spec fn mixed_ids(h: usize, ids: Seq<TermId>) -> usize
+    decreases ids.len(),
+{
+    if ids.len() == 0 {
+        h
+    } else {
+        mixed_ids(mix(h, ids[0].0), ids.drop_first())
+    }
+}
+
+/// A number's word, where it has one.
+spec fn int_word(value: i128) -> usize {
+    if 0 <= value <= usize::MAX { value as usize } else { 0 }
+}
+
+/// What a node hashes to. Nodes that read alike hash alike, as a list here is its items.
+spec fn print_of(node: Node) -> usize {
+    match node {
+        Node::Bool(b) => if b { 1 } else { 0 },
+        Node::Int(value) => int_word(value),
+        Node::Var { name, sort } => mix(name.0, sort.0),
+        Node::Op { args, .. } => mixed_ids(0, args@),
+        Node::Call { symbol, args } => mixed_ids(symbol.0, args@),
+        Node::Is { constructor, of } => mix(constructor.0, of.0),
+        Node::Quantified { vars, body, .. } => mixed_ids(body.0, vars@),
+        Node::Purified { of } => mix(1, of.0),
+        Node::Witness { of, index } => mix(of.0, index),
+    }
+}
+@*/
+
+fn mixed(h: usize, w: usize) -> usize /*@ named r @*/
+/*@ ensures r == mix(h, w), @*/ {
+    (h ^ w).wrapping_mul(0x9E37_79B9)
+}
+
+fn mix_ids(start: usize, ids: &[TermId]) -> usize /*@ named r @*/
+/*@ ensures r == mixed_ids(start, ids@), @*/ {
+    let mut h = start;
+    let mut at: usize = 0;
+    /*@ proof { assert(ids@.skip(0) =~= ids@); } @*/
+    while at < ids.len()
+    /*@
+        invariant
+            at <= ids@.len(),
+            mixed_ids(start, ids@) == mixed_ids(h, ids@.skip(at as int)),
+        decreases ids@.len() - at,
+    @*/
+    {
+        let id = id_at(ids, at);
+        /*@
+        proof {
+            let rest = ids@.skip(at as int);
+            assert(rest[0] == id);
+            assert(rest.drop_first() =~= ids@.skip(at as int + 1));
+        }
+        @*/
+        h = mixed(h, id.0);
+        at = at.saturating_add(1);
+    }
+    /*@ proof { assert(ids@.skip(at as int) =~= Seq::<TermId>::empty()); } @*/
+    h
+}
+
+/// What this node hashes to.
+fn printed(node: &Node) -> usize /*@ named r @*/
+/*@ ensures r == print_of(*node), @*/ {
+    match node {
+        Node::Bool(b) => {
+            if *b {
+                1
+            } else {
+                0
+            }
+        }
+        Node::Int(value) => usize::try_from(*value).ok().unwrap_or(0),
+        Node::Var { name, sort } => mixed(name.0, sort.0),
+        Node::Op { args, .. } => mix_ids(0, args.as_slice()),
+        Node::Call { symbol, args } => mix_ids(symbol.0, args.as_slice()),
+        Node::Is { constructor, of } => mixed(constructor.0, of.0),
+        Node::Quantified { vars, body, .. } => mix_ids(body.0, vars.as_slice()),
+        Node::Purified { of } => mixed(1, of.0),
+        Node::Witness { of, index } => mixed(of.0, *index),
+    }
+}
+
+/*@
+/// The slot after this one, round from the last to the first.
+spec fn slot_after(i: int, len: int) -> int {
+    if i + 1 >= len { 0 } else { i + 1 }
+}
+
+/// The `k`th slot a search reads, from the one it starts at.
+spec fn slot_probed(start: int, k: nat, len: int) -> int
+    decreases k,
+{
+    if k == 0 { start } else { slot_after(slot_probed(start, (k - 1) as nat, len), len) }
+}
+
+/// The slot a search for this print starts at.
+spec fn slot_home(print: usize, len: int) -> int {
+    print as int % len
+}
+
+/// How many slots hold an id.
+spec fn slots_filled(slots: Seq<usize>) -> nat
+    decreases slots.len(),
+{
+    if slots.len() == 0 {
+        0
+    } else {
+        slots_filled(slots.drop_last()) + if slots.last() != 0 { 1nat } else { 0nat }
+    }
+}
+
+proof fn lemma_filled_at_most(slots: Seq<usize>)
+    ensures
+        slots_filled(slots) <= slots.len(),
+    decreases slots.len(),
+{
+    if slots.len() > 0 {
+        lemma_filled_at_most(slots.drop_last());
+    }
+}
+
+proof fn lemma_filling_a_slot(slots: Seq<usize>, p: int, v: usize)
+    requires
+        0 <= p < slots.len(),
+        slots[p] == 0,
+        v != 0,
+    ensures
+        slots_filled(slots.update(p, v)) == slots_filled(slots) + 1,
+    decreases slots.len(),
+{
+    let after = slots.update(p, v);
+    if p == slots.len() - 1 {
+        assert(after.drop_last() =~= slots.drop_last());
+    } else {
+        assert(after.drop_last() =~= slots.drop_last().update(p, v));
+        lemma_filling_a_slot(slots.drop_last(), p, v);
+    }
+}
+
+proof fn lemma_an_empty_slot(slots: Seq<usize>) -> (p: int)
+    requires
+        slots_filled(slots) < slots.len(),
+    ensures
+        0 <= p < slots.len(),
+        slots[p] == 0,
+    decreases slots.len(),
+{
+    if slots.last() == 0 {
+        slots.len() - 1
+    } else {
+        lemma_filled_at_most(slots.drop_last());
+        lemma_an_empty_slot(slots.drop_last())
+    }
+}
+
+proof fn lemma_no_slot_filled(len: nat)
+    ensures
+        slots_filled(Seq::new(len, |i: int| 0usize)) == 0,
+    decreases len,
+{
+    if len > 0 {
+        assert(Seq::new(len, |i: int| 0usize).drop_last() =~= Seq::new((len - 1) as nat, |i: int| 0usize));
+        lemma_no_slot_filled((len - 1) as nat);
+    }
+}
+
+/// A search reads slot after slot, round from the last to the first.
+proof fn lemma_probed_is_mod(start: int, k: nat, len: int)
+    requires
+        0 <= start < len,
+    ensures
+        slot_probed(start, k, len) == (start + k) % len,
+        0 <= slot_probed(start, k, len) < len,
+    decreases k,
+{
+    if k == 0 {
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(start, len, 0, start);
+    } else {
+        let k1 = (k - 1) as nat;
+        lemma_probed_is_mod(start, k1, len);
+        let i = slot_probed(start, k1, len);
+        let q = (start + k1) / len;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(start + k1, len);
+        assert(start + k1 == q * len + i);
+        if i + 1 >= len {
+            assert(start + k == (q + 1) * len + 0) by (nonlinear_arith)
+                requires start + k1 == q * len + i, i + 1 == len, k == k1 + 1;
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(start + k, len, q + 1, 0);
+        } else {
+            assert(start + k == q * len + (i + 1)) by (nonlinear_arith)
+                requires start + k1 == q * len + i, k == k1 + 1;
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(start + k, len, q, i + 1);
+        }
+    }
+}
+
+/// A search that reads `len` slots has read every one.
+proof fn lemma_probed_reaches(start: int, p: int, len: int) -> (k: nat)
+    requires
+        0 <= start < len,
+        0 <= p < len,
+    ensures
+        k < len,
+        slot_probed(start, k, len) == p,
+{
+    let k: nat = if p >= start { (p - start) as nat } else { (p + len - start) as nat };
+    lemma_probed_is_mod(start, k, len);
+    if p >= start {
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(start + k, len, 0, p);
+    } else {
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(start + k, len, 1, p);
+    }
+    k
+}
+@*/
+
+impl Index {
+    /*@
+    /// The first `count` ids are each where a search for its print finds it, past slots that hold one.
+    pub closed spec fn placed(&self, count: int) -> bool {
+        let len = self.slots@.len() as int;
+        &&& len > 0
+        &&& self.far@.len() == count
+        &&& 0 <= count <= self.prints@.len()
+        &&& forall|p: int| 0 <= p < len ==> #[trigger] self.slots@[p] <= count
+        &&& forall|at: int| 0 <= at < count ==> {
+            &&& #[trigger] self.far@[at] < len
+            &&& self.slots@[slot_probed(slot_home(self.prints@[at], len), self.far@[at], len)] == at + 1
+            &&& forall|j: nat| j < self.far@[at]
+                ==> self.slots@[#[trigger] slot_probed(slot_home(self.prints@[at], len), j, len)] != 0
+        }
+        &&& slots_filled(self.slots@) == count
+    }
+
+    /// It holds where each of these entries' nodes is.
+    pub closed spec fn right(&self, entries: Seq<Entry>) -> bool {
+        &&& self.placed(entries.len() as int)
+        &&& self.prints@.len() == entries.len()
+        &&& forall|at: int| 0 <= at < entries.len() ==> #[trigger] self.prints@[at] == print_of(entries[at].node)
+    }
+    @*/
+
+    fn zeros(len: usize) -> Vec<usize> /*@ named slots @*/
+    /*@ ensures slots@ == Seq::new(len as nat, |i: int| 0usize), @*/ {
+        let mut slots = Vec::new();
+        while slots.len() < len
+        /*@
+            invariant
+                slots@.len() <= len,
+                forall|i: int| 0 <= i < slots@.len() ==> #[trigger] slots@[i] == 0,
+            decreases len - slots@.len(),
+        @*/
+        {
+            slots.push(0);
+        }
+        /*@ proof { assert(slots@ =~= Seq::new(len as nat, |i: int| 0usize)); } @*/
+        slots
+    }
+
+    /// An index of no entry.
+    fn empty() -> Self /*@ named index @*/
+    /*@ ensures index.right(Seq::<Entry>::empty()), @*/ {
+        let slots = Index::zeros(1);
+        /*@ proof { lemma_no_slot_filled(1); } @*/
+        Index {
+            slots,
+            prints: Vec::new(),
+            /*@ far: Ghost(Seq::empty()), @*/
+        }
+    }
+
+    /// Where a search for this print starts.
+    fn start(&self, print: usize) -> usize /*@ named i @*/
+    /*@
+        requires
+            self.slots@.len() > 0,
+        ensures
+            i as int == slot_home(print, self.slots@.len() as int),
+            i < self.slots@.len(),
+    @*/ {
+        print.checked_rem(self.slots.len()).unwrap_or(0)
+    }
+
+    fn after(&self, i: usize) -> usize /*@ named next @*/
+    /*@
+        requires
+            i < self.slots@.len(),
+        ensures
+            next as int == slot_after(i as int, self.slots@.len() as int),
+            next < self.slots@.len(),
+    @*/ {
+        let next = i.saturating_add(1);
+        if next >= self.slots.len() { 0 } else { next }
+    }
+
+    /// What this slot holds.
+    fn slot(&self, i: usize) -> usize /*@ named held @*/
+    /*@
+        requires
+            i < self.slots@.len(),
+        ensures
+            held == self.slots@[i as int],
+    @*/ {
+        match self.slots.get(i) {
+            Some(held) => *held,
+            None => 0,
+        }
+    }
+
+    /// The id of an entry whose node is this one, if one is.
+    fn find(&self, print: usize, node: &Node, entries: &[Entry]) -> Option<usize> /*@ named found @*/
+    /*@
+        requires
+            self.right(entries@),
+            print == print_of(*node),
+            keys_are_lawful(),
+        ensures
+            match found {
+                Some(at) => at < entries@.len() && entries@[at as int].node == *node,
+                None => forall|at: int| 0 <= at < entries@.len() ==> #[trigger] entries@[at].node != *node,
+            },
+    @*/ {
+        let len = self.slots.len();
+        /*@ let ghost start = slot_home(print, len as int); @*/
+        let mut i = self.start(print);
+        let mut k: usize = 0;
+        while k < len
+        /*@
+            invariant
+                self.right(entries@),
+                keys_are_lawful(),
+                len == self.slots@.len(),
+                print == print_of(*node),
+                k <= len,
+                i < len,
+                i as int == slot_probed(start, k as nat, len as int),
+                start == slot_home(print, len as int),
+                forall|j: nat| j < k ==> {
+                    let s = #[trigger] self.slots@[slot_probed(start, j, len as int)];
+                    s != 0 && entries@[s - 1].node != *node
+                },
+            decreases len - k,
+        @*/
+        {
+            let s = self.slot(i);
+            if s == 0 {
+                /*@
+                proof {
+                    assert forall|at: int| 0 <= at < entries@.len() implies #[trigger] entries@[at].node != *node by {
+                        if entries@[at].node == *node {
+                            let d = self.far@[at];
+                            assert(self.prints@[at] == print);
+                            if d < k {
+                                assert(self.slots@[slot_probed(start, d, len as int)] == at + 1);
+                            } else if d > k {
+                                assert(self.slots@[slot_probed(start, k as nat, len as int)] != 0);
+                            }
+                        }
+                    }
+                }
+                @*/
+                return None;
+            }
+            let at = s.wrapping_sub(1);
+            let alike = match (self.prints.get(at), entries.get(at)) {
+                (Some(held), Some(entry)) => *held == print && same_node(&entry.node, node),
+                _ => false,
+            };
+            if alike {
+                /*@ proof { lemma_same_is_equal(entries@[at as int].node, *node); } @*/
+                return Some(at);
+            }
+            /*@
+            proof {
+                assert(s <= entries@.len());
+                if entries@[at as int].node == *node {
+                    assert(self.prints@[at as int] == print);
+                    assert(entries@[at as int].node.same_as(*node));
+                }
+            }
+            @*/
+            i = self.after(i);
+            k = k.saturating_add(1);
+        }
+        /*@
+        proof {
+            assert forall|at: int| 0 <= at < entries@.len() implies #[trigger] entries@[at].node != *node by {
+                if entries@[at].node == *node {
+                    let d = self.far@[at];
+                    assert(self.prints@[at] == print);
+                    assert(self.slots@[slot_probed(start, d, len as int)] == at + 1);
+                }
+            }
+        }
+        @*/
+        None
+    }
+
+    /// Puts id `at` in the first empty slot a search for its print reads.
+    fn place(&mut self, at: usize)
+    /*@
+        requires
+            old(self).placed(at as int),
+            at < old(self).prints@.len(),
+            at < old(self).slots@.len(),
+        ensures
+            final(self).placed(at as int + 1),
+            final(self).prints@ == old(self).prints@,
+            final(self).slots@.len() == old(self).slots@.len(),
+    @*/
+    {
+        let len = self.slots.len();
+        let print = match self.prints.get(at) {
+            Some(print) => *print,
+            None => 0,
+        };
+        /*@ let ghost start = slot_home(print, len as int); @*/
+        let mut i = self.start(print);
+        let mut k: usize = 0;
+        /*@ proof { lemma_probed_is_mod(start, 0, len as int); } @*/
+        while k < len && self.slot(i) != 0
+        /*@
+            invariant
+                self.placed(at as int),
+                at < self.prints@.len(),
+                at < self.slots@.len(),
+                len == self.slots@.len(),
+                print == self.prints@[at as int],
+                start == slot_home(print, len as int),
+                0 <= start < len,
+                k < len,
+                i < len,
+                i as int == slot_probed(start, k as nat, len as int),
+                forall|j: nat| j < k ==> self.slots@[#[trigger] slot_probed(start, j, len as int)] != 0,
+            decreases len - k,
+        @*/
+        {
+            /*@
+            proof {
+                assert(self.slots@[i as int] != 0);
+                if k + 1 >= len {
+                    let p = lemma_an_empty_slot(self.slots@);
+                    let r = lemma_probed_reaches(start, p, len as int);
+                    if r < k {
+                        assert(self.slots@[slot_probed(start, r, len as int)] != 0);
+                    }
+                    assert(false);
+                }
+            }
+            @*/
+            i = self.after(i);
+            k = k.saturating_add(1);
+        }
+        /*@ let ghost before = self.slots@; @*/
+        /*@ proof { lemma_filling_a_slot(before, i as int, (at + 1) as usize); } @*/
+        if let Some(slot) = self.slots.get_mut(i) {
+            *slot = at.saturating_add(1);
+        }
+        /*@
+        proof {
+            self.far = Ghost(self.far@.push(k as nat));
+            let slots = self.slots@;
+            assert(slots == before.update(i as int, (at + 1) as usize));
+            assert forall|b: int| 0 <= b < at + 1 implies {
+                &&& #[trigger] self.far@[b] < len
+                &&& slots[slot_probed(slot_home(self.prints@[b], len as int), self.far@[b], len as int)] == b + 1
+                &&& forall|j: nat| j < self.far@[b]
+                    ==> slots[#[trigger] slot_probed(slot_home(self.prints@[b], len as int), j, len as int)] != 0
+            } by {
+                if b < at {
+                    let pb = slot_probed(slot_home(self.prints@[b], len as int), self.far@[b], len as int);
+                    assert(before[pb] == b + 1);
+                    assert forall|j: nat| j < self.far@[b]
+                        implies slots[#[trigger] slot_probed(slot_home(self.prints@[b], len as int), j, len as int)] != 0 by {
+                        assert(before[slot_probed(slot_home(self.prints@[b], len as int), j, len as int)] != 0);
+                    }
+                }
+            }
+        }
+        @*/
+    }
+
+    /// Places the first `count` ids again, over `len` slots.
+    fn regrow(&mut self, len: usize, count: usize)
+    /*@
+        requires
+            len > count,
+            count <= old(self).prints@.len(),
+        ensures
+            final(self).placed(count as int),
+            final(self).prints@ == old(self).prints@,
+            final(self).slots@.len() == len,
+    @*/
+    {
+        self.slots = Index::zeros(len);
+        /*@
+        proof {
+            lemma_no_slot_filled(len as nat);
+            self.far = Ghost(Seq::empty());
+        }
+        @*/
+        let mut at: usize = 0;
+        while at < count
+        /*@
+            invariant
+                self.placed(at as int),
+                self.prints@ == old(self).prints@,
+                count <= self.prints@.len(),
+                self.slots@.len() == len,
+                len > count,
+                at <= count,
+            decreases count - at,
+        @*/
+        {
+            self.place(at);
+            at = at.saturating_add(1);
+        }
+    }
+
+    /// Indexes the entry last pushed. Past half full, the table doubles, so a search reads few slots.
+    fn add(&mut self, print: usize /*@ , Ghost(entries): Ghost<Seq<Entry>> @*/)
+    /*@
+        requires
+            old(self).right(entries.drop_last()),
+            entries.len() > 0,
+            print == print_of(entries.last().node),
+        ensures
+            final(self).right(entries),
+    @*/
+    {
+        let count = self.prints.len();
+        self.prints.push(print);
+        let total = self.prints.len();
+        let len = self.slots.len();
+        /*@
+        proof {
+            assert(total == count + 1);
+            lemma_filled_at_most(self.slots@);
+        }
+        @*/
+        if total.saturating_mul(2) > len {
+            self.regrow(len.saturating_mul(2), count);
+        }
+        self.place(count);
+        /*@
+        proof {
+            assert forall|at: int| 0 <= at < entries.len() implies #[trigger] self.prints@[at] == print_of(entries[at].node) by {
+                if at < count {
+                    assert(entries.drop_last()[at] == entries[at]);
+                }
+            }
+        }
+        @*/
+    }
+}
 
 /// What a walk over terms may go to. An arena holds them so that what a proof reads can name them.
 #[derive(Clone, Copy, Debug)]
@@ -1098,11 +1718,7 @@ impl Terms {
         &&& injective(self.trees@)
         &&& forall|at: int| 0 <= at < self.entries@.len()
             ==> entry_right(self.trees@, self.sig(), #[trigger] self.entries@[at], at)
-        &&& forall|at: int| 0 <= at < self.entries@.len()
-            ==> self.ids@.contains_key(#[trigger] self.entries@[at].node)
-                && self.ids@[self.entries@[at].node].at() == at
-        &&& forall|node: Node| #[trigger] self.ids@.contains_key(node)
-            ==> 0 <= self.ids@[node].at() < self.entries@.len() && self.entries@[self.ids@[node].at()].node == node
+        &&& self.ids.right(self.entries@)
     }
 
     /// Everything this arena held, the one after it holds as it was, under the same declarations.
@@ -3082,6 +3698,12 @@ impl OneOf for NameId {
     }
 }
 
+impl OneOf for TermId {
+    fn is_one_with(&self, other: &Self) -> bool {
+        *self == *other
+    }
+}
+
 /// Whether two lists of ids are one list.
 fn same_list<T: OneOf>(one: &[T], other: &[T]) -> bool /*@ named same @*/
 /*@
@@ -3127,7 +3749,7 @@ impl Terms {
     @*/ {
         let mut entries = Vec::new();
         let mut sorts = Vec::new();
-        let mut ids = BTreeMap::new();
+        let mut ids = Index::empty();
         let mut sort_ids = BTreeMap::new();
         entries.push(Entry {
             node: Node::Bool(true),
@@ -3135,14 +3757,16 @@ impl Terms {
             free: Vec::new(),
             nodes: 1,
         });
+        /*@ proof { assert(entries@.drop_last() =~= Seq::<Entry>::empty()); } @*/
+        ids.add(printed(&Node::Bool(true)) /*@ , Ghost(entries@) @*/);
         entries.push(Entry {
             node: Node::Bool(false),
             sort: BOOL,
             free: Vec::new(),
             nodes: 1,
         });
-        ids.insert(Node::Bool(true), TRUE);
-        ids.insert(Node::Bool(false), FALSE);
+        /*@ proof { assert(entries@.drop_last() =~= seq![entries@[0]]); } @*/
+        ids.add(printed(&Node::Bool(false)) /*@ , Ghost(entries@) @*/);
         sorts.push(SortNode::Bool);
         sorts.push(SortNode::Int);
         sort_ids.insert(SortNode::Bool, BOOL);
@@ -3171,16 +3795,6 @@ impl Terms {
             assert forall|at: int| 0 <= at < fresh.entries@.len()
                 implies entry_right(trees, fresh.sig(), #[trigger] fresh.entries@[at], at) by {
                 assert(at == 0 || at == 1);
-            }
-            assert forall|at: int| 0 <= at < fresh.entries@.len()
-                implies fresh.ids@.contains_key(#[trigger] fresh.entries@[at].node)
-                    && fresh.ids@[fresh.entries@[at].node].at() == at by {
-                assert(at == 0 || at == 1);
-            }
-            assert forall|node: Node| #[trigger] fresh.ids@.contains_key(node)
-                implies 0 <= fresh.ids@[node].at() < fresh.entries@.len()
-                    && fresh.entries@[fresh.ids@[node].at()].node == node by {
-                assert(node == Node::Bool(true) || node == Node::Bool(false));
             }
             assert(fresh.names@ =~= Seq::<String>::empty());
             assert(fresh.sorts@ =~= seq![SortNode::Bool, SortNode::Int]);
@@ -3468,50 +4082,34 @@ impl Terms {
             final(self).holds(id),
             final(self).tm(id) == lifted(old(self).trees@, node),
     @*/ {
-        if let Some(found) = self.ids.get(&node) {
+        let print = printed(&node);
+        if let Some(at) = self.ids.find(print, &node, self.entries.as_slice()) {
             /*@
             proof {
-                let at = found.at();
-                assert(self.entries@[at].node == node);
-                assert(entry_right(self.trees@, self.sig(), self.entries@[at], at));
+                assert(self.entries@[at as int].node == node);
+                assert(entry_right(self.trees@, self.sig(), self.entries@[at as int], at as int));
             }
             @*/
-            return *found;
+            return TermId(at);
         }
         /*@ let ghost before = self.trees@; let ghost n = before.len() as int; let ghost tree = lifted(before, node); let ghost sig = self.sig(); @*/
-        /*@ let ghost entries_before = self.entries@; let ghost ids_before = self.ids@; @*/
+        /*@ let ghost entries_before = self.entries@; let ghost made = node; @*/
         let id = TermId(self.entries.len());
-        let copy = node.copied();
         self.entries.push(Entry {
-            node: copy,
+            node,
             sort,
             free,
             nodes,
         });
-        self.ids.insert(node, id);
+        /*@ proof { assert(self.entries@.drop_last() =~= entries_before); } @*/
+        self.ids.add(print /*@ , Ghost(self.entries@) @*/);
         /*@
         proof {
+            let node = made;
             self.trees = Ghost(before.push(tree));
             let trees = self.trees@;
             assert forall|i: int| 0 <= i < before.len() implies trees[i] == before[i] by {}
             assert(trees[n] == tree);
-            assert(copy == node) by {
-                match copy {
-                    Node::Op { args: a, .. } | Node::Call { args: a, .. } => {
-                        match node {
-                            Node::Op { args: b, .. } | Node::Call { args: b, .. } => { assert(same_ids(a, b)); }
-                            _ => {}
-                        }
-                    }
-                    Node::Quantified { vars: a, .. } => {
-                        match node {
-                            Node::Quantified { vars: b, .. } => { assert(same_ids(a, b)); }
-                            _ => {}
-                        }
-                    }
-                    _ => {}
-                }
-            }
             lemma_lifted_grows(before, trees, node, n);
             assert forall|at: int| 0 <= at < self.entries@.len()
                 implies entry_right(trees, sig, #[trigger] self.entries@[at], at) by {
@@ -3538,23 +4136,7 @@ impl Terms {
                     assert(entries_before[k].node == node) by {
                         lemma_same_is_equal(entries_before[k].node, node);
                     }
-                    assert(ids_before.contains_key(entries_before[k].node));
                     assert(false);
-                }
-            }
-            assert forall|at: int| 0 <= at < self.entries@.len()
-                implies self.ids@.contains_key(#[trigger] self.entries@[at].node)
-                    && self.ids@[self.entries@[at].node].at() == at by {
-                if at < n {
-                    assert(self.entries@[at] == entries_before[at]);
-                    assert(ids_before.contains_key(entries_before[at].node));
-                    assert(entries_before[at].node != node);
-                }
-            }
-            assert forall|k: Node| #[trigger] self.ids@.contains_key(k)
-                implies 0 <= self.ids@[k].at() < self.entries@.len() && self.entries@[self.ids@[k].at()].node == k by {
-                if k != node {
-                    assert(ids_before.contains_key(k));
                 }
             }
             assert(self.sig() == sig);
@@ -8963,29 +9545,30 @@ impl Terms {
         /*@ let ghost named = *self; @*/
         /*@ proof { self.a_name_adds_only_terms(old(self)); } @*/
         let node = Node::Var { name, sort };
-        if let Some(found) = self.ids.get(&node) {
+        let print = printed(&node);
+        if let Some(at) = self.ids.find(print, &node, self.entries.as_slice()) {
             /*@
             proof {
-                let at = found.at();
-                assert(self.entries@[at].node == node);
-                assert(entry_right(self.trees@, self.sig(), self.entries@[at], at));
+                assert(self.entries@[at as int].node == node);
+                assert(entry_right(self.trees@, self.sig(), self.entries@[at as int], at as int));
             }
             @*/
-            return *found;
+            return TermId(at);
         }
         /*@ let ghost before = self.trees@; let ghost n = before.len() as int; let ghost tree = lifted(before, node); let ghost sig = self.sig(); @*/
-        /*@ let ghost entries_before = self.entries@; let ghost ids_before = self.ids@; @*/
+        /*@ let ghost entries_before = self.entries@; let ghost made = node; @*/
         let id = TermId(self.entries.len());
-        let copy = node.copied();
         self.entries.push(Entry {
-            node: copy,
+            node,
             sort,
             free: alloc::vec![id],
             nodes: 1,
         });
-        self.ids.insert(node, id);
+        /*@ proof { assert(self.entries@.drop_last() =~= entries_before); } @*/
+        self.ids.add(print /*@ , Ghost(self.entries@) @*/);
         /*@
         proof {
+            let node = made;
             self.trees = Ghost(before.push(tree));
             let trees = self.trees@;
             assert forall|i: int| 0 <= i < before.len() implies trees[i] == before[i] by {}
@@ -9027,23 +9610,7 @@ impl Terms {
                     assert(entries_before[k].node == node) by {
                         lemma_same_is_equal(entries_before[k].node, node);
                     }
-                    assert(ids_before.contains_key(entries_before[k].node));
                     assert(false);
-                }
-            }
-            assert forall|at: int| 0 <= at < self.entries@.len()
-                implies self.ids@.contains_key(#[trigger] self.entries@[at].node)
-                    && self.ids@[self.entries@[at].node].at() == at by {
-                if at < n {
-                    assert(self.entries@[at] == entries_before[at]);
-                    assert(ids_before.contains_key(entries_before[at].node));
-                    assert(entries_before[at].node != node);
-                }
-            }
-            assert forall|k: Node| #[trigger] self.ids@.contains_key(k)
-                implies 0 <= self.ids@[k].at() < self.entries@.len() && self.entries@[self.ids@[k].at()].node == k by {
-                if k != node {
-                    assert(ids_before.contains_key(k));
                 }
             }
             assert(self.sig() == sig);

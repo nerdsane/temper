@@ -8,6 +8,8 @@
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["C-15"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers"]
 set -uo pipefail
 image=docker.io/chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
 for tool in docker curl openssl python3 rustup; do
@@ -18,7 +20,8 @@ docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/n
 work="$(mktemp -d)" || exit 2
 bucket=temper-serve-check-$$
 trap 'docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
-cargo build -q --locked -p temper-serve -p temper-admission || exit 2
+# temper-sim builds the seed program, temper-seeds, which admission runs as one of its tools (S-VERIFY-10).
+cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim || exit 2
 
 broken=0
 wrong() { echo "serve-runs: $1"; broken=1; }
@@ -70,12 +73,19 @@ grep -q '"says":"amended by a later life"' "$work/printed" || wrong "a later lif
 # A role's first move, given by the owner, goes through the node's door (DST finding 70).
 grep -A1 -F "Note('fifth')/App.write  # as cara" "$work/printed" | grep -q '^200 ' ||
     wrong "a person given a role was refused that role's first move"
-# A caller with no permit hears one answer, whatever the record has come to (Sesh, decision 99): the same bytes but the
-# id it sent, which its refusal names back to it, in how to ask and in the words.
+# A caller with no permit hears one answer, whatever the record has come to. Sesh, decision 99: "policy decides first,
+# so a refused caller hears only what the policy says." A refusal names back the id its caller sent in two places, the
+# body of how to ask and the end of its words, and only those two are blanked: every other byte is compared, and an id
+# anywhere else in a refusal is wrong by itself.
+ids='first|second|third|fourth|fifth|sixth|never-written'
 answers_to() {
     grep -A1 -F "$1" "$work/printed" | grep -E '^[0-9]{3} ' |
-        sed -E "s/\b(first|second|third|fourth|never-written)\b/ID/g" | sort -u
+        sed -E "s/\"body\":\{(\"(action|read)\":\"[a-z_]+\"),\"record\":\"($ids)\"\}/\"body\":{\1,\"record\":\"ID\"}/; s/ on ($ids)\.\"/ on ID.\"/" |
+        sort -u
 }
+for of in "/App.write  # as agent" "/App.close  # as cara"; do
+    answers_to "$of" | grep '^403 ' | grep -qE "\b($ids)\b" && wrong "with no permit, $of heard its record's id where no refusal names it: $(answers_to "$of" | grep '^403 ')"
+done
 for of in "/App.write  # as agent" "/App.close  # as cara"; do
     [ "$(answers_to "$of" | grep -c '^403 ')" = 1 ] || wrong "with no permit, $of heard more than one refusal: $(answers_to "$of")"
 done

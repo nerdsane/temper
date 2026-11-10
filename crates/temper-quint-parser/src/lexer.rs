@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 
 use crate::error::{ParseError, ParseErrorKind};
 /*@ use crate::syntax::location_at; @*/
+/*@ use vstd::string::*; @*/
 
 /*@ verus! { @*/
 
@@ -125,6 +126,194 @@ pub(crate) open spec fn ends_with_its_end(tokens: Seq<Token>) -> bool {
 @*/
 
 /*@
+/// These bytes are the text's.
+spec fn spells(word: Seq<u8>, text: &str) -> bool {
+    word == text.spec_bytes()
+}
+
+/// A word's kind: a keyword's own, or a name by its first letter. `_` alone is a hole, and `_x` is a lower-case name.
+spec fn word_kind(word: Seq<u8>) -> TokenKind {
+    if spells(word, "module") {
+        TokenKind::Module
+    } else if spells(word, "const") {
+        TokenKind::Const
+    } else if spells(word, "var") {
+        TokenKind::Var
+    } else if spells(word, "assume") {
+        TokenKind::Assume
+    } else if spells(word, "val") {
+        TokenKind::Val
+    } else if spells(word, "pure") {
+        TokenKind::Pure
+    } else if spells(word, "type") {
+        TokenKind::Type
+    } else if spells(word, "def") {
+        TokenKind::Def
+    } else if spells(word, "action") {
+        TokenKind::Action
+    } else if spells(word, "run") {
+        TokenKind::Run
+    } else if spells(word, "temporal") {
+        TokenKind::Temporal
+    } else if spells(word, "nondet") {
+        TokenKind::Nondet
+    } else if spells(word, "int") {
+        TokenKind::IntType
+    } else if spells(word, "str") {
+        TokenKind::StrType
+    } else if spells(word, "bool") {
+        TokenKind::BoolType
+    } else if spells(word, "all") {
+        TokenKind::All
+    } else if spells(word, "any") {
+        TokenKind::Any
+    } else if spells(word, "if") {
+        TokenKind::If
+    } else if spells(word, "else") {
+        TokenKind::Else
+    } else if spells(word, "and") {
+        TokenKind::And
+    } else if spells(word, "or") {
+        TokenKind::Or
+    } else if spells(word, "iff") {
+        TokenKind::Iff
+    } else if spells(word, "implies") {
+        TokenKind::Implies
+    } else if spells(word, "leadsTo") {
+        TokenKind::LeadsTo
+    } else if spells(word, "match") {
+        TokenKind::Match
+    } else if spells(word, "Set") {
+        TokenKind::SetWord
+    } else if spells(word, "List") {
+        TokenKind::ListWord
+    } else if spells(word, "import") {
+        TokenKind::Import
+    } else if spells(word, "export") {
+        TokenKind::Export
+    } else if spells(word, "from") {
+        TokenKind::From
+    } else if spells(word, "as") {
+        TokenKind::As
+    } else if spells(word, "true") || spells(word, "false") {
+        TokenKind::Boolean
+    } else if spells(word, "_") {
+        TokenKind::Hole
+    } else if word.len() > 0 && b'A' <= word[0] <= b'Z' {
+        TokenKind::UpperName
+    } else {
+        TokenKind::LowerName
+    }
+}
+
+/// How each punctuation is spelled.
+spec fn spelling(kind: TokenKind) -> Seq<u8> {
+    match kind {
+        TokenKind::Spread => "...".spec_bytes(),
+        TokenKind::DoubleColon => "::".spec_bytes(),
+        TokenKind::Arrow => "->".spec_bytes(),
+        TokenKind::FatArrow => "=>".spec_bytes(),
+        TokenKind::GreaterOrEqual => ">=".spec_bytes(),
+        TokenKind::LessOrEqual => "<=".spec_bytes(),
+        TokenKind::NotEqual => "!=".spec_bytes(),
+        TokenKind::DoubleEqual => "==".spec_bytes(),
+        TokenKind::LeftBrace => "{".spec_bytes(),
+        TokenKind::RightBrace => "}".spec_bytes(),
+        TokenKind::LeftBracket => "[".spec_bytes(),
+        TokenKind::RightBracket => "]".spec_bytes(),
+        TokenKind::LeftParen => "(".spec_bytes(),
+        TokenKind::RightParen => ")".spec_bytes(),
+        TokenKind::Colon => ":".spec_bytes(),
+        TokenKind::Comma => ",".spec_bytes(),
+        TokenKind::Semicolon => ";".spec_bytes(),
+        TokenKind::Pipe => "|".spec_bytes(),
+        TokenKind::Dot => ".".spec_bytes(),
+        TokenKind::Caret => "^".spec_bytes(),
+        TokenKind::Prime => "'".spec_bytes(),
+        TokenKind::Plus => "+".spec_bytes(),
+        TokenKind::Minus => "-".spec_bytes(),
+        TokenKind::Star => "*".spec_bytes(),
+        TokenKind::Slash => "/".spec_bytes(),
+        TokenKind::Percent => "%".spec_bytes(),
+        TokenKind::Greater => ">".spec_bytes(),
+        TokenKind::Less => "<".spec_bytes(),
+        TokenKind::Equal => "=".spec_bytes(),
+        _ => Seq::empty(),
+    }
+}
+
+/// These bytes are spelled from this place on.
+spec fn spelled_at(bytes: Seq<u8>, at: int, spelling: Seq<u8>) -> bool {
+    0 <= at && at + spelling.len() <= bytes.len() && bytes.subrange(at, at + spelling.len()) == spelling
+}
+
+/// The punctuation spelled at this place. A spelling comes before each of its prefixes, so the longest wins.
+spec fn punctuation(bytes: Seq<u8>, at: int) -> Option<TokenKind> {
+    if spelled_at(bytes, at, spelling(TokenKind::Spread)) {
+        Some(TokenKind::Spread)
+    } else if spelled_at(bytes, at, spelling(TokenKind::DoubleColon)) {
+        Some(TokenKind::DoubleColon)
+    } else if spelled_at(bytes, at, spelling(TokenKind::Arrow)) {
+        Some(TokenKind::Arrow)
+    } else if spelled_at(bytes, at, spelling(TokenKind::FatArrow)) {
+        Some(TokenKind::FatArrow)
+    } else if spelled_at(bytes, at, spelling(TokenKind::GreaterOrEqual)) {
+        Some(TokenKind::GreaterOrEqual)
+    } else if spelled_at(bytes, at, spelling(TokenKind::LessOrEqual)) {
+        Some(TokenKind::LessOrEqual)
+    } else if spelled_at(bytes, at, spelling(TokenKind::NotEqual)) {
+        Some(TokenKind::NotEqual)
+    } else if spelled_at(bytes, at, spelling(TokenKind::DoubleEqual)) {
+        Some(TokenKind::DoubleEqual)
+    } else if spelled_at(bytes, at, spelling(TokenKind::LeftBrace)) {
+        Some(TokenKind::LeftBrace)
+    } else if spelled_at(bytes, at, spelling(TokenKind::RightBrace)) {
+        Some(TokenKind::RightBrace)
+    } else if spelled_at(bytes, at, spelling(TokenKind::LeftBracket)) {
+        Some(TokenKind::LeftBracket)
+    } else if spelled_at(bytes, at, spelling(TokenKind::RightBracket)) {
+        Some(TokenKind::RightBracket)
+    } else if spelled_at(bytes, at, spelling(TokenKind::LeftParen)) {
+        Some(TokenKind::LeftParen)
+    } else if spelled_at(bytes, at, spelling(TokenKind::RightParen)) {
+        Some(TokenKind::RightParen)
+    } else if spelled_at(bytes, at, spelling(TokenKind::Colon)) {
+        Some(TokenKind::Colon)
+    } else if spelled_at(bytes, at, spelling(TokenKind::Comma)) {
+        Some(TokenKind::Comma)
+    } else if spelled_at(bytes, at, spelling(TokenKind::Semicolon)) {
+        Some(TokenKind::Semicolon)
+    } else if spelled_at(bytes, at, spelling(TokenKind::Pipe)) {
+        Some(TokenKind::Pipe)
+    } else if spelled_at(bytes, at, spelling(TokenKind::Dot)) {
+        Some(TokenKind::Dot)
+    } else if spelled_at(bytes, at, spelling(TokenKind::Caret)) {
+        Some(TokenKind::Caret)
+    } else if spelled_at(bytes, at, spelling(TokenKind::Prime)) {
+        Some(TokenKind::Prime)
+    } else if spelled_at(bytes, at, spelling(TokenKind::Plus)) {
+        Some(TokenKind::Plus)
+    } else if spelled_at(bytes, at, spelling(TokenKind::Minus)) {
+        Some(TokenKind::Minus)
+    } else if spelled_at(bytes, at, spelling(TokenKind::Star)) {
+        Some(TokenKind::Star)
+    } else if spelled_at(bytes, at, spelling(TokenKind::Slash)) {
+        Some(TokenKind::Slash)
+    } else if spelled_at(bytes, at, spelling(TokenKind::Percent)) {
+        Some(TokenKind::Percent)
+    } else if spelled_at(bytes, at, spelling(TokenKind::Greater)) {
+        Some(TokenKind::Greater)
+    } else if spelled_at(bytes, at, spelling(TokenKind::Less)) {
+        Some(TokenKind::Less)
+    } else if spelled_at(bytes, at, spelling(TokenKind::Equal)) {
+        Some(TokenKind::Equal)
+    } else {
+        None
+    }
+}
+@*/
+
+/*@
 spec fn is_space(byte: u8) -> bool {
     byte == b' ' || byte == b'\t' || byte == b'\r' || byte == b'\n'
 }
@@ -211,107 +400,8 @@ spec fn opens_with(bytes: Seq<u8>, at: int, first: u8, second: u8) -> bool {
     at + 1 < bytes.len() && bytes[at] == first && bytes[at + 1] == second
 }
 
-/// The words that read as something other than a name, each with what it reads as: the keywords, `true` and
-/// `false`, and `_` alone, which is a hole.
-spec fn keyword(word: Seq<u8>) -> Option<TokenKind> {
-    if word =~= seq![b'm', b'o', b'd', b'u', b'l', b'e'] { Some(TokenKind::Module) }
-    else if word =~= seq![b'c', b'o', b'n', b's', b't'] { Some(TokenKind::Const) }
-    else if word =~= seq![b'v', b'a', b'r'] { Some(TokenKind::Var) }
-    else if word =~= seq![b'a', b's', b's', b'u', b'm', b'e'] { Some(TokenKind::Assume) }
-    else if word =~= seq![b'v', b'a', b'l'] { Some(TokenKind::Val) }
-    else if word =~= seq![b'p', b'u', b'r', b'e'] { Some(TokenKind::Pure) }
-    else if word =~= seq![b't', b'y', b'p', b'e'] { Some(TokenKind::Type) }
-    else if word =~= seq![b'd', b'e', b'f'] { Some(TokenKind::Def) }
-    else if word =~= seq![b'a', b'c', b't', b'i', b'o', b'n'] { Some(TokenKind::Action) }
-    else if word =~= seq![b'r', b'u', b'n'] { Some(TokenKind::Run) }
-    else if word =~= seq![b't', b'e', b'm', b'p', b'o', b'r', b'a', b'l'] { Some(TokenKind::Temporal) }
-    else if word =~= seq![b'n', b'o', b'n', b'd', b'e', b't'] { Some(TokenKind::Nondet) }
-    else if word =~= seq![b'i', b'n', b't'] { Some(TokenKind::IntType) }
-    else if word =~= seq![b's', b't', b'r'] { Some(TokenKind::StrType) }
-    else if word =~= seq![b'b', b'o', b'o', b'l'] { Some(TokenKind::BoolType) }
-    else if word =~= seq![b'a', b'l', b'l'] { Some(TokenKind::All) }
-    else if word =~= seq![b'a', b'n', b'y'] { Some(TokenKind::Any) }
-    else if word =~= seq![b'i', b'f'] { Some(TokenKind::If) }
-    else if word =~= seq![b'e', b'l', b's', b'e'] { Some(TokenKind::Else) }
-    else if word =~= seq![b'a', b'n', b'd'] { Some(TokenKind::And) }
-    else if word =~= seq![b'o', b'r'] { Some(TokenKind::Or) }
-    else if word =~= seq![b'i', b'f', b'f'] { Some(TokenKind::Iff) }
-    else if word =~= seq![b'i', b'm', b'p', b'l', b'i', b'e', b's'] { Some(TokenKind::Implies) }
-    else if word =~= seq![b'l', b'e', b'a', b'd', b's', b'T', b'o'] { Some(TokenKind::LeadsTo) }
-    else if word =~= seq![b'm', b'a', b't', b'c', b'h'] { Some(TokenKind::Match) }
-    else if word =~= seq![b'S', b'e', b't'] { Some(TokenKind::SetWord) }
-    else if word =~= seq![b'L', b'i', b's', b't'] { Some(TokenKind::ListWord) }
-    else if word =~= seq![b'i', b'm', b'p', b'o', b'r', b't'] { Some(TokenKind::Import) }
-    else if word =~= seq![b'e', b'x', b'p', b'o', b'r', b't'] { Some(TokenKind::Export) }
-    else if word =~= seq![b'f', b'r', b'o', b'm'] { Some(TokenKind::From) }
-    else if word =~= seq![b'a', b's'] { Some(TokenKind::As) }
-    else if word =~= seq![b't', b'r', b'u', b'e'] { Some(TokenKind::Boolean) }
-    else if word =~= seq![b'f', b'a', b'l', b's', b'e'] { Some(TokenKind::Boolean) }
-    else if word =~= seq![b'_'] { Some(TokenKind::Hole) }
-    else { None }
-}
-
-/// What a word reads as: what the list above says, and any other word a name, upper case if its first letter is.
-spec fn word_kind(word: Seq<u8>) -> TokenKind {
-    match keyword(word) {
-        Some(kind) => kind,
-        None => if word.len() > 0 && b'A' <= word[0] <= b'Z' { TokenKind::UpperName } else { TokenKind::LowerName },
-    }
-}
-
-/// This letter is at this place of the file.
-spec fn spells(bytes: Seq<u8>, at: int, first: u8) -> bool {
-    0 <= at < bytes.len() && bytes[at] == first
-}
-
-/// These two letters are at this place of the file.
-spec fn spells_two(bytes: Seq<u8>, at: int, first: u8, second: u8) -> bool {
-    spells(bytes, at, first) && spells(bytes, at + 1, second)
-}
-
-/// These three letters are at this place of the file.
-spec fn spells_three(bytes: Seq<u8>, at: int, first: u8, second: u8, third: u8) -> bool {
-    spells_two(bytes, at, first, second) && spells(bytes, at + 2, third)
-}
-
-/// Each spelling of punctuation, what it reads as and how long it is. The first that is spelled here is the one, and a
-/// longer spelling comes before any that starts it, so the longest wins.
-spec fn punctuation(bytes: Seq<u8>, at: int) -> Option<(TokenKind, usize)> {
-    if spells_three(bytes, at, b'.', b'.', b'.') { Some((TokenKind::Spread, 3usize)) }
-    else if spells_two(bytes, at, b':', b':') { Some((TokenKind::DoubleColon, 2usize)) }
-    else if spells_two(bytes, at, b'-', b'>') { Some((TokenKind::Arrow, 2usize)) }
-    else if spells_two(bytes, at, b'=', b'>') { Some((TokenKind::FatArrow, 2usize)) }
-    else if spells_two(bytes, at, b'>', b'=') { Some((TokenKind::GreaterOrEqual, 2usize)) }
-    else if spells_two(bytes, at, b'<', b'=') { Some((TokenKind::LessOrEqual, 2usize)) }
-    else if spells_two(bytes, at, b'!', b'=') { Some((TokenKind::NotEqual, 2usize)) }
-    else if spells_two(bytes, at, b'=', b'=') { Some((TokenKind::DoubleEqual, 2usize)) }
-    else if spells(bytes, at, b'{') { Some((TokenKind::LeftBrace, 1usize)) }
-    else if spells(bytes, at, b'}') { Some((TokenKind::RightBrace, 1usize)) }
-    else if spells(bytes, at, b'[') { Some((TokenKind::LeftBracket, 1usize)) }
-    else if spells(bytes, at, b']') { Some((TokenKind::RightBracket, 1usize)) }
-    else if spells(bytes, at, b'(') { Some((TokenKind::LeftParen, 1usize)) }
-    else if spells(bytes, at, b')') { Some((TokenKind::RightParen, 1usize)) }
-    else if spells(bytes, at, b':') { Some((TokenKind::Colon, 1usize)) }
-    else if spells(bytes, at, b',') { Some((TokenKind::Comma, 1usize)) }
-    else if spells(bytes, at, b';') { Some((TokenKind::Semicolon, 1usize)) }
-    else if spells(bytes, at, b'|') { Some((TokenKind::Pipe, 1usize)) }
-    else if spells(bytes, at, b'.') { Some((TokenKind::Dot, 1usize)) }
-    else if spells(bytes, at, b'^') { Some((TokenKind::Caret, 1usize)) }
-    else if spells(bytes, at, b'\'') { Some((TokenKind::Prime, 1usize)) }
-    else if spells(bytes, at, b'+') { Some((TokenKind::Plus, 1usize)) }
-    else if spells(bytes, at, b'-') { Some((TokenKind::Minus, 1usize)) }
-    else if spells(bytes, at, b'*') { Some((TokenKind::Star, 1usize)) }
-    else if spells(bytes, at, b'/') { Some((TokenKind::Slash, 1usize)) }
-    else if spells(bytes, at, b'%') { Some((TokenKind::Percent, 1usize)) }
-    else if spells(bytes, at, b'>') { Some((TokenKind::Greater, 1usize)) }
-    else if spells(bytes, at, b'<') { Some((TokenKind::Less, 1usize)) }
-    else if spells(bytes, at, b'=') { Some((TokenKind::Equal, 1usize)) }
-    else { None }
-}
-
 /// What the letters at this place say: the token that starts here and how far it goes, nothing for what is skipped,
-/// or why no token starts here. Longest match wins, and the rule named first wins a tie. A word reads as `word_kind`
-/// says, and punctuation as `punctuation` says.
+/// or why no token starts here. Longest match wins, and the rule named first wins a tie.
 spec fn letters_say(bytes: Seq<u8>, at: int, said: Result<(Option<TokenKind>, usize), ParseErrorKind>) -> bool {
     let first = bytes[at];
     if is_space(first) {
@@ -338,12 +428,9 @@ spec fn letters_say(bytes: Seq<u8>, at: int, said: Result<(Option<TokenKind>, us
     } else if opens_with(bytes, at, b'/', b'*') && !no_block_end(bytes, at + 2) {
         said matches Ok(read) && read.0 is None && first_block_end(bytes, at + 2, at + read.1 - 2)
     } else {
-        match said {
-            Ok(read) => match read.0 {
-                Some(kind) => punctuation(bytes, at) == Some((kind, read.1)),
-                None => false,
-            },
-            Err(why) => why == ParseErrorKind::UnknownCharacter && punctuation(bytes, at) is None,
+        said == match punctuation(bytes, at) {
+            Some(kind) => Ok::<(Option<TokenKind>, usize), ParseErrorKind>((Some(kind), spelling(kind).len() as usize)),
+            None => Err(ParseErrorKind::UnknownCharacter),
         }
     }
 }
@@ -671,26 +758,68 @@ fn first_end_of_block(bytes: &[u8], from: usize, ends: &mut Ends) -> Option<usiz
     None
 }
 
-/// The letter this far into the word at these bytes of the file, or 0, which no word holds, past its end.
-fn letter(bytes: &[u8], start: usize, end: usize, index: usize) -> u8 /*@ named found @*/
+/// Whether these bytes are spelled from this place on.
+fn spells_at(bytes: &[u8], at: usize, spelling: &[u8]) -> bool /*@ named spelled @*/
+/*@
+    requires
+        at <= bytes@.len(),
+    ensures
+        spelled == spelled_at(bytes@, at as int, spelling@),
+@*/
+{
+    if spelling.len() > bytes.len().wrapping_sub(at) {
+        return false;
+    }
+    let mut one = 0_usize;
+    while one < spelling.len()
+    /*@
+        invariant
+            bytes@.len() <= usize::MAX,
+            at + spelling@.len() <= bytes@.len(),
+            one <= spelling@.len(),
+            forall|before: int| 0 <= before < one ==> bytes@[at + before] == spelling@[before],
+        decreases spelling@.len() - one,
+    @*/
+    {
+        let byte = match bytes.get(at.wrapping_add(one)) {
+            Some(byte) => *byte,
+            None => return false,
+        };
+        let spelled = match spelling.get(one) {
+            Some(spelled) => *spelled,
+            None => return false,
+        };
+        if byte != spelled {
+            /*@ proof { assert(bytes@.subrange(at as int, at + spelling@.len())[one as int] != spelling@[one as int]); } @*/
+            return false;
+        }
+        one = one.wrapping_add(1);
+    }
+    /*@ proof { assert(bytes@.subrange(at as int, at + spelling@.len()) =~= spelling@); } @*/
+    true
+}
+
+/// Whether the word from here to there is spelled so.
+fn word_is(bytes: &[u8], start: usize, end: usize, spelling: &[u8]) -> bool /*@ named spelled @*/
 /*@
     requires
         start <= end <= bytes@.len(),
     ensures
-        index < end - start ==> found == bytes@[start + index],
+        spelled == (bytes@.subrange(start as int, end as int) == spelling@),
 @*/
 {
-    if index < end.wrapping_sub(start) {
-        match bytes.get(start.wrapping_add(index)) {
-            Some(byte) => *byte,
-            None => 0,
-        }
-    } else {
-        0
+    /*@
+    proof {
+        assert(spelled_at(bytes@, start as int, spelling@) && end - start == spelling@.len()
+            ==> bytes@.subrange(start as int, end as int) == spelling@);
+        assert(bytes@.subrange(start as int, end as int) == spelling@
+            ==> bytes@.subrange(start as int, end as int).len() == spelling@.len());
     }
+    @*/
+    end.wrapping_sub(start) == spelling.len() && spells_at(bytes, start, spelling)
 }
 
-/// What the word at these bytes of the file reads as.
+/// The kind of the word from here to there.
 fn word_kind_of(bytes: &[u8], start: usize, end: usize) -> TokenKind /*@ named kind @*/
 /*@
     requires
@@ -699,178 +828,246 @@ fn word_kind_of(bytes: &[u8], start: usize, end: usize) -> TokenKind /*@ named k
         kind == word_kind(bytes@.subrange(start as int, end as int)),
 @*/
 {
-    let length = end.wrapping_sub(start);
-    let (a, b, c, d) = (
-        letter(bytes, start, end, 0),
-        letter(bytes, start, end, 1),
-        letter(bytes, start, end, 2),
-        letter(bytes, start, end, 3),
-    );
-    let (e, f, g, h) = (
-        letter(bytes, start, end, 4),
-        letter(bytes, start, end, 5),
-        letter(bytes, start, end, 6),
-        letter(bytes, start, end, 7),
-    );
-    /*@
-    proof {
-        let word = bytes@.subrange(start as int, end as int);
-        assert(word.len() == length);
-        assert(word[0] == a);
-        if length > 1 { assert(word[1] == b); }
-        if length > 2 { assert(word[2] == c); }
-        if length > 3 { assert(word[3] == d); }
-        if length > 4 { assert(word[4] == e); }
-        if length > 5 { assert(word[5] == f); }
-        if length > 6 { assert(word[6] == g); }
-        if length > 7 { assert(word[7] == h); }
+    if word_is(bytes, start, end, "module".as_bytes()) {
+        return TokenKind::Module;
     }
-    @*/
-    let found = if length == 1 {
-        match a {
-            b'_' => Some(TokenKind::Hole),
-            _ => None,
-        }
-    } else if length == 2 {
-        match (a, b) {
-            (b'i', b'f') => Some(TokenKind::If),
-            (b'o', b'r') => Some(TokenKind::Or),
-            (b'a', b's') => Some(TokenKind::As),
-            _ => None,
-        }
-    } else if length == 3 {
-        match (a, b, c) {
-            (b'v', b'a', b'r') => Some(TokenKind::Var),
-            (b'v', b'a', b'l') => Some(TokenKind::Val),
-            (b'd', b'e', b'f') => Some(TokenKind::Def),
-            (b'r', b'u', b'n') => Some(TokenKind::Run),
-            (b'i', b'n', b't') => Some(TokenKind::IntType),
-            (b's', b't', b'r') => Some(TokenKind::StrType),
-            (b'a', b'l', b'l') => Some(TokenKind::All),
-            (b'a', b'n', b'y') => Some(TokenKind::Any),
-            (b'a', b'n', b'd') => Some(TokenKind::And),
-            (b'i', b'f', b'f') => Some(TokenKind::Iff),
-            (b'S', b'e', b't') => Some(TokenKind::SetWord),
-            _ => None,
-        }
-    } else if length == 4 {
-        match (a, b, c, d) {
-            (b'p', b'u', b'r', b'e') => Some(TokenKind::Pure),
-            (b't', b'y', b'p', b'e') => Some(TokenKind::Type),
-            (b'b', b'o', b'o', b'l') => Some(TokenKind::BoolType),
-            (b'e', b'l', b's', b'e') => Some(TokenKind::Else),
-            (b'L', b'i', b's', b't') => Some(TokenKind::ListWord),
-            (b'f', b'r', b'o', b'm') => Some(TokenKind::From),
-            (b't', b'r', b'u', b'e') => Some(TokenKind::Boolean),
-            _ => None,
-        }
-    } else if length == 5 {
-        match (a, b, c, d, e) {
-            (b'c', b'o', b'n', b's', b't') => Some(TokenKind::Const),
-            (b'm', b'a', b't', b'c', b'h') => Some(TokenKind::Match),
-            (b'f', b'a', b'l', b's', b'e') => Some(TokenKind::Boolean),
-            _ => None,
-        }
-    } else if length == 6 {
-        match (a, b, c, d, e, f) {
-            (b'm', b'o', b'd', b'u', b'l', b'e') => Some(TokenKind::Module),
-            (b'a', b's', b's', b'u', b'm', b'e') => Some(TokenKind::Assume),
-            (b'a', b'c', b't', b'i', b'o', b'n') => Some(TokenKind::Action),
-            (b'n', b'o', b'n', b'd', b'e', b't') => Some(TokenKind::Nondet),
-            (b'i', b'm', b'p', b'o', b'r', b't') => Some(TokenKind::Import),
-            (b'e', b'x', b'p', b'o', b'r', b't') => Some(TokenKind::Export),
-            _ => None,
-        }
-    } else if length == 7 {
-        match (a, b, c, d, e, f, g) {
-            (b'i', b'm', b'p', b'l', b'i', b'e', b's') => Some(TokenKind::Implies),
-            (b'l', b'e', b'a', b'd', b's', b'T', b'o') => Some(TokenKind::LeadsTo),
-            _ => None,
-        }
-    } else if length == 8 {
-        match (a, b, c, d, e, f, g, h) {
-            (b't', b'e', b'm', b'p', b'o', b'r', b'a', b'l') => Some(TokenKind::Temporal),
-            _ => None,
-        }
-    } else {
-        None
+    if word_is(bytes, start, end, "const".as_bytes()) {
+        return TokenKind::Const;
+    }
+    if word_is(bytes, start, end, "var".as_bytes()) {
+        return TokenKind::Var;
+    }
+    if word_is(bytes, start, end, "assume".as_bytes()) {
+        return TokenKind::Assume;
+    }
+    if word_is(bytes, start, end, "val".as_bytes()) {
+        return TokenKind::Val;
+    }
+    if word_is(bytes, start, end, "pure".as_bytes()) {
+        return TokenKind::Pure;
+    }
+    if word_is(bytes, start, end, "type".as_bytes()) {
+        return TokenKind::Type;
+    }
+    if word_is(bytes, start, end, "def".as_bytes()) {
+        return TokenKind::Def;
+    }
+    if word_is(bytes, start, end, "action".as_bytes()) {
+        return TokenKind::Action;
+    }
+    if word_is(bytes, start, end, "run".as_bytes()) {
+        return TokenKind::Run;
+    }
+    if word_is(bytes, start, end, "temporal".as_bytes()) {
+        return TokenKind::Temporal;
+    }
+    if word_is(bytes, start, end, "nondet".as_bytes()) {
+        return TokenKind::Nondet;
+    }
+    if word_is(bytes, start, end, "int".as_bytes()) {
+        return TokenKind::IntType;
+    }
+    if word_is(bytes, start, end, "str".as_bytes()) {
+        return TokenKind::StrType;
+    }
+    if word_is(bytes, start, end, "bool".as_bytes()) {
+        return TokenKind::BoolType;
+    }
+    if word_is(bytes, start, end, "all".as_bytes()) {
+        return TokenKind::All;
+    }
+    if word_is(bytes, start, end, "any".as_bytes()) {
+        return TokenKind::Any;
+    }
+    if word_is(bytes, start, end, "if".as_bytes()) {
+        return TokenKind::If;
+    }
+    if word_is(bytes, start, end, "else".as_bytes()) {
+        return TokenKind::Else;
+    }
+    if word_is(bytes, start, end, "and".as_bytes()) {
+        return TokenKind::And;
+    }
+    if word_is(bytes, start, end, "or".as_bytes()) {
+        return TokenKind::Or;
+    }
+    if word_is(bytes, start, end, "iff".as_bytes()) {
+        return TokenKind::Iff;
+    }
+    if word_is(bytes, start, end, "implies".as_bytes()) {
+        return TokenKind::Implies;
+    }
+    if word_is(bytes, start, end, "leadsTo".as_bytes()) {
+        return TokenKind::LeadsTo;
+    }
+    if word_is(bytes, start, end, "match".as_bytes()) {
+        return TokenKind::Match;
+    }
+    if word_is(bytes, start, end, "Set".as_bytes()) {
+        return TokenKind::SetWord;
+    }
+    if word_is(bytes, start, end, "List".as_bytes()) {
+        return TokenKind::ListWord;
+    }
+    if word_is(bytes, start, end, "import".as_bytes()) {
+        return TokenKind::Import;
+    }
+    if word_is(bytes, start, end, "export".as_bytes()) {
+        return TokenKind::Export;
+    }
+    if word_is(bytes, start, end, "from".as_bytes()) {
+        return TokenKind::From;
+    }
+    if word_is(bytes, start, end, "as".as_bytes()) {
+        return TokenKind::As;
+    }
+    if word_is(bytes, start, end, "true".as_bytes()) || word_is(bytes, start, end, "false".as_bytes()) {
+        return TokenKind::Boolean;
+    }
+    if word_is(bytes, start, end, "_".as_bytes()) {
+        return TokenKind::Hole;
+    }
+    let upper = match bytes.get(start) {
+        Some(first) => in_range(*first, b'A', b'Z'),
+        None => false,
     };
-    match found {
-        Some(kind) => kind,
-        None => {
-            if in_range(a, b'A', b'Z') {
-                TokenKind::UpperName
-            } else {
-                TokenKind::LowerName
-            }
-        }
-    }
-}
-
-/// The byte so far past this place of the file, if the file goes that far.
-fn byte_past(bytes: &[u8], at: usize, count: usize) -> Option<u8> /*@ named found @*/
-/*@
-    requires
-        at < bytes@.len(),
-    ensures
-        at + count < bytes@.len() ==> found == Some(bytes@[at + count]),
-        at + count >= bytes@.len() ==> found is None,
-@*/
-{
-    if count < bytes.len().wrapping_sub(at) {
-        bytes.get(at.wrapping_add(count)).copied()
+    if upper {
+        TokenKind::UpperName
     } else {
-        None
+        TokenKind::LowerName
     }
 }
 
-/// The punctuation that starts at this place of the file, and how long its spelling is.
+/// The punctuation spelled at this place, and how long its spelling is.
 fn punctuation_of(bytes: &[u8], at: usize) -> Option<(TokenKind, usize)> /*@ named found @*/
 /*@
     requires
-        at < bytes@.len(),
+        at <= bytes@.len(),
     ensures
-        found == punctuation(bytes@, at as int),
+        found == match punctuation(bytes@, at as int) {
+            Some(kind) => Some((kind, spelling(kind).len() as usize)),
+            None => None,
+        },
         found matches Some(read) ==> 0 < read.1 && at + read.1 <= bytes@.len(),
 @*/
 {
-    let spelled = (
-        byte_past(bytes, at, 0),
-        byte_past(bytes, at, 1),
-        byte_past(bytes, at, 2),
-    );
-    match spelled {
-        (Some(b'.'), Some(b'.'), Some(b'.')) => Some((TokenKind::Spread, 3)),
-        (Some(b':'), Some(b':'), _) => Some((TokenKind::DoubleColon, 2)),
-        (Some(b'-'), Some(b'>'), _) => Some((TokenKind::Arrow, 2)),
-        (Some(b'='), Some(b'>'), _) => Some((TokenKind::FatArrow, 2)),
-        (Some(b'>'), Some(b'='), _) => Some((TokenKind::GreaterOrEqual, 2)),
-        (Some(b'<'), Some(b'='), _) => Some((TokenKind::LessOrEqual, 2)),
-        (Some(b'!'), Some(b'='), _) => Some((TokenKind::NotEqual, 2)),
-        (Some(b'='), Some(b'='), _) => Some((TokenKind::DoubleEqual, 2)),
-        (Some(b'{'), _, _) => Some((TokenKind::LeftBrace, 1)),
-        (Some(b'}'), _, _) => Some((TokenKind::RightBrace, 1)),
-        (Some(b'['), _, _) => Some((TokenKind::LeftBracket, 1)),
-        (Some(b']'), _, _) => Some((TokenKind::RightBracket, 1)),
-        (Some(b'('), _, _) => Some((TokenKind::LeftParen, 1)),
-        (Some(b')'), _, _) => Some((TokenKind::RightParen, 1)),
-        (Some(b':'), _, _) => Some((TokenKind::Colon, 1)),
-        (Some(b','), _, _) => Some((TokenKind::Comma, 1)),
-        (Some(b';'), _, _) => Some((TokenKind::Semicolon, 1)),
-        (Some(b'|'), _, _) => Some((TokenKind::Pipe, 1)),
-        (Some(b'.'), _, _) => Some((TokenKind::Dot, 1)),
-        (Some(b'^'), _, _) => Some((TokenKind::Caret, 1)),
-        (Some(b'\''), _, _) => Some((TokenKind::Prime, 1)),
-        (Some(b'+'), _, _) => Some((TokenKind::Plus, 1)),
-        (Some(b'-'), _, _) => Some((TokenKind::Minus, 1)),
-        (Some(b'*'), _, _) => Some((TokenKind::Star, 1)),
-        (Some(b'/'), _, _) => Some((TokenKind::Slash, 1)),
-        (Some(b'%'), _, _) => Some((TokenKind::Percent, 1)),
-        (Some(b'>'), _, _) => Some((TokenKind::Greater, 1)),
-        (Some(b'<'), _, _) => Some((TokenKind::Less, 1)),
-        (Some(b'='), _, _) => Some((TokenKind::Equal, 1)),
-        _ => None,
+    let spelled = "...".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::Spread, spelled.len()));
     }
+    let spelled = "::".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::DoubleColon, spelled.len()));
+    }
+    let spelled = "->".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::Arrow, spelled.len()));
+    }
+    let spelled = "=>".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::FatArrow, spelled.len()));
+    }
+    let spelled = ">=".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::GreaterOrEqual, spelled.len()));
+    }
+    let spelled = "<=".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::LessOrEqual, spelled.len()));
+    }
+    let spelled = "!=".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::NotEqual, spelled.len()));
+    }
+    let spelled = "==".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::DoubleEqual, spelled.len()));
+    }
+    let spelled = "{".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::LeftBrace, spelled.len()));
+    }
+    let spelled = "}".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::RightBrace, spelled.len()));
+    }
+    let spelled = "[".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::LeftBracket, spelled.len()));
+    }
+    let spelled = "]".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::RightBracket, spelled.len()));
+    }
+    let spelled = "(".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::LeftParen, spelled.len()));
+    }
+    let spelled = ")".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::RightParen, spelled.len()));
+    }
+    let spelled = ":".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::Colon, spelled.len()));
+    }
+    let spelled = ",".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::Comma, spelled.len()));
+    }
+    let spelled = ";".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::Semicolon, spelled.len()));
+    }
+    let spelled = "|".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::Pipe, spelled.len()));
+    }
+    let spelled = ".".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::Dot, spelled.len()));
+    }
+    let spelled = "^".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::Caret, spelled.len()));
+    }
+    let spelled = "'".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::Prime, spelled.len()));
+    }
+    let spelled = "+".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::Plus, spelled.len()));
+    }
+    let spelled = "-".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::Minus, spelled.len()));
+    }
+    let spelled = "*".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::Star, spelled.len()));
+    }
+    let spelled = "/".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::Slash, spelled.len()));
+    }
+    let spelled = "%".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::Percent, spelled.len()));
+    }
+    let spelled = ">".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::Greater, spelled.len()));
+    }
+    let spelled = "<".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::Less, spelled.len()));
+    }
+    let spelled = "=".as_bytes();
+    if spells_at(bytes, at, spelled) {
+        return Some((TokenKind::Equal, spelled.len()));
+    }
+    None
 }
 
 /// The next token's kind and length, with no kind for what is skipped.
@@ -898,9 +1095,7 @@ fn next_token(bytes: &[u8], at: usize, ends: &mut Ends) -> Result<(Option<TokenK
     }
     if byte_is_letter(first) || first == b'_' {
         let end = word_end_of(bytes, at);
-        let length = end.wrapping_sub(at);
-        /*@ proof { assert(bytes@.subrange(at as int, at + length) == bytes@.subrange(at as int, end as int)); } @*/
-        return Ok((Some(word_kind_of(bytes, at, end)), length));
+        return Ok((Some(word_kind_of(bytes, at, end)), end.wrapping_sub(at)));
     }
     if first == b'"' {
         return match first_place_of(bytes, next, b'"') {

@@ -28,3 +28,6 @@ pub mod value_side;
 pub use interpret::{Decided, Planned, Refusal, Transition};
 pub use one_move::{ActorRecords, Move, Moved, RefusedMove, StepOutcome, TransitionTable, step};
 pub use value_side::{StepError, ValueSide};
+
+// What the step over values gives, for a proof of what a question's text means beside it.
+/*@ pub use on_values::{compares, gives_number, is_truth, number_in, one_kind}; @*/

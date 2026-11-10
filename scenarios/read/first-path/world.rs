@@ -20,6 +20,7 @@ use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveTable, Serving};
 use temper_kernel::log::LOG_PREFIX;
+use temper_kernel::outcome::CallEnded;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, field};
 use temper_kernel::seal::{KeyMaterial, Nonce};
 use temper_kernel::{MachineError, Row};
@@ -343,8 +344,8 @@ impl Shell {
         Ok(())
     }
 
-    /// An ask came to nothing: it goes again as it was, until it has gone too often.
-    fn no_reply(&mut self, index: usize, now_ms: u64) -> Result<(), String> {
+    /// An ask came to nothing: it goes again as it was, until it has gone too often, and then the API hears how it ended.
+    fn no_reply(&mut self, index: usize, ended: CallEnded<'_>, now_ms: u64) -> Result<(), String> {
         self.out[index].tries += 1;
         if self.out[index].tries < ATTEMPTS {
             if let At::Asking { out, .. } = &mut self.out[index].at {
@@ -353,7 +354,7 @@ impl Shell {
             return Ok(());
         }
         if let At::Asking { asking, .. } = mem::replace(&mut self.out[index].at, At::Abandoned) {
-            let turn = self.api.heard(asking, None, now_ms);
+            let turn = self.api.heard(asking, ended, now_ms);
             self.settle(index, turn, now_ms)?;
         }
         Ok(())
@@ -387,6 +388,11 @@ impl Shell {
             At::Over(answer) => Some(answer),
             At::Asking { .. } | At::Abandoned => None,
         }
+    }
+
+    /// This exchange's next ask is of an actor of this name, and has not gone.
+    fn about_to_ask(&self, index: usize, actor: &str) -> bool {
+        matches!(&self.out[index].at, At::Asking { asking, out: false } if asking.actor.contains(actor))
     }
 
     fn is_going(&self, index: usize) -> bool {
@@ -470,7 +476,7 @@ impl Scenario for Shell {
             self.out[index].waited += 1;
             if self.out[index].waited >= MOST_TURNS_WAITING {
                 self.out[index].waited = 0;
-                if let Err(broken) = self.no_reply(index, self.clock_ms) {
+                if let Err(broken) = self.no_reply(index, CallEnded::MayHaveRun, self.clock_ms) {
                     self.broken = Some(broken);
                 }
             }
@@ -500,8 +506,8 @@ impl Scenario for Shell {
                 self.reply_came(actor, body, Some(reply), now_ms)?;
             }
             Event::NotAnswered { actor, body, .. } => {
-                if let Some(index) = self.waiting_on(actor, body) {
-                    self.no_reply(index, now_ms)?;
+                if let (Some(index), Some((_, ended))) = (self.waiting_on(actor, body), event.call_ended()) {
+                    self.no_reply(index, ended, now_ms)?;
                 }
             }
             Event::Finished { node, actor, .. } | Event::Restored { node, actor, .. } => {
@@ -686,6 +692,33 @@ impl World {
         Ok(())
     }
 
+    /// Every node's disk has no room left, for as long as a run lasts.
+    fn disks_fill(&mut self) -> Result<(), Stop> {
+        for node in self.up() {
+            self.sim.apply(Step::FillDisk(node, Some(0)), &mut self.shell)?;
+        }
+        Ok(())
+    }
+
+    /// One request to its answer, with every node's disk filling as it is about to ask an actor of this name.
+    pub fn http_with_disks_full_at(&mut self, request: &ApiRequest, actor: &str) -> Result<ApiAnswer, Stop> {
+        let now_ms = self.now_ms();
+        let index = self.shell.open(request, Expect::Anything, now_ms).map_err(Stop::Said)?;
+        for _ in 0..MOST_ROUNDS {
+            if self.shell.about_to_ask(index, actor) {
+                self.disks_fill()?;
+                self.run_out(&[index])?;
+                let answer = self.shell.answered(index).cloned();
+                return Ok(answer.ok_or("an exchange ended with no answer")?);
+            }
+            if !self.shell.is_going(index) {
+                return Err(format!("a request ended before it asked {actor}").into());
+            }
+            self.round()?;
+        }
+        Err("a request was still going after more turns than any takes".into())
+    }
+
     /// One turn of each exchange ready to go, in the order the seed picks, a holder dying as the seed likes.
     fn round(&mut self) -> Result<(), Stop> {
         let mut ready = self.shell.ready();
@@ -717,7 +750,9 @@ impl World {
                 self.sim.pass(LEASE_PASSED_MS, &up, &mut self.shell)?;
                 let now_ms = self.now_ms();
                 for index in self.shell.still_out() {
-                    self.shell.no_reply(index, now_ms).map_err(Stop::Said)?;
+                    self.shell
+                        .no_reply(index, CallEnded::MayHaveRun, now_ms)
+                        .map_err(Stop::Said)?;
                 }
             }
             self.round()?;

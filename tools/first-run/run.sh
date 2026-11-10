@@ -1,14 +1,15 @@
 #!/bin/bash
 # The real run: tools/first-run/run.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys> [what ends the last life]
-# From a checkout with temper-serve and temper-admission built. Bucket, admission and node are separate processes. Every
+# From a checkout with temper-serve, temper-admission and temper-seeds built. Bucket, admission and node are separate processes. Every
 # key is made here, for this run, and nothing prints one. The last life ends by kill -9, or by the command named, after
 # which it waits for the node to end by itself.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 base=$1 endpoint=$2 bucket=$3 bucket_keys=$4 ends_last_life=${5:-}
 built=${CARGO_TARGET_DIR:-$root/target}/debug
-# Admission's pinned tools, where a workspace keeps them, with the toolchain's own rustc and not what stands in for it.
-tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$PATH
+# Admission's pinned tools, where a workspace keeps them, with the toolchain's own rustc and not what stands in for it, and
+# the seed program built beside admission, which the lock pins by admission's own source tree.
+tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
 token="python3 -I $root/tools/first-run/token.py"
 spec=$root/docs/first-run/spec.qnt
 port=${FIRST_RUN_PORT:-18080}
@@ -33,13 +34,16 @@ $token sign "$keys/site.pem" k1 "$site" records subject-ann >"$keys/ann.token"
 $token sign "$keys/site.pem" k1 "$site" records subject-ann first-run-agent >"$keys/agent.token"
 $token sign "$keys/site.pem" k1 "$site" records subject-cara >"$keys/cara.token"
 $token sign "$keys/other.pem" k1 "$other" records subject-bea >"$keys/bea.token"
+"$root/tools/first-run/node-keys.sh" "$keys"
 umask 022
 
 # ---- the node, as its own process ----
 start_node() {
     "$built/temper-serve" --listen ":$port" --bucket-endpoint "$endpoint" --bucket "$bucket" \
         --bucket-keys "$bucket_keys" --node 1 --data "$base/data" --root-key "$keys/root" \
-        --platform-issuer "$keys/operator-issuer" --stores "$base/stores" "$@" >>"$base/out/node.log" 2>&1 &
+        --platform-issuer "$keys/operator-issuer" --messaging ":$((port + 1))" --node-authority "$keys/node-authority.pem" \
+        --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" --stores "$base/stores" "$@" \
+        >>"$base/out/node.log" 2>&1 &
     pid=$!
     echo "\$ temper-serve --listen :$port --bucket-endpoint $endpoint --bucket $bucket --data $base/data --stores $base/stores $*  # pid $pid"
 }

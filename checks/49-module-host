@@ -12,6 +12,8 @@
 # written in WebAssembly's text form, since the one build of modules from Rust (S-MODULE-03) is not there yet.
 # covers = ["S-MODULE-04", "S-MODULE-05", "S-MODULE-09"]
 # route = "runtime"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/module-host", "tools/module-compile", "crate:temper-ir", "crate:temper-kernel", "crate:temper-policy", "crate:temper-wasm", ".cargo"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT

@@ -5,6 +5,8 @@
 # hashed, a bundle's own hash included. The library that version also versions is pinned by its digest.
 # covers = ["S-IR-03"]
 # route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates/temper-ir", "crates/temper-quint", "version:verus"]
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 built="$(mktemp -d)"
@@ -42,7 +44,8 @@ exit 0
 //! - Once the IR's values or its `App` exist, they implement `Canonical`, so this proof reaches them.
 //! - The theorems state version 1 of every type that implements `Canonical`, in `pins_of_<type>`: its
 //!   form, what counts as a value and what `same` compares, with every field of a kind named. So a type
-//!   with no pin is refused here. A field a kind gains and its pin leaves out stops Verus reading the
+//!   with no pin is refused here, and a pin names the whole type, so `Box<Name>`'s says nothing of
+//!   `Box<GrantChange>`. A field a kind gains and its pin leaves out stops Verus reading the
 //!   theorems, which is exit 2 until a pin names it, and a field the encoder leaves out fails the proof.
 //!   A changed tag or field order fails it too, whatever `IR_VERSION` says.
 //! - What gets bytes reads back as a value, and that is a theorem, so bytes that no decoder takes can't come
@@ -264,11 +267,12 @@ fn prove(source: &Path, target: &Path) -> Result<Vec<String>, String> {
         }
     }
     for tokens in &every_token {
-        for impl_for in tokens.windows(3).filter(|w| w[0] == "Canonical" && w[1] == "for") {
-            let name = &impl_for[2];
-            if !THEOREMS.contains(&format!("fn pins_of_{name}(")) && !THEOREMS.contains(&format!("fn pins_of_{name}<")) {
+        for at in (2..tokens.len()).filter(|&at| tokens[at - 2] == "Canonical" && tokens[at - 1] == "for") {
+            let pin = pin_name(tokens, at);
+            if !THEOREMS.contains(&format!("fn {pin}(")) && !THEOREMS.contains(&format!("fn {pin}<")) {
                 broken.push(format!(
-                    "impl Canonical for {name} and no pins_of_{name} in the theorems, so nothing says what this version of it is"
+                    "impl Canonical for {} and no {pin} in the theorems, so nothing says what this version of it is",
+                    whole_type(tokens, at).join("")
                 ));
             }
         }
@@ -296,6 +300,30 @@ fn collect(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
     }
     files.sort();
     Ok(())
+}
+
+/// The tokens of the type an `impl Canonical for` names, from `at`, its first, up to its body.
+fn whole_type(tokens: &[String], at: usize) -> Vec<&str> {
+    tokens[at..]
+        .iter()
+        .map(String::as_str)
+        .take_while(|token| !matches!(*token, "{" | "where"))
+        .collect()
+}
+
+/// The pin a type needs. A generic impl, `impl<T: Canonical> Canonical for Vec<T>`, is pinned for every `T` by
+/// `pins_of_Vec<T: Canonical>`. Any other is pinned for the whole type it names, so `Box<GrantChange>` needs
+/// `pins_of_Box_GrantChange` and a pin of `Box<Name>` says nothing of it.
+fn pin_name(tokens: &[String], at: usize) -> String {
+    let generic = at >= 3 && tokens[at - 3] == ">";
+    let words: Vec<&str> = whole_type(tokens, at)
+        .into_iter()
+        .filter(|token| token.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+        .collect();
+    match (generic, words.first()) {
+        (true, Some(head)) => format!("pins_of_{head}"),
+        _ => format!("pins_of_{}", words.join("_")),
+    }
 }
 
 fn has_pair(tokens: &[String], first: &str, second: &str) -> bool {
@@ -699,11 +727,19 @@ pub mod encoding_theorems {
     {
     }
 
-    proof fn pins_of_Box()
+    proof fn pins_of_Box_Name()
         ensures
             forall|one: Box<Name>| #[trigger] one.encoded() == (*one).encoded(),
             forall|one: Box<Name>, levels: nat| #[trigger] one.is_value(levels) == (*one).is_value(levels),
             forall|one: Box<Name>, other: Box<Name>| #[trigger] one.same_as(&other) == (*one).same_as(&*other),
+    {
+    }
+
+    proof fn pins_of_Box_GrantChange()
+        ensures
+            forall|one: Box<GrantChange>| #[trigger] one.encoded() == (*one).encoded(),
+            forall|one: Box<GrantChange>, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && (*one).is_value((levels - 1) as nat)),
+            forall|one: Box<GrantChange>, other: Box<GrantChange>| #[trigger] one.same_as(&other) == (*one).same_as(&*other),
     {
     }
 

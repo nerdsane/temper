@@ -9,7 +9,8 @@
 //! `<timer>_wait`, `<module>_rows`, `<Record>Id` and `Do<Move>`. The skin writes the marked part of both, and the one loader
 //! takes both. A seeded walk of moves made from the first app's IR runs on both, the second with its names
 //! renamed, and every read, every write and every reply must match. The walk's values come from each key's type,
-//! under every cause. A fixture that declares no word of the library has no name left unrenamed, and each move of
+//! under every cause, a follow-on's move coming from the commit that left it by the machine's own path for its cause
+//! (`one-step/delivered.rs`). A fixture that declares no word of the library has no name left unrenamed, and each move of
 //! a type no parent owns must apply at least once, so a walk that does nothing can't pass.
 //!
 //! This also holds what the loader takes (no TLA+, TOML or CSDL), that the IR's kinds are the closed set, and that
@@ -23,7 +24,10 @@
 
 #[path = "../one-door/under_the_door.rs"]
 mod under_the_door;
+#[path = "../one-step/delivered.rs"]
+mod delivered;
 
+use delivered::{FixtureLog, deliver_follow_on};
 use under_the_door::under_the_door;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -38,7 +42,7 @@ use temper_ir::limits::Milliseconds;
 use temper_ir::schema::InputSource;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::commit::{
-    CommitCause, CommitKey, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving, fire_key,
+    CommitCause, CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor, Serving, fire_key,
 };
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
@@ -624,6 +628,24 @@ impl Txn for Rows<'_> {
 }
 
 /// This text with each word turned, the rest as it is.
+/// The walk's log, as a follow-on's delivery stores the commit that left it: beside the machine, so it crosses nothing
+/// the trace reads, as `armed_in_the_log` stores a fire's arming.
+impl FixtureLog for Rows<'_> {
+    fn next_position(&self) -> u64 {
+        u64::try_from(self.rows.keys().filter(|key| key.starts_with(LOG_PREFIX)).count()).unwrap_or(u64::MAX)
+    }
+
+    fn store(&mut self, commit: &CommitRecord) -> Result<(), MachineError> {
+        self.rows.insert(log_key(commit.position), commit.to_row()?);
+        Ok(())
+    }
+
+    fn commit_at(&self, position: u64) -> Result<CommitRecord, MachineError> {
+        let row = self.rows.get(&log_key(position));
+        CommitRecord::from_row(row.ok_or_else(|| MachineError(format!("no commit at {position}")))?)
+    }
+}
+
 fn word_by_word(text: &str, turn: &dyn Fn(&str) -> String) -> String {
     let mut out = String::new();
     let mut word = String::new();
@@ -814,6 +836,8 @@ fn armed_in_the_log(one: &MoveRequest, rows: &mut Rows<'_>) -> Result<MoveReques
         module_journal: Vec::new(),
     };
     let row = arming.to_row().map_err(|why| format!("{why:?}"))?;
+    // It stands in for the commit that armed it, so the next commit's reading its head is a read of what this log wrote.
+    rows.written.insert(log_key(armed_at));
     rows.rows.insert(log_key(armed_at), row);
     Ok(MoveRequest {
         key: fire_key(armed_at, &timer),
@@ -824,6 +848,8 @@ fn armed_in_the_log(one: &MoveRequest, rows: &mut Rows<'_>) -> Result<MoveReques
 /// One walk on the real machine. `turn` says a name the way the trace to compare with does.
 fn run_walk(app: &App, steps: &[Step], turn: &dyn Fn(&str) -> String) -> Result<Trace, String> {
     let mut machine = under_the_door(TransitionTable::new(app.clone()), serving());
+    // Another actor of the app, which sends the walk's messages.
+    let mut sender = under_the_door(TransitionTable::new(app.clone()), serving());
     let shown = |commit: &CommitRecord| show_commit(commit, turn);
     let mut rows = Rows {
         rows: BTreeMap::new(),
@@ -853,7 +879,9 @@ fn run_walk(app: &App, steps: &[Step], turn: &dyn Fn(&str) -> String) -> Result<
                 machine.on_timer(&timer, &mut rows).map(|()| MoveReply::Applied { position: 0 })
             }
             Cause::IntentDelivery | Cause::Message | Cause::ModuleAnswer | Cause::EffectAnswer => {
-                machine.run_move(&step.request, step.cause, &mut rows)
+                let machines = (&mut machine, &mut sender);
+                deliver_follow_on(machines, (app, &serving()), &step.request, step.cause, &mut rows)
+                    .map(|(reply, _)| reply)
             }
         };
         let said = match &reply {

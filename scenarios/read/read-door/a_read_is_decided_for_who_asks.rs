@@ -12,8 +12,12 @@
 //! other field, or another row, or who may read nothing the first require reads, is refused by policy, and hears
 //! nothing of what the guard would say. A guard's read that can't be decided ends the move as an engine error. A read
 //! and a statement that say how long a record has stood read the time as it is then.
+//!
+//! The machine is the one every node runs, over the app as admission stores it, and who is in which group is what the
+//! app's owner gave on its control actor's log, which each node hears and decides under.
 use std::collections::{BTreeMap, BTreeSet};
 
+use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Require, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, Context, Expr, UnaryOp};
 use temper_ir::kinds::policy::{
@@ -23,18 +27,19 @@ use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record, Stamp};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::POLICY_WORK;
+use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
-use temper_kernel::commit::{CommitRecord, MachineFrom, MoveReply, MoveRequest, MoveTable, RefusedFor, Serving};
+use temper_kernel::commit::{CommitRecord, MoveReply, MoveRequest, RefusedFor, Serving};
+use temper_kernel::control::GrantAsked;
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{FailureCode, ReadOutcome, ReadRequest};
-use temper_kernel::policy::{Authority, HeldGrant, PolicyDoor};
-use temper_policy::CedarDoor;
+use temper_kernel::platform::PlatformMachine;
+use temper_kernel::served::HeldBundle;
 use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
-use temper_step::TransitionTable;
 
 use crate::Ending;
+use crate::grants::{CONTROL, asked_until_answered, owner_gives};
 
 const BOOK: &str = "Book";
 const ENTRY: &str = "Entry";
@@ -74,8 +79,8 @@ const AUDITOR: &str = "auditor";
 const THE_PRICE: &str = "entry-price-canary";
 const THE_BOOK: &str = "book-1";
 /// What the kernel's one way of making a child's id makes of the book's id and a part.
-const ENTRY_SHOWN: &str = "6:book-1a";
-const ENTRY_HIDDEN: &str = "6:book-1b";
+const ENTRY_SHOWN: &str = "book-1.a";
+const ENTRY_HIDDEN: &str = "book-1.b";
 const ANN: &str = "ann";
 const BOB: &str = "bob";
 const BARB: &str = "barb";
@@ -97,6 +102,11 @@ const IN_BREAKERS: &str = "breakers";
 const IN_READERS: &str = "readers";
 const IN_PRICERS: &str = "pricers";
 const IN_FIRST_ROW: &str = "first_row";
+/// The app's first owner, who gives its grants.
+const OLGA: &str = "olga";
+/// The tenant and app this app is, as the kernel writes a name.
+const TENANT: u128 = 6;
+const APP: u128 = 61;
 
 fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this app is a name")
@@ -457,39 +467,41 @@ fn app() -> App {
     }
 }
 
-fn the_grants() -> Authority {
-    let grant = |holder: &str, of: &str| HeldGrant {
-        holder: id(holder),
-        gives: Grantable::Group(GroupRef(name(of))),
-    };
-    Authority::of(vec![
+/// What the app's owner gives on its control actor's log: each group this scenario names, to who is in it.
+fn the_grants() -> Vec<GrantAsked> {
+    let grant = |holder: &str, of: &str| GrantAsked::of(id(holder), Grantable::Group(GroupRef(name(of))));
+    vec![
         grant(BARB, IN_BARRED_GROUP),
         grant(ERIN, IN_BREAKERS),
         grant(READER, IN_READERS),
         grant(PRICER, IN_PRICERS),
         grant(FIRST_ROW_ONLY, IN_FIRST_ROW),
-    ])
+    ]
 }
 
-/// The app, as a node serves it.
-struct Served;
+/// The machine every node runs, for every platform log and every actor of every app it holds.
+type Node = PlatformMachine;
 
-impl MoveTable for Served {
-    fn table() -> TransitionTable {
-        TransitionTable::new(app())
-    }
-    fn serving() -> Serving {
-        Serving {
-            bundle: "bundle-of-books-under-a-door".to_owned(),
-            control_position: 1,
-        }
-    }
-    fn policy() -> Option<(Box<dyn PolicyDoor>, Authority)> {
-        Some((Box::new(CedarDoor::new(&app(), POLICY_WORK.value())), the_grants()))
-    }
+/// The name a node holds an actor of this app under, as the kernel writes it.
+fn actor_of(called: &str) -> String {
+    format!("t{TENANT:032x}-a{APP:032x}-{called}")
 }
 
-type Node = MachineFrom<Served>;
+/// The book's actor.
+fn the_book() -> String {
+    actor_of(THE_BOOK)
+}
+
+/// What every node is started with: this app's IR as admission stores it, under the bundle it serves.
+fn held() -> HeldBundle {
+    let depth = || DepthLeft::of(RECURSION);
+    let stored = value_to_ir_bytes(&app(), depth(), depth()).expect("this app has a stored form");
+    let serving = Serving {
+        bundle: "bundle-of-books-under-a-door".to_owned(),
+        control_position: 1,
+    };
+    HeldBundle::of_stored(stored.as_slice(), serving)
+}
 
 /// Each caller as the door finds it.
 fn caller(who: &str) -> Principal {
@@ -688,7 +700,7 @@ impl Scenario for Judge {
             peek(PEEKS[rng.choose(PEEKS.len())], entry, self.keys)
         };
         Some(Request {
-            actor: THE_BOOK.to_owned(),
+            actor: the_book(),
             body,
         })
     }
@@ -722,16 +734,25 @@ impl Scenario for Judge {
     }
 }
 
-/// One call, with no fault drawn, driven until it is answered.
+/// One call through a node's door, with no fault drawn, asked again with time passing until it is answered: a node
+/// decides nothing of this app until it has heard what its control actor's log holds of its grants.
 fn asked(sim: &mut Sim<Node>, judge: &mut Judge, body: &[u8]) -> Result<(), Failure> {
-    let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
-    let from = up.first().copied().unwrap_or(1);
-    sim.send(from, THE_BOOK, body, judge)?;
-    sim.drive(judge, |_| true, |_| false)?;
-    Ok(())
+    asked_until_answered(sim, judge, &the_book(), body)
 }
 
-fn script(sim: &mut Sim<Node>, judge: &mut Judge) -> Result<(), Failure> {
+/// The app's owner gives its grants, before anything else is asked.
+fn the_owner_gives_its_grants(sim: &mut Sim<Node>, judge: &mut Judge, seed: u64) -> Result<(), Failure> {
+    let gave = owner_gives(sim, judge, (&actor_of(CONTROL), &caller(OLGA)), the_grants())?;
+    gave.map_err(|message| Failure {
+        seed,
+        transition: sim.world().transition(),
+        message: format!("the app's owner gave its grants, and {message}"),
+        trace: sim.trace_hash(),
+    })
+}
+
+fn script(sim: &mut Sim<Node>, judge: &mut Judge, seed: u64) -> Result<(), Failure> {
+    the_owner_gives_its_grants(sim, judge, seed)?;
     asked(sim, judge, &a_move(OPEN, ANN, "open".to_owned(), vec![]))?;
     asked(sim, judge, &a_move(FILL, ANN, "fill".to_owned(), vec![]))?;
     // A read and a move that say how long a record has stood read the time as it is now, and not at its making.
@@ -780,7 +801,7 @@ fn fires_read_as_fires(sim: &mut Sim<Node>, judge: &mut Judge, seed: u64) -> Res
         let world = sim.world();
         let mut longest = Vec::new();
         for node in world.nodes() {
-            if let Ok(Some(rows)) = node.rows(THE_BOOK, LOG_PREFIX)
+            if let Ok(Some(rows)) = node.rows(&the_book(), LOG_PREFIX)
                 && rows.len() > longest.len()
             {
                 longest = rows;
@@ -812,11 +833,15 @@ fn fires_read_as_fires(sim: &mut Sim<Node>, judge: &mut Judge, seed: u64) -> Res
 
 pub fn run(seed: u64) -> Ending {
     let mut judge = Judge::default();
-    let mut sim = match Sim::<Node>::start(seed, Options::default(), &mut judge) {
+    let options = Options {
+        apps: vec![(actor_of("any"), held())],
+        ..Options::default()
+    };
+    let mut sim = match Sim::<Node>::start(seed, options, &mut judge) {
         Ok(sim) => sim,
         Err(failure) => return Ending::failed(failure.trace, failure.message),
     };
-    let went = script(&mut sim, &mut judge).and_then(|()| {
+    let went = script(&mut sim, &mut judge, seed).and_then(|()| {
         let (reads, peeks) = (judge.reads, judge.peeks);
         if reads < 12 || peeks < 14 {
             return Err(Failure {

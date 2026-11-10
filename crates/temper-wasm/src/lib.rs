@@ -15,6 +15,7 @@ pub mod values;
 
 use std::collections::BTreeMap;
 
+use temper_ir::hash::Hash;
 use temper_ir::kinds::App;
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{
@@ -233,7 +234,7 @@ impl ModuleHost {
         &self,
         app: &App,
         contract: &ModuleContract,
-        named: &[u8; 32],
+        named: &Hash,
         artefact: &[u8],
     ) -> Result<LoadedModule, LoadRefused> {
         let read = load_what_was_named(&self.engine, named, artefact).map_err(|not_loaded| match not_loaded {
@@ -320,7 +321,8 @@ impl LoadedModule {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedArtefact {
     pub module: Name,
-    pub named: [u8; 32],
+    /// A hash's bytes, as a scenario or a verdict spells them.
+    pub named: [u8; size_of::<Hash>()],
     pub bytes: Vec<u8>,
 }
 
@@ -334,7 +336,9 @@ pub struct AppModulesRefused {
 /// Every module of one app a node runs, each loaded from what a verdict named, reached only through that app's handle. A
 /// module the app's contracts declare with no artefact, or with one that does not load, leaves the app with none (C-15).
 pub struct AppModules {
-    loaded: BTreeMap<Name, (ModuleContract, LoadedModule)>,
+    /// The app's contracts as its bundle declares them, copied whole and never changed here (S-EVOLVE-08).
+    contracts: Vec<ModuleContract>,
+    loaded: BTreeMap<Name, LoadedModule>,
 }
 
 impl Scoped for AppModules {
@@ -352,17 +356,26 @@ impl AppModules {
             let artefact = artefacts.iter().find(|one| one.module == contract.name);
             let artefact = artefact.ok_or_else(|| refused(LoadRefused::NotWhatWasNamed))?;
             let module = host
-                .load(app, contract, &artefact.named, &artefact.bytes)
+                .load(app, contract, &Hash(artefact.named), &artefact.bytes)
                 .map_err(refused)?;
-            loaded.insert(contract.name.clone(), (contract.clone(), module));
+            loaded.insert(contract.name.clone(), module);
         }
-        Ok(Self { loaded })
+        Ok(Self {
+            contracts: app.module_contracts.clone(),
+            loaded,
+        })
+    }
+
+    /// Whether this app declares no module.
+    pub fn is_empty(&self) -> bool {
+        self.loaded.is_empty()
     }
 
     /// One call of this module on what its asking commit stored, and what it ran. Its inputs are gathered here, so a call
     /// that can't start from them is refused by name and nothing runs (S-MODULE-04).
     pub fn run(&self, module: &Name, stored: &Value) -> (ModuleEnded, Count) {
-        let Some((contract, loaded)) = self.loaded.get(module) else {
+        let contract = self.contracts.iter().find(|contract| contract.name == *module);
+        let (Some(contract), Some(loaded)) = (contract, self.loaded.get(module)) else {
             return (ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0));
         };
         let inputs = match DeclaredInputs::of_stored(contract, stored) {

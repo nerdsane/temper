@@ -5,6 +5,8 @@
 # part of it for every push, which no agent can yet reach through a real node, since a node runs no outside effect.
 # covers = ["S-DOOR-10"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-ir", "crate:temper-kernel", "crate:temper-io", "crate:temper-egress", ".cargo"]
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 built="$(mktemp -d)"
@@ -137,7 +139,14 @@ fn doors() -> Vec<Door> {
     vec![
         endpoint("api", "api.declared.example"),
         endpoint("other", "other.declared.example"),
-        Door::KeyHandle(KeyHandle::in_header(name("in_header"), api(), "x-token", "Bearer ")),
+        key(
+            "in_header",
+            KeyPlace::HeaderOf {
+                destination: api(),
+                header: "x-token".into(),
+                prefix: "Bearer ".into(),
+            },
+        ),
         key(
             "as_password",
             KeyPlace::BasicPasswordOf {

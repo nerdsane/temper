@@ -4,12 +4,14 @@
 //! The listing once ran on a runtime of its own. A connection it opened was driven only while a listing ran,
 //! so the node's next call that took that connection from the shared pool never heard back, and a start probe
 //! or a renewal ran out its deadline and stopped the node, which ends the process.
+mod common;
+
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use temperd_execution::actor::{Actor, Ctx};
 use temperd_loopback::{BUCKET, Store};
-use temperd_runtime::node::{Asked, Node, NodeSettings};
+use temperd_runtime::node::{Asked, Node, NodeMessaging, NodeSettings};
 use temperd_s3::PlainSettings;
 use tokio::sync::oneshot;
 
@@ -20,7 +22,7 @@ impl Actor for Echo {
     async fn activate(_: &(), _: &mut Ctx) -> Result<Self, String> {
         Ok(Self)
     }
-    async fn handle(&mut self, message: Vec<u8>, _: &mut Ctx) -> Result<Vec<u8>, String> {
+    async fn handle(&mut self, _: &(), message: Vec<u8>, _: &mut Ctx) -> Result<Vec<u8>, String> {
         Ok(message)
     }
 }
@@ -33,6 +35,7 @@ fn listings_beside_a_starting_node_leave_its_bucket_calls_answered() {
     let store = Store::default();
     let server = std::thread::spawn(move || store.serve_blocking(listener, stopped));
     let root = std::env::temp_dir().join(format!("node-listing-{}", std::process::id()));
+    let tls = common::Authority::new().node();
     let node = Arc::new(
         Node::<Echo>::start(
             NodeSettings {
@@ -46,6 +49,12 @@ fn listings_beside_a_starting_node_leave_its_bucket_calls_answered() {
                     secret_key: "local".into(),
                 },
                 scan_ms: 1_000,
+                messaging: NodeMessaging {
+                    listen: "127.0.0.1:0".to_owned(),
+                    authority: tls.authority,
+                    certificate: tls.certificate,
+                    key: tls.key,
+                },
             },
             (),
         )

@@ -119,21 +119,46 @@ const HOST: &[Rule] = &[
     NoTests,
     NoWorld(&[]),
     ListedReach(&[
+        "temper_egress::door::Outcome",
+        "temper_egress::effects::DoorCall",
+        "temper_egress::effects::DoorCalling",
+        "temper_egress::effects::attempt_heard",
+        "temper_egress::effects::status_heard",
+        "temperd_execution::FirePace",
         "temperd_execution::actor",
         "temperd_messaging::NeverRan",
         "temperd_messaging::SendError",
+        "temperd_ownership::Activation",
+        "temperd_ownership::Lease",
+        "temperd_ownership::Process",
         "temperd_ownership::actor_prefix",
+        "temperd_ownership::seam::LeaseState",
         "temperd_ownership::Now",
+        "temperd_storage::db::Page",
+        "temperd_storage::failure::FailureKind$",
+        "temperd_storage::failure::FailureKind::DiskRefused",
+        "temperd_storage::failure::FailureKind::FileUnreadable",
+        "temperd_storage::failure::FailureKind::Other",
     ]),
     NoSuppression,
     NoPanic,
 ];
 /// The serving program: it decides nothing, goes out through the I/O crate, and runs a node by what the runtime's
-/// own node part offers a program, on plain settings.
+/// own node part offers a program, on plain settings. Its vault carries out only what a committed platform move
+/// journaled, through egress's one client, and a failure from the runtime's node part is mapped, never read.
 const SERVE: &[Rule] = &[
     NoTests,
-    NoWorld(&[IO_FAILURE_KIND]),
-    ListedReach(&[IO_CRATE, "temperd_runtime::node", "temperd_s3::PlainSettings"]),
+    NoWorld(&[IO_FAILURE_KIND, "std::io::error::Error"]),
+    ListedReach(&[
+        IO_CRATE,
+        "temper_egress::client::Client",
+        "temper_egress::client::target::ParseRefused",
+        "temper_egress::door",
+        "temper_egress::effects",
+        "temper_egress::vault",
+        "temperd_runtime::node",
+        "temperd_s3::PlainSettings",
+    ]),
     NoSuppression,
     NoPanic,
 ];

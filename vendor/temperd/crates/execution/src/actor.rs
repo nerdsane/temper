@@ -3,7 +3,9 @@
 //! Bytes go in and bytes come out. The typed `Handler<M>` API goes on top of this later.
 use crate::{FirePace, Firing, MessageId, Outgoing, TimerChange};
 use std::{
+    any::Any,
     collections::BTreeMap,
+    fmt,
     future::Future,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     task::Waker,
@@ -16,14 +18,31 @@ use temperd_storage::{
 
 type Result<T = ()> = std::result::Result<T, String>;
 
+/// A value whoever runs the node provides, which every context on that node can reach. This
+/// layer does not look inside it.
+pub type Shared = Arc<dyn Any + Send + Sync>;
+
+/// What this node's release can run. Messaging asks before any claim or handler, so its refusal proves that nothing ran. An
+/// address and a body are opaque to the layers below, so the code that knows their format answers.
+pub trait Release: fmt::Debug + Send + Sync {
+    /// This node runs the actor at this address.
+    fn runs(&self, actor: &str) -> bool;
+    /// This node has a handler for this message, at this address. It reads the message's name and nothing else.
+    fn knows(&self, actor: &str, body: &[u8]) -> bool;
+    /// The actor type at this address, as a lease lists it.
+    fn type_of<'a>(&self, actor: &'a str) -> &'a str;
+    /// Every actor type this node runs, for its lease.
+    fn types(&self) -> Vec<String>;
+}
+
 /// An actor's code. An instance belongs to one activation of the actor on this node.
 pub trait Actor: Send + Sized + 'static {
     /// What a node's program starts this actor's code with, for every activation of it on that
     /// node. The runtime holds it and never reads it, and it lasts as long as the program does.
     type Given: Default + Send + Sync + 'static;
     /// Build the instance from what its node was given and from saved state. The `Ctx` here
-    /// refuses writes, so a rebuild leaves state as it was, and a hook must cope with tables that
-    /// do not exist yet.
+    /// refuses writes and sends, so a rebuild leaves state as it was, and a hook must cope with
+    /// tables that do not exist yet.
     fn activate(given: &Self::Given, ctx: &mut Ctx) -> impl Future<Output = Result<Self>> + Send;
     /// What this instance says of how its start went, for whoever runs the node, once
     /// `activate` has made it. The runtime carries it and never reads it.
@@ -69,6 +88,12 @@ pub trait Actor: Send + Sized + 'static {
             let _ = (given, ctx, timer);
             Ok(())
         }
+    }
+    /// What a node with this shared value can run. None says nothing, and the node takes every message.
+    #[must_use]
+    fn release(shared: &Shared) -> Option<Arc<dyn Release>> {
+        let _ = shared;
+        None
     }
 }
 
@@ -154,6 +179,8 @@ pub struct Ctx {
     /// The epoch this node holds the actor under.
     epoch: u64,
     slot: Arc<Slot>,
+    now_ms: u64,
+    shared: Shared,
     board: Arc<NodeBoard>,
     sends: Vec<Outgoing>,
     read_only: bool,
@@ -172,12 +199,16 @@ impl Ctx {
         actor: String,
         epoch: u64,
         slot: Arc<Slot>,
+        now_ms: u64,
+        shared: Shared,
         board: Arc<NodeBoard>,
     ) -> Self {
         Self {
             actor,
             epoch,
             slot,
+            now_ms,
+            shared,
             board,
             sends: vec![],
             read_only: false,
@@ -188,11 +219,20 @@ impl Ctx {
     }
     /// For an activation hook, which may read and nothing else.
     #[must_use]
-    pub const fn hook(actor: String, epoch: u64, slot: Arc<Slot>, board: Arc<NodeBoard>) -> Self {
+    pub const fn hook(
+        actor: String,
+        epoch: u64,
+        slot: Arc<Slot>,
+        now_ms: u64,
+        shared: Shared,
+        board: Arc<NodeBoard>,
+    ) -> Self {
         Self {
             actor,
             epoch,
             slot,
+            now_ms,
+            shared,
             board,
             sends: vec![],
             read_only: true,
@@ -208,6 +248,17 @@ impl Ctx {
     #[must_use]
     pub const fn epoch(&self) -> u64 {
         self.epoch
+    }
+    /// The wall clock when this run started, in milliseconds since 1970. It stays the same for
+    /// the whole run, and a simulated run reproduces it.
+    #[must_use]
+    pub const fn now_ms(&self) -> u64 {
+        self.now_ms
+    }
+    /// The value whoever runs this node provided.
+    #[must_use]
+    pub const fn shared(&self) -> &Shared {
+        &self.shared
     }
     /// What this life of the node keeps for its actors' code.
     #[must_use]
@@ -293,12 +344,23 @@ impl Ctx {
         self.change.take()
     }
     /// Send a message to another actor. It leaves with this handler's changes, or not at all.
-    pub fn send(&mut self, to: impl Into<String>, id: MessageId, body: Vec<u8>) {
-        self.sends.push(Outgoing {
+    /// A read-only context refuses, because a hook has no changes for it to leave with.
+    pub fn send(&mut self, to: impl Into<String>, id: MessageId, body: Vec<u8>) -> Result {
+        self.send_outgoing(Outgoing {
             to: to.into(),
             id,
             body,
-        });
+            limit_ms: None,
+            kept: None,
+        })
+    }
+    /// `send`, for a message with a limit or a kept value.
+    pub fn send_outgoing(&mut self, message: Outgoing) -> Result {
+        if self.read_only {
+            return Err("this context is read-only".into());
+        }
+        self.sends.push(message);
+        Ok(())
     }
     /// The messages this handler sent, for the executor.
     #[must_use]

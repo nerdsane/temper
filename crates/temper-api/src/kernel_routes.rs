@@ -37,7 +37,7 @@ impl KernelRoute {
     }
 }
 
-use crate::described::BUDGET_HEADER;
+use crate::described::ASKED_MS_HEADER;
 pub use crate::described::{VAULT_EXPECTED_HEADER, VAULT_USER_HEADER};
 use crate::query::CHECK_ONLY;
 
@@ -110,7 +110,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: true,
         body: RouteBody::Bytes,
         options: &[CHECK_ONLY],
-        headers: &[BUDGET_HEADER],
+        headers: &[ASKED_MS_HEADER],
         outcomes: &[
             "bundle",
             "admission_running",
@@ -200,7 +200,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         method: GET,
         path: "/apps/{app}/$sheet",
         operation: "read_sheet",
-        principal: "anyone of the app's tenant, who reads what the app publishes; its owner reads all of it",
+        principal: "anyone of the app's tenant reads what it publishes; its owners and its approver read all of it",
         takes_key: false,
         body: RouteBody::Nothing,
         options: &[],
