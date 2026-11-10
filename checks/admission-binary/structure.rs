@@ -112,6 +112,15 @@ const MACHINE_ALLOWED: [&str; 13] = [
     "std::thread",
     "std::thread::functions::spawn",
 ];
+/// Which parts of the machine a function of the I/O crate that admission reaches may name, and whether it may:
+/// following a link to the file it names may, and the near misses, reading where a link points, a file's metadata and
+/// a link's own, still may not.
+const MACHINE_CASES: [(&str, &str, bool); 4] = [
+    ("find_on_path", "std::fs::canonicalize", true),
+    ("find_on_path", "std::fs::read_link", false),
+    ("find_on_path", "std::fs::metadata", false),
+    ("find_on_path", "std::fs::symlink_metadata", false),
+];
 /// The only function that reads a variable, and the only variable it may read.
 const READS_THE_PATH: &str = "find_on_path";
 const THE_PATH: &str = "\"PATH\"";
@@ -519,6 +528,11 @@ fn no_serve_group(root: &Path) -> Result<Vec<String>> {
 // ---- S-VERIFY-07 ----
 
 fn no_modes(built: &Path) -> Result<Vec<String>> {
+    for (function, name, may) in MACHINE_CASES {
+        if may_name_of_the_machine(function, name) != may {
+            return Err(format!("temper_io::{function} may name {name}: {}, and it may: {may}", !may));
+        }
+    }
     let root = workspace()?.root;
     let graph = Graph::read(&root)?;
     let core = core_crates(&root)?;
@@ -622,8 +636,7 @@ fn what_io_reaches(root: &Path, built: &Path) -> Result<Vec<String>> {
             if !["std", "core", "alloc", "temper_ir"].contains(&krate) {
                 broken.push(format!("temper_io::{function} names {name}, a crate this can't read"));
             }
-            let at_once_may = function == "at_once" && AT_ONCE_MAY_NAME.contains(&name.as_str());
-            if is_machine(name) && !MACHINE_ALLOWED.contains(&name.as_str()) && !at_once_may {
+            if !may_name_of_the_machine(&function, name) {
                 broken.push(format!("temper_io::{function}, which admission reaches, names {name}"));
             }
             if name == "std::env::var_os" && function != READS_THE_PATH {
@@ -642,6 +655,13 @@ fn what_io_reaches(root: &Path, built: &Path) -> Result<Vec<String>> {
         return Err("the I/O crate's dump does not hold what admission reads, so this read the wrong thing".to_string());
     }
     Ok(broken)
+}
+
+/// Whether a function of the I/O crate that admission reaches may name this: anything but the machine, what
+/// `MACHINE_ALLOWED` names of it, and for `at_once` alone what `AT_ONCE_MAY_NAME` names.
+fn may_name_of_the_machine(function: &str, name: &str) -> bool {
+    let at_once_may = function == "at_once" && AT_ONCE_MAY_NAME.contains(&name);
+    !is_machine(name) || MACHINE_ALLOWED.contains(&name) || at_once_may
 }
 
 /// The determinism linter over the admission crate, as `temper-v2 determinism` runs it over the core. It
