@@ -109,7 +109,7 @@ fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>) -> LastStep {
         Ok(lines) => lines,
         Err(why) => {
             return LastStep {
-                refused: Some(why),
+                refused: Some(why.to_string()),
                 ..LastStep::not_run()
             };
         }
@@ -139,7 +139,7 @@ fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>) -> LastStep {
             }
         }
         Err(why) => LastStep {
-            refused: Some(why),
+            refused: Some(why.to_string()),
             bounds,
             whole: false,
         },

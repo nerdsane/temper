@@ -27,8 +27,7 @@ use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::pointers::{Asked as AskedOfActor, NodeFacts, NodeWork, OpenWork, Pointers, Standing};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
 use temper_io::listen::{Reading, take_requests};
-use temper_io::shared::Shared;
-use temper_io::{ExitCode, IoFailure, arguments, failed, files_in, read_text, say};
+use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::{Hash, bundle_hash, bytes_of_hex, sha256};
@@ -86,6 +85,17 @@ impl WillNotServe {
             Self::ModuleHost => String::from("the module host did not start"),
             Self::Listener(failure) => format!("the listener: {} ({})", failure.doing, failure.kind),
         }
+    }
+}
+
+/// Why the node did not start or run, while it was doing this: the kind of failure the system said, as it came, and
+/// nothing else of it.
+fn node_failed(doing: &'static str) -> impl Fn(std::io::Error) -> WillNotServe {
+    move |failure| {
+        WillNotServe::Node(IoFailure {
+            doing,
+            kind: failure.kind(),
+        })
     }
 }
 
@@ -720,15 +730,12 @@ struct ShellDraws {
     seed: KeyBytes,
     node: u64,
     boot: u64,
-    count: Shared<u64>,
+    count: AtomicU64,
 }
 
 impl Draws for ShellDraws {
     fn draw(&self) -> u64 {
-        let count = self.count.with(|count| {
-            *count = count.saturating_add(1);
-            *count
-        });
+        let count = self.count.fetch_add(1, Ordering::Relaxed).saturating_add(1);
         let mut framed = b"vault".to_vec();
         framed.extend_from_slice(&self.seed);
         framed.extend_from_slice(&self.node.to_be_bytes());
@@ -762,7 +769,7 @@ fn vault_of(
         seed,
         node,
         boot,
-        count: Shared::new(0),
+        count: AtomicU64::new(0),
     };
     let client = Client::on_this_host(trusted);
     let vault = Vault::new(client, store, table, draw)
@@ -862,8 +869,7 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>) -> Result<(), WillNot
             }
         }
     })
-    .map_err(failed("keeping its pointers"))
-    .map_err(WillNotServe::Node)
+    .map_err(node_failed("keeping its pointers"))
 }
 
 /// A cluster's first start: what the node asks its log when it boots, which records the issuer the operator named if
@@ -939,8 +945,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         },
         given,
     )
-    .map_err(failed("starting the node"))
-    .map_err(WillNotServe::Node)?;
+    .map_err(node_failed("starting the node"))?;
     keep_the_pointers(&node)?;
     let boot = Node::<Hosted<PlatformMachine>>::now_ms();
     // The authorities every https call of this node trusts, read once (decision 143, item 12).
@@ -1032,7 +1037,6 @@ mod outside {
     use temper_egress::effects::{DoorCall, DoorCalling};
     use temper_host::Hosted;
     use temper_host::node_task::{AskFailed, Asking, NodeSeam, NodeWork, Running, Waiting};
-    use temper_io::failed;
     use temper_ir::hash::sha256;
     use temper_ir::kinds::door::Door;
     use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
@@ -1045,7 +1049,7 @@ mod outside {
     use temper_wasm::{AppModules, DeadlineClock};
     use temperd_runtime::node::{Asked, Confirmed, Node, on_a_thread, run_here};
 
-    use super::WillNotServe;
+    use super::{WillNotServe, node_failed};
 
     type ThisNode = Node<Hosted<PlatformMachine>>;
 
@@ -1230,7 +1234,6 @@ mod outside {
                 app.work.turn(turn);
             }
         })
-        .map_err(failed("running off its handlers"))
-        .map_err(WillNotServe::Node)
+        .map_err(node_failed("running off its handlers"))
     }
 }

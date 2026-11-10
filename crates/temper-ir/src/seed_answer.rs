@@ -9,7 +9,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::encoding::{Canonical, from_ir_bytes, value_to_ir_bytes};
-use crate::errors::InputError;
+use crate::errors::SeedStepError;
 use crate::hash::{bytes_of_hex, hex_of};
 use crate::kinds::App;
 use crate::limits::{DepthLeft, RECURSION, SEEDS_AT_ADMISSION};
@@ -127,9 +127,9 @@ impl SeedAnswer {
 
     /// What the seed program handed back, read through the IR's one decoder. Anything left over, a part that does not
     /// read, or lists of runs or faults that do not pair up, is no answer.
-    pub fn decoded(line: &str) -> Result<Self, String> {
-        let bytes = bytes_of_hex(line.trim()).ok_or("the answer is not hex")?;
-        let said = |why: InputError| format!("{why:?}");
+    pub fn decoded(line: &str) -> Result<Self, SeedStepError> {
+        let bytes = bytes_of_hex(line.trim()).ok_or(SeedStepError::AnswerNotHex)?;
+        let said = SeedStepError::AnswerPart;
         let depth = || DepthLeft::of(RECURSION);
         let (bundle, at) = Text::decode(&bytes, 0, depth()).map_err(said)?;
         let (seeds, at) = Vec::<u64>::decode(&bytes, at, depth()).map_err(said)?;
@@ -140,12 +140,12 @@ impl SeedAnswer {
         let (kinds, at) = Vec::<Text>::decode(&bytes, at, depth()).map_err(said)?;
         let (times, at) = Vec::<u64>::decode(&bytes, at, depth()).map_err(said)?;
         if at != bytes.len() {
-            return Err("bytes past the end of the answer".to_string());
+            return Err(SeedStepError::AnswerPastItsEnd);
         }
         let runs = seeds.len();
         let paired = [traces.len(), commits.len(), failed_at.len(), failed_why.len()];
         if paired.iter().any(|count| *count != runs) || kinds.len() != times.len() {
-            return Err("its lists of runs or of faults do not pair up".to_string());
+            return Err(SeedStepError::AnswerUnpaired);
         }
         let mut answer = SeedAnswer {
             bundle: bundle.as_str().to_string(),
@@ -160,7 +160,7 @@ impl SeedAnswer {
             let failed = match failed {
                 (Some(at), Some(why)) => Some((at, why.as_str().to_string())),
                 (None, None) => None,
-                (Some(_), None) | (None, Some(_)) => return Err(format!("seed {seed} failed only in part")),
+                (Some(_), None) | (None, Some(_)) => return Err(SeedStepError::FailedInPart { seed }),
             };
             answer.runs.push(SeedRun {
                 seed,
@@ -177,35 +177,34 @@ impl SeedAnswer {
     /// Why this answer refuses the bundle with this hash, or `None` if it admits it: it must be of this bundle and of
     /// every seed of the set, in order, with each passing, and its runs must have reached each kind of fault listed, and
     /// for an app that makes an outside call, an outside call failing too.
-    pub fn refusal(&self, bundle: &str, calls_out: bool) -> Option<String> {
+    pub fn refusal(&self, bundle: &str, calls_out: bool) -> Option<SeedStepError> {
         if self.bundle != bundle {
-            return Some(format!(
-                "the seed program answered of bundle {}, not this one",
-                self.bundle
-            ));
+            return Some(SeedStepError::OtherBundle {
+                answered: self.bundle.clone(),
+            });
         }
         let seeds: Vec<u64> = self.runs.iter().map(|run| run.seed).collect();
         let set = seed_set();
         if seeds != set {
-            return Some(format!("the seed program ran seeds {seeds:?}, not the set {set:?}"));
+            return Some(SeedStepError::OtherSeeds { ran: seeds, set });
         }
         if let Some(run) = self.runs.iter().find(|run| run.failed.is_some()) {
             let (transition, why) = run.failed.clone().unwrap_or_default();
-            return Some(format!(
-                "seed {} failed at transition {transition}, trace {}: {why}; replay it with temper-seeds --seed {}",
-                run.seed, run.trace, run.seed
-            ));
+            return Some(SeedStepError::SeedFailed {
+                seed: run.seed,
+                transition,
+                trace: run.trace.clone(),
+                why,
+            });
         }
         let calling_out = FAULTS_TO_REACH_CALLING_OUT.iter().filter(|_| calls_out);
-        for (fault, kind) in FAULTS_TO_REACH.iter().chain(calling_out) {
+        for &(fault, kind) in FAULTS_TO_REACH.iter().chain(calling_out) {
             let reached = self
                 .landed
                 .iter()
-                .any(|(name, times)| name.as_str() == *kind && *times > 0);
+                .any(|(name, times)| name.as_str() == kind && *times > 0);
             if !reached {
-                return Some(format!(
-                    "the seed set's runs reached no {kind}, {fault}, so they say nothing of that fault"
-                ));
+                return Some(SeedStepError::FaultNotReached { kind, fault });
             }
         }
         None
@@ -225,15 +224,18 @@ impl SeedInput {
     }
 
     /// The bundle's hash and its app, read back, or why they do not read.
-    pub fn read(text: &str) -> Result<(String, App), String> {
+    pub fn read(text: &str) -> Result<(String, App), SeedStepError> {
         let mut lines = text.lines();
-        let bundle = lines.next().filter(|hash| !hash.is_empty()).ok_or("no bundle hash")?;
-        let hex = lines.next().ok_or("no app")?;
+        let bundle = lines
+            .next()
+            .filter(|hash| !hash.is_empty())
+            .ok_or(SeedStepError::InputNoHash)?;
+        let hex = lines.next().ok_or(SeedStepError::InputNoApp)?;
         if lines.next().is_some() {
-            return Err("more than a hash and an app".to_string());
+            return Err(SeedStepError::InputPastTheApp);
         }
-        let bytes = bytes_of_hex(hex).ok_or("the app is not hex")?;
-        let app = from_ir_bytes::<App>(&bytes, DepthLeft::of(RECURSION)).map_err(|why| format!("{why:?}"))?;
+        let bytes = bytes_of_hex(hex).ok_or(SeedStepError::InputAppNotHex)?;
+        let app = from_ir_bytes::<App>(&bytes, DepthLeft::of(RECURSION)).map_err(SeedStepError::InputApp)?;
         Ok((bundle.to_string(), app))
     }
 }
