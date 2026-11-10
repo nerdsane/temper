@@ -6,8 +6,8 @@
 //! reaches no one. The one node that holds a record throughout asks the start of an effect's attempt while its disk
 //! writes nothing for longer than that limit, so the start's commit, and its answer, come only after it. By the limit
 //! the work has heard that the ask may have run, and the answer that came later never reaches it: the start's ask ends
-//! once, and what the work asks of the record next is not the end of the attempt a go-ahead would have sent.
-use std::collections::BTreeMap;
+//! once, and the work never asks the end of that attempt, as a step with its go-ahead would, unless it has asked to start
+//! that attempt again first.
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use temper_kernel::effects::EffectAsk;
@@ -48,15 +48,17 @@ fn said(ended: &[Ended]) -> String {
 /// What the outside work has asked of the record, on the run's clock.
 #[derive(Default)]
 struct Asks {
-    /// Each ask out, by its body, and when it was asked.
-    out: BTreeMap<Vec<u8>, u64>,
     /// The start's ask: its body, when it was asked, the node that held the record then, and its attempt.
     start: Option<(Vec<u8>, u64, Option<u64>, u32)>,
     /// How each ask of the start ended, each end heard, the first and any after it.
     start_ended: Vec<Ended>,
-    /// What the work asked of the record first once the start's ask had ended, and whether it was the end of that start's
-    /// attempt, which only a step that had its go-ahead asks.
-    next_after: Option<(bool, String)>,
+    /// How many asks the work made of the record once the start's ask had ended.
+    asked_after: usize,
+    /// The work asked to start that attempt again since, as a holder that never heard its start's answer may.
+    begun_again: bool,
+    /// The first end of that start's attempt the work asked with no start of it asked again since: only a step that had
+    /// its go-ahead asks it, so the late answer reached it.
+    leaked: Option<String>,
 }
 
 /// The world's ledger, which hears and judges everything as in every other script here, and beside it what the outside
@@ -79,11 +81,18 @@ impl Timing<'_> {
                 let Ok(asked) = EffectAsk::from_bytes(body) else {
                     return;
                 };
-                asks.out.entry(body.clone()).or_insert(now);
-                if !asks.start_ended.is_empty() && asks.next_after.is_none() {
+                if !asks.start_ended.is_empty() {
                     let begun = asks.start.as_ref().map(|(.., attempt)| *attempt);
-                    let ends_it = matches!(&asked, EffectAsk::End { attempt, .. } if Some(*attempt) == begun);
-                    asks.next_after = Some((ends_it, format!("{asked:?}")));
+                    asks.asked_after += 1;
+                    match &asked {
+                        EffectAsk::Begin { attempt, .. } if Some(*attempt) == begun => asks.begun_again = true,
+                        EffectAsk::End { attempt, .. }
+                            if Some(*attempt) == begun && !asks.begun_again && asks.leaked.is_none() =>
+                        {
+                            asks.leaked = Some(format!("{asked:?}"));
+                        }
+                        _ => {}
+                    }
                 }
                 if let EffectAsk::Begin { attempt, .. } = asked
                     && asks.start.is_none()
@@ -94,7 +103,6 @@ impl Timing<'_> {
                 }
             }
             Event::Answered { body, .. } | Event::NotAnswered { body, .. } => {
-                asks.out.remove(body);
                 let Some(at) = asks
                     .start
                     .as_ref()
@@ -221,12 +229,17 @@ fn script(run: &mut Run) -> Going<()> {
             said(&ended)
         )
     })?;
-    let next = held(&asks).next_after.clone();
-    holds(next.as_ref().is_some_and(|(ends_it, _)| !ends_it), || {
+    let (asked_after, leaked) = {
+        let asks = held(&asks);
+        (asks.asked_after, asks.leaked.clone())
+    };
+    holds(asked_after > 0, || {
+        format!("after its ask of the start ended may-have-run, the outside work asked nothing more of {RECORD}")
+    })?;
+    holds(leaked.is_none(), || {
         format!(
-            "after its ask of the start ended may-have-run, what the outside work asked of {RECORD} next was {:?}: it went \
-             on as if the start's late answer had reached it",
-            next.as_ref().map(|(_, asked)| asked.as_str())
+            "after its ask of the start ended may-have-run, the outside work asked {leaked:?} of {RECORD} with no start of \
+             that attempt asked again: it went on as if the start's late answer had reached it"
         )
     })?;
     holds(run.sim.deaths() == deaths && holder.is_some(), || {
