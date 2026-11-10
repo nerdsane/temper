@@ -24,9 +24,16 @@ use wasmtime::component::{Component, Val};
 use crate::imports::DOOR_CALL;
 use crate::values::label_of;
 
-const REQUEST_FIELDS: [&str; 5] = ["destination", "method", "path", "headers", "body"];
-const ANSWER_FIELDS: [&str; 2] = ["status", "body"];
-const REPLY_CASES: [&str; 4] = ["answered", "failed", "refused", "unknown"];
+const DESTINATION: &str = "destination";
+const METHOD: &str = "method";
+const PATH: &str = "path";
+const HEADERS: &str = "headers";
+const BODY: &str = "body";
+const STATUS: &str = "status";
+const ANSWERED: &str = "answered";
+const FAILED: &str = "failed";
+const REFUSED: &str = "refused";
+const UNKNOWN: &str = "unknown";
 
 /// The method's label, as the door's function's variant has it.
 fn method_label(method: DoorMethod) -> String {
@@ -76,10 +83,10 @@ fn is_string_pairs(ty: &Type) -> bool {
 
 fn is_request(ty: &Type, destinations: &[String]) -> bool {
     let methods: Vec<String> = DoorMethod::ALL.into_iter().map(method_label).collect();
-    is_record(ty, &REQUEST_FIELDS, |at, field| match at {
-        0 => is_named_cases(field, destinations),
-        1 => is_named_cases(field, &methods),
-        3 => is_string_pairs(field),
+    is_record(ty, &[DESTINATION, METHOD, PATH, HEADERS, BODY], |name, field| match name {
+        DESTINATION => is_named_cases(field, destinations),
+        METHOD => is_named_cases(field, &methods),
+        HEADERS => is_string_pairs(field),
         _ => matches!(field, Type::String),
     })
 }
@@ -91,17 +98,17 @@ fn is_reply(ty: &Type) -> bool {
     let mut cases = variant.cases();
     let mut next = || cases.next();
     let answered = next().is_some_and(|case| {
-        case.name == REPLY_CASES[0]
+        case.name == ANSWERED
             && case.ty.as_ref().is_some_and(|answer| {
-                is_record(answer, &ANSWER_FIELDS, |at, field| match at {
-                    0 => matches!(field, Type::U64),
+                is_record(answer, &[STATUS, BODY], |name, field| match name {
+                    STATUS => matches!(field, Type::U64),
                     _ => matches!(field, Type::String),
                 })
             })
     });
-    let failed = next().is_some_and(|case| case.name == REPLY_CASES[1] && matches!(case.ty, Some(Type::U64)));
-    let refused = next().is_some_and(|case| case.name == REPLY_CASES[2] && case.ty.is_none());
-    let unknown = next().is_some_and(|case| case.name == REPLY_CASES[3] && case.ty.is_none());
+    let failed = next().is_some_and(|case| case.name == FAILED && matches!(case.ty, Some(Type::U64)));
+    let refused = next().is_some_and(|case| case.name == REFUSED && case.ty.is_none());
+    let unknown = next().is_some_and(|case| case.name == UNKNOWN && case.ty.is_none());
     answered && failed && refused && unknown && next().is_none()
 }
 
@@ -154,15 +161,15 @@ pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
         return None;
     };
     let field = |name: &str| fields.iter().find(|(held, _)| held == name).map(|(_, value)| value);
-    let Val::Variant(destination, None) = field(REQUEST_FIELDS[0])? else {
+    let Val::Variant(destination, None) = field(DESTINATION)? else {
         return None;
     };
     let destination = destinations.iter().find(|one| label_of(one) == *destination)?.clone();
-    let Val::Variant(method, None) = field(REQUEST_FIELDS[1])? else {
+    let Val::Variant(method, None) = field(METHOD)? else {
         return None;
     };
     let method = DoorMethod::ALL.into_iter().find(|one| method_label(*one) == *method)?;
-    let Val::List(pairs) = field(REQUEST_FIELDS[3])? else {
+    let Val::List(pairs) = field(HEADERS)? else {
         return None;
     };
     let mut headers = Vec::new();
@@ -178,25 +185,25 @@ pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
     Some(DoorRequest {
         destination,
         method,
-        path: text_of(field(REQUEST_FIELDS[2])?)?,
+        path: text_of(field(PATH)?)?,
         headers,
-        body: text_of(field(REQUEST_FIELDS[4])?)?,
+        body: text_of(field(BODY)?)?,
     })
 }
 
 /// What the module is handed, as its variant says it.
 pub fn reply_to_val(reply: &DoorReply) -> Val {
-    let case = |at: usize, payload: Option<Val>| Val::Variant(REPLY_CASES[at].to_owned(), payload.map(Box::new));
+    let case = |name: &str, payload: Option<Val>| Val::Variant(name.to_owned(), payload.map(Box::new));
     match reply {
         DoorReply::Answered { status, body } => case(
-            0,
+            ANSWERED,
             Some(Val::Record(vec![
-                (ANSWER_FIELDS[0].to_owned(), Val::U64(u64::from(*status))),
-                (ANSWER_FIELDS[1].to_owned(), Val::String(body.clone())),
+                (STATUS.to_owned(), Val::U64(u64::from(*status))),
+                (BODY.to_owned(), Val::String(body.clone())),
             ])),
         ),
-        DoorReply::Failed { status } => case(1, Some(Val::U64(u64::from(*status)))),
-        DoorReply::Refused => case(2, None),
-        DoorReply::Unknown => case(3, None),
+        DoorReply::Failed { status } => case(FAILED, Some(Val::U64(u64::from(*status)))),
+        DoorReply::Refused => case(REFUSED, None),
+        DoorReply::Unknown => case(UNKNOWN, None),
     }
 }

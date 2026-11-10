@@ -235,14 +235,14 @@ fn door_call<'a>(
 /// `MODULE_DEADLINE_TICK`, since this crate reads no clock. A simulated node has none and stops by instructions alone.
 #[derive(Clone)]
 pub struct DeadlineClock {
-    engines: [Engine; 2],
+    engine: Engine,
+    calling: Engine,
 }
 
 impl DeadlineClock {
     pub fn tick(&self) {
-        for engine in &self.engines {
-            engine.increment_epoch();
-        }
+        self.engine.increment_epoch();
+        self.calling.increment_epoch();
     }
 }
 
@@ -292,7 +292,8 @@ impl ModuleHost {
     /// What a node's `main` ticks.
     pub fn deadline_clock(&self) -> DeadlineClock {
         DeadlineClock {
-            engines: [self.engine.clone(), self.calling.clone()],
+            engine: self.engine.clone(),
+            calling: self.calling.clone(),
         }
     }
 
