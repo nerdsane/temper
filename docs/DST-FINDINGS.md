@@ -1067,3 +1067,11 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
 - **Fixed:** 8488b837, on main at 14b6cb57. The start and grants turns read the cluster's clock until ebd168ea1, which hands them their node's, as `Node::now_ms` is on a real node: red at 9e9fa2a67, `a_node_asks_its_grants_again_by_its_own_clock` seeds 0 to 3, a node that asked its grants again after the wait passed on the cluster's clock and before it did on its own.
 
+
+## 127. A scenario dropped what its random runs found
+
+- **Scenario:** `corrupted_disk_keeps_answered_writes`, through `known_failing_facts_still_fail`, seed 0 at 95df8e98.
+- **Found at:** the DST audit (dst-fix-judges), reading `at_random`'s `let (sim, _) = run_seed(..)`.
+- **Wrong:** the scenario's half at random runs up to 16 seeds of disk damage and crashes until the damage lands. It threw away each run's failure and asked only that the damage landed. So whatever such a run broke went unsaid, and only the scripted half's failure was recorded. With the failures kept, seed 0 at 95df8e98 failed at random, at transition 621, on the trace check: "stage is broken: file 3 of Hold { holder: Holder { node: 2, boot: 2 }, actor: …-c, epoch: 2 } was built holding commit 9, and its pages hold Some(8)". That is the known-failing fact itself, a damaged database's file reaching the bucket with what its owner never committed, caught earlier than the harness's audit catches it. On main at 546d413f, seeds 0 to 23 failed only in the scripted half, all on "TXID 4's rows hash to 81efd7d14ddddc62, and its owner's to Some(8cd708bc9078b615) at commit 3". No random run failed there.
+- **Where:** the scenario, `scenarios/host/conformance/corrupted_disk_keeps_answered_writes.rs`. The runtime's own fault behind it is still the known-failing fact in `scenarios/host/conformance/KNOWN-FAILING.md`.
+- **Fixed:** this push. A random run's failure is the scenario's ending. `KNOWN_FAILING`'s `fails_with` holds each way a fact is recorded to fail, and today that is one way for this fact. `known_failing_facts_still_fail` takes any listed way and no other, with a new red where the audit is taken out.

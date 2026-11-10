@@ -169,8 +169,9 @@ pub struct KnownFailing {
     pub seed: u64,
     /// It fails whatever the seed, so a change to the schedule cannot change that it does.
     pub every_seed: bool,
-    /// Part of the failure's message.
-    pub fails_with: &'static str,
+    /// Each way its failure is known to go, by a part of the failure's message. A fact may fail at more than one
+    /// place in a run, and each is recorded where it was seen.
+    pub fails_with: &'static [&'static str],
     pub description: &'static str,
 }
 
@@ -181,7 +182,7 @@ pub const KNOWN_FAILING: &[KnownFailing] = &[
         fact: "a way to tell that every node has adopted a change or can no longer reply",
         seed: 0,
         every_seed: true,
-        fails_with: "ran a message before its timers",
+        fails_with: &["ran a message before its timers"],
         description: "no such signal exists, and a node whose lease ran out on every other clock answers if it runs a message before its next look at its timers",
     },
     KnownFailing {
@@ -190,7 +191,7 @@ pub const KNOWN_FAILING: &[KnownFailing] = &[
         fact: "every answered write is in every later restore, on a disk that returns what no one wrote",
         seed: 0,
         every_seed: true,
-        fails_with: "rows hash to",
+        fails_with: &["rows hash to"],
         description: "a byte changed in a node's database file goes unnoticed, and the next snapshot carries it to the bucket, holding what its owner never committed",
     },
     KnownFailing {
@@ -199,7 +200,7 @@ pub const KNOWN_FAILING: &[KnownFailing] = &[
         fact: "a lost-ownership signal",
         seed: 0,
         every_seed: true,
-        fails_with: "heard nothing",
+        fails_with: &["heard nothing"],
         description: "the release runtime tells whoever runs a node only of handed-off actors, stops and failed replies, so a holder replaced while idle hears nothing",
     },
     KnownFailing {
@@ -208,7 +209,7 @@ pub const KNOWN_FAILING: &[KnownFailing] = &[
         fact: "a start hook that can store the first snapshot, recheck ownership and read the app's pointer",
         seed: 0,
         every_seed: true,
-        fails_with: "could not store",
+        fails_with: &["could not store"],
         description: "the only hook is activation, whose context refuses writes and has no way to reach ownership or another actor",
     },
 ];
