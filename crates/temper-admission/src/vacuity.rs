@@ -115,7 +115,8 @@ pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools) -> Result<Vec<Strin
             finished.code
         ));
     }
-    let answer = SeedAnswer::read(&finished.output).map_err(|why| format!("the seed program gave no answer: {why}"))?;
+    let first = finished.output.lines().next().unwrap_or_default();
+    let answer = SeedAnswer::decoded(first).map_err(|why| format!("the seed program gave no answer: {why}"))?;
     if let Some(why) = answer.refusal(&hash, any_call) {
         return Err(why);
     }

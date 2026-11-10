@@ -1226,13 +1226,43 @@ impl<A: SimActor> Cluster<A> {
     pub fn first_page(&self, prefix: &str) -> Response {
         self.bucket.list_page(prefix, None)
     }
+    /// The actor a key's `actors/<segment>` names: the segment read back as `actor_segment` wrote it, or for a
+    /// shortened one, which names it only by a digest, the name its owner record holds: the record being written, if
+    /// this is its write, or else the bucket's.
+    #[must_use]
+    pub fn actor_in_key(&self, prefix: &str, written: Option<&[u8]>) -> Option<String> {
+        let segment = prefix.strip_prefix("actors/")?;
+        if temperd_ownership::is_shortened(segment) {
+            let key = format!("{prefix}/owner.json");
+            let stored = || {
+                self.bucket
+                    .under(&key)
+                    .find(|(at, _)| *at == key)
+                    .map(|(_, bytes)| bytes)
+            };
+            return temperd_ownership::named_in(segment, written.or_else(stored)?);
+        }
+        let mut bytes = vec![];
+        let mut rest = segment.bytes();
+        while let Some(byte) = rest.next() {
+            if byte == b'%' {
+                let (high, low) = (char::from(rest.next()?), char::from(rest.next()?));
+                bytes.push(u8::try_from(high.to_digit(16)? * 16 + low.to_digit(16)?).ok()?);
+            } else {
+                bytes.push(byte);
+            }
+        }
+        String::from_utf8(bytes).ok()
+    }
     /// The actors whose names start with this, that the bucket has an owner record for.
     #[must_use]
     pub fn actors_under(&self, start: &str) -> Vec<String> {
         let start = actor_prefix(start);
-        let keys = self.bucket.under(&start).map(|(key, _)| key);
-        let names = keys.filter_map(|key| key.strip_prefix("actors/")?.strip_suffix("/owner.json"));
-        names.map(str::to_owned).collect()
+        let records = self.bucket.under(&start).filter_map(|(key, bytes)| {
+            let segment = key.strip_prefix("actors/")?.strip_suffix("/owner.json")?;
+            temperd_ownership::named_in(segment, bytes)
+        });
+        records.collect()
     }
     /// Every row this life of the node has on its board.
     #[must_use]

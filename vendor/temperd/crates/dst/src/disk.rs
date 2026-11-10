@@ -28,7 +28,12 @@ impl LocalFiles for SimFiles {
             Err(temperd_simdisk::NAME_TOO_LONG.into())
         }
     }
+    /// A path a real disk refuses is refused here before anything is spent, as the OS refuses it
+    /// before it touches a file: `remove_dir_all` hears `ENAMETOOLONG`, which is no `NotFound`.
     fn remove_all(&self, path: &str) -> Result<(), Failure> {
+        if !temperd_simdisk::takes_name(path) {
+            return Err(temperd_simdisk::NAME_TOO_LONG.into());
+        }
         if !self.0.spend_write() {
             return Err("the disk failed".into());
         }
