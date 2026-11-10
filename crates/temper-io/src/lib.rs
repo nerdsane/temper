@@ -124,13 +124,18 @@ pub fn write_durably(path: &str, text: &str) -> Result<(), IoFailure> {
         .map_err(failed(doing))
 }
 
-/// Where the search path finds a program, as a shell would look for it. The search path is the one
-/// variable admission reads, and only so that what it finds can be compared with the lock (S-VERIFY-07).
-pub fn find_on_path(program: &str) -> Option<String> {
+/// Where the search path finds a program, as a shell would look for it: the directory it is in, and its path. The
+/// search path is the one variable admission reads, and only so that what it finds can be compared with the lock
+/// (S-VERIFY-07).
+pub fn find_on_path(program: &str) -> Option<(String, String)> {
     let path = env::var_os("PATH")?;
-    let found = env::split_paths(&path).map(|directory| directory.join(program));
-    let mut found = found.filter(|file| file.is_file());
-    found.next().map(|file| file.to_string_lossy().into_owned())
+    let found = env::split_paths(&path).map(|directory| (directory.join(program), directory));
+    let mut found = found.filter(|(file, _)| file.is_file());
+    let (file, directory) = found.next()?;
+    Some((
+        directory.to_string_lossy().into_owned(),
+        file.to_string_lossy().into_owned(),
+    ))
 }
 
 /// The paths of the files in a directory, sorted, so that a listing means one order.
