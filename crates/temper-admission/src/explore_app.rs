@@ -45,7 +45,9 @@ use temper_ir::kinds::action::{Action, OutcomePaths, Sources};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::{Rule, RuleForm};
-use temper_ir::limits::{Bytes, DepthLeft, RECURSION, WORKING_A_SEARCH_KEEPS, WORKING_SHARDS};
+use temper_ir::limits::{
+    Bytes, DepthLeft, MOVE_KEY_ROOM, PART_BYTES_ROOM, RECURSION, WORKING_A_SEARCH_KEEPS, WORKING_SHARDS,
+};
 use temper_ir::schema::{InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 
@@ -614,7 +616,9 @@ impl<T: Writes> Part<T> {
     fn plain_bytes(&self) -> &[u8] {
         self.held.plain.get_or_init(|| {
             let mut bytes = Vec::new();
+            with_room(&mut bytes, part_bytes_room());
             self.held.value.put(&mut bytes);
+            bytes.shrink_to_fit();
             bytes
         })
     }
@@ -1280,9 +1284,9 @@ pub struct AppOnTheStep {
     met: Met,
     /// What each move came to, by what the step reads of it (`run_step`), in shards so that workers rarely wait.
     runs: Vec<Shared<ByBytes<Ran>>>,
-    /// What each move came to on records met before, by those records' number and the move (`run_step`). A records
-    /// part's number goes with its bytes and no others, so what the step said of a move on them it says again.
-    runs_on: Vec<Shared<ByBytes<Ran>>>,
+    /// What each try of a move came to, its source's refusal included, by the records' number and the move (`run`): a
+    /// search tries the same moves on the same records far more often than it meets new ones.
+    tries: Vec<Shared<ByBytes<Ran>>>,
     table: TransitionTable,
     facts: AppFacts<Pick>,
     principal: Principal,
@@ -1406,7 +1410,7 @@ impl AppOnTheStep {
             read_rules: facts.rules.iter().map(|_| Shared::default()).collect(),
             offered: Shared::new(None),
             runs: (0..working_shards()).map(|_| Shared::default()).collect(),
-            runs_on: (0..working_shards()).map(|_| Shared::default()).collect(),
+            tries: (0..working_shards()).map(|_| Shared::default()).collect(),
             after_records: (0..working_shards()).map(|_| Shared::default()).collect(),
             after_pending: (0..working_shards()).map(|_| Shared::default()).collect(),
             met: Met::default(),
@@ -1503,22 +1507,38 @@ impl AppOnTheStep {
             .is_some_and(|declared| self.source_refuses(state, declared, record))
     }
 
-    /// The one step, on the records of the move's actor.
+    /// The one step, on the records of the move's actor, for the action at this place. What a try came to depends only
+    /// on the records, which their part's number says, and on the move, so it is kept under those.
     fn run(
         &self,
         state: &AppState,
-        action: &Name,
+        place: Option<usize>,
         record: &OpaqueId,
         input: &BTreeMap<Name, Value>,
         cause: Cause,
     ) -> Ran {
-        let Some(declared) = self.app().action(action) else {
+        let Some(place) = place else {
+            return Ran::Refused;
+        };
+        let Some(declared) = self.app().actions.get(place) else {
             return Ran::Refused;
         };
         if self.source_refuses(state, declared, record) {
             return Ran::Refused;
         }
-        self.run_step(state, action, record, input, cause)
+        let mut key = Vec::new();
+        with_room(&mut key, move_key_room());
+        key.push(cause_tag(cause));
+        key.extend_from_slice(&state.records.number(&self.met).to_le_bytes());
+        key.extend_from_slice(&u64::try_from(place).unwrap_or(u64::MAX).to_le_bytes());
+        put_id(record, &mut key);
+        put_fields(input, &mut key);
+        if let Some(ran) = kept_under(&self.tries, &key) {
+            return ran;
+        }
+        let ran = self.run_step(state, &declared.name, record, input, cause);
+        keep_under(&self.tries, &key, ran.clone(), working_kept());
+        ran
     }
 
     /// What the step says of this move. The step reads the move and the records of its own actor and nothing else, and
@@ -1535,15 +1555,6 @@ impl AppOnTheStep {
         let Some(declared) = self.app().action(action) else {
             return Ran::Refused;
         };
-        let mut quick = Vec::new();
-        quick.push(cause_tag(cause));
-        quick.extend_from_slice(&state.records.number(&self.met).to_le_bytes());
-        put_name(action, &mut quick);
-        put_id(record, &mut quick);
-        put_fields(input, &mut quick);
-        if let Some(ran) = kept_under(&self.runs_on, &quick) {
-            return ran;
-        }
         let actor = self.actor_of(&declared.record, record);
         let mut key = Vec::new();
         with_room(&mut key, state.records.plain_bytes().len());
@@ -1563,12 +1574,10 @@ impl AppOnTheStep {
             }
         }
         if let Some(ran) = kept_under(&self.runs, &key) {
-            keep_under(&self.runs_on, &quick, ran.clone(), working_kept());
             return ran;
         }
         let ran = self.run_fresh(state, declared, action, record, input, cause);
         keep_under(&self.runs, &key, ran.clone(), working_kept());
-        keep_under(&self.runs_on, &quick, ran.clone(), working_kept());
         ran
     }
 
@@ -1855,11 +1864,9 @@ impl AppOnTheStep {
         push_queued(next, lane, back, Delivered::Nothing);
     }
 
-    fn mark(&self, taken: &mut Taken, action: &Name, applied: bool) {
-        if let Some(place) = self.app().actions.iter().position(|declared| declared.name == *action) {
-            let branch = place.saturating_mul(2).saturating_add(usize::from(!applied));
-            taken.mark(branch);
-        }
+    /// The place of the action with this name among the app's, if it has one.
+    fn place_of(&self, action: &Name) -> Option<usize> {
+        self.app().actions.iter().position(|declared| declared.name == *action)
     }
 
     fn action_place(&self, action: &Name) -> usize {
@@ -2084,27 +2091,28 @@ impl ExploreStep for AppOnTheStep {
         // What ran and what it was: a request runs on what is there, and a delivery, a fire and an answer only if what
         // it delivers is still pending.
         let (acted, ran) = match one_move {
-            AppMove::Request { action, record, input } => (
-                Some(action),
-                Some(self.run(state, action, record, input, Cause::Request)),
-            ),
+            AppMove::Request { action, record, input } => {
+                let place = self.place_of(action);
+                (Some(place), Some(self.run(state, place, record, input, Cause::Request)))
+            }
             AppMove::Deliver { lane, row } => {
                 if !state.lanes.get(lane).is_some_and(|rows| rows.contains(row)) {
                     return None;
                 }
+                let place = self.place_of(&row.action);
                 (
-                    Some(&row.action),
-                    Some(self.run(state, &row.action, &row.record, &row.input, row.cause)),
+                    Some(place),
+                    Some(self.run(state, place, &row.record, &row.input, row.cause)),
                 )
             }
             AppMove::Fire { actor, row } => {
                 if state.timers.get(&(actor.clone(), row.timer.clone())) != Some(row) {
                     return None;
                 }
-                let fires = &self.app().timer(&row.timer)?.fires;
+                let place = self.place_of(&self.app().timer(&row.timer)?.fires);
                 (
-                    Some(fires),
-                    Some(self.run(state, fires, &row.record, &row.input, Cause::TimerFire)),
+                    Some(place),
+                    Some(self.run(state, place, &row.record, &row.input, Cause::TimerFire)),
                 )
             }
             AppMove::Answer { row, path, input } => {
@@ -2112,16 +2120,19 @@ impl ExploreStep for AppOnTheStep {
                     return None;
                 }
                 match path {
-                    Some(path) => (Some(path), Some(self.run(state, path, &row.record, input, row.cause))),
+                    Some(path) => {
+                        let place = self.place_of(path);
+                        (Some(place), Some(self.run(state, place, &row.record, input, row.cause)))
+                    }
                     None => (None, None),
                 }
             }
         };
         match (&ran, acted) {
-            (Some(Ran::Applied(_)), Some(action)) => self.mark(taken, action, true),
-            (Some(Ran::BrokeRule(_)), Some(action)) => self.mark(taken, action, false),
-            (Some(Ran::Refused), Some(action)) => {
-                self.mark(taken, action, false);
+            (Some(Ran::Applied(_)), Some(place)) => mark_at(taken, place, true),
+            (Some(Ran::BrokeRule(_)), Some(place)) => mark_at(taken, place, false),
+            (Some(Ran::Refused), Some(place)) => {
+                mark_at(taken, place, false);
                 match one_move {
                     // A refused request changes nothing, and most moves a search tries are that.
                     AppMove::Request { .. } => return None,
@@ -2323,6 +2334,24 @@ fn put_count(count: usize, out: &mut Vec<u8>) {
 }
 
 /// Room for this many bytes, if there is any: a list with none still grows as it is written.
+/// The room a move's key starts with (`MOVE_KEY_ROOM`).
+fn move_key_room() -> usize {
+    usize::try_from(MOVE_KEY_ROOM.value().0).unwrap_or(0)
+}
+
+/// The room a part's bytes start with (`PART_BYTES_ROOM`).
+fn part_bytes_room() -> usize {
+    usize::try_from(PART_BYTES_ROOM.value().0).unwrap_or(0)
+}
+
+/// Marks the branch of the action at this place: applied, or refused. A move of no action marks none.
+fn mark_at(taken: &mut Taken, place: Option<usize>, applied: bool) {
+    if let Some(place) = place {
+        let branch = place.saturating_mul(2).saturating_add(usize::from(!applied));
+        taken.mark(branch);
+    }
+}
+
 fn with_room(out: &mut Vec<u8>, bytes: usize) {
     if out.try_reserve(bytes).is_err() {
         out.shrink_to_fit();
@@ -2339,7 +2368,7 @@ fn put_name(name: &Name, out: &mut Vec<u8>) {
 }
 
 fn put_id(id: &OpaqueId, out: &mut Vec<u8>) {
-    put_piece(id.as_str().as_bytes(), out);
+    put_piece(id.as_bytes(), out);
 }
 
 fn put_optional_name(name: Option<&Name>, out: &mut Vec<u8>) {
