@@ -24,7 +24,7 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::limits::POLICY_WORK;
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
-use temper_kernel::commit::{CommitRecord, MoveReply, MoveRequest, RefusedFor, Serving};
+use temper_kernel::commit::{CommitRecord, DoorOfNothing, MoveReply, MoveRequest, RefusedFor, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::policy::{DecidedBy, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest};
 use temper_policy::CedarDoor;
@@ -352,7 +352,7 @@ impl PolicyDoor for Witness {
         self.0.part_readable(request)
     }
     /// The real engine's, which writes nothing, so nothing here needs keeping.
-    fn of_nothing(&self) -> &dyn PolicyDoor {
+    fn of_nothing(&self) -> DoorOfNothing<'_> {
         self.0.of_nothing()
     }
 }

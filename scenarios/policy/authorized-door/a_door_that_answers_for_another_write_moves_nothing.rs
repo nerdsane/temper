@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use temper_ir::kinds::principal::CallerKind::Person;
 use temper_ir::limits::POLICY_WORK;
 use temper_ir::values::OpaqueId;
-use temper_kernel::commit::{CommitRecord, MachineFrom, MoveReply, MoveTable, RefusedFor, Serving};
+use temper_kernel::commit::{CommitRecord, DoorOfNothing, MachineFrom, MoveReply, MoveTable, RefusedFor, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::policy::{
     Authority, DecidedBy, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
@@ -70,7 +70,7 @@ impl PolicyDoor for AnswersElsewhere {
         self.0.part_readable(request)
     }
     /// The real engine's, which writes nothing, so nothing here needs keeping.
-    fn of_nothing(&self) -> &dyn PolicyDoor {
+    fn of_nothing(&self) -> DoorOfNothing<'_> {
         self.0.of_nothing()
     }
 }
