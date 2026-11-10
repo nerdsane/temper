@@ -617,7 +617,7 @@ fn explorer_against_the_key(app: App, lines: &[quint::Line], broken: &mut Vec<St
         let one = AppMove::Request {
             action: name(&line.action),
             record: id.clone(),
-            input,
+            input: std::sync::Arc::new(input),
         };
         let before = state.record(&record, &id).cloned();
         let after = match replay(&stepper, &instance, &state, std::slice::from_ref(&one)) {
