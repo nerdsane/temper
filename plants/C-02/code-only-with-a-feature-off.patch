@@ -3,7 +3,7 @@ why: every feature is on under the linter, so this function is out there and in 
 The map in it decides by hash order, unread.
 
 diff --git a/crates/temper-sim/Cargo.toml b/crates/temper-sim/Cargo.toml
-index 359828691..66575b4ff 100644
+index 47c52aaf9..57db7b80d 100644
 --- a/crates/temper-sim/Cargo.toml
 +++ b/crates/temper-sim/Cargo.toml
 @@ -10,6 +10,9 @@ publish.workspace = true
@@ -14,10 +14,10 @@ index 359828691..66575b4ff 100644
 +audit = []
 +
  [dependencies]
- temper-check = { path = "../temper-check" }
  temper-egress = { path = "../temper-egress" }
+ temper-io = { path = "../temper-io" }
 diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
-index 9bb63ca47..afbcfe0a8 100644
+index 8b075a55d..faf4f6c01 100644
 --- a/crates/temper-sim/src/lib.rs
 +++ b/crates/temper-sim/src/lib.rs
 @@ -13,6 +13,11 @@
