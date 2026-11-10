@@ -40,11 +40,7 @@ impl Found {
         ModuleBuilder {
             tools: ModuleToolPaths {
                 verus_macros: self.macros.clone(),
-                ..ModuleToolPaths::beside(
-                    (&directory_of(&self.verus), &self.verus),
-                    (&directory_of(&self.rustc), &self.rustc),
-                    &self.module_compile,
-                )
+                ..ModuleToolPaths::beside(&self.verus, &self.rustc, &self.module_compile)
             },
             store: format!("{}/stores/{store}", self.built),
             artefacts: format!("{}/artefacts/{store}", self.built),
@@ -127,9 +123,4 @@ pub fn app_files(guard: &str, rule: &str, constraints: &str, more: &str, source:
             text: source.to_string(),
         },
     ]
-}
-
-/// The directory a tool's file is in.
-fn directory_of(file: &str) -> String {
-    std::path::Path::new(file).parent().map(|directory| directory.to_string_lossy().into_owned()).unwrap_or_default()
 }

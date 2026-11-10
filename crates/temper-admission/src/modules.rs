@@ -1002,23 +1002,27 @@ pub struct ModuleToolPaths {
 }
 
 impl ModuleToolPaths {
-    /// The paths of the tools beside these, each given with the directory the lock found it in: Verus's macro, driver
-    /// and solver beside it, and the toolchain's libraries beside rustc's `bin`.
-    pub fn beside(
-        (verus_directory, verus): (&str, &str),
-        (rustc_directory, rustc): (&str, &str),
-        module_compile: &str,
-    ) -> Self {
+    /// The paths of the tools beside these: Verus's macro, driver and solver in its directory, and the toolchain's
+    /// libraries beside rustc's `bin`.
+    pub fn beside(verus: &str, rustc: &str, module_compile: &str) -> Self {
+        let (verus_directory, rustc_directory) = (directory_of(verus), directory_of(rustc));
         Self {
             verus: verus.to_string(),
             rustc: rustc.to_string(),
-            verus_macros: macros_beside(verus_directory),
+            verus_macros: macros_beside(&verus_directory),
             rust_verify: format!("{verus_directory}/rust_verify"),
             verus_z3: format!("{verus_directory}/z3"),
             toolchain_libraries: format!("{rustc_directory}/../lib"),
             module_compile: module_compile.to_string(),
         }
     }
+}
+
+/// The directory a tool's file is in, `.` for a bare name: what runs beside the tool is there.
+fn directory_of(file: &str) -> String {
+    let directory = std::path::Path::new(file).parent();
+    let named = directory.filter(|directory| !directory.as_os_str().is_empty());
+    named.map_or_else(|| ".".to_string(), |directory| directory.to_string_lossy().into_owned())
 }
 
 /// The macro in the directory of a Verus.
