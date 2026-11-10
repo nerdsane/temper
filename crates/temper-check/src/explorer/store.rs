@@ -402,25 +402,11 @@ impl StateStore {
 pub(super) fn same_bytes(one: &[u8], other: &[u8]) -> bool /*@ named same @*/
 /*@ ensures same ==> one@ == other@, @*/
 {
-    if one.len() != other.len() {
-        return false;
-    }
-    for at in 0..one.len()
-    /*@
-        invariant
-            one@.len() == other@.len(),
-            forall|earlier: int| 0 <= earlier < at ==> one@[earlier] == other@[earlier],
-    @*/
-    {
-        let (Some(ours), Some(theirs)) = (one.get(at), other.get(at)) else {
-            return false;
-        };
-        if *ours != *theirs {
-            return false;
-        }
-    }
-    /*@ proof { assert(one@ =~= other@); } @*/
-    true
+    // A slice's own equality compares many bytes at a time, where a loop here read one: a search compares every state it
+    // meets again in full.
+    let same = <[u8] as PartialEq>::eq(one, other);
+    /*@ proof { if same { assert(one@ =~= other@); } } @*/
+    same
 }
 
 /// What a store tags its states with: a hash, and where it goes in the table.

@@ -548,6 +548,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `OpaqueId::child` in `crates/temper-ir/src/values.rs`, `crates/temper-kernel/src/claims.rs`, and the routes in `crates/temper-api`.
 - **Fixed:** this push. The step writes `<parent>.<own>` and refuses a part with a dot; the door names a record's actor by its type's parents, and an id that can't stand in a name by its digest; a conflict asks the claiming actor which of its records holds the slot, under that actor's read door.
 
+## 107. Calls nested inside the parser's limit ran it out of its stack at opt-level 0
+
+- **Scenario:** none. `checks/49-quint-parser` built at opt-level 0, which aborted on a stack overflow among its hostile inputs. Its own deep inputs reach it: `f(` and `and(` nested 64 deep, as far as `RECURSION` lets a call nest, each needed 3 MiB on a 2 MiB thread.
+- **Found at:** f9b634f6, the temperd merge, where `ws-run` built the check at opt-level 0 (exit 134). On main's tree at db498bde, built at opt-level 0, `checks/49-quint-parser` aborts the same way (exit 134, `thread '<unknown>' has overflowed its stack`), and the same 24 deep inputs overflow there, none at opt-level 1, where the gate builds the check.
+- **Wrong:** `RECURSION` is sized for a 2 MiB stack at up to 16 KiB a level, and a call nested in a call spends two. At opt-level 0 `primary` held every form's locals in one frame of 23,576 bytes, so each nesting of `f(...)` took about 35 KB: `expression`'s 7,224, `primary`'s, and `call_expression`, `items_until` and its closure. The parser overflowed where its limit says it refuses.
+- **Where:** our code, `crates/temper-quint-parser/src/parser.rs`.
+- **Fixed:** in the push that adds this line. Each form that holds more expressions is read by a function of its own (`block`, `if_chain`, `match_expression`, `parenthesized`, `braced`, `list`, `named`), each proved to end and keep to its depth as `primary` was. At opt-level 0 `primary`'s frame is 4,008 bytes and a nesting of `f(...)` about 17 KB, and none of the deep inputs overflows 2 MiB at opt-level 0 or 1.
+
 # Part 2: bugs in the DST harness itself
 
 ## 103. A scenario of the API's routes fills no `{handle}`, so it has failed since the vault's route was listed
@@ -764,7 +772,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
 - **Fixed:** this push. A listing behind a cut sits where it is, as any request of the bucket does, and the seed's schedule goes on until it can end. On a node that dies with one out, it asks again when the node is back.
 
-## 86. A door's listing in the simulator was code no node ran
+## 106. A door's listing in the simulator was code no node ran
 
 - **Scenario:** `a_drawn_fault_reaches_a_doors_listing` seeds 0 to 3 at 4299ad59, and the DST review's R-7.
 - **Found at:** ddf7b982, 3663cb3e and 1ee9bdc6, by the DST review reading `Sim::call`.
@@ -837,6 +845,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** the report's workload in `crates/temper-sim/src/assertions/report.rs` sent a move on `note-<n>` to actor `a`, `b` or `c`. Since e18eae673 the move machine refuses such a move as naming no record, so every move of the kernel's machine there was refused, no reply rested on a write, and the property that judges a restore against answered writes heard nothing of the kernel's machine. A restore of it that lost an answered commit would have passed.
 - **Where:** the harness, the assertion library's report.
 - **Fixed:** 7e08b0e21. Each move names the note of the actor it goes to, and the one action opens it, so the first move there makes it and each later one writes it again. At 0b2a32f4e, the same code, the kernel's machine gave 174 replies on its 16 seeds, each held as owed, and the property heard it 55 times.
+
+## 105. The simulator ran a caller's task and a node's own work on the real clock
+
+- **Scenario:** none failed by it. `a_stranger_hears_one_answer_to_a_move` seeds 0 and 1, run in separate processes on main at 489cd1b1a, ten one after another and twenty at once under a load of 30 on 16 cores, gave one trace a seed in every process, and the same after this fix. Every scenario at seed 0 with this fix gives the trace main's gate gave at 0136937c4, and the guard below fired in none.
+- **Found at:** the lead's reading of the simulator, after other answers were reported from one seed in other processes.
+- **Wrong:** `Sim::run_task` polled a caller's task, and the outside-work turn ran `NodesWork::turn`, under no node's clock, while dst's executor polls a handler under its node's. Under no scope the SDK's clock is the machine's, so a `Now::sample` they reached, such as `HandlerTxn::new`'s, would have read real time, which no seed drives.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs`, and dst's cluster, `vendor/temperd/crates/dst/src/lib.rs`.
+- **Fixed:** this push. Both run under their node's clock (`Cluster::on_its_clock`, the scope the executor uses), and `Sim::start` installs a default clock that panics, so anything that reads a clock outside every node's scope ends the run and reads no real time.
 
 # Not sorted
 

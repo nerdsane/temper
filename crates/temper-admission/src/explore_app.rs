@@ -428,7 +428,12 @@ fn hash_of(bytes: &[u8]) -> usize {
 
 impl<V> ByBytes<V> {
     fn get(&self, key: &[u8]) -> Option<&V> {
-        let bucket = self.buckets.get(hash_of(key).checked_rem(self.buckets.len())?)?;
+        self.get_hashed(hash_of(key), key)
+    }
+
+    /// What is under a key whose hash is this.
+    fn get_hashed(&self, hash: usize, key: &[u8]) -> Option<&V> {
+        let bucket = self.buckets.get(hash.checked_rem(self.buckets.len())?)?;
         bucket
             .iter()
             .find(|(held, _)| held.as_ref() == key)
@@ -438,6 +443,11 @@ impl<V> ByBytes<V> {
     /// Puts this in under a key not in it yet, forgetting all it held once it holds `most`: what is here is only ever
     /// what can be worked out again.
     fn insert(&mut self, key: &[u8], value: V, most: usize) {
+        self.insert_hashed(hash_of(key), key, value, most);
+    }
+
+    /// Puts this in under a key whose hash is this, as `insert` does.
+    fn insert_hashed(&mut self, hash: usize, key: &[u8], value: V, most: usize) {
         if self.held >= most {
             *self = Self::default();
         }
@@ -452,7 +462,7 @@ impl<V> ByBytes<V> {
             }
             self.buckets = buckets;
         }
-        let at = hash_of(key).checked_rem(self.buckets.len());
+        let at = hash.checked_rem(self.buckets.len());
         if let Some(bucket) = at.and_then(|at| self.buckets.get_mut(at)) {
             bucket.push((key.into(), value));
             self.held = self.held.saturating_add(1);
@@ -518,15 +528,23 @@ impl Met {
 
 /// What is kept under this key in the shard it falls in, if any is.
 fn kept_under<V: Clone>(shards: &[Shared<ByBytes<V>>], key: &[u8]) -> Option<V> {
-    let shard = shards.get(hash_of(key).checked_rem(shards.len())?)?;
-    shard.with(|kept| kept.get(key).cloned())
+    let hash = hash_of(key);
+    let shard = shards.get(shard_of(hash, shards.len())?)?;
+    shard.with(|kept| kept.get_hashed(hash, key).cloned())
+}
+
+/// Which shard a key with this hash falls in, by the hash's high byte. A shard's table picks a bucket by the hash's low
+/// bits, so a shard picked by those too would hold keys in one bucket of every so many, and read long buckets.
+fn shard_of(hash: usize, shards: usize) -> Option<usize> {
+    hash.swap_bytes().checked_rem(shards)
 }
 
 /// Keeps this under this key, in the shard it falls in.
 fn keep_under<V>(shards: &[Shared<ByBytes<V>>], key: &[u8], value: V, most: usize) {
-    let shard = hash_of(key).checked_rem(shards.len()).and_then(|at| shards.get(at));
+    let hash = hash_of(key);
+    let shard = shard_of(hash, shards.len()).and_then(|at| shards.get(at));
     if let Some(shard) = shard {
-        shard.with(|kept| kept.insert(key, value, most));
+        shard.with(|kept| kept.insert_hashed(hash, key, value, most));
     }
 }
 
@@ -748,7 +766,7 @@ pub enum AppMove {
     Request {
         action: Name,
         record: OpaqueId,
-        input: BTreeMap<Name, Value>,
+        input: Input,
     },
     /// The oldest row of this lane like this one.
     Deliver { lane: Lane, row: QueuedRow },
@@ -758,9 +776,13 @@ pub enum AppMove {
     Answer {
         row: AnswerRow,
         path: Option<Name>,
-        input: BTreeMap<Name, Value>,
+        input: Input,
     },
 }
+
+/// One assignment of an action's inputs, shared by every move that carries it: a search offers each state the same
+/// moves, and copies them for each.
+pub type Input = Arc<BTreeMap<Name, Value>>;
 
 /// By what it prints, for what must tell moves apart outside the search.
 impl Hash for AppMove {
@@ -1153,6 +1175,9 @@ pub struct AppOnTheStep {
     met: Met,
     /// What each move came to, by what the step reads of it (`run_step`), in shards so that workers rarely wait.
     runs: Vec<Shared<ByBytes<Ran>>>,
+    /// What each move came to on records met before, by those records' number and the move (`run_step`). A records
+    /// part's number goes with its bytes and no others, so what the step said of a move on them it says again.
+    runs_on: Vec<Shared<ByBytes<Ran>>>,
     table: TransitionTable,
     facts: AppFacts<Pick>,
     principal: Principal,
@@ -1238,7 +1263,7 @@ struct Offered {
 /// What one action is offered on: its type's slots, and each assignment of its inputs on each of them.
 struct OfferedOfAction {
     records: Vec<OpaqueId>,
-    assignments: Vec<BTreeMap<Name, Value>>,
+    assignments: Vec<Input>,
     moves: Vec<AppMove>,
 }
 
@@ -1265,6 +1290,7 @@ impl AppOnTheStep {
             read_rules: facts.rules.iter().map(|_| Shared::default()).collect(),
             offered: Shared::new(None),
             runs: (0..working_shards()).map(|_| Shared::default()).collect(),
+            runs_on: (0..working_shards()).map(|_| Shared::default()).collect(),
             after_records: (0..working_shards()).map(|_| Shared::default()).collect(),
             after_pending: (0..working_shards()).map(|_| Shared::default()).collect(),
             met: Met::default(),
@@ -1393,6 +1419,15 @@ impl AppOnTheStep {
         let Some(declared) = self.app().action(action) else {
             return Ran::Refused;
         };
+        let mut quick = Vec::new();
+        quick.push(cause_tag(cause));
+        quick.extend_from_slice(&state.records.number(&self.met).to_le_bytes());
+        put_name(action, &mut quick);
+        put_id(record, &mut quick);
+        put_fields(input, &mut quick);
+        if let Some(ran) = kept_under(&self.runs_on, &quick) {
+            return ran;
+        }
         let actor = self.actor_of(&declared.record, record);
         let mut key = Vec::new();
         with_room(&mut key, state.records.plain_bytes().len());
@@ -1412,10 +1447,12 @@ impl AppOnTheStep {
             }
         }
         if let Some(ran) = kept_under(&self.runs, &key) {
+            keep_under(&self.runs_on, &quick, ran.clone(), working_kept());
             return ran;
         }
         let ran = self.run_fresh(state, declared, action, record, input, cause);
         keep_under(&self.runs, &key, ran.clone(), working_kept());
+        keep_under(&self.runs_on, &quick, ran.clone(), working_kept());
         ran
     }
 
@@ -1745,6 +1782,9 @@ impl AppOnTheStep {
                 Vec::new()
             } else {
                 self.assignments(instance, action, place)
+                    .into_iter()
+                    .map(Arc::new)
+                    .collect()
             };
             let mut moves = Vec::new();
             for record in &records {
@@ -1902,7 +1942,7 @@ impl ExploreStep for AppOnTheStep {
                     let delivers = AppMove::Answer {
                         row: row.clone(),
                         path: Some(path.clone()),
-                        input,
+                        input: Arc::new(input),
                     };
                     rows.push(row_of(FollowOn::Answer, 0, delivers));
                 }
@@ -1911,7 +1951,7 @@ impl ExploreStep for AppOnTheStep {
                 let delivers = AppMove::Answer {
                     row: row.clone(),
                     path: None,
-                    input: BTreeMap::new(),
+                    input: Input::default(),
                 };
                 rows.push(row_of(FollowOn::Answer, 0, delivers));
             }
@@ -2054,7 +2094,7 @@ impl ExploreStep for AppOnTheStep {
             AppMove::Request { action, record, input } => AppMove::Request {
                 action: action.clone(),
                 record: renamed_id(record, renaming),
-                input: renamed_input(input, renaming),
+                input: Arc::new(renamed_input(input, renaming)),
             },
             AppMove::Deliver { lane, row } => AppMove::Deliver {
                 lane: Lane {
@@ -2079,7 +2119,7 @@ impl ExploreStep for AppOnTheStep {
             AppMove::Answer { row, path, input } => AppMove::Answer {
                 row: renamed_answer(row, renaming),
                 path: path.clone(),
-                input: renamed_input(input, renaming),
+                input: Arc::new(renamed_input(input, renaming)),
             },
         }
     }
