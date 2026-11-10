@@ -14,7 +14,7 @@ use temper_sim::{Failure, FaultKind, Options, Sim};
 type Script = Run<Orders>;
 
 /// How many actors with no files a run asks of.
-const ASKS: usize = 40;
+const UNHELD_ACTORS: usize = 40;
 /// In ten thousand transitions: a reply or a request lost, so that some of a door's own are.
 const LOST_RATE: u32 = 2_000;
 
@@ -29,7 +29,7 @@ fn listings_of(run: &Script, actor: &str) -> u64 {
 
 fn script(run: &mut Script) -> Result<(), Failure> {
     let (mut absent, mut failed, mut reached) = (0, 0, 0);
-    for at in 0..ASKS {
+    for at in 0..UNHELD_ACTORS {
         let nothing = format!("nothing-{at}");
         let from = run.a_node_up();
         let told = run.door_of(from, &nothing, &read_of(&nothing))?;
@@ -43,16 +43,16 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     }
     if reached == 0 {
         return run.fail(format!(
-            "{ASKS} doors were asked of actors they don't hold, and the bucket was asked for no listing"
+            "{UNHELD_ACTORS} doors were asked of actors they don't hold, and the bucket was asked for no listing"
         ));
     }
     if failed == 0 {
         return run.fail(format!(
-            "{ASKS} doors listed under lost replies and none was told of one, so no drawn fault reached a listing"
+            "{UNHELD_ACTORS} doors listed under lost replies and none was told of one, so no drawn fault reached a listing"
         ));
     }
     if absent == 0 {
-        return run.fail(format!("all of {ASKS} doors failed, so none said absent"));
+        return run.fail(format!("all of {UNHELD_ACTORS} doors failed, so none said absent"));
     }
     Ok(())
 }
