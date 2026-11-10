@@ -20,10 +20,12 @@
 # Exit 1 means a rule is broken, and anything else that stops this is no finding, and exits 2.
 # covers = ["S-WORK-01"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/one-timer-kind", "checks/one-door", "checks/crates.txt", "crates", "vendor", ".cargo", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs"]
 set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT
-rustc --edition 2024 --cap-lints allow -o "$built/structure" checks/one-timer-kind/structure.rs || exit 2
+rustc --edition 2024 -C opt-level=2 -C debug-assertions=on --cap-lints allow -o "$built/structure" checks/one-timer-kind/structure.rs || exit 2
 "$built/structure" "$built" || exit
 # Kept between runs, in a directory of this check's own, so that only what changed builds again.
 libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"

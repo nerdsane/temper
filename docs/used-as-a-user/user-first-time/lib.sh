@@ -9,7 +9,7 @@ endpoint=http://127.0.0.1:28333
 bucket=$(cat "$run/bucket-name" 2>/dev/null || echo shelf-run3)
 keys=$run/keys
 token="python3 -I $root/tools/first-run/token.py"
-tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$PATH
+tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
 mkdir -p "$keys" "$run/data" "$run/out" "$run/stores" "$run/apps"
 chmod 700 "$keys"
 n_file=$run/out/n

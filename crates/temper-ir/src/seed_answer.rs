@@ -1,0 +1,239 @@
+//! The seed set of the install gate's last step (S-VERIFY-10), and what the seed program answers of a bundle, which
+//! admission reads back. It is here, in the IR crate, so that the seed program, which runs the simulator, links no
+//! loader: admission hands it the app the one loader made, as the IR's canonical bytes (`SeedInput`), and nothing of a
+//! skin crosses (`checks/49-one-loader`). Its answer comes back the same way, through the IR's one encoder, so no word of
+//! it is read as text: what it prints for a person to read is [`SeedAnswer::lines`], and nothing reads that back.
+
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use crate::encoding::{Canonical, from_ir_bytes, value_to_ir_bytes};
+use crate::errors::InputError;
+use crate::hash::{bytes_of_hex, hex_of};
+use crate::kinds::App;
+use crate::limits::{DepthLeft, RECURSION, SEEDS_AT_ADMISSION};
+use crate::values::Text;
+
+/// The fixed seeds every bundle runs on, each on the kernel's own simulator with its faults on: from one, as many as
+/// `SEEDS_AT_ADMISSION` says.
+pub fn seed_set() -> Vec<u64> {
+    (1..=SEEDS_AT_ADMISSION.value().0).collect()
+}
+
+/// The faults the seed set must reach, as SPEC lists them, each by the simulator's kind: an actor's log holder crashing,
+/// another node taking over, and messages between actors arriving late and twice. A seed set that reached none of one is
+/// a run with that fault off, and says nothing of it, so the step fails.
+pub const FAULTS_TO_REACH: [(&str, &str); 4] = [
+    ("a log holder crashing", "CrashRestart"),
+    ("another node taking over", "Takeover"),
+    ("a message arriving late", "MessageDelayed"),
+    ("a message arriving twice", "MessageDuplicated"),
+];
+
+/// The fault the seed set must also reach when the app makes an outside call, as the seed program counts it: a step of
+/// such a call failing by the outside world's seed, so that the call fails, times out or comes back unknown.
+pub const FAULTS_TO_REACH_CALLING_OUT: [(&str, &str); 1] = [(
+    "an outside call failing, timing out or coming back unknown",
+    "OutsideStepFailed",
+)];
+
+/// The faults SPEC lists that no seed's run draws yet, which every verdict's basis names as not run, so it claims no
+/// more than the seeds checked.
+pub const FAULTS_NOT_RUN: [&str; 1] =
+    ["nodes adopting a deploy at different moments: no seed's workload deploys a second version yet"];
+
+/// How one seed ran.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeedRun {
+    pub seed: u64,
+    pub trace: String,
+    pub commits: u64,
+    /// Where it failed and on what, if it did.
+    pub failed: Option<(u64, String)>,
+}
+
+/// What the seed program answers of one bundle.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SeedAnswer {
+    /// The bundle's hash, as the seed program read it.
+    pub bundle: String,
+    pub runs: Vec<SeedRun>,
+    /// How many times each kind of fault landed over every run, by the simulator's name.
+    pub landed: Vec<(String, u64)>,
+}
+
+/// A line with no line's end in it.
+fn one_line(text: &str) -> String {
+    text.replace(['\n', '\r'], " ")
+}
+
+impl SeedAnswer {
+    /// The answer as the seed program prints it, one line each, the last saying it is whole.
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = Vec::from([format!("seeds bundle {}", self.bundle)]);
+        for run in &self.runs {
+            let SeedRun {
+                seed,
+                trace,
+                commits,
+                failed,
+            } = run;
+            lines.push(match failed {
+                None => format!("seed {seed} passed trace {trace} commits {commits}"),
+                Some((transition, why)) => format!(
+                    "seed {seed} failed trace {trace} commits {commits} transition {transition}: {}",
+                    one_line(why)
+                ),
+            });
+        }
+        for (kind, times) in &self.landed {
+            lines.push(format!("landed {kind} {times}"));
+        }
+        lines.push("seeds end".to_string());
+        lines
+    }
+
+    /// The answer as the seed program hands it back, one line: the IR's canonical form of each of its parts in turn, in
+    /// hex. `None` if a part has no canonical form.
+    pub fn encoded(&self) -> Option<String> {
+        let depth = || DepthLeft::of(RECURSION);
+        let mut out = Vec::new();
+        Text::from(self.bundle.as_str()).encode(&mut out, depth()).ok()?;
+        let seeds: Vec<u64> = self.runs.iter().map(|run| run.seed).collect();
+        let traces: Vec<Text> = self.runs.iter().map(|run| Text::from(run.trace.as_str())).collect();
+        let commits: Vec<u64> = self.runs.iter().map(|run| run.commits).collect();
+        let failed_at: Vec<Option<u64>> = self
+            .runs
+            .iter()
+            .map(|run| run.failed.as_ref().map(|(at, _)| *at))
+            .collect();
+        let failed_why: Vec<Option<Text>> = self
+            .runs
+            .iter()
+            .map(|run| run.failed.as_ref().map(|(_, why)| Text::from(why.as_str())))
+            .collect();
+        let kinds: Vec<Text> = self.landed.iter().map(|(kind, _)| Text::from(kind.as_str())).collect();
+        let times: Vec<u64> = self.landed.iter().map(|(_, times)| *times).collect();
+        seeds.encode(&mut out, depth()).ok()?;
+        traces.encode(&mut out, depth()).ok()?;
+        commits.encode(&mut out, depth()).ok()?;
+        failed_at.encode(&mut out, depth()).ok()?;
+        failed_why.encode(&mut out, depth()).ok()?;
+        kinds.encode(&mut out, depth()).ok()?;
+        times.encode(&mut out, depth()).ok()?;
+        Some(hex_of(&out))
+    }
+
+    /// What the seed program handed back, read through the IR's one decoder. Anything left over, a part that does not
+    /// read, or lists of runs or faults that do not pair up, is no answer.
+    pub fn decoded(line: &str) -> Result<Self, String> {
+        let bytes = bytes_of_hex(line.trim()).ok_or("the answer is not hex")?;
+        let said = |why: InputError| format!("{why:?}");
+        let depth = || DepthLeft::of(RECURSION);
+        let (bundle, at) = Text::decode(&bytes, 0, depth()).map_err(said)?;
+        let (seeds, at) = Vec::<u64>::decode(&bytes, at, depth()).map_err(said)?;
+        let (traces, at) = Vec::<Text>::decode(&bytes, at, depth()).map_err(said)?;
+        let (commits, at) = Vec::<u64>::decode(&bytes, at, depth()).map_err(said)?;
+        let (failed_at, at) = Vec::<Option<u64>>::decode(&bytes, at, depth()).map_err(said)?;
+        let (failed_why, at) = Vec::<Option<Text>>::decode(&bytes, at, depth()).map_err(said)?;
+        let (kinds, at) = Vec::<Text>::decode(&bytes, at, depth()).map_err(said)?;
+        let (times, at) = Vec::<u64>::decode(&bytes, at, depth()).map_err(said)?;
+        if at != bytes.len() {
+            return Err("bytes past the end of the answer".to_string());
+        }
+        let runs = seeds.len();
+        let paired = [traces.len(), commits.len(), failed_at.len(), failed_why.len()];
+        if paired.iter().any(|count| *count != runs) || kinds.len() != times.len() {
+            return Err("its lists of runs or of faults do not pair up".to_string());
+        }
+        let mut answer = SeedAnswer {
+            bundle: bundle.as_str().to_string(),
+            ..SeedAnswer::default()
+        };
+        let each = seeds
+            .into_iter()
+            .zip(traces)
+            .zip(commits)
+            .zip(failed_at.into_iter().zip(failed_why));
+        for (((seed, trace), commits), failed) in each {
+            let failed = match failed {
+                (Some(at), Some(why)) => Some((at, why.as_str().to_string())),
+                (None, None) => None,
+                (Some(_), None) | (None, Some(_)) => return Err(format!("seed {seed} failed only in part")),
+            };
+            answer.runs.push(SeedRun {
+                seed,
+                trace: trace.as_str().to_string(),
+                commits,
+                failed,
+            });
+        }
+        let landed = kinds.into_iter().zip(times);
+        answer.landed = landed.map(|(kind, times)| (kind.as_str().to_string(), times)).collect();
+        Ok(answer)
+    }
+
+    /// Why this answer refuses the bundle with this hash, or `None` if it admits it: it must be of this bundle and of
+    /// every seed of the set, in order, with each passing, and its runs must have reached each kind of fault listed, and
+    /// for an app that makes an outside call, an outside call failing too.
+    pub fn refusal(&self, bundle: &str, calls_out: bool) -> Option<String> {
+        if self.bundle != bundle {
+            return Some(format!(
+                "the seed program answered of bundle {}, not this one",
+                self.bundle
+            ));
+        }
+        let seeds: Vec<u64> = self.runs.iter().map(|run| run.seed).collect();
+        let set = seed_set();
+        if seeds != set {
+            return Some(format!("the seed program ran seeds {seeds:?}, not the set {set:?}"));
+        }
+        if let Some(run) = self.runs.iter().find(|run| run.failed.is_some()) {
+            let (transition, why) = run.failed.clone().unwrap_or_default();
+            return Some(format!(
+                "seed {} failed at transition {transition}, trace {}: {why}; replay it with temper-seeds --seed {}",
+                run.seed, run.trace, run.seed
+            ));
+        }
+        let calling_out = FAULTS_TO_REACH_CALLING_OUT.iter().filter(|_| calls_out);
+        for (fault, kind) in FAULTS_TO_REACH.iter().chain(calling_out) {
+            let reached = self
+                .landed
+                .iter()
+                .any(|(name, times)| name.as_str() == *kind && *times > 0);
+            if !reached {
+                return Some(format!(
+                    "the seed set's runs reached no {kind}, {fault}, so they say nothing of that fault"
+                ));
+            }
+        }
+        None
+    }
+}
+
+/// What admission hands the seed program: the bundle's hash, then the app the one loader made, as the IR's canonical
+/// bytes in hex, a line each.
+pub struct SeedInput;
+
+impl SeedInput {
+    /// The input for this app of this bundle, or `None` if the app has no canonical bytes.
+    pub fn of(bundle: &str, app: &App) -> Option<String> {
+        let depth = || DepthLeft::of(RECURSION);
+        let bytes = value_to_ir_bytes(app, depth(), depth()).ok()?;
+        Some(format!("{bundle}\n{}\n", hex_of(bytes.as_slice())))
+    }
+
+    /// The bundle's hash and its app, read back, or why they do not read.
+    pub fn read(text: &str) -> Result<(String, App), String> {
+        let mut lines = text.lines();
+        let bundle = lines.next().filter(|hash| !hash.is_empty()).ok_or("no bundle hash")?;
+        let hex = lines.next().ok_or("no app")?;
+        if lines.next().is_some() {
+            return Err("more than a hash and an app".to_string());
+        }
+        let bytes = bytes_of_hex(hex).ok_or("the app is not hex")?;
+        let app = from_ir_bytes::<App>(&bytes, DepthLeft::of(RECURSION)).map_err(|why| format!("{why:?}"))?;
+        Ok((bundle.to_string(), app))
+    }
+}

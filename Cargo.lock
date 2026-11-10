@@ -3306,6 +3306,7 @@ dependencies = [
  "temper-io",
  "temper-ir",
  "temper-kernel",
+ "temper-policy",
  "temper-step",
  "temper-wasm",
  "temperd-dst",
@@ -3383,6 +3384,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "temper-sdk",
  "temperd-probe",
 ]

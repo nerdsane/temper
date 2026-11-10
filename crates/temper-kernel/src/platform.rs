@@ -40,14 +40,15 @@ use temper_ir::sorted::SortedMap;
 use temper_ir::values::Time;
 pub use temper_ir::values::{Int, Name, OpaqueId, Value};
 
+use crate::chain::{HeadNamed, head_named_after, naming_head_at};
 pub use crate::commit::PlatformPosition as LogPosition;
 use crate::commit::{
     CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, blamed_on_a_row, commit_time_after,
 };
-use crate::dedup::params_digest;
+use crate::dedup::{DedupEntry, fingerprint, params_digest};
 use crate::facts::{
-    AgentKinds, Audience, Binding, Fact, IssuerUrl, KeySet, NodeCertificate, Person, ReadableName, Registered,
-    SealedSubject, line_in,
+    AgentKinds, Audience, Binding, CallerKey, Fact, IssuerUrl, KeySet, NodeCertificate, Person, ReadableName,
+    Registered, SealedSubject, line_in,
 };
 use crate::keys::{KeyId, TenantKey, VaultKey, bytes_of_hex, hex_of};
 use crate::log::{Reader, commit_rows, feed, put_count, put_text, read_value, write_value};
@@ -179,7 +180,7 @@ pub enum PlatformAction {
 }
 
 impl PlatformAction {
-    const ALL: [Self; 29] = [
+    pub const ALL: [Self; 29] = [
         Self::RecordPlatformIssuer,
         Self::ReadPlatformIssuer,
         Self::JoinNode,
@@ -248,6 +249,27 @@ impl PlatformAction {
 
     pub(crate) fn from_word(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|action| action.word() == word)
+    }
+
+    /// Whether this only reads. A read commits nothing, so it has no receipt and no write's key is its business: the
+    /// door's reads all go under one key, and a start's read under the key of the record it may go on to make.
+    const fn only_reads(self) -> bool {
+        matches!(
+            self,
+            Self::ReadPlatformIssuer
+                | Self::ReadNode
+                | Self::ReadBinding
+                | Self::ReadIdentity
+                | Self::ReadVaultEntry
+                | Self::ReadCommit
+                | Self::ReadApp
+                | Self::ReadTenants
+                | Self::ReadApps
+                | Self::ReadAppToChange
+                | Self::ReadAppNamed
+                | Self::ResolveIssuer
+                | Self::ReadStanding
+        )
     }
 }
 
@@ -344,12 +366,13 @@ pub enum PlatformRefusal {
     NoSuch,
     /// It was deleted, and its id is retired for good.
     Gone,
+    /// This key holds another write on this log: another move, another caller or other input. It wrote nothing, as
+    /// on any other actor (S-COMMIT-03).
+    KeyConflict,
     /// A vault key is at this version, and the write compared against another (S-DOOR-03).
     StaleVersion {
         current: u64,
     },
-    /// Its key is another write's on this log: another action, params or principal (S-COMMIT-03).
-    KeyConflict,
 }
 
 impl PlatformRefusal {
@@ -365,11 +388,11 @@ impl PlatformRefusal {
             Self::PairClaimed => out.push(b'c'),
             Self::NoSuch => out.push(b's'),
             Self::Gone => out.push(b'g'),
+            Self::KeyConflict => out.push(b'k'),
             Self::StaleVersion { current } => {
                 out.push(b'v');
                 write_u64(*current, out);
             }
-            Self::KeyConflict => out.push(b'k'),
         }
         Ok(())
     }
@@ -383,10 +406,10 @@ impl PlatformRefusal {
             b'c' => Self::PairClaimed,
             b's' => Self::NoSuch,
             b'g' => Self::Gone,
+            b'k' => Self::KeyConflict,
             b'v' => Self::StaleVersion {
                 current: reader.number()?,
             },
-            b'k' => Self::KeyConflict,
             _ => {
                 return Err(InputError::Malformed {
                     reading: "why a platform log refused",
@@ -452,6 +475,15 @@ impl PlatformReply {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        Ok(Self::read_naming_its_head(bytes)?.0)
+    }
+
+    /// Where the log stands that this reply is a receipt of, if it says (S-LOG-07).
+    pub fn head_named(bytes: &[u8]) -> Result<Option<HeadNamed>, MachineError> {
+        Ok(Self::read_naming_its_head(bytes)?.1)
+    }
+
+    fn read_naming_its_head(bytes: &[u8]) -> Result<(Self, Option<HeadNamed>), MachineError> {
         let mut reader = Reader::over(bytes);
         let reply = match reader.byte()? {
             b'a' => Self::Applied {
@@ -474,8 +506,17 @@ impl PlatformReply {
                 .into());
             }
         };
-        reader.finished()?;
-        Ok(reply)
+        let head = head_named_after(&mut reader)?;
+        Ok((reply, head))
+    }
+
+    /// What its caller hears: this reply and, if it is the receipt of a commit, where this log stands there (S-LOG-07).
+    fn naming_its_head(&self, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let mut answer = self.to_bytes()?;
+        if let Self::Applied { position, .. } = self {
+            naming_head_at(*position, &mut answer, txn)?;
+        }
+        Ok(answer)
     }
 }
 
@@ -653,8 +694,10 @@ struct Facts {
     vault: BTreeMap<VaultKey, u64>,
     /// The keys each app's create move made, by the app's id.
     app_keys: BTreeMap<OpaqueId, Vec<KeyId>>,
-    /// The commit each key made, which is what an earlier delivery of a request finds.
+    /// The first commit under each key, which is what a later write under that key is held to.
     receipts: BTreeMap<CommitKey, CommitRecord>,
+    /// Each commit's row as the log stores it, by its position, which is what a read of one commit answers with.
+    rows: BTreeMap<u64, Vec<u8>>,
     /// A delete-tenant committed here.
     gone: bool,
 }
@@ -693,7 +736,8 @@ impl Facts {
                 facts.app_keys.insert(app.id.clone(), made);
             }
             facts.last_time = Some(commit.commit_time.clone());
-            facts.receipts.insert(commit.key.clone(), commit);
+            facts.rows.insert(commit.position, row);
+            facts.receipts.entry(commit.key.clone()).or_insert(commit);
         }
         Ok(facts)
     }
@@ -1352,19 +1396,15 @@ impl Asked<'_> {
         })
     }
 
-    /// One commit of this log, which holds what it changed outside every actor by name alone.
+    /// One commit of this log, which holds what it changed outside every actor by name alone: its row as the log
+    /// stores it, which is no encoding of this machine's own.
     fn read_commit(&self) -> Result<Decided, PlatformRefusal> {
         let [position] = taken(self.request, [field::POSITION])?;
         let position = a_position(position)?;
-        let mut commits = self.facts.receipts.values();
-        let commit = commits.find(|commit| commit.position == position);
-        let row = commit
-            .ok_or(PlatformRefusal::NoSuch)?
-            .to_row()
-            .map_err(|_| bad_input("a commit that writes no row"))?;
+        let row = self.facts.rows.get(&position).ok_or(PlatformRefusal::NoSuch)?;
         Ok(Decided::Found(fields_of([(
             field::COMMIT,
-            Value::Text(hex_of(&row).into()),
+            Value::Text(hex_of(row).into()),
         )])?))
     }
 
@@ -1434,11 +1474,15 @@ impl Asked<'_> {
         Ok(Decided::Found(app.clone()))
     }
 
-    /// The app, if this caller may change it, by the same owner a rename or a delete asks for (S-EVOLVE-01).
+    /// The app, if this caller may change an app at all: a person, or an agent under a binding that manages apps. Which
+    /// of them may change this one is who owns it now, by its control actor's grants, which the route reads next and the
+    /// control actor holds again (S-EVOLVE-01, S-POLICY-09).
     fn read_app_to_change(&self) -> Result<Decided, PlatformRefusal> {
         let [value] = taken(self.request, [field::APP])?;
         let (_, app) = self.live_app(value)?;
-        self.owner_of(app, false)?;
+        if self.who.person().is_none() {
+            return Err(PlatformRefusal::NotAllowed);
+        }
         Ok(Decided::Found(app.clone()))
     }
 
@@ -1522,18 +1566,6 @@ impl Asked<'_> {
                 key: KeyId::of_user(self.tenant_handle()?, id.clone()),
             }),
         ]))
-    }
-
-    /// What a request comes to under a key another commit of this log holds, from what it would come to under a key of
-    /// its own (S-COMMIT-03). A read is answered, since it commits nothing. Whoever may not ask this hears what a key
-    /// of its own would tell it, so the key tells them nothing of what it was used for. Whoever may hears that the key
-    /// is another write's, and nothing commits.
-    fn under_a_used_key(&self, decided: Result<Decided, PlatformRefusal>) -> Result<Decided, PlatformRefusal> {
-        match decided {
-            Ok(Decided::Found(fact)) => Ok(Decided::Found(fact)),
-            Err(reason) if reason == PlatformRefusal::NotAllowed || self.may_go_on().is_err() => Err(reason),
-            Ok(Decided::Moved { .. }) | Err(_) => Err(PlatformRefusal::KeyConflict),
-        }
     }
 
     /// May this ask at all? Every read and every move of this log passes here first. A deleted tenant's last commit
@@ -1853,10 +1885,9 @@ impl ActorMachine for PlatformMachine {
         }
     }
 
-    /// One delivery of a request: what its first delivery committed, if one did, or else one decision, on this
-    /// log as this transaction sees it, that commits one row or writes nothing. A delivery is the first's again only
-    /// with its key, its action, the digest of its input and its principal; its key with any of them different is a
-    /// typed conflict (S-COMMIT-03), so a key is in at most one row of this log.
+    /// One delivery of a request. Under a key that holds a commit, a write is that commit's own, told its first
+    /// receipt, or is another, a typed conflict that writes nothing and hears nothing of the first (S-COMMIT-03).
+    /// Anything else is one decision, on this log as this transaction sees it, that commits one row or writes nothing.
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         if let Some(app) = self.of_an_app() {
             return app.handle(request, txn);
@@ -1867,20 +1898,26 @@ impl ActorMachine for PlatformMachine {
         let facts = Facts::fold(txn)?;
         let word = Name::parse(request.action.word())?;
         let record = OpaqueId::parse(fact::PLATFORM_ISSUER)?;
-        let used = facts.receipts.get(&CommitKey::Caller(key.clone()));
-        if let Some(first) = used
-            && first.action == word
-            && first.params_digest == params_digest(&record, &request.input)?
-            && first.principal == request.principal
-        {
-            return PlatformReply::Applied {
-                position: first.position,
-                read: first.platform_positions.clone(),
-                made: made_by(request.action, first),
-            }
-            .to_bytes();
-        }
+        let typed_key = CallerKey::parse(&key).ok_or_else(|| MachineError(String::from("a number that is no key")))?;
         let mut read = facts.read_by_a_decision(log);
+        if !request.action.only_reads()
+            && let Some(first) = facts.receipts.get(&CommitKey::of_caller(&typed_key))
+        {
+            let digest = params_digest(&record, &request.input)?;
+            let reply = if DedupEntry::of(first)?.fingerprint == fingerprint(&word, &digest, &request.principal)? {
+                PlatformReply::Applied {
+                    position: first.position,
+                    read: first.platform_positions.clone(),
+                    made: made_by(request.action, first),
+                }
+            } else {
+                PlatformReply::Refused {
+                    reason: PlatformRefusal::KeyConflict,
+                    read,
+                }
+            };
+            return reply.naming_its_head(txn);
+        }
         let asked = Asked {
             request: &request,
             log,
@@ -1888,11 +1925,7 @@ impl ActorMachine for PlatformMachine {
             who: Standing::of(&request, &facts),
             epoch: txn.epoch(),
         };
-        let decided = match used {
-            Some(_) => asked.under_a_used_key(asked.decide()),
-            None => asked.decide(),
-        };
-        let reply = match decided {
+        let reply = match asked.decide() {
             Err(reason) => PlatformReply::Refused { reason, read },
             Ok(Decided::Found(fact)) => PlatformReply::Found { read, fact },
             Ok(Decided::Moved {
@@ -1901,7 +1934,6 @@ impl ActorMachine for PlatformMachine {
                 made,
             }) => {
                 read.extend(also_read);
-                // The commit keeps a digest of the input, and not the input.
                 let commit = MoveRequest {
                     action: word,
                     record,
@@ -1926,7 +1958,7 @@ impl ActorMachine for PlatformMachine {
                 }
             }
         };
-        reply.to_bytes()
+        reply.naming_its_head(txn)
     }
 
     /// A platform log arms no timer.

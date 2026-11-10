@@ -5,6 +5,7 @@
 //! returned requests, feeds back their responses and calls [`Now::sample`],
 //! which reads time through the determinism SDK.
 mod actor;
+pub mod boot;
 mod invariants;
 mod lease;
 pub mod probe;
@@ -52,7 +53,7 @@ impl Default for Timing {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Process {
     pub node: u64,
-    /// The executor must allocate a fresh boot identity on every restart.
+    /// The executor must allocate a fresh boot identity on every restart: see [`boot::Raise`].
     pub boot: u64,
 }
 
@@ -111,6 +112,10 @@ pub struct Lease {
     /// It was taken away, so this node can reply for nothing until it has adopted what it missed.
     #[serde(default)]
     pub revoked: bool,
+    /// The actor types this node runs. Empty means it does not say, as a lease from an older library reads, and it is
+    /// left out of the record then, so that node's lease is the same bytes as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actor_types: Vec<String>,
 }
 
 /// Storage and execution callbacks carry the activation they belong to.
@@ -326,6 +331,7 @@ pub enum OwnerLookup<'a> {
 #[derive(Debug)]
 pub struct Ownership {
     address: String,
+    actor_types: Vec<String>,
     process: Process,
     mode: Mode,
     lease: Option<LiveLease>,
@@ -351,10 +357,15 @@ impl Ownership {
     pub fn new(process: Process, address: impl Into<String>) -> Self {
         Self::with_timing(process, address, Timing::default())
     }
+    /// The actor types this node's leases list from now on.
+    pub fn set_actor_types(&mut self, types: Vec<String>) {
+        self.actor_types = types;
+    }
     pub fn with_timing(process: Process, address: impl Into<String>, timing: Timing) -> Self {
         Self {
             timing,
             address: address.into(),
+            actor_types: vec![],
             process,
             mode: Mode::New,
             lease: None,
@@ -679,13 +690,97 @@ pub fn actor_segment(actor: &str) -> String {
     }
     s
 }
+
+/// The longest key S3 holds, in bytes of its UTF-8.
+pub const KEY_MOST: usize = 1024;
+/// The most a bucket key holds around an actor's segment: a timer's entry, `wake/<day>/<hour>/<minute>/` before it
+/// and `/<epoch>-<sequence>` after, each number up to twenty digits. A stored file holds at most 59 around it,
+/// `actors/` and `/e<epoch>/<txid>.snapshot`, and the owner record 18.
+const AROUND_A_SEGMENT: usize = 64;
+/// The longest segment a bucket key names an actor by, so that no key of any actor passes [`KEY_MOST`].
+pub const SEGMENT_MOST: usize = KEY_MOST - AROUND_A_SEGMENT;
+/// What a shortened segment keeps of the whole, so that a listing by the start of a name, an app's, still finds it,
+/// with room after it for `~` and a SHA-256 in hex.
+const SEGMENT_KEPT: usize = SEGMENT_MOST - 65;
+/// What stands between what a shortened segment keeps and its digest. [`actor_segment`] writes it `%7E`, so no
+/// segment that is not shortened holds it.
+const SHORTENED: char = '~';
+
+/// The part of every bucket key this actor's objects are under: its [`actor_segment`], unless that is longer than
+/// [`SEGMENT_MOST`], when it is the first [`SEGMENT_KEPT`] bytes of it, `~` and the lowercase hex of SHA-256 of the
+/// actor's name. S3 refuses a key past 1,024 bytes, and an actor's name holds its record's id, so without this an id
+/// near its limit could never be stored (DST findings 59). Every segment that fits is kept as it was, so no actor
+/// stored before moves. Two shortened segments meet only on a SHA-256 collision, and a shortened one never meets one
+/// that is not. A shortened segment can't be turned back into the name, so the owner record holds the name
+/// ([`owner_write`], [`named_in`]) and a timer's entry its body.
+#[must_use]
+pub fn bucket_segment(actor: &str) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+    let segment = actor_segment(actor);
+    if segment.len() <= SEGMENT_MOST {
+        return segment;
+    }
+    // The segment is ASCII, so any length of it is whole characters.
+    let mut short = segment.get(..SEGMENT_KEPT).unwrap_or_default().to_owned();
+    short.push(SHORTENED);
+    for byte in Sha256::digest(actor.as_bytes()) {
+        write!(short, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    short
+}
+/// Whether a bucket key's segment is a shortened one, which names its actor only by a digest.
+#[must_use]
+pub fn is_shortened(segment: &str) -> bool {
+    segment.contains(SHORTENED)
+}
 #[must_use]
 pub fn actor_prefix(actor: &str) -> String {
-    format!("actors/{}", actor_segment(actor))
+    format!("actors/{}", bucket_segment(actor))
 }
 #[must_use]
 pub fn owner_key(actor: &str) -> String {
     format!("{}/owner.json", actor_prefix(actor))
+}
+
+/// An owner record as it is written: the [`Owner`], and the actor's name when its segment is shortened. Read as an
+/// [`Owner`] it is one, and for any other actor its bytes are the [`Owner`]'s alone, as they always were.
+#[derive(Serialize)]
+struct OwnerRecord<'a> {
+    holder: &'a Option<Process>,
+    epoch: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    named: Option<&'a str>,
+}
+
+/// What an owner record holds of its actor's name.
+#[derive(Deserialize)]
+struct Named {
+    #[serde(default)]
+    named: Option<String>,
+}
+
+/// The write of this actor's owner record.
+#[must_use]
+pub fn owner_write(actor: &str, condition: store::Condition, owner: &Owner) -> Operation {
+    let shortened = is_shortened(&bucket_segment(actor));
+    let record = OwnerRecord {
+        holder: &owner.holder,
+        epoch: owner.epoch,
+        named: shortened.then_some(actor),
+    };
+    Operation::json(owner_key(actor), condition, &record)
+}
+
+/// The actor whose owner record is under this segment: the segment itself, as a listing of keys gives it and as the
+/// names of actors have always been read back, or for a shortened one, the name its record holds.
+#[must_use]
+pub fn named_in(segment: &str, record: &[u8]) -> Option<String> {
+    if !is_shortened(segment) {
+        return Some(segment.to_owned());
+    }
+    let named = serde_json::from_slice::<Named>(record).ok()?.named?;
+    (bucket_segment(&named) == segment).then_some(named)
 }
 #[must_use]
 pub fn lease_key(node: u64) -> String {

@@ -13,6 +13,8 @@ use crate::hash::{bytes_of_hex, hex_of};
 use crate::limits::{CALIBRATION_VERSION, PROOF_CHECKER_VERSION};
 use crate::values::OpaqueId;
 
+/*~ data { ~*/
+
 /// The versions a verdict is keyed by, beside the bundle's hash. A pinned solver is not one: a solver only
 /// proposes and a stored proof still stands, so the solver set goes in the basis (S-EVOLVE-12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -25,12 +27,14 @@ pub struct Versions {
     pub calibration: u64,
 }
 
+/*~ } ~*/
+
 /// This release's versions. A serving node links no verifier, so it reads here what admission is keyed by.
 /// Moving any of them but the reviewer's re-admits every app in the background (S-EVOLVE-12). The
 /// reviewer's is 0 until module review lands, and until then a bundle naming modules is refused.
 pub const THIS_RELEASE: Versions = Versions {
     kernel: 1,
-    verifier: 1,
+    verifier: 2,
     proof_checker: PROOF_CHECKER_VERSION.value().0,
     reviewer: 0,
     calibration: CALIBRATION_VERSION.value().0,

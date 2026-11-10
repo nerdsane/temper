@@ -75,6 +75,40 @@ python3 scripts/conformance.py from-rust SCHEDULE.json
 
 The suite also requires five negative controls to fail: a false owner in a model trace, a stale reply and a wrong returned history edited into a journal, and journals from real Rust runs with a forged check or an unchecked read. Those last two run with `Audit::record_only`, so trace validation has to find the defect without the audit's help.
 
+## Node identity
+
+The operator gives a node its number. The bucket gives each start its boot number. A process is the two together, and `Ownership` takes it as `Process { node, boot }`.
+
+`boot::Raise` in `crates/ownership/src/boot.rs` raises `boots/<node>.json` with one read and one conditional write: `Absent` if there is no counter yet, or `Matches` the ETag it read. `System`'s builder runs it last in `start`, after every setting has been checked, so a start with a bad setting spends no number. A start that cannot reach its bucket returns `StartError::NoBootNumber` and does not start. It tries five times, each with `REQUEST_MS` and with `RETRY_MS` between, and a conflict counts as a try.
+
+A write whose answer was lost is read again and never trusted, because a write that landed and one that did not look the same from here. A number is therefore sometimes skipped, and never given twice. `models/boot_counter.qnt` checks this against late-landing writes, lost answers and racing starts, with `scripts/boot_model.py`, and the switches that drop the condition or trust a lost write both violate it.
+
+The counter sits outside `nodes/`, because Messaging lists `nodes/` to find leases.
+
+Each start leaves two things in the bucket: the raised counter, and one object from the startup probe, `probes/<node>/<boot>`. Nothing cleans up the probes.
+
+### Two processes with one number
+
+Don't do this. Each running node needs its own number. No check at start can tell a second process from a restart, so a second process is treated as a restart:
+
+1. It raises the counter, gets a higher boot number and takes over the lease at once, with no wait.
+2. The first process's actors fail their ownership checks from then on, so it can't answer as an owner.
+3. At its next renewal, within `RENEW_MS`, its write conflicts. It logs that it stopped, closes its port and abandons its handlers. A call waiting on it ends with an unknown outcome, and a later call ends as never-ran with `ShuttingDown`.
+4. Peers holding a connection see it break, read the lease again and reach the second process.
+
+This is safe, and it won't run properly. Nothing acknowledged is lost, and a supervisor that restarts whichever process stopped makes the two take turns stopping each other, every few seconds. Each process logs both ends of its life:
+
+```text
+temperd: node 7 boot 3 started
+temperd: node 7 boot 3 stopped: could not establish the node lease
+```
+
+`System::stopped` tells the application the same thing, so a process can exit and let its supervisor start it again. A node number whose boot number keeps climbing, with this stop line, is what two processes with one number look like. `crates/temperd/tests/real_threads.rs` runs this, with separate data directories and with one shared.
+
+### A deleted counter
+
+The counter starts again from 1. The startup probe for that number is still in the bucket, so the start logs `S3 startup conditional-write probe failed` and stops, rather than run under a number that already ran. Each such start raises the counter, so restarts walk past the old numbers and one runs. A number with no probe is not caught: the probes were deleted too, or the earlier process died before its probe landed, in which case it never held a lease.
+
 ## Limits
 
 - Conformance covers one actor, nodes 1 and 2, and at most three epochs. Storms cover two to four nodes and two actors, but only the audit and the core rules check them.

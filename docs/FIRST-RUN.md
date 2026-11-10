@@ -40,7 +40,7 @@ Run by `checks/44-serve-runs` on `workspace-temper-v2-5`, 9 November 2026, about
 
 ## Retrying a write
 
-- Every write takes an `Idempotency-Key` header of at most 255 bytes (`IDEMPOTENCY_KEY`). An empty one, a longer one, two of them and none are each `400 no_idempotency_key`.
+- Every write takes an `Idempotency-Key` header of at most 255 bytes (`IDEMPOTENCY_KEY`). An empty one, two of them and none are each `400 no_idempotency_key`; a longer one is `400 key_past_its_limit`, naming the limit.
 - The same key with the same request from the same caller is answered with its first receipt, on a platform route (`POST /tenants`, `/tenants/<id>/issuers`, `/apps`, `/apps/<id>/vault/<handle>`) as on a move. The same key with another body, or from another caller who may make that write, is `409 key_conflict`, and nothing is written. A key belongs to the log it reaches: a tenant's for `/apps`, the cluster's for `/tenants`.
 - `If-Match` is a record's position, bare (`8`) or quoted (`"8"`). `W/"8"`, or anything else, is `400 malformed_if_match`. A repeat of a committed move gets its first receipt before `If-Match` is read.
 - A request pins the bundle it was built for with `x-temper-pinned-version: <hash>`. An empty one is `400 malformed_pin`.
@@ -80,7 +80,7 @@ By name, with the lines above in. Findings that name no file of this work are li
 ## Again, by hand
 
 ```bash
-cargo build -p temper-serve -p temper-admission
+cargo build -p temper-serve -p temper-admission -p temper-sim
 docker run -d --name temper-first-run-s3 --user "$(id -u):$(id -g)" -p 127.0.0.1:18333:8333 \
   -v "$data:/data" -v "$secrets/s3.json:/s3.json:ro" docker.io/chrislusf/seaweedfs:latest \
   server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 -volume.max=200 -master.volumeSizeLimitMB=128

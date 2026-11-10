@@ -2,7 +2,9 @@
 # What a start, a read and an idle stretch cost, measured on the real machine on real nodes over the pinned runtime's
 # real engine, by what its bucket and transaction were asked and what its machine keeps. A start reads only the end of
 # one actor's log, whatever that actor's history, its other records or its app's other actors come to, with the
-# runtime's restore of that actor's database shown apart. An idle actor causes nothing, loaded or not, and an idle
+# runtime's restore of that actor's database shown apart. A read of an actor, cold or warm, is held to B-06 by what the
+# bucket was asked of that actor's own keys, and what else it was asked meanwhile is printed apart, since the idle
+# stretch budgets it (decision 157). An idle actor causes nothing, loaded or not, and an idle
 # cluster's lease renewals stay within their budget and grow with nothing. A due actor is found with no record read. An
 # actor with work pending stays loaded and then goes. A machine keeps none of what it touched, and its start writes nothing.
 # What it can't measure yet, it prints as not yet. Exit 1 means a budget is broken, and exit 2 means this could not run.
@@ -13,15 +15,26 @@
 set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT
-# Kept between runs, in a directory of this check's own, so that only what changed builds again.
-libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
-mkdir -p "$libs" || exit 2
-CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-kernel -p temper-sim || exit 2
-debug="$(cd "$libs/debug" && pwd)"
-rustc --edition 2024 --cap-lints allow -o "$built/measure" -L "dependency=$debug/deps" \
-    --extern "temper_ir=$debug/libtemper_ir.rlib" \
-    --extern "temper_step=$debug/libtemper_step.rlib" \
-    --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
-    --extern "temper_sim=$debug/libtemper_sim.rlib" \
+# What it links is what checks/10-build built, with the features `cargo build --workspace` settles, as temper-v2 dst
+# builds the scenarios: cargo finds it fresh, so nothing builds again. Each library is named by its own file under deps/,
+# which no other build of these features writes while this reads it.
+debug="$(mkdir -p "${CARGO_TARGET_DIR:-target}" && cd "${CARGO_TARGET_DIR:-target}" && pwd)/debug"
+externs=($(cargo build -q --locked --workspace --lib --message-format=json | python3 -I -c '
+import json, sys
+wanted = {"temper_ir", "temper_step", "temper_kernel", "temper_sim"}
+for line in sys.stdin:
+    said = json.loads(line)
+    name = said.get("target", {}).get("name", "").replace("-", "_")
+    if said.get("reason") != "compiler-artifact" or name not in wanted:
+        continue
+    for built in said["filenames"]:
+        if built.endswith(".rmeta") and "/deps/" in built:
+            print("--extern", name + "=" + built[: -len(".rmeta")] + ".rlib")
+')) || exit 2
+if [ "${#externs[@]}" -ne 8 ]; then
+    echo "start-read-idle: cargo named ${#externs[@]} of the 8 words linking the four libraries: ${externs[*]}" >&2
+    exit 2
+fi
+rustc --edition 2024 --cap-lints allow -o "$built/measure" -L "dependency=$debug/deps" "${externs[@]}" \
     checks/start-read-idle/measure.rs || exit 2
 "$built/measure"

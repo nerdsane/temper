@@ -194,7 +194,7 @@ fn asked_of(app: &App, one: &AppMove) -> Option<Asked> {
         AppMove::Request { action, record, input } => Asked {
             action: action.clone(),
             record: record.clone(),
-            input: input.clone(),
+            input: BTreeMap::clone(input),
             cause: Cause::Request,
         },
         AppMove::Deliver { row, .. } => Asked {
@@ -212,7 +212,7 @@ fn asked_of(app: &App, one: &AppMove) -> Option<Asked> {
         AppMove::Answer { row, path, input } => Asked {
             action: path.clone()?,
             record: row.record.clone(),
-            input: input.clone(),
+            input: BTreeMap::clone(input),
             cause: row.cause,
         },
     })

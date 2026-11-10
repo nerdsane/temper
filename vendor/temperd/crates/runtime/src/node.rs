@@ -20,9 +20,9 @@ use temperd_execution::actor::Actor;
 use temperd_messaging::SendError;
 use temperd_messaging::retry::send_with_budget;
 use temperd_ownership::store::{Operation, Response};
-use temperd_ownership::{Now, Owner, Process, actor_prefix, owner_key};
+use temperd_ownership::{Now, Owner, Process, actor_prefix, is_shortened, named_in, owner_key};
 use temperd_s3::{Bucket, PlainSettings};
-use temperd_storage::names::list_prefix;
+use temperd_storage::names::{Listed, Listing};
 use tokio::runtime::Handle;
 
 use crate::{Event, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
@@ -221,6 +221,7 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
                 from,
                 message,
                 result: Err(why),
+                ..
             } => eprintln!("node: message {message} from {from} ended: {why:?}"),
             Event::Stopped(reason) => {
                 eprintln!("node: stopped: {reason}");
@@ -235,6 +236,7 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
                 ..
             } => eprintln!("node: the start of {actor} failed: {why}"),
             Event::StartEnded { .. }
+            | Event::LeaseReady
             | Event::HandedOff(_)
             | Event::Reply { .. }
             | Event::Refuse { .. }
@@ -286,6 +288,7 @@ impl<A: Actor> Node<A> {
             storage: temperd_storage::Config::default(),
             threads: Threads::default(),
             record: false,
+            shared: Arc::new(()),
         };
         let bucket = Bucket::new(
             settings.bucket_keys,
@@ -342,12 +345,16 @@ impl<A: Actor> Node<A> {
         if held(&self.0.with_files).contains(actor) {
             return Some(true);
         }
-        let asked = Operation::list(list_prefix(actor), None);
-        let Response::Listed { keys, .. } = self.0.listing.block_on(self.0.bucket.execute(&asked))
-        else {
-            return None;
+        let mut listing = Listing::of(actor);
+        let any = loop {
+            let answer = self
+                .0
+                .listing
+                .block_on(self.0.bucket.execute(&listing.next_ask()));
+            if let Listed::Ended(ended) = listing.heard(answer) {
+                break ended?;
+            }
         };
-        let any = !keys.is_empty();
         if any {
             let mut with_files = held(&self.0.with_files);
             if with_files.len() >= KEPT_WITH_FILES {
@@ -486,10 +493,23 @@ impl<A: Actor> Node<A> {
     #[must_use]
     pub fn stored_under(&self, start: &str) -> Vec<String> {
         let keys = self.listed(&actor_prefix(start));
-        let names = keys
-            .iter()
-            .filter_map(|key| key.strip_prefix("actors/")?.strip_suffix("/owner.json"));
-        names.map(str::to_owned).collect()
+        let records = keys.iter().filter_map(|key| {
+            let segment = key.strip_prefix("actors/")?.strip_suffix("/owner.json")?;
+            Some((key, segment))
+        });
+        // A shortened segment names its actor by a digest, so its record is read for the name it holds. A read that
+        // said nothing names none, as a listing that failed does.
+        records
+            .filter_map(|(key, segment)| {
+                if !is_shortened(segment) {
+                    return Some(segment.to_owned());
+                }
+                match self.of_bucket(Operation::get(key.clone()))? {
+                    Response::Found { bytes, .. } => named_in(segment, &bytes),
+                    _ => None,
+                }
+            })
+            .collect()
     }
 
     /// How this actor stands in the bucket. A read that said nothing reads as a holder still to be claimed.

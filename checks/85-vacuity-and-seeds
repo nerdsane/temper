@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# The install gate's last step as an author meets it (S-VERIFY-10): bundles written for it in checks/vacuity-and-seeds/,
+# each with its marked part written by the real generator, through the real `temper-admission` with its pinned tools and
+# the seed program built beside it on the search path, which the lock pins by admission's own source tree.
+#
+# - lamp.qnt, every move of which some state enables: admitted, its basis naming the explorer's search for each set of
+#   record types, every seed of the fixed set passing with its trace, the seed set reaching each kind of fault it must
+#   (a holder crashing, a takeover, a message late and one twice), the fault no seed runs yet named as not run, and no
+#   step left not run.
+# - dead-action.qnt, one move of which no state enables: refused at the vacuity step, naming the move and the bounds the
+#   explorer searched.
+# - read-inputs.qnt, every move of which is live, whose first move's guard reads its fourteen switches, so the search has
+#   16,384 assignments of them, past what it may try: admitted, its basis saying the vacuity of each move was not shown,
+#   since its search stopped at its budget before it covered its bounds (decision 153).
+# - many-inputs.qnt, the same with switches nothing but their own fields reads: the search tries one value of each and
+#   reaches every move, so its basis says each is enabled (decision 153 (2)).
+# - domain-inputs.qnt, every move of which is live, whose first move is enabled only by an option's payload at one or
+#   more and a text from a named set: admitted, the search's values holding both.
+# - unaffected-rule.qnt, whose rule reads only a field no move changes (L2-160): refused as vacuous, though its rule is
+#   proven, which is what a vacuous rule is.
+# - the seed program alone, on lamp.qnt: the same lines on a second run, and one seed run alone gives that seed's line,
+#   as anyone replaying a run gets.
+#
+# Exit 1 means one of those did not hold, and exit 2 means this could not run.
+# covers = ["S-VERIFY-10"]
+# route = "qa"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/vacuity-and-seeds", "checks/authoring-pilot", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+set -uo pipefail
+dir=checks/vacuity-and-seeds
+# Kept between runs, in a directory of this check's own, so that what is linked here is what was built here.
+target="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/85-vacuity-and-seeds}"
+built="$target/vacuity-and-seeds"
+mkdir -p "$built" || exit 2
+CARGO_TARGET_DIR="$target" cargo build -q --locked -p temper-admission -p temper-check -p temper-ir -p temper-sim || exit 2
+if [ ! -x "$built/fill" ] || [ "$target/debug/libtemper_check.rlib" -nt "$built/fill" ] || [ checks/authoring-pilot/fill.rs -nt "$built/fill" ]; then
+    rustc --edition 2024 -o "$built/fill" -L "dependency=$target/debug/deps" \
+        --extern "temper_check=$target/debug/libtemper_check.rlib" \
+        --extern "temper_ir=$target/debug/libtemper_ir.rlib" \
+        checks/authoring-pilot/fill.rs || exit 2
+fi
+if [ ! -x "$built/seed_input" ] || [ "$target/debug/libtemper_check.rlib" -nt "$built/seed_input" ] || [ "$dir/seed_input.rs" -nt "$built/seed_input" ]; then
+    rustc --edition 2024 -o "$built/seed_input" -L "dependency=$target/debug/deps" \
+        --extern "temper_check=$target/debug/libtemper_check.rlib" \
+        --extern "temper_ir=$target/debug/libtemper_ir.rlib" \
+        "$dir/seed_input.rs" || exit 2
+fi
+scratch="$(mktemp -d)" || exit 2
+trap 'rm -rf "$scratch"' EXIT
+# The toolchain's own rustc and not rustup's proxy, since the lock compares a tool's bytes, Verus where a workspace keeps
+# it, and the seed program this built.
+tools="${TEMPER_V2_SOLVERS:-$HOME/opt/solvers}:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$target/debug"
+status=0
+fail() {
+    echo "vacuity-and-seeds: $*"
+    status=1
+}
+
+# What admission said of one fixture, then each line of its record's basis.
+admit() {
+    local name=$1
+    "$built/fill" "$dir/$name" "$scratch/$name" "$scratch/$name.read" || return 2
+    PATH="$tools" "$target/debug/temper-admission" --bundle "$scratch/$name" --store "$scratch/store-$name"
+    find "$scratch/store-$name" -type f -name '*.verdict' -exec grep -hE '^(rule|bound|step-not-run|refused) ' {} +
+    return 0
+}
+
+said="$(admit lamp.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    "admission: will not run"*) echo "vacuity-and-seeds: $first"; exit 2 ;;
+    "admission: admitted "*) echo "vacuity-and-seeds: lamp.qnt: admitted" ;;
+    *) fail "lamp.qnt was not admitted: $first" ;;
+esac
+grep -q "^bound vacuity: each of 0 rules reads what some move writes, and each of 4 actions is enabled" <<<"$said" ||
+    fail "lamp.qnt's basis does not say every action is enabled"
+grep -qE "^bound vacuity: the actions of Lamp: .*bounds: " <<<"$said" || fail "lamp.qnt's basis does not print the search's bounds"
+for seed in 1 2 3 4 5 6 7 8; do
+    grep -qE "^bound seeds: seed $seed passed trace [0-9a-f]+ commits [1-9][0-9]*$" <<<"$said" ||
+        fail "lamp.qnt's basis does not name seed $seed passing with commits"
+done
+for kind in CrashRestart Takeover MessageDelayed MessageDuplicated; do
+    grep -qE "^bound seeds: landed $kind [1-9][0-9]*$" <<<"$said" || fail "lamp.qnt's seed set reached no $kind"
+done
+grep -q "^bound seeds: a fault not run: nodes adopting a deploy at different moments" <<<"$said" ||
+    fail "lamp.qnt's basis does not name the deploy fault no seed runs"
+if grep -q "^step-not-run " <<<"$said"; then
+    fail "lamp.qnt was admitted with a step not run: $(grep '^step-not-run ' <<<"$said" | tr '\n' ' ')"
+fi
+
+said="$(admit dead-action.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    *"refused "*": the vacuity and seed checks: action dim has no enabling state within the explorer's bounds"*"bounds: "*)
+        echo "vacuity-and-seeds: dead-action.qnt: refused, naming dim and the bounds" ;;
+    *) fail "dead-action.qnt was not refused for dim, with the bounds: $first" ;;
+esac
+
+said="$(admit read-inputs.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    "admission: admitted "*) echo "vacuity-and-seeds: read-inputs.qnt: admitted, its search stopping at its budget" ;;
+    *) fail "read-inputs.qnt, every move of which is live, was not admitted: $first" ;;
+esac
+grep -qE "^bound vacuity: vacuity not shown for fit: its search stopped at its budget: " <<<"$said" ||
+    fail "read-inputs.qnt's basis does not say the vacuity of fit was not shown"
+
+said="$(admit many-inputs.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    "admission: admitted "*) echo "vacuity-and-seeds: many-inputs.qnt: admitted" ;;
+    *) fail "many-inputs.qnt, every move of which is live, was not admitted: $first" ;;
+esac
+grep -q "^bound vacuity: each of 0 rules reads what some move writes, and each of 4 actions is enabled" <<<"$said" ||
+    fail "many-inputs.qnt's search did not reach every move, with one value of each switch nothing reads: $(grep '^bound vacuity: vacuity not shown' <<<"$said" | head -1)"
+
+said="$(admit domain-inputs.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    "admission: admitted "*) echo "vacuity-and-seeds: domain-inputs.qnt: admitted" ;;
+    *) fail "domain-inputs.qnt, whose first move takes an option's payload and a set's member, was not admitted: $first" ;;
+esac
+
+said="$(admit unaffected-rule.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    *"refused "*": the vacuity and seed checks: rule maker_stays_blank is vacuous: "*"the field maker of a Lamp"*)
+        echo "vacuity-and-seeds: unaffected-rule.qnt: refused as vacuous" ;;
+    *) fail "unaffected-rule.qnt was not refused as vacuous: $first" ;;
+esac
+
+# The seed program alone, as anyone replays it: handed what admission hands it, the bundle's hash and the app the one
+# loader made of it.
+seeds="$target/debug/temper-seeds"
+"$built/seed_input" "$scratch/lamp.qnt" >"$scratch/lamp.input" || exit 2
+once="$("$seeds" <"$scratch/lamp.input")" || fail "the seed program failed lamp.qnt: ${once##*$'\n'}"
+again="$("$seeds" <"$scratch/lamp.input")"
+[ "$once" = "$again" ] || fail "the seed program gave lamp.qnt other lines on a second run"
+alone="$("$seeds" --seed 3 <"$scratch/lamp.input")"
+line="$(grep '^seed 3 ' <<<"$alone")"
+[ -n "$line" ] && grep -qxF "$line" <<<"$once" || fail "seed 3 alone gave $line, and in the set it gave $(grep '^seed 3 ' <<<"$once")"
+exit "$status"
