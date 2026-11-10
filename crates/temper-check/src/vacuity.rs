@@ -360,9 +360,12 @@ fn follow_on_exprs(follow_on: &FollowOn) -> Vec<&Expr> {
     }
 }
 
+/// Each field a move's effects set, by record type and name, with the expression it is set to.
+type FieldsSet<'a> = Vec<((Name, Name), &'a Expr)>;
+
 /// Where a move's effects put what they compute: each field, by record type and name, with the expression it is set to,
 /// and the expressions that pick a record, which matter whatever they are.
-fn effect_parts(action: &Action) -> (Vec<((Name, Name), &Expr)>, Vec<&Expr>) {
+fn effect_parts(action: &Action) -> (FieldsSet<'_>, Vec<&Expr>) {
     let mut set = Vec::new();
     let mut picks = Vec::new();
     for effect in &action.effects {
@@ -554,11 +557,7 @@ pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &
         report.rule = Some(name);
         left = left.saturating_sub(report.spent());
         let printed = format!("{report}");
-        let lines: Vec<String> = printed
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("branches never taken"))
-            .map(|line| line.trim().to_string())
-            .collect();
+        let lines: Vec<String> = printed.lines().map(|line| line.trim().to_string()).collect();
         enabling.searched.push(lines.join("; "));
         // Only a search that went through every state of its bounds shows an action it never enabled to be dead.
         let finished = matches!(report.ending, Ending::Exhausted | Ending::HitDepthBound);
@@ -582,5 +581,5 @@ pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &
 // ---- the seed set ----
 
 pub use temper_ir::seed_answer::{
-    FAULTS_NOT_RUN, FAULTS_TO_REACH, FAULTS_TO_REACH_CALLING_OUT, SEED_SET, SeedAnswer, SeedRun,
+    FAULTS_NOT_RUN, FAULTS_TO_REACH, FAULTS_TO_REACH_CALLING_OUT, SeedAnswer, SeedRun, seed_set,
 };
