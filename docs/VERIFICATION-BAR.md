@@ -28,6 +28,34 @@ To run them again:
 
 ### What ran, on one core and on eight
 
+**On a workspace, loaded host.** workspace-temper-v2-8, 16 CPUs, a Xeon at 2.5 GHz with about half the laptop's speed on one core,
+22:18 to 22:30 UTC on 9 November, held from new runs while older ones finished, so its 1-minute load was 3.5 to 8.6 throughout. Each
+cell is the least of 3 runs, in seconds, with the load at that run's start beside it; every run reached the states below. Main's search
+is main at the time (one thread), "many-core" is `explorer-speed`'s search at d3dd7393b, not on main, and every binary was built on a
+workspace. TLC's times include starting its JVM; tla-ts's are its own.
+
+| | `registry:8` | `shop:3:3` | `shop:4:2` | `calls:3:3` |
+|---|---|---|---|---|
+| main, 1 thread | 0.433 (8.6) | 1.991 (5.7) | 9.08 (6.3) | 6.79 (7.2) |
+| Stateright, 1 | 0.606 (7.2) | 1.989 (5.4) | 8.95 (6.6) | 5.75 (7.7) |
+| TLC, 1 worker | 3.27 (7.2) | 1.92 (5.2) | 5.37 (5.6) | 22.0 (4.7) |
+| tpp, 1 | 0.909 (8.1) | 0.433 (6.2) | 1.78 (5.4) | 8.79 (3.8) |
+| tla-ts, 1 | 1.96 (6.8) | 1.41 (4.9) | 5.42 (5.7) | 28.9 (3.5) |
+| many-core, 8 threads | 0.143 (8.6) | 0.983 (7.0) | 4.42 (5.4) | 3.24 (5.5) |
+| many-core, 16 | 0.168 (8.6) | 0.858 (5.4) | 3.74 (5.7) | 3.17 (5.2) |
+| Stateright, 8 | 0.430 (7.2) | 0.846 (5.2) | 3.73 (6.0) | 2.22 (7.3) |
+| Stateright, 16 | 0.465 (7.3) | 0.682 (5.2) | 3.03 (6.2) | 2.92 (7.2) |
+| TLC, 8 | 1.68 (7.7) | 1.35 (4.9) | 2.43 (5.5) | 6.62 (4.2) |
+| TLC, 16 | 1.69 (7.7) | 1.33 (5.1) | 2.24 (5.0) | 5.45 (4.9) |
+| tpp, 8 | 0.160 (7.7) | 0.099 (5.7) | 0.353 (4.4) | 1.60 (3.5) |
+| tpp, 16 | 0.172 (7.3) | 0.104 (5.1) | 0.398 (5.0) | 1.75 (4.6) |
+| tla-ts, 8 | 1.23 (7.0) | 1.07 (4.9) | 1.91 (5.5) | 5.92 (3.9) |
+| tla-ts, 16 | 1.76 (7.3) | 1.42 (5.1) | 2.60 (5.0) | 6.14 (5.5) |
+
+On one core main's search beats Stateright on `registry:8` by 29%, ties it on `shop`, and loses `calls:3:3` by 18%; it beats TLC and
+tla-ts on `registry:8` and `calls:3:3` and loses `shop:4:2` to both by 1.7 times; tpp beats it on `registry:8` and both `shop` shapes, by
+4.6 and 5.1 times on `shop`, and ours beats tpp on `calls:3:3`. On many cores tpp wins every shape.
+
 Each row is one search under one rule across records, all reaching the same number of distinct states, by the same depth.
 `shop` runs through the real step, with the rule read by the real interpreter, and `registry` and `calls` are step functions
 written by hand. TLC, tpp and tla-ts read a TLA+ module of their own, and `shop` is read from `shop_exact.tla`.
@@ -207,50 +235,53 @@ search does.
 
 ## The proof checker
 
-On the public questions in `proofs/checker/questions`, by `proof-bar`, each proof as cvc5 1.4.2 wrote it, with Ethos under
-`--require-proof-of-false`, since without it Ethos says correct of a proof cut short.
+On the public questions in `proofs/checker/questions`, by `proof-bar` at 7ecc913a, each proof as cvc5 1.4.2 wrote it, with
+Ethos under `--require-proof-of-false`, since without it Ethos says correct of a proof cut short.
 
-| 25 questions | |
+| 38 questions | |
 |---|---|
-| cvc5 said unsat, sat, unknown | 20, 3, 2 |
-| ours accepted, of the 19 it could read | 18 |
-| Ethos and Logos accepted | 19 of 19 |
+| cvc5 said unsat, sat, unknown | 33, 3, 2 |
+| ours accepted, of the 32 it could read | 31 |
+| Ethos and Logos accepted | 32 of 32 |
 | accepted by ours and not by Ethos | 0 |
-| Z3 on what ours accepted | agrees on all 18 |
+| Z3 on what ours accepted | agrees on all 31 |
 
-The one gap in that table is `budget_with_multiplication`, refused at a `let`, whose proof uses `to_int` and rationals, which
-the small checker's arithmetic doesn't hold. It is written down as expected in `proofs/checker/manifest.txt`. Of the private
-ports, the same comparison and its counts are in `work/`.
+`uses_a_real_number` is a real number, which no part of the checker reads, as `proofs/checker/manifest.txt` expects. The one
+gap is `square_is_never_negative`, refused at `arith_mult_sign`, a sign of a product of unknowns, which the table has no row
+of: the manifest has it as not yet. `budget_with_multiplication`, refused before at a `let` of `to_int`, is accepted: the
+translator writes cvc5's steps over real numbers in integers, by `int_geq_scaled` and `int_eq_scaled`.
 
-On the seven public sample apps that load (`checks/explorer/gate_apps`, `checks/quint-skin/apps`, `docs/first-run` and the
-others), 17 questions: cvc5 proved 7, ours accepted 5, and Ethos and Logos accepted all 7. The two ours refuses are both gaps:
-`quant-merge-prenex` on `lamps`, which has no row, and an `aci_norm` step that fails its side condition. Ours accepted none that
-Ethos refused.
+On the public sample apps that give questions (`checks/explorer/gate_apps`, `checks/admission-binary`, `checks/one-meaning`,
+`checks/kernel-generic/registry`), 16 questions: cvc5 proved 6, ours accepted 5, and Ethos and Logos accepted all 6. The one
+ours refuses is on `lamps`, at `quant-miniscope-or`, a quantifier over an `or` split into one for each disjunct, which has
+no row. Before `quant-merge-prenex` had a row, that proof was refused earlier, at it. Ours accepted none that Ethos refused.
 
-Broken proofs: 4,510 mutants of the 18 accepted proofs, every one refused by ours. Of 239 of those handed to Ethos, Ethos also
-refused all of them.
+Broken proofs: 5,649 mutants of the 31 accepted public proofs, every one refused by ours. Of 418 of those handed to Ethos,
+Ethos said correct of one, with two arguments swapped. Of the sample apps' 1,407, ours accepted one, a proof cut down to a
+question's own fact `false`, which refutes the question, as `mutation.rs` doesn't expect: nothing false was accepted.
 
-| Per accepted proof, public | p50 | p95 | largest |
+| Per accepted proof, public questions | p50 | p95 | largest |
 |---|---|---|---|
-| ours, translate and check | 0.43 ms | 2.86 ms | 2.86 ms |
-| ours, instructions | 4.2 M | 13.2 M | 13.2 M |
-| Ethos, own process | 42.2 ms | 125.5 ms | 125.5 ms |
-| Ethos, instructions | 212 M | 251 M | 251 M |
-| Logos, own process | 5.8 ms | 87.8 ms | 87.8 ms |
-| Logos, instructions | 9.9 M | 86.7 M | 86.7 M |
-
-Of the mutants of the sample apps' proofs, 1,041 of them, ours accepted 2. Both are proofs cut down to a question's own fact
-`false`, as `mutation.rs` doesn't expect, and that refutes the question: nothing false was accepted. On the private ports it found
-the same kind, and one more: a step of `arith-elim-leq` under the next row's name, `arith-leq-norm`, where the same conclusion
-follows and Z3 agrees with each step. So those are faults in what the mutants assume, as `mutation.rs` says such a one would be.
+| ours, translate and check | 0.13 ms | 0.74 ms | 0.81 ms |
+| ours, instructions | 2.2 M | 10.8 M | 10.8 M |
+| Ethos, own process | 20.1 ms | 26.4 ms | 31.7 ms |
+| Ethos, instructions | 204 M | 251 M | 251 M |
+| Logos, own process | 3.2 ms | 8.5 ms | 9.7 ms |
+| Logos, instructions | 6.7 M | 83.7 M | 86.7 M |
 
 Ours runs in process and each of those starts a process. Ethos reads cvc5's rule files each run, and no proof took it under about
-200 M instructions. The largest proof here is 528 commands.
+200 M instructions. The largest public proof is 528 commands. Of the private ports, the same comparison and its counts are in
+`work/`: there, every proof Ethos accepts ours accepts too.
 
-**Bend: no number on the same work yet.** Bend's own benches are inductive proofs over data types that Bend checks by
-reduction, and the small checker has no induction and no function that reduces. So a like-for-like needs one claim stated in
-both, which `checker-accuracy` has now. The bench alone, on this laptop today, for scale and no comparison: `proofs_3200`, 8.3 MB
-of kernel input, BendTT's kernel 1.54 s and Bend's fast checker 4.5 s, on a loaded machine.
+**Bend: the same work, in `checks/checker-bar`.** Bend checks dependent types by reduction and ours checks the steps of a
+refutation, so `checks/checker-bar` writes Bend's own bench, `proofs_<n>`, as questions with the same rewrites, and Temper's
+claims that an earlier trial proved in Bend as questions, and its README says how comparable each reading is. On this laptop,
+9 November, at 7ecc913a: on `proofs_3200`, 17,074 cases, ours 449 ms and 5.51e9 instructions on one core against the BendTT
+kernel's 946 ms and 10.29e9, and 230 ms against 431 ms with each side's reading of definitions taken off, which is the fairest
+reading; on 16 threads 70 ms against BendTT's 201 ms in 16 files at once. It loses the least favourable reading, our whole
+against Bend's theorems alone, 449 ms against 431 ms. On Temper's 30-state machine, an agent's proof against Bend's agent's
+proof, 16.6 ms and 167e6 instructions against 22.2 ms and 251e6; cvc5's proof, twice as long, takes fewer instructions than
+Bend's, 240e6, and more time, 28.5 ms.
 
 ## What a verdict says is not yet proven
 
@@ -265,8 +296,9 @@ what ran:
   What that rests on is in the trusted base.
 - **The translation.** `checks/49-lean-translation` proves valid questions mean the rule holds in Lean's model of the IR,
   `checks/49-lean-link` that an accepted proof makes a question valid, and `checks/49-core-proofs` which moves each question asks
-  about and what it asks. Left: that `sorted_terms.rs` writes each operation's meaning as its text, and that Lean's model is the
-  Rust step, which `checks/49-lean-meaning` only samples.
+  about and what it asks, and what `sorted_terms.rs` writes for a literal truth or a number an `i128` holds, arithmetic, a
+  comparison, a negation, a moment a wait later, two moments apart, a count left and a truth's `not`. Left: that it writes each other operation's meaning as its text, that each
+  method calls in its line what is proved, and that Lean's model is the Rust step, which `checks/49-lean-meaning` only samples.
 - **The step.** `checks/49-core-proofs` proves what one action decides and what each check reads, in terms of its operations, and
   `integers.rs`'s arithmetic. Left: what each other operation gives, in `on_values.rs`, `on_terms.rs` and `sorted_terms.rs`.
 - **The explorer's search.** `checks/49-lean-explorer` proves the search and its shortcuts for any step function, and

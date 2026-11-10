@@ -19,7 +19,7 @@ use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::verdict_record::{RuleOutcome, RuleVerdict};
 
 use crate::explore_app::{AppMove, AppOnTheStep};
-use crate::proof_budget::{ProofBudget, ProofStore, RefusedProof, RuleQuestions, Spent, prove_app};
+use crate::proof_budget::{ProofBudget, ProofStore, RefusedProof, RuleQuestions, Spent, prove_app_on};
 use crate::solvers::{SolverFailure, Tools};
 
 /// What became of one rule, with the numbers behind its verdict.
@@ -42,6 +42,8 @@ pub struct RuleJudgement {
     pub not_asked: Option<String>,
     /// What the checker refused in a solver's proof of it.
     pub refused: Option<RefusedProof>,
+    /// What would fix it, if it was rejected.
+    pub fix: Option<&'static str>,
 }
 
 /// What the second step made of an app.
@@ -193,7 +195,9 @@ pub fn judge_rules_under(
             asked_of.push(question.clone());
         }
     }
-    let proved = prove_app(tools, &asked_of, proving, store)?;
+    // Each rule's proof on its own thread, and the app's budgets taken in the rules' order after, so the verdicts are
+    // the ones one thread gives (`prove_app_on`).
+    let proved = prove_app_on(tools, &asked_of, proving, store, true)?;
     let mut proofs = proved.rules.into_iter();
     let (mut next_proof, solver) = (proofs.next(), String::new());
 
@@ -261,6 +265,7 @@ pub fn judge_rules_under(
             spent,
             not_asked,
             refused,
+            fix: issued.suggested_fix(),
         });
     }
     let explored = report

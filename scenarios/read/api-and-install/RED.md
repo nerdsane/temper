@@ -14,6 +14,17 @@ scenario=a_read_takes_what_the_subset_lets_it seed=1 commit=2815d973ef73b23f3da9
 
 scenario=authorize_answers_each_move_and_writes_nothing seed=1 commit=2815d973ef73b23f3da972d3c59d239ba0d67b0d assertion=a parcel to ask about should have gone through, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"kind\", reason: WrongType }","refused_by":{"kind":"input","action":"make","key":"kind","problem":"wrong_type"},"would_pass":{"kind":"input_its_schema_takes"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the input of make at kind: its value is not of the key's type; input its schema takes would pass. No decision would change this."}
 
+scenario=a_refusal_says_what_to_do_instead seed=1 commit=4c9ebf2d369f7b8251424d18ac63575b8831935b assertion=a check of a refused count should say what to do instead, "keep a count by message, or read it from an index", and got 200 {"bundle":"2548fdde46039e4caf5d1ede477ff2d59ca2307808167c1332b2e80d6dd8e961","admitted":false,"steps_not_run":["parse and type-check into canonical IR","a verdict for every rule","the evolution check against stored records","the modules the spec names, each proved and built from its own source","module review","the vacuity and seed checks"],"rules":[],"refused_at":"parse and type-check into canonical IR: Checks(LoaderRefusal { kind: Rule, within: Name(\"counted\"), problem: CountOutsideTheAggregateForms })"}
+
+scenario=each_log_names_its_head_on_a_receipt seed=1 commit=3e69e273e6bb15ea8e6f1a238ea8865a44391ac2 assertion=a new tenant's answer should name the head of its log at its position, and got 200 {"tenant":"eaca29d548843eae4646f3be4859ff31","log":"teaca29d548843eae4646f3be4859ff31-platform"}
+
+scenario=a_range_of_commits_is_an_owners_alone seed=1 commit=01a3e16830b644c8edabe750b2ad74606aee4ea3 assertion=a stranger's read of a range of commits should have been refused as not_allowed, and got 404 {"code":"undeclared_route","names":"GET /apps/6f975a03c365100fee98037f396bc42/tdata/Parcel('c')/$commits"}
+
 A first version's evolution check (S-VERIFY-01, S-EVOLVE-02), at a commit whose gate names that step as not run for every bundle, with no line saying what it compared.
 
 scenario=a_first_version_is_compared_with_nothing_stored seed=1 commit=9002c77b991f569f081bcb00f91e3a2cf0a2f985 assertion=a first version, with nothing stored, should have its evolution check run, and the gate says it did not run: ["the evolution check against stored records", "the vacuity and seed checks"]
+
+`an_owner_by_grant_deploys_and_one_taken_does_not` came from `docs/used-as-a-user/user-team.md`: who may deploy was the app's installing owner on the platform log, so an owner by grant was refused and a maker whose ownership was taken still deployed.
+
+scenario=an_owner_by_grant_deploys_and_one_taken_does_not seed=0 commit=808985454f30ccd088ab26b0512c813f8b96ad2e assertion=ann made the app and her ownership was taken, and her deploy answered 200 {"bundle":"ec33238976e6c7f0c6da10657aa8da3492519066401c7a0dc08ceb76a0696414","position":5,"nodes_confirmed":true,"chain_head":"15560a8add7b17d755d6872c05f7dbe262d55707ddf8cffd5c3ca92c014ad430"}
+scenario=an_owner_by_grant_deploys_and_one_taken_does_not seed=1 commit=808985454f30ccd088ab26b0512c813f8b96ad2e assertion=ann made the app and her ownership was taken, and her deploy answered 200 {"bundle":"ec33238976e6c7f0c6da10657aa8da3492519066401c7a0dc08ceb76a0696414","position":5,"nodes_confirmed":true,"chain_head":"62b0162e1ccef660f9dbb94853b2661571b85e1a69f0a0e88f822305de8486a6"}

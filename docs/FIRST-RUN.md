@@ -27,7 +27,7 @@ Each of these is real as far as it goes, and none is a stand-in. `docs/NOT-WIRED
 - **One door per cold ask.** A request for an actor with no files lists the bucket through `Node::has_files` and is answered at `at_the_door` with no claim. A listing has the bucket client's own timeouts, and a node forgets past 65,536 actors it has seen files of, which costs each one listing more.
 - **What a node finds as it runs.** It reads and decodes a bundle's verdicts from disk for each activation and each description, with nothing kept between them, and its turn at its apps' pointers runs on one thread on a clock of 50 ms, so a control actor that answers slowly holds up every app's turn on that node.
 - **Open files.** A node holds files open for each actor: under a shell's default of 1,024, `temper-v2-wt/temperd-tests`' run saw a real node's store fail at about 75 actors, and at the pin a message then went unanswered for 60 s, undiagnosed. No program of v2's may raise the limit, so `temper-serve` says at start what it has (`node: Max open files ...`), and `tools/first-run/run.sh` asks for all the shell allows. Nothing here ran near it: this run holds five actors.
-- **What an operator names.** Each app by its key prefix, bundle's hash and verdicts directory on the command line; the root key and the bucket's keys as files, with nothing rotating them. A request's nonce is a digest of the root key, the boot's clock and a count, not a random draw.
+- **What an operator names.** Each app by its key prefix, bundle's hash and verdicts directory on the command line; the root key and the bucket's keys as files, with nothing rotating them. A request's nonce is a digest of the root key, the node's number, the boot's clock and a count, not a random draw.
 - **The app.** No rule was proven in this run. An app with rules and no modules is admitted now, with the vacuity and seed checks named as not run (decision 115): `docs/used-as-a-user/admit-with-rules.md` takes one to a real node by `tools/first-run/with-rules.sh`.
 
 ## A role on a real node
@@ -73,7 +73,7 @@ By name, with the lines above in. Findings that name no file of this work are li
 ## Again, by hand
 
 ```bash
-cargo build -p temper-serve -p temper-admission
+cargo build -p temper-serve -p temper-admission -p temper-sim
 docker run -d --name temper-first-run-s3 --user "$(id -u):$(id -g)" -p 127.0.0.1:18333:8333 \
   -v "$data:/data" -v "$secrets/s3.json:/s3.json:ro" docker.io/chrislusf/seaweedfs:latest \
   server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 -volume.max=200 -master.volumeSizeLimitMB=128

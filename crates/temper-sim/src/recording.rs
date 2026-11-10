@@ -7,9 +7,9 @@
 //! is where it hears it: `Output::Respond` and `Output::Finish`, not only Execution's `Reply`.
 use crate::protocol::{Down, EpochRecord, Heard, Hold, Holder, LetGo, Load, ProtocolStep, ReadId, Says, Sent};
 use std::collections::{BTreeMap, BTreeSet};
+use temperd_dst::exec::SimActor;
 use temperd_dst::replay::{parse_file_key, rebuild_commit};
-use temperd_dst::{Cluster, IoId, Notice, Step};
-use temperd_execution::actor::Actor;
+use temperd_dst::{Cluster, Harm, IoId, Notice, Step};
 use temperd_execution::engine::{Done, Output as EngineOutput, Work};
 use temperd_execution::{Outcome, Outgoing};
 use temperd_messaging::SendError;
@@ -26,8 +26,9 @@ pub struct Recording {
     runs: BTreeMap<(u64, u64), Hold>,
     /// What each run returned to send, by node and work, until it commits.
     returned: BTreeMap<(u64, u64), Vec<Sent>>,
-    /// Nodes whose disk has changed where it lay. A fault did that, and no commit, so what such a
-    /// database shows says nothing about S-COMMIT-01.
+    /// Nodes whose disk a fault has changed where it lay, by the harness's record of what landed, until each is
+    /// lost with its disk. No commit did that, so what such a database shows says nothing about S-COMMIT-01. A step
+    /// that meant to damage a disk and changed nothing leaves the node judged as every other.
     damaged: BTreeSet<u64>,
     /// The streams a wake's frame came in on, which no node has answered yet. That answer says the wake
     /// got here, comes from no run, and its sender tells no caller of it, so it is nobody's reply.
@@ -43,6 +44,8 @@ pub struct Before {
     commit: Option<(Hold, u64)>,
     /// The stream a wake's frame gets, if this step reads one.
     wake_stream: Option<u64>,
+    /// How many faults the harness had seen land before this step.
+    landed: usize,
 }
 
 /// A bucket request this step applies.
@@ -150,8 +153,11 @@ fn says_result(result: &Result<Vec<u8>, SendError>) -> Option<Says> {
 }
 
 /// What this step is about to do, read before it runs.
-pub fn before_step<A: Actor>(step: &Step, cluster: &Cluster<A>) -> Before {
-    let mut before = Before::default();
+pub fn before_step<A: SimActor>(step: &Step, cluster: &Cluster<A>) -> Before {
+    let mut before = Before {
+        landed: cluster.landed.len(),
+        ..Before::default()
+    };
     match step {
         Step::Apply(id) => {
             let op = cluster.operations().find_map(|(on, op, _)| (on == *id).then_some(op));
@@ -184,7 +190,7 @@ pub fn before_step<A: Actor>(step: &Step, cluster: &Cluster<A>) -> Before {
     before
 }
 
-fn at_the_store<A: Actor>(id: IoId, op: &Operation, cluster: &Cluster<A>) -> Option<AtTheStore> {
+fn at_the_store<A: SimActor>(id: IoId, op: &Operation, cluster: &Cluster<A>) -> Option<AtTheStore> {
     match (id, op) {
         (IoId::Core(request), Operation::Get { key }) => {
             let actor = actor_named(key.strip_suffix("/owner.json")?)?;
@@ -205,7 +211,7 @@ fn at_the_store<A: Actor>(id: IoId, op: &Operation, cluster: &Cluster<A>) -> Opt
 }
 
 /// What one area's files in the bucket add up to: the commit their own pages say they hold.
-fn commit_in_the_store<A: Actor>(cluster: &Cluster<A>, actor_prefix: &str, epoch: u64) -> Option<u64> {
+fn commit_in_the_store<A: SimActor>(cluster: &Cluster<A>, actor_prefix: &str, epoch: u64) -> Option<u64> {
     let prefix = format!("{actor_prefix}/e{epoch}/");
     let files: BTreeMap<u64, Vec<u8>> = cluster
         .stored_objects(&prefix)
@@ -217,7 +223,7 @@ fn commit_in_the_store<A: Actor>(cluster: &Cluster<A>, actor_prefix: &str, epoch
 /// A tool that starts an actor from an image writes straight to the bucket, as the holder of the first
 /// epoch would: it claims it, stores a snapshot as the area's first file, and leaves a record that names
 /// nobody, so the next claim takes the next epoch and restores from that file. It is no node.
-fn outside_did<A: Actor>(operations: &[Operation], cluster: &Cluster<A>, steps: &mut Vec<ProtocolStep>) {
+fn outside_did<A: SimActor>(operations: &[Operation], cluster: &Cluster<A>, steps: &mut Vec<ProtocolStep>) {
     let keys = || operations.iter().map(Operation::key);
     let Some(actor) = keys().find_map(|key| actor_named(key.strip_suffix("/owner.json")?)) else {
         return;
@@ -280,7 +286,7 @@ const fn found_of(owner: &Owner) -> EpochRecord {
 }
 
 impl Recording {
-    fn rows_of<A: Actor>(&self, node: u64, actor: &str, cluster: &Cluster<A>) -> Option<u64> {
+    fn rows_of<A: SimActor>(&self, node: u64, actor: &str, cluster: &Cluster<A>) -> Option<u64> {
         if self.damaged.contains(&node) {
             None
         } else {
@@ -290,7 +296,7 @@ impl Recording {
     /// The protocol steps of one step of the run: what the store did, then what the executor's report
     /// ended, then what the nodes said, in order. A node that dies does so after whatever it said on
     /// the way. A node that is no longer up has died, by whichever step took it.
-    pub fn steps_of<A: Actor>(
+    pub fn steps_of<A: SimActor>(
         &mut self,
         taken: &Step,
         before: Before,
@@ -305,14 +311,12 @@ impl Recording {
         if let Step::Outside(operations) = taken {
             outside_did(operations, cluster, &mut steps);
         }
-        match taken {
-            Step::CorruptDisk(node, _) | Step::CorruptDiskBytes(node, _) => {
-                self.damaged.insert(*node);
-            }
-            Step::LoseNode(node) => {
-                self.damaged.remove(node);
-            }
-            _ => {}
+        let landed = cluster.landed.get(before.landed..).unwrap_or_default();
+        for record in landed.iter().filter(|record| record.harm == Harm::DiskCorrupted) {
+            self.damaged.insert(record.node);
+        }
+        if let Step::LoseNode(node) = taken {
+            self.damaged.remove(node);
         }
         // Only a step that read the frame gave it this stream.
         if let Some(stream) = before
@@ -372,7 +376,7 @@ impl Recording {
         self.returned.retain(|(on, _), _| *on != node);
     }
 
-    fn store_did<A: Actor>(store: AtTheStore, cluster: &Cluster<A>, steps: &mut Vec<ProtocolStep>) {
+    fn store_did<A: SimActor>(store: AtTheStore, cluster: &Cluster<A>, steps: &mut Vec<ProtocolStep>) {
         match store {
             AtTheStore::ReadsEpochRecord { request, actor } => {
                 let found = cluster.owner_of(&actor).as_ref().map(found_of);
@@ -440,7 +444,7 @@ impl Recording {
         }
     }
 
-    fn note<A: Actor>(
+    fn note<A: SimActor>(
         &mut self,
         node: u64,
         output: &EngineOutput,

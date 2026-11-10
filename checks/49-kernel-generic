@@ -11,6 +11,8 @@
 # declares what v1 special-cased, Repository, Ref, ToolDefinition, a status Deleted and a field Owner.
 # covers = ["C-05"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "scenarios", "vendor", "checks/kernel-generic", "checks/quint-skin", "checks/crates.txt", "checks/one-door/under_the_door.rs", "checks/one-step/delivered.rs"]
 set -euo pipefail
 cargo run -q --locked -p temper-v2 -- crate-graph
 built="$(mktemp -d)"

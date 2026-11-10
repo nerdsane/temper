@@ -71,12 +71,14 @@ impl Authority {
         self.principal(who).owner
     }
 
-    /// The principal as a request holds it: its groups and roles come from these grants and nothing else.
+    /// The principal as a request holds it: its groups and roles come from these grants and nothing else, and they are
+    /// the grants of whoever [`holds_the_grants_of`] says.
     fn principal(&self, who: &Principal) -> RequestPrincipal {
         let mut groups = Vec::new();
         let mut roles = Vec::new();
         let mut owner = false;
-        for grant in self.grants.iter().filter(|grant| grant.holder == *who.id()) {
+        let holder = holds_the_grants_of(who);
+        for grant in self.grants.iter().filter(|grant| Some(&grant.holder) == holder) {
             match &grant.gives {
                 Grantable::Group(group) => groups.push(group.0.clone()),
                 Grantable::Role(role) => roles.push(role.0.clone()),
@@ -92,6 +94,17 @@ impl Authority {
             roles,
             owner,
         }
+    }
+}
+
+/// Whose grants this principal holds at the door. An agent acting for a person holds that person's roles, groups and
+/// ownership, and none by its own id, so no agent borrows a grant whose holder shares its id (Sesh, decision 134: "I think
+/// it gets the person's roles."). A policy still tells the two apart by kind, so it can reserve a move for a person
+/// (S-AUTH-08), and a move keeps the agent as its principal and the person as who it acts for. Anyone else holds its own.
+fn holds_the_grants_of(who: &Principal) -> Option<&OpaqueId> {
+    match who.kind() {
+        CallerKind::AgentForPerson => who.person(),
+        CallerKind::Person | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => Some(who.id()),
     }
 }
 

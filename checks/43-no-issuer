@@ -23,6 +23,8 @@
 # every file of every kernel crate.
 # covers = ["S-AUTH-09"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "checks/crates.txt", ".cargo", "tools/temper-v2/src/structure/no_issuer.rs", "tools/temper-v2/src/structure/real_calls.rs", "tools/temper-v2/src/structure/rustc-with-mir", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT

@@ -20,12 +20,13 @@ const USAGE: &str = "usage: temperd-dst storm SEED STEPS [SCHEDULE.json]
        temperd-dst drive-execution MODEL.itf.json ...
        temperd-dst drive-messaging MODEL.itf.json ...
        temperd-dst soak-execution SEEDS STEPS
+       temperd-dst soak-messaging SEEDS STEPS
        temperd-dst soak-timers SEEDS STEPS
+       temperd-dst soak-wakes SEEDS STEPS
        temperd-dst drive-timer-firing MODEL.itf.json ...
        temperd-dst drive-timer-entries MODEL.itf.json ...
        temperd-dst capture-timer-firing SEED SCHEDULE.json OBSERVATIONS.json
        temperd-dst capture-timer-entries SEED SCHEDULE.json OBSERVATIONS.json
-       temperd-dst soak-messaging SEEDS STEPS
        temperd-dst restore-choice MODEL.itf.json ...
        temperd-dst capture SEED|race:SEED|lost-claim|late-read|late-upload SCHEDULE.json OBSERVATIONS.json
        temperd-dst capture-unaudited SEED|race:SEED|lost-claim|late-read|late-upload SCHEDULE.json OBSERVATIONS.json
@@ -173,6 +174,49 @@ fn soak_timers(seeds: &str, steps: &str) -> Result<()> {
     println!("{} timer probes never taken:", never.len());
     for probe in never {
         println!("       0 {probe}");
+    }
+    Ok(())
+}
+
+/// Timer storms over `Router`, with their recovery phases, over many seeds.
+fn soak_wakes(seeds: &str, steps: &str) -> Result<()> {
+    let seeds: u64 = seeds.parse().map_err(|_| USAGE)?;
+    let steps = steps.parse().map_err(|_| USAGE)?;
+    let mut reached = BTreeMap::<&str, u64>::new();
+    let (mut total_steps, mut fired, mut wakes, mut longest) = (0, 0, 0, 0);
+    for seed in 0..seeds {
+        let mut cluster = Cluster::new();
+        match temperd_dst::timers_scenarios::routed_storm(&mut cluster, seed, steps) {
+            Ok(result) => longest = longest.max(result.recovery_ms),
+            Err(e) => {
+                let path = format!("wakes-seed-{seed}.schedule.json");
+                save(&path, &cluster.trace)?;
+                return Err(format!("seed {seed}: {e}\nschedule: {path}"));
+            }
+        }
+        total_steps += cluster.trace.len();
+        fired += cluster.timers_fired();
+        wakes += cluster.sends.wakes_ended;
+        for path in &cluster.coverage {
+            *reached.entry(path).or_default() += 1;
+        }
+    }
+    println!(
+        "{seeds} seeds, {total_steps} steps, {fired} firings, {wakes} wakes ended, audit clean, every timer ended; longest recovery {longest} ms"
+    );
+    report_paths(&reached, temperd_dst::all_probes(true));
+    for (name, probes) in [
+        ("timer", temperd_dst::timer_probes()),
+        ("messaging", temperd_dst::messaging_probes()),
+    ] {
+        let never: Vec<_> = probes
+            .into_iter()
+            .filter(|p| !reached.contains_key(p))
+            .collect();
+        println!("{} {name} probes never taken:", never.len());
+        for probe in never {
+            println!("       0 {probe}");
+        }
     }
     Ok(())
 }
@@ -494,8 +538,9 @@ fn run(args: &[String]) -> Result<()> {
         }
         [op, seeds, steps] if op == "soak" => soak(seeds, steps),
         [op, seeds, steps] if op == "soak-execution" => soak_execution(seeds, steps),
-        [op, seeds, steps] if op == "soak-timers" => soak_timers(seeds, steps),
         [op, seeds, steps] if op == "soak-messaging" => soak_messaging(seeds, steps),
+        [op, seeds, steps] if op == "soak-timers" => soak_timers(seeds, steps),
+        [op, seeds, steps] if op == "soak-wakes" => soak_wakes(seeds, steps),
         [op, seed, steps, dir] if op == "export" => export(seed, steps, dir),
         [op, file] if op == "lock-page-file" => lock_page_file(file),
         [op, file] if op == "replay" => replay(file),
@@ -505,6 +550,9 @@ fn run(args: &[String]) -> Result<()> {
         }
         [op, files @ ..] if op == "drive-execution" && !files.is_empty() => {
             drive(files, execution_mbt::drive_execution)
+        }
+        [op, files @ ..] if op == "drive-messaging" && !files.is_empty() => {
+            drive(files, messaging_mbt::drive_messaging)
         }
         [op, seed, schedule, path] if op == "capture-timer-firing" => {
             capture_timers(seed, schedule, path, timers_observations::firing_tour)
@@ -517,9 +565,6 @@ fn run(args: &[String]) -> Result<()> {
         }
         [op, files @ ..] if op == "drive-timer-entries" && !files.is_empty() => {
             drive(files, timers_mbt::drive_entries)
-        }
-        [op, files @ ..] if op == "drive-messaging" && !files.is_empty() => {
-            drive(files, messaging_mbt::drive_messaging)
         }
         [op, files @ ..] if op == "drive-pipeline" && !files.is_empty() => {
             drive(files, storage_mbt::drive_pipeline)

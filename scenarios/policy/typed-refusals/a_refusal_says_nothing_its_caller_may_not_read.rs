@@ -3,34 +3,26 @@
 //!
 //! A refusal carries only what its caller may read. Someone with no statement behind them hears the same thing of a
 //! ticket whatever state it is in, and not which guard or status stopped them, while someone who may make the move hears
-//! exactly that. On every transition, under the seed's faults, no refusal's bytes or words hold what a ticket holds, and
-//! a caller who may do nothing here never hears what state one is in.
+//! exactly that. On every transition, under every fault `Options::default` draws on its three nodes, recovery included,
+//! no refusal's bytes or words hold what a ticket holds, and a caller who may do nothing here never hears what state one
+//! is in, of a move or of a read.
 use super::desk::{
-    BOB, CAROL, Drawn, RITA, Script, Served, THE_AMOUNT, could_not_start, id, int, name, one_node, person, read_request,
+    BOB, CAROL, Drawn, RITA, STEPS_UNDER_FAULTS, Script, Served, THE_AMOUNT, could_not_start, id, int, name, person,
+    read_request,
 };
 use crate::Ending;
 use temper_ir::values::Value;
 use temper_kernel::commit::MoveRequest;
 use temper_kernel::refusal::{RefusedBy, WouldPass};
-use temper_sim::{Failure, FaultKind, Options};
+use temper_sim::{Failure, Options};
 
 const TICKETS: [&str; 3] = ["t0", "t1", "t2"];
-const STEPS_UNDER_FAULTS: usize = 2_000;
 
-fn on_one_node() -> Options {
+/// Every fault the seed's run draws by default, on three nodes, as `scenarios/kernel/commit-core/orders.rs` runs.
+fn under_faults() -> Options {
     Options {
         steps: STEPS_UNDER_FAULTS,
-        faults: vec![
-            FaultKind::CrashRestart,
-            FaultKind::CrashInCommit,
-            FaultKind::MessageLost,
-            FaultKind::MessageDelayed,
-            FaultKind::MessageDuplicated,
-            FaultKind::StoreReplyLost,
-            FaultKind::TornWrite,
-            FaultKind::ClockSkew,
-        ],
-        ..one_node()
+        ..Options::default()
     }
 }
 
@@ -110,7 +102,7 @@ fn script(run: &mut Script<Served>) -> Result<(), Failure> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    let mut run = match Script::<Served>::start(seed, on_one_node()) {
+    let mut run = match Script::<Served>::start(seed, under_faults()) {
         Ok(run) => run,
         Err(failure) => return could_not_start(failure),
     };

@@ -11,7 +11,7 @@ use temper_kernel::commit::{CommitRecord, MoveRequest};
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{ReadOutcome, ReadRequest, Receipt, Reflects, WriteOutcome};
-use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, World};
+use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 
 use super::shipping::{FIRST_BUNDLE, SECOND_BUNDLE, Shipping, name_of};
 use crate::Ending;
@@ -415,19 +415,11 @@ pub fn scripted<S: Hears>(seed: u64, options: Options, checks: S, script: Script
     }
 }
 
-/// The seed's faults, but a frame arriving twice, which runs its move twice until a move's key dedups it
-/// (S-COMMIT-03): the second run's refusal or second commit would then be an answer no rule here can hold.
+/// The seed's faults, every one `Options::default` draws, a frame arriving twice among them. A copy of a frame its
+/// node has read runs nothing (DST findings 20 and 32), so a caller told refused can rely on it, and these rules hold
+/// of what a copy does too.
 pub fn under_faults() -> Options {
-    let defaults = Options::default();
-    Options {
-        faults: defaults
-            .faults
-            .iter()
-            .copied()
-            .filter(|kind| *kind != FaultKind::MessageDuplicated)
-            .collect(),
-        ..defaults
-    }
+    Options::default()
 }
 
 /// A script on one run under [`Truth`], and then a workload under the seed's faults, and a last look. The
