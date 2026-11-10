@@ -100,8 +100,14 @@ const MODULE_BUILD_OWN_BYTES: (&str, [&str; 3]) = (
     "checks/module-build/build.rs",
     [
         concat!(r#"        text: "\"#, r#"0asm".to_string(),"#),
-        concat!(r#"    let raw = b"temper-bundle\nscorer.rs 8\n\"#, r#"0asm\xff\xff\xff\xff\n".to_vec();"#),
-        concat!(r#"        if file.ends_with(".wasm") || bytes.starts_with(b"\"#, r#"0asm") {"#),
+        concat!(
+            r#"    let raw = b"temper-bundle\nscorer.rs 8\n\"#,
+            r#"0asm\xff\xff\xff\xff\n".to_vec();"#
+        ),
+        concat!(
+            r#"        if file.ends_with(".wasm") || bytes.starts_with(b"\"#,
+            r#"0asm") {"#
+        ),
     ],
 );
 
@@ -487,15 +493,30 @@ fn own_bytes_alone() -> Vec<String> {
     // What each is, where, its bytes, and whether the scan should find a module there.
     let mut cases: Vec<(String, &str, Vec<u8>, bool)> = vec![
         ("its own lines, where they are".into(), place, file_of(&own), false),
-        ("its own lines in another file".into(), "checks/module-build/common.rs", file_of(&own), true),
-        ("its own lines under another folder".into(), under_another.as_str(), file_of(&own), true),
+        (
+            "its own lines in another file".into(),
+            "checks/module-build/common.rs",
+            file_of(&own),
+            true,
+        ),
+        (
+            "its own lines under another folder".into(),
+            under_another.as_str(),
+            file_of(&own),
+            true,
+        ),
         (
             "the same bytes on a line of their own in it".into(),
             place,
             with(format!("    let planted = b\"{module}\";")),
             true,
         ),
-        ("the same bytes in a comment in it".into(), place, with(format!("    // {module}")), true),
+        (
+            "the same bytes in a comment in it".into(),
+            place,
+            with(format!("    // {module}")),
+            true,
+        ),
     ];
     let whole_header = format!("{module}\\x01\\0\\0\\0");
     let others = [
@@ -512,13 +533,20 @@ fn own_bytes_alone() -> Vec<String> {
             cases.push((format!("{what} in its line {number}"), place, other, true));
         }
         let again = format!("{line} // {module}");
-        cases.push((format!("the same bytes again on its line {number}"), place, changed(at, again), true));
+        cases.push((
+            format!("the same bytes again on its line {number}"),
+            place,
+            changed(at, again),
+            true,
+        ));
     }
     let mut broken = Vec::new();
     for (what, path, bytes, wanted) in cases {
         match (built_kind(path, &bytes), wanted) {
             (Some(kind), false) => broken.push(format!("the module build's own bytes, {what}, are taken for {kind}")),
-            (None, true) => broken.push(format!("{what}, at {path}, is not found, and it holds a module's bytes")),
+            (None, true) => broken.push(format!(
+                "{what}, at {path}, is not found, and it holds a module's bytes"
+            )),
             _ => {}
         }
     }
