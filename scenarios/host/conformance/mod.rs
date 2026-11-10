@@ -191,8 +191,7 @@ pub const KNOWN_FAILING: &[KnownFailing] = &[
         fact: "every answered write is in every later restore, on a disk that returns what no one wrote",
         seed: 0,
         every_seed: true,
-        // The harness's audit of a snapshot, or before it, the trace check of the file its pages make (DST findings).
-        fails_with: &["rows hash to", "trace check: stage is broken"],
+        fails_with: &["rows hash to"],
         description: "a byte changed in a node's database file goes unnoticed, and the next snapshot carries it to the bucket, holding what its owner never committed",
     },
     KnownFailing {
