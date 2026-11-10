@@ -339,7 +339,8 @@ impl<A: Actor> Node<A> {
     }
 
     /// Whether the bucket holds any file of this actor, read-only, for a door to ask before anything claims it, or
-    /// nothing if the listing failed, which says nothing of what is there.
+    /// nothing if the listing failed, which says nothing of what is there. A page the bucket failed to answer is asked
+    /// again after the listing's wait, on this thread, which waits for it anyway.
     #[must_use]
     pub fn has_files(&self, actor: &str) -> Option<bool> {
         if held(&self.0.with_files).contains(actor) {
@@ -351,8 +352,10 @@ impl<A: Actor> Node<A> {
                 .0
                 .listing
                 .block_on(self.0.bucket.execute(&listing.next_ask()));
-            if let Listed::Ended(ended) = listing.heard(answer) {
-                break ended?;
+            match listing.heard(answer) {
+                Listed::GoesOn => {}
+                Listed::AskAgainAfter(ms) => Self::wait_ms(ms),
+                Listed::Ended(ended) => break ended?,
             }
         };
         if any {

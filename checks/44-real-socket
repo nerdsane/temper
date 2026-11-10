@@ -11,18 +11,31 @@
 # covers = ["C-14"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/real-socket", "crate:temper-egress", "crate:temper-io", "crate:temper-ir", ".cargo"]
+# reads = ["checks/real-socket", "crate:temper-egress", "crate:temper-io", "crate:temper-ir", ".cargo", "version:python3"]
 set -uo pipefail
 command -v openssl >/dev/null || { echo "real-socket: openssl is not here, so this can't run"; exit 2; }
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT
 libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
 mkdir -p "$libs" || exit 2
-CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-egress -p temper-io -p temper-ir || exit 2
-# The rustls the egress crate was just built with, the newest of any kept here.
-rustls_lib="$(ls -t "$libs"/debug/deps/librustls-*.rlib 2>/dev/null | head -1)"
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-egress -p temper-io -p temper-ir \
+    --message-format=json-render-diagnostics >"$built/built" || exit 2
+# The rustls the egress crate was just built with, as this build's own messages name it: a shared build directory
+# holds others' too.
+rustls_lib="$(python3 -I -c '
+import json, sys
+for line in open(sys.argv[1]):
+    try:
+        message = json.loads(line)
+    except ValueError:
+        continue
+    if message.get("reason") == "compiler-artifact" and message["target"]["name"] == "rustls":
+        print(*[name for name in message["filenames"] if name.endswith(".rlib")])
+' "$built/built" | tail -n 1)"
 [ -n "$rustls_lib" ] || { echo "real-socket: no rustls was built, so this can't run"; exit 2; }
-rustc --edition 2024 -o "$built/calls" -L "dependency=$libs/debug/deps" \
+rustc --edition 2024 -o "$built/calls" -L "dependency=$shared/debug/deps" \
     --extern "temper_egress=$libs/debug/libtemper_egress.rlib" \
     --extern "temper_io=$libs/debug/libtemper_io.rlib" \
     --extern "temper_ir=$libs/debug/libtemper_ir.rlib" \

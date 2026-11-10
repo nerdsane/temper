@@ -115,6 +115,10 @@ const TREE_UNCHANGED: &str = "tree-unchanged";
 pub const IN_BOX: &str = "TEMPER_V2_IN_BOX";
 /// Set while a plant's check runs, so a check can't start plants of its own.
 pub const IN_PLANT: &str = "TEMPER_V2_IN_PLANT";
+/// Set for each check: where the checks of this tree share their builds (`shared_build`).
+pub const SHARED_BUILD: &str = "TEMPER_V2_SHARED_BUILD";
+/// Set by whoever runs the checks to keep each check's builds in its own directory, as before the shared one.
+const OWN_BUILDS: &str = "TEMPER_V2_OWN_BUILDS";
 /// Set by the gate: a run of many seeds ends at the first one that fails, since the line is stopped by then.
 pub const STOP_AT_RED: &str = "TEMPER_V2_STOP_AT_RED";
 /// How this runner starts a check: in a scope of its own or not, in the tree's root, with only `INHERITED` from the
@@ -382,7 +386,21 @@ pub fn run_boxed(tree: &Path, script: &Path, boxed: bool) -> io::Result<std::pro
         clean_env(&mut c);
         c
     };
+    if env::var_os(OWN_BUILDS).is_none() {
+        cmd.env(SHARED_BUILD, shared_build(tree));
+    }
     cmd.current_dir(tree).stdin(Stdio::null()).output()
+}
+
+/// Where the checks of one tree build what they share: the tree's own target directory, which checks/10-build builds,
+/// named as the cargo build directory (`CARGO_BUILD_BUILD_DIR`) of a check's builds of the workspace's crates, while
+/// the check keeps its own target directory for what it links and runs. So a crate and every dependency of it compile
+/// once a tree for every check that builds it with the same features, where each check's own directory compiled them
+/// again. It is no cache: cargo compiles into it as into any build directory, and holds it locked while it does, so
+/// the builds of checks beside each other take turns. A check that builds with flags or a compiler of its own does
+/// not take it, and a plant's run never has it.
+fn shared_build(tree: &Path) -> PathBuf {
+    tree.join(env::var_os("CARGO_TARGET_DIR").map_or_else(|| PathBuf::from("target"), PathBuf::from))
 }
 
 /// Re-runs this very command inside one scope and ends with its exit code, unless it is in one.

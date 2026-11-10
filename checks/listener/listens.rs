@@ -1,6 +1,6 @@
 //! A real listener under `checks/44-listener`, framing what it is sent by the API's framing and answering what it read.
 //! The check's script is what talks to it, as a caller would.
-use temper_api::http::{Framing, frame, framed};
+use temper_api::http::{Framing, busy, frame, framed};
 use temper_api::{ApiAnswer, ApiRequest};
 use temper_io::listen::{Reading, take_requests};
 
@@ -32,7 +32,7 @@ fn main() {
         eprintln!("usage: listens <address>");
         std::process::exit(2);
     };
-    if let Err(failure) = take_requests(address, reading, |request| framed(&says(&request))) {
+    if let Err(failure) = take_requests(address, busy(), reading, |request| framed(&says(&request))) {
         eprintln!("the listener did not start: {failure:?}");
         std::process::exit(2);
     }
