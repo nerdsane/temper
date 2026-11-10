@@ -39,7 +39,7 @@ use temper_ir::limits::{Below, Count, DepthLeft, QUINT_TOKENS_READ_AGAIN, RECURS
 
 use crate::error::{ParseError, ParseErrorKind, Wanted};
 use crate::lexer::{Group, OfTheFile, Token, TokenKind, read_tokens};
-/*@ use crate::lexer::{ends_with_its_end, file_reads_as, letters_refuse}; @*/
+/*@ use crate::lexer::{brackets_close, ends_with_its_end, file_reads_as, letters_refuse}; @*/
 /*@ use crate::syntax::location_at; @*/
 use crate::syntax::{
     AnnotatedParameter, ArmPattern, ArmPayload, BinaryOperator, Binder, Declaration, DeclarationKind, Definition,
@@ -705,11 +705,12 @@ struct Parser<'text, S> {
 
 /*@
 impl<'text, S> Parser<'text, S> {
-    /// The tokens end with the one that says the file has ended.
+    /// The tokens end with the one that says the file has ended, and each opening bracket knows the one that closes it.
     spec fn well(self) -> bool {
         &&& ends_with_its_end(self.tokens@)
         &&& self.tokens@.len() <= usize::MAX
         &&& self.furthest_is_kept()
+        &&& brackets_close(self.tokens@)
     }
 
     /// The furthest dead end kept is the furthest of those come to.
