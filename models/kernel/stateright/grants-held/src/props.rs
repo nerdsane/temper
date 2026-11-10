@@ -313,6 +313,34 @@ fn an_erased_person_makes_no_move(_: &Grants, s: &State) -> bool {
     })
 }
 
+/// Plant round 4, S-POLICY-10: a request the approver "hands up, fails to answer or cannot take inside its envelope ... waits
+/// for an owner, and an owner may always approve or revoke directly". So wherever an answer can be made (nothing on its way, room
+/// in the log), each pending ask has an answer some live owner may make, whatever the approver was sent: read off the steps the
+/// model offers, as G-6 reads an answer that can go. A widening to the content already live is left out, since no answer to it
+/// changes what serves. The door's safety properties can't see a door that refuses an owner while the approver holds the ask.
+fn an_owner_may_always_answer_a_pending_ask(m: &Grants, s: &State) -> bool {
+    if s.tail.is_some() || s.log.len() >= m.size.entries as usize || m.size.plain_changes {
+        return true;
+    }
+    let held = fold(&s.log);
+    let owners: Vec<Who> = PEOPLE.into_iter().filter(|who| held.is_owner(*who)).collect();
+    if owners.is_empty() {
+        return true;
+    }
+    let mut steps = vec![];
+    m.actions(s, &mut steps);
+    s.log.iter().enumerate().all(|(position, entry)| {
+        let decision = position as u8;
+        match *entry {
+            Entry::Ask(Asked::Widening(content)) if content == held.content => true,
+            Entry::Ask(_) if !held.answered.contains(&decision) => owners.iter().any(|by| {
+                (0..=m.size.contents).any(|shown| steps.contains(&Step::Do(Entry::Answer { by: *by, decision, shown })))
+            }),
+            _ => true,
+        }
+    })
+}
+
 /// S-POLICY-04: what decides is "the projection of those committed entries". The door and these properties read it by `fold`,
 /// so this reads it again by `read_back` and says the two agree, at every point of the log.
 fn the_projection_is_what_the_log_says(_: &Grants, s: &State) -> bool {
@@ -345,6 +373,7 @@ pub fn all() -> Vec<Property<Grants>> {
         Property::always("a_node_holding_its_lease_can_catch_up", a_node_holding_its_lease_can_catch_up),
         Property::always("no_ask_about_the_owners_goes_to_the_approver", no_ask_about_the_owners_goes_to_the_approver),
         Property::always("an_erased_person_makes_no_move", an_erased_person_makes_no_move),
+        Property::always("an_owner_may_always_answer_a_pending_ask", an_owner_may_always_answer_a_pending_ask),
         Property::sometimes("an_owner_gives_ownership_to_another", |_: &Grants, s: &State| fold(&s.log).live_owners() >= 2),
         Property::sometimes("the_last_owner_is_erased", |_: &Grants, s: &State| {
             let held = fold(&s.log);

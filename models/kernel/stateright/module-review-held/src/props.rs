@@ -117,6 +117,42 @@ fn each_answer_is_stored_under_the_version_it_was_asked_of(_: &ModuleReview, s: 
     !s.answer_stored_off_its_ask
 }
 
+/// Plant round 4, S-VERIFY-08 ("a pass from the configured reviewer on each module"; each answer stored "under the reviewer's
+/// version ... and the input hash", which is this bundle's and this module's): what an admission run holds of a module, it
+/// asked in that run. A fresh proposal asks again here, as this model reads SPEC (README, "What it found"), so an answer taken
+/// from another proposal's record, another bundle's under the same module name included, fails this.
+fn an_admission_hears_each_module_itself(_: &ModuleReview, s: &State) -> bool {
+    s.proposals.iter().enumerate().all(|(p, one)| {
+        one.attempt.as_ref().is_none_or(|attempt| {
+            (0..MODULES).all(|m| attempt.heard[m].is_none() || s.asked.contains(&(p as u8, attempt.life, m as u8)))
+        })
+    })
+}
+
+/// Plant round 4, S-VERIFY-08 ("no reviewer configured or reachable refuses it with a typed reason") and S-VERIFY-01 (an
+/// unreachable reviewer counts as a failed step), read through `next_state`: an ask in flight can always end at its deadline,
+/// and whatever ends it, a pass, a rejection or the deadline's silence, is what the run then holds of that module, under the
+/// version asked. A run that drops a silence and asks again for ever is never fully heard, so `a_fully_heard_admission_can_end`
+/// and `at_rest_every_proposal_has_ended` can't see it; this can.
+fn an_ask_in_flight_ends_with_what_it_heard(m: &ModuleReview, s: &State) -> bool {
+    s.proposals.iter().enumerate().all(|(p, one)| {
+        let Some(attempt) = &one.attempt else { return true };
+        (0..MODULES).all(|module| {
+            let Some(version) = attempt.asking[module] else { return true };
+            let ends = |said: Said| {
+                <ModuleReview as stateright::Model>::next_state(m, s, Step::Answer(p as u8, module as u8, said))
+            };
+            let deadline_ends_it = !m.has(DEADLINE) || ends(Said::Nothing).is_some();
+            deadline_ends_it
+                && SAID.iter().all(|said| {
+                    ends(*said).is_none_or(|t| {
+                        t.proposals[p].attempt.as_ref().is_some_and(|after| after.heard[module] == Some(Heard::Said(*said, version)))
+                    })
+                })
+        })
+    })
+}
+
 pub fn all() -> Vec<Property<ModuleReview>> {
     vec![
         Property::always("an_admitted_bundle_has_a_pass_on_each_module", an_admitted_bundle_has_a_pass_on_each_module),
@@ -143,6 +179,8 @@ pub fn all() -> Vec<Property<ModuleReview>> {
             "each_answer_is_stored_under_the_version_it_was_asked_of",
             each_answer_is_stored_under_the_version_it_was_asked_of,
         ),
+        Property::always("an_admission_hears_each_module_itself", an_admission_hears_each_module_itself),
+        Property::always("an_ask_in_flight_ends_with_what_it_heard", an_ask_in_flight_ends_with_what_it_heard),
         Property::sometimes("a_bundle_with_modules_is_admitted", |_: &ModuleReview, s: &State| {
             records(s).any(|(_, record)| record.verdict == Verdict::Admitted)
         }),

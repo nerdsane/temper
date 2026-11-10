@@ -130,6 +130,9 @@ pub struct State {
     pub unknown_with_no_start: bool,
     /// Ghost: an answer was stored under another reviewer version than the one its ask went to (MR-R3-4).
     pub answer_stored_off_its_ask: bool,
+    /// Ghost (plant round 4): each ask an admission run made, as its proposal, the holder's life the run began under, and the
+    /// module, so what a run holds can be read against what it asked.
+    pub asked: Vec<(u8, u8, u8)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -374,6 +377,7 @@ impl Model for ModuleReview {
             readmission_admitted_a_step_refusal: false,
             unknown_with_no_start: false,
             answer_stored_off_its_ask: false,
+            asked: vec![],
         };
         self.size.starts.iter().map(|reviewer| at(*reviewer)).collect()
     }
@@ -431,12 +435,17 @@ impl Model for ModuleReview {
                 if attempt.asking[m].is_some() || (attempt.heard[m].is_some() && !again) {
                     return None;
                 }
+                let this_ask = (p, attempt.life, module);
                 match s.reviewer {
                     None => attempt.heard[m] = Some(Heard::NoReviewer),
                     Some(version) => {
                         attempt.heard[m] = None;
                         attempt.asking[m] = Some(version);
                     }
+                }
+                if !next.asked.contains(&this_ask) {
+                    next.asked.push(this_ask);
+                    next.asked.sort();
                 }
             }
             Step::Answer(p, module, said) => {
@@ -556,6 +565,10 @@ impl Model for ModuleReview {
                 next.readmission_admitted_a_step_refusal |= admitted_a_step_refusal;
             }
         }
+        // The ghost keeps only the asks of runs still going, so it adds no state once a run has ended or died.
+        let live = |(q, life, _): &(u8, u8, u8)| next.proposals[*q as usize].attempt.as_ref().is_some_and(|a| a.life == *life);
+        let kept: Vec<(u8, u8, u8)> = next.asked.iter().copied().filter(live).collect();
+        next.asked = kept;
         Some(next)
     }
 
