@@ -15,8 +15,9 @@
 //! is one more delivery, which returns nothing, and the sender journals it in the one commit that takes the path it
 //! declared for that end.
 //!
+//! Every message goes to the actor the door names for its receiver's type and id, as a node is asked, whoever sends it.
 //! A make is such a message (decision 146): its record type's initial action, asked of the actor that type and the id
-//! its sender gave name, whoever sends it. Its receiver decides it as any first move, so on a record that is there it is
+//! its sender gave name. Its receiver decides it as any first move, so on a record that is there it is
 //! refused and writes nothing, and a make if missing that hears so goes on by the path its sender declared for applied.
 //!
 //! What other units build on this: a message's receiver is the id it names, since no message yet reaches a child of
@@ -393,18 +394,10 @@ impl MoveMachine {
         self.own_name.as_deref().unwrap_or(me)
     }
 
-    /// The name a send reaches this message's receiver by. A make names its type, so it goes to the actor the door names
-    /// for that type and the id it gives, whoever sends it, and two types sharing an id stay two records (decision 146).
-    fn receiver_name(&self, message: &Pending, me: &str) -> Option<String> {
+    /// The name a send reaches this message's receiver by: what the door names for its type and id, as on a node.
+    fn receiver_name(&self, message: &Pending) -> Option<String> {
         let (record, id) = message.receiver()?;
-        let made = matches!(message.follow_on, Planned::Make { .. });
-        Some(name_to_send_to(
-            self.sends_as(me),
-            me,
-            self.table.app(),
-            (record, id),
-            made,
-        ))
+        Some(name_to_send_to(self.table.app(), record, id))
     }
 
     /// A copy of this message as this actor sends it, and the name a send reaches its receiver by. `me` is what its log's
@@ -413,7 +406,7 @@ impl MoveMachine {
         let Some(body) = message.copy_from(self.sends_as(me), now_ms)? else {
             return Ok(None);
         };
-        Ok(self.receiver_name(message, me).map(|to| (to, body)))
+        Ok(self.receiver_name(message).map(|to| (to, body)))
     }
 
     /// One run of the wake-up with work pending, as this file's head says. What comes back for what is left is one wake
@@ -435,7 +428,7 @@ impl MoveMachine {
         }
         let me = named(&log)?;
         let intent = {
-            let rows = log.rows(String::from(self.sends_as(&me)), |one| self.receiver_name(one, &me));
+            let rows = log.rows(String::from(self.sends_as(&me)), |one| self.receiver_name(one));
             let allowed = may_go_next(&rows);
             let intent = allowed.iter().find(|row| !row.delivers.is_message());
             let intent = intent.map(|row| row.delivers.clone());
@@ -619,12 +612,12 @@ impl MoveMachine {
         let me = named(&log)?;
         let now_ms = ms_of(&log.commit_time(txn.now()))?;
         let next = {
-            let rows = log.rows(String::from(self.sends_as(&me)), |one| self.receiver_name(one, &me));
+            let rows = log.rows(String::from(self.sends_as(&me)), |one| self.receiver_name(one));
             let allowed = may_go_next(&rows);
-            let to = self.receiver_name(&message, &me);
+            let to = self.receiver_name(&message);
             let next = allowed
                 .iter()
-                .find(|row| row.delivers.is_message() && self.receiver_name(row.delivers, &me) == to);
+                .find(|row| row.delivers.is_message() && self.receiver_name(row.delivers) == to);
             next.map(|row| self.copy_of(row.delivers, &me, now_ms))
                 .transpose()?
                 .flatten()
