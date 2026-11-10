@@ -9,8 +9,9 @@ Each lives in plants/<model>.py as PLANTS, a list of Plant. RESULTS.md says what
     plants.py <model> [plant name ...]      run the model's plants (and its unplanted control first)
     plants.py <model> --list                name them
 
-Each line printed: plant | arguments | what failed, each with the length of the run its search printed, or NOT CAUGHT.
-A search runs on one thread unless a plant says otherwise, so with BFS each run printed is a shortest one. A stopped search
+Each line printed: plant | arguments | what failed, each with the length of its shortest failing run, or NOT CAUGHT.
+A full search finds which properties fail; each that fails is then searched again with the small crate's shortest-run
+search (--stop), since Stateright's own search does not always print a shortest run. A stopped search
 or a memory cap is no result. Run it on a workspace, never on the laptop: it refuses a machine whose name doesn't say so.
 Memory is capped with an address-space limit (no user bus on the workspaces for systemd-run), MEM_GB, default 10.
 """
@@ -134,6 +135,21 @@ def judge_small(code, stdout, stderr):
     return words
 
 
+def shortest(binary, p, cwd, words, out_dir):
+    """A full search's run is not always a shortest one, so each property it found failing is searched again with the
+    small crate's own shortest-run search (--stop), and the length said is that one's."""
+    def again(m):
+        name = m[1]
+        args = " ".join(w for w in p.args.split() if not w.startswith(("--mode", "--threads"))) + f" --stop={name}"
+        code, stdout, stderr = run(binary, args, cwd)
+        with open(out_dir / f"{p.name}.txt", "a") as f:
+            f.write(f"\n=== {args}\nexit {code}\n{stdout}\n")
+        found = re.search(rf"^{re.escape(name)}: shortest run, (\d+) steps", stdout, re.M)
+        return f"{name} ({found[1]})" if found else f"{name} (full search {m[2]}; shortest search gave no result)"
+    head, sep, tail = words.partition("; witnesses")
+    return re.sub(r"(\S+) \((\d+)\)", again, head) + sep + tail
+
+
 def main():
     host = socket.gethostname()
     if not re.match(r"(workspace-)?temper-v2-\d+$", host) and not os.environ.get("PLANT_ANYWHERE"):
@@ -165,7 +181,10 @@ def main():
         else:
             code, stdout, stderr = run(binary, p.args, root / model)
             (out_dir / f"{p.name}.txt").write_text(f"exit {code}\n{stdout}\n--- stderr\n{stderr[-5000:]}")
-            line = f"{p.name} | {p.args} | {judge(code, stdout, stderr)}"
+            words = judge(code, stdout, stderr)
+            if judge is judge_small and p.args.startswith("check") and "--stop=" not in p.args:
+                words = shortest(binary, p, root / model, words, out_dir)
+            line = f"{p.name} | {p.args} | {words}"
         print(line, flush=True)
         with open(out_dir / "summary.txt", "a") as f:
             f.write(line + "\n")
