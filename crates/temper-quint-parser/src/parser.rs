@@ -2564,6 +2564,867 @@ proof fn bare_name_read(tokens: Seq<Token>, at: int, end: int, name: QualifiedNa
     pairs_reach(tokens, at, name, 0);
 }
 
+// ---- expressions, where no body is owed ----
+//
+// Quint's `expr` rule, for the forms the parser reads by the tokens alone and that open no body: a literal, a name, a
+// call, `-`, parentheses, the unit, a tuple and a list, and from them the links that go on as far as their precedence
+// lets them: an operator between two expressions, the infix ones as `infix_table` has them and `=`, which Quint reads
+// and complains of, and after an expression `.name`, `.name(...)` and `[e]`. The chain grows to the left, the last
+// link outermost. Where a form listed later reads the same tokens as an earlier one, these say by what comes after it
+// which one the parser takes: a name with a `(` after it is a call, one with `=>` or `'` after it is no name alone, a
+// parenthesis with `=>` after its `)` is a lambda's, and a `[` goes on from an expression only where it holds one.
+
+/// A token none of these forms holds: what opens a lambda, a record, braces or a block, an assignment's `'`, `if`,
+/// `all`, `any`, `match`, and a word a definition opens with.
+spec fn opens_another_form(kind: TokenKind) -> bool {
+    kind == TokenKind::FatArrow || kind == TokenKind::LeftBrace || kind == TokenKind::Prime || kind == TokenKind::If
+        || kind == TokenKind::All || kind == TokenKind::Any || kind == TokenKind::Match || definition_word(kind)
+}
+
+/// The tokens from `start` to `end`, `end` included, hold none of those.
+spec fn plain_stretch(tokens: Seq<Token>, start: int, end: int) -> bool {
+    forall|at: int| start <= at <= end ==> !opens_another_form(#[trigger] kind_in(tokens, at))
+}
+
+/// The operator a token reads as between two expressions, how tightly it holds and what its right side is asked for:
+/// an infix one, or `=`, read as `==` and complained of.
+spec fn binary_at(kind: TokenKind) -> Option<(BinaryOperator, Binding, Binding)> {
+    if kind == TokenKind::Equal {
+        Some((BinaryOperator::Equal, Binding::SingleEqual, Binding::Comparison))
+    } else {
+        infix_table(kind)
+    }
+}
+
+/// A `[` at `at` that indexes what comes before it: no comma stands right inside it, and it is no `[]`.
+spec fn indexes_at(tokens: Seq<Token>, at: int) -> bool {
+    &&& kind_in(tokens, at) == TokenKind::LeftBracket
+    &&& tokens[at].group.commas == 0
+    &&& kind_in(tokens, at + 1) != TokenKind::RightBracket
+}
+
+/// An expression asked for `floor` goes on at this token: at a `.`, at a `[` that indexes, or at an operator between
+/// two expressions where its precedence lets it.
+spec fn expr_goes_on_at(tokens: Seq<Token>, floor: Binding, at: int) -> bool {
+    ||| kind_in(tokens, at) == TokenKind::Dot
+    ||| indexes_at(tokens, at)
+    ||| binary_at(kind_in(tokens, at)) is Some && tightness(binary_at(kind_in(tokens, at))->Some_0.1) >= tightness(floor)
+}
+
+/// A word that names an operator after a dot or before its arguments by itself: `and`, `or`, `iff`, `implies`,
+/// `leadsTo`.
+spec fn operator_word(kind: TokenKind) -> bool {
+    kind == TokenKind::And || kind == TokenKind::Or || kind == TokenKind::Iff || kind == TokenKind::Implies
+        || kind == TokenKind::LeadsTo
+}
+
+/// What a dot is followed by, from `at`: an operator word, which is a name alone, or a qualified name as far as the
+/// grammar reads it.
+spec fn after_dot_reads(tokens: Seq<Token>, at: int, name: QualifiedName) -> bool {
+    if operator_word(kind_in(tokens, at)) {
+        &&& 0 <= at < tokens.len()
+        &&& name.rest@.len() == 0
+        &&& name.first.span == span_of(tokens[at])
+    } else {
+        the_qualified_name(tokens, at, name)
+    }
+}
+
+/// `expr`, asked for `floor`, read from `start` to `end`, and stopping where the grammar does.
+spec fn expr_reads(tokens: Seq<Token>, floor: Binding, start: int, end: int, read: Expr) -> bool
+    decreases end - start, 5nat,
+{
+    expr_chain_reads(tokens, floor, start, end, read) && !expr_goes_on_at(tokens, floor, end)
+}
+
+/// An expression and the links after it as far as `end`: a reading before any link, or a link of what comes before it
+/// on to what comes after it.
+spec fn expr_chain_reads(tokens: Seq<Token>, floor: Binding, start: int, end: int, read: Expr) -> bool
+    decreases end - start, 4nat,
+{
+    ||| primary_expr_reads(tokens, start, end, read)
+    ||| 0 <= start < end <= tokens.len() && read.span == span_over(tokens, start, end) && match read.kind {
+        ExprKind::Binary { operator, left, right } => exists|link: int| start < link < end
+            && #[trigger] binary_at(kind_in(tokens, link)) is Some
+            && binary_at(kind_in(tokens, link))->Some_0.0 == operator
+            && tightness(binary_at(kind_in(tokens, link))->Some_0.1) >= tightness(floor)
+            && expr_chain_reads(tokens, floor, start, link, *left)
+            && expr_reads(tokens, binary_at(kind_in(tokens, link))->Some_0.2, link + 1, end, *right),
+        ExprKind::Field { record, field } => exists|dot: int| start < dot < end
+            && #[trigger] kind_in(tokens, dot) == TokenKind::Dot
+            && expr_chain_reads(tokens, floor, start, dot, *record)
+            && after_dot_reads(tokens, dot + 1, field) && end == qualified_end(dot + 1, field)
+            && kind_in(tokens, end) != TokenKind::LeftParen,
+        ExprKind::TupleItem { tuple, item: _ } => start < end - 2 && kind_in(tokens, end - 2) == TokenKind::Dot
+            && expr_chain_reads(tokens, floor, start, end - 2, *tuple)
+            && (exists|name: QualifiedName| #[trigger] after_dot_reads(tokens, end - 1, name) && name.rest@.len() == 0)
+            && kind_in(tokens, end) != TokenKind::LeftParen,
+        ExprKind::MethodCall { receiver, operator, arguments } => exists|dot: int| start < dot < end
+            && #[trigger] kind_in(tokens, dot) == TokenKind::Dot
+            && expr_chain_reads(tokens, floor, start, dot, *receiver)
+            && after_dot_reads(tokens, dot + 1, operator)
+            && kind_in(tokens, qualified_end(dot + 1, operator)) == TokenKind::LeftParen
+            && kind_in(tokens, end - 1) == TokenKind::RightParen && qualified_end(dot + 1, operator) < end - 1
+            && (arguments@.len() == 0 && end == qualified_end(dot + 1, operator) + 2
+                || arguments@.len() > 0 && exprs_listed(tokens, qualified_end(dot + 1, operator), end - 1, arguments@, false)),
+        ExprKind::Index { list, index } => exists|open: int| start < open && open + 1 < end - 1
+            && #[trigger] indexes_at(tokens, open)
+            && expr_chain_reads(tokens, floor, start, open, *list)
+            && kind_in(tokens, end - 1) == TokenKind::RightBracket
+            && expr_reads(tokens, Binding::Any, open + 1, end - 1, *index),
+        _ => false,
+    }
+}
+
+/// One of the readings before any link.
+spec fn primary_expr_reads(tokens: Seq<Token>, start: int, end: int, read: Expr) -> bool
+    decreases end - start, 3nat,
+{
+    &&& 0 <= start < end <= tokens.len()
+    &&& read.span == span_over(tokens, start, end)
+    &&& primary_expr_kind_reads(tokens, start, end, read.kind)
+}
+
+spec fn primary_expr_kind_reads(tokens: Seq<Token>, start: int, end: int, kind: ExprKind) -> bool
+    decreases end - start, 2nat,
+{
+    let first = kind_in(tokens, start);
+    if !(0 <= start < end) {
+        false
+    } else {
+        ||| first == TokenKind::Integer && end == start + 1 && kind is Integer
+        ||| first == TokenKind::Boolean && end == start + 1 && kind is Boolean
+        ||| first == TokenKind::Text && end == start + 1 && kind is Text
+        ||| first == TokenKind::Minus && (kind matches ExprKind::Negate(operand)
+            && expr_reads(tokens, Binding::Negation, start + 1, end, *operand))
+        ||| first == TokenKind::LeftParen && parenthesized_expr_reads(tokens, start, end, kind)
+        ||| first == TokenKind::LeftBracket && list_expr_reads(tokens, start, end, kind)
+        ||| (name_kind(first) || reserved_kind(first)) && named_expr_reads(tokens, start, end, kind)
+    }
+}
+
+/// What a `(` at `start` opens where no `=>` comes after its `)`: `()`, a tuple `'(' expr ',' expr (',' expr)* ','?
+/// ')'`, or one expression in parentheses, which is that expression.
+spec fn parenthesized_expr_reads(tokens: Seq<Token>, start: int, end: int, kind: ExprKind) -> bool
+    decreases end - start, 1nat,
+{
+    0 <= start && start + 1 < end && kind_in(tokens, end - 1) == TokenKind::RightParen
+        && kind_in(tokens, end) != TokenKind::FatArrow && {
+        ||| kind is Unit && end == start + 2
+        ||| kind matches ExprKind::Tuple(items) && items@.len() >= 2 && exprs_listed(tokens, start, end - 1, items@, true)
+        ||| expr_reads(tokens, Binding::Any, start + 1, end - 1, Expr { kind, span: span_over(tokens, start + 1, end - 1) })
+    }
+}
+
+/// `'[' (expr (',' expr)*)? ','? ']'` from the `[` at `start`.
+spec fn list_expr_reads(tokens: Seq<Token>, start: int, end: int, kind: ExprKind) -> bool
+    decreases end - start, 1nat,
+{
+    0 <= start && start + 1 < end && kind_in(tokens, end - 1) == TokenKind::RightBracket && match kind {
+        ExprKind::List(items) => expressions_in(tokens, start, end - 1, items@),
+        _ => false,
+    }
+}
+
+/// What starts with a name: a call `normalCallName '(' argList? ')'`, where a `(` comes after the name, or else the
+/// name, where no `=>` or `'` comes after it either.
+spec fn named_expr_reads(tokens: Seq<Token>, start: int, end: int, kind: ExprKind) -> bool
+    decreases end - start, 1nat,
+{
+    match kind {
+        ExprKind::Name(name) => the_qualified_name(tokens, start, name) && end == qualified_end(start, name)
+            && kind_in(tokens, end) != TokenKind::LeftParen && kind_in(tokens, end) != TokenKind::FatArrow
+            && kind_in(tokens, end) != TokenKind::Prime,
+        ExprKind::Call { operator, arguments } => the_qualified_name(tokens, start, operator)
+            && kind_in(tokens, qualified_end(start, operator)) == TokenKind::LeftParen
+            && kind_in(tokens, end - 1) == TokenKind::RightParen && qualified_end(start, operator) < end - 1
+            && expressions_in(tokens, qualified_end(start, operator), end - 1, arguments@),
+        _ => false,
+    }
+}
+
+/// Between the bracket at `open` and the one at `close`: nothing, a comma alone, or expressions with commas between
+/// them and perhaps one after the last.
+spec fn expressions_in(tokens: Seq<Token>, open: int, close: int, items: Seq<Expr>) -> bool
+    decreases close - open, 8nat,
+{
+    ||| items.len() == 0 && (close == open + 1 || close == open + 2 && kind_in(tokens, open + 1) == TokenKind::Comma)
+    ||| items.len() > 0 && exprs_listed(tokens, open, close, items, true)
+}
+
+/// Between the bracket at `open` and the one at `close`, expressions with commas between them, and if `trailing` says so
+/// perhaps a comma after the last.
+spec fn exprs_listed(tokens: Seq<Token>, open: int, close: int, items: Seq<Expr>, trailing: bool) -> bool
+    decreases close - open, 7nat,
+{
+    ||| open < close && exprs_between(tokens, open + 1, close, items)
+    ||| trailing && open + 1 < close && kind_in(tokens, close - 1) == TokenKind::Comma
+        && exprs_between(tokens, open + 1, close - 1, items)
+}
+
+/// Expressions with commas between them from `start` to `end`.
+spec fn exprs_between(tokens: Seq<Token>, start: int, end: int, items: Seq<Expr>) -> bool
+    decreases end - start, 6nat,
+{
+    if items.len() == 0 || !(start < end) {
+        false
+    } else if items.len() == 1 {
+        expr_reads(tokens, Binding::Any, start, end, items[0])
+    } else {
+        exists|comma: int| start < comma < end && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && exprs_between(tokens, start, comma, items.drop_last())
+            && expr_reads(tokens, Binding::Any, comma + 1, end, items.last())
+    }
+}
+
+/// Two expressions are the same tree but for the text of their names and literals, which is the file's at each span:
+/// the same forms, at the same spans. Whether a name after a dot is a field or a tuple item, its text says.
+spec fn same_expr(one: Expr, other: Expr) -> bool
+    decreases one,
+{
+    &&& one.span == other.span
+    &&& match (one.kind, other.kind) {
+        (ExprKind::Name(a), ExprKind::Name(b)) => same_qualified_name(a, b),
+        (ExprKind::Integer(_), ExprKind::Integer(_)) => true,
+        (ExprKind::Boolean(_), ExprKind::Boolean(_)) => true,
+        (ExprKind::Text(_), ExprKind::Text(_)) => true,
+        (ExprKind::Unit, ExprKind::Unit) => true,
+        (ExprKind::Negate(a), ExprKind::Negate(b)) => same_expr(*a, *b),
+        (ExprKind::Call { operator: a, arguments: x }, ExprKind::Call { operator: b, arguments: y }) =>
+            same_qualified_name(a, b) && x@.len() == y@.len()
+                && forall|item: int| 0 <= item < x@.len() ==> same_expr(#[trigger] x@[item], y@[item]),
+        (ExprKind::Tuple(x), ExprKind::Tuple(y)) =>
+            x@.len() == y@.len() && forall|item: int| 0 <= item < x@.len() ==> same_expr(#[trigger] x@[item], y@[item]),
+        (ExprKind::List(x), ExprKind::List(y)) =>
+            x@.len() == y@.len() && forall|item: int| 0 <= item < x@.len() ==> same_expr(#[trigger] x@[item], y@[item]),
+        (ExprKind::Binary { operator: o, left: l, right: r }, ExprKind::Binary { operator: p, left: m, right: q }) =>
+            o == p && same_expr(*l, *m) && same_expr(*r, *q),
+        (ExprKind::Field { record: r, field: a }, ExprKind::Field { record: q, field: b }) =>
+            same_expr(*r, *q) && same_qualified_name(a, b),
+        (ExprKind::Field { record: r, field: a }, ExprKind::TupleItem { tuple: q, item: _ }) =>
+            same_expr(*r, *q) && a.rest@.len() == 0,
+        (ExprKind::TupleItem { tuple: r, item: _ }, ExprKind::Field { record: q, field: b }) =>
+            same_expr(*r, *q) && b.rest@.len() == 0,
+        (ExprKind::TupleItem { tuple: r, item: _ }, ExprKind::TupleItem { tuple: q, item: _ }) => same_expr(*r, *q),
+        (ExprKind::MethodCall { receiver: r, operator: a, arguments: x },
+            ExprKind::MethodCall { receiver: q, operator: b, arguments: y }) =>
+            same_expr(*r, *q) && same_qualified_name(a, b) && x@.len() == y@.len()
+                && forall|item: int| 0 <= item < x@.len() ==> same_expr(#[trigger] x@[item], y@[item]),
+        (ExprKind::Index { list: r, index: i }, ExprKind::Index { list: q, index: j }) =>
+            same_expr(*r, *q) && same_expr(*i, *j),
+        _ => false,
+    }
+}
+
+// ---- one reading of an expression ----
+
+/// A token an expression can start with.
+spec fn starts_an_expr(kind: TokenKind) -> bool {
+    kind == TokenKind::Integer || kind == TokenKind::Boolean || kind == TokenKind::Text || kind == TokenKind::Minus
+        || kind == TokenKind::LeftParen || kind == TokenKind::LeftBracket || name_kind(kind) || reserved_kind(kind)
+}
+
+/// What a link joins on to: what comes before its operator, its dot or its `[`.
+spec fn expr_left_of(read: Expr) -> Expr {
+    match read.kind {
+        ExprKind::Binary { operator: _, left, right: _ } => *left,
+        ExprKind::Field { record, field: _ } => *record,
+        ExprKind::TupleItem { tuple, item: _ } => *tuple,
+        ExprKind::MethodCall { receiver, operator: _, arguments: _ } => *receiver,
+        ExprKind::Index { list, index: _ } => *list,
+        _ => read,
+    }
+}
+
+/// A chain read to `end` whose last link is at `link`: a chain before it, and the link's own part after it.
+spec fn expr_linked_at(tokens: Seq<Token>, floor: Binding, start: int, link: int, end: int, read: Expr) -> bool {
+    &&& 0 <= start < link < end <= tokens.len()
+    &&& read.span == span_over(tokens, start, end)
+    &&& match read.kind {
+        ExprKind::Binary { operator, left, right } => binary_at(kind_in(tokens, link)) is Some
+            && binary_at(kind_in(tokens, link))->Some_0.0 == operator
+            && tightness(binary_at(kind_in(tokens, link))->Some_0.1) >= tightness(floor)
+            && expr_chain_reads(tokens, floor, start, link, *left)
+            && expr_reads(tokens, binary_at(kind_in(tokens, link))->Some_0.2, link + 1, end, *right),
+        ExprKind::Field { record, field } => kind_in(tokens, link) == TokenKind::Dot
+            && expr_chain_reads(tokens, floor, start, link, *record)
+            && after_dot_reads(tokens, link + 1, field) && end == qualified_end(link + 1, field)
+            && kind_in(tokens, end) != TokenKind::LeftParen,
+        ExprKind::TupleItem { tuple, item: _ } => link == end - 2 && kind_in(tokens, link) == TokenKind::Dot
+            && expr_chain_reads(tokens, floor, start, link, *tuple)
+            && (exists|name: QualifiedName| #[trigger] after_dot_reads(tokens, end - 1, name) && name.rest@.len() == 0)
+            && kind_in(tokens, end) != TokenKind::LeftParen,
+        ExprKind::MethodCall { receiver, operator, arguments } => kind_in(tokens, link) == TokenKind::Dot
+            && expr_chain_reads(tokens, floor, start, link, *receiver)
+            && after_dot_reads(tokens, link + 1, operator)
+            && kind_in(tokens, qualified_end(link + 1, operator)) == TokenKind::LeftParen
+            && kind_in(tokens, end - 1) == TokenKind::RightParen && qualified_end(link + 1, operator) < end - 1
+            && (arguments@.len() == 0 && end == qualified_end(link + 1, operator) + 2
+                || arguments@.len() > 0 && exprs_listed(tokens, qualified_end(link + 1, operator), end - 1, arguments@, false)),
+        ExprKind::Index { list, index } => link + 1 < end - 1 && indexes_at(tokens, link)
+            && expr_chain_reads(tokens, floor, start, link, *list)
+            && kind_in(tokens, end - 1) == TokenKind::RightBracket
+            && expr_reads(tokens, Binding::Any, link + 1, end - 1, *index),
+        _ => false,
+    }
+}
+
+/// `node`, read from `start` to `at`, is on the left spine of the chain `read` read to `end`: it is that chain, or is
+/// on the spine of what the chain's last link joins on to.
+spec fn on_expr_spine(tokens: Seq<Token>, floor: Binding, start: int, at: int, node: Expr, end: int, read: Expr) -> bool
+    decreases end - at,
+{
+    if at == end {
+        node == read
+    } else {
+        at < end && exists|link: int| at <= link < end && #[trigger] expr_linked_at(tokens, floor, start, link, end, read)
+            && on_expr_spine(tokens, floor, start, at, node, link, expr_left_of(read))
+    }
+}
+
+/// A chain linked at `link`: what it joins on to, and that the chain goes on there.
+proof fn expr_link_parts(tokens: Seq<Token>, floor: Binding, start: int, link: int, end: int, read: Expr)
+    requires
+        expr_linked_at(tokens, floor, start, link, end, read),
+    ensures
+        expr_chain_reads(tokens, floor, start, link, expr_left_of(read)),
+        expr_goes_on_at(tokens, floor, link),
+{
+}
+
+/// A chain that is no reading before any link has a last link.
+proof fn expr_chain_linked(tokens: Seq<Token>, floor: Binding, start: int, end: int, read: Expr) -> (link: int)
+    requires
+        expr_chain_reads(tokens, floor, start, end, read),
+        !primary_expr_reads(tokens, start, end, read),
+    ensures
+        expr_linked_at(tokens, floor, start, link, end, read),
+{
+    match read.kind {
+        ExprKind::Binary { operator, left, right } => choose|link: int| start < link < end
+            && #[trigger] binary_at(kind_in(tokens, link)) is Some
+            && binary_at(kind_in(tokens, link))->Some_0.0 == operator
+            && tightness(binary_at(kind_in(tokens, link))->Some_0.1) >= tightness(floor)
+            && expr_chain_reads(tokens, floor, start, link, *left)
+            && expr_reads(tokens, binary_at(kind_in(tokens, link))->Some_0.2, link + 1, end, *right),
+        ExprKind::Field { record, field } => choose|dot: int| start < dot < end
+            && #[trigger] kind_in(tokens, dot) == TokenKind::Dot
+            && expr_chain_reads(tokens, floor, start, dot, *record)
+            && after_dot_reads(tokens, dot + 1, field) && end == qualified_end(dot + 1, field)
+            && kind_in(tokens, end) != TokenKind::LeftParen,
+        ExprKind::TupleItem { tuple, item: _ } => end - 2,
+        ExprKind::MethodCall { receiver, operator, arguments } => choose|dot: int| start < dot < end
+            && #[trigger] kind_in(tokens, dot) == TokenKind::Dot
+            && expr_chain_reads(tokens, floor, start, dot, *receiver)
+            && after_dot_reads(tokens, dot + 1, operator)
+            && kind_in(tokens, qualified_end(dot + 1, operator)) == TokenKind::LeftParen
+            && kind_in(tokens, end - 1) == TokenKind::RightParen && qualified_end(dot + 1, operator) < end - 1
+            && (arguments@.len() == 0 && end == qualified_end(dot + 1, operator) + 2
+                || arguments@.len() > 0 && exprs_listed(tokens, qualified_end(dot + 1, operator), end - 1, arguments@, false)),
+        ExprKind::Index { list, index } => choose|open: int| start < open && open + 1 < end - 1
+            && #[trigger] indexes_at(tokens, open)
+            && expr_chain_reads(tokens, floor, start, open, *list)
+            && kind_in(tokens, end - 1) == TokenKind::RightBracket
+            && expr_reads(tokens, Binding::Any, open + 1, end - 1, *index),
+        _ => 0,
+    }
+}
+
+/// A chain's reading before any link is on its spine, at the bottom.
+proof fn expr_spine_bottom(tokens: Seq<Token>, floor: Binding, start: int, end: int, read: Expr) -> (bottom: (int, Expr))
+    requires
+        expr_chain_reads(tokens, floor, start, end, read),
+    ensures
+        start < bottom.0 <= end,
+        primary_expr_reads(tokens, start, bottom.0, bottom.1),
+        on_expr_spine(tokens, floor, start, bottom.0, bottom.1, end, read),
+    decreases end - start,
+{
+    if primary_expr_reads(tokens, start, end, read) {
+        assert(on_expr_spine(tokens, floor, start, end, read, end, read));
+        (end, read)
+    } else {
+        let link = expr_chain_linked(tokens, floor, start, end, read);
+        expr_link_parts(tokens, floor, start, link, end, read);
+        let (at, bottom) = expr_spine_bottom(tokens, floor, start, link, expr_left_of(read));
+        assert(on_expr_spine(tokens, floor, start, at, bottom, end, read));
+        (at, bottom)
+    }
+}
+
+/// Above a node on a chain's spine short of its end, the next node up links it on, right after it.
+proof fn expr_spine_step<'t>(tokens: Seq<Token>, floor: Binding, start: int, at: int, node: Expr<'t>, end: int, read: Expr<'t>) -> (next: (int, Expr<'t>))
+    requires
+        on_expr_spine(tokens, floor, start, at, node, end, read),
+        at < end,
+    ensures
+        at < next.0 <= end,
+        on_expr_spine(tokens, floor, start, next.0, next.1, end, read),
+        expr_linked_at(tokens, floor, start, at, next.0, next.1),
+        expr_left_of(next.1) == node,
+    decreases end - at,
+{
+    let link = choose|link: int| at <= link < end && #[trigger] expr_linked_at(tokens, floor, start, link, end, read)
+        && on_expr_spine(tokens, floor, start, at, node, link, expr_left_of(read));
+    assert(on_expr_spine(tokens, floor, start, end, read, end, read));
+    if link == at {
+        assert(on_expr_spine(tokens, floor, start, at, node, at, expr_left_of(read)));
+        (end, read)
+    } else {
+        let (next_end, next) = expr_spine_step(tokens, floor, start, at, node, link, expr_left_of(read));
+        assert(on_expr_spine(tokens, floor, start, next_end, next, end, read));
+        (next_end, next)
+    }
+}
+
+/// A chain of expressions is at least one token, and starts with a token an expression can start with.
+proof fn expr_chain_starts(tokens: Seq<Token>, floor: Binding, start: int, end: int, read: Expr)
+    requires
+        expr_chain_reads(tokens, floor, start, end, read),
+    ensures
+        0 <= start < end <= tokens.len(),
+        read.span == span_over(tokens, start, end),
+        starts_an_expr(kind_in(tokens, start)),
+{
+    let (at, bottom) = expr_spine_bottom(tokens, floor, start, end, read);
+    assert(primary_expr_kind_reads(tokens, start, at, bottom.kind));
+    if !primary_expr_reads(tokens, start, end, read) {
+        let link = expr_chain_linked(tokens, floor, start, end, read);
+    }
+}
+
+/// An expression read is at least one token, and starts as one does.
+proof fn expr_takes_a_token(tokens: Seq<Token>, floor: Binding, start: int, end: int, read: Expr)
+    requires
+        expr_reads(tokens, floor, start, end, read),
+    ensures
+        0 <= start < end <= tokens.len(),
+        read.span == span_over(tokens, start, end),
+        starts_an_expr(kind_in(tokens, start)),
+{
+    expr_chain_starts(tokens, floor, start, end, read);
+}
+
+/// What follows a dot reads one way.
+proof fn after_dot_alike(tokens: Seq<Token>, at: int, one: QualifiedName, other: QualifiedName)
+    requires
+        after_dot_reads(tokens, at, one),
+        after_dot_reads(tokens, at, other),
+    ensures
+        same_qualified_name(one, other),
+        qualified_end(at, one) == qualified_end(at, other),
+{
+    if !operator_word(kind_in(tokens, at)) {
+        names_alike(tokens, at, one, other);
+    }
+}
+
+/// The first of some expressions with commas between them, as many as `count`, read from where they start, and where
+/// more come after them, a comma and then an expression.
+proof fn exprs_take(tokens: Seq<Token>, start: int, end: int, items: Seq<Expr>, count: int) -> (stop: int)
+    requires
+        exprs_between(tokens, start, end, items),
+        1 <= count <= items.len(),
+    ensures
+        exprs_between(tokens, start, stop, items.take(count)),
+        count == items.len() ==> stop == end,
+        count < items.len() ==> start < stop < end && kind_in(tokens, stop) == TokenKind::Comma
+            && starts_an_expr(kind_in(tokens, stop + 1)),
+    decreases items.len(),
+{
+    if count == items.len() {
+        assert(items.take(count) =~= items);
+        end
+    } else {
+        let comma = choose|comma: int| start < comma < end && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && exprs_between(tokens, start, comma, items.drop_last())
+            && expr_reads(tokens, Binding::Any, comma + 1, end, items.last());
+        if count == items.len() - 1 {
+            assert(items.take(count) =~= items.drop_last());
+            expr_takes_a_token(tokens, Binding::Any, comma + 1, end, items.last());
+            comma
+        } else {
+            let stop = exprs_take(tokens, start, comma, items.drop_last(), count);
+            assert(items.drop_last().take(count) =~= items.take(count));
+            stop
+        }
+    }
+}
+
+/// Expressions listed after a bracket start right after it, with an expression.
+proof fn exprs_listed_first(tokens: Seq<Token>, open: int, close: int, items: Seq<Expr>)
+    requires
+        exprs_listed(tokens, open, close, items, true),
+    ensures
+        items.len() >= 1,
+        starts_an_expr(kind_in(tokens, open + 1)),
+{
+    let end = if exprs_between(tokens, open + 1, close, items) { close } else { close - 1 };
+    assert(exprs_between(tokens, open + 1, end, items));
+    let stop = exprs_take(tokens, open + 1, end, items, 1);
+    assert(items.take(1)[0] == items[0]);
+    assert(expr_reads(tokens, Binding::Any, open + 1, stop, items.take(1)[0]));
+    expr_takes_a_token(tokens, Binding::Any, open + 1, stop, items.take(1)[0]);
+}
+
+/// One expression between brackets is a list of one.
+proof fn one_expr_listed(tokens: Seq<Token>, open: int, close: int, item: Expr) -> (items: Seq<Expr>)
+    requires
+        0 <= open,
+        expr_reads(tokens, Binding::Any, open + 1, close, item),
+    ensures
+        exprs_listed(tokens, open, close, items, true),
+        items.len() == 1,
+        items[0] == item,
+{
+    expr_takes_a_token(tokens, Binding::Any, open + 1, close, item);
+    let items = seq![item];
+    assert(items[0] == item);
+    assert(exprs_between(tokens, open + 1, close, items));
+    items
+}
+
+/// The expressions a `(` holds where it is a tuple or one expression in parentheses, listed up to its `)`.
+proof fn parenthesized_exprs(tokens: Seq<Token>, start: int, end: int, kind: ExprKind) -> (items: Seq<Expr>)
+    requires
+        parenthesized_expr_reads(tokens, start, end, kind),
+        !(kind is Unit && end == start + 2),
+    ensures
+        exprs_listed(tokens, start, end - 1, items, true),
+        kind matches ExprKind::Tuple(listed) && listed@ == items && items.len() >= 2
+            || items.len() == 1 && items[0] == (Expr { kind, span: span_over(tokens, start + 1, end - 1) }),
+{
+    let listed = match kind {
+        ExprKind::Tuple(listed) => listed@,
+        _ => seq![],
+    };
+    if kind is Tuple && listed.len() >= 2 && exprs_listed(tokens, start, end - 1, listed, true) {
+        listed
+    } else {
+        one_expr_listed(tokens, start, end - 1, Expr { kind, span: span_over(tokens, start + 1, end - 1) })
+    }
+}
+
+/// An expression reads one way: two readings asked for one floor from one token stop at one token, and are the same
+/// tree but for the text of their names and literals.
+proof fn one_expr(tokens: Seq<Token>, floor: Binding, start: int, end1: int, one: Expr, end2: int, other: Expr)
+    requires
+        expr_reads(tokens, floor, start, end1, one),
+        expr_reads(tokens, floor, start, end2, other),
+    ensures
+        end1 == end2,
+        same_expr(one, other),
+    decreases tokens.len() - start, 10int, 0int,
+{
+    expr_takes_a_token(tokens, floor, start, end1, one);
+    if end1 <= end2 {
+        let node = expr_chain_prefix(tokens, floor, start, end1, one, end2, other);
+        assert(on_expr_spine(tokens, floor, start, end1, node, end2, other));
+    } else {
+        expr_chain_prefix(tokens, floor, start, end2, other, end1, one);
+    }
+}
+
+/// Two chains asked for one floor from one token: the one that ends first is alike to a node on the other's spine, and
+/// if it ends short of the other, the chain goes on where it ends.
+proof fn expr_chain_prefix<'t>(tokens: Seq<Token>, floor: Binding, start: int, end1: int, one: Expr<'t>, end2: int, other: Expr<'t>) -> (node: Expr<'t>)
+    requires
+        expr_chain_reads(tokens, floor, start, end1, one),
+        expr_chain_reads(tokens, floor, start, end2, other),
+        end1 <= end2,
+    ensures
+        on_expr_spine(tokens, floor, start, end1, node, end2, other),
+        same_expr(one, node),
+        end1 < end2 ==> expr_goes_on_at(tokens, floor, end1),
+    decreases tokens.len() - start, 9int, end1 - start,
+{
+    if primary_expr_reads(tokens, start, end1, one) {
+        let (at, bottom) = expr_spine_bottom(tokens, floor, start, end2, other);
+        primary_expr_alike(tokens, start, end1, one, at, bottom);
+        if end1 < end2 {
+            let (next_end, next) = expr_spine_step(tokens, floor, start, end1, bottom, end2, other);
+            expr_link_parts(tokens, floor, start, end1, next_end, next);
+        }
+        bottom
+    } else {
+        let link = expr_chain_linked(tokens, floor, start, end1, one);
+        expr_link_parts(tokens, floor, start, link, end1, one);
+        let below = expr_chain_prefix(tokens, floor, start, link, expr_left_of(one), end2, other);
+        let (next_end, next) = expr_spine_step(tokens, floor, start, link, below, end2, other);
+        expr_link_parts(tokens, floor, start, link, next_end, next);
+        expr_link_alike(tokens, floor, start, link, end1, one, next_end, next);
+        if end1 < end2 {
+            let (after_end, after) = expr_spine_step(tokens, floor, start, end1, next, end2, other);
+            expr_link_parts(tokens, floor, start, end1, after_end, after);
+        }
+        next
+    }
+}
+
+/// Two chains linked at one token, on to alike parts, end at one token and are alike: the token says which link it is,
+/// and what comes after it reads one way.
+proof fn expr_link_alike(tokens: Seq<Token>, floor: Binding, start: int, link: int, end1: int, one: Expr, end2: int, other: Expr)
+    requires
+        expr_linked_at(tokens, floor, start, link, end1, one),
+        expr_linked_at(tokens, floor, start, link, end2, other),
+        same_expr(expr_left_of(one), expr_left_of(other)),
+    ensures
+        end1 == end2,
+        same_expr(one, other),
+    decreases tokens.len() - start, 8int, 0int,
+{
+    match (one.kind, other.kind) {
+        (ExprKind::Binary { operator: _, left: _, right: r }, ExprKind::Binary { operator: _, left: _, right: q }) => {
+            let right_floor = binary_at(kind_in(tokens, link))->Some_0.2;
+            one_expr(tokens, right_floor, link + 1, end1, *r, end2, *q);
+        },
+        (ExprKind::Field { record: _, field: a }, ExprKind::Field { record: _, field: b }) => {
+            after_dot_alike(tokens, link + 1, a, b);
+        },
+        (ExprKind::Field { record: _, field: a }, ExprKind::TupleItem { tuple: _, item: _ }) => {
+            let name = choose|name: QualifiedName| #[trigger] after_dot_reads(tokens, end2 - 1, name) && name.rest@.len() == 0;
+            after_dot_alike(tokens, link + 1, a, name);
+        },
+        (ExprKind::TupleItem { tuple: _, item: _ }, ExprKind::Field { record: _, field: b }) => {
+            let name = choose|name: QualifiedName| #[trigger] after_dot_reads(tokens, end1 - 1, name) && name.rest@.len() == 0;
+            after_dot_alike(tokens, link + 1, b, name);
+        },
+        (ExprKind::Field { record: _, field: a }, ExprKind::MethodCall { receiver: _, operator: b, arguments: _ }) => {
+            after_dot_alike(tokens, link + 1, a, b);
+        },
+        (ExprKind::MethodCall { receiver: _, operator: a, arguments: _ }, ExprKind::Field { record: _, field: b }) => {
+            after_dot_alike(tokens, link + 1, a, b);
+        },
+        (ExprKind::TupleItem { tuple: _, item: _ }, ExprKind::MethodCall { receiver: _, operator: b, arguments: _ }) => {
+            let name = choose|name: QualifiedName| #[trigger] after_dot_reads(tokens, end1 - 1, name) && name.rest@.len() == 0;
+            after_dot_alike(tokens, link + 1, name, b);
+        },
+        (ExprKind::MethodCall { receiver: _, operator: a, arguments: _ }, ExprKind::TupleItem { tuple: _, item: _ }) => {
+            let name = choose|name: QualifiedName| #[trigger] after_dot_reads(tokens, end2 - 1, name) && name.rest@.len() == 0;
+            after_dot_alike(tokens, link + 1, name, a);
+        },
+        (ExprKind::MethodCall { receiver: _, operator: a, arguments: x }, ExprKind::MethodCall { receiver: _, operator: b, arguments: y }) => {
+            after_dot_alike(tokens, link + 1, a, b);
+            let open = qualified_end(link + 1, a);
+            method_arguments_alike(tokens, open, end1 - 1, x@, end2 - 1, y@);
+        },
+        (ExprKind::Index { list: _, index: i }, ExprKind::Index { list: _, index: j }) => {
+            one_expr(tokens, Binding::Any, link + 1, end1 - 1, *i, end2 - 1, *j);
+        },
+        _ => {},
+    }
+}
+
+/// A method's arguments, from one `(`, each list closed by a `)`, read one way: `()`, or expressions with commas between
+/// them.
+proof fn method_arguments_alike(tokens: Seq<Token>, open: int, close1: int, items1: Seq<Expr>, close2: int, items2: Seq<Expr>)
+    requires
+        kind_in(tokens, close1) == TokenKind::RightParen,
+        kind_in(tokens, close2) == TokenKind::RightParen,
+        items1.len() == 0 && close1 == open + 1 || items1.len() > 0 && exprs_listed(tokens, open, close1, items1, false),
+        items2.len() == 0 && close2 == open + 1 || items2.len() > 0 && exprs_listed(tokens, open, close2, items2, false),
+    ensures
+        close1 == close2,
+        items1.len() == items2.len(),
+        forall|item: int| 0 <= item < items1.len() ==> same_expr(#[trigger] items1[item], items2[item]),
+    decreases tokens.len() - open, 6int, 0int,
+{
+    if items1.len() > 0 {
+        assert(exprs_listed(tokens, open, close1, items1, true));
+        exprs_listed_first(tokens, open, close1, items1);
+    }
+    if items2.len() > 0 {
+        assert(exprs_listed(tokens, open, close2, items2, true));
+        exprs_listed_first(tokens, open, close2, items2);
+    }
+    if items1.len() > 0 && items2.len() > 0 {
+        exprs_list_alike(tokens, open, close1, items1, close2, items2);
+    }
+}
+
+/// Expressions between brackets from one bracket, each closed by a bracket that ends a list, read one way: nothing, a
+/// comma alone, or expressions with commas between them.
+proof fn expressions_in_alike(tokens: Seq<Token>, open: int, close1: int, items1: Seq<Expr>, close2: int, items2: Seq<Expr>)
+    requires
+        expressions_in(tokens, open, close1, items1),
+        expressions_in(tokens, open, close2, items2),
+        closes_a_list(kind_in(tokens, close1)),
+        closes_a_list(kind_in(tokens, close2)),
+    ensures
+        close1 == close2,
+        items1.len() == items2.len(),
+        forall|item: int| 0 <= item < items1.len() ==> same_expr(#[trigger] items1[item], items2[item]),
+    decreases tokens.len() - open, 6int, 0int,
+{
+    if items1.len() > 0 {
+        exprs_listed_first(tokens, open, close1, items1);
+    }
+    if items2.len() > 0 {
+        exprs_listed_first(tokens, open, close2, items2);
+    }
+    if items1.len() > 0 && items2.len() > 0 {
+        exprs_list_alike(tokens, open, close1, items1, close2, items2);
+    }
+}
+
+/// Expressions with commas between them, as many on each side, from one token: they end at one token and are alike,
+/// item by item.
+proof fn exprs_same(tokens: Seq<Token>, start: int, end1: int, items1: Seq<Expr>, end2: int, items2: Seq<Expr>)
+    requires
+        exprs_between(tokens, start, end1, items1),
+        exprs_between(tokens, start, end2, items2),
+        items1.len() == items2.len(),
+    ensures
+        end1 == end2,
+        forall|item: int| 0 <= item < items1.len() ==> same_expr(#[trigger] items1[item], items2[item]),
+    decreases tokens.len() - start + 1, 4int, items1.len() as int,
+{
+    if items1.len() == 1 {
+        assert(expr_reads(tokens, Binding::Any, start, end1, items1[0]));
+        assert(expr_reads(tokens, Binding::Any, start, end2, items2[0]));
+        expr_takes_a_token(tokens, Binding::Any, start, end1, items1[0]);
+        one_expr(tokens, Binding::Any, start, end1, items1[0], end2, items2[0]);
+    } else {
+        let comma1 = choose|comma: int| start < comma < end1 && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && exprs_between(tokens, start, comma, items1.drop_last())
+            && expr_reads(tokens, Binding::Any, comma + 1, end1, items1.last());
+        let comma2 = choose|comma: int| start < comma < end2 && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && exprs_between(tokens, start, comma, items2.drop_last())
+            && expr_reads(tokens, Binding::Any, comma + 1, end2, items2.last());
+        exprs_same(tokens, start, comma1, items1.drop_last(), comma2, items2.drop_last());
+        expr_takes_a_token(tokens, Binding::Any, comma1 + 1, end1, items1.last());
+        one_expr(tokens, Binding::Any, comma1 + 1, end1, items1.last(), end2, items2.last());
+        assert forall|item: int| 0 <= item < items1.len() implies same_expr(#[trigger] items1[item], items2[item]) by {
+            if item < items1.len() - 1 {
+                assert(items1.drop_last()[item] == items1[item]);
+                assert(items2.drop_last()[item] == items2[item]);
+            }
+        }
+    }
+}
+
+/// Expressions listed from one bracket, each list closed by a bracket that ends a list: they close at one bracket and
+/// are alike, item by item.
+proof fn exprs_list_alike(tokens: Seq<Token>, open: int, close1: int, items1: Seq<Expr>, close2: int, items2: Seq<Expr>)
+    requires
+        exprs_listed(tokens, open, close1, items1, true),
+        exprs_listed(tokens, open, close2, items2, true),
+        closes_a_list(kind_in(tokens, close1)),
+        closes_a_list(kind_in(tokens, close2)),
+    ensures
+        close1 == close2,
+        items1.len() == items2.len(),
+        forall|item: int| 0 <= item < items1.len() ==> same_expr(#[trigger] items1[item], items2[item]),
+    decreases tokens.len() - open, 5int, 0int,
+{
+    let end1 = if exprs_between(tokens, open + 1, close1, items1) { close1 } else { close1 - 1 };
+    let end2 = if exprs_between(tokens, open + 1, close2, items2) { close2 } else { close2 - 1 };
+    assert(exprs_between(tokens, open + 1, end1, items1));
+    assert(exprs_between(tokens, open + 1, end2, items2));
+    if items1.len() <= items2.len() {
+        let stop = exprs_take(tokens, open + 1, end2, items2, items1.len() as int);
+        exprs_same(tokens, open + 1, end1, items1, stop, items2.take(items1.len() as int));
+        if items1.len() == items2.len() {
+            assert(items2.take(items1.len() as int) =~= items2);
+        }
+    } else {
+        let stop = exprs_take(tokens, open + 1, end1, items1, items2.len() as int);
+        exprs_same(tokens, open + 1, end2, items2, stop, items1.take(items2.len() as int));
+    }
+}
+
+/// A reading before any link reads one way.
+proof fn primary_expr_alike(tokens: Seq<Token>, start: int, end1: int, one: Expr, end2: int, other: Expr)
+    requires
+        primary_expr_reads(tokens, start, end1, one),
+        primary_expr_reads(tokens, start, end2, other),
+    ensures
+        end1 == end2,
+        same_expr(one, other),
+    decreases tokens.len() - start, 8int, 0int,
+{
+    let first = kind_in(tokens, start);
+    assert(primary_expr_kind_reads(tokens, start, end1, one.kind));
+    assert(primary_expr_kind_reads(tokens, start, end2, other.kind));
+    if first == TokenKind::Minus {
+        match (one.kind, other.kind) {
+            (ExprKind::Negate(a), ExprKind::Negate(b)) => {
+                one_expr(tokens, Binding::Negation, start + 1, end1, *a, end2, *b);
+            },
+            _ => {},
+        }
+    } else if first == TokenKind::LeftParen {
+        assert(parenthesized_expr_reads(tokens, start, end1, one.kind));
+        assert(parenthesized_expr_reads(tokens, start, end2, other.kind));
+        paren_expr_alike(tokens, start, end1, one, end2, other);
+    } else if first == TokenKind::LeftBracket {
+        match (one.kind, other.kind) {
+            (ExprKind::List(x), ExprKind::List(y)) => {
+                expressions_in_alike(tokens, start, end1 - 1, x@, end2 - 1, y@);
+            },
+            _ => {},
+        }
+    } else if name_kind(first) || reserved_kind(first) {
+        assert(named_expr_reads(tokens, start, end1, one.kind));
+        assert(named_expr_reads(tokens, start, end2, other.kind));
+        named_expr_alike(tokens, start, end1, one, end2, other);
+    }
+}
+
+/// What a `(` opens reads one way.
+proof fn paren_expr_alike(tokens: Seq<Token>, start: int, end1: int, one: Expr, end2: int, other: Expr)
+    requires
+        one.span == span_over(tokens, start, end1),
+        other.span == span_over(tokens, start, end2),
+        parenthesized_expr_reads(tokens, start, end1, one.kind),
+        parenthesized_expr_reads(tokens, start, end2, other.kind),
+    ensures
+        end1 == end2,
+        same_expr(one, other),
+    decreases tokens.len() - start, 7int, 0int,
+{
+    let unit1 = one.kind is Unit && end1 == start + 2;
+    let unit2 = other.kind is Unit && end2 == start + 2;
+    if !unit1 && !unit2 {
+        let items1 = parenthesized_exprs(tokens, start, end1, one.kind);
+        let items2 = parenthesized_exprs(tokens, start, end2, other.kind);
+        exprs_list_alike(tokens, start, end1 - 1, items1, end2 - 1, items2);
+        if items1.len() == 1 {
+            assert(same_expr(items1[0], items2[0]));
+        }
+    } else if !unit1 {
+        let items1 = parenthesized_exprs(tokens, start, end1, one.kind);
+        exprs_listed_first(tokens, start, end1 - 1, items1);
+    } else if !unit2 {
+        let items2 = parenthesized_exprs(tokens, start, end2, other.kind);
+        exprs_listed_first(tokens, start, end2 - 1, items2);
+    }
+}
+
+/// What starts with a name reads one way: a call where a `(` comes after the name, and else the name.
+proof fn named_expr_alike(tokens: Seq<Token>, start: int, end1: int, one: Expr, end2: int, other: Expr)
+    requires
+        one.span == span_over(tokens, start, end1),
+        other.span == span_over(tokens, start, end2),
+        named_expr_reads(tokens, start, end1, one.kind),
+        named_expr_reads(tokens, start, end2, other.kind),
+    ensures
+        end1 == end2,
+        same_expr(one, other),
+    decreases tokens.len() - start, 7int, 0int,
+{
+    match (one.kind, other.kind) {
+        (ExprKind::Name(a), ExprKind::Name(b)) => names_alike(tokens, start, a, b),
+        (ExprKind::Name(a), ExprKind::Call { operator: b, arguments: _ }) => names_alike(tokens, start, a, b),
+        (ExprKind::Call { operator: a, arguments: _ }, ExprKind::Name(b)) => names_alike(tokens, start, a, b),
+        (ExprKind::Call { operator: a, arguments: x }, ExprKind::Call { operator: b, arguments: y }) => {
+            names_alike(tokens, start, a, b);
+            expressions_in_alike(tokens, qualified_end(start, a), end1 - 1, x@, end2 - 1, y@);
+        },
+        _ => {},
+    }
+}
+
 /// Whatever reads an item, where nothing is promised of it.
 spec fn any_reading<T>() -> spec_fn(Seq<Token>, int, int, T) -> bool {
     |tokens: Seq<Token>, start: int, end: int, read: T| true
