@@ -46,6 +46,10 @@ crate temper-admission kernel
 crate temper-bundle kernel
 
 crate temper-sim harness runtime
+# DST runs the same rustls as a node with the seed's bytes (Sesh, decision 143 item 12; the lead's reading under it):
+# the far side's TLS server and its certificates, made by rcgen. ring lies below both, and the simulator never calls
+# its randomness: its provider's secure_random and key exchange are the seed's, and rcgen signs with Ed25519.
+uses temper-sim rustls rcgen
 crate temper-scenarios harness entry
 
 crate temper-v2 tool
