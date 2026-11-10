@@ -258,6 +258,7 @@ fn main() -> ExitCode {
 }
 
 fn check() -> Result<Vec<String>> {
+    cases()?;
     let workspace = workspace()?;
     let root = &workspace.root;
     let kernel: Vec<&Crate> = workspace.crates.iter().filter(|member| member.is_kernel()).collect();
@@ -302,7 +303,7 @@ fn check() -> Result<Vec<String>> {
     let mut crossing = Crossing::default();
     for (name, mir) in in_dependency_order(&kernel, compile_to_mir(root, &kernel)?) {
         let text = fs::read_to_string(&mir).map_err(|e| format!("{}: {e}", mir.display()))?;
-        let functions = read_functions(root, &text)?;
+        let functions = read_functions(Texts::Tree(root), &text)?;
         functions_read += functions.len();
         let mut found = judge_functions(&name, &functions);
         found.extend(dropped_store_failures(&name, &functions, &mut crossing.store_failures));
@@ -926,7 +927,14 @@ enum Callee {
     },
 }
 
-fn read_functions(root: &Path, mir: &str) -> Result<Vec<Function>> {
+/// Where the text a span covers is read from: the tree, or the one file a case brings.
+#[derive(Clone, Copy)]
+enum Texts<'a> {
+    Tree(&'a Path),
+    Case { file: &'a str, text: &'a str },
+}
+
+fn read_functions(root: Texts, mir: &str) -> Result<Vec<Function>> {
     let mut functions: BTreeMap<String, Function> = BTreeMap::new();
     let mut current: Option<String> = None;
     for line in mir.lines() {
@@ -1075,7 +1083,7 @@ fn locals_in(text: &str) -> Vec<usize> {
 /// Who a function is, or `None` for what a derive wrote: a recursive type holds itself through a
 /// pointer type, so a derive's call back into it goes through code outside this crate. A derived `fmt`
 /// stands by name alone, so that formatting its type can be told from formatting a type parameter.
-fn identify(root: &Path, name: &str, parameters: &str) -> Result<Option<Identity>> {
+fn identify(root: Texts, name: &str, parameters: &str) -> Result<Option<Identity>> {
     let Some(start) = name.find("<impl at ") else {
         return Ok(Some(Identity {
             path: split_path(name),
@@ -1127,7 +1135,7 @@ fn identify(root: &Path, name: &str, parameters: &str) -> Result<Option<Identity
 }
 
 /// The source text a span like `src/lib.rs:7:1: 7:10` covers, on one line.
-fn read_span(root: &Path, span: &str) -> Result<String> {
+fn read_span(texts: Texts, span: &str) -> Result<String> {
     let cannot = || format!("can't read the span {span}");
     let (start, end) = span.rsplit_once(": ").ok_or_else(cannot)?;
     let mut start_parts = start.rsplitn(3, ':');
@@ -1137,11 +1145,13 @@ fn read_span(root: &Path, span: &str) -> Result<String> {
     let (end_line, end_column) = end.split_once(':').ok_or_else(cannot)?;
     let end_line: usize = end_line.parse().map_err(|_| cannot())?;
     let end_column: usize = end_column.parse().map_err(|_| cannot())?;
-    // A macro from outside the tree wrote this one, and nothing in the tree says what it holds.
-    if !root.join(file).starts_with(root) {
-        return Ok(String::new());
-    }
-    let text = fs::read_to_string(root.join(file)).map_err(|e| format!("{file}: {e}"))?;
+    let text = match texts {
+        // A macro from outside the tree wrote this one, and nothing in the tree says what it holds.
+        Texts::Tree(root) if !root.join(file).starts_with(root) => return Ok(String::new()),
+        Texts::Tree(root) => fs::read_to_string(root.join(file)).map_err(|e| format!("{file}: {e}"))?,
+        Texts::Case { file: own, text } if own == file => text.to_string(),
+        Texts::Case { .. } => return Ok(String::new()),
+    };
     let mut found = String::new();
     for (index, line) in text.lines().enumerate() {
         let number = index + 1;
@@ -2514,4 +2524,707 @@ fn names_function(path: &[String], function: &Function) -> bool {
 fn mir_target(root: &std::path::Path) -> std::path::PathBuf {
     let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), std::path::PathBuf::from);
     root.join(target).join("mir")
+}
+
+// ---- cases ----
+
+/// A case the reading must get right: a file as its source says and the MIR the compiler writes of it, and whether a
+/// line that says this is found. Sesh's decision 164 (m) let three shapes stand: a recursive function that takes
+/// `Below` when its own cycle holds a call of `DepthLeft::deeper` and Verus proves it ends, a wrapper's call to what it
+/// wraps, and a `split_at` that the same function returns before unless its test holds at that index, when Verus proves
+/// the function. Each has its near misses beside it, which stay lines.
+struct Case {
+    what: &'static str,
+    krate: &'static str,
+    /// Its crate is a core crate, which `checks/49-core-proofs` hands Verus.
+    core: bool,
+    file: &'static str,
+    source: &'static str,
+    mir: String,
+    line: &'static str,
+    found: bool,
+}
+
+/// Each case that reads wrong, or none.
+fn cases() -> Result<()> {
+    let all: Vec<Case> = below_cases().into_iter().chain(split_cases()).chain(wrapper_cases()).collect();
+    let mut wrong = Vec::new();
+    for case in &all {
+        let functions = read_functions(Texts::Case { file: case.file, text: case.source }, &case.mir)?;
+        let found = judge_functions(case.krate, &functions);
+        if found.iter().any(|line| line.contains(case.line)) != case.found {
+            let crate_is = if case.core { "a core crate" } else { "a kernel crate" };
+            wrong.push(format!("{} (in {crate_is}) read as {found:?}", case.what));
+        }
+    }
+    if wrong.is_empty() {
+        return Ok(());
+    }
+    Err(format!("{} of its {} cases read wrong: {}", wrong.len(), all.len(), wrong.join("; ")))
+}
+
+const BELOW_FILE: &str = "crates/temper-quint/src/types.rs";
+const BELOW_IMPL: &str = "types::<impl at crates/temper-quint/src/types.rs:2:1: 2:13>";
+
+/// A unifier's two readers as temper-quint writes them, each proved by Verus to end.
+const BELOW_PROVED: &str = "/*@ verus! { @*/
+impl Unifier {
+    fn occurs(&self, variable: usize, ty: &Ty, depth: DepthLeft) -> Result<bool, Clash>
+    /*@ decreases depth.levels(), 1nat, @*/ {
+        let below = depth.deeper()?;
+        self.row_occurs(variable, ty, &below)
+    }
+
+    fn row_occurs(&self, variable: usize, row: &Row, below: &Below) -> Result<bool, Clash>
+    /*@ decreases below.levels(), 2nat, @*/ {
+        self.occurs(variable, row, below.child())
+    }
+}
+/*@ } @*/
+";
+
+/// The same, with nothing that says what decreases in `row_occurs`.
+const BELOW_NO_DECREASES: &str = "/*@ verus! { @*/
+impl Unifier {
+    fn occurs(&self, variable: usize, ty: &Ty, depth: DepthLeft) -> Result<bool, Clash>
+    /*@ decreases depth.levels(), 1nat, @*/ {
+        let below = depth.deeper()?;
+        self.row_occurs(variable, ty, &below)
+    }
+
+    fn row_occurs(&self, variable: usize, row: &Row, below: &Below) -> Result<bool, Clash>
+    /*@ requires self.well(), @*/ {
+        self.occurs(variable, row, below.child())
+    }
+}
+/*@ } @*/
+";
+
+/// The same, outside any `verus!` mark.
+const BELOW_UNMARKED: &str = "
+impl Unifier {
+    fn occurs(&self, variable: usize, ty: &Ty, depth: DepthLeft) -> Result<bool, Clash>
+    /*@ decreases depth.levels(), 1nat, @*/ {
+        let below = depth.deeper()?;
+        self.row_occurs(variable, ty, &below)
+    }
+
+    fn row_occurs(&self, variable: usize, row: &Row, below: &Below) -> Result<bool, Clash>
+    /*@ decreases below.levels(), 2nat, @*/ {
+        self.occurs(variable, row, below.child())
+    }
+}
+";
+
+/// `occurs` as the compiler writes it: `step` is how it spends a level, and `then` what it does with the levels below.
+fn occurs_mir(step: &str, then: &str) -> String {
+    format!(
+        "fn {BELOW_IMPL}::occurs(_1: &Unifier, _2: usize, _3: &Ty, _4: DepthLeft) -> Result<bool, Clash> {{
+    debug self => _1;
+    debug depth => _4;
+    let mut _0: core::result::Result<bool, types::Clash>;
+    let mut _5: core::result::Result<temper_ir::limits::Below, temper_ir::errors::LimitReached>;
+    let _6: temper_ir::limits::Below;
+    let mut _7: &temper_ir::limits::Below;
+
+    bb0: {{
+        _5 = {step}(move _4) -> [return: bb1, unwind continue];
+    }}
+
+    bb1: {{
+        _6 = move ((_5 as Ok).0: temper_ir::limits::Below);
+        _7 = &_6;
+        {then}
+    }}
+
+    bb2: {{
+        return;
+    }}
+}}
+"
+    )
+}
+
+/// `row_occurs` as the compiler writes it, taking `below` as this type, with `more` before it hands a child to `occurs`.
+fn row_occurs_mir(below: &str, more: &str) -> String {
+    format!(
+        "fn {BELOW_IMPL}::row_occurs(_1: &Unifier, _2: usize, _3: &Row, _4: {below}) -> Result<bool, Clash> {{
+    debug self => _1;
+    debug below => _4;
+    let mut _0: core::result::Result<bool, types::Clash>;
+    let mut _5: temper_ir::limits::DepthLeft;
+    let mut _6: temper_ir::limits::DepthLeft;
+    let _7: temper_ir::limits::Below;
+    let mut _8: &temper_ir::limits::Below;
+    let mut _9: core::result::Result<bool, types::Clash>;
+
+    bb0: {{
+        {more}
+        _5 = Below::child(copy _4) -> [return: bb1, unwind continue];
+    }}
+
+    bb1: {{
+        _0 = Unifier::occurs(copy _1, copy _2, copy _3, move _5) -> [return: bb2, unwind continue];
+    }}
+
+    bb2: {{
+        return;
+    }}
+}}
+"
+    )
+}
+
+/// A function of the unifier's impl with this signature and these lines.
+fn unifier_mir(name: &str, signature: &str, lines: &str) -> String {
+    format!(
+        "fn {BELOW_IMPL}::{name}{signature} {{
+    debug self => _1;
+
+    bb0: {{
+        {lines}
+    }}
+
+    bb1: {{
+        return;
+    }}
+}}
+"
+    )
+}
+
+fn below_cases() -> Vec<Case> {
+    let spends = occurs_mir(
+        "DepthLeft::deeper",
+        "_0 = Unifier::row_occurs(copy _1, copy _2, copy _3, move _7) -> [return: bb2, unwind continue];",
+    );
+    let case = |what, source, mir: String, found| Case {
+        what,
+        krate: "temper-quint",
+        core: true,
+        file: BELOW_FILE,
+        source,
+        mir,
+        line: "row_occurs is recursive",
+        found,
+    };
+    vec![
+        case(
+            "a Below taken by reference in a cycle that calls deeper, proved to end",
+            BELOW_PROVED,
+            spends.clone() + &row_occurs_mir("&Below", ""),
+            false,
+        ),
+        case(
+            "a Below taken by value in a cycle that calls deeper, proved to end",
+            BELOW_PROVED,
+            occurs_mir(
+                "DepthLeft::deeper",
+                "_0 = Unifier::row_occurs(copy _1, copy _2, copy _3, move _6) -> [return: bb2, unwind continue];",
+            ) + &row_occurs_mir("Below", ""),
+            false,
+        ),
+        case(
+            "a Below handed to its own function again, though occurs in its cycle calls deeper",
+            BELOW_PROVED,
+            spends.clone()
+                + &row_occurs_mir(
+                    "&Below",
+                    "_9 = Unifier::row_occurs(copy _1, copy _2, copy _3, copy _4) -> [return: bb3, unwind continue];
+    }
+
+    bb3: {",
+                ),
+            true,
+        ),
+        case(
+            "a Below's child handed to a function of its cycle that spends nothing, though occurs calls deeper",
+            BELOW_PROVED,
+            spends.clone()
+                + &row_occurs_mir(
+                    "&Below",
+                    "_6 = Below::child(copy _4) -> [return: bb3, unwind continue];
+    }
+
+    bb3: {
+        _9 = Unifier::walk(copy _1, move _6) -> [return: bb4, unwind continue];
+    }
+
+    bb4: {",
+                )
+                + &unifier_mir(
+                    "walk",
+                    "(_1: &Unifier, _2: DepthLeft) -> Result<bool, Clash>",
+                    "_3 = &((*_1).4: temper_ir::limits::Below);
+        _0 = Unifier::row_occurs(copy _1, const 0_usize, const 0_usize, copy _3) -> [return: bb1, unwind continue];",
+                ),
+            true,
+        ),
+        case(
+            "a Below in a cycle that calls deeper nowhere",
+            BELOW_PROVED,
+            occurs_mir(
+                "levels_of",
+                "_0 = Unifier::row_occurs(copy _1, copy _2, copy _3, move _7) -> [return: bb2, unwind continue];",
+            ) + &row_occurs_mir("&Below", ""),
+            true,
+        ),
+        case(
+            "a Below in a cycle that makes its levels anew with DepthLeft::whole",
+            BELOW_PROVED,
+            spends.clone()
+                + &row_occurs_mir(
+                    "&Below",
+                    "_7 = Unifier::fresh(copy _1) -> [return: bb3, unwind continue];
+    }
+
+    bb3: {
+        _8 = &_7;
+        _9 = Unifier::row_occurs(copy _1, copy _2, copy _3, move _8) -> [return: bb4, unwind continue];
+    }
+
+    bb4: {",
+                )
+                + &unifier_mir(
+                    "fresh",
+                    "(_1: &Unifier) -> Below",
+                    "_0 = DepthLeft::whole(const RECURSION) -> [return: bb1, unwind continue];",
+                ),
+            true,
+        ),
+        case(
+            "a Below whose function Verus is not told what decreases",
+            BELOW_NO_DECREASES,
+            spends.clone() + &row_occurs_mir("&Below", ""),
+            true,
+        ),
+        case(
+            "a Below whose function no verus! mark holds",
+            BELOW_UNMARKED,
+            spends.clone() + &row_occurs_mir("&Below", ""),
+            true,
+        ),
+        case(
+            "a type named Below that is not temper-ir's",
+            BELOW_PROVED,
+            spends + &row_occurs_mir("&types::Below", ""),
+            true,
+        ),
+    ]
+}
+
+const SPLIT_FILE: &str = "crates/temper-check/src/checker/text.rs";
+
+/// The small checker's reader of a piece of text, proved by Verus.
+const SPLIT_PROVED: &str = "/*@ verus! { @*/
+fn piece(text: &str, from: usize) -> Result<&str, Why>
+/*@
+    requires
+        from <= text.spec_bytes().len(),
+@*/ {
+    if !text.is_char_boundary(from) {
+        return Err(Why::Malformed);
+    }
+    Ok(text.split_at(from).1)
+}
+/*@ } @*/
+";
+
+/// The same, outside any `verus!` mark.
+const SPLIT_UNMARKED: &str = "
+fn piece(text: &str, from: usize) -> Result<&str, Why> {
+    if !text.is_char_boundary(from) {
+        return Err(Why::Malformed);
+    }
+    Ok(text.split_at(from).1)
+}
+";
+
+const BOUNDARY_TEST: &str = "_3 = core::str::<impl str>::is_char_boundary(copy _1, copy _2) -> [return: bb1, unwind continue];";
+const STR_SPLIT: &str = "core::str::<impl str>::split_at(copy _1, copy _2)";
+const SLICE_SPLIT: &str = "core::slice::<impl [T]>::split_at::<u8>(copy _1, copy _2)";
+
+/// `piece` as the compiler writes it, of a `str` or a slice: `start` tests, `branch` branches on the test, and bb3
+/// splits after `before`, which `more` may give other ways to reach.
+fn piece_mir(whole: &str, start: &str, branch: &str, before: &str, split: &str, more: &str) -> String {
+    format!(
+        "fn piece(_1: &{whole}, _2: usize, _6: (usize, usize), _7: bool) -> Result<&{whole}, Why> {{
+    debug text => _1;
+    debug from => _2;
+    let mut _0: core::result::Result<&{whole}, checker::Why>;
+    let mut _3: bool;
+    let _4: (&{whole}, &{whole});
+    let mut _5: usize;
+    let mut _8: bool;
+
+    bb0: {{
+        {start}
+    }}
+
+    bb1: {{
+        {branch}
+    }}
+
+    bb2: {{
+        _0 = Result::<&{whole}, Why>::Err(const Why::Malformed);
+        goto -> bb5;
+    }}
+
+    bb3: {{
+        {before}
+        _4 = {split} -> [return: bb4, unwind continue];
+    }}
+
+    bb4: {{
+        _0 = Result::<&{whole}, Why>::Ok(copy (_4.1: &{whole}));
+        goto -> bb5;
+    }}
+
+    bb5: {{
+        return;
+    }}
+{more}}}
+"
+    )
+}
+
+fn split_cases() -> Vec<Case> {
+    let case = |what, source, mir: String, line, found| Case {
+        what,
+        krate: "temper-check",
+        core: true,
+        file: SPLIT_FILE,
+        source,
+        mir,
+        line,
+        found,
+    };
+    let str_split = |start: &str, branch: &str, before: &str, split: &str, more: &str| {
+        piece_mir("str", start, branch, before, split, more)
+    };
+    let returns_unless_it_holds = "switchInt(move _3) -> [0: bb2, otherwise: bb3];";
+    let slice_test = |compare: &str| format!("_5 = PtrMetadata(copy _1);\n        _3 = {compare};\n        goto -> bb1;");
+    vec![
+        case(
+            "a str split the function returns before unless is_char_boundary holds there, proved",
+            SPLIT_PROVED,
+            str_split(BOUNDARY_TEST, returns_unless_it_holds, "", STR_SPLIT, ""),
+            "piece: str::split_at",
+            false,
+        ),
+        case(
+            "a str split behind a negated test the function returns on, proved",
+            SPLIT_PROVED,
+            str_split(
+                BOUNDARY_TEST,
+                "_8 = Not(move _3);\n        switchInt(move _8) -> [0: bb3, otherwise: bb2];",
+                "",
+                STR_SPLIT,
+                "",
+            ),
+            "piece: str::split_at",
+            false,
+        ),
+        case(
+            "a slice split the function returns before unless its length test holds there, proved",
+            SPLIT_PROVED,
+            piece_mir(
+                "[u8]",
+                &slice_test("Gt(copy _2, move _5)"),
+                "switchInt(move _3) -> [0: bb3, otherwise: bb2];",
+                "",
+                SLICE_SPLIT,
+                "",
+            ),
+            "piece: slice::split_at",
+            false,
+        ),
+        case(
+            "a slice split behind a length test read off its len, proved",
+            SPLIT_PROVED,
+            piece_mir(
+                "[u8]",
+                "_5 = core::slice::<impl [T]>::len::<u8>(copy _1) -> [return: bb1, unwind continue];",
+                "_3 = Le(copy _2, move _5);\n        switchInt(move _3) -> [0: bb2, otherwise: bb3];",
+                "",
+                SLICE_SPLIT,
+                "",
+            ),
+            "piece: slice::split_at",
+            false,
+        ),
+        case(
+            "a str split on the way where is_char_boundary failed",
+            SPLIT_PROVED,
+            str_split(BOUNDARY_TEST, "switchInt(move _3) -> [0: bb3, otherwise: bb2];", "", STR_SPLIT, ""),
+            "piece: str::split_at",
+            true,
+        ),
+        case(
+            "a str split after a negated test, on the way where it failed",
+            SPLIT_PROVED,
+            str_split(
+                BOUNDARY_TEST,
+                "_8 = Not(move _3);\n        switchInt(move _8) -> [0: bb2, otherwise: bb3];",
+                "",
+                STR_SPLIT,
+                "",
+            ),
+            "piece: str::split_at",
+            true,
+        ),
+        case(
+            "a str split at an index changed between its test and the split",
+            SPLIT_PROVED,
+            str_split(BOUNDARY_TEST, returns_unless_it_holds, "_2 = copy (_6.0: usize);", STR_SPLIT, ""),
+            "piece: str::split_at",
+            true,
+        ),
+        case(
+            "a str split at another field of the local its test read",
+            SPLIT_PROVED,
+            str_split(
+                "_3 = core::str::<impl str>::is_char_boundary(copy _1, copy (_6.0: usize)) -> [return: bb1, unwind continue];",
+                returns_unless_it_holds,
+                "",
+                "core::str::<impl str>::split_at(copy _1, copy (_6.1: usize))",
+                "",
+            ),
+            "piece: str::split_at",
+            true,
+        ),
+        case(
+            "a str split one way to which skips its test",
+            SPLIT_PROVED,
+            str_split(
+                "switchInt(copy _7) -> [0: bb3, otherwise: bb6];",
+                returns_unless_it_holds,
+                "",
+                STR_SPLIT,
+                &format!("\n    bb6: {{\n        {}\n    }}\n", BOUNDARY_TEST),
+            ),
+            "piece: str::split_at",
+            true,
+        ),
+        case(
+            "a str split behind its test in a function Verus doesn't prove",
+            SPLIT_UNMARKED,
+            str_split(BOUNDARY_TEST, returns_unless_it_holds, "", STR_SPLIT, ""),
+            "piece: str::split_at",
+            true,
+        ),
+        case(
+            "a slice split on the way where its length test failed",
+            SPLIT_PROVED,
+            piece_mir(
+                "[u8]",
+                &slice_test("Le(copy _2, move _5)"),
+                "switchInt(move _3) -> [0: bb3, otherwise: bb2];",
+                "",
+                SLICE_SPLIT,
+                "",
+            ),
+            "piece: slice::split_at",
+            true,
+        ),
+    ]
+}
+
+const WRAPPER_FILE: &str = "crates/temper-egress/src/client.rs";
+const WRAPPER_IMPL: &str = "client::<impl at crates/temper-egress/src/client.rs:5:1: 5:24>";
+
+/// TLS's connection, a `Stream` over the network's stream under it.
+const WRAPPER_SOURCE: &str = "struct Guarded {
+    stream: Box<dyn Stream>,
+}
+
+impl Stream for Guarded {
+    fn peer(&self) -> Result<SocketAddr, NetError> {
+        self.stream.peer()
+    }
+}
+";
+
+/// `Guarded::peer` as the compiler writes it, calling `peer` on what `receiver` is made of.
+fn peer_mir(locals: &str, receiver: &str) -> String {
+    format!(
+        "fn {WRAPPER_IMPL}::peer(_1: &Guarded) -> Result<std::net::SocketAddr, NetError> {{
+    debug self => _1;
+    let mut _0: std::result::Result<std::net::SocketAddr, temper_io::net::NetError>;
+    let mut _2: &dyn temper_io::net::Stream;
+{locals}
+    bb0: {{
+        {receiver}
+        _0 = <dyn temper_io::net::Stream as temper_io::net::Stream>::peer(move _2) -> [return: bb1, unwind continue];
+    }}
+
+    bb1: {{
+        return;
+    }}
+}}
+"
+    )
+}
+
+const CLONE_FILE: &str = "crates/temper-serve/src/bin/temper-serve.rs";
+
+/// A node's outside work, whose clone clones its fields.
+const CLONE_SOURCE: &str = "mod outside {
+    impl Clone for OnThisHost {
+        fn clone(&self) -> Self {
+            Self::of(self.node.clone())
+        }
+    }
+
+    impl Clone for Chain {
+        fn clone(&self) -> Self {
+            Self { next: self.next.clone() }
+        }
+    }
+}
+";
+
+/// A `clone` of that file's impl at this place, cloning the field of this type that self holds first.
+fn clone_mir(at: &str, own: &str, field: &str, short: &str) -> String {
+    format!(
+        "fn outside::<impl at crates/temper-serve/src/bin/temper-serve.rs:{at}>::clone(_1: &{own}) -> {own} {{
+    debug self => _1;
+    let mut _0: outside::{own};
+    let mut _2: {field};
+    let _3: &{field};
+
+    bb0: {{
+        _3 = &((*_1).0: {field});
+        _2 = <{short} as Clone>::clone(move _3) -> [return: bb1, unwind continue];
+    }}
+
+    bb1: {{
+        _0 = {own}::of(move _2) -> [return: bb2, unwind continue];
+    }}
+
+    bb2: {{
+        return;
+    }}
+}}
+"
+    )
+}
+
+fn wrapper_cases() -> Vec<Case> {
+    let case = |what, krate, file, source, mir: String, line, found| Case {
+        what,
+        krate,
+        core: false,
+        file,
+        source,
+        mir,
+        line,
+        found,
+    };
+    let boxed = "    let mut _3: std::boxed::Box<dyn temper_io::net::Stream>;
+    let mut _4: *const dyn temper_io::net::Stream;
+";
+    let node = "temperd_runtime::node::Node<temper_host::Hosted<temper_kernel::platform::PlatformMachine>>";
+    vec![
+        case(
+            "a wrapper's call through a trait object to the stream it wraps",
+            "temper-egress",
+            WRAPPER_FILE,
+            WRAPPER_SOURCE,
+            peer_mir(
+                boxed,
+                "_3 = no_retag copy ((*_1).0: std::boxed::Box<dyn temper_io::net::Stream>);
+        _4 = copy (_3.0: std::ptr::Unique<dyn temper_io::net::Stream>) as *const dyn temper_io::net::Stream (BoxDerefTransmute);
+        _2 = &(*_4);",
+            ),
+            "peer is recursive",
+            false,
+        ),
+        case(
+            "a wrapper's call, from an async body that keeps self across an await, to the stream it wraps",
+            "temper-egress",
+            WRAPPER_FILE,
+            WRAPPER_SOURCE,
+            format!(
+                "fn {WRAPPER_IMPL}::peer(_1: &Guarded) -> {{async fn body of Guarded::peer()}} {{
+    debug self => _1;
+    let mut _0: {{async fn body of client::Guarded::peer()}};
+
+    bb0: {{
+        return;
+    }}
+}}
+
+fn {WRAPPER_IMPL}::peer::{{closure#0}}(_1: Pin<&mut {{async fn body of Guarded::peer()}}>, _2: &mut std::task::Context<'_>) -> Poll<Result<std::net::SocketAddr, NetError>> {{
+    debug self => ((*_5).0: &client::Guarded);
+    let mut _0: std::task::Poll<std::result::Result<std::net::SocketAddr, temper_io::net::NetError>>;
+    let mut _3: std::boxed::Box<dyn temper_io::net::Stream>;
+    let mut _4: *const dyn temper_io::net::Stream;
+    let mut _5: &mut {{async fn body of client::Guarded::peer()}};
+    let mut _6: &client::Guarded;
+    let mut _7: &dyn temper_io::net::Stream;
+    scope 1 {{
+        debug self => (((*_5) as variant#3).0: &client::Guarded);
+    }}
+
+    bb0: {{
+        _5 = copy (_1.0: &mut {{async fn body of client::Guarded::peer()}});
+        _6 = no_retag copy (((*_5) as variant#3).0: &client::Guarded);
+        _3 = no_retag copy ((*_6).0: std::boxed::Box<dyn temper_io::net::Stream>);
+        _4 = copy (_3.0: std::ptr::Unique<dyn temper_io::net::Stream>) as *const dyn temper_io::net::Stream (BoxDerefTransmute);
+        _7 = &(*_4);
+        _8 = <dyn temper_io::net::Stream as temper_io::net::Stream>::peer(move _7) -> [return: bb1, unwind continue];
+    }}
+
+    bb1: {{
+        return;
+    }}
+}}
+"
+            ),
+            "peer is recursive",
+            false,
+        ),
+        case(
+            "a call through a trait object on the wrapper itself",
+            "temper-egress",
+            WRAPPER_FILE,
+            WRAPPER_SOURCE,
+            peer_mir("", "_2 = copy _1 as &dyn temper_io::net::Stream (PointerCoercion(Unsize, Implicit));"),
+            "peer is recursive",
+            true,
+        ),
+        case(
+            "a call through a trait object on what a method of the wrapper hands back",
+            "temper-egress",
+            WRAPPER_FILE,
+            WRAPPER_SOURCE,
+            peer_mir("", "_2 = Guarded::inner(copy _1) -> [return: bb2, unwind continue];\n    }\n\n    bb2: {"),
+            "peer is recursive",
+            true,
+        ),
+        case(
+            "a clone of a field whose own clone this crate can't see",
+            "temper-serve",
+            CLONE_FILE,
+            CLONE_SOURCE,
+            clone_mir("2:5: 2:30", "OnThisHost", node, "Node<Hosted<PlatformMachine>>"),
+            "clone is recursive",
+            false,
+        ),
+        case(
+            "a clone of a field that holds the type it clones",
+            "temper-serve",
+            CLONE_FILE,
+            CLONE_SOURCE,
+            clone_mir(
+                "8:5: 8:25",
+                "Chain",
+                "core::option::Option<alloc::boxed::Box<outside::Chain>>",
+                "Option<Box<Chain>>",
+            ),
+            "clone is recursive",
+            true,
+        ),
+    ]
 }
