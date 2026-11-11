@@ -1586,6 +1586,12 @@ impl ValueSide for OnSortedTerms<'_> {
         Ok(true)
     }
 
+    /// A question reads the records a move leaves and no follow-on of it, so each that happens only on a condition
+    /// is kept, and the condition is no path's.
+    fn follows(&mut self, _condition: &Term) -> Step<bool> {
+        Ok(true)
+    }
+
     fn choose<Then, Otherwise>(&mut self, condition: &Term, then: Then, otherwise: Otherwise) -> Step<Term>
     where
         Then: FnOnce(&mut Self) -> Step<Term>,
@@ -1910,6 +1916,11 @@ impl ValueSide for OnSortedTerms<'_> {
 
     fn id_of(&mut self, _record: &Name, id: &Term) -> Step<Term> {
         Ok(id.clone())
+    }
+
+    /// A made record's id goes only into a follow-on, which no question reads.
+    fn made_id(&mut self, _record: &Name, _text: &Term) -> Step<Term> {
+        Ok(Term::Unknown)
     }
 
     fn person_of(&mut self, principal: &Term) -> Step<Term> {

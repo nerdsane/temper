@@ -68,6 +68,26 @@ fn a_record_exists_only_by_its_initial_action(_: &EntityGroups, s: &State) -> bo
     })
 }
 
+/// EG3-1, S-COMMIT-04: a spawn is its parent's move, and "any other action on an absent id" is refused as not found, so each
+/// child was made by a parent a caller had opened. `a_record_exists_only_by_its_initial_action` counts the spawn as the child's
+/// initial action whether or not its parent existed.
+fn a_child_is_made_only_by_a_parent_that_exists(_: &EntityGroups, s: &State) -> bool {
+    s.made.iter().all(|(parent, _, _)| s.opened.contains(parent))
+}
+
+/// EG3-2, S-COMMIT-02 ("a refusal writes nothing of its own") and S-COMMIT-04: a request or a landing changes only the record it
+/// names. Read by a ghost comparing every other record across the step, so a refused request that moves the group's root, or a
+/// group's actor that applies each move to its root, fails here.
+fn a_move_changes_only_the_record_it_names(_: &EntityGroups, s: &State) -> bool {
+    !s.moved_another
+}
+
+/// EG3-3, S-COMMIT-04: a create or spawn onto an id another record holds is refused as a typed conflict and leaves every record
+/// untouched. The step is offered here and refused, so a create that restarts its root fails.
+fn a_create_onto_a_held_id_leaves_every_record_untouched(_: &EntityGroups, s: &State) -> bool {
+    !s.touched_an_existing_id
+}
+
 pub fn all() -> Vec<Property<EntityGroups>> {
     vec![
         Property::always("what_the_step_made_is_reached_by_its_id", what_the_step_made_is_reached_by_its_id),
@@ -79,6 +99,12 @@ pub fn all() -> Vec<Property<EntityGroups>> {
         Property::always("a_value_is_held_by_one_record", a_value_is_held_by_one_record),
         Property::always("a_move_giving_a_held_value_leaves_every_record_untouched", a_move_giving_a_held_value_leaves_every_record_untouched),
         Property::always("a_record_exists_only_by_its_initial_action", a_record_exists_only_by_its_initial_action),
+        Property::always("a_child_is_made_only_by_a_parent_that_exists", a_child_is_made_only_by_a_parent_that_exists),
+        Property::always("a_move_changes_only_the_record_it_names", a_move_changes_only_the_record_it_names),
+        Property::always(
+            "a_create_onto_a_held_id_leaves_every_record_untouched",
+            a_create_onto_a_held_id_leaves_every_record_untouched,
+        ),
         Property::sometimes("a_child_moves", |_: &EntityGroups, s: &State| {
             s.logs.values().flatten().any(|held| held.record.0 == Set::Child && held.moves > 0)
         }),
@@ -87,5 +113,13 @@ pub fn all() -> Vec<Property<EntityGroups>> {
         }),
         Property::sometimes("a_conflict_is_named", |_: &EntityGroups, s: &State| s.named),
         Property::sometimes("a_request_on_an_id_nobody_made_is_refused", |_: &EntityGroups, s: &State| s.refused_not_found),
+        Property::sometimes("a_create_onto_a_held_id_is_refused", |_: &EntityGroups, s: &State| s.refused_a_held_id),
+        Property::sometimes("a_message_to_an_id_nobody_made_is_refused", |_: &EntityGroups, s: &State| {
+            s.message_refused_not_found
+        }),
+        // EG3-4: a parent with two children, so one value given twice inside a group can show.
+        Property::sometimes("a_parent_has_two_children", |_: &EntityGroups, s: &State| {
+            s.made.iter().any(|(parent, _, id)| s.made.iter().any(|(other, _, other_id)| other == parent && other_id != id))
+        }),
     ]
 }

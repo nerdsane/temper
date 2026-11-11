@@ -1,0 +1,5 @@
+; `aci_norm`: `false` is what an `and` of it is, and an `or` holding what it holds is no less true for that.
+(proves @this)
+(assume @either (or p q))
+(step @e aci_norm () ((= (or p q) false)))
+(step @done eq_resolve (@either @e) () false)

@@ -43,6 +43,17 @@ impl Who {
     pub fn is_a_person(self) -> bool {
         matches!(self, Self::FirstOwner | Self::SecondPerson | Self::Member | Self::Guest)
     }
+
+    /// Whose grants this caller holds at the door: a person their own, and the agent acting for the first owner that
+    /// person's (decision 134), so it may do everything that owner may (Sesh, decision 164 (d): "Everything an owner can").
+    /// A timer, the approver, the app and the platform hold no person's.
+    pub fn holds_the_grants_of(self) -> Option<Who> {
+        match self {
+            Self::FirstOwner | Self::SecondPerson | Self::Member | Self::Guest => Some(self),
+            Self::AgentForFirstOwner => Some(Self::FirstOwner),
+            Self::TimerOfFirstOwner | Self::Approver | Self::TheApp | Self::Platform => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
@@ -105,6 +116,9 @@ pub struct State {
     pub renewed_behind: bool,
     /// Which decisions an approver has been asked about.
     pub approver_asked: Vec<u8>,
+    /// Ghost: each call of the approver, by the decision's position and the ask that stood there when the call went (F1). A
+    /// decision's id is its position, so after a lost tail one id can name two asks; this keeps which one the approver was sent.
+    pub approver_was_sent: Vec<(u8, Asked)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -212,7 +226,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         name: "only_an_owner_changes_the_owners",
         entry: "S-POLICY-09",
-        says: "the owners change only by a current owner's own move",
+        says: "the owners change only by a current owner's move, their own or their agent's",
         breaks: &["each_change_of_owners_was_a_current_owners"],
         size: "default",
     },
@@ -366,7 +380,7 @@ impl Grants {
         let seen = Self::seen(s);
         let held = fold(&seen);
         let owner_powers = |who: Who| held.is_owner(who) || (!self.has("no_kernel_rule_keys_on_a_role_called_owner") && held.roles.contains(&who));
-        let by_owner = |who: Who| who.is_a_person() && owner_powers(who);
+        let by_owner = |who: Who| who.holds_the_grants_of().is_some_and(owner_powers);
         match entry {
             Entry::GiveOwner { by, to } => {
                 if !to.is_a_person() || to == Who::Guest || held.owners.contains(&to) {
@@ -516,6 +530,7 @@ impl Model for Grants {
             approver_asked_again: false,
             renewed_behind: false,
             approver_asked: vec![],
+            approver_was_sent: vec![],
         }]
     }
 
@@ -580,6 +595,12 @@ impl Model for Grants {
             // One call of the approver's endpoint. Before its answer is journaled it can happen again after a crash.
             Step::AskApprover(decision) => {
                 let answered = fold(&s.log).answered.contains(&decision);
+                if let Some(Entry::Ask(asked)) = s.log.get(decision as usize).copied().or(s.tail) {
+                    if !next.approver_was_sent.contains(&(decision, asked)) {
+                        next.approver_was_sent.push((decision, asked));
+                        next.approver_was_sent.sort();
+                    }
+                }
                 if answered {
                     if self.has("an_answer_is_journaled_once") {
                         return None;

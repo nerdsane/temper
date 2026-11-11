@@ -7,6 +7,7 @@ use crate::Ending;
 use crate::client::{self, Ask, Asks, Way};
 use crate::read_first_path::{Claims, Issuer, Marks, bind_body};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::mem;
 use temper_api::{Api, ApiAnswer, ApiRequest, Asking, Turn};
 use temper_check::gate::{bundle_hash, verdict_on};
 use temper_check::loader::{BundleFile, generate_marked_part, load};
@@ -18,7 +19,6 @@ use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::chain::Link;
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveTable, Serving};
-use temper_kernel::control::{CONTROL_ACTOR, ControlRequest};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, field};
@@ -663,32 +663,8 @@ impl World {
         Ok((self.http(&request)?, credential))
     }
 
-    /// Each node's copy of this actor's log, once a read of it has gone through a node's door by the one client, as a
-    /// caller reads a log: a log whose holder was killed, taking its copy with it, is loaded from the bucket by the node
-    /// that answers, so a log the bucket keeps is never missing here (DST-FINDINGS 163). A control actor is read for its
-    /// pointer, a platform log for its issuer, which neither may write.
-    pub fn copies_of_log(&mut self, actor: &str) -> Result<Vec<Vec<Link>>, Stop> {
-        let read = if actor.ends_with(CONTROL_ACTOR) {
-            ControlRequest::Pointer
-                .to_bytes()
-                .map_err(|why| format!("a control request has no form: {why:?}"))?
-        } else {
-            let touch = PlatformRequest {
-                key: 0,
-                action: PlatformAction::ReadPlatformIssuer,
-                input: vec![],
-                principal: the_platform(),
-                verified_under: None,
-            };
-            touch.to_bytes().map_err(|why| format!("a request's form: {}", why.0))?
-        };
-        self.ask(actor, &read)?;
-        self.copies_held(actor)
-    }
-
-    /// Each node's copy of this actor's log as it holds it now, as it stores its rows and as a tool walks them: a killed
-    /// holder's copy is not among them.
-    pub fn copies_held(&self, actor: &str) -> Result<Vec<Vec<Link>>, Stop> {
+    /// Each node's copy of this actor's log, as it stores its rows and as a tool walks them.
+    pub fn copies_of_log(&self, actor: &str) -> Result<Vec<Vec<Link>>, Stop> {
         let world = self.sim.world();
         let mut copies = Vec::new();
         for node in world.nodes() {
@@ -744,12 +720,16 @@ impl World {
         self.shell.work = work.into();
         self.sim.run(&mut self.shell)?;
         self.sim.quiet(&mut self.shell)?;
+        // What is left goes one at a time by the one client, out of the workload's reach: the client's waits run the
+        // schedule, which would otherwise hand the workload's next request out, and a request it took up then would
+        // still be out, and never judged, when this ends.
+        let rest = mem::take(&mut self.shell.work);
         if let Some(out) = self.shell.out.take() {
             let turn = self.heard(out.asking)?;
             let answer = self.run_out(turn)?;
             self.shell.judge(&out.holds, &answer);
         }
-        while let Some(next) = self.shell.work.pop_front() {
+        for next in rest {
             let answer = self.http(&next.request)?;
             self.shell.judge(&next.holds, &answer);
         }

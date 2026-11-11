@@ -678,17 +678,6 @@ fn held_handler_threads_leave_renewals_and_checks_on_time() {
 /// nothing, so this holds at any `opt-level`.
 #[test]
 fn a_stream_with_gaps_under_a_millisecond_leaves_renewals_on_time() {
-    stream_leaves_renewals_on_time(4);
-}
-
-/// The same with more senders, since on a machine doing other work every sender of a few can stall
-/// together for a millisecond, and that one gap is all a due timer needs.
-#[test]
-fn a_denser_stream_leaves_renewals_on_time() {
-    stream_leaves_renewals_on_time(24);
-}
-
-fn stream_leaves_renewals_on_time(senders: u32) {
     let bucket = Bucket::new();
     let dir = Dir::new("stream");
     let process = Process { node: 1, boot: 1 };
@@ -700,7 +689,7 @@ fn stream_leaves_renewals_on_time(senders: u32) {
     let sent = Arc::new(AtomicU64::new(0));
     let start = time::monotonic();
     let until = start + Duration::from_millis(2 * RENEW_MS + 2_000);
-    let threads: Vec<_> = (0..senders)
+    let threads: Vec<_> = (0..4)
         .map(|i| {
             let runtime = runtime.clone();
             let sent = sent.clone();

@@ -2,7 +2,7 @@
 """Run temperd's LocalStack tests, each in a process of its own, one at a time.
 
     python3 scripts/localstack_tests.py [--test FILE ...] [--filter TEXT] [--include-ignored]
-                                        [--repeat N] [--out DIR] [--keep] [--port N]
+                                        [--repeat N] [--out DIR] [--keep] [--port N] [--name NAME]
 
 This starts a uniquely named LocalStack container published only on 127.0.0.1, creates what the tests
 need, runs them at the `timed` profile as the gate runs its real-time tests, reads each test's own result
@@ -209,13 +209,18 @@ def main():
     parser.add_argument("--include-ignored", action="store_true")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--out", default=str(ROOT / "target" / "localstack-runs"))
-    parser.add_argument("--port", type=int, default=45670)
+    parser.add_argument("--port", type=int, default=45670, help="0 picks a free one")
     parser.add_argument("--profile", default="timed", help="timed, as the gate builds real-time tests, or dev")
     parser.add_argument("--copies", type=int, default=1, help="run this many copies of each test at once, on one server")
     parser.add_argument("--keep", action="store_true", help="leave the container running")
+    parser.add_argument("--name", help="the container's name, temperd-ls-PID unless given")
     args = parser.parse_args()
 
-    name = f"temperd-ls-{os.getpid()}"
+    name = args.name or f"temperd-ls-{os.getpid()}"
+    if args.port == 0:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            args.port = s.getsockname()[1]
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     env = base_env()

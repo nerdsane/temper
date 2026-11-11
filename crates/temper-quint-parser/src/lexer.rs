@@ -1211,6 +1211,7 @@ pub(crate) fn read_tokens(bytes: &[u8]) -> Result<Vec<Token>, ParseError> /*@ na
     ensures
         read matches Ok(tokens) ==> ends_with_its_end(tokens@) && tokens@.len() <= usize::MAX,
         read matches Ok(tokens) ==> file_reads_as(bytes@, tokens@),
+        read matches Ok(tokens) ==> brackets_close(tokens@),
         read matches Err(refused) ==> letters_refuse(bytes@, refused),
 @*/
 {
@@ -1336,6 +1337,267 @@ proof fn reads_stay(bytes: Seq<u8>, tokens: Seq<Token>, other: Seq<Token>, at: i
 }
 @*/
 
+/*@
+// ---- which bracket closes which ----
+
+/// An opening bracket.
+pub(crate) open spec fn is_opening(kind: TokenKind) -> bool {
+    kind == TokenKind::LeftBrace || kind == TokenKind::LeftBracket || kind == TokenKind::LeftParen
+}
+
+/// A closing bracket.
+pub(crate) open spec fn is_closing(kind: TokenKind) -> bool {
+    kind == TokenKind::RightBrace || kind == TokenKind::RightBracket || kind == TokenKind::RightParen
+}
+
+/// This bracket closes that one.
+pub(crate) open spec fn pairs(open: TokenKind, close: TokenKind) -> bool {
+    ||| open == TokenKind::LeftBrace && close == TokenKind::RightBrace
+    ||| open == TokenKind::LeftBracket && close == TokenKind::RightBracket
+    ||| open == TokenKind::LeftParen && close == TokenKind::RightParen
+}
+
+/// The kind of each token.
+pub(crate) open spec fn kinds_of(tokens: Seq<Token>) -> Seq<TokenKind> {
+    Seq::new(tokens.len(), |at: int| tokens[at].kind)
+}
+
+/// From one token to another the brackets close as they open: each opening one by the first that pairs with it after
+/// what is between them closes, and none closes one that opens before or after.
+pub(crate) open spec fn well_bracketed(kinds: Seq<TokenKind>, from: int, to: int) -> bool
+    decreases to - from,
+{
+    if !(0 <= from <= to <= kinds.len()) {
+        false
+    } else if from == to {
+        true
+    } else if is_opening(kinds[from]) {
+        exists|close: int| from < close < to && #[trigger] pairs(kinds[from], kinds[close])
+            && well_bracketed(kinds, from + 1, close) && well_bracketed(kinds, close + 1, to)
+    } else {
+        !is_closing(kinds[from]) && well_bracketed(kinds, from + 1, to)
+    }
+}
+
+/// Each opening bracket's close is the bracket that closes it, wherever what is between them is well bracketed.
+pub(crate) open spec fn brackets_close(tokens: Seq<Token>) -> bool {
+    forall|inside: int, close: int| 0 < inside <= close < tokens.len() && is_opening(tokens[inside - 1].kind)
+        && pairs(tokens[inside - 1].kind, tokens[close].kind) && #[trigger] well_bracketed(kinds_of(tokens), inside, close)
+        ==> tokens[inside - 1].group.close == Some(close as usize)
+}
+
+/// Nothing is well bracketed.
+pub(crate) proof fn nothing_bracketed(kinds: Seq<TokenKind>, at: int)
+    requires
+        0 <= at <= kinds.len(),
+    ensures
+        well_bracketed(kinds, at, at),
+{
+}
+
+/// A token that is no bracket is well bracketed on its own.
+pub(crate) proof fn no_bracket(kinds: Seq<TokenKind>, at: int)
+    requires
+        0 <= at < kinds.len(),
+        !is_opening(kinds[at]),
+        !is_closing(kinds[at]),
+    ensures
+        well_bracketed(kinds, at, at + 1),
+{
+    assert(well_bracketed(kinds, at + 1, at + 1));
+}
+
+/// Two well-bracketed stretches, one after the other, are one.
+pub(crate) proof fn joined(kinds: Seq<TokenKind>, from: int, middle: int, to: int)
+    requires
+        well_bracketed(kinds, from, middle),
+        well_bracketed(kinds, middle, to),
+    ensures
+        well_bracketed(kinds, from, to),
+    decreases middle - from,
+{
+    if from < middle {
+        if is_opening(kinds[from]) {
+            let close = choose|close: int| from < close < middle && #[trigger] pairs(kinds[from], kinds[close])
+                && well_bracketed(kinds, from + 1, close) && well_bracketed(kinds, close + 1, middle);
+            joined(kinds, close + 1, middle, to);
+            assert(pairs(kinds[from], kinds[close]));
+        } else {
+            joined(kinds, from + 1, middle, to);
+        }
+    }
+}
+
+/// A well-bracketed stretch between an opening bracket and one that pairs with it is well bracketed with them.
+pub(crate) proof fn wrapped(kinds: Seq<TokenKind>, open: int, close: int)
+    requires
+        0 <= open < close < kinds.len(),
+        is_opening(kinds[open]),
+        pairs(kinds[open], kinds[close]),
+        well_bracketed(kinds, open + 1, close),
+    ensures
+        well_bracketed(kinds, open, close + 1),
+{
+    assert(well_bracketed(kinds, close + 1, close + 1));
+    assert(pairs(kinds[open], kinds[close]));
+}
+
+/// The opening brackets not yet closed after the first `count` tokens, innermost last, as `match_brackets` keeps
+/// them: a closing bracket takes off the innermost, whether or not it pairs with it.
+spec fn open_after(kinds: Seq<TokenKind>, count: int) -> Seq<usize>
+    decreases count,
+{
+    if count <= 0 {
+        Seq::empty()
+    } else {
+        let before = open_after(kinds, count - 1);
+        if is_opening(kinds[count - 1]) {
+            before.push((count - 1) as usize)
+        } else if is_closing(kinds[count - 1]) && before.len() > 0 {
+            before.drop_last()
+        } else {
+            before
+        }
+    }
+}
+
+/// An opening bracket's close after the first `count` tokens: the bracket that took it off, if that pairs with it,
+/// and until then what it was.
+spec fn close_after(tokens: Seq<Token>, count: int, opener: int) -> Option<usize>
+    decreases count,
+{
+    if count <= 0 {
+        tokens[opener].group.close
+    } else {
+        let before = open_after(kinds_of(tokens), count - 1);
+        let kind = tokens[count - 1].kind;
+        if is_closing(kind) && before.len() > 0 && before.last() == opener && pairs(tokens[opener].kind, kind) {
+            Some((count - 1) as usize)
+        } else {
+            close_after(tokens, count - 1, opener)
+        }
+    }
+}
+
+/// What is still open after some tokens opened among them.
+proof fn open_ones_came_before(kinds: Seq<TokenKind>, count: int)
+    requires
+        0 <= count,
+    ensures
+        forall|at: int| 0 <= at < open_after(kinds, count).len() ==> (#[trigger] open_after(kinds, count)[at]) < count,
+    decreases count,
+{
+    if count > 0 {
+        open_ones_came_before(kinds, count - 1);
+        let before = open_after(kinds, count - 1);
+        if is_opening(kinds[count - 1]) {
+            assert forall|at: int| 0 <= at < open_after(kinds, count).len() implies (#[trigger] open_after(kinds, count)[at]) < count by {
+                if at < before.len() {
+                    assert(open_after(kinds, count)[at] == before[at]);
+                }
+            }
+        } else if is_closing(kinds[count - 1]) && before.len() > 0 {
+            assert forall|at: int| 0 <= at < open_after(kinds, count).len() implies (#[trigger] open_after(kinds, count)[at]) < count by {
+                assert(open_after(kinds, count)[at] == before[at]);
+            }
+        }
+    }
+}
+
+/// An opening bracket from before `since` that is still open later was open at `since` too: what opens after it is
+/// further on, and what closes only takes off.
+proof fn open_ones_stay_from(kinds: Seq<TokenKind>, since: int, count: int, opener: usize)
+    requires
+        0 <= since <= count <= usize::MAX,
+        (opener as int) < since,
+        open_after(kinds, count).contains(opener),
+    ensures
+        open_after(kinds, since).contains(opener),
+    decreases count - since,
+{
+    if count > since {
+        let before = open_after(kinds, count - 1);
+        let now = open_after(kinds, count);
+        let at = choose|at: int| 0 <= at < now.len() && now[at] == opener;
+        if is_opening(kinds[count - 1]) {
+            if at < before.len() {
+                assert(before[at] == opener);
+            } else {
+                assert(now[at] == (count - 1) as usize);
+            }
+        } else if is_closing(kinds[count - 1]) && before.len() > 0 {
+            assert(before[at] == opener);
+        } else {
+            assert(before[at] == opener);
+        }
+        assert(before.contains(opener));
+        open_ones_stay_from(kinds, since, count - 1, opener);
+    }
+}
+
+/// A well-bracketed stretch leaves open what was open before it.
+proof fn stretch_keeps_open(kinds: Seq<TokenKind>, from: int, to: int)
+    requires
+        well_bracketed(kinds, from, to),
+    ensures
+        open_after(kinds, to) == open_after(kinds, from),
+    decreases to - from,
+{
+    if from < to {
+        if is_opening(kinds[from]) {
+            let close = choose|close: int| from < close < to && #[trigger] pairs(kinds[from], kinds[close])
+                && well_bracketed(kinds, from + 1, close) && well_bracketed(kinds, close + 1, to);
+            stretch_keeps_open(kinds, from + 1, close);
+            assert(open_after(kinds, from + 1) == open_after(kinds, from).push(from as usize));
+            assert(is_closing(kinds[close]));
+            assert(open_after(kinds, close + 1) == open_after(kinds, close).drop_last());
+            assert(open_after(kinds, from).push(from as usize).drop_last() =~= open_after(kinds, from));
+            stretch_keeps_open(kinds, close + 1, to);
+        } else {
+            stretch_keeps_open(kinds, from + 1, to);
+        }
+    }
+}
+
+/// Past the bracket that pairs with an opening one, with what is between them well bracketed, the opening one's close
+/// is that bracket, and no later bracket takes it off again.
+proof fn closed_where_it_pairs(tokens: Seq<Token>, opener: int, close: int, count: int)
+    requires
+        0 <= opener < close < count <= tokens.len(),
+        tokens.len() <= usize::MAX,
+        is_opening(tokens[opener].kind),
+        pairs(tokens[opener].kind, tokens[close].kind),
+        well_bracketed(kinds_of(tokens), opener + 1, close),
+    ensures
+        close_after(tokens, count, opener) == Some(close as usize),
+    decreases count,
+{
+    let kinds = kinds_of(tokens);
+    if count == close + 1 {
+        stretch_keeps_open(kinds, opener + 1, close);
+        assert(kinds[opener] == tokens[opener].kind);
+        assert(open_after(kinds, opener + 1) == open_after(kinds, opener).push(opener as usize));
+        assert(open_after(kinds, close).last() == opener);
+        assert(kinds[close] == tokens[close].kind);
+    } else {
+        closed_where_it_pairs(tokens, opener, close, count - 1);
+        let before = open_after(kinds, count - 1);
+        if before.len() > 0 && before.last() == opener {
+            assert(before[before.len() - 1] == opener as usize);
+            assert(before.contains(opener as usize));
+            open_ones_stay_from(kinds, close + 1, count - 1, opener as usize);
+            stretch_keeps_open(kinds, opener + 1, close);
+            assert(open_after(kinds, opener + 1) == open_after(kinds, opener).push(opener as usize));
+            assert(kinds[close] == tokens[close].kind);
+            assert(open_after(kinds, close + 1) =~= open_after(kinds, opener));
+            open_ones_came_before(kinds, opener);
+            let at = choose|at: int| 0 <= at < open_after(kinds, opener).len() && open_after(kinds, opener)[at] == opener as usize;
+            assert(false);
+        }
+    }
+}
+@*/
+
 /// Finds each opening bracket's close. A bracket of the wrong kind leaves its opener with no close, and
 /// the parser refuses the file at that bracket on its own.
 fn match_brackets(tokens: &mut [Token])
@@ -1346,22 +1608,39 @@ fn match_brackets(tokens: &mut [Token])
         ends_with_its_end(final(tokens)@),
         final(tokens)@.len() <= usize::MAX,
         same_letters(old(tokens)@, final(tokens)@),
+        brackets_close(final(tokens)@),
 @*/
 {
     let mut open: Vec<usize> = Vec::new();
     let length = tokens.len();
+    /*@ let ghost kinds = kinds_of(old(tokens)@); @*/
     for index in 0..length
-    /*@ invariant ends_with_its_end(tokens@), tokens@.len() == length, same_letters(old(tokens)@, tokens@), @*/
+    /*@
+        invariant
+            ends_with_its_end(tokens@),
+            tokens@.len() == length,
+            length == old(tokens)@.len(),
+            kinds == kinds_of(old(tokens)@),
+            same_letters(old(tokens)@, tokens@),
+            open@ == open_after(kinds, index as int),
+            forall|opener: int| 0 <= opener < length
+                ==> #[trigger] tokens@[opener].group.close == close_after(old(tokens)@, index as int, opener),
+    @*/
     {
+        /*@ let ghost was = tokens@; @*/
+        /*@ let ghost open_was = open@; @*/
+        /*@ proof { open_ones_came_before(kinds, index as int); } @*/
         let kind = match tokens.get(index) {
             Some(token) => token.kind,
             None => TokenKind::End,
         };
+        /*@ proof { assert(kind == kinds[index as int]); assert(kind == old(tokens)@[index as int].kind); } @*/
         if matches!(
             kind,
             TokenKind::LeftBrace | TokenKind::LeftBracket | TokenKind::LeftParen
         ) {
             open.push(index);
+            /*@ proof { assert(open@ == open_after(kinds, index + 1)); } @*/
         } else if kind == TokenKind::Comma {
             let opener = match open.last() {
                 Some(opener) => tokens.get_mut(*opener),
@@ -1370,14 +1649,23 @@ fn match_brackets(tokens: &mut [Token])
             if let Some(group) = opener {
                 group.group.commas = group.group.commas.saturating_add(1);
             }
+            /*@
+            proof {
+                assert forall|opener: int| 0 <= opener < length implies #[trigger] tokens@[opener].group.close == was[opener].group.close by {
+                }
+                assert(open@ == open_after(kinds, index + 1));
+            }
+            @*/
         } else if matches!(
             kind,
             TokenKind::RightBrace | TokenKind::RightBracket | TokenKind::RightParen
         ) {
+            /*@ proof { assert(is_closing(kinds[index as int])); } @*/
             let opener = match open.pop() {
                 Some(opener) => tokens.get_mut(opener),
                 None => None,
             };
+            /*@ proof { assert(open@ == open_after(kinds, index + 1)); } @*/
             if let Some(opener) = opener {
                 let closes = matches!(
                     (opener.kind, kind),
@@ -1389,8 +1677,38 @@ fn match_brackets(tokens: &mut [Token])
                     opener.group.close = Some(index);
                 }
             }
+            /*@
+            proof {
+                assert forall|opener: int| 0 <= opener < length implies #[trigger] tokens@[opener].group.close == close_after(old(tokens)@, index + 1, opener) by {
+                    assert(was[opener].group.close == close_after(old(tokens)@, index as int, opener));
+                    assert(was[opener].kind == kinds[opener]);
+                }
+            }
+            @*/
+        }
+        /*@
+        proof {
+            if !is_closing(kinds[index as int]) {
+                assert forall|opener: int| 0 <= opener < length implies #[trigger] tokens@[opener].group.close == close_after(old(tokens)@, index + 1, opener) by {
+                    assert(tokens@[opener].group.close == was[opener].group.close);
+                    assert(was[opener].group.close == close_after(old(tokens)@, index as int, opener));
+                }
+            }
+        }
+        @*/
+    }
+    /*@
+    proof {
+        assert(kinds_of(tokens@) =~= kinds);
+        assert forall|inside: int, close: int| 0 < inside <= close < tokens@.len() && is_opening(tokens@[inside - 1].kind)
+            && pairs(tokens@[inside - 1].kind, tokens@[close].kind) && #[trigger] well_bracketed(kinds_of(tokens@), inside, close)
+            implies tokens@[inside - 1].group.close == Some(close as usize) by {
+            assert(tokens@[inside - 1].kind == old(tokens)@[inside - 1].kind);
+            assert(tokens@[close].kind == old(tokens)@[close].kind);
+            closed_where_it_pairs(old(tokens)@, inside - 1, close, length as int);
         }
     }
+    @*/
 }
 
 /*@ } @*/

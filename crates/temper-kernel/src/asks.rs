@@ -3,6 +3,8 @@
 //! by its key. A move's write under no key the kernel takes is refused `NoKey` before it runs by the same test,
 //! [`is_a_callers_key`], so what a caller is told of a key and what is said here of it are one decision.
 
+use alloc::format;
+
 use crate::asked::AskedMove;
 use crate::commit::{Conditional, MoveRequest};
 use crate::control::ControlRequest;
@@ -14,11 +16,10 @@ use crate::platform::PlatformRequest;
 /// What a request asks of its actor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asks {
-    /// Nothing changed: a read of a record, a page of its history, an ask about a move, or a control actor's read of
-    /// its pointer, grants, a proposal's admission or a deploy's answer.
+    /// Nothing changed: a read of a record, a page of its history, an ask about a move, or what a control actor or a
+    /// platform log says only reads.
     Nothing,
-    /// A write under a caller's key the kernel takes, so a repeat of it is answered by its first receipt; a platform
-    /// log's ask, which is always under its key.
+    /// A write under a caller's key the kernel takes, so a repeat of it is answered by its first receipt.
     UnderItsKey,
     /// A write under no key the kernel takes, or of a form no caller's key settles: a control actor's end of an
     /// admission or ask for a decision, and anything else.
@@ -48,22 +49,19 @@ impl Asks {
         if let Ok(asked) = Conditional::from_bytes(body) {
             return keyed(&asked.request.key);
         }
+        // A control actor's and a platform log's own dispatch read what follows: which of their requests only read,
+        // and under which key a write goes.
         if let Ok(asked) = ControlRequest::from_bytes(body) {
-            return match asked {
-                ControlRequest::Pointer
-                | ControlRequest::Grants
-                | ControlRequest::AdmissionOf { .. }
-                | ControlRequest::AnswerOf { .. } => Self::Nothing,
-                ControlRequest::Propose { key, .. }
-                | ControlRequest::Deploy { key, .. }
-                | ControlRequest::RecordOwner { key, .. }
-                | ControlRequest::Give { key, .. }
-                | ControlRequest::Take { key, .. } => keyed(&key),
-                ControlRequest::EndAdmission { .. } | ControlRequest::AskDecision { .. } => Self::UnderNoKey,
-            };
+            if asked.only_reads() {
+                return Self::Nothing;
+            }
+            return asked.callers_key().map_or(Self::UnderNoKey, keyed);
         }
-        if PlatformRequest::from_bytes(body).is_ok() {
-            return Self::UnderItsKey;
+        if let Ok(asked) = PlatformRequest::from_bytes(body) {
+            if asked.action.only_reads() {
+                return Self::Nothing;
+            }
+            return keyed(&format!("{}", asked.key));
         }
         Self::UnderNoKey
     }

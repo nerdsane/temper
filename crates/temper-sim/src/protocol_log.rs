@@ -237,8 +237,13 @@ impl<'a> Fields<'a> {
         let (kind, digest) = written
             .split_once('.')
             .ok_or_else(|| format!("a bad says: {written}"))?;
+        let error = match kind {
+            "error" => true,
+            "reply" => false,
+            other => return Err(format!("a caller is told neither a reply nor an error: {other}")),
+        };
         Ok(Says {
-            error: kind == "error",
+            error,
             digest: number(digest)?,
         })
     }
@@ -294,10 +299,10 @@ pub fn step_of(line: &str) -> Result<ProtocolStep, String> {
         "Transition" => ProtocolStep::Transition,
         "Crash" => ProtocolStep::Crash {
             node: fields.number("node")?,
-            how: if fields.get("how")? == "died" {
-                Down::Died
-            } else {
-                Down::Stopped
+            how: match fields.get("how")? {
+                "died" => Down::Died,
+                "stopped" => Down::Stopped,
+                other => return Err(format!("no crash is called how={other}")),
             },
         },
         "EpochWritten" => ProtocolStep::EpochWritten {
@@ -419,7 +424,8 @@ pub fn step_of(line: &str) -> Result<ProtocolStep, String> {
             how: match fields.get("how")? {
                 "lost" => LetGo::Lost,
                 "evicted" => LetGo::Evicted,
-                _ => LetGo::HandedOff,
+                "handed-off" => LetGo::HandedOff,
+                other => return Err(format!("no unload is called how={other}")),
             },
         },
         other => return Err(format!("no step is called {other:?}")),

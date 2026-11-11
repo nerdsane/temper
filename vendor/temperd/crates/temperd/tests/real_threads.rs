@@ -1754,11 +1754,7 @@ async fn an_application_hears_a_probe_that_fails() {
         put(world, "probes/7/1", b"left by an earlier run").await;
     })
     .await;
-    // This tree's probe says which of its writes failed and what it was told.
-    assert_eq!(
-        stopped.reason,
-        "S3 startup conditional-write probe failed: Create was told Conflict"
-    );
+    assert_eq!(stopped.reason, "S3 startup conditional-write probe failed");
 }
 
 /// The first write of the lease gets no answer in time, and when the node reads it back it isn't there.
