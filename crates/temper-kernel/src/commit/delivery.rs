@@ -546,7 +546,9 @@ impl MoveMachine {
         let no_paths = OutcomePaths::default();
         let (paths, if_missing) = match &message.follow_on {
             Planned::Message { paths, .. } => (paths, false),
-            Planned::Make { paths, if_missing, .. } | Planned::MakeMinted { paths, if_missing, .. } => (paths, *if_missing),
+            Planned::Make { paths, if_missing, .. } | Planned::MakeMinted { paths, if_missing, .. } => {
+                (paths, *if_missing)
+            }
             Planned::GiveUp { .. } => (&no_paths, false),
             Planned::Intent { .. }
             | Planned::ToOtherApp { .. }

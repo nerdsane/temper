@@ -782,8 +782,9 @@ fn renamed_answer(row: &AnswerRow, renaming: &Renaming) -> AnswerRow {
 /// An id of this record type that no record of the state and no message waiting on a lane names, as an id the kernel
 /// mints for a make is a digest of what keys that make, which nothing else names (decision 174).
 fn unnamed_id(state: &AppState, record: &Name) -> OpaqueId {
-    let named =
-        |id: &OpaqueId| state.record(record, id).is_some() || state.lanes().values().flatten().any(|row| row.record == *id);
+    let named = |id: &OpaqueId| {
+        state.record(record, id).is_some() || state.lanes().values().flatten().any(|row| row.record == *id)
+    };
     let rows = state.records.get(record).map_or(0, BTreeMap::len);
     let taken = state.lanes().values().map(Vec::len).fold(rows, usize::saturating_add);
     (0..=taken)
