@@ -75,6 +75,8 @@ fn statuses_of(value: &Expr) -> StatusAfter {
             | Expr::Literal(..)
             | Expr::Bound(..)
             | Expr::This
+            | Expr::OwnId
+            | Expr::Sender
             | Expr::Table(..)
             | Expr::NextTable(..)
             | Expr::Input(..)

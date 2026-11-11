@@ -369,6 +369,8 @@ impl Reads {
             Expr::Literal(_)
             | Expr::Bound(_)
             | Expr::This
+            | Expr::OwnId
+            | Expr::Sender
             | Expr::Input(_)
             | Expr::Context(_)
             | Expr::CausedBy(_)

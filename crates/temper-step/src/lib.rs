@@ -26,7 +26,7 @@ pub mod terms;
 pub mod value_side;
 
 pub use interpret::{Decided, Planned, Refusal, Transition};
-pub use one_move::{ActorRecords, Move, Moved, RefusedMove, StepOutcome, TransitionTable, step};
+pub use one_move::{ActorRecords, Move, Moved, RefusedMove, StepOutcome, TransitionTable, step, step_on_message};
 pub use value_side::{StepError, ValueSide};
 
 // What the step over values gives, for a proof of what a question's text means beside it.
