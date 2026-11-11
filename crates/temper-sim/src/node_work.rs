@@ -17,7 +17,7 @@ use temper_ir::kinds::door::Door;
 use temper_ir::limits::Milliseconds;
 use temper_ir::values::{Name, Value};
 use temper_kernel::module_call::ModuleEnded;
-use temper_kernel::scope::ScopedMap;
+use temper_kernel::scope::{ScopedMap, mint_running};
 use temper_wasm::{AppModules, run_in_its_app};
 use temperd_dst::Schedule;
 
@@ -117,7 +117,7 @@ impl NodeSeam for Seam {
     /// same call the same. A simulated node ticks no deadline, and stops a call by its instructions alone.
     fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value) -> Running<'a> {
         Box::pin(async move {
-            let (ended, instructions) = run_in_its_app(&self.modules.0, actor, module, input);
+            let (ended, instructions) = run_in_its_app(&self.modules.0, mint_running(actor), module, input);
             self.desk().runs.push(ModuleRun {
                 node: self.node,
                 actor: scenario_name(actor),

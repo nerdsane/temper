@@ -1010,7 +1010,7 @@ mod outside {
     use temper_ir::values::{Name, Value};
     use temper_kernel::module_call::ModuleEnded;
     use temper_kernel::platform::PlatformMachine;
-    use temper_kernel::scope::{AppScope, ScopeHandle, ScopedMap};
+    use temper_kernel::scope::{AppScope, ScopeHandle, ScopedMap, mint_running};
     use temper_kernel::seal::KeyBytes;
     use temper_wasm::{AppModules, DeadlineClock, run_in_its_app};
     use temperd_runtime::node::{Asked, Confirmed, Node, on_a_thread, run_here};
@@ -1116,7 +1116,7 @@ mod outside {
     impl ModulesHere {
         /// A call of a module of this actor's own app, or of none, which fails as a call that could not be made.
         fn run(&self, actor: &str, module: &Name, input: &Value) -> (ModuleEnded, Count) {
-            run_in_its_app(&self.held, actor, module, input)
+            run_in_its_app(&self.held, mint_running(actor), module, input)
         }
     }
 
