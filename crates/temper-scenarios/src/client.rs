@@ -267,8 +267,11 @@ impl<S: Scenario> Scenario for Hearing<'_, S> {
     fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
         self.checks.across_nodes(world)
     }
-    fn done(&self, world: &World<'_>) -> bool {
-        self.checks.done(world)
+    /// Never, while a client waits: a world's `done` says its own workload has nothing left, and a client's wait ends
+    /// only as this module says, on its ask's end or its time. Forwarded, it stopped the schedule before a step was
+    /// taken in any world idle but for this ask, so no time passed and no fault was drawn while the client waited.
+    fn done(&self, _world: &World<'_>) -> bool {
+        false
     }
     fn begin_install(&mut self, rng: &mut Schedule) -> Option<Request> {
         self.checks.begin_install(rng)
