@@ -591,7 +591,7 @@ impl FirstStart {
                 }),
                 _,
             ) => {
-                self.configured = None;
+                self.to_record = true;
                 None
             }
             (

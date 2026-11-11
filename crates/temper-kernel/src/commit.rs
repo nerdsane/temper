@@ -2855,10 +2855,8 @@ impl MoveMachine {
         match asked {
             EffectAsk::Next => {
                 let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
-                // A module call waits on nothing and an effect may wait a long time, so a call goes first. One whose
-                // wake-up has passed is being carried out by the holder whose commit asked it, so a look leaves it there.
-                let ours = log.calls.first().filter(|call| now < call.moved_at.saturating_add(EFFECT_WAKE_AFTER.value().0));
-                let slots = ours.map_or_else(
+                // A module call waits on nothing and an effect may wait a long time, so a call goes first.
+                let slots = log.calls.first().map_or_else(
                     || log.effects.next_work(now, self.table.app()),
                     |call| {
                         let work = EffectWork::RunModule {
@@ -3877,7 +3875,7 @@ impl ActorMachine for MoveMachine {
         request: &[u8],
         now_ms: u64,
     ) -> Result<Option<Vec<u8>>, MachineError> {
-        let mut nothing = NothingStored { now_ms: 0, wrote: false };
+        let mut nothing = NothingStored { now_ms, wrote: false };
         let reply = self.handle(request, &mut nothing)?;
         let refused_for = match MoveReply::from_bytes(&reply) {
             Ok(MoveReply::Refused { reason }) => Some(reason),

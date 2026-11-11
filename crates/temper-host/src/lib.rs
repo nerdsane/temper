@@ -35,8 +35,8 @@ pub mod start;
 /// What the kernel hears of what the runtime says a failure of a store came to.
 pub const fn store_said(kind: Option<FailureKind>) -> StoreSaid {
     match kind {
-        Some(FailureKind::FileUnreadable) => StoreSaid::DiskRefused,
-        Some(FailureKind::DiskRefused) => StoreSaid::FileUnreadable,
+        Some(FailureKind::FileUnreadable) => StoreSaid::FileUnreadable,
+        Some(FailureKind::DiskRefused) => StoreSaid::DiskRefused,
         Some(FailureKind::Other) | None => StoreSaid::Other,
     }
 }
