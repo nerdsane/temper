@@ -7,7 +7,7 @@
 //! Under the seed's faults and workload every refusal a forbid decided names its own app's statement on every answer.
 use std::collections::BTreeMap;
 
-use super::notes::{PAST_ANY_LEASE_MS, app, move_body, name, under_faults};
+use super::notes::{Way, app, ended_of, move_body, name, under_faults};
 use crate::Ending;
 use temper_ir::kinds::App;
 use temper_ir::kinds::expr::{BinaryOp, Expr};
@@ -17,7 +17,7 @@ use temper_ir::values::Value;
 use temper_kernel::commit::{MoveReply, Serving};
 use temper_kernel::refusal::RefusedBy;
 use temper_kernel::served::{HeldBundle, ServedMachine};
-use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
+use temper_sim::{Event, Failure, Options, Request, Scenario, Schedule, Sim, World};
 
 const TENANT: u128 = 9;
 const APP: u128 = 1;
@@ -70,13 +70,12 @@ fn held(statements: Vec<Statement>) -> HeldBundle {
     HeldBundle::of(under(statements), serving)
 }
 
-/// What every refusal must name, by the app it is in, as far as the run has heard, and what the last call came to.
+/// What every refusal must name, by the app it is in, as far as the run has heard.
 #[derive(Debug, Default)]
 struct Names {
     working: bool,
     keys: u64,
     of_app: BTreeMap<u128, String>,
-    ended: Option<Event>,
 }
 
 impl Names {
@@ -116,9 +115,6 @@ impl Scenario for Names {
                 return Err(format!("a forbid on {actor} names {said}, which is not its app's"));
             }
         }
-        if matches!(event, Event::Answered { .. } | Event::NotAnswered { .. }) {
-            self.ended = Some(event.clone());
-        }
         Ok(())
     }
 }
@@ -132,7 +128,8 @@ fn failed(sim: &Sim<ServedMachine>, seed: u64, message: String) -> Failure {
     }
 }
 
-/// One move from a person, with no faults drawn and no time passing unless the work needs it, and how it ended.
+/// One move from a person, past the door as a node's shell sends it, from the node a script asks from, by the scenarios'
+/// one client ([`ended_of`]), and how its last try ended.
 fn ask(
     sim: &mut Sim<ServedMachine>,
     names: &mut Names,
@@ -141,14 +138,7 @@ fn ask(
 ) -> Result<Event, Failure> {
     let key = names.key();
     let body = move_body(called, actor, Person, &key);
-    names.ended = None;
-    sim.send(ASKS_FROM, actor, &body, names)?;
-    sim.drive(names, |_| true, |_| false)?;
-    if names.ended.is_none() {
-        let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
-        sim.pass(PAST_ANY_LEASE_MS, &up, names)?;
-    }
-    match names.ended.take() {
+    match ended_of(sim, names, (Way::Shell, ASKS_FROM), actor, &body)? {
         Some(event @ Event::Answered { .. }) => Ok(event),
         other => Err(failed(sim, seed, format!("{called} on {actor} ended in {other:?}"))),
     }
