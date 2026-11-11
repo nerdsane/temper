@@ -915,8 +915,9 @@ This record starts from what was written down by 9 November, so some details are
   on in that release build (the lead, 11 November); production's nodes keep their own release build. Check 85 runs
   admission with it first on the search path, and the held records were refreshed from it: only the seed program's
   sha256 changed, in its tool line and its sheet row, and no seed's trace, commits or faults landed. The records made in
-  the ws-9 tree pass check 85 in the ws-8 tree, whose refresh then changes nothing (run/logs/dstp-B/refresh-ws9-49b5617fc.log,
-  refresh-ws8-a227a756a.log).
+  the ws-9 tree pass check 85 in the ws-8 tree, whose refresh then changes nothing: for this build, with debug assertions
+  on, run/logs/dstp-B/refresh-ws9-3490d0304.log and refresh-ws8-623c31f7a.log (and for the build before it,
+  refresh-ws9-49b5617fc.log and refresh-ws8-a227a756a.log).
 - **Still open:** the other places that build the seed program for admission (checks/44-serve-*, 85-vacuity-and-seeds,
   authoring-pilot/admit, admission-binary/structure.rs, tools/first-run) still build it with their tree's paths; and
   checks/44-admission-no-modes does not yet show two trees' builds to be one set of bytes. Both are this finding's own
