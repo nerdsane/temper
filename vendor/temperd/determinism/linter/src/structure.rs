@@ -167,6 +167,10 @@ const SERVE: &[Rule] = &[
         "temper_egress::effects",
         "temper_egress::vault",
         "temperd_runtime::node",
+        // The two types of a node's facts, which `temperd_runtime::node` hands out as it did and which are defined in
+        // `temperd_execution::facts` since decision 188 moved the rules there. Plain data, and nothing else of the module.
+        "temperd_execution::facts::OpenWork",
+        "temperd_execution::facts::Standing",
         "temperd_s3::PlainSettings",
     ]),
     NoSuppression,
@@ -208,6 +212,9 @@ const SIMULATOR: &[Rule] = &[
         "temperd_execution::actor::Actor",
         "temperd_execution::core::Execution",
         "temperd_execution::core::View",
+        // A node's facts (decision 188): the rules a node's program runs over its node's reads, which the simulator runs
+        // over its own. They read nothing but the `NodeReads` they are handed.
+        "temperd_execution::facts",
         "temperd_execution::engine",
         "temperd_execution::Firing",
         "temperd_execution::Message",

@@ -12,6 +12,7 @@
 pub mod actor;
 pub mod core;
 pub mod engine;
+pub mod facts;
 pub mod run;
 
 /// The caller's name for a message. Execution reports each message's outcome under it.
