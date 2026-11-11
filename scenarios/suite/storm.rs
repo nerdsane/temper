@@ -297,9 +297,11 @@ impl Run {
             return Ok(());
         }
         for readable in APP_NAMES {
-            let person = made
-                .issuer
-                .signed(&Claims::of(AUDIENCE, &format!("person-of-{}", made.tenant), self.now_ms()));
+            let person = made.issuer.signed(&Claims::of(
+                AUDIENCE,
+                &format!("person-of-{}", made.tenant),
+                self.now_ms(),
+            ));
             let key = self.a_key();
             let body = format!(r#"{{"readable_name":"{readable}"}}"#);
             let answer = self.at_a_door(&front::post("/apps", &key, Some(&person), &body))?;

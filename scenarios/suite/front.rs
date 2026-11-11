@@ -15,9 +15,9 @@ use temper_sim::{Event, Failure, Schedule};
 
 use super::invariant::Heard;
 use super::storm::{Judge, Run};
+use crate::client::{self, Ask, Asks, To, Way};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::Sim;
-use crate::client::{self, Ask, Asks, To, Way};
 
 /// The routes, as one cluster's program runs them, with the cluster's root key the seed draws.
 pub struct Front {
