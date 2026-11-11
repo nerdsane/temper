@@ -215,8 +215,9 @@ impl<M: MakesMachine> Sim<M> {
             Operation::Delete { .. } => FileTrip::Delete,
         })
     }
-    /// Take seeded steps that move work along, with no faults and no time passing, as far as they go
-    /// with what `hold` picks left where it is.
+    /// Take seeded steps that move work along, with no time passing, as far as they go with what `hold` picks left
+    /// where it is, and while the run's faults are on the seed's faults drawn between them, as `Sim::drive` draws them
+    /// (C-09). What `hold` keeps back is work, not what can happen to it.
     pub fn drive_holding(
         &mut self,
         scenario: &mut impl Scenario,
@@ -230,6 +231,7 @@ impl<M: MakesMachine> Sim<M> {
             }
             let step = steps[self.pick.choose(steps.len())].clone();
             self.take(step, scenario)?;
+            self.a_fault_while_waiting(scenario)?;
         }
         Err(self.failure(format!("a drive was still going after {DRIVE_STEPS} steps")))
     }
