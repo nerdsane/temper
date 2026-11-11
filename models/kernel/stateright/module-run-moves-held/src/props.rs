@@ -6,9 +6,10 @@
 //!
 //! `../module-run-held`'s properties first, each as there but for the record's two new ends; then the run's two ends as the record
 //! sees them: no call for a move that never happened, the done move only from an answer, the failed move only from a run that
-//! failed, one move a run, and a record its move started never left waiting once the run has nothing left to do. The last three
-//! hold of a handler written as an agent run needs it (README.md, Readings): S-MODULE-06 leaves the candidates and their guards to
-//! the spec's author.
+//! failed, one move a run, and a record its move started never left waiting once the run has nothing left to do. Three of them,
+//! `the_done_move_only_from_an_answer`, `the_failed_move_only_from_a_run_that_failed` and
+//! `a_run_its_move_started_ends_in_one_of_its_moves`, hold of a handler written as an agent run needs it (README.md, Readings):
+//! S-MODULE-06 leaves the candidates and their guards to the spec's author.
 
 use crate::model::*;
 use stateright::Property;
@@ -155,8 +156,9 @@ fn the_failed_move_only_from_a_run_that_failed(_: &ModuleRun, s: &State) -> bool
 }
 
 /// A run's end is taken as one move at most: its done move or its failed move, never both, never twice. Two things keep it: the
-/// handler takes an end once, and a second take finds the record out of the status that asked. No rule takes out either alone,
-/// so only a plant that takes out both shows it can fail (`a-second-take-with-its-guard-gone`).
+/// handler takes an end once, and a second take finds the record out of the status that asked. No rule takes out the first, and
+/// with only the second's taken out (`the_spec_takes_a_result_by_its_guard`) the first still keeps it, so only a plant that takes
+/// out both shows it can fail (`a-second-take-with-its-guard-gone`).
 fn a_run_takes_at_most_one_move(_: &ModuleRun, s: &State) -> bool {
     s.journal.iter().filter(|entry| matches!(entry, Entry::Taken(Took::Done | Took::FailedMove))).count() <= 1
 }
