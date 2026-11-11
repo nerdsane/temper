@@ -106,9 +106,11 @@ WAIT_BODIES = {
     f"crates/temper-sim/src/conformance/mod.rs": {"drive_holding"},
 }
 # Under the suite every field of a run's Options a struct literal writes with a number is pinned, not only these three:
-# `work_between_faults`, `bucket_ceiling` or `scan_every` can thin a run's faults as surely as `rates` can.
+# `work_between_faults`, `bucket_ceiling` or `scan_every` can thin a run's faults as surely as `rates` can. The one field
+# that sets how often the world is looked at is not listed: checks/45-every-step-looked-at lets no file but its own three
+# name it at all, this one included, so a suite file that wrote it would break that check first.
 SUITE_FIELDS = DST_FIELDS | {"nodes", "stay_dead", "idle_ms", "log_limit_frames", "peer_waiting_limit", "cut_shapes",
-                             "scan_every", "steps_between_whole_looks", "bucket_ceiling", "work_between_faults"}
+                             "scan_every", "bucket_ceiling", "work_between_faults"}
 QUIET_CALLS = {"quiet": "quiet", "faults_end": "faults-end", "end_seeded_faults": "end-seeded-faults"}
 WAIT_CALLS = {"drive": "drive", "pass": "pass", "pass_where": "pass-where", "pass_at_the_stores_pace": "pass-at-pace"}
 # In the suite the kit's drive is a wait too (the old folders' calls of it are not counted, as on main).
