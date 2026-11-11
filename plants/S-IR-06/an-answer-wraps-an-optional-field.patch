@@ -1,0 +1,18 @@
+check: 49-ir-vocabulary
+why: S-IR-06: an answer writes an optional record field in the sum's form, {"Some": v} or "None", where it must write what the option holds or leave the key out.
+
+diff --git a/crates/temper-ir/src/json.rs b/crates/temper-ir/src/json.rs
+index 47518feb3..307938a3d 100644
+--- a/crates/temper-ir/src/json.rs
++++ b/crates/temper-ir/src/json.rs
+@@ -521,9 +521,7 @@ pub fn fields_to_json(app: Option<&App>, record: &Name, fields: &BTreeMap<Name,
+ /// A field's JSON form where a key holds it: the table's, an optional field as what it holds and its `None` as no key
+ /// (`None` here), or for a field that keeps a text form, its number's digits.
+ pub fn field_to_json(app: &App, record: &Name, field: &Field, value: &Value) -> Result<Option<Json>, LimitReached> {
+-    let Some((value, ty)) = under_a_key(value, &field.ty) else {
+-        return Ok(None);
+-    };
++    let ty = &field.ty;
+     if app.keeps_text_form(record, &field.name) {
+         match value {
+             Value::Int(number) | Value::Milliseconds(number) | Value::Time(Time(number)) => {
