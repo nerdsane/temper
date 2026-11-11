@@ -321,7 +321,7 @@ impl Run {
             });
         }
         for _ in 0..run.swarm.tenants {
-            run.to_install(Install::Tenant);
+            run.pending_install(Install::Tenant);
         }
         run.found()
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
@@ -349,7 +349,7 @@ impl Run {
     }
 
     /// A request of the install path, to be sent under a key of its own.
-    fn to_install(&mut self, is: Install) {
+    fn pending_install(&mut self, is: Install) {
         let key = self.a_key();
         self.pending.push(Pending { is, key });
     }
@@ -436,11 +436,11 @@ impl Run {
                     issuer,
                     apps: vec![],
                 });
-                self.to_install(Install::Issuer(self.made.len().saturating_sub(1)));
+                self.pending_install(Install::Issuer(self.made.len().saturating_sub(1)));
             }
             Install::Issuer(tenant) => {
                 for app in 0..APP_NAMES.len() {
-                    self.to_install(Install::App(tenant, app));
+                    self.pending_install(Install::App(tenant, app));
                 }
             }
             Install::App(tenant, app) => {
@@ -450,7 +450,7 @@ impl Run {
                 if let Some(made) = self.made.get_mut(tenant) {
                     made.apps.push((app, id));
                 }
-                self.to_install(Install::Deploy(tenant, app));
+                self.pending_install(Install::Deploy(tenant, app));
             }
             Install::Deploy(tenant, app) => {
                 let Some(place) = self.place_of(tenant, app)? else {
