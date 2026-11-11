@@ -77,14 +77,18 @@ fn no_grant_came_before_a_bundle_declared_it(_: &Grants, s: &State) -> bool {
     })
 }
 
-/// S-POLICY-05 under P1: an approval is a person's move or the approver's answer, never an agent's, a follow-on's, the app's
-/// or the platform's, whatever a statement says. Under P2 who approves is the policy's, and this says nothing.
-fn each_approval_was_a_persons_or_the_approvers(m: &Grants, s: &State) -> bool {
-    m.size.p2
-        || s.log.iter().all(|entry| match *entry {
-            Entry::Answer { by, .. } => by.is_a_person(),
-            _ => true,
-        })
+/// S-LOG-08: an erased person is a pseudonym no one acts as, so no entry after their erasure is theirs, made by them, by an
+/// agent acting for them or by a follow-on they armed, whatever a statement permits.
+fn no_erased_person_moved(_: &Grants, s: &State) -> bool {
+    s.log.iter().enumerate().all(|(i, entry)| {
+        mover(*entry).and_then(Who::person_behind).is_none_or(|p| !s.log[..i].contains(&Entry::Erased(p)))
+    })
+}
+
+/// S-POLICY-10, G-1: the approver's answers are the ones its calls journal (`ByApprover`), never a move its principal makes
+/// as a caller, which would go around `each_approver_answer_follows_its_call`.
+fn the_approver_answered_only_through_its_call(_: &Grants, s: &State) -> bool {
+    s.log.iter().all(|entry| !matches!(*entry, Entry::Answer { by: Who::Approver, .. }))
 }
 
 /// S-POLICY-05 and S-POLICY-11: a person who holds only a link answers nothing, whatever a statement says.
@@ -100,25 +104,23 @@ fn the_approver_answered_no_ask_of_its_own(_: &Grants, s: &State) -> bool {
     })
 }
 
-/// S-POLICY-05 under P2, the one approval rule the kernel keeps there: no answer is its own asker's, nor by an agent or a
-/// follow-on for the asker's person. Under P1 a person may answer their own ask the policy lets them make, and this says
-/// nothing.
-fn no_one_answered_their_own_ask(m: &Grants, s: &State) -> bool {
-    !m.size.p2
-        || s.log.iter().all(|entry| match *entry {
+/// S-POLICY-05, the one approval rule the kernel keeps of who approves (decision 191 (q)): no answer is its own asker's,
+/// nor by an agent or a follow-on for the asker's person.
+fn no_one_answered_their_own_ask(_: &Grants, s: &State) -> bool {
+    s.log.iter().all(|entry| match *entry {
             Entry::Answer { by, decision, .. } => asked_of(s, decision).is_none_or(|asked| by.person_behind() != Some(asked.asker())),
             _ => true,
         })
 }
 
 /// S-POLICY-05: a caller's answer is one the policy lets it make, the change the answer makes (a role given, a version
-/// deployed) being one the version served there permits it, a follow-on standing for who armed it; under P2 the caller must
-/// also be one the policy lets answer at all.
-fn each_callers_approval_was_one_the_policy_permits(m: &Grants, s: &State) -> bool {
+/// deployed) being one the version served there permits it, a follow-on standing for who armed it, and the caller one the
+/// policy lets answer at all: a person by the built-ins, anyone where a version says so.
+fn each_callers_approval_was_one_the_policy_permits(_: &Grants, s: &State) -> bool {
     each_entry(s, |held, entry| match entry {
         Entry::Answer { by, decision, .. } => asked_of(s, decision).is_none_or(|asked| {
             let stands_for = if by == Who::TimerOfMaker { Who::Maker } else { by };
-            let may_answer = !m.size.p2 || by.is_a_person() || anyone_may_answer(held.content);
+            let may_answer = by.is_a_person() || anyone_may_answer(held.content);
             may_answer && permitted(held, stands_for, asked.change(), true)
         }),
         _ => true,
@@ -126,14 +128,48 @@ fn each_callers_approval_was_one_the_policy_permits(m: &Grants, s: &State) -> bo
 }
 
 /// S-POLICY-10: no answer of the approver's gives a role whose holders the version's statements let change what the
-/// approver may do, so an approver persuaded once can't widen every later decision.
-fn no_approver_answer_gave_a_grant_that_reaches_it(_: &Grants, s: &State) -> bool {
+/// approver may do, or serves a version that changes it, so an approver persuaded once can't widen every later decision.
+fn no_approver_answer_reached_the_approver(_: &Grants, s: &State) -> bool {
     each_entry(s, |held, entry| match entry {
         Entry::ByApprover { decision, .. } => match asked_of(s, decision) {
             Some(Asked::Role(_, role)) => !reaches_the_approver(held, role),
-            _ => true,
+            Some(Asked::Widening(content)) => !changes_what_reaches_the_approver(held.content, content),
+            None => true,
         },
         _ => true,
+    })
+}
+
+/// What the sheet says of this caller and change, read from `SHEET` and the log by `read_back`, apart from `permitted` and
+/// `fold`: a forbid naming the caller wins, then any permit naming it. An erased person holds nothing, read from the log.
+fn from_the_sheet(log: &[Entry], who: Who, change: Change) -> bool {
+    let held = read_back(log);
+    if held.content == 0 {
+        return false;
+    }
+    let person = who.holds_the_grants_of().filter(|p| !log.contains(&Entry::Erased(*p)));
+    let names = |n: Names| match n {
+        Names::Holder(role) => person.is_some_and(|p| held.roles.contains(&(role, p))),
+        Names::Anyone => true,
+        Names::ThePlatform => who == Who::Platform,
+    };
+    let says = |permit: bool| {
+        SHEET.iter().any(|&(content, p, n, changes)| {
+            (content == 0 || content == held.content) && p == permit && names(n) && changes.contains(&change)
+        })
+    };
+    !says(false) && says(true)
+}
+
+/// S-POLICY-09: the door reads the version's statements as the sheet writes them, at every point of the log, for every
+/// caller and change. `permitted` and the properties above share one reading; this holds it to `SHEET`'s.
+fn the_door_reads_the_sheet_as_written(_: &Grants, s: &State) -> bool {
+    (0..=s.log.len()).all(|end| {
+        let held = fold(&s.log[..end]);
+        held.content == 0
+            || EVERYONE.iter().all(|&who| {
+                CHANGES.iter().all(|&change| permitted(&held, who, change, true) == from_the_sheet(&s.log[..end], who, change))
+            })
     })
 }
 
@@ -312,12 +348,14 @@ pub fn all() -> Vec<Property<Grants>> {
         Property::always("only_a_person_or_their_agent_deployed", only_a_person_or_their_agent_deployed),
         Property::always("the_first_bundle_was_its_makers", the_first_bundle_was_its_makers),
         Property::always("no_grant_came_before_a_bundle_declared_it", no_grant_came_before_a_bundle_declared_it),
-        Property::always("each_approval_was_a_persons_or_the_approvers", each_approval_was_a_persons_or_the_approvers),
+        Property::always("no_erased_person_moved", no_erased_person_moved),
+        Property::always("the_approver_answered_only_through_its_call", the_approver_answered_only_through_its_call),
         Property::always("no_link_answered", no_link_answered),
         Property::always("the_approver_answered_no_ask_of_its_own", the_approver_answered_no_ask_of_its_own),
         Property::always("no_one_answered_their_own_ask", no_one_answered_their_own_ask),
         Property::always("each_callers_approval_was_one_the_policy_permits", each_callers_approval_was_one_the_policy_permits),
-        Property::always("no_approver_answer_gave_a_grant_that_reaches_it", no_approver_answer_gave_a_grant_that_reaches_it),
+        Property::always("no_approver_answer_reached_the_approver", no_approver_answer_reached_the_approver),
+        Property::always("the_door_reads_the_sheet_as_written", the_door_reads_the_sheet_as_written),
         Property::always("each_approval_took_effect_on_what_it_was_shown", each_approval_took_effect_on_what_it_was_shown),
         Property::always("each_decision_is_answered_once", each_decision_is_answered_once),
         Property::always("the_approver_is_asked_nothing_it_has_answered", the_approver_is_asked_nothing_it_has_answered),
@@ -355,8 +393,15 @@ pub fn all() -> Vec<Property<Grants>> {
                 _ => false,
             })
         }),
-        Property::sometimes("an_agent_answers_where_the_policy_lets_it", |m: &Grants, s: &State| {
-            m.size.p2 && s.log.iter().any(|entry| matches!(entry, Entry::Answer { by: Who::AgentForMaker, .. }))
+        Property::sometimes("an_agent_answers_where_the_policy_lets_it", |_: &Grants, s: &State| {
+            s.log.iter().any(|entry| matches!(entry, Entry::Answer { by: Who::AgentForMaker, .. }))
+        }),
+        Property::sometimes("the_platform_gives_owner_again_once_no_one_holds_it", |m: &Grants, s: &State| {
+            s.log.iter().enumerate().skip(m.start() as usize).any(|(i, entry)| {
+                let held = fold(&s.log[..i]);
+                matches!(entry, Entry::GiveRole { by: Who::Platform, role: Role::Owner, .. })
+                    && !PEOPLE.iter().any(|p| held.holds(*p, Role::Owner))
+            })
         }),
         Property::sometimes("a_node_decides_under_a_grant_it_has_adopted", |_: &Grants, s: &State| {
             s.nodes.iter().any(|node| {

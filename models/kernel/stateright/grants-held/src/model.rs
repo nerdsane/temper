@@ -196,10 +196,6 @@ pub struct Size {
     pub plain_changes: bool,
     /// Whether the log starts with `INSTALL`, or empty, with no bundle served.
     pub installed: bool,
-    /// Which approval rule the kernel keeps (the SPEC draft's choice P). Off is P1, the person kind: an agent and a
-    /// follow-on never approve. On is P2: only that no one answers their own ask, an agent or a follow-on for the asker's
-    /// person counting as the asker, and who may approve is the policy's.
-    pub p2: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -264,7 +260,7 @@ fn apply(held: &mut Authority, log: &[Entry], entry: Entry) {
 
 // What each version's bundle says, one statement to an arm, to be read against SPEC. Content 0 is no bundle, so no statement.
 // Content 1 is as UniKon's ports say it: the role owner may make every change (`HasRole("owner")`). Content 2 says much: the
-// role editor may make every change, anyone may deploy and, under P2, anyone may answer an approval it may make; the role
+// role editor may make every change, anyone may deploy, and anyone may answer an approval it may make; the role
 // owner may do nothing, and the platform may not take the editor role.
 
 pub fn a_role_may(content: u8, role: Role, _change: Change) -> bool {
@@ -275,7 +271,7 @@ pub fn anyone_may(content: u8, change: Change) -> bool {
     content == 2 && change == Change::Deploy
 }
 
-/// Under P2, who may answer an approval is the policy's (S-POLICY-05).
+/// Who may answer an approval is the policy's (S-POLICY-05, decision 191 (q)); the built-ins let a person answer.
 pub fn anyone_may_answer(content: u8) -> bool {
     content == 2
 }
@@ -307,6 +303,33 @@ pub fn permitted(held: &Authority, who: Who, change: Change, forbids_count: bool
 pub fn reaches_the_approver(held: &Authority, role: Role) -> bool {
     a_role_may(held.content, role, Change::Deploy)
 }
+
+/// Whether a version with this content changes what reaches the approver: which roles may deploy, or whether anyone may.
+pub fn changes_what_reaches_the_approver(from: u8, to: u8) -> bool {
+    ROLES.iter().any(|r| a_role_may(from, *r, Change::Deploy) != a_role_may(to, *r, Change::Deploy))
+        || anyone_may(from, Change::Deploy) != anyone_may(to, Change::Deploy)
+}
+
+/// Who a statement of the sheet names.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Names {
+    Holder(Role),
+    Anyone,
+    ThePlatform,
+}
+
+/// The same statements as `permitted` reads, written as the sheet lists them: (version, permit or not, who, which changes).
+/// Version 0 stands for every version that serves a bundle. `props::from_the_sheet` reads these, apart from the door.
+pub const SHEET: &[(u8, bool, Names, &[Change])] = &[
+    (0, true, Names::ThePlatform, &[Change::Give(Role::Owner), Change::Give(Role::Editor), Change::Take(Role::Owner), Change::Take(Role::Editor)]),
+    (1, true, Names::Holder(Role::Owner), &[Change::Deploy, Change::Give(Role::Owner), Change::Give(Role::Editor), Change::Take(Role::Owner), Change::Take(Role::Editor), Change::Link]),
+    (2, true, Names::Holder(Role::Editor), &[Change::Deploy, Change::Give(Role::Owner), Change::Give(Role::Editor), Change::Take(Role::Owner), Change::Take(Role::Editor), Change::Link]),
+    (2, true, Names::Anyone, &[Change::Deploy]),
+    (2, false, Names::ThePlatform, &[Change::Take(Role::Editor)]),
+];
+
+pub const CHANGES: [Change; 6] =
+    [Change::Deploy, Change::Give(Role::Owner), Change::Give(Role::Editor), Change::Take(Role::Owner), Change::Take(Role::Editor), Change::Link];
 
 pub const RULES: &[Rule] = &[
     Rule {
@@ -352,25 +375,25 @@ pub const RULES: &[Rule] = &[
         size: "install",
     },
     Rule {
-        name: "an_agent_never_approves",
-        entry: "S-POLICY-05 (P1)",
-        says: "an approval is a person's move or the approver's answer, never an agent's for a person",
-        breaks: &["each_approval_was_a_persons_or_the_approvers"],
-        size: "default",
-    },
-    Rule {
-        name: "a_follow_on_never_approves",
-        entry: "S-POLICY-05 (P1)",
-        says: "a timer armed by a person's move is no approval",
-        breaks: &["each_approval_was_a_persons_or_the_approvers"],
-        size: "default",
-    },
-    Rule {
         name: "no_one_answers_their_own_ask",
-        entry: "S-POLICY-05 (P2)",
+        entry: "S-POLICY-05",
         says: "no approval answers its own caller's ask, or an ask by the person an agent or follow-on acts for",
         breaks: &["no_one_answered_their_own_ask"],
-        size: "p2",
+        size: "default",
+    },
+    Rule {
+        name: "an_erased_person_makes_no_move",
+        entry: "S-LOG-08, S-AUTH-01",
+        says: "an erased person, an agent acting for them or a follow-on they armed makes no move, whatever a statement says",
+        breaks: &["no_erased_person_moved"],
+        size: "two-versions",
+    },
+    Rule {
+        name: "the_approver_answers_only_through_its_call",
+        entry: "S-POLICY-10",
+        says: "the approver's principal answers nothing as a caller: its answers are the ones its call journals",
+        breaks: &["the_approver_answered_only_through_its_call"],
+        size: "two-versions",
     },
     Rule {
         name: "a_link_never_counts_toward_an_approval",
@@ -394,10 +417,10 @@ pub const RULES: &[Rule] = &[
         size: "default",
     },
     Rule {
-        name: "the_approver_gives_no_grant_that_reaches_it",
+        name: "nothing_the_approver_answers_reaches_it",
         entry: "S-POLICY-10",
-        says: "no answer of the approver's gives a role whose holders the policy lets change what the approver may do",
-        breaks: &["no_approver_answer_gave_a_grant_that_reaches_it"],
+        says: "no answer of the approver's gives a role, or serves a version, that changes what the approver may do",
+        breaks: &["no_approver_answer_reached_the_approver"],
         size: "default",
     },
     Rule {
@@ -481,6 +504,10 @@ impl Grants {
     pub fn refuses(&self, s: &State, entry: Entry) -> bool {
         let seen = Self::seen(s);
         let held = fold(&seen);
+        // A pseudonym no one acts as (S-LOG-08): an erased person moves no more, by themselves or through another.
+        if self.has("an_erased_person_makes_no_move") && mover(entry).and_then(Who::person_behind).is_some_and(|p| held.erased.contains(&p)) {
+            return true;
+        }
         let no_bundle = held.content == 0;
         let undeclared = no_bundle && self.has("a_grant_names_a_declared_role");
         match entry {
@@ -525,20 +552,19 @@ impl Grants {
                 if matches!(asked, Asked::Widening(content) if content == shown) {
                     return true;
                 }
-                // What the kernel keeps of who approves, whatever a statement says.
+                // What the kernel keeps of who approves, whatever a statement says (S-POLICY-05, decision 191 (q)).
                 let kind_refused = match by {
                     Who::Guest => self.has("a_link_never_counts_toward_an_approval"),
-                    Who::AgentForMaker => !self.size.p2 && self.has("an_agent_never_approves"),
-                    Who::TimerOfMaker => !self.size.p2 && self.has("a_follow_on_never_approves"),
-                    other => !self.size.p2 && !other.is_a_person(),
+                    Who::Approver => self.has("the_approver_answers_only_through_its_call"),
+                    _ => false,
                 };
-                let own_ask = self.size.p2 && self.has("no_one_answers_their_own_ask") && by.person_behind() == Some(asked.asker());
+                let own_ask = self.has("no_one_answers_their_own_ask") && by.person_behind() == Some(asked.asker());
                 if kind_refused || own_ask {
                     return true;
                 }
-                // Who approves is the policy's. Under P2 the built-ins let a person answer by a move of their own, and an
-                // app's statements may let others. Under both, the answer must be one the policy lets its caller make.
-                let may_answer = !self.size.p2 || by.is_a_person() || anyone_may_answer(held.content);
+                // Who approves is the policy's: the built-ins let a person answer by a move of their own, and an app's
+                // statements may let others. The answer must be one the policy lets its caller make.
+                let may_answer = by.is_a_person() || anyone_may_answer(held.content);
                 let stands_for = if by == Who::TimerOfMaker { Who::Maker } else { by };
                 let may_make = permitted(&held, stands_for, asked.change(), true);
                 self.has("a_callers_approval_is_one_the_policy_permits") && !(may_answer && may_make)
@@ -563,9 +589,13 @@ impl Grants {
                 match asked {
                     Asked::Role(who, role) => {
                         (who == Who::Approver && self.has("the_approver_answers_no_ask_of_its_own"))
-                            || (self.has("the_approver_gives_no_grant_that_reaches_it") && reaches_the_approver(&held, role))
+                            || (self.has("nothing_the_approver_answers_reaches_it") && reaches_the_approver(&held, role))
                     }
-                    Asked::Widening(content) => content == held.content,
+                    Asked::Widening(content) => {
+                        content == held.content
+                            || (self.has("nothing_the_approver_answers_reaches_it")
+                                && changes_what_reaches_the_approver(held.content, content))
+                    }
                 }
             }
         }
@@ -593,6 +623,21 @@ impl Grants {
     /// How long the log starts.
     pub fn start(&self) -> u8 {
         if self.size.installed { INSTALL.len() as u8 } else { 0 }
+    }
+}
+
+/// Who makes this entry, if a caller does: the asker of a role, the giver, the deployer, the answerer.
+pub fn mover(entry: Entry) -> Option<Who> {
+    match entry {
+        Entry::GiveRole { by, .. }
+        | Entry::TakeRole { by, .. }
+        | Entry::GiveLink { by }
+        | Entry::TakeLink { by }
+        | Entry::Deploy { by, .. }
+        | Entry::Answer { by, .. } => Some(by),
+        Entry::Ask(Asked::Role(who, _)) => Some(who),
+        Entry::Ask(Asked::Widening(_)) => Some(Who::Member),
+        Entry::Erased(_) | Entry::ByApprover { .. } => None,
     }
 }
 
@@ -810,12 +855,10 @@ impl Small for Grants {
             nodes: 0,
             plain_changes: false,
             installed: true,
-            p2: false,
         };
         let mut chosen = match size {
             "default" => base,
             "two-versions" => Size { contents: 2, ..base },
-            "p2" => Size { contents: 2, p2: true, ..base },
             "install" => Size { contents: 2, installed: false, ..base },
             "lost-tail" => Size { entries: 2, tails_lost: 1, nodes: 1, plain_changes: true, ..base },
             "adoption" => Size { entries: 2, nodes: 2, plain_changes: true, ..base },
@@ -840,7 +883,7 @@ impl Small for Grants {
     fn describe(&self) -> String {
         let c = &self.size;
         format!(
-            "one app, size {} (ENTRIES {}, TAILS_LOST {}, LEASES_LOST {}, CONTENTS {}, NODES {}, PLAIN_CHANGES {}, INSTALLED {}, P2 {}){}",
+            "one app, size {} (ENTRIES {}, TAILS_LOST {}, LEASES_LOST {}, CONTENTS {}, NODES {}, PLAIN_CHANGES {}, INSTALLED {}){}",
             c.name,
             c.entries,
             c.tails_lost,
@@ -849,7 +892,6 @@ impl Small for Grants {
             c.nodes,
             c.plain_changes,
             c.installed,
-            c.p2,
             self.without.map_or(String::new(), |rule| format!(", without {rule}")),
         )
     }

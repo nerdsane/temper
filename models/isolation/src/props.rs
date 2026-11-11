@@ -18,7 +18,7 @@ const SAME_NAMED: &str = "only_a_message_reaches_a_same_named_order_in_another_a
 const DECLARED: &str = "a_message_goes_and_arrives_only_where_its_sender_declared";
 const RECEIVER: &str = "a_message_changes_its_receiver_only_as_the_receiver_allows";
 const ANSWER: &str = "an_answer_goes_only_to_its_sender";
-const GRANTS: &str = "an_apps_grants_are_only_what_its_maker_and_its_changers_gave";
+const GRANTS: &str = "an_apps_grants_are_only_what_its_install_its_changers_and_the_platform_gave";
 const REVOKED: &str = "a_revoked_grant_stops_at_the_next_move";
 const FOLLOW_ON: &str = "a_follow_on_acts_as_its_starter_with_what_the_starter_holds_now";
 const IDS_AND_KEYS: &str = "ids_and_unique_keys_never_collide_with_or_reveal_another_apps";
@@ -454,12 +454,20 @@ fn witnesses() -> Vec<Property<Isolation>> {
                     && m.decide(&s.real, Who::Platform, None, app, Op::Delete) == Answer::Done
             })
         }),
-        P::sometimes("a_holder_of_the_changing_role_is_revoked", |m, s: &State| {
-            any_answer(
-                m,
-                s,
-                |_, _, app, op, answer| matches!((op, answer), (Op::Revoke { person }, Answer::Done) if s.truth.app(app).holds(person, Level::Changer)),
-            )
+        P::sometimes("a_holder_of_the_changing_role_hands_it_to_another", |m, s: &State| {
+            any_answer(m, s, |_, _, app, op, answer| {
+                let held = s.truth.app(app);
+                matches!((op, answer), (Op::Revoke { person }, Answer::Done)
+                    if held.holds(person, Level::Changer) && PEOPLE.iter().any(|&p| p != person && held.holds(p, Level::Changer)))
+            })
+        }),
+        P::sometimes("the_platform_gives_the_changing_role_to_an_app_with_no_holder", |m, s: &State| {
+            any_answer(m, s, |who, _, app, op, answer| {
+                let held = s.truth.app(app);
+                who == Who::Platform
+                    && matches!((op, answer), (Op::Grant { level: Level::Changer, .. }, Answer::Done))
+                    && !PEOPLE.iter().any(|&p| held.holds(p, Level::Changer))
+            })
         }),
         P::sometimes(
             "a_token_for_one_app_stops_at_a_sibling_where_its_person_holds_a_grant",
