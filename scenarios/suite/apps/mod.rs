@@ -10,9 +10,10 @@ use std::cell::RefCell;
 use temper_check::gate::bundle_hash;
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
+use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
+use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
@@ -55,8 +56,9 @@ pub fn relay() -> Result<Loaded, String> {
 }
 
 /// An app's text, through the real generator and the one loader, held as a node holds it before any deploy, with the
-/// verdict admission journals on it. A verdict on another bundle, or one that does not admit it, is refused here, so a
-/// fixture changed without admission run again on it stops the storm before it starts.
+/// verdict admission journals on it. A verdict on another bundle, one that does not admit it, or one whose IR is not the
+/// one loader's on its text (which the storm's invariants judge by) is refused here, so a fixture changed without
+/// admission run again on it stops the storm before it starts.
 fn loaded(path: &str, text: &str, verdict: &str) -> Result<Loaded, String> {
     let written = generate_marked_part(text).map_err(|why| format!("the generator refused {path}: {why:?}"))?;
     let files = [BundleFile {
@@ -76,6 +78,15 @@ fn loaded(path: &str, text: &str, verdict: &str) -> Result<Loaded, String> {
             "the verdict held beside {path} is on bundle {} where the fixture is {hash}, or admits nothing: run \
              checks/85-suite-verdicts-are-admissions, which says what admission journals on it now",
             record.key.bundle
+        ));
+    }
+    let depth = || DepthLeft::of(RECURSION);
+    let ir = value_to_ir_bytes(&admitted.ir, depth(), depth())
+        .map_err(|why| format!("{path}'s IR has no bytes: {why:?}"))?;
+    if record.stored.as_deref() != Some(ir.as_slice()) {
+        return Err(format!(
+            "the verdict held beside {path} stores other IR than the one loader makes of its text, which the storm's \
+             invariants judge by"
         ));
     }
     let serving = Serving {

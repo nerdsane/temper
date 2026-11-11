@@ -9,7 +9,8 @@
 # the one record it journals to the one held as production reads them (checks/suite-verdicts/as-production-reads.rs):
 # both read as records, a node decides alike on each and serves the same IR from each, and every field is equal but the
 # seed program's own lines (its pinned tool line, whose hash is its build's, and the bounds that say how each seed ran),
-# which no production crate reads, as that program shows each time, failing if one ever does. A change to admission, its
+# which no production crate reads by name, as that program checks each time, failing if one ever does (what it cannot see,
+# a read by no name, it says). A change to admission, its
 # tools' lock, the generator or an app that changes what production reads of a record fails here until the held record
 # is what admission journals now, which this leaves under its own target directory and names; a change only to the seed
 # program's build or runs does not. A held record no app here names fails too.

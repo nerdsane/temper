@@ -11,11 +11,14 @@
 //!   changes with every change to what it links (temper-sim and below);
 //! - the bounds that say how each seed ran (`bound seeds: ...`): its traces, commits and the faults it landed.
 //!
-//! Every other field is held equal, read or not. That those two are unread is shown here, not assumed: a production
-//! crate (each under crates/ but admission's own two, temper-admission and temper-check, which write records, and the
-//! harness, temper-sim and temper-scenarios) that names `pinned_tools`, or a basis's `bounds`, anywhere but where
-//! `VerdictRecord` is declared, read and written fails this, since then the line left free here could change what
-//! production does. Exit 1 is a difference or such a read, and exit 2 that this could not read what it reads.
+//! Every other field is held equal, read or not. That those two are unread is checked here by name, in the code of each
+//! production crate (each under crates/ but admission's own two, temper-admission and temper-check, which write records,
+//! and the harness, temper-sim and temper-scenarios), its comments left out: a file that names `pinned_tools` anywhere,
+//! or `basis.bounds`, or that names `VerdictRecord`, `Basis` or a `.basis` and also names `bounds` at all, fails this,
+//! but where `VerdictRecord` is declared, read and written, since then a line left free here could change what
+//! production does. What this cannot see is a read by no name: the whole record or its basis compared by its derived
+//! `PartialEq` or printed by its derived `Debug`, or a field reached by a macro. Exit 1 is a difference or such a read,
+//! and exit 2 that this could not read what it reads.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -47,9 +50,12 @@ fn differences(held: &VerdictRecord, fresh: &VerdictRecord) -> Vec<String> {
     let bundle = &fresh.key.bundle;
     let decides = |record: &VerdictRecord| decide_load(bundle, &THIS_RELEASE, core::slice::from_ref(record));
     if decides(held) != decides(fresh) {
-        found.push(format!("a node decides {:?} on the held record and {:?} on admission's", decides(held), decides(fresh)));
+        let (on_held, on_fresh) = (decides(held), decides(fresh));
+        found.push(format!("a node decides {on_held:?} on the held record and {on_fresh:?} on admission's"));
     }
-    let serves = |record: &VerdictRecord| serving_verdict(bundle, &THIS_RELEASE, vec![record.clone()]).map(|r| r.stored);
+    let serves = |record: &VerdictRecord| {
+        serving_verdict(bundle, &THIS_RELEASE, vec![record.clone()]).map(|served| served.stored)
+    };
     if serves(held) != serves(fresh) {
         found.push("a node serves other IR from the held record than from admission's".to_string());
     }
@@ -59,7 +65,10 @@ fn differences(held: &VerdictRecord, fresh: &VerdictRecord) -> Vec<String> {
         ("refused-at", held.refused_at == fresh.refused_at),
         ("rule", held.rules == fresh.rules),
         ("log-position", held.log_positions == fresh.log_positions),
-        ("tool, trusted-base, not-yet-proven, kernel-fact, bound or step-not-run (the seed program's own lines left out)", held.basis == fresh.basis),
+        (
+            "tool, trusted-base, not-yet-proven, kernel-fact, bound or step-not-run (the seed program's own lines left out)",
+            held.basis == fresh.basis,
+        ),
         ("sheet", held.sheet == fresh.sheet),
         ("published", held.published == fresh.published),
         ("stored", held.stored == fresh.stored),
@@ -110,18 +119,34 @@ fn span_of(text: &str, opening: &str) -> Option<(usize, usize)> {
     None
 }
 
-/// Whether this line names one of the two fields left free: the pinned tools by their field's name, or a basis's
-/// bounds, by a field access or in a pattern of a `Basis`.
-fn names_a_free_field(line: &str) -> bool {
-    let words = |word: &str| {
-        line.match_indices(word).any(|(at, _)| {
-            let before = line[..at].chars().next_back().is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
-            let after = line[at + word.len()..].chars().next().is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
-            before && after
-        })
-    };
-    let squeezed: String = line.chars().filter(|c| !c.is_whitespace()).collect();
-    words("pinned_tools") || squeezed.contains("basis.bounds") || (squeezed.contains("Basis{") && words("bounds"))
+/// A line's code: the line up to a comment, if one starts on it.
+fn code_of(line: &str) -> &str {
+    line.find("//").map_or(line, |at| &line[..at])
+}
+
+/// Whether this code names this word as a whole identifier.
+fn names(code: &str, word: &str) -> bool {
+    code.match_indices(word).any(|(at, _)| {
+        let before = code[..at].chars().next_back().is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+        let after = code[at + word.len()..].chars().next().is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+        before && after
+    })
+}
+
+/// Whether a file's code names a verdict record or its basis, so that a `bounds` in it may be the basis's.
+fn names_a_record(text: &str) -> bool {
+    text.lines().map(code_of).any(|code| {
+        let squeezed: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+        names(code, "VerdictRecord") || names(code, "Basis") || squeezed.contains(".basis")
+    })
+}
+
+/// Whether this line's code names one of the two fields left free: the pinned tools by their field's name anywhere, a
+/// basis's bounds by a field access, or, in a file that names a record, any `bounds`.
+fn names_a_free_field(line: &str, in_a_record_file: bool) -> bool {
+    let code = code_of(line);
+    let squeezed: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    names(code, "pinned_tools") || squeezed.contains("basis.bounds") || (in_a_record_file && names(code, "bounds"))
 }
 
 /// Each place a production crate names a field left free, but in the record's own declaration, reader and writer.
@@ -144,12 +169,13 @@ fn reads_of_free_fields(root: &Path) -> std::io::Result<Vec<String>> {
             } else {
                 Vec::new()
             };
+            let in_a_record_file = names_a_record(&text);
             let mut at = 0;
             for line in text.split_inclusive('\n') {
                 let declared = relative == RECORD_FILE
-                    && (line.trim_start().starts_with("pub pinned_tools:") || line.trim_start().starts_with("pub bounds:"));
+                    && ["pub pinned_tools:", "pub bounds:"].iter().any(|field| line.trim_start().starts_with(field));
                 let in_its_own = allowed.iter().any(|(start, end)| *start <= at && at <= *end);
-                if names_a_free_field(line) && !declared && !in_its_own {
+                if names_a_free_field(line, in_a_record_file) && !declared && !in_its_own {
                     found.push(format!("{relative}: {}", line.trim()));
                 }
                 at += line.len();
@@ -187,7 +213,10 @@ fn main() -> ExitCode {
         .collect();
     match reads_of_free_fields(Path::new(root)) {
         Ok(reads) => broken.extend(reads.into_iter().map(|at| {
-            format!("a production crate names a field this leaves free, so its seed program's lines may change what production does: {at}")
+            format!(
+                "a production crate names a field this leaves free, so its seed program's lines may change what \
+                 production does: {at}"
+            )
         })),
         Err(why) => {
             eprintln!("reading the production crates: {why}");
