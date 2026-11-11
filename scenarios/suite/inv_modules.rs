@@ -31,8 +31,8 @@ impl Invariant for DoorCallsJournaledOnce {
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         let (logs, _) = served(seen).map_err(|what| broken(self.name(), what))?;
-        for (node, actor, log) in &logs {
-            door_calls_once(log).map_err(|what| broken(self.name(), format!("{actor} on node {node}: {what}")))?;
+        for Log { node, actor, commits } in &logs {
+            door_calls_once(commits).map_err(|what| broken(self.name(), format!("{actor} on node {node}: {what}")))?;
         }
         Ok(())
     }
@@ -47,8 +47,8 @@ impl Invariant for EachCallEndsOnce {
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         let (logs, _) = served(seen).map_err(|what| broken(self.name(), what))?;
-        for (node, actor, log) in &logs {
-            calls_end_once(log).map_err(|what| broken(self.name(), format!("{actor} on node {node}: {what}")))?;
+        for Log { node, actor, commits } in &logs {
+            calls_end_once(commits).map_err(|what| broken(self.name(), format!("{actor} on node {node}: {what}")))?;
         }
         Ok(())
     }
@@ -59,8 +59,15 @@ const fn broken(invariant: &'static str, what: String) -> Broken {
     Broken { invariant, what }
 }
 
-/// Each node's log of each actor it holds, as it serves it, each row decoded, and whether any read was deferred.
-fn served(seen: &Observed<'_>) -> Result<(Vec<(u64, String, Vec<CommitRecord>)>, bool), String> {
+/// One node's log of one actor it holds, as it serves it, each row decoded.
+struct Log {
+    node: u64,
+    actor: String,
+    commits: Vec<CommitRecord>,
+}
+
+/// Each node's log of each actor it holds, as it serves it, and whether any read was deferred.
+fn served(seen: &Observed<'_>) -> Result<(Vec<Log>, bool), String> {
     let mut logs = vec![];
     let mut deferred = false;
     for node in seen.nodes() {
@@ -76,7 +83,11 @@ fn served(seen: &Observed<'_>) -> Result<(Vec<(u64, String, Vec<CommitRecord>)>,
                         .map_err(|why| format!("{actor} on node {node}: row {at} does not decode: {why:?}"))?,
                 );
             }
-            logs.push((node, actor, log));
+            logs.push(Log {
+                node,
+                actor,
+                commits: log,
+            });
         }
     }
     Ok((logs, deferred))
