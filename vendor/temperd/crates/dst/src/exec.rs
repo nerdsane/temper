@@ -428,6 +428,10 @@ pub struct ExecTuning {
     /// A node that has not had its lease yet holds what comes in until it has.
     #[serde(default)]
     pub waits_for_its_lease: bool,
+    /// Each confirmed commit told as it happens on a node with no seam, as `temperd_execution::Config::of_a_node`
+    /// has it, for what a node's program runs off its handlers. Off, a run with no seam tells none.
+    #[serde(default)]
+    pub tell_commits: bool,
 }
 impl Default for ExecTuning {
     fn default() -> Self {
@@ -448,6 +452,7 @@ impl Default for ExecTuning {
             seam: false,
             start_after_snapshot: false,
             waits_for_its_lease: false,
+            tell_commits: c.tell_commits,
         }
     }
 }
@@ -478,6 +483,7 @@ impl ExecTuning {
             seam: self.seam,
             start_after_snapshot: self.start_after_snapshot,
             waits_for_its_lease: self.waits_for_its_lease,
+            tell_commits: self.tell_commits,
             ..ExecConfig::default()
         }
     }

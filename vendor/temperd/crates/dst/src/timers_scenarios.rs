@@ -314,6 +314,7 @@ pub fn tuning(seed: u64) -> ExecTuning {
         seam: false,
         start_after_snapshot: false,
         waits_for_its_lease: false,
+        tell_commits: false,
     }
 }
 
