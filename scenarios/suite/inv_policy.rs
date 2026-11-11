@@ -33,7 +33,8 @@
 //! phase, breaks it (`at_the_end`).
 //!
 //! It names no SPEC promise in `covers` until its plants are filed (run/unit-notes/new-dst-design.md):
-//! - plants/S-AUTH-04's the-door-is-asked-as-a-person-whoever-calls, which needs the ticket fixture in the storm;
+//! - plants/S-AUTH-04's the-door-is-asked-as-a-person-whoever-calls, which needs a fixture that permits some kind of
+//!   caller other than a person a move no person may make: the ticket, which follows once the storm installs it;
 //! - a-message-is-asked-of-the-door-as-the-platform;
 //! - triage T3's the-door-asked-as-a-person.
 //!
@@ -41,7 +42,8 @@
 //! - A row that held from one state only couldn't judge a policy refusal its client heard, since such a refusal doesn't
 //!   tell its caller how far the record's log had come (Sesh, decision 99). No row does.
 //! - Nothing yet asks a floor of how much a run judged.
-//! - A version a deploy serves is judged only once its table is here.
+//! - A version a deploy serves is judged only once its table is here. No storm deploys a second version yet, since
+//!   production refuses one over a deployed bundle until evolution lands.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
@@ -96,20 +98,19 @@ struct Row {
 /// them.
 struct Table {
     name: &'static str,
-    /// How the storm loads it, or `None` while the storm doesn't load it yet.
-    loaded: Option<fn() -> Result<Loaded, String>>,
+    /// How the storm loads it.
+    loaded: fn() -> Result<Loaded, String>,
     rows: &'static [Row],
     guards: &'static [(&'static str, &'static str)],
 }
 
 /// Why the default deny decides a kind of caller no statement names.
-const NO_AGENT: &str = "no statement names an agent acting for a person: each names CallerPerson or CallerApp, a kind of \
-                        caller of its own (S-POLICY-01's default deny)";
+const NO_AGENT: &str = "no statement names an agent acting for a person: each names CallerPerson, a kind of caller of its \
+                        own (S-POLICY-01's default deny)";
 const NO_APP: &str = "no statement names an app (S-POLICY-01's default deny)";
 const NO_PLATFORM: &str = "no statement names the platform, which holds no permit of its own (S-POLICY-01's default deny, \
                            S-AUTH-04)";
 const NO_ONE: &str = "no statement names an anonymous caller (S-POLICY-01's default deny)";
-const NO_PERSON: &str = "no statement names a person for this move (S-POLICY-01's default deny)";
 
 /// The counter's moves.
 const COUNTER_MOVES: &[&str] = &["start", "bump", "stop"];
@@ -120,7 +121,7 @@ const COUNTER_STATEMENT: &str =
 /// The counter (`checks/admission-binary/app.qnt`).
 const COUNTER: Table = Table {
     name: "counter",
-    loaded: Some(apps::counter),
+    loaded: apps::counter,
     rows: &[
         Row {
             who: CallerKind::Person,
@@ -181,7 +182,7 @@ const RELAY_RUNNER: &str =
 /// The relay (`scenarios/suite/apps/relay.qnt`).
 const RELAY: Table = Table {
     name: "relay",
-    loaded: Some(apps::relay),
+    loaded: apps::relay,
     rows: &[
         Row {
             who: CallerKind::Person,
@@ -271,82 +272,8 @@ const RELAY: Table = Table {
     ],
 };
 
-/// The ticket's moves: a person's and an app's.
-const OPEN_TICKET: &[&str] = &["open_ticket"];
-const CLOSE_TICKET: &[&str] = &["close_ticket"];
-/// The ticket's two statements, in `scenarios/suite/apps/ticket.qnt`'s module `ticket`.
-const TICKET_OPEN: &str = "ticket's first statement: Permit CallerPerson MovesOf Ticket [open_ticket] when Always";
-const TICKET_CLOSE: &str = "ticket's second statement: Permit CallerApp MovesOf Ticket [close_ticket] when Always";
-
-/// The ticket (`scenarios/suite/apps/ticket.qnt`): a move only a person may make and one only an app may, so a door
-/// asked under another kind than its caller's decides one of them wrongly. The storm doesn't load it yet: its stream
-/// adds it to the apps a tenant installs once that path is on main, and its loader comes here then.
-const TICKET: Table = Table {
-    name: "ticket",
-    loaded: None,
-    rows: &[
-        Row {
-            who: CallerKind::Person,
-            actions: OPEN_TICKET,
-            record: "Ticket",
-            from: From::Any,
-            says: Says::Permit,
-            because: TICKET_OPEN,
-        },
-        Row {
-            who: CallerKind::Person,
-            actions: CLOSE_TICKET,
-            record: "Ticket",
-            from: From::Any,
-            says: Says::Refuse,
-            because: NO_PERSON,
-        },
-        Row {
-            who: CallerKind::App,
-            actions: OPEN_TICKET,
-            record: "Ticket",
-            from: From::Any,
-            says: Says::Refuse,
-            because: NO_APP,
-        },
-        Row {
-            who: CallerKind::App,
-            actions: CLOSE_TICKET,
-            record: "Ticket",
-            from: From::Any,
-            says: Says::Permit,
-            because: TICKET_CLOSE,
-        },
-        Row {
-            who: CallerKind::AgentForPerson,
-            actions: &["open_ticket", "close_ticket"],
-            record: "Ticket",
-            from: From::Any,
-            says: Says::Refuse,
-            because: NO_AGENT,
-        },
-        Row {
-            who: CallerKind::Platform,
-            actions: &["open_ticket", "close_ticket"],
-            record: "Ticket",
-            from: From::Any,
-            says: Says::Refuse,
-            because: NO_PLATFORM,
-        },
-        Row {
-            who: CallerKind::Anonymous,
-            actions: &["open_ticket", "close_ticket"],
-            record: "Ticket",
-            from: From::Any,
-            says: Says::Refuse,
-            because: NO_ONE,
-        },
-    ],
-    guards: &[],
-};
-
 /// Every fixture bundle's table.
-const TABLES: [&Table; 3] = [&COUNTER, &RELAY, &TICKET];
+const TABLES: [&Table; 2] = [&COUNTER, &RELAY];
 
 /// A table, with the bundle the storm loads it as.
 struct Bundle {
@@ -516,10 +443,7 @@ impl PolicyHolds {
 fn bundles() -> Result<Vec<Bundle>, String> {
     let mut made = vec![];
     for table in TABLES {
-        let Some(loaded) = table.loaded else {
-            continue;
-        };
-        let loaded = loaded().map_err(|why| format!("the {} fixture did not load: {why}", table.name))?;
+        let loaded = (table.loaded)().map_err(|why| format!("the {} fixture did not load: {why}", table.name))?;
         made.push(Bundle {
             table,
             hash: loaded.hash,
