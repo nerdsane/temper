@@ -546,7 +546,7 @@ enum At {
 }
 
 /// A vault key's write on its way: the tenant's log it goes to, the caller's key, what it names and who asks it.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct KeyWriting {
     log: String,
     key: u64,
