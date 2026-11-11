@@ -7,7 +7,7 @@
 //! the seed's faults and workload.
 use std::collections::BTreeSet;
 
-use super::notes::{PAST_ANY_LEASE_MS, app, move_body, name, stopped, under_faults};
+use super::notes::{Way, app, move_body, name, reply_to, stopped, under_faults};
 use crate::Ending;
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
@@ -73,8 +73,6 @@ struct Heard {
     working: bool,
     keys: u64,
     unread: BTreeSet<(u64, String)>,
-    reply: Option<Vec<u8>>,
-    not_answered: Option<String>,
 }
 
 impl Heard {
@@ -120,13 +118,11 @@ impl Scenario for Heard {
             Event::Finished { node, actor, .. } | Event::Restored { node, actor, .. } => {
                 self.unread.insert((*node, actor.clone()));
             }
-            Event::Answered { actor, reply, .. } => {
-                if !self.within_budget && matches!(MoveReply::from_bytes(reply), Ok(MoveReply::Applied { .. })) {
-                    return Err(format!("{actor} applied a move past its budget"));
-                }
-                self.reply = Some(reply.clone());
+            Event::Answered { actor, reply, .. }
+                if !self.within_budget && matches!(MoveReply::from_bytes(reply), Ok(MoveReply::Applied { .. })) =>
+            {
+                return Err(format!("{actor} applied a move past its budget"));
             }
-            Event::NotAnswered { error, .. } => self.not_answered = Some(error.clone()),
             _ => {}
         }
         Ok(())
@@ -141,23 +137,13 @@ impl Scenario for Heard {
     }
 }
 
+/// The script's one move, past the door as a node's shell sends it, from the node a script asks from, by the scenarios'
+/// one client ([`reply_to`]), and the reply its last try got.
 fn first_move<M: MakesMachine>(sim: &mut Sim<M>, heard: &mut Heard, seed: u64) -> Result<Vec<u8>, Failure> {
     let key = heard.key();
     let body = move_body("NoteOpen", "note-script", Person, &key);
-    sim.send(ASKS_FROM, "note-script", &body, heard)?;
-    sim.drive(heard, |_| true, |_| false)?;
-    if heard.reply.is_none() && heard.not_answered.is_none() {
-        let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
-        sim.pass(PAST_ANY_LEASE_MS, &up, heard)?;
-    }
-    match heard.reply.take() {
-        Some(reply) => Ok(reply),
-        None => Err(stopped(
-            sim,
-            seed,
-            format!("a first move said {:?}", heard.not_answered),
-        )),
-    }
+    reply_to(sim, heard, (Way::Shell, ASKS_FROM), "note-script", &body)?
+        .map_err(|said| stopped(sim, seed, format!("a first move said {said}")))
 }
 
 fn a_run<M: MakesMachine>(seed: u64, within_budget: bool) -> Ending {

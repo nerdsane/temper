@@ -12,7 +12,7 @@
 //! needs a second node's barrier, so its variant waits on `cluster-and-barrier` (`RED.md`).
 use std::collections::BTreeSet;
 
-use super::notes::{PAST_ANY_LEASE_MS, app, move_body, name, stopped, under_faults};
+use super::notes::{PAST_ANY_LEASE_MS, Way, app, move_body, name, reply_to, stopped, under_faults};
 use crate::Ending;
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
@@ -94,8 +94,6 @@ struct UnderItsOwnBundle {
     working: bool,
     keys: u64,
     unread: BTreeSet<(u64, String)>,
-    reply: Option<Vec<u8>>,
-    not_answered: Option<String>,
 }
 
 impl UnderItsOwnBundle {
@@ -146,8 +144,6 @@ impl Scenario for UnderItsOwnBundle {
             Event::Finished { node, actor, .. } | Event::Restored { node, actor, .. } => {
                 self.unread.insert((*node, actor.clone()));
             }
-            Event::Answered { reply, .. } => self.reply = Some(reply.clone()),
-            Event::NotAnswered { error, .. } => self.not_answered = Some(error.clone()),
             _ => {}
         }
         Ok(())
@@ -164,27 +160,16 @@ impl Scenario for UnderItsOwnBundle {
 
 type Machine = Sim<ServedMachine>;
 
-/// One request, with time passing only if the work needs it, and the reply it got.
+/// One request, past the door as a node's shell sends it, to the run's one node, by the scenarios' one client
+/// ([`reply_to`]), and the reply its last try got.
 fn asked(
     sim: &mut Machine,
     checks: &mut UnderItsOwnBundle,
     seed: u64,
     (actor, body): (&str, &[u8]),
 ) -> Result<Vec<u8>, Failure> {
-    checks.reply = None;
-    checks.not_answered = None;
-    sim.send(NODE, actor, body, checks)?;
-    sim.drive(checks, |_| true, |_| false)?;
-    if checks.reply.is_none() && checks.not_answered.is_none() {
-        sim.pass(PAST_ANY_LEASE_MS, &[NODE], checks)?;
-    }
-    match checks.reply.take() {
-        Some(reply) => Ok(reply),
-        None => {
-            let said = checks.not_answered.take().unwrap_or_else(|| "nothing".to_owned());
-            Err(stopped(sim, seed, format!("{actor} was asked and said {said}")))
-        }
-    }
+    reply_to(sim, checks, (Way::Shell, NODE), actor, body)?
+        .map_err(|said| stopped(sim, seed, format!("{actor} was asked and said {said}")))
 }
 
 fn a_move(

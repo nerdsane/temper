@@ -9,6 +9,7 @@
 //! message and a timer's fire no statement permits each leave their refusal and write nothing, whoever asked for them,
 //! and those a statement permits to their asker commit as their asker. The same holds under the seed's faults and
 //! workload.
+use super::notes::{Way, reply_to};
 use super::witnessed::{
     ASKS_FROM, BANNED, FINE, Heard, PAST_ANY_LEASE_MS, REMINDER_MS, TOLD, Witness, at_the_door, move_body,
     move_request, refused_for, serving, table,
@@ -49,24 +50,11 @@ fn failed(sim: &Sim<Node>, seed: u64, message: String) -> Failure {
     }
 }
 
-/// These bytes to this order's actor, as a node's door names it, with no faults drawn and no time passing unless the
-/// work needs it, and what it answered.
+/// These bytes to this order's actor, as a node's door names it, past the door as a node's shell sends it, from the
+/// node the script asks from, by the scenarios' one client ([`reply_to`]), and the reply its last try got.
 fn sent(sim: &mut Sim<Node>, heard: &mut Heard, seed: u64, order: &str, body: &[u8]) -> Result<Vec<u8>, Failure> {
-    heard.reply = None;
-    heard.not_answered = None;
-    sim.send(ASKS_FROM, &at_the_door(order), body, heard)?;
-    sim.drive(heard, |_| true, |_| false)?;
-    if heard.reply.is_none() && heard.not_answered.is_none() {
-        let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
-        sim.pass(PAST_ANY_LEASE_MS, &up, heard)?;
-    }
-    match heard.reply.take() {
-        Some(reply) => Ok(reply),
-        None => {
-            let said = heard.not_answered.take().unwrap_or_else(|| "nothing".to_owned());
-            Err(failed(sim, seed, format!("{order} was asked and said {said}")))
-        }
-    }
+    reply_to(sim, heard, (Way::Shell, ASKS_FROM), &at_the_door(order), body)?
+        .map_err(|said| failed(sim, seed, format!("{order} was asked and said {said}")))
 }
 
 /// One move, and what it answered.
