@@ -771,6 +771,15 @@ This record starts from what was written down by 9 November, so some details are
 
 # Part 2: bugs in the DST harness itself
 
+## 167. A drawn fault handed a restore torn bytes as if whole, which no real node's bucket client does
+
+- **Scenario:** start-path and kernel scenarios, green on main, red under the TornRead kind stream C drew for a night: `a_start_reads_through_its_door` 0, `a_stored_file_that_does_not_read_ends_its_start` 1, `first_start_records_the_platform_issuer_once` 2, `a_door_lists_its_own_actors_files_alone` 0, `ready_means_recovered` 1, `boot_with_a_corrupt_record_and_a_malformed_bundle` 0, `a_start_that_panics_stays_in_its_app` 0, `a_bad_row_fails_its_own_start` 1 and 2, `a_configured_value_that_differs_is_reported_not_applied` 0, `a_first_ask_that_fails_is_asked_again` 4: "<actor> on node <n> reports Failed CorruptRecord, and nothing the script did to it says so".
+- **Found at:** a3b3738a5 (`work/dstp-c-waits`) and 2a43d7c6c (`work/dstp-c-kinds-main`), landing runs at the gate's seeds; read as a fault no real system has by the temperd hunt (upstream ede7e3153) and by stream C, 11 November.
+- **Found by:** (e) reading: stream C first took it for a runtime bug (a torn read of an actor's file in a restore becomes `FileUnreadable` in `vendor/temperd/crates/storage/src/local.rs`, which v2's kernel makes a final `StartFailure::CorruptRecord`). The temperd hunt then read upstream, which unloads the actor and restores it afresh on its next message, and whose bucket client fails a cut body.
+- **Wrong:** the simulator, not the node. The harness's `Step::TearRead` hands a restore's GET back as `Found` with half its bytes. A real node reads the bucket through `temperd_s3`, whose `get` takes the body with `object.body.collect().await` (aws-sdk-s3): a body cut short of its length fails there, and the storage core hears `Response::Failed`, never torn bytes as data. A restore reads its files from the bucket, not the local disk, and a local disk's torn data is a torn write after a power loss (TornWrite) or a changed byte (DiskCorrupted), both drawn already. So TornRead drew a failure no real node meets, and its reds said nothing about one.
+- **Where:** the simulator: the TornRead kind on `work/dstp-c-kinds-main` and `work/dstp-c-waits`, never on main.
+- **Fixed:** in the push that adds this line: TornRead is gone from the kinds before either branch lands. A GET whose body is cut is a failed read, which StoreReplyLost's lost and dropped requests already draw. The host-conformance kit's own TornRead condition (S-LOG-06, `KitFault::TornRead`) draws the same `TearRead`; whether the kit should keep it is Sesh's question, in stream C's morning notes.
+
 ## 103. A scenario of the API's routes fills no `{handle}`, so it has failed since the vault's route was listed
 
 - **Scenario:** `an_app_is_described_from_what_it_serves` seeds 0 and 1, at c1a212c1, 4ead8576 and 2b2acc31, with `POST /apps/{app}/vault/{handle} is on the list and undeclared: 404 {"code":"undeclared_route","names":"POST /apps/1/vault/{handle}"}`.

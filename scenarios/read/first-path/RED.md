@@ -470,3 +470,23 @@ scenario=a_route_says_what_a_refusal_says seed=2 commit=8062bb04035880d4386afb89
 scenario=history_route_walks_a_records_pages seed=0 commit=8062bb04035880d4386afb8991449b49f93f6ab6 assertion=a page that reached the last move should say "next":null: {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-n1","position":2,"bundle":"93bf329b5d4a263f3004aa8d9f3b641c178f3e92188e1a5baeb854fcd1291b3a","moves":[{"position":2,"action":"amend","time":150000,"fields":{"created":100000,"phase":"Open","says":"history-says-third","updated":150000}}],"next":2,"reach":null,"end_of_window":false}
 scenario=history_route_walks_a_records_pages seed=1 commit=8062bb04035880d4386afb8991449b49f93f6ab6 assertion=a page that reached the last move should say "next":null: {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-n1","position":2,"bundle":"93bf329b5d4a263f3004aa8d9f3b641c178f3e92188e1a5baeb854fcd1291b3a","moves":[{"position":2,"action":"amend","time":150000,"fields":{"created":125000,"phase":"Open","says":"history-says-third","updated":150000}}],"next":2,"reach":null,"end_of_window":false}
 scenario=history_route_walks_a_records_pages seed=2 commit=8062bb04035880d4386afb8991449b49f93f6ab6 assertion=a page that reached the last move should say "next":null: {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-n1","position":2,"bundle":"93bf329b5d4a263f3004aa8d9f3b641c178f3e92188e1a5baeb854fcd1291b3a","moves":[{"position":2,"action":"amend","time":125000,"fields":{"created":75000,"phase":"Open","says":"history-says-third","updated":125000}}],"next":2,"reach":null,"end_of_window":false}
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `a_caller_no_statement_permits_reaches_nothing` seeds 0: "an ask about a move should have gone through, and got 503 {"". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_caller_the_policy_refuses_hears_only_that` seeds 0: "with no permit, a read of a note just written answered 503 {". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_failed_commit_says_what_failed` seeds 0: "a commit that failed on a full disk was answered 200 {"actor". Cause: under faults in waits (F: reproduce and triage).
+- `a_key_past_its_limit_is_refused_as_past_it` seeds 0: "a move under a key of exactly its limit should have gone thr". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_quint_app_answers_its_own_tenant` seeds 0: "the owner's proposal of a bundle the gate admits should have". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_route_says_what_a_refusal_says` seeds 0: "an ask about a read should have gone through, and got 503 {"". Cause: one ask under faults, none again under its key (B: the one client).
+- `an_outage_is_no_verdict_on_a_credential` seeds 0,1: "a good credential after an outage should have gone through,". Cause: one ask under faults, none again under its key (B: the one client) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 1).
+- `history_route_walks_a_records_pages` seeds 0: "the owner's first page should have gone through, and got 503". Cause: one ask under faults, none again under its key (B: the one client).
+- `read_route_answers_what_the_door_minted` seeds 0: "a read with an option no route takes should have been refuse". Cause: one ask under faults, none again under its key (B: the one client).
+- `the_platform_logs_run_again_once_disks_have_room` seeds 0: "a move went through with every node's disk full: 200 {"actor". Cause: under faults in waits (F: reproduce and triage).

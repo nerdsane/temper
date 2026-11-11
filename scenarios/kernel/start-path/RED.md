@@ -352,3 +352,16 @@ scenario=a_start_reads_through_its_door seed=1 commit=dbb9d50439c4ef24903ce92595
 Main changed `starting.rs` again (a caller's asking again at a door, and a proposal naming a hash), so the line above stops counting. At the commit below, the door branch merged with main and the round's wrong changes put back, `a_start_reads_through_its_door` fails again, through `ws-run`, on seed 1.
 
 scenario=a_start_reads_through_its_door seed=1 commit=9ee24d2d465a8f17c28216ffce897724b3aa8045 assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `a_first_ask_that_fails_is_asked_again` seeds 0,1,2,3,4: "every disk is full and the nodes were told to ask the cluste". Cause: under faults in waits (F: reproduce and triage).
+- `a_stored_bundle_that_reads_serves_beside_one_that_does_not` seeds 0: "app 61 stands as Starting, and should stand as Ready, with i". Cause: under faults in waits (F: reproduce and triage).
+- `no_later_start_adds_a_move` seeds 0,3: "node paused". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 3).

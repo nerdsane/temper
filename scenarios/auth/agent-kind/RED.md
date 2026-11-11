@@ -117,3 +117,15 @@ scenario=the_cap_and_the_forbid_through_the_real_door seed=16 commit=642dfcc3377
 scenario=the_cap_and_the_forbid_through_the_real_door seed=17 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1270: the-note was asked from node 3, and said nothing
 scenario=the_cap_and_the_forbid_through_the_real_door seed=18 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1844: the-note was asked from node 1, and said nothing
 scenario=the_cap_and_the_forbid_through_the_real_door seed=19 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1691: the-note was asked from node 3, and said Unknown("the connection broke")
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `a_guard_reads_an_agents_kind` seeds 0: "the-note was asked from node 2 with no fault on, and said Ne". Cause: under faults in waits (F: reproduce and triage).
+- `the_cap_and_the_forbid_through_the_real_door` seeds 3: "the-note was asked from node 3 with no fault on, and said Ne". Cause: under faults in waits (F: reproduce and triage).

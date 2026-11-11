@@ -289,10 +289,12 @@ impl<M: MakesMachine> Sim<M> {
     pub(super) fn lasting_until(&self) -> u64 {
         let cut = self.partition.iter().map(|cut| cut.until_ms);
         let now_ms = self.cluster.elapsed_ms();
+        // An ask whose handler a fault held past its asker's limit ends by that limit.
         let late = self
             .asks_out
-            .values()
-            .filter(|out| out.late && self.cluster.booted(out.node));
+            .iter()
+            .filter(|(call, out)| self.asks_held.contains(call) && self.cluster.booted(out.node))
+            .map(|(_, out)| out);
         let waits = late.map(|out| {
             let until = out.asked_at_ms.saturating_add(super::ASK_HEARD_WITHIN_MS);
             now_ms.saturating_add(until.saturating_sub(self.cluster.mono_ms(out.node)))
