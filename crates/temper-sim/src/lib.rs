@@ -2176,12 +2176,68 @@ impl<M: MakesMachine> Sim<M> {
         if held != Some(Held::Goes) {
             return self.told_while_held(from, (actor, body), held, scenario);
         }
+        self.asks_before_a_request(from, scenario)?;
+        self.handed_to_the_actor(from, actor, body, scenario)
+    }
+
+    /// What a node's shell hands its actor once it has done what it does before a request: the request, sent as the
+    /// node's door sends it to the actor. A node whose life ended meanwhile has no connection left to answer on.
+    fn handed_to_the_actor(
+        &mut self,
+        from: u64,
+        actor: &str,
+        body: &[u8],
+        scenario: &mut impl Scenario,
+    ) -> Result<(), Failure> {
+        self.until_it_runs(from, scenario)?;
+        if !self.cluster.booted(from) {
+            return self.refused(from, actor, body, scenario);
+        }
         let request = Request {
             actor: actor.to_owned(),
             body: body.to_vec(),
         };
         let step = self.send_step(from, self.next_call + 1, request);
         self.take(step, scenario)
+    }
+
+    /// What a node's shell asks before it answers a request, as serve's does (`temper_host::program::asks_before_a_request`,
+    /// S-POLICY-04): each ask a node's own, a step under the seed's faults, its reply adopted as any grants reply is, and
+    /// the request waits for their ends, the seed's schedule going on meanwhile.
+    fn asks_before_a_request(&mut self, node: u64, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        let now_ms = self.wall_on(node);
+        let asks: Vec<(String, Vec<u8>)> = {
+            let started_with = self.followed.get(&node).into_iter().flatten();
+            let learned = self.learned.get(&node).map(LearnedGrants::held);
+            let unheard = learned
+                .iter()
+                .flat_map(|all| all.iter())
+                .filter(|(here, _)| here.adopted().is_none())
+                .map(|(_, one)| one);
+            program::asks_before_a_request(started_with, unheard, now_ms)
+                .into_iter()
+                .map(|(one, body)| (one.control().to_owned(), body))
+                .collect()
+        };
+        let mut out = vec![];
+        for (control, body) in asks {
+            self.next_call += 1;
+            let call = self.next_call;
+            self.grant_calls
+                .insert(call, (node, self.cluster.boots(node), control.clone()));
+            out.push(call);
+            let step = self.node_ask(node, call, (runtime_name(&control), body));
+            self.take(step, scenario)?;
+        }
+        for _ in 0..DRIVE_STEPS {
+            if !out.iter().any(|call| self.grant_calls.contains_key(call)) {
+                return Ok(());
+            }
+            self.scheduled_step(scenario)?;
+        }
+        Err(self.failure(format!(
+            "node {node}'s shell was still asking its grants after {DRIVE_STEPS} steps"
+        )))
     }
 
     /// A caller of a stalled node waits for it to run again, as its connection waits on a stalled listener, while the
@@ -2291,6 +2347,7 @@ impl<M: MakesMachine> Sim<M> {
             if held != Some(Held::Goes) {
                 return self.told_while_held(from, (actor, body), held, scenario).map(|()| from);
             }
+            self.asks_before_a_request(from, scenario)?;
         }
         let name = runtime_name(actor);
         let has_files = self.door_lists(from, &name, scenario)?;
@@ -2300,7 +2357,7 @@ impl<M: MakesMachine> Sim<M> {
         // The door is the node's, so what it decides under is what that life of the node was started with.
         let given = self.cluster.given_of(from);
         let told = match at_the_door::<M>(given.as_ref(), mint_running(&name), (has_files, on_board), body, now_ms) {
-            AtTheDoor::ToTheActor => return self.send(from, actor, body, scenario).map(|()| from),
+            AtTheDoor::ToTheActor => return self.handed_to_the_actor(from, actor, body, scenario).map(|()| from),
             AtTheDoor::Answered(reply) => Ok(reply),
             AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
             AtTheDoor::Unreadable(why) => Err(SendError::Handler(why.0)),

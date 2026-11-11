@@ -26,7 +26,7 @@ use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
-use temper_host::program::{ProgramSeam, asks_on_a_commit, node_program};
+use temper_host::program::{ProgramSeam, asks_before_a_request, asks_on_a_commit, node_program};
 use temper_host::start::{AtTheLog, StartWork, Starting};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
 use temper_io::listen::{Reading, Ready, listen_from_now};
@@ -589,15 +589,10 @@ impl Shell {
 
     /// What this request comes to, after any ask of a control actor a machine here has needed an answer to.
     fn answer(&self, request: &ApiRequest) -> ApiAnswer {
-        for one in &self.followed {
-            if let Some(body) = one.next_ask(Node::<Hosted<PlatformMachine>>::now_ms()) {
-                adopt_grants(&self.node, one, &body);
-            }
-        }
-        for one in self.learned.iter().flat_map(LearnedGrants::unheard) {
-            if let Some(body) = one.ask() {
-                adopt_grants(&self.node, &one, &body);
-            }
+        let unheard: Vec<FollowedGrants> = self.learned.iter().flat_map(LearnedGrants::unheard).collect();
+        let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
+        for (one, body) in asks_before_a_request(&self.followed, &unheard, now_ms) {
+            adopt_grants(&self.node, one, &body);
         }
         shell::answer(&self.api, self, request)
     }
