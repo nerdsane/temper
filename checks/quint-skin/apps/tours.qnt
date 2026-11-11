@@ -1,4 +1,5 @@
-// Tours that make their tickets, passes and venues, walked by checks/49-quint-walks-the-step: the sample
+// Tours that make their tickets, passes and venues, walked by checks/49-quint-walks-the-step and compared with Quint by
+// checks/49-quint-skin: the sample
 // scenarios/kernel/quint-apps/texts/tours.qnt, whose scenarios are frozen (decision 189), with each make's id typed, the
 // tour's own id (decision 191 (p)), where that file gives ids from the tour's fields. It says nothing true of any real tour.
 // Booking a tour makes a ticket and a pass, each a record of its own type under the tour's own id, so the two share that id
