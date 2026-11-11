@@ -71,9 +71,16 @@ impl Scoped for Found {
 
 /// What one life of a node has found in its store of each app it was not started with, kept by the app's handle, so no
 /// app's entry is reached by another's name. Every copy is the same life's.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct FoundBundles {
     kept: Arc<Mutex<ScopedMap<Found>>>,
+}
+
+/// It prints that it is one, as what it holds is each app's by its handle.
+impl core::fmt::Debug for FoundBundles {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("FoundBundles").finish_non_exhaustive()
+    }
 }
 
 impl FoundBundles {
