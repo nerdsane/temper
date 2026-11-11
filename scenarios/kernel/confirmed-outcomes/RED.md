@@ -480,3 +480,16 @@ Each line says what it said and why, as far as that is known:
 - `receipts_and_reads_wait_for_the_bucket` seeds 0,1,2: "the file lands: transition 52: a move on waiting that commit". Cause: under faults in waits (F: reproduce and triage).
 - `replay_folds_under_the_seeds_faults` seeds 0: "seed 0, transition 52: a move on timed that commits was told". Cause: under faults in waits (F: reproduce and triage).
 - `replay_folds_what_was_stored_under_a_newer_bundle` seeds 2: "Deploy { proposal: 0, principal: Principal { kind: Person, i". Cause: under faults in waits (F: reproduce and triage).
+
+## Red another way with a stopped node's exit (sim-core-2, the lead's Q2, 11 November)
+
+Since be84d450e, which lands with this section, a node whose runtime stops ends that life, as a real node's `std::process::exit(1)` does on `Event::Stopped`. A run then takes one more crash step after each stop, so every later draw of its seed moves, and which seeds fail, and how, moves with it. The lead read the change by failure kind, not seed by seed (about 6:08 pm, 11 November). These scenarios are frozen under decision 189, so this is a record, not a fix: no scenario, assertion or bound here changed.
+
+What ran: each scenario pre-push found changed at the tip, by `temper-v2 dst` at seeds 0 to 2 and at each seed its folder's RED.md names, on ws-10, at 663229585 (the exit on main) and at its base, main fd0748d24 (run/logs/sc2-q2/frozen-pairs-at-663229585-and-fd0748d24.log). Each pair whose words changed, with numbers set aside, is below:
+
+- `outcomes_tell_the_truth_under_faults` seed 0, red another way. Now: "seed 0, transition 52: a move on big that commits was told Some(Failed { code: Runtime, reflects: Reflects { actor: "big", position: None } })". At the base: "seed 0, transition 52: a move on big that commits was told Some(Unknown { reflects: Reflects { actor: "big", position: None } })".
+- `outcomes_tell_the_truth_under_faults` seed 11, newly red: "seed 14, transition 136: a move on big that commits was told Some(Unknown { reflects: Reflects { actor: "big", position: None } })".
+
+Each newly red pair's line, as `dst` printed it at 663229585:
+
+scenario=outcomes_tell_the_truth_under_faults seed=11 commit=663229585cb8bdc306b9197c10e9cf638093e6f4 assertion=seed 14, transition 136: a move on big that commits was told Some(Unknown { reflects: Reflects { actor: "big", position: None } })

@@ -330,3 +330,31 @@ Each line says what it said and why, as far as that is known:
 - `authorize_answers_each_move_and_writes_nothing` seeds 2,3,11: "the owner's deploy should have gone through, and got 503 {"c". Cause: one ask under faults, none again under its key (B: the one client).
 - `each_log_names_its_head_on_a_receipt` seeds 3,7: "an app should have gone through, and got 503 {"code":"unavai". Cause: one ask under faults, none again under its key (B: the one client).
 - `what_is_outside_the_subset_is_refused_by_name` seeds 1,3,11: "a first move on a depot should have gone through, and got 50". Cause: one ask under faults, none again under its key (B: the one client).
+
+## Red another way with a stopped node's exit (sim-core-2, the lead's Q2, 11 November)
+
+Since be84d450e, which lands with this section, a node whose runtime stops ends that life, as a real node's `std::process::exit(1)` does on `Event::Stopped`. A run then takes one more crash step after each stop, so every later draw of its seed moves, and which seeds fail, and how, moves with it. The lead read the change by failure kind, not seed by seed (about 6:08 pm, 11 November). These scenarios are frozen under decision 189, so this is a record, not a fix: no scenario, assertion or bound here changed.
+
+What ran: each scenario pre-push found changed at the tip, by `temper-v2 dst` at seeds 0 to 2 and at each seed its folder's RED.md names, on ws-10, at 663229585 (the exit on main) and at its base, main fd0748d24 (run/logs/sc2-q2/frozen-pairs-at-663229585-and-fd0748d24.log). Each pair whose words changed, with numbers set aside, is below:
+
+- `an_owner_by_grant_deploys_and_one_taken_does_not` seed 0, red another way. Now: "ann made the app and her ownership was taken, and her deploy answered 503 {"code":"unavailable"}". At the base: "/grants/take of subject-ann's ownership should have gone through, and got 503 {"code":"unavailable"}".
+- `an_owner_by_grant_deploys_and_one_taken_does_not` seed 1, red another way. Now: "a binding should have gone through, and got 503 {"code":"unavailable"}". At the base: "/grants of subject-cara's ownership should have gone through, and got 503 {"code":"unavailable"}".
+- `an_owner_by_grant_deploys_and_one_taken_does_not` seed 2, newly red: "the app should have gone through, and got 503 {"code":"unavailable"}".
+- `an_owner_by_grant_deploys_and_one_taken_does_not` seed 3, newly red: "/grants of subject-cara's ownership should have gone through, and got 422 {"code":"bad_grant"}". To trace: no run at the base answered 422 bad_grant.
+- `an_owner_by_grant_deploys_and_one_taken_does_not` seed 4, red another way. Now: "cara's own app should have gone through, and got 503 {"code":"unavailable"}". At the base: "a binding should have gone through, and got 503 {"code":"unavailable"}".
+- `an_owner_by_grant_deploys_and_one_taken_does_not` seed 6, red another way. Now: "cara's own app should have gone through, and got 503 {"code":"unavailable"}". At the base: "/grants of subject-cara's ownership should have gone through, and got 503 {"code":"unavailable"}".
+- `an_owner_by_grant_deploys_and_one_taken_does_not` seed 7, green now. At the base: "/grants/take of subject-ann's ownership should have gone through, and got 503 {"code":"unavailable"}".
+- `an_owner_by_grant_deploys_and_one_taken_does_not` seed 8, newly red: "/grants of subject-cara's ownership should have gone through, and got 422 {"code":"bad_grant"}". To trace: no run at the base answered 422 bad_grant.
+- `an_owner_by_grant_deploys_and_one_taken_does_not` seed 11, newly red: "cara's deploy, an owner by grant should have gone through, and got 503 {"code":"unavailable"}".
+- `an_owner_by_grant_deploys_and_one_taken_does_not` seed 15, red another way. Now: "a binding should have gone through, and got 503 {"code":"unavailable"}". At the base: "the cluster's first start got no answer".
+- `an_owner_by_grant_deploys_and_one_taken_does_not` seed 17, newly red: "the app should have gone through, and got 503 {"code":"unavailable"}".
+- `an_owner_by_grant_deploys_and_one_taken_does_not` seed 18, red another way. Now: "the app should have gone through, and got 503 {"code":"unavailable"}". At the base: "a tenant should have gone through, and got 503 {"code":"unavailable"}".
+- `an_owner_by_grant_deploys_and_one_taken_does_not` seed 19, red another way. Now: "a binding should have gone through, and got 503 {"code":"unavailable"}". At the base: "a tenant should have gone through, and got 503 {"code":"unavailable"}".
+
+Each newly red pair's line, as `dst` printed it at 663229585:
+
+scenario=an_owner_by_grant_deploys_and_one_taken_does_not seed=2 commit=663229585cb8bdc306b9197c10e9cf638093e6f4 assertion=the app should have gone through, and got 503 {"code":"unavailable"}
+scenario=an_owner_by_grant_deploys_and_one_taken_does_not seed=3 commit=663229585cb8bdc306b9197c10e9cf638093e6f4 assertion=/grants of subject-cara's ownership should have gone through, and got 422 {"code":"bad_grant"}
+scenario=an_owner_by_grant_deploys_and_one_taken_does_not seed=8 commit=663229585cb8bdc306b9197c10e9cf638093e6f4 assertion=/grants of subject-cara's ownership should have gone through, and got 422 {"code":"bad_grant"}
+scenario=an_owner_by_grant_deploys_and_one_taken_does_not seed=11 commit=663229585cb8bdc306b9197c10e9cf638093e6f4 assertion=cara's deploy, an owner by grant should have gone through, and got 503 {"code":"unavailable"}
+scenario=an_owner_by_grant_deploys_and_one_taken_does_not seed=17 commit=663229585cb8bdc306b9197c10e9cf638093e6f4 assertion=the app should have gone through, and got 503 {"code":"unavailable"}

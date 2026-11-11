@@ -506,3 +506,31 @@ Each line says what it said and why, as far as that is known:
 - `read_route_answers_what_the_door_minted` seeds 1,3,10: "the move that makes the record should have gone through, and". Cause: one ask under faults, none again under its key (B: the one client).
 - `the_platform_logs_run_again_once_disks_have_room` seeds 2,9: "the owner's proposal should have gone through, and got 503 {". Cause: one ask under faults, none again under its key (B: the one client).
 - `what_is_no_id_is_no_outage` seeds 2,3,7,13: "the owner's proposal should have gone through, and got 503 {". Cause: one ask under faults, none again under its key (B: the one client).
+
+## Red another way with a stopped node's exit (sim-core-2, the lead's Q2, 11 November)
+
+Since be84d450e, which lands with this section, a node whose runtime stops ends that life, as a real node's `std::process::exit(1)` does on `Event::Stopped`. A run then takes one more crash step after each stop, so every later draw of its seed moves, and which seeds fail, and how, moves with it. The lead read the change by failure kind, not seed by seed (about 6:08 pm, 11 November). These scenarios are frozen under decision 189, so this is a record, not a fix: no scenario, assertion or bound here changed.
+
+What ran: each scenario pre-push found changed at the tip, by `temper-v2 dst` at seeds 0 to 2 and at each seed its folder's RED.md names, on ws-10, at 663229585 (the exit on main) and at its base, main fd0748d24 (run/logs/sc2-q2/frozen-pairs-at-663229585-and-fd0748d24.log). Each pair whose words changed, with numbers set aside, is below:
+
+- `a_failed_commit_says_what_failed` seed 0, red another way. Now: "the app notes should have gone through, and got 503 {"code":"unavailable"}". At the base: "the owner's proposal should have gone through, and got 503 {"code":"unavailable"}".
+- `a_failed_commit_says_what_failed` seed 1, red another way. Now: "the app notes should have gone through, and got 503 {"code":"unavailable"}". At the base: "the owner's proposal should have gone through, and got 503 {"code":"unavailable"}".
+- `a_failed_commit_says_what_failed` seed 3, red another way. Now: "the app notes should have gone through, and got 503 {"code":"unavailable"}". At the base: "a first move on a note should have gone through, and got 503 {"code":"unavailable"}".
+- `a_failed_commit_says_what_failed` seed 4, red another way. Now: "a commit that failed on a full disk was answered 503 {"code":"unknown"}". At the base: "https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}".
+- `a_failed_commit_says_what_failed` seed 5, green now. At the base: "the owner's proposal should have gone through, and got 503 {"code":"unavailable"}".
+- `a_failed_commit_says_what_failed` seed 6, red another way. Now: "a first move on a note should have gone through, and got 503 {"code":"unavailable"}". At the base: "a commit that failed on a full disk was answered 503 {"code":"unknown"}".
+- `a_failed_commit_says_what_failed` seed 7, red another way. Now: "a first move on a note should have gone through, and got 503 {"code":"unavailable"}". At the base: "a request ended before it asked Note-n1".
+- `a_failed_commit_says_what_failed` seed 9, red another way. Now: "the app notes should have gone through, and got 503 {"code":"unavailable"}". At the base: "a commit that failed on a full disk was answered 200 {"actor":"ta426317831d3dc446094186ffe2755ef-a1386d487ed67de348062bc1309d1ad0b-Note-n1","position":1,"chain_head":"","bundle":"0a664a4f0476c13b768410e8459737cb3676b1fa1f75e0590419b9159a7c172d","mark":"recorded"}".
+- `a_failed_commit_says_what_failed` seed 12, newly red: "https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}".
+- `a_failed_commit_says_what_failed` seed 13, red another way. Now: "the owner's proposal should have gone through, and got 503 {"code":"unavailable"}". At the base: "the app notes should have gone through, and got 503 {"code":"unavailable"}".
+- `a_failed_commit_says_what_failed` seed 14, green now. At the base: "the app notes should have gone through, and got 503 {"code":"unavailable"}".
+- `a_failed_commit_says_what_failed` seed 15, red another way. Now: "a request ended before it asked Note-n1". At the base: "the cluster's first start got no answer from the cluster's platform log".
+- `a_failed_commit_says_what_failed` seed 16, red another way. Now: "the owner's proposal should have gone through, and got 503 {"code":"unavailable"}". At the base: "the app notes should have gone through, and got 503 {"code":"unavailable"}".
+- `a_failed_commit_says_what_failed` seed 17, newly red: "a commit that failed on a full disk was answered 200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-n1","position":1,"chain_head":"","bundle":"0a664a4f0476c13b768410e8459737cb3676b1fa1f75e0590419b9159a7c172d","mark":"recorded"}".
+- `a_failed_commit_says_what_failed` seed 18, red another way. Now: "the owner's proposal should have gone through, and got 503 {"code":"unavailable"}". At the base: "https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}".
+- `a_failed_commit_says_what_failed` seed 19, red another way. Now: "https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}". At the base: "a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}".
+
+Each newly red pair's line, as `dst` printed it at 663229585:
+
+scenario=a_failed_commit_says_what_failed seed=12 commit=663229585cb8bdc306b9197c10e9cf638093e6f4 assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_failed_commit_says_what_failed seed=17 commit=663229585cb8bdc306b9197c10e9cf638093e6f4 assertion=a commit that failed on a full disk was answered 200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-n1","position":1,"chain_head":"","bundle":"0a664a4f0476c13b768410e8459737cb3676b1fa1f75e0590419b9159a7c172d","mark":"recorded"}

@@ -163,3 +163,26 @@ Run on ws-7 at the exit commit and at its base c64b9c025, seeds 0 to 9 (run/logs
 
 scenario=a_follow_on_acts_as_its_cause_stored seed=0 commit=0eede2fa704d assertion=Edit by Principal { kind: Person, id: OpaqueId(1494238ffca34787b837fbf4ba8402b6a919f1daea9ed86ffbe8218cf91803c2, 64), acting_for: None, agent_kind: None } should have committed, and got Replayed { position: 2 }
 scenario=a_follow_on_acts_as_its_cause_stored seed=6 commit=3a8cf9f66 assertion=Remind by Principal { kind: Person, id: OpaqueId(2f46e3aa343dcadd0f80bd7f77006dd4762060be2d94a886eac180327be570f4, 64), acting_for: None, agent_kind: None } should have committed, and got Replayed { position: 1 }
+
+## Red another way with a stopped node's exit (sim-core-2, the lead's Q2, 11 November)
+
+Since be84d450e, which lands with this section, a node whose runtime stops ends that life, as a real node's `std::process::exit(1)` does on `Event::Stopped`. A run then takes one more crash step after each stop, so every later draw of its seed moves, and which seeds fail, and how, moves with it. The lead read the change by failure kind, not seed by seed (about 6:08 pm, 11 November). These scenarios are frozen under decision 189, so this is a record, not a fix: no scenario, assertion or bound here changed.
+
+What ran: each scenario pre-push found changed at the tip, by `temper-v2 dst` at seeds 0 to 2 and at each seed its folder's RED.md names, on ws-10, at 663229585 (the exit on main) and at its base, main fd0748d24 (run/logs/sc2-q2/frozen-pairs-at-663229585-and-fd0748d24.log). Each pair whose words changed, with numbers set aside, is below:
+
+- `a_credential_is_read_one_way` seed 0, red another way. Now: "bind_issuer on t426371e4cac07f99924b22cdc9e9858d-platform was never answered". At the base: "yan erased again, having written nothing should have verified, and got Unavailable".
+- `a_credential_is_read_one_way` seed 1, newly red: "dee, while a log moved on, got Unavailable". To trace. At the base the same scenario hears Unavailable where a write should have verified, at seed 0.
+- `a_credential_is_read_one_way` seed 2, green now. At the base: "claim_pair on cluster-platform was never answered".
+- `policy_sees_the_kind` seed 0, red another way. Now: "Approve by Principal { kind: Person, id: OpaqueId(1ebdcecb9035646808374525af07dd8e2d8126c0518f8bde8062ca3074e3962b, 64), acting_for: None, agent_kind: None } should have committed, and got Replayed { position: 2 }". At the base: "Edit by Principal { kind: AgentForPerson, id: OpaqueId(e5c27d24558976d5ca1f6e07c0bccca28b99279010e286bdbc48abedd7853bea, 64), acting_for: Some(OpaqueId(94cf95aad9a90b4d9988679208464cc4b568d9594f415812fb1c9bf58acd7e10, 64)), agent_kind: None } should have committed, and got Replayed { position: 1 }".
+- `the_door_holds_under_faults` seed 0, newly red: "someone to erase should have verified, and got Unavailable". To trace. At the base its seed 2 says the same of a revoke.
+- `the_door_holds_under_faults` seed 1, newly red: "t261c6b3e229663c314935bf7c4b2343d-platform answered and no node holds it". To trace. `a_follow_on_acts_as_its_cause_stored` seed 18 says the same of nudged-note, at both.
+- `the_door_holds_under_faults` seed 2, green now. At the base: "someone to revoke should have verified, and got Unavailable".
+- `two_principals_forge_nothing` seed 0, newly red: "Edit by Principal { kind: Person, id: OpaqueId(012b9b08a85712498851590fe86615d194c8773959bbed5f28e71b3cdbe3b201, 64), acting_for: None, agent_kind: None } should have committed, and got Replayed { position: 3 }". The caller's repeat under its key heard the first receipt, as `a_follow_on_acts_as_its_cause_stored` seeds 0 and 6 do in the section above.
+- `a_follow_on_acts_as_its_cause_stored` seeds 0 and 6 are named in the section above. Its seed 4 is not a seed this file names, so it did not run here. In A1's run against c64b9c025 (run/logs/a1-q2/fault-readers-cut-and-base-and-c09-plants-at-3a8cf9f66.log), seed 4 was red at both, but another way. With the exit: "bind_issuer on t426371e4cac07f99924b22cdc9e9858d-platform was never answered". At c64b9c025: "Write by Principal { kind: Person, id: OpaqueId(727619eb5753b8e58adde5f61ef5f24ede3dbc27e4995203e24a5e02c8841b8c, 64), acting_for: None, agent_kind: None } should have committed, and go" (the log cuts the line there). To trace, with `a_credential_is_read_one_way` seed 0's same words.
+
+Each newly red pair's line, as `dst` printed it at 663229585:
+
+scenario=a_credential_is_read_one_way seed=1 commit=663229585cb8bdc306b9197c10e9cf638093e6f4 assertion=dee, while a log moved on, got Unavailable
+scenario=the_door_holds_under_faults seed=0 commit=663229585cb8bdc306b9197c10e9cf638093e6f4 assertion=someone to erase should have verified, and got Unavailable
+scenario=the_door_holds_under_faults seed=1 commit=663229585cb8bdc306b9197c10e9cf638093e6f4 assertion=t261c6b3e229663c314935bf7c4b2343d-platform answered and no node holds it
+scenario=two_principals_forge_nothing seed=0 commit=663229585cb8bdc306b9197c10e9cf638093e6f4 assertion=Edit by Principal { kind: Person, id: OpaqueId(012b9b08a85712498851590fe86615d194c8773959bbed5f28e71b3cdbe3b201, 64), acting_for: None, agent_kind: None } should have committed, and got Replayed { position: 3 }

@@ -345,3 +345,12 @@ Each line says what it said and why, as far as that is known:
 - `kernel_commit_is_one_append_as_the_platform` seeds 0,1: "booked was asked from node 1 and said NeverRan(Refused(Shutt". Cause: under faults in waits (F: reproduce and triage).
 - `spawned_children_land_in_their_parents_commit` seeds 0,1: "parent was asked from node 1 and said NeverRan(Refused(Shutt". Cause: under faults in waits (F: reproduce and triage).
 - `timer_lands_in_the_commit_that_arms_it` seeds 0,1,2: "made was asked from node 1 and said NeverRan(Refused(Shuttin". Cause: under faults in waits (F: reproduce and triage).
+
+## Red another way with a stopped node's exit (sim-core-2, the lead's Q2, 11 November)
+
+Since be84d450e, which lands with this section, a node whose runtime stops ends that life, as a real node's `std::process::exit(1)` does on `Event::Stopped`. A run then takes one more crash step after each stop, so every later draw of its seed moves, and which seeds fail, and how, moves with it. The lead read the change by failure kind, not seed by seed (about 6:08 pm, 11 November). These scenarios are frozen under decision 189, so this is a record, not a fix: no scenario, assertion or bound here changed.
+
+What ran: each scenario pre-push found changed at the tip, by `temper-v2 dst` at seeds 0 to 2 and at each seed its folder's RED.md names, on ws-10, at 663229585 (the exit on main) and at its base, main fd0748d24 (run/logs/sc2-q2/frozen-pairs-at-663229585-and-fd0748d24.log). Each pair whose words changed, with numbers set aside, is below:
+
+- `a_row_reads_back_as_it_was_written` seed 0, red another way. Now: "transition 52: kinds was asked from node 1 and said NeverRan(NoConnection)". At the base: "transition 52: kinds was asked from node 1 and said Unknown("the caller's node died")".
+- `a_row_reads_back_as_it_was_written` seed 1, red another way. Now: "transition 655: kinds was asked from node 2 and said the caller's node died". At the base: "transition 310: kinds was asked from node 2 and said NeverRan(Refused(ShuttingDown))".

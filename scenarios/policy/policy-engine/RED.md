@@ -199,3 +199,11 @@ Each line says what it said and why, as far as that is known:
 - `over_large_request_is_an_engine_error` seeds 0,1,2: "alice moving AccountOpen on small must end as Applied, and i". Cause: under faults in waits (F: reproduce and triage).
 - `record_fields_named_like_the_request` seeds 0,1,2: "alice moving NoteOpen on Note-n0 must end as Applied, and it". Cause: under faults in waits (F: reproduce and triage).
 - `record_with_the_callers_id_merges_nothing` seeds 0,1,2: "alice moving PersonOpen on Person-alice must end as Applied,". Cause: under faults in waits (F: reproduce and triage).
+
+## Red another way with a stopped node's exit (sim-core-2, the lead's Q2, 11 November)
+
+Since be84d450e, which lands with this section, a node whose runtime stops ends that life, as a real node's `std::process::exit(1)` does on `Event::Stopped`. A run then takes one more crash step after each stop, so every later draw of its seed moves, and which seeds fail, and how, moves with it. The lead read the change by failure kind, not seed by seed (about 6:08 pm, 11 November). These scenarios are frozen under decision 189, so this is a record, not a fix: no scenario, assertion or bound here changed.
+
+What ran: each scenario pre-push found changed at the tip, by `temper-v2 dst` at seeds 0 to 2 and at each seed its folder's RED.md names, on ws-10, at 663229585 (the exit on main) and at its base, main fd0748d24 (run/logs/sc2-q2/frozen-pairs-at-663229585-and-fd0748d24.log). Each pair whose words changed, with numbers set aside, is below:
+
+- `a_fire_is_decided_under_every_fault_but_a_bad_disk` seed 0, red another way. Now: "transition 182: alice moving NoteOpen on Note-fired must end as Applied, and it was told NeverRan(NoConnection)". At the base: "transition 52: alice moving NoteOpen on Note-fired must end as Applied, and it was told Unknown("the caller's node died")".
