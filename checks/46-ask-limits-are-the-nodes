@@ -9,7 +9,7 @@
 # scenario's ask bound, so the two are pinned here, at what the runtime has held since that finding (60000 ms and 5000
 # ms): a change to one comes with a change to this file, under rule 11. Exit 1 means temper-sim states one itself or
 # doesn't name the runtime's, the node part defines one of its own, or a number differs from its pin; exit 2 that a file
-# can't be read or the messaging crate gives no one public value of one.
+# can't be read or the messaging crate gives no one public value of one. node.rs takes both by one exact `pub use` line.
 # covers = ["C-04"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
@@ -43,6 +43,15 @@ for row in "ASK_WITHIN_MS ASK_WITHIN_MS 60000" "HEAR_ITS_END_MS ASK_HEAR_ITS_END
         echo "ask limits: $node defines $1 of its own, where Node::ask takes the one in $budget"
         ok=1
     fi
+done
+# Node::ask's names are the budget's own: node.rs takes both from there, in one line, and from nowhere else.
+taken="pub use temperd_messaging::retry::{ASK_WITHIN_MS, HEAR_ITS_END_MS};"
+if ! grep -qxF "$taken" "$node"; then
+    echo "ask limits: $node must take both from $budget, as \`$taken\`"
+    ok=1
+fi
+for row in "ASK_WITHIN_MS ASK_WITHIN_MS" "HEAR_ITS_END_MS ASK_HEAR_ITS_END_MS"; do
+    set -- $row
     named="pub const $2: u64 = temperd_messaging::retry::$1;"
     defined=$(grep -cE "^[[:space:]]*(pub(\([a-z]+\))? )?(const|static) $2\b" "$sim")
     if [ "${defined:-0}" -ne 1 ] || ! grep -qxF "$named" "$sim"; then
