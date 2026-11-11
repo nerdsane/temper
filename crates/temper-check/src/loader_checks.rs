@@ -521,7 +521,7 @@ fn every_expression(app: &App) -> Vec<(&Name, &Expr)> {
     }
     for timer in &app.timers {
         match &timer.when {
-            TimerWhen::Wait { after } => found.push((&timer.name, after)),
+            TimerWhen::Wait { after } | TimerWhen::WhileIn { after, .. } => found.push((&timer.name, after)),
             TimerWhen::Cron { .. } => {}
         }
     }
