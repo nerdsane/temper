@@ -26,8 +26,8 @@ use temper_ir::limits::{Bytes, Count, Milliseconds, POLICY_WORK};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::policy::{
-    ActingFor, Authority, HeldGrant, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
-    RequestPrincipal, RequestResource,
+    ActingFor, Authority, ChangeRequest, HeldGrant, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer,
+    ReadRequest, RequestPrincipal, RequestResource,
 };
 use temper_policy::CedarDoor;
 
@@ -698,6 +698,58 @@ fn parts_decide(broken: &mut Vec<String>) {
     }
 }
 
+/// The library's built-in statements sit under every app's own (S-POLICY-09): on an app of no statement the platform
+/// deletes it, holds it, reads its status and writes its vault keys, and no one makes any other change; a forbid of the
+/// app's overrides a built-in; a change the app's own statement permits goes through; and past its budget nothing is
+/// decided.
+fn changes_decide(broken: &mut Vec<String>) {
+    use PolicyAnswer::{Permit, Refuse};
+    let authority = Authority::default();
+    let platform = Principal::verified(CallerKind::Platform, id("platform"), None);
+    let alice = person("alice");
+    let asked = |who: &Principal, of: AppChange| ChangeRequest::for_change(who, Cause::Request, at_noon(), of, &authority);
+    let mut bare = app();
+    bare.policy.statements = Vec::new();
+    let door = CedarDoor::new(&bare, POLICY_WORK.value());
+    // In CHANGES' order: the platform holds, deletes and writes a vault key, and makes no other change.
+    let by_the_platform = [Refuse, Refuse, Refuse, Refuse, Refuse, Refuse, Refuse, Refuse, Permit, Refuse, Permit, Permit];
+    for ((_, of), must) in CHANGES.into_iter().zip(by_the_platform) {
+        let answered = door.change_permitted(&asked(&platform, of));
+        if answered != must {
+            broken.push(format!("on an app of no statement, the platform's {of:?}: it answered {answered:?}"));
+        }
+        let answered = door.change_permitted(&asked(&alice, of));
+        if answered != Refuse {
+            broken.push(format!("on an app of no statement, a person's {of:?}: it answered {answered:?}"));
+        }
+    }
+    let status = |who: &Principal| PartRequest::for_part(who, Cause::Request, at_noon(), AppPart::Status, &authority);
+    for (said, who, must) in [("the platform", &platform, Permit), ("a person", &alice, Refuse)] {
+        let answered = door.part_readable(&status(who));
+        if answered != must {
+            broken.push(format!("on an app of no statement, {said} reads its status: it answered {answered:?}"));
+        }
+    }
+    let mut forbids = app();
+    forbids.policy.statements = vec![change(Decision::Forbid, Who::Caller(CallerKind::Platform), AppChange::Delete)];
+    let answered = CedarDoor::new(&forbids, POLICY_WORK.value()).change_permitted(&asked(&platform, AppChange::Delete));
+    if answered != Refuse {
+        broken.push(format!("an app's forbid of the platform's delete: it answered {answered:?}"));
+    }
+    let every = CedarDoor::new(&app(), POLICY_WORK.value());
+    for (word, of) in CHANGES {
+        let answered = every.change_permitted(&asked(&alice, of));
+        if answered != Permit {
+            broken.push(format!("a person, under the app's own permit of {word}: it answered {answered:?}"));
+        }
+    }
+    let tight = CedarDoor::new(&bare, Count(1));
+    let answered = tight.change_permitted(&asked(&platform, AppChange::Delete));
+    if !matches!(answered, PolicyAnswer::EngineError { .. }) {
+        broken.push(format!("a change past its budget was decided: {answered:?}"));
+    }
+}
+
 /// Permits this condition alone, on an app of no other statement.
 fn holds(condition: Expr, input: Vec<(&str, Value)>) -> PolicyAnswer {
     let mut only_this = app();
@@ -970,6 +1022,7 @@ fn main() -> ExitCode {
     reads_decide(&mut broken);
     reads_by_an_agents_kind(&mut broken);
     parts_decide(&mut broken);
+    changes_decide(&mut broken);
     conditions(&mut broken);
     if broken.is_empty() {
         println!("policy-typed fixtures: ok");

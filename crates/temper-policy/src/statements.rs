@@ -54,6 +54,7 @@ pub struct Types {
     change_of_app: cedar::EntityType,
     record: cedar::EntityType,
     part: cedar::EntityType,
+    itself: cedar::EntityType,
     foreign: cedar::EntityType,
     group: cedar::EntityType,
     role: cedar::EntityType,
@@ -81,6 +82,7 @@ impl Types {
             change_of_app: of("App::ChangeOfApp")?,
             record: of("App::Record")?,
             part: of("App::Part")?,
+            itself: of("App::Itself")?,
             foreign: of("App::Foreign")?,
             group: of("App::Group")?,
             role: of("App::Role")?,
@@ -162,6 +164,11 @@ impl Types {
     /// id, whatever the app names them.
     pub fn change_of_app(&self, change: AppChange) -> cedar::EntityUID {
         uid(&self.change_of_app, change_id(change))
+    }
+
+    /// The app itself, as what a change of it is about.
+    pub fn the_app(&self) -> cedar::EntityUID {
+        uid(&self.itself, "app")
     }
 
     /// What a principal is in when a grant makes it one of the app's owners.
@@ -479,6 +486,25 @@ fn covers(types: &Types, app: &App, statement: &Statement) -> Vec<cedar::EntityU
 /// What a forbid of an agent's kind says of its caller.
 fn the_kind_forbidden(types: &Types, kind: &Name) -> cedar::Expr {
     expr_of(types, forbidden_as_of_kind(kind), DepthLeft::of(RECURSION))
+}
+
+/// The library's built-in statements, which sit under every app's own (S-POLICY-02, S-POLICY-09): they permit the
+/// platform to delete the app, to hold it (S-EVOLVE-15), to read its status (S-CLUSTER-07) and to write its vault keys,
+/// and no one anything else. They name no role an app declares, and a forbid among the app's own statements overrides
+/// any of them, as any forbid overrides a permit.
+pub fn built_in_statements() -> [Statement; 4] {
+    let the_platform = |what| Statement {
+        decision: Decision::Permit,
+        who: Who::Caller(CallerKind::Platform),
+        what,
+        condition: None,
+    };
+    [
+        the_platform(What::ChangesOfApp(AppChange::Delete)),
+        the_platform(What::ChangesOfApp(AppChange::Hold)),
+        the_platform(What::ReadsOfApp(AppPart::Status)),
+        the_platform(What::ChangesOfApp(AppChange::WriteVaultKey)),
+    ]
 }
 
 /// One statement as Cedar's policy, under its name, and what it weighs.
