@@ -80,8 +80,8 @@ impl Swarm {
         let count = NODES[draw.choose(NODES.len())];
         let steps = STEPS[draw.choose(STEPS.len())];
         let records = RECORDS[draw.choose(RECORDS.len())];
-        let count = TENANTS[draw.choose(TENANTS.len())];
-        let tenants = (0..count)
+        let tenant_count = TENANTS[draw.choose(TENANTS.len())];
+        let tenants = (0..tenant_count)
             .map(|_| {
                 let tenant = an_id(&mut draw);
                 Tenant {
