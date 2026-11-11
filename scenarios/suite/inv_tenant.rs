@@ -21,15 +21,15 @@
 //!
 //! What it passes, as an observer of text and keys can't see it: a crossing that carries no tenant's id (a shared
 //! map or cache keyed by less than the scope), telemetry, two apps of one tenant, a move by one tenant's caller in
-//! another's actor, a message whose sender's log no node serves at that step, and a tenant id under 2^60 written as a
-//! value. Not here yet: that a deleted tenant's or an erased user's key reads nowhere (S-TENANT-09, S-LOG-08), which
+//! another's actor, a message whose sender's log no node serves at that step, and a tenant id with more leading zero
+//! digits than half its width written as a value. Not here yet: that a deleted tenant's or an erased user's key reads nowhere (S-TENANT-09, S-LOG-08), which
 //! waits until the simulated node runs serve's Vault and its key table (the lead's row for A2).
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::principal::Cause;
 use temper_kernel::commit::{CommitKey, CommitRecord};
 use temper_kernel::platform::CLUSTER_LOG;
-use temper_kernel::scope::{RunningScope, ScopeHandle, TenantScope, mint_running};
+use temper_kernel::scope::{RunningScope, ScopeHandle, TenantId, TenantScope, mint_running};
 use temper_sim::Event;
 
 use super::invariant::{Broken, Invariant, Observed, SpecId};
@@ -67,11 +67,12 @@ impl Written {
         }
     }
 
-    /// Whether these bytes hold this tenant's id, either way. A value's text is short only for an id with many leading
-    /// zeros, which could stand in other text by chance, so such a text is read only as a name.
+    /// Whether these bytes hold this tenant's id, either way. A value's text drops an id's leading zeros, so it is short
+    /// only for an id with many, which could stand in other text by chance: such a text, under half the hex digits the
+    /// id's width holds (two a byte, so as many as its bytes), is read only as a name.
     fn in_bytes(&self, bytes: &[u8]) -> bool {
         let holds = |text: &str| bytes.windows(text.len()).any(|window| window == text.as_bytes());
-        holds(&self.name) || (self.value.len() >= 16 && holds(&self.value))
+        holds(&self.name) || (self.value.len() >= size_of::<TenantId>() && holds(&self.value))
     }
 }
 
