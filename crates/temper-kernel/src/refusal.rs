@@ -107,11 +107,6 @@ pub enum LimitSetBy {
     Spec(String),
 }
 
-/// What the typed-refusal scenarios call these, whose files stay as their reds saw them: a word for who a decision
-/// lets through, and nothing a caller presents.
-pub type Passes = LetThrough;
-pub type WouldPass = WouldLetThrough;
-
 /// One kind of caller a statement permits, and whether the statement's condition must hold too.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LetThrough {
