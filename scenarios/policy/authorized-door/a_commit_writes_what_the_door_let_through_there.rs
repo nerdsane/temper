@@ -10,8 +10,8 @@
 //! and those a statement permits to their asker commit as their asker. The same holds under the seed's faults and
 //! workload.
 use super::witnessed::{
-    ASKS_FROM, BANNED, FINE, Heard, PAST_ANY_LEASE_MS, REMINDER_MS, TOLD, Witness, move_body, move_request,
-    refused_for, serving, table,
+    ASKS_FROM, BANNED, FINE, Heard, PAST_ANY_LEASE_MS, REMINDER_MS, TOLD, Witness, at_the_door, move_body,
+    move_request, refused_for, serving, table,
 };
 use crate::Ending;
 use temper_ir::kinds::principal::CallerKind::{self, Anonymous, Person};
@@ -49,12 +49,12 @@ fn failed(sim: &Sim<Node>, seed: u64, message: String) -> Failure {
     }
 }
 
-/// These bytes to this order's actor, with no faults drawn and no time passing unless the work needs it, and what it
-/// answered.
+/// These bytes to this order's actor, as a node's door names it, with no faults drawn and no time passing unless the
+/// work needs it, and what it answered.
 fn sent(sim: &mut Sim<Node>, heard: &mut Heard, seed: u64, order: &str, body: &[u8]) -> Result<Vec<u8>, Failure> {
     heard.reply = None;
     heard.not_answered = None;
-    sim.send(ASKS_FROM, order, body, heard)?;
+    sim.send(ASKS_FROM, &at_the_door(order), body, heard)?;
     sim.drive(heard, |_| true, |_| false)?;
     if heard.reply.is_none() && heard.not_answered.is_none() {
         let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
@@ -194,8 +194,9 @@ fn script(sim: &mut Sim<Node>, heard: &mut Heard, seed: u64) -> Result<(), Failu
         (THE_ORDER, "OrderRemind"),
         (TOLD, "OrderTold"),
     ];
-    for (actor, action) in wanted {
-        if !heard.refused_moves.contains(&(actor.to_owned(), action.to_owned())) {
+    for (order, action) in wanted {
+        let actor = at_the_door(order);
+        if !heard.refused_moves.contains(&(actor.clone(), action.to_owned())) {
             return Err(failed(
                 sim,
                 seed,
@@ -212,8 +213,9 @@ fn script(sim: &mut Sim<Node>, heard: &mut Heard, seed: u64) -> Result<(), Failu
         (THE_ORDER, "OrderHeardBack"),
         (TOLD, "OrderToldAllowed"),
     ];
-    for (actor, action) in wrote {
-        if !heard.written_moves.contains(&(actor.to_owned(), action.to_owned())) {
+    for (order, action) in wrote {
+        let actor = at_the_door(order);
+        if !heard.written_moves.contains(&(actor.clone(), action.to_owned())) {
             return Err(failed(
                 sim,
                 seed,
