@@ -27,7 +27,8 @@ use temperd_s3::{Bucket, PlainSettings};
 use temperd_storage::names::{Listed, Listing};
 use tokio::runtime::Handle;
 
-use crate::{Event, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
+use crate::{Event, Failure, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
+use temperd_execution::FailureKind;
 
 /// How long one ask waits, its goes again included, and how long past that its caller waits to hear so: the budget its
 /// send goes with, defined beside that send in `temperd_messaging::retry`, so there is one of each.
@@ -133,6 +134,68 @@ pub struct Confirmed {
     pub epoch: u64,
 }
 
+/// What a failure of a start or of its store came to, as a node's program may read it: the store's own kind, and what
+/// it said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartFailed {
+    pub kind: FailedAs,
+    pub said: String,
+}
+
+/// Which kind of failure it was: a stored file that does not read as one, a disk that refused, or anything else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailedAs {
+    FileUnreadable,
+    DiskRefused,
+    Other,
+}
+
+impl StartFailed {
+    fn of(failure: &Failure) -> Self {
+        let kind = match failure.kind {
+            FailureKind::FileUnreadable => FailedAs::FileUnreadable,
+            FailureKind::DiskRefused => FailedAs::DiskRefused,
+            FailureKind::Other => FailedAs::Other,
+        };
+        Self {
+            kind,
+            said: failure.said.clone(),
+        }
+    }
+}
+
+/// How one start of an actor on this node ended, as a node's program hears it: what its activation hook said, or why
+/// there is no instance, or that the store gave up on it under that epoch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartHeard {
+    Ended {
+        actor: String,
+        epoch: u64,
+        ended: Result<Vec<u8>, StartFailed>,
+    },
+    StoreFailed {
+        actor: String,
+        epoch: u64,
+        reason: StartFailed,
+    },
+    /// This node holds the actor no more: it closed its activation under this epoch, or handed it to another node,
+    /// which the runtime tells with no epoch.
+    Unloaded { actor: String, epoch: Option<u64> },
+}
+
+/// How this node holds one actor it has a place for, as its program may read it of the runtime's view: the epoch of
+/// its activation here if it has one, whether that activation serves, and whether its activation hook is running.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActorHeld {
+    pub actor: String,
+    pub epoch: Option<u64>,
+    pub serving: bool,
+    pub in_its_hook: bool,
+}
+
+/// Who hears how each start ended and each unload, handed to the node as it starts, so none goes before it can hear.
+type StartHearing = Arc<Mutex<Option<Box<dyn FnMut(StartHeard) + Send>>>>;
+
 /// What a node's work off any handler is told.
 enum Told {
     Commit(Confirmed),
@@ -189,7 +252,17 @@ struct Running<A: Actor> {
 
 /// A node that stopped holds nothing and never will again, so its process goes, for whatever
 /// restarts it to start a new one.
-fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
+fn hear_events(
+    events: &Receiver<Event>,
+    waiting: &Waiting,
+    telling: &Telling,
+    starts: &StartHearing,
+) {
+    let tell_start = |heard: StartHeard| {
+        if let Some(hear) = held(starts).as_mut() {
+            hear(heard);
+        }
+    };
     while let Ok(event) = events.recv() {
         match event {
             Event::Confirmed { actor, epoch } => {
@@ -212,17 +285,38 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
                 eprintln!("node: stopped: {reason}");
                 std::process::exit(1);
             }
-            Event::StoreFailed { actor, reason } => {
+            Event::StoreFailed {
+                actor,
+                epoch,
+                reason,
+            } => {
                 eprintln!("node: the store gave up on {actor}: {reason}");
+                tell_start(StartHeard::StoreFailed {
+                    actor,
+                    epoch,
+                    reason: StartFailed::of(&reason),
+                });
             }
             Event::StartEnded {
                 actor,
-                ended: Err(why),
-                ..
-            } => eprintln!("node: the start of {actor} failed: {why}"),
-            Event::StartEnded { .. }
-            | Event::LeaseReady
-            | Event::HandedOff(_)
+                epoch,
+                ended,
+            } => {
+                if let Err(why) = &ended {
+                    eprintln!("node: the start of {actor} failed: {why}");
+                }
+                tell_start(StartHeard::Ended {
+                    actor,
+                    epoch,
+                    ended: ended.map_err(|failure| StartFailed::of(&failure)),
+                });
+            }
+            Event::HandedOff(actor) => tell_start(StartHeard::Unloaded { actor, epoch: None }),
+            Event::Unloaded { actor, epoch } => tell_start(StartHeard::Unloaded {
+                actor,
+                epoch: Some(epoch),
+            }),
+            Event::LeaseReady
             | Event::Reply { .. }
             | Event::Refuse { .. }
             | Event::Deliver { .. }
@@ -258,6 +352,17 @@ impl<A: Actor> Node<A> {
     /// A node on a real S3 bucket as its store and real disk, whose actors' code starts with `given`. Each start is
     /// a new boot of its node, by the clock.
     pub fn start(settings: NodeSettings, given: A::Given) -> io::Result<Self> {
+        Self::start_hearing(settings, given, None)
+    }
+
+    /// The same, with `hear` told how each start of an actor on this node ends, and each unload, from the node's first
+    /// start on. It runs on the thread that hears the runtime's events, so it must neither wait nor panic: a wait holds
+    /// every event behind it, and a panic ends that thread.
+    pub fn start_hearing(
+        settings: NodeSettings,
+        given: A::Given,
+        hear: Option<Box<dyn FnMut(StartHeard) + Send>>,
+    ) -> io::Result<Self> {
         say_open_files();
         let mut execution = Config::of_a_node();
         execution.timers.scan_ms = settings.scan_ms;
@@ -301,9 +406,10 @@ impl<A: Actor> Node<A> {
             .ok_or_else(|| io::Error::other("a new node's events were taken"))?;
         let waiting = Waiting::default();
         let telling = Telling::default();
+        let ended: StartHearing = Arc::new(Mutex::new(hear));
         let (hearing, tells) = (waiting.clone(), telling.clone());
         spawn::thread("node-events".to_owned(), move || {
-            hear_events(&events, &hearing, &tells);
+            hear_events(&events, &hearing, &tells, &ended);
         })?;
         Ok(Self(Arc::new(Running {
             runtime: Mutex::new(runtime),
@@ -351,6 +457,27 @@ impl<A: Actor> Node<A> {
             with_files.insert(actor.to_owned());
         }
         Some(any)
+    }
+
+    /// How this node holds each actor its runtime has a place for now, as the runtime's views say, or nothing if the
+    /// runtime did not say within an ask's time: which is not that it holds none.
+    #[must_use]
+    pub fn actors_held(&self) -> Option<Vec<ActorHeld>> {
+        let hears = held(&self.0.runtime).look();
+        let views = hears
+            .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
+            .ok()?;
+        Some(
+            views
+                .into_iter()
+                .map(|(actor, view)| ActorHeld {
+                    actor,
+                    epoch: view.epoch(),
+                    serving: view.serving(),
+                    in_its_hook: view.in_its_hook(),
+                })
+                .collect(),
+        )
     }
 
     /// Runs `work` off any handler, on a thread of its own, one call at a time: with each commit this node confirms
