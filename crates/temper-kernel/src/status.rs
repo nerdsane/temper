@@ -228,7 +228,10 @@ fn state_of(latest: &BTreeMap<&str, &ActorReport>) -> AppState {
 
 /// What this node's program serves the app each of whose actors' names starts with `actors` under, if it serves it.
 fn served_on<'a>(node: &'a NodeReport, actors: &str) -> Option<&'a Serving> {
-    node.apps.iter().find(|app| app.actors == actors).map(|app| &app.serving)
+    node.apps
+        .iter()
+        .find(|app| app.actors == actors)
+        .map(|app| &app.serving)
 }
 
 /// What every node's word comes to for the app each of whose actors' names starts with `actors`.
@@ -257,7 +260,10 @@ pub fn reading_of<'a>(actors: &str, nodes: &'a [NodeReport]) -> AppReading {
         })
         .collect();
     let served_by = |node: &'a NodeReport| served_on(node, actors);
-    let latest_served = nodes.iter().filter_map(served_by).max_by_key(|serving| serving.control_position);
+    let latest_served = nodes
+        .iter()
+        .filter_map(served_by)
+        .max_by_key(|serving| serving.control_position);
     let bundle = latest_served.map(|serving| serving.bundle.clone());
     // Each node that holds any of its actors, by what it serves the app under; with none holding any, whatever the
     // latest any node serves is what the next to load one of them reads.
@@ -269,7 +275,9 @@ pub fn reading_of<'a>(actors: &str, nodes: &'a [NodeReport]) -> AppReading {
     let adopted_through = if held_under.is_empty() {
         latest_served.map(|serving| serving.control_position)
     } else {
-        held_under.into_iter().try_fold(u64::MAX, |least, one| one.map(|position| least.min(position)))
+        held_under
+            .into_iter()
+            .try_fold(u64::MAX, |least, one| one.map(|position| least.min(position)))
     };
     AppReading {
         state: state_of(&latest),

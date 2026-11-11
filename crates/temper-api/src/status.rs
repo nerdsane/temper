@@ -294,7 +294,10 @@ fn app_fields(app: &ListedApp, reading: &AppReading) -> Vec<(&'static str, Strin
         .map(|one| written(&[("actor", quoted(&one.actor)), ("reason", quoted(one.why.word()))]));
     fields.push(("failed_actors", list_of(failed)));
     fields.push(("bundle", or_null(reading.bundle.as_deref(), quoted)));
-    fields.push(("adopted_through", or_null(reading.adopted_through, |position| position.to_string())));
+    fields.push((
+        "adopted_through",
+        or_null(reading.adopted_through, |position| position.to_string()),
+    ));
     fields.push(("next_due_ms", or_null(reading.next_due_ms, |ms| ms.to_string())));
     fields.push(("nodes", list_of(reading.holders.iter().map(node_written))));
     fields

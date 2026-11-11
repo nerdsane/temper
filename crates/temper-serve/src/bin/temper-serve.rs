@@ -521,7 +521,11 @@ impl StatusHearing {
             if from < kept_from {
                 return;
             }
-            if heard.lately.iter().any(|(at, one)| *at >= from && moved(&one.as_heard())) {
+            if heard
+                .lately
+                .iter()
+                .any(|(at, one)| *at >= from && moved(&one.as_heard()))
+            {
                 return;
             }
             from = heard.next;
@@ -732,7 +736,11 @@ impl ShellsNode for Shell {
             .into_iter()
             .map(|held| placed(held.actor, held.epoch, (held.serving, held.in_its_hook), None))
             .collect();
-        let actors = self.starts.lock().unwrap_or_else(PoisonError::into_inner).actor_reports(placed);
+        let actors = self
+            .starts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .actor_reports(placed);
         // One node knows only itself: the node transport carries no status between nodes yet (docs/NOT-WIRED.md).
         Some(vec![NodeReport {
             node: self.node_number,
