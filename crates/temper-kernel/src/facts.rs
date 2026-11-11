@@ -19,14 +19,15 @@ use alloc::vec::Vec;
 
 use temper_ir::errors::InputError;
 use temper_ir::hash::Hash;
+use temper_ir::kinds::policy::AppChange;
 use temper_ir::limits::IDEMPOTENCY_KEY;
 use temper_ir::scope::{AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 
 use crate::control::{
-    ADMITTED, APPROVER, ASKED_MOVE, ASKED_OF, ASKED_READ, BUNDLE, CLASS, EXPIRY, GRANT, GROUP, HOLDER, HOLDER_EPOCH,
-    KEY_FOR_DESTINATION, KEY_OF_MODULE, MAKER, OWNERSHIP, PARENT, PENDING_DECISION, PERSON, POINTER, PROPOSAL,
-    REFUSED_WHY, ROLE, SCOPE, TAKEN, USES,
+    ADMITTED, APPROVER, ASKED_MOVE, ASKED_OF, ASKED_READ, BUNDLE, CLASS, DECIDED, EXPIRY, GRANT, GROUP, HOLDER,
+    HOLDER_EPOCH, KEY_FOR_DESTINATION, KEY_OF_MODULE, MAKER, OWNERSHIP, PARENT, PENDING_DECISION, PERSON, POINTER,
+    PROPOSAL, REFUSED_WHY, ROLE, SCOPE, TAKEN, USES, WHAT,
 };
 use crate::keys::bytes_of_hex;
 use crate::outside::OutsideChange;
@@ -502,6 +503,11 @@ pub(crate) enum Fact {
         at: u64,
         person: OpaqueId,
     },
+    /// A change of the app its control actor's log decided at this position, which the tenant's log makes (C1).
+    Decided {
+        at: u64,
+        change: AppChange,
+    },
 }
 
 /// One of the kernel's own words for what its own logs hold, as a name. No app declares anything on these logs, and no
@@ -639,6 +645,11 @@ impl Fact {
                 MAKER,
                 id_of_position(*at)?,
                 fields_of([(PERSON, Value::User(person.clone()))])?,
+            ),
+            Self::Decided { at, change } => (
+                DECIDED,
+                id_of_position(*at)?,
+                fields_of([(WHAT, Value::Text(change.name().as_str().into()))])?,
             ),
         };
         Ok((word_of(kind)?, id, fields))
