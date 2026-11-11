@@ -225,9 +225,10 @@ fn record_from(fields: &SortedMap<Name, Type>, json: &Json, depth: DepthLeft) ->
             return Err(JsonRefusal::Repeated);
         }
     }
-    for (name, field_type) in fields.iter() {
+    for (name, ty) in fields.iter() {
         if !made.contains_key(name) {
-            made.insert(name.clone(), field_type.left_out_value().ok_or_else(|| JsonRefusal::MissingKey(name.clone()))?);
+            let none = ty.left_out_value().ok_or(JsonRefusal::MissingKey(name.clone()))?;
+            made.insert(name.clone(), none);
         }
     }
     Ok(Value::Record(SortedMap::of_within(made, &below)))
@@ -326,7 +327,7 @@ pub fn held_by_option(ty: &Type) -> Option<&Type> {
     ty.left_out_value()?;
     let mut held = None;
     if let Type::Sum(variants) = ty {
-        held = variants.iter().find_map(|(name, payload)| payload.as_ref().filter(|_| name.as_str() == "Some"));
+        held = variants.get(&Name::of_the_library("Some")).and_then(Option::as_ref);
     }
     held
 }
