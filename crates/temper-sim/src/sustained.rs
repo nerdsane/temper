@@ -61,15 +61,27 @@ impl<M: MakesMachine> Sim<M> {
         let first = on[self.fault.choose(on.len())];
         let mut left: Vec<u64> = nodes.iter().copied().filter(|n| *n != first).collect();
         let mut side = BTreeSet::from([first]);
-        for _ in 0..self.fault.choose(nodes.len().saturating_sub(1).max(1)) {
-            side.insert(left.remove(self.fault.choose(left.len())));
-        }
-        // Every kind in turn, in the seed's order, so that a run with few partitions does not miss one.
-        if self.cut_shapes_left.is_empty() {
-            self.cut_shapes_left.clone_from(&self.options.cut_shapes);
-        }
-        let at = self.fault.choose(self.cut_shapes_left.len());
-        let (peers, from_bucket) = match self.cut_shapes_left.remove(at) {
+        let shape = if self.options.bucket_cuts_take_a_minority {
+            // The shape first, since a side that loses the bucket is a minority of the nodes (the lead's ruling, 11
+            // November): at most half of the others join it. A cut between peers alone, or of every node from the
+            // bucket, takes its side as before.
+            let shape = self.next_cut_shape();
+            let others = nodes.len().saturating_sub(1);
+            let widest = match shape {
+                CutShape::PeersAndBucket | CutShape::SideFromBucket => others / 2,
+                CutShape::Peers | CutShape::AllFromBucket => others,
+            };
+            for _ in 0..self.fault.choose(widest.max(1)) {
+                side.insert(left.remove(self.fault.choose(left.len())));
+            }
+            shape
+        } else {
+            for _ in 0..self.fault.choose(nodes.len().saturating_sub(1).max(1)) {
+                side.insert(left.remove(self.fault.choose(left.len())));
+            }
+            self.next_cut_shape()
+        };
+        let (peers, from_bucket) = match shape {
             CutShape::Peers => (true, BTreeSet::new()),
             CutShape::PeersAndBucket => (true, side.clone()),
             CutShape::SideFromBucket => (false, side.clone()),
@@ -102,6 +114,16 @@ impl<M: MakesMachine> Sim<M> {
         self.trace.absorb(&cut);
         self.watch_cut_began(&cut.side, cut.peers, &cut.from_bucket, cut.until_ms);
         self.partition = Some(cut);
+    }
+
+    /// The next kind of partition: every kind in turn, in the seed's order, so that a run with few partitions does not
+    /// miss one.
+    fn next_cut_shape(&mut self) -> CutShape {
+        if self.cut_shapes_left.is_empty() {
+            self.cut_shapes_left.clone_from(&self.options.cut_shapes);
+        }
+        let at = self.fault.choose(self.cut_shapes_left.len());
+        self.cut_shapes_left.remove(at)
     }
 
     fn heal(&mut self) {
