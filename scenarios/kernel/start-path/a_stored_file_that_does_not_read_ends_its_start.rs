@@ -3,17 +3,27 @@
 //!
 //! Why a start failed comes from what the runtime gives by type, and never from its words (C-05). A record's stored
 //! files rot, so no restore of it can read them: its start ends as a corrupt record, the seed's faults say nothing else
-//! of it, and the record beside it serves.
+//! of it, and the record beside it serves. A hook's error that only reads like a store's, which may hold a word its app
+//! chose, says nothing of a store, and is a recovery that failed.
 use super::starting::{Heard, NODES, Orders, PAST_ANY_LEASE_MS, Run, on_the_seam, read_of, scripted};
 use crate::Ending;
 use temper_kernel::outcome::ReadOutcome;
-use temper_kernel::start::{StartFailure, StartStatus};
+use temper_kernel::start::{Holding, NodeStarts, OperatorConfig, StartFailure, StartStatus};
 use temper_sim::{Failure, Schedule};
 
 type Script = Run<Orders>;
 
 const ROTTED: &str = "rotted";
 const BESIDE: &str = "beside-it";
+/// A hook's errors that only read like what a store says: an app's own word in a timer's name, and each of the words a
+/// file system, SQLite and the runtime have for what stops a store.
+const ONLY_READS_LIKE_ONE: [&str; 5] = [
+    "fully_paid is due at a time no seam takes",
+    "No space left on device (os error 28)",
+    "database or disk is full",
+    "disk I/O error",
+    "a stored file does not read: it holds a different file",
+];
 
 fn script(run: &mut Script) -> Result<(), Failure> {
     run.committed(NODES[0], ROTTED, "Open")?;
@@ -52,6 +62,17 @@ fn script(run: &mut Script) -> Result<(), Failure> {
         ));
     }
 
+    let mut starts = NodeStarts::booted_on(&OperatorConfig::default());
+    for (epoch, said) in (1..).zip(ONLY_READS_LIKE_ONE) {
+        starts.hook_failed(ROTTED, epoch, said);
+        let status = starts.status(ROTTED, Holding::NotHeld);
+        let failed = StartStatus::Failed {
+            why: StartFailure::RecoveryFailed,
+        };
+        if status != failed {
+            return run.fail(format!("a hook that ended with {said:?} stands as {status:?}"));
+        }
+    }
     Ok(())
 }
 

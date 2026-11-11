@@ -24,7 +24,7 @@ use temper_policy::machine_for;
 use temper_sim::{Options, Schedule};
 
 use super::judge::{Asked, Ends, run_moves, shuffled};
-use super::twins::{a_move, name, opening, record_type, request_of, statement};
+use super::twins::{a_move, actor_of, name, opening, record_type, request_of, statement};
 use crate::Ending;
 
 const DESK: &str = "Desk";
@@ -166,7 +166,7 @@ fn agent(called: &str, of: &str) -> Principal {
 
 fn asked(action: &str, who: &Principal, ends: Ends) -> Asked {
     Asked {
-        actor: RECORD.to_owned(),
+        actor: actor_of((DESK, RECORD)),
         request: request_of(RECORD, action, who, vec![]),
         ends,
     }

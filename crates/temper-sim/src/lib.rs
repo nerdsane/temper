@@ -2366,13 +2366,26 @@ impl<M: MakesMachine> Sim<M> {
         Ok(())
     }
 
-    /// Take seeded steps that move work along, with no faults and no time passing, as far as
-    /// `allowed` lets them, or until `until` holds. Returns whether it does.
+    /// Take seeded steps that move work along, with no time passing, as far as `allowed` lets them, or until `until`
+    /// holds, and while the run's faults are on the seed's faults drawn between them as a wait draws them (C-09: faults
+    /// stay on through what a scenario drives). A fault drawn may go for any node: what `allowed` holds back is work, not
+    /// what can happen to it. Returns whether `until` holds.
     pub fn drive(
         &mut self,
         scenario: &mut impl Scenario,
         allowed: impl Fn(&Step) -> bool,
         until: impl Fn(&World<'_>) -> bool,
+    ) -> Result<bool, Failure> {
+        self.drive_drawing(scenario, allowed, until, true)
+    }
+    /// [`Self::drive`], drawing the seed's faults between its steps or not. Only a fault's own mechanics drives with
+    /// none, as a creeping clock does, so that no fault is drawn inside the one being carried out.
+    fn drive_drawing(
+        &mut self,
+        scenario: &mut impl Scenario,
+        allowed: impl Fn(&Step) -> bool,
+        until: impl Fn(&World<'_>) -> bool,
+        draws: bool,
     ) -> Result<bool, Failure> {
         for _ in 0..DRIVE_STEPS {
             if until(&self.world()) {
@@ -2385,6 +2398,9 @@ impl<M: MakesMachine> Sim<M> {
             }
             let step = steps[self.pick.choose(steps.len())].clone();
             self.take(step, scenario)?;
+            if draws {
+                self.a_fault_while_waiting(scenario)?;
+            }
         }
         Err(self.failure(format!("a drive was still going after {DRIVE_STEPS} steps")))
     }
@@ -2418,7 +2434,10 @@ impl<M: MakesMachine> Sim<M> {
                 .copied()
                 .filter(|node| self.cluster.next_wakeup_ms(*node).is_some_and(|wait| wait <= by))
                 .collect();
+            // A tick of time is a move of the run as any step is, so a fault may come with it, a tick with no work to
+            // do included.
             self.take(Step::Advance(by), scenario)?;
+            self.a_fault_while_waiting(scenario)?;
             self.work_of_a_tick(scenario, mine)?;
             for node in nodes {
                 if self.cluster.booted(*node)
@@ -2426,6 +2445,7 @@ impl<M: MakesMachine> Sim<M> {
                     && (waking.contains(node) || self.cluster.next_wakeup_ms(*node) == Some(0))
                 {
                     self.take(Step::Timer(*node), scenario)?;
+                    self.a_fault_while_waiting(scenario)?;
                     self.work_of_a_tick(scenario, mine)?;
                 }
             }
@@ -2449,6 +2469,7 @@ impl<M: MakesMachine> Sim<M> {
             let by = left.min(tick_ms);
             left -= by;
             self.take(Step::Advance(by), scenario)?;
+            self.a_fault_while_waiting(scenario)?;
             self.work_at_the_stores_pace(scenario)?;
             for node in nodes {
                 if self.cluster.booted(*node)
@@ -2456,6 +2477,7 @@ impl<M: MakesMachine> Sim<M> {
                     && self.cluster.next_wakeup_ms(*node) == Some(0)
                 {
                     self.take(Step::Timer(*node), scenario)?;
+                    self.a_fault_while_waiting(scenario)?;
                     self.work_at_the_stores_pace(scenario)?;
                 }
             }
@@ -3556,7 +3578,8 @@ impl<M: MakesMachine> Sim<M> {
                     self.take(Step::Timer(up), scenario)?;
                 }
             }
-            self.drive(scenario, leases_only, |_| false)?;
+            // The creep is a fault being carried out: no other is drawn inside it.
+            self.drive_drawing(scenario, leases_only, |_| false, false)?;
             if self.up().contains(&node) {
                 self.take(Step::ClockAhead(node, creeps * lease / 3), scenario)?;
             }

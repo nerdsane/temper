@@ -28,7 +28,10 @@ bucket=with-rules-$$
     printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
         "$access" "$secret" >"$base/secrets/s3.json"
     printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$base/secrets/curl.conf")
-s3port=$((20000 + RANDOM % 20000))
+# The bucket's port and the node's, below the ephemeral range, free, and not the same (free-ports.py beside this). The
+# node's messaging takes a port of the kernel's choosing (:0).
+read -r s3port port < <(python3 -I "$root/tools/first-run/free-ports.py" 1 1)
+[ -n "${port:-}" ] || { echo "with-rules: no ports here are free"; exit 2; }
 docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$s3port:8333" -v "$base/bucket:/data" \
     -v "$base/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
     -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null || { echo "the bucket did not start"; exit 2; }
@@ -54,7 +57,6 @@ $token sign "$keys/operator.pem" k1 "$operator" platform operator >"$keys/platfo
 $token sign "$keys/site.pem" k1 "$site" records subject-ann >"$keys/ann.token"
 umask 022
 
-port=$((40000 + RANDOM % 20000)) url=
 url=http://127.0.0.1:$port
 pid=
 start_node() {
