@@ -226,7 +226,12 @@ fn may_ask_again(is: Is, ended: Option<&Event>) -> bool {
 /// node round that does.
 fn next_node(world: &World<'_>, tried: Option<u64>) -> Option<u64> {
     let nodes = world.nodes();
-    let taking = || nodes.iter().filter(|node| node.admitting()).map(NodeView::id);
+    let taking = || {
+        nodes
+            .iter()
+            .filter(|node| node.admitting() && !node.stalled())
+            .map(NodeView::id)
+    };
     match tried {
         None => taking().next(),
         Some(tried) => taking().filter(|node| *node > tried).min().or_else(|| taking().min()),

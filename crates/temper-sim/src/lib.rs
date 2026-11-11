@@ -856,6 +856,7 @@ pub type Rows = Result<Option<Vec<Row>>, String>;
 trait Peek {
     fn booted(&self, node: u64) -> bool;
     fn up(&self, node: u64) -> bool;
+    fn paused(&self, node: u64) -> bool;
     fn can_serve(&self, node: u64) -> bool;
     fn engine(&self, node: u64) -> Option<&Engine>;
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows;
@@ -886,6 +887,9 @@ impl<A: SimActor> Peek for Cluster<A> {
     }
     fn can_serve(&self, node: u64) -> bool {
         Self::can_serve(self, node)
+    }
+    fn paused(&self, node: u64) -> bool {
+        Self::paused(self, node)
     }
     fn engine(&self, node: u64) -> Option<&Engine> {
         Self::engine(self, node)
@@ -947,6 +951,11 @@ impl NodeView<'_> {
     #[must_use]
     pub fn admitting(&self) -> bool {
         self.cluster.engine(self.id).is_some_and(|e| e.execution().admitting())
+    }
+    /// This node's process is stalled, as a caller can tell from its silence: what it is sent waits until it runs again.
+    #[must_use]
+    pub fn stalled(&self) -> bool {
+        self.cluster.paused(self.id)
     }
     /// The actors this node has a place for.
     #[must_use]
