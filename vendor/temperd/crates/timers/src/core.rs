@@ -678,16 +678,9 @@ impl Timers {
         }
     }
     fn wake_arrived(&mut self, now: Now, actor: String, entry: String) {
+        // An actor not loaded here is not this node's to wake: its sender looks it up again.
         let Some(a) = self.actors.get(&actor) else {
-            self.reached.hit(Probe::WakeLoaded);
-            let waiting = self.waiting_wakes.entry(actor.clone()).or_default();
-            if !waiting.is_empty() {
-                self.reached.hit(Probe::WakeJoinedWaiting);
-            }
-            if !waiting.contains(&entry) {
-                waiting.push(entry);
-            }
-            self.out.push(Effect::Load(actor));
+            self.out.push(Effect::WakeDropped(actor));
             return;
         };
         let is_current = a

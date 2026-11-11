@@ -282,8 +282,9 @@ impl Ownership {
         // Move the ready prefix into this specific GET. A later read can see the
         // same TXID but cannot join this batch while its GET is in flight.
         let mut batch = Vec::new();
+        // A reply bound to the file after the stored one goes with it: that file is on its way.
         while let Some(&(reply, txid)) = a.waiting.front()
-            && txid <= durable
+            && txid <= durable + 1
         {
             a.waiting.pop_front();
             batch.push(reply);

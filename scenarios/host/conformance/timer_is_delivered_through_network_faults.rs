@@ -4,8 +4,8 @@
 //!
 //! A wake crosses the network, so the network's faults reach it: frames lost, late, repeated and out of
 //! order, a split, and a live holder replaced. Each node sets a timer on an actor of its own, each actor
-//! unloads, nothing else asks for it, and every timer must run. A scanner whose clock has crept ahead can
-//! take every actor over with no wake leaving it, so this runs two seeds and asks one wake of the pair.
+//! unloads, nothing else asks for it, and every timer must run, with a wake crossing the network, or this
+//! says nothing. It runs this seed and the next, and holds each to all of that.
 use super::wake_scripted::{JobsDueIn, RAN, committed, runs_of, setting};
 use crate::Ending;
 use crate::workload::folded;
@@ -79,7 +79,6 @@ fn scripted(seed: u64, checks: &mut Delivered) -> Result<Sim<Jobs>, Failure> {
 
 pub fn run(seed: u64) -> Ending {
     let mut hashes = vec![];
-    let mut wakes = 0;
     for seed in [seed, seed + 1] {
         let mut checks = Delivered::default();
         let sim = match scripted(seed, &mut checks) {
@@ -108,10 +107,12 @@ pub fn run(seed: u64) -> Ending {
         if checks.unloaded.is_empty() {
             return Ending::failed(folded(&hashes), "no actor unloaded before its timer: nothing tested");
         }
-        wakes += checks.wakes;
-    }
-    if wakes == 0 {
-        return Ending::failed(folded(&hashes), "no wake crossed the network: nothing tested");
+        if checks.wakes == 0 {
+            return Ending::failed(
+                folded(&hashes),
+                format!("no wake crossed the network on seed {seed}: nothing tested"),
+            );
+        }
     }
     Ending::passed(folded(&hashes))
 }

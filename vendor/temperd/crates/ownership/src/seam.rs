@@ -238,7 +238,6 @@ impl Ownership {
     fn revoke_write(&mut self, now: Now, node: u64, lease: Lease, etag: String, tries: u8) {
         let record = Lease {
             revoked: true,
-            expires_ms: 0,
             ..lease
         };
         self.send(
