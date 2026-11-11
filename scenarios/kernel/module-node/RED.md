@@ -31,3 +31,9 @@ scenario=every_call_is_a_fresh_instance_on_any_node seed=0 commit=38b2a74af92af6
 scenario=an_answer_is_stored_and_no_restart_runs_it_again seed=0 commit=38b2a74af92af6664bdee09868fb2d7166de5e59 assertion=transition 138: t00000000000000000000000000000005-a00000000000000000000000000000015-w3 at 0 names 1 module calls and stores 0 keys
 scenario=a_call_cut_off_runs_again_and_ends_once seed=0 commit=38b2a74af92af6664bdee09868fb2d7166de5e59 assertion=transition 138: t00000000000000000000000000000005-a00000000000000000000000000000015-w3 at 0 names 1 module calls and stores 0 keys
 scenario=a_refused_artefact_stops_its_app_alone seed=0 commit=38b2a74af92af6664bdee09868fb2d7166de5e59 assertion=transition 1685: t00000000000000000000000000000005-a00000000000000000000000000000015-sound at 0 names 1 module calls and stores 0 keys
+
+## The world's own caller, before the scenarios' one client
+
+The world's own caller (Sesh, decision 164 (h); FOR-SESH-SHORT 46). `ask_with` and `read_through` sent to the first node up and let 60 s pass with no fault drawn (`Sim::pass`). They sent again up to four times on any end but an answer. At main 68b46d719, before the folder moved onto the scenarios' one client, every scenario here ran at seeds 0 to 19 on a build workspace through `ws-run`, and none failed. So main shows no red of this caller to record here; what the move changed is below, with the runs after it.
+
+The move below takes only the world's asks onto the one client. Its own waits stay on `Sim::pass`, and so do their rows in checks/dst-guards/fault-free.txt. Stepping them under the seed's schedule is held for Sesh, on its review (held-for-sesh.md, 11 Nov, about 4:54 am: `land/dstp-B1-module-node` @ 9565c2e37). So is the ledger reading a holder's log at `Released`, which the stepped waits needed.
