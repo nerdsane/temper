@@ -1,14 +1,23 @@
-//! The HTTP front of a node, as temper-serve runs production's API (temper_api::Api): a caller's request goes in, each
-//! ask the route makes of an actor goes through the one client at a node's door, the install gate runs on the bytes it
-//! is given as the program runs it, and the answer comes out. Nothing of the route is the suite's.
-use temper_api::{Api, ApiAnswer, ApiRequest, Turn};
-use temper_check::gate::verdict_on;
-use temper_kernel::outcome::CallEnded;
-use temper_kernel::seal::{KeyMaterial, Nonce};
-use temper_sim::{Event, Failure, Request, Schedule};
+//! The HTTP front of a node, as temper-serve runs production's API: production's own shell loop
+//! (`temper_api::shell::answer`) on one node, its asks through that node's door by the one client, once each, as a
+//! node's shell asks, and the verdicts it reads those admission writes of the bundle it is given. Nothing of the route
+//! or of the shell's loop is the suite's.
+use std::cell::RefCell;
 
-use super::storm::Run;
-use crate::client::{self, To};
+use temper_api::shell::{self, AskEnded, ShellsNode};
+use temper_api::{Admitting, Api, ApiAnswer, ApiRequest};
+use temper_check::gate::verdict_on;
+use temper_ir::verdict_record::VerdictRecord;
+use temper_kernel::outcome::CallEnded;
+use temper_kernel::outside::Journaled;
+use temper_kernel::seal::{KeyMaterial, Nonce};
+use temper_sim::{Event, Failure, Schedule};
+
+use super::invariant::Heard;
+use super::storm::{Judge, Run};
+use temper_kernel::platform::PlatformMachine;
+use temper_sim::Sim;
+use crate::client::{self, Ask, Asks, To, Way};
 
 /// The routes, as one cluster's program runs them, with the cluster's root key the seed draws.
 pub struct Front {
@@ -39,32 +48,114 @@ impl Front {
     }
 }
 
-/// One request through the front, to its answer: each ask its route makes goes by the one client, after the wait the
-/// route names, under the seed's faults.
-pub fn http(run: &mut Run, request: &ApiRequest) -> Result<ApiAnswer, Failure> {
-    let nonce = run.front.nonce();
-    let mut turn = run.front.api.begin(request, run.now_ms(), &nonce);
-    loop {
-        turn = match turn {
-            Turn::Done(answer) => return Ok(answer),
-            Turn::Admit(asked) => {
-                let verdict = verdict_on(&asked.bundle, Vec::new());
-                run.front.api.admitted(asked, Some(&verdict), run.now_ms())
-            }
-            Turn::Ask(asking) => {
-                client::wait(&mut run.sim, &mut run.judge, asking.wait_ms)?;
-                let asked = Request {
-                    actor: asking.actor.clone(),
-                    body: asking.body.clone(),
-                };
-                let ended = run.ask(To::Any, &asked)?.ended;
-                let ended = ended
-                    .as_ref()
-                    .and_then(Event::call_ended)
-                    .map_or(CallEnded::MayHaveRun, |(_, ended)| ended);
-                run.front.api.heard(asking, ended, run.now_ms())
+/// One node's shell, answering one request: what it meets of its node is the simulated node's.
+struct OnNode<'r> {
+    sim: RefCell<&'r mut Sim<PlatformMachine>>,
+    judge: RefCell<&'r mut Judge>,
+    node: u64,
+    nonce: Nonce,
+    /// What the simulator stopped on, for after the shell's loop.
+    stopped: RefCell<Option<Failure>>,
+}
+
+impl OnNode<'_> {
+    /// One ask, once, by this way in, recorded as every ask the one client makes is.
+    fn once(&self, way: Way, actor: &str, body: &[u8]) -> AskEnded {
+        if self.stopped.borrow().is_some() {
+            return AskEnded::MayHaveRun;
+        }
+        let mut sim = self.sim.borrow_mut();
+        let mut judge = self.judge.borrow_mut();
+        let is = Asks::of(body);
+        if !judge.actors.iter().any(|one| one == actor) {
+            judge.actors.push(actor.to_owned());
+        }
+        judge.asking = Some(Heard {
+            actor: actor.to_owned(),
+            body: body.to_vec(),
+            is,
+            to: To::Prefer(self.node),
+            ended: None,
+        });
+        let ask = Ask { way, is, actor, body };
+        let asked = client::ask_once(&mut **sim, &mut **judge, self.node, ask);
+        let mut heard = judge.asking.take();
+        let ended = match asked {
+            Ok(asked) => asked.ended,
+            Err(failure) => {
+                *self.stopped.borrow_mut() = Some(failure);
+                None
             }
         };
+        if let Some(heard) = heard.as_mut() {
+            heard.ended.clone_from(&ended);
+        }
+        judge.heard.extend(heard);
+        match ended.as_ref().and_then(Event::call_ended).map(|(_, ended)| ended) {
+            Some(CallEnded::Replied(reply)) => AskEnded::Replied(reply.to_vec()),
+            Some(CallEnded::HandlerFailed) => AskEnded::HandlerFailed,
+            Some(CallEnded::NeverRan) => AskEnded::NeverRan,
+            Some(CallEnded::MayHaveRun) | None => AskEnded::MayHaveRun,
+        }
+    }
+}
+
+impl ShellsNode for OnNode<'_> {
+    fn now_ms(&self) -> u64 {
+        let sim = self.sim.borrow();
+        let world = sim.world();
+        let nodes = world.nodes();
+        let own = nodes.iter().find(|view| view.id() == self.node);
+        own.and_then(temper_sim::NodeView::wall_ms)
+            .unwrap_or_else(|| world.elapsed_ms())
+    }
+    fn nonce(&self) -> Nonce {
+        self.nonce
+    }
+    fn wait_ms(&self, ms: u64) {
+        if self.stopped.borrow().is_some() {
+            return;
+        }
+        let mut sim = self.sim.borrow_mut();
+        let mut judge = self.judge.borrow_mut();
+        if let Err(failure) = client::wait(&mut **sim, &mut **judge, ms) {
+            *self.stopped.borrow_mut() = Some(failure);
+        }
+    }
+    fn ask(&self, actor: &str, body: &[u8]) -> AskEnded {
+        self.once(Way::Door, actor, body)
+    }
+    fn ask_the_log(&self, log: &str, body: &[u8]) -> AskEnded {
+        self.once(Way::Shell, log, body)
+    }
+    fn keeps_a_vault(&self) -> bool {
+        false
+    }
+    fn carry_out(&self, _change: Journaled, _value: &[u8]) -> bool {
+        false
+    }
+    fn verdicts_of(&self, asked: &Admitting, _hash: &str) -> Option<Vec<VerdictRecord>> {
+        // What admission writes of a bundle: the gate's verdict on its own bytes, with no tool named.
+        Some(vec![verdict_on(&asked.bundle, Vec::new())])
+    }
+    fn say(&self, _said: &str) {}
+    fn heard_a_move(&self, _actor: &str, _ended: CallEnded<'_>) {}
+}
+
+/// One request at this node's front, to its answer, by production's shell loop.
+pub fn http(run: &mut Run, node: u64, request: &ApiRequest) -> Result<ApiAnswer, Failure> {
+    let nonce = run.front.nonce();
+    let on = OnNode {
+        sim: RefCell::new(&mut run.sim),
+        judge: RefCell::new(&mut run.judge),
+        node,
+        nonce,
+        stopped: RefCell::new(None),
+    };
+    let answer = shell::answer(&run.front.api, &on, request);
+    match on.stopped.into_inner() {
+        Some(failure) => Err(failure),
+        None => Ok(answer),
     }
 }
 
@@ -87,6 +178,12 @@ pub fn post(path: &str, key: &str, credential: Option<&str>, body: &str) -> ApiR
 #[must_use]
 pub fn goes_through(answer: &ApiAnswer) -> bool {
     (200..300).contains(&answer.status)
+}
+
+/// That an answer is a refusal, which no fault explains: a well-formed request refused.
+#[must_use]
+pub fn refused(answer: &ApiAnswer) -> bool {
+    (400..500).contains(&answer.status)
 }
 
 /// The text an answer's JSON holds under this key.

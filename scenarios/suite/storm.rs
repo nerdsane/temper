@@ -18,9 +18,7 @@ use super::invariant::{self, Heard, Invariant, Observed};
 use crate::Ending;
 use crate::client::{self, Ask, Asked, Asks, To, Way};
 use temper_ir::kinds::principal::CallerKind;
-use temper_ir::kinds::principal::Principal;
-use temper_ir::values::{OpaqueId, Value};
-use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformRequest, field};
+use temper_kernel::start::{ConfiguredIssuer, OperatorConfig};
 
 /// How many nodes a seed's cluster has, each as likely: a storm draw.
 const NODES: [u64; 3] = [3, 4, 5];
@@ -212,9 +210,18 @@ impl Run {
             held.push((tenant.counter.control(), counter.bundle.clone()));
             held.push((tenant.relay.control(), relay.bundle.clone()));
         }
+        // Every node is configured with the platform's issuer, and its own start records it (S-CLUSTER-02).
+        let platform = Issuer::drawn(seed, "https://operator.example/", 1);
+        let operator = OperatorConfig {
+            platform_issuer: Some(ConfiguredIssuer {
+                issuer: platform.name.clone(),
+                keys: platform.keys_value(),
+            }),
+        };
         let options = Options {
             nodes: swarm.nodes.clone(),
             apps: held,
+            operator,
             ..Options::default()
         };
         let mut judge = Judge {
@@ -230,7 +237,7 @@ impl Run {
             sim,
             judge,
             front: Front::of(seed),
-            platform: Issuer::drawn(seed, "https://operator.example/", 1),
+            platform,
             made: vec![],
             draw: Schedule::stream(seed, "suite storm steps"),
             asked: 0,
@@ -248,37 +255,14 @@ impl Run {
         self.sim.world().elapsed_ms()
     }
 
-    /// The cluster's first start records the platform's issuer on the cluster's log, as the platform, and the platform
-    /// makes each of the storm's tenants through the front, under the seed's faults. What a fault keeps from being made
-    /// is not made, and the storm goes on with what was.
+    /// The platform makes each of the storm's tenants through a node's front, under the seed's faults; then it binds each
+    /// tenant's issuer, and one of that tenant's people makes each of the storm's apps in it. What a fault keeps from
+    /// being made is not made, and the storm goes on with what was; a well-formed request refused ends the run.
     fn found(&mut self) -> Result<(), Failure> {
-        self.asked = self.asked.saturating_add(1);
-        let recorded = PlatformRequest {
-            key: self.asked,
-            action: PlatformAction::RecordPlatformIssuer,
-            input: vec![
-                (
-                    field::ISSUER.to_owned(),
-                    Value::Text(self.platform.name.as_str().into()),
-                ),
-                (field::KEYS.to_owned(), self.platform.keys_value()),
-            ],
-            principal: Principal::verified(CallerKind::Platform, OpaqueId::new("platform".to_owned()), None),
-            verified_under: None,
-        };
-        let Ok(body) = recorded.to_bytes() else {
-            return Ok(());
-        };
-        let asked = Request {
-            actor: CLUSTER_LOG.to_owned(),
-            body,
-        };
-        self.ask(To::Any, &asked)?;
         for _ in 0..self.swarm.tenants.len() {
-            self.asked = self.asked.saturating_add(1);
             let credential = self.platform.signed(&Claims::of("platform", "operator", self.now_ms()));
-            let request = front::post("/tenants", &format!("storm-{}", self.asked), Some(&credential), "{}");
-            let answer = front::http(self, &request)?;
+            let key = self.a_key();
+            let answer = self.at_a_door(&front::post("/tenants", &key, Some(&credential), "{}"))?;
             if let (true, Some(tenant), Some(log)) = (
                 front::goes_through(&answer),
                 front::said(&answer, "tenant"),
@@ -299,8 +283,8 @@ impl Run {
         Ok(())
     }
 
-    /// The platform binds a tenant's issuer to it, and one of its people makes each of the storm's apps in it, through the
-    /// front, under the seed's faults. What a fault keeps from being made is not made.
+    /// The platform binds a tenant's issuer to it, and one of its people makes each of the storm's apps in it, through a
+    /// node's front, under the seed's faults.
     fn make_its_apps(&mut self, at: usize) -> Result<(), Failure> {
         let Some(made) = self.made.get(at).cloned() else {
             return Ok(());
@@ -308,8 +292,8 @@ impl Run {
         let credential = self.platform.signed(&Claims::of("platform", "operator", self.now_ms()));
         let key = self.a_key();
         let path = format!("/tenants/{}/issuers", made.tenant);
-        let bound = front::http(self, &front::post(&path, &key, Some(&credential), &made.issuer.binding(AUDIENCE)))?;
-        if !front::goes_through(&bound) {
+        let binding = front::post(&path, &key, Some(&credential), &made.issuer.binding(AUDIENCE));
+        if !front::goes_through(&self.at_a_door(&binding)?) {
             return Ok(());
         }
         for readable in APP_NAMES {
@@ -318,7 +302,7 @@ impl Run {
                 .signed(&Claims::of(AUDIENCE, &format!("person-of-{}", made.tenant), self.now_ms()));
             let key = self.a_key();
             let body = format!(r#"{{"readable_name":"{readable}"}}"#);
-            let answer = front::http(self, &front::post("/apps", &key, Some(&person), &body))?;
+            let answer = self.at_a_door(&front::post("/apps", &key, Some(&person), &body))?;
             if let (true, Some(app)) = (front::goes_through(&answer), front::said(&answer, "app"))
                 && let Some(made) = self.made.get_mut(at)
             {
@@ -326,6 +310,42 @@ impl Run {
             }
         }
         Ok(())
+    }
+
+    /// One request at the front of a node that takes work, by production's shell loop: one refused ends the run, since
+    /// the storm's own requests are well formed and no fault makes one wrong.
+    fn at_a_door(&mut self, request: &temper_api::ApiRequest) -> Result<temper_api::ApiAnswer, Failure> {
+        let taking = {
+            let world = self.sim.world();
+            let nodes = world.nodes();
+            nodes
+                .iter()
+                .find(|node| node.admitting() && !node.stalled())
+                .map(temper_sim::NodeView::id)
+        };
+        let node = taking.or_else(|| self.swarm.nodes.first().copied()).unwrap_or(1);
+        let answer = front::http(self, node, request)?;
+        if front::refused(&answer) {
+            return Err(self.failed(format!(
+                "{} {} was refused: {} {}",
+                request.method,
+                request.path,
+                answer.status,
+                String::from_utf8_lossy(&answer.body)
+            )));
+        }
+        Ok(answer)
+    }
+
+    /// The run stops here, on this.
+    fn failed(&self, message: String) -> Failure {
+        let world = self.sim.world();
+        Failure {
+            seed: self.swarm.seed,
+            transition: world.transition(),
+            message,
+            trace: self.sim.trace_hash(),
+        }
     }
 
     /// A caller's key of its own.

@@ -147,6 +147,31 @@ pub fn ask_to<M: MakesMachine, S: Scenario>(
     Ok(asked)
 }
 
+/// One try at this node, waited on for as long as a node promises its caller to hear how an ask ended, as a node's
+/// shell asks an actor once through its door (`temper_api::shell`: "each ask is asked once", the API and the caller past
+/// it deciding what comes of an ask that ended without a reply). The seed's schedule runs meanwhile, faults and all.
+pub fn ask_once<M: MakesMachine, S: Scenario>(
+    sim: &mut Sim<M>,
+    checks: &mut S,
+    node: u64,
+    ask: Ask<'_>,
+) -> Result<Asked, Failure> {
+    let heard_by = sim
+        .world()
+        .elapsed_ms()
+        .saturating_add(ASK_WITHIN_MS)
+        .saturating_add(ASK_HEAR_ITS_END_MS);
+    let mut hearing = Hearing {
+        checks,
+        actor: ask.actor,
+        awaited: ask.body,
+        ended: None,
+    };
+    send(sim, &mut hearing, node, &ask)?;
+    run_until(sim, &mut hearing, heard_by, |_, hearing| hearing.ended.is_some())?;
+    Ok(Asked { ended: hearing.ended })
+}
+
 /// A caller waits this long before it asks, as temper-serve's shell waits out a turn's `Asking::wait_ms`, or as a caller
 /// lets time pass before it sends again: the seed's schedule runs meanwhile, faults and all, as it does while a client
 /// waits for an answer. A schedule with nothing more to do lets no more time pass.
