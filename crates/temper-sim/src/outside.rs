@@ -685,12 +685,19 @@ impl Stream for Connection {
                 return at_time(outside.clone(), gives_up_at, Err(NetError::TimedOut));
             }
             if at > state.now_ms {
+                // The far side's time is the wait, and its first piece is read as any other is: it may fail by the seed.
                 self.answers_at = None;
-                let most = state.rng.choose(LARGEST_PIECE).saturating_add(1);
-                let cut = most.min(self.outbound.len());
-                let rest = self.outbound.split_off(cut);
-                let piece = std::mem::replace(&mut self.outbound, rest);
-                return at_time(outside.clone(), at, Ok(piece));
+                let (_, fails) = state.draw();
+                let ending = if fails {
+                    Err(NetError::TimedOut)
+                } else {
+                    let most = state.rng.choose(LARGEST_PIECE).saturating_add(1);
+                    let cut = most.min(self.outbound.len());
+                    let rest = self.outbound.split_off(cut);
+                    Ok(std::mem::replace(&mut self.outbound, rest))
+                };
+                state.trace.absorb(&("receive", self.reached, &ending));
+                return at_time(outside.clone(), at, ending);
             }
         }
         let (waits, fails) = state.draw();

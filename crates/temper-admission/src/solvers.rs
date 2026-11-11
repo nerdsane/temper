@@ -15,6 +15,8 @@ use temper_io::{Finished, IoFailure, run_with_input, write_text};
 use temper_ir::limits::{Count, DepthLeft, Limit, RECURSION, Z3_WORK};
 use temper_step::terms::{Node, Quantifier, SortId, SortNode, TermError, TermId, Terms};
 
+mod kept;
+
 /// What a solver said.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -81,6 +83,9 @@ pub fn ask_cvc5_counted(tools: &Tools, question: &str, most: Count) -> Result<(A
         "--lang=smt2".to_string(),
         "--dump-proofs".to_string(),
         "--proof-format-mode=cpc".to_string(),
+        // Every step's conclusion, which the translation needs to write a rule the checker's table doesn't keep in the
+        // rules it does keep. The checker works out each step again whatever this says.
+        "--proof-print-conclusion".to_string(),
         format!("--rlimit={}", most.0),
     ];
     let input = solver_input(question, "(get-info :all-statistics)\n(get-info :reason-unknown)\n");
@@ -393,6 +398,30 @@ fn term_text_within(
 
 // ---- translating a solver's proof ----
 
+/// The rules of cvc5's the translation writes out in rules the checker's table keeps, each after the row it follows
+/// in the table's order: so the names a solver's proof may give are the table's rows with these among them.
+const WRITTEN_OUT: [(&str, &[&str]); 4] = [
+    ("chain_m_resolution", &["chain_resolution", "factoring"]),
+    ("and_intro", &["not_or_elim", "not_and"]),
+    ("cnf_and_neg", &["cnf_or_pos"]),
+    ("aci_norm", &["absorb"]),
+];
+
+/// The names of the rules a solver's proof may give, which this translation writes in the table's rules: the table's
+/// rows, in its order, with the rules written out among them.
+pub fn solver_rule_names() -> Vec<&'static str> {
+    let mut names = Vec::new();
+    for row in &temper_check::checker::table::RULES {
+        names.push(row.name);
+        for (after, written) in WRITTEN_OUT {
+            if after == row.name {
+                names.extend_from_slice(written);
+            }
+        }
+    }
+    names
+}
+
 /// Translates a proof in cvc5's calculus into the one proof language, for the question this hash names.
 /// Rules keep their names, so a rule the table lacks stays visible and the checker refuses it. Whatever
 /// is written here, the checker decides what it is worth.
@@ -405,6 +434,10 @@ pub fn translate(solver_proof: &str, obligation: &str) -> Result<String, Why> {
         real_names: BTreeSet::new(),
         held_back: BTreeMap::new(),
         read_back: BTreeSet::new(),
+        said: BTreeMap::new(),
+        supposed: Vec::new(),
+        stating: None,
+        numbered: kept::Numbered::default(),
         out: format!("(proves {obligation})\n"),
     };
     for command in &commands {
@@ -418,7 +451,118 @@ pub fn translate(solver_proof: &str, obligation: &str) -> Result<String, Why> {
     {
         return Err(Why::Unsupported);
     }
-    Ok(translation.out)
+    Ok(without_unused_lets(&translation.out))
+}
+
+/// The proof without the `let`s that nothing after them reads, and with each read once written where it is read, when
+/// no binder there could take a word of it for its own. Asked for every step's conclusion, the solver names each term
+/// it prints twice, conclusions included, and the translation writes few of those conclusions.
+fn without_unused_lets(text: &str) -> String {
+    fn words(line: &str) -> Vec<&str> {
+        line.split(|c: char| c.is_whitespace() || c == '(' || c == ')')
+            .filter(|word| !word.is_empty())
+            .collect()
+    }
+    let mut read: BTreeSet<&str> = BTreeSet::new();
+    let mut kept = Vec::new();
+    for line in text.lines().rev() {
+        let said = words(line);
+        if let ["let", name, body @ ..] = said.as_slice() {
+            if !read.contains(name) {
+                continue;
+            }
+            read.extend(body.iter().copied());
+        } else {
+            read.extend(said.iter().copied());
+        }
+        kept.push(line.to_string());
+    }
+    kept.reverse();
+    // Where each word is read, a line once for each time, and which lines bind a variable.
+    let mut places: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut lets: Vec<(usize, String)> = Vec::new();
+    let mut binds: Vec<bool> = Vec::new();
+    for (at, line) in kept.iter().enumerate() {
+        let said = words(line);
+        binds.push(said.iter().any(|word| *word == "forall" || *word == "exists"));
+        let body = match said.as_slice() {
+            ["let", name, body @ ..] => {
+                lets.push((at, (*name).to_string()));
+                body
+            }
+            all => all,
+        };
+        for word in body {
+            places.entry((*word).to_string()).or_default().push(at);
+        }
+    }
+    let mut gone: BTreeSet<usize> = BTreeSet::new();
+    for (at, name) in lets.iter().rev() {
+        let Some(&[used]) = places.get(name).map(Vec::as_slice) else {
+            continue;
+        };
+        if binds.get(used).copied().unwrap_or(true) {
+            continue;
+        }
+        let prefix = format!("(let {name} ");
+        let Some(body) = kept
+            .get(*at)
+            .and_then(|line| line.strip_prefix(prefix.as_str()))
+            .and_then(|rest| rest.strip_suffix(')'))
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        let Some(replaced) = kept.get(used).and_then(|line| with_word_replaced(line, name, &body)) else {
+            continue;
+        };
+        if let Some(line) = kept.get_mut(used) {
+            *line = replaced;
+        }
+        let bound = binds.get(*at).copied().unwrap_or(true);
+        if let Some(flag) = binds.get_mut(used) {
+            *flag = *flag || bound;
+        }
+        gone.insert(*at);
+        for word in words(&body) {
+            if let Some(read_at) = places.get_mut(word) {
+                for place in read_at.iter_mut().filter(|place| **place == *at) {
+                    *place = used;
+                }
+            }
+        }
+    }
+    let mut out = String::new();
+    for (at, line) in kept.iter().enumerate() {
+        if !gone.contains(&at) {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// The line with its one reading of `word`, a whole word, written as `with`; nothing if it reads `word` other than once.
+fn with_word_replaced(line: &str, word: &str, with: &str) -> Option<String> {
+    let edge = |c: Option<char>| c.is_none_or(|c| c.is_whitespace() || c == '(' || c == ')');
+    let mut found = None;
+    for (at, _) in line.match_indices(word) {
+        let before = line.get(..at).and_then(|head| head.chars().next_back());
+        let after = line
+            .get(at.saturating_add(word.len())..)
+            .and_then(|tail| tail.chars().next());
+        if edge(before) && edge(after) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(at);
+        }
+    }
+    let at = found?;
+    let mut out = String::from(line.get(..at)?);
+    out.push_str(with);
+    out.push_str(line.get(at.saturating_add(word.len())..)?);
+    Some(out)
 }
 
 struct Translation<'a> {
@@ -436,6 +580,15 @@ struct Translation<'a> {
     held_back: BTreeMap<&'a str, HeldBack<'a>>,
     /// Those of them a step written another way read.
     read_back: BTreeSet<&'a str>,
+    /// What each step, fact and supposition the proof named says, as the solver printed it, or as the translation
+    /// worked it out of a step it wrote in other rules. That is what such a step is written from.
+    said: BTreeMap<&'a str, Sexp<'a>>,
+    /// What each scope open now supposed, the innermost last.
+    supposed: Vec<Sexp<'a>>,
+    /// The step being written in other rules and the conclusion it states, which its last step states in its place.
+    stating: Option<(&'a str, Sexp<'a>)>,
+    /// The terms the proof wrote, numbered so that one term written two ways is known as one.
+    numbered: kept::Numbered<'a>,
     out: String,
 }
 
@@ -478,7 +631,11 @@ fn whole_product((a, b): Fraction, (c, d): Fraction) -> Option<i128> {
 
 /// The parts of a step in the solver's text.
 struct StepParts<'p, 'a> {
+    /// What the step states, which the checker holds it to: what cvc5 prints when not asked for every conclusion, the
+    /// `false` that ends a refutation.
     conclusion: Option<&'p Sexp<'a>>,
+    /// What cvc5 printed it concludes, asked for every step's conclusion.
+    printed: Option<&'p Sexp<'a>>,
     rule: &'a str,
     premises: &'p [Sexp<'a>],
     args: &'p [Sexp<'a>],
@@ -510,6 +667,7 @@ impl MadeStep<'_> {
 fn step_parts<'p, 'a>(items: &'p [Sexp<'a>]) -> Result<StepParts<'p, 'a>, Why> {
     let mut parts = StepParts {
         conclusion: None,
+        printed: None,
         rule: "",
         premises: &[],
         args: &[],
@@ -518,7 +676,10 @@ fn step_parts<'p, 'a>(items: &'p [Sexp<'a>]) -> Result<StepParts<'p, 'a>, Why> {
     if let [first, others @ ..] = rest
         && first.word() != Some(":rule")
     {
-        parts.conclusion = Some(first);
+        parts.printed = Some(first);
+        if first.word() == Some("false") {
+            parts.conclusion = Some(first);
+        }
         rest = others;
     }
     loop {
@@ -560,11 +721,18 @@ impl<'a> Translation<'a> {
             }
             [Sexp::Word(kind @ ("assume" | "assume-push")), Sexp::Word(name), fact] => {
                 let word = if *kind == "assume" { "assume" } else { "suppose" };
+                self.said.insert(name, fact.clone());
+                if *kind == "assume-push" {
+                    self.supposed.push(fact.clone());
+                }
                 let fact = self.term(fact, DepthLeft::of(RECURSION))?;
                 self.line(&Sexp::List(vec![Sexp::Word(word), Sexp::Word(name), fact]))
             }
             [Sexp::Word("step"), Sexp::Word(name), rest @ ..] => {
                 let parts = step_parts(rest)?;
+                if let Some(printed) = parts.printed {
+                    self.said.insert(name, printed.clone());
+                }
                 if self.tightened_through_a_real_number(name, &parts)? || self.too_many_truths(name, &parts)? {
                     return Ok(());
                 }
@@ -577,6 +745,15 @@ impl<'a> Translation<'a> {
                             args: parts.args.to_vec(),
                         },
                     );
+                    return Ok(());
+                }
+                self.stating = match parts.conclusion {
+                    Some(conclusion) => Some((*name, self.term(conclusion, DepthLeft::of(RECURSION))?)),
+                    None => None,
+                };
+                let written = self.written_in_kept_rules(name, &parts)?;
+                self.stating = None;
+                if written {
                     return Ok(());
                 }
                 let mut premises = Vec::new();
@@ -602,6 +779,15 @@ impl<'a> Translation<'a> {
                 let ("scope", [premise]) = (parts.rule, parts.premises) else {
                     return Err(Why::Unsupported);
                 };
+                // What a scope gives: what it supposed implies what its premise says.
+                let supposed = self.supposed.pop();
+                let concluded = premise.word().and_then(|premise| self.said.get(premise)).cloned();
+                if let Some(printed) = parts.printed {
+                    self.said.insert(name, printed.clone());
+                } else if let (Some(supposed), Some(concluded)) = (supposed, concluded) {
+                    self.said
+                        .insert(name, Sexp::List(vec![Sexp::Word("=>"), supposed, concluded]));
+                }
                 self.line(&Sexp::List(vec![
                     Sexp::Word("discharge"),
                     Sexp::Word(name),
@@ -682,7 +868,7 @@ impl<'a> Translation<'a> {
              (step {name}.neither_bc not_equiv_elim2 ({name}.bc) () (or (not {b}) (not {c})))\n\
              (step {name}.b_or_not_c resolution ({name}.a_or_b {name}.neither_ac) (true {a}) (or {b} (not {c})))\n\
              (step {name}.twice resolution ({name}.b_or_not_c {name}.neither_bc) (true {b}) (or (not {c}) (not {c})))\n\
-             (step {name}.not_c factoring ({name}.twice) () (not {c}))\n\
+             (step {name}.not_c reordering ({name}.twice) ((not {c})) (not {c}))\n\
              (step {name}.has_a resolution ({name}.a_or_c {name}.not_c) (true {c}) {a})\n\
              (step {name}.has_b resolution ({name}.b_or_c {name}.not_c) (true {c}) {b})\n\
              (step {name}.not_b resolution ({name}.neither_ab {name}.has_a) (false {a}) (not {b}))\n\
