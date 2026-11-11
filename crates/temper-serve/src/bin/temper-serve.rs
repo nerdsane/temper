@@ -14,9 +14,7 @@
 //! What is thin here is in `docs/NOT-WIRED.md` and `docs/FIRST-RUN.md`. It says what it was built from (C-13) as it starts,
 //! and `temper-serve --built-from` says only that.
 
-use core::future::Future;
 use core::sync::atomic::{AtomicU64, Ordering};
-use core::task::{Context, Poll, Waker};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -27,7 +25,8 @@ use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
-use temper_host::program::{ProgramSeam, asks_of_the_cluster_log, asks_on_a_commit, node_program};
+use temper_host::program::{ProgramSeam, asks_on_a_commit, node_program};
+use temper_host::start::{AtTheLog, StartWork, Starting};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
@@ -866,15 +865,40 @@ impl ProgramSeam for ServeSeam {
     fn say(&self, said: &str) {
         say(&format!("serve: {said}"));
     }
-    /// Its first start, on this thread to its end, as each of this host's calls holds its thread until done.
+    /// Its first start, on this thread to its end, as each of this host's calls holds its thread until done: what it
+    /// asks the cluster's log when it boots, which records the issuer the operator named if none is recorded
+    /// (S-CLUSTER-02), each ask through the log's door, as `temper_host::start` says. This loop is serve's own again, as
+    /// it was before 169 (A): the simulator's seam runs `temper_host::program::asks_of_the_cluster_log`, which this
+    /// restates, until a first start that 43-no-issuer can read through a seam is found (inventory A1-7).
     fn first_start<'a>(&'a self, config: &'a OperatorConfig) -> Self::Starting<'a> {
-        let mut starting = core::pin::pin!(asks_of_the_cluster_log(self, config));
-        let mut turn = Context::from_waker(Waker::noop());
+        let mut starting = Starting::booted_on(config);
+        let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
         loop {
-            if let Poll::Ready(reports) = starting.as_mut().poll(&mut turn) {
-                return core::future::ready(reports);
+            let at_ms = now_ms();
+            match starting.next(at_ms) {
+                None | Some(StartWork::Done) => break,
+                Some(StartWork::Wait(ms)) => Node::<Hosted<PlatformMachine>>::wait_ms(ms),
+                Some(StartWork::List) => {
+                    let reply = match starting.listed(mint_running(CLUSTER_LOG), self.0.has_files(CLUSTER_LOG), at_ms) {
+                        Some(AtTheLog::Ask(ask)) => reply_of(self.0.ask(CLUSTER_LOG, &ask)),
+                        Some(AtTheLog::Told(reply)) => Some(reply),
+                        Some(AtTheLog::ListingFailed) => {
+                            say(&format!("serve: a listing of {CLUSTER_LOG} failed"));
+                            None
+                        }
+                        Some(AtTheLog::Unreadable(why)) => {
+                            say(&format!(
+                                "serve: the cluster's log could not read what a start asked: {why:?}"
+                            ));
+                            None
+                        }
+                        None => None,
+                    };
+                    starting.heard(reply.as_deref(), now_ms());
+                }
             }
         }
+        core::future::ready(starting.starts().reports())
     }
     fn keep_the_pointers(&self) -> Result<(), WillNotServe> {
         keep_the_pointers(&self.0)
