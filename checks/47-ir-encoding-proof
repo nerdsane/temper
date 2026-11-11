@@ -125,8 +125,8 @@ const LIBRARY_FILE: &str = "crates/temper-quint/src/library.rs";
 /// Where the number `IR_VERSION` holds is written.
 const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
 /// The version the theorems below state the forms of, with a row of its own in `LIBRARY_BY_VERSION`.
-const STATED_VERSION: u64 = 8;
-const LIBRARY_BY_VERSION: [(u64, &str); 8] = [
+const STATED_VERSION: u64 = 9;
+const LIBRARY_BY_VERSION: [(u64, &str); 9] = [
     (1, "0e63731888669f6d151c2703478cc07c42baace3746a83b93b3941339db958bc"),
     (2, "361caee90841ae370c858c9a0980d54bbe1b7fbf12106ffdc439fb0edafba048"),
     (3, "fed582d84d1974e3be7a656f1030cc2e041b97bd51b1518498423998c491e064"),
@@ -135,6 +135,7 @@ const LIBRARY_BY_VERSION: [(u64, &str); 8] = [
     (6, "2c9071b6a8c579d5dbf20ee9a407dbd38daf11014731c00601595598a11a1a9c"),
     (7, "4aadc7d8aca5558999ec5bb8e631bd08c19572ce968657099101292683aa2f03"),
     (8, "9618a1068d13111a127d24aae5e084f40009150bea024948ba008b6398ab5368"),
+    (9, "694d866770b73d44097e925da81fda7e52f0c2962a8198e5a3519cb4ffee71e7"),
 ];
 /// What a signature's line starts with.
 const SIGNATURES: [&str; 6] = ["fn ", "pub fn ", "pub(crate) fn ", "const fn ", "pub const fn ", ") -> "];
