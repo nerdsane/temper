@@ -63,10 +63,10 @@ grep -qE '"nodes":\[\{"node":1,"kernel_commit":"[0-9a-f]+"\}\]' <<<"$cluster" ||
     wrong "the cluster's status does not name this node and its kernel commit: ${cluster:0:200}"
 grep -q '"durable":false' <<<"$cluster" || wrong "a cluster on one machine's bucket was not said to be not durable"
 
-before=$(grep -A1 -E "/status/[0-9]+  # as platform$" "$printed" | sed -n '2p')
+before=$(grep -A1 -E "/status/[0-9a-f]+  # as platform$" "$printed" | sed -n '2p')
 case "$before" in 200\ *'"bundle":null'*) ;; *) wrong "an app with no deploy did not read as serving no bundle: ${before:0:200}" ;; esac
 
-deployed=$(grep -A1 -E '/apps/[0-9]+/bundles  # as ann' "$printed" | sed -n '2p')
+deployed=$(grep -A1 -E '/apps/[0-9a-f]+/bundles  # as ann' "$printed" | sed -n '2p')
 case "$deployed" in 200\ *'"position":'*) ;; *) wrong "the owner's deploy was not answered with its position: ${deployed:0:200}" ;; esac
 hash=$(sed -n 's/.*"bundle":"\([0-9a-f]*\)".*/\1/p' <<<"$deployed")
 waited=$(grep -A1 -F '$ the wait on /status/' "$printed" | sed -n '2p')
