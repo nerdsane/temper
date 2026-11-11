@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["sdk", "determinism/cargo", "crates/probe", "crates/ownership", "crates/storage", "crates/simdisk", "crates/timers", "crates/execution", "crates/runtime", "crates/loopback", "crates/dst", "crates/s3", "crates/messaging", "crates/temperd", "crates/macros", "crates/testing"]
+members = ["sdk", "determinism/cargo", "crates/probe", "crates/ownership", "crates/storage", "crates/simdisk", "crates/timers", "crates/execution", "crates/runtime", "crates/loopback", "crates/dst", "crates/s3", "crates/postgres", "crates/messaging", "crates/temperd", "crates/macros", "crates/testing"]
 # Plain `cargo determinism check` covers these. The cargo frontend reads its
 # configuration from the environment, which the lints reject by design.
-default-members = ["sdk", "crates/probe", "crates/ownership", "crates/storage", "crates/simdisk", "crates/timers", "crates/execution", "crates/runtime", "crates/loopback", "crates/dst", "crates/s3", "crates/messaging", "crates/temperd", "crates/macros", "crates/testing"]
+default-members = ["sdk", "crates/probe", "crates/ownership", "crates/storage", "crates/simdisk", "crates/timers", "crates/execution", "crates/runtime", "crates/loopback", "crates/dst", "crates/s3", "crates/postgres", "crates/messaging", "crates/temperd", "crates/macros", "crates/testing"]
 # The linter links rustc_private and is a SEPARATE workspace on a pinned nightly.
 # It must stay excluded or `cargo build` at the root pulls it into the stable
 # build and fails.

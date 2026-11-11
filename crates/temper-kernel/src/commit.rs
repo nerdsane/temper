@@ -77,6 +77,7 @@ use temper_step::authorized::{
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
 use crate::asked::{AskedAnswer, AskedMove};
+use crate::asks::is_a_callers_key;
 use crate::chain::{CommitRange, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
@@ -2546,7 +2547,7 @@ impl MoveMachine {
             let told = decided_on.filter(|_| may_hear(&reason));
             Ok((MoveReply::Refused { reason }, told))
         };
-        if CallerKey::parse(&request.key).is_none() {
+        if !is_a_callers_key(&request.key) {
             let told = match self.refused_first(request, &now, &log) {
                 Some(first) => decided_on.filter(|_| first.says_how_far_its_log_is() && may_hear(&first)),
                 None => decided_on,

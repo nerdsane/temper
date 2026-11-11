@@ -128,16 +128,8 @@ impl Proxy {
         spawn::task(on, async move {
             let listener = TcpListener::from_std(std).unwrap();
             loop {
-                // A failed accept, out of files or buffers on a loaded machine, would end this loop
-                // for good, and every later connect would wait in the backlog for a handshake nobody
-                // answers. It is said, and the loop goes on.
-                let (client, _) = match listener.accept().await {
-                    Ok(accepted) => accepted,
-                    Err(error) => {
-                        eprintln!("proxy: an accept failed, and the proxy goes on: {error}");
-                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-                        continue;
-                    }
+                let Ok((client, _)) = listener.accept().await else {
+                    return;
                 };
                 run.accepted.fetch_add(1, Ordering::SeqCst);
                 let this = run.clone();

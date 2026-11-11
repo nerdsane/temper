@@ -9,6 +9,7 @@ use std::process::ExitCode;
 mod auth_agent_kind;
 #[path = "../../../scenarios/auth/caller-identity/mod.rs"]
 mod auth_caller_identity;
+mod client;
 #[path = "../../../scenarios/door/declared-destinations/mod.rs"]
 mod door_declared_destinations;
 mod grants;
