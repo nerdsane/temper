@@ -679,12 +679,14 @@ fn parts_decide(broken: &mut Vec<String>) {
     let door = CedarDoor::new(&app(), POLICY_WORK.value());
     let asked = |who: &str, of: AppPart| PartRequest::for_part(&person(who), Cause::Request, at_noon(), of, &authority);
     let list = [
-        ("an owner reads the grants", "dave", AppPart::Grants, Permit),
+        // No kernel rule makes anyone an owner (decision 191 (l)): an ownership grant gives nothing, and a statement for
+        // the app's owners matches no one.
+        ("an ownership grant reads no grants", "dave", AppPart::Grants, Refuse),
         ("someone else does not", "alice", AppPart::Grants, Refuse),
         ("a group from a grant reads the event stream", "bob", AppPart::EventStream, Permit),
-        ("an owner has no group", "dave", AppPart::EventStream, Refuse),
+        ("an ownership grant gives no group", "dave", AppPart::EventStream, Refuse),
         ("a role from a grant reads the pending work", "carol", AppPart::PendingWork, Permit),
-        ("an owner reads the vault's keys", "dave", AppPart::VaultKeys, Permit),
+        ("an ownership grant reads no vault keys", "dave", AppPart::VaultKeys, Refuse),
         ("a forbid wins for a role", "carol", AppPart::VaultKeys, Refuse),
     ];
     for (said, who, of, must) in list {
