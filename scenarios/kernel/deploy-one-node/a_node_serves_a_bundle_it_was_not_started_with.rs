@@ -9,7 +9,7 @@
 //! same goes on under the seed's faults and workload.
 use super::deploying::{
     Ended, FROM_THE_STORE, NODE, PAST_ANY_LEASE_MS, Rule, Run, STORED_APP, actor_of, app, move_body, name, on_one_node,
-    scripted_with,
+    order_named, scripted_with,
 };
 use crate::Ending;
 use temper_ir::encoding::value_to_ir_bytes;
@@ -89,7 +89,7 @@ impl Rule for Moves {
             return None;
         }
         self.keys += 1;
-        let actor = actor_of(STORED_APP, ["o0", "o1"][rng.choose(2)]);
+        let actor = actor_of(STORED_APP, &order_named(["o0", "o1"][rng.choose(2)]));
         let action = ["Open", "Touch", "Begin"][rng.choose(3)];
         let key = format!("work-{}", self.keys);
         Some(Request {
@@ -130,7 +130,7 @@ const NO_CONNECTION: &str = "NeverRan(NoConnection)";
 /// no files, gets past the door and commits under that bundle. The door's first listing is lost on its way to the bucket,
 /// as a fault of the network can lose one, and the caller asks again.
 fn at_the_door(run: &mut Run<Moves>) -> Result<(), Failure> {
-    let begun = actor_of(STORED_APP, "begun-at-the-door");
+    let begun = actor_of(STORED_APP, &order_named("begun-at-the-door"));
     let body = move_body("Begin", &begun, "begun-once");
     run.sim.fail_listings(true);
     for _ in 0..DOOR_ASKS {
@@ -169,7 +169,7 @@ fn at_the_door(run: &mut Run<Moves>) -> Result<(), Failure> {
 }
 
 fn script(run: &mut Run<Moves>) -> Result<(), Failure> {
-    let order = actor_of(STORED_APP, "o0");
+    let order = actor_of(STORED_APP, &order_named("o0"));
     let pointer = run.pointer(STORED_APP)?;
     if pointer != (String::new(), 0) {
         return run.fail(format!(

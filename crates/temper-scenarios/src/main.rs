@@ -1,6 +1,8 @@
 //! `temper-scenarios --list`, and `temper-scenarios --run <name> --seed <n>`, which prints
 //! `trace <hash>` and exits nonzero if the scenario's assertions fail.
 //! `temper-scenarios --known-failing` lists scenarios that fail on the pinned runtime, by fact.
+//! `temper-scenarios --coverage <name> --seed <n>` runs as `--run` does, and each run says its fault coverage on
+//! stderr.
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;
@@ -9,6 +11,7 @@ use std::process::ExitCode;
 mod auth_agent_kind;
 #[path = "../../../scenarios/auth/caller-identity/mod.rs"]
 mod auth_caller_identity;
+mod client;
 #[path = "../../../scenarios/door/declared-destinations/mod.rs"]
 mod door_declared_destinations;
 mod grants;
@@ -70,6 +73,8 @@ mod sample;
 mod sim_foundation;
 #[path = "../../../scenarios/sim/trace_check/mod.rs"]
 mod sim_trace_check;
+#[path = "../../../scenarios/suite/mod.rs"]
+mod suite;
 #[path = "../../../scenarios/tenant/platform-logs-and-apps/mod.rs"]
 mod tenant_platform_logs_and_apps;
 mod trace_check;
@@ -135,6 +140,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_start_path::SCENARIOS)
         .chain(auth_agent_kind::SCENARIOS)
         .chain(kernel_quint_apps::SCENARIOS)
+        .chain(suite::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {
@@ -176,6 +182,22 @@ fn main() -> ExitCode {
         }
         ["--run", name, "--seed", seed] => match seed.parse() {
             Ok(seed) => run(name, seed),
+            Err(_) => {
+                eprintln!("a seed is a number: {seed}");
+                ExitCode::from(2)
+            }
+        },
+        // As --run, and each run the scenario made also says on stderr which fault kinds did harm, which it had on and
+        // never landed, and every path the real code and the harness recorded taking (`Sim::fault_coverage`).
+        ["--coverage", name, "--seed", seed] => match seed.parse() {
+            Ok(seed) => {
+                temper_sim::keep_fault_coverage();
+                let ended = run(name, seed);
+                for line in temper_sim::take_fault_coverage() {
+                    eprintln!("{line}");
+                }
+                ended
+            }
             Err(_) => {
                 eprintln!("a seed is a number: {seed}");
                 ExitCode::from(2)

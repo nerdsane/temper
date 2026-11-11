@@ -7,7 +7,9 @@ use core::time::Duration;
 
 use temper_ir::limits::{Bytes, Milliseconds, REQUEST_BODY, REQUEST_HEAD, REQUEST_READ_WITHIN, REQUESTS_AT_ONCE};
 
-use crate::refusal::{Status, refused, refused_past};
+use temper_kernel::outcome::FailureCode;
+
+use crate::refusal::{Status, failed, refused, refused_past};
 use crate::{ApiAnswer, ApiRequest};
 
 const VERSION: &str = "HTTP/1.1";
@@ -118,6 +120,13 @@ pub fn framed(answer: &ApiAnswer) -> Vec<u8> {
     out.extend_from_slice(format!("{LENGTH}: {}{LINE_ENDS}{LINE_ENDS}", answer.body.len()).as_bytes());
     out.extend_from_slice(&answer.body);
     out
+}
+
+/// What a caller hears whose whole request waited for its node to be ready past the time a listener gives a whole
+/// request (S-CLUSTER-03, DST-FINDINGS 169): what a call that never ran hears, a 503 `unavailable` that nothing of it
+/// committed, so a caller may ask again under its key (S-COMMIT-02). Then its connection is closed.
+pub fn not_ready() -> Vec<u8> {
+    framed(&failed(FailureCode::Runtime))
 }
 
 /// What a caller hears whose connection came past how many a node's listener takes at once (S-TENANT-04, decision

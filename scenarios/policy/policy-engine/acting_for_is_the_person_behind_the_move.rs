@@ -24,7 +24,7 @@ use temper_policy::machine_for;
 use temper_sim::{Options, Schedule};
 
 use super::judge::{Asked, Ends, run_moves, shuffled};
-use super::twins::{a_move, equal, field, name, opening, record_type, request_of, statement};
+use super::twins::{a_move, actor_of, equal, field, name, opening, record_type, request_of, statement};
 use crate::Ending;
 use crate::auth_caller_identity::{Claims, Issuer, Marks, Stop, World, door_of, in_a_world, presenting, with_faults};
 use crate::workload::folded;
@@ -170,7 +170,7 @@ fn asked(door: &CallerDoor, who: &VerifiedCaller, action: &str, input: Vec<(Stri
         .move_from(who, &arrival, move_asked, &app().policy)
         .unwrap_or_else(|_| request_of(RECORD, action, &who.principal, input));
     Asked {
-        actor: RECORD.to_owned(),
+        actor: actor_of((CASE, RECORD)),
         request,
         ends,
     }
@@ -183,7 +183,7 @@ fn no_person_behind_it() -> Principal {
 fn moves_of(door: &CallerDoor, callers: &Callers) -> Vec<Asked> {
     use Ends::{Applied, PolicyRefused};
     let from_a_service = |action: &str, ends| Asked {
-        actor: RECORD.to_owned(),
+        actor: actor_of((CASE, RECORD)),
         request: request_of(RECORD, action, &no_person_behind_it(), vec![]),
         ends,
     };

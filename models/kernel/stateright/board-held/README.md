@@ -18,6 +18,23 @@ Two witnesses show B-1's cases are reached at two restarts: `a_late_write_waits_
 
 No gate check runs this model yet. Its rows for `checks/79-models-of-the-rest` are on branch `work/models-held-a-board-pins` and wait on Sesh's words, as any change to `checks/` does (`run/held-for-sesh.md`).
 
+## From the third plant round
+
+The third independent round (`RESULTS-round-3.md`) caught ten of its twelve plants. Of the two it missed:
+
+- **BH-R3-1, an admission's end journaled twice.** No property needed `EndAdmission`'s guard against a second end of one proposal: with it gone and the deploy reading the last end, a proposal refused and then ended again as admitted deploys. Two properties read it now, off the control log alone: `a_deploy_follows_the_first_end_of_its_proposal` (each deploy follows its proposal's first end, and that end admitted it; S-VERIFY-02, S-VERIFY-08's "final for that proposal") and `a_proposal_ends_once` (no proposal has two ends; S-WORK-07). No step changed, and every count is as before. The code reads the first end and writes an end only while the proposal still reads running (`crates/temper-kernel/src/control.rs`, `end_admission`), so it has no such hole.
+- **`the-signal-waits-for-the-deploy-to-land`, safe here and allowed by SPEC.** A deploy's signal is how a running life learns of a deploy it committed itself. A late deploy was written by a dead life, and it lands only while no later life has stored its control snapshot; each life's first read of the pointer needs that snapshot, so it comes after anything late can land and sees it (S-CLUSTER-02's start). Within one life the write lands only by `ControlLands`, which tells the node. So moving the signal to the landing changes no promise, only the count (7,327 states against 7,699 at `default`).
+
+
+## Plant round 4
+
+A fourth independent round wrote seven plants from this model's property list and SPEC rows alone (`RESULTS-round-4.md`). Three could be written here; one was caught at every size, one only at `two-asks`, and one at none. Two properties read them now:
+
+- **`a_reply_check_passes_only_what_has_landed`** (S-LOG-02, section 0): no control entry passes a reply check before its write has landed. A check that counts an entry still on its way moves the very count `no_handler_decides_under_what_could_drop_out` reads, so that property was fooled with it; this one reads the count against the log.
+- **`no_gap_while_an_admission_runs`** (S-VERIFY-02's "no gap while admission runs", beside the deploy's wait that `no_gap_while_a_deploy_waits_for_its_answer` reads), through `next_state`: while one of this life's proposals has an admission start with no end, a handler can start. A lock from an admission's start to its end removes only orders of steps, not states, so it showed only where a deploy waited too.
+
+The other four need what this model leaves out: messages between the app's actors, a takeover with epochs and acknowledgements, a read that reads moves, and a handler whose read and commit are apart.
+
 ## Promises and what fails without each rule
 
 `../board`'s 13 rules, as its README has them, and one more. `board-held-model rules` lists them, and `races` takes each out and prints the shortest run.

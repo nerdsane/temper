@@ -8,10 +8,14 @@
 //!   they have. Another node restores the move at the position its receipt named: it lived on no one disk.
 //! - The node dies with its disk first. Its callers are told unknown and failed, never committed or found, and
 //!   another node finds what the bucket has: confirmation never rested on that disk.
-use super::truth::{Caller, Hears, Run, Script, each_path, note, number_of, read, said_of_read, value_in, write};
+//!
+//! Each run then goes on under the seed's faults, with the same order kept to what its callers heard.
+use super::truth::{
+    Hears, Run, Script, Truth, after_a_script, each_path, note, number_of, read, said_of_read, value_in, write,
+};
 use crate::Ending;
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
-use temper_sim::{Failure, IoId, Options, Step};
+use temper_sim::{Failure, IoId, Step};
 
 const ORDER: &str = "waiting";
 const OPENED: i128 = 1;
@@ -27,7 +31,7 @@ fn to_the_bucket_from_1(step: &Step) -> bool {
 
 /// A move's commit is on node 1's disk and a read has run after it, with node 1's file still on its way. No
 /// caller may have heard. Returns the two bodies asked.
-fn held_back(run: &mut Run<Caller>) -> Result<(Vec<u8>, Vec<u8>), Failure> {
+fn held_back(run: &mut Run<Truth>) -> Result<(Vec<u8>, Vec<u8>), Failure> {
     run.committed(1, ORDER, &write("Open", ORDER, OPENED))?;
     let (held, seeing) = (note(ORDER, HELD, "held"), read(ORDER));
     run.send(CALLER, ORDER, &held)?;
@@ -49,7 +53,7 @@ fn held_back(run: &mut Run<Caller>) -> Result<(Vec<u8>, Vec<u8>), Failure> {
     Ok((held, seeing))
 }
 
-fn the_file_lands(run: &mut Run<Caller>) -> Result<(), Failure> {
+fn the_file_lands(run: &mut Run<Truth>) -> Result<(), Failure> {
     let (held, seeing) = held_back(run)?;
     run.settle()?;
     let receipt = match run.heard_of(&held).and_then(|heard| heard.write_outcome()) {
@@ -81,7 +85,7 @@ fn the_file_lands(run: &mut Run<Caller>) -> Result<(), Failure> {
     Ok(())
 }
 
-fn the_node_dies_first(run: &mut Run<Caller>) -> Result<(), Failure> {
+fn the_node_dies_first(run: &mut Run<Truth>) -> Result<(), Failure> {
     let (held, seeing) = held_back(run)?;
     let keep_back = |step: &Step| !to_the_bucket_from_1(step);
     run.sim.apply(Step::LoseNode(1), &mut run.checks)?;
@@ -121,13 +125,9 @@ fn the_node_dies_first(run: &mut Run<Caller>) -> Result<(), Failure> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    let options = Options {
-        faults: vec![],
-        ..Options::default()
-    };
-    let paths: [(&str, Script<Caller>); 2] = [
+    let paths: [(&str, Script<Truth>); 2] = [
         ("the file lands", the_file_lands),
         ("the node dies first", the_node_dies_first),
     ];
-    each_path(seed, &options, &paths)
+    each_path(seed, &after_a_script(), &paths)
 }

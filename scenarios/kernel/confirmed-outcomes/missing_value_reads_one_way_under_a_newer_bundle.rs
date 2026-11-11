@@ -5,18 +5,19 @@
 //! `priority` with a declared initial value, which no record stored under the first holds. A value missing that
 //! way was once read three ways (L2-089), and here it reads one: a read finds the declared value, a guard
 //! compares against it, an effect copies it, and an order made under the second bundle has the same. It reads so
-//! on each new holder the second bundle reaches, and the stored rows have not been rewritten to say it.
-use super::shipping::{PRIORITY, both_bundles, name_of};
-use super::truth::{Caller, Run, number_of, read, scripted, write};
+//! on each new holder the second bundle reaches, and the stored rows have not been rewritten to say it. The run
+//! then goes on under the seed's faults, and each read and each copy under them reads it the same way.
+use super::shipping::{PRIORITY, name_of};
+use super::truth::{Run, Truth, number_of, read, script_then_faults_on_both_bundles, write};
 use crate::Ending;
-use temper_sim::{Failure, Options, Step};
+use temper_sim::{Failure, Step};
 
 const STORED: &str = "stored";
 const MADE_LATER: &str = "made-later";
 /// Past the longest lease a seed can draw.
 const LEASE_PASSED_MS: u64 = 25_000;
 
-fn priority_reads(run: &mut Run<Caller>, node: u64, order: &str) -> Result<(), Failure> {
+fn priority_reads(run: &mut Run<Truth>, node: u64, order: &str) -> Result<(), Failure> {
     let (fields, _) = run.found(node, order, &read(order))?;
     if number_of(&fields, "priority") == Some(PRIORITY) {
         Ok(())
@@ -28,7 +29,7 @@ fn priority_reads(run: &mut Run<Caller>, node: u64, order: &str) -> Result<(), F
     }
 }
 
-fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
+fn script(run: &mut Run<Truth>) -> Result<(), Failure> {
     let opened = run.committed(1, STORED, &write("Open", STORED, 1))?;
     let stored = run.log_on(1, STORED)?;
     run.deploys_the_second_bundle(1)?;
@@ -61,10 +62,5 @@ fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    let options = Options {
-        bundle: Some(both_bundles()),
-        faults: vec![],
-        ..Options::default()
-    };
-    scripted(seed, options, Caller::default(), script)
+    script_then_faults_on_both_bundles(seed, script)
 }

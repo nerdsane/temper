@@ -440,14 +440,15 @@ impl Timers {
             self.send_entry(now, put);
         }
         if self.elect_at.is_some_and(|t| t <= now.mono_ms) && !self.electing {
-            self.elect_at = Some(now.mono_ms.saturating_add(self.config.scanner_renew_ms));
-            // A write that has not come back yet may still win, and a second would race it.
-            let writing = self
-                .pending
-                .values()
-                .any(|(_, p)| matches!(p, Pending::ScannerWrite(_)));
-            if !writing {
+            if let Some(until) = self.scanner_write_out() {
+                // A read answered now would send a second scanner write beside the one still out, and `validate`
+                // holds one at a time. A read's answer can be heard after its deadline and before the timer turn
+                // that would have ended it, as after a stall, so its write can still be out when the next read falls
+                // due. The read waits for that write's end, which this turn's time-outs reach first.
+                self.elect_at = Some(until);
+            } else {
                 self.electing = true;
+                self.elect_at = Some(now.mono_ms.saturating_add(self.config.scanner_renew_ms));
                 self.send(
                     now,
                     Operation::get(names::SCANNER_KEY),
@@ -885,6 +886,14 @@ impl Timers {
             Operation::put(names::SCANNER_KEY, condition, bytes),
             Pending::ScannerWrite(record),
         );
+    }
+    /// The deadline of the scanner write out now, if one is.
+    fn scanner_write_out(&self) -> Option<u64> {
+        self.pending
+            .values()
+            .filter(|(_, pending)| matches!(pending, Pending::ScannerWrite(_)))
+            .map(|(deadline, _)| *deadline)
+            .max()
     }
     fn scanner_written(&mut self, now: Now, record: ScannerRecord, response: &Response) {
         if !matches!(response, Response::Stored { .. }) {

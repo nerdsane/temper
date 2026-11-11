@@ -111,6 +111,8 @@ pub mod field {
     pub const GENERATION: &str = "generation";
     /// The subject, only as sealed under that person's key, with the nonce it took (S-AUTH-01).
     pub const SEALED_SUBJECT: &str = "sealed_subject";
+    /// That an identity record of this id is held, so the door that verifies its person makes none.
+    pub const RECORDED: &str = "recorded";
     pub const HANDLE: &str = "handle";
     /// A vault key's version as its writer last read it, which a write compares against: 0 when it read none
     /// (S-DOOR-03).
@@ -253,7 +255,7 @@ impl PlatformAction {
 
     /// Whether this only reads. A read commits nothing, so it has no receipt and no write's key is its business: the
     /// door's reads all go under one key, and a start's read under the key of the record it may go on to make.
-    const fn only_reads(self) -> bool {
+    pub(crate) const fn only_reads(self) -> bool {
         matches!(
             self,
             Self::ReadPlatformIssuer
@@ -1312,21 +1314,20 @@ impl Asked<'_> {
     }
 
     /// What the door reads of an id on the way to who a caller is: the count held under it, if it is a first id,
-    /// and whether it was erased or revoked. It holds no subject, and an id no one has written with reads as clean.
+    /// whether it was erased or revoked, and whether its identity record is held, so the door asks for one only
+    /// when it isn't (S-AUTH-01). It holds no subject, and an id no one has written with reads as clean.
     fn read_standing(&self) -> Result<Decided, PlatformRefusal> {
         let [user] = taken(self.request, [field::USER])?;
         let id = a_user(user)?;
-        let holds = |word| {
-            self.facts
-                .fact(fact::IDENTITY, id)
-                .is_some_and(|held| is_set(held, word))
-        };
+        let held = self.facts.fact(fact::IDENTITY, id);
+        let holds = |word| held.is_some_and(|fields| is_set(fields, word));
         let count = self.facts.fact(fact::ERASURES, id);
         let count = count.and_then(|held| field_in(held, field::ERASURES)).cloned();
         Ok(Decided::Found(fields_of([
             (field::ERASURES, count.unwrap_or_else(|| Value::Int(Int::from_i128(0)))),
             (field::ERASED, Value::Bool(holds(field::ERASED))),
             (field::REVOKED, Value::Bool(holds(field::REVOKED))),
+            (field::RECORDED, Value::Bool(held.is_some())),
         ])?))
     }
 

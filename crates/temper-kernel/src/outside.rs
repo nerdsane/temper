@@ -98,7 +98,7 @@ impl OutsideChange {
             forms.push(Self::KeyMade { key: key.clone() });
             forms.push(Self::KeyDestroyed { key });
         }
-        if let Ok(key) = VaultKey::parse(named) {
+        if let Ok(key) = VaultKey::parse(named, KeyId::parse) {
             forms.push(Self::VaultSealed { key: key.clone() });
             forms.push(Self::VaultRemoved { key });
         }

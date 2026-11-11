@@ -241,6 +241,10 @@ const SIMULATOR: &[Rule] = &[
         // A node's settings as a value, which `Config::of_a_node` builds from arguments, and a constant.
         "temperd_execution::Config",
         "temperd_execution::READ_POINTER",
+        // How long a node's `Node::ask` has an ask go on, and how long past that its caller waits: two constants
+        // (decision 188), so the simulator's asks are held to the node's own numbers and keep no copy.
+        "temperd_messaging::retry::ASK_WITHIN_MS",
+        "temperd_messaging::retry::HEAR_ITS_END_MS",
         // A reading of the simulated node's clock, as `cluster.now_on(node)` hands it out. The `$` keeps `Now::sample`,
         // the real clock's fallback, unlisted.
         "temperd_ownership::Now$",
@@ -274,6 +278,34 @@ const SIMULATOR: &[Rule] = &[
         "temper_egress::client::Client::over",
         "temper_egress::effects::DoorCall",
         "temper_egress::effects::DoorCalling",
+        // The listener a node runs, which the simulator's doorway runs over its own connections and turns (S-DOOR-06,
+        // DST-FINDINGS 79 and 169; decision 188): the listener's seam, the rule that holds a whole request for its node,
+        // and the node's readiness. It reads no clock, randomness, file or network but the `Turns`, `Listener` and
+        // `Connection` it is handed. `Ready` is listed item by item, so its one wait on a real clock stays unlisted.
+        "temper_io::listen::Answers",
+        "temper_io::listen::Connection",
+        "temper_io::listen::Ended",
+        "temper_io::listen::Held",
+        "temper_io::listen::Listener",
+        "temper_io::listen::Reading",
+        "temper_io::listen::Reads",
+        "temper_io::listen::Ready$",
+        "temper_io::listen::Ready::already",
+        "temper_io::listen::Ready::is_open",
+        "temper_io::listen::Ready::not_yet",
+        "temper_io::listen::Ready::open",
+        "temper_io::listen::Turns",
+        "temper_io::listen::Waiting",
+        "temper_io::listen::deadline_from",
+        "temper_io::listen::held_for_its_node",
+        "temper_io::listen::take_connections",
+        // The vault a node's key work carries a destroyed key out through, over `Client::over` the simulated network and
+        // with the seed's draws (DST-FINDINGS 144 and 153, inventory E-L8; decision 188). It reads no clock, randomness,
+        // file or network but what it is handed; `ParseRefused` is what `Vault::new` says of a store that is no URL.
+        "temper_egress::vault::Vault",
+        "temper_egress::vault::Draws",
+        "temper_egress::vault::VaultFailed",
+        "temper_egress::client::target::ParseRefused",
     ]),
 ];
 /// The scenarios, and what the simulator hands on to them.

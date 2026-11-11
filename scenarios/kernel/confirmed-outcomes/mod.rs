@@ -18,6 +18,7 @@ mod failures_hold_a_code_and_a_fixed_sentence;
 mod missing_value_reads_one_way_under_a_newer_bundle;
 mod outcomes_tell_the_truth_under_faults;
 mod receipts_and_reads_wait_for_the_bucket;
+mod replay_folds_under_the_seeds_faults;
 mod replay_folds_what_was_stored_under_a_newer_bundle;
 mod shipping;
 mod truth;
@@ -75,6 +76,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "replay_folds_what_was_stored_under_a_newer_bundle",
         run: replay_folds_what_was_stored_under_a_newer_bundle::run,
+    },
+    Entry {
+        name: "replay_folds_under_the_seeds_faults",
+        run: replay_folds_under_the_seeds_faults::run,
     },
     Entry {
         name: "missing_value_reads_one_way_under_a_newer_bundle",

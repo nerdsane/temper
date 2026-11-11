@@ -1,25 +1,35 @@
-//! A node's outside work in a run (S-WORK-07): the real [`NodeWork`] over the real door, with only the I/O boundary
-//! stood in for. An ask is a step the seed's schedule hears of, a wait reads the run's clock, and what a node hears of
-//! a commit is the engine's own word that it is confirmed. Each takes a turn on every transition unless its node is
-//! stalled, dies with its node, and starts again when the node boots.
+//! A node's program in a run, as `temper-serve` runs it, with only the I/O boundary stood in for: the program as it
+//! starts, `temper_host::program::node_program` ([`ProgramOfALife`]), and the outside work it then runs off its handlers
+//! (S-WORK-07), [`OutsideWork`], app by app over each app's own door. A listing and an ask are steps the seed's schedule
+//! hears of, a wait reads the run's clock, and what a node hears of a commit is the engine's own word that it is
+//! confirmed. Each takes a turn on every transition unless its node is stalled, dies with its node, and starts again when
+//! the node boots.
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Debug};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::task::{Context, Waker};
+use std::task::{Context, Poll, Waker};
 
 use temper_egress::client::Client;
 use temper_egress::door::EgressDoor;
 use temper_egress::effects::{DoorCall, DoorCalling};
-use temper_host::node_task::{AskFailed, Asking, NodeSeam, NodeWork, Running, Waiting};
-use temper_ir::limits::{Count, Milliseconds};
+use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting};
+use temper_host::program::{self, ProgramSeam};
+use temper_io::listen::Ready;
+use temper_ir::kinds::door::Door;
+use temper_ir::limits::Milliseconds;
 use temper_ir::values::{Name, Value};
-use temper_kernel::module_call::{FailedCall, ModuleEnded};
-use temper_kernel::scope::{RunningScope, ScopedMap, mint_running};
-use temper_wasm::{AppModules, ModuleDoor};
+use temper_kernel::grants::FollowedGrants;
+use temper_kernel::module_call::ModuleEnded;
+use temper_kernel::platform::CLUSTER_LOG;
+use temper_kernel::scope::{InputError, RunningScope, ScopedMap, mint_running};
+use temper_kernel::start::{OperatorConfig, StartReport};
+use temper_wasm::{AppModules, ModuleDoor, run_in_its_app};
 use temperd_dst::Schedule;
 
-use crate::{ModuleRun, OutsideWork};
+use crate::{ModuleRun, scenario_name};
 
 /// What each node holds of each app's modules, as a verdict named them, reached only through an app's handle.
 #[derive(Default)]
@@ -36,7 +46,7 @@ impl Debug for HeldModules {
 struct Desk {
     next_ticket: u64,
     asked: Vec<Ask>,
-    /// What this node's work has said to keep loaded or not, in order.
+    /// What this node's work has said to keep loaded or not, in order, by the name the runtime holds each actor under.
     kept: Vec<(String, bool)>,
     answers: BTreeMap<u64, Result<Vec<u8>, AskFailed>>,
     now_ms: u64,
@@ -72,9 +82,10 @@ impl NodeSeam for Seam {
             let mut desk = self.desk();
             let ticket = desk.next_ticket;
             desk.next_ticket = ticket.saturating_add(1);
+            // The work asks by the name the runtime holds an actor under, and a scenario hears of its asks by its own.
             desk.asked.push(Ask {
                 ticket,
-                actor: actor.to_owned(),
+                actor: scenario_name(actor),
                 body,
             });
             ticket
@@ -98,6 +109,8 @@ impl NodeSeam for Seam {
         }))
     }
 
+    /// As `temper-serve`'s seam calls `Node::keep_loaded`, which sends its engine `Input::Pin` or `Input::Unpin`: the run
+    /// takes each as the harness's step that gives the node's engine that input.
     fn keep_loaded(&self, actor: &str, keep: bool) {
         self.desk().kept.push((actor.to_owned(), keep));
     }
@@ -118,17 +131,10 @@ impl NodeSeam for Seam {
     /// it makes, and its instance kept meanwhile.
     fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value, door: ModuleDoor) -> Running<'a> {
         Box::pin(async move {
-            let held = match mint_running(actor) {
-                Ok(RunningScope::Actor(scope)) => self.modules.0.get(&scope.app()),
-                _ => None,
-            };
-            let ran = match held {
-                Some(modules) => modules.run(module, input, door).await,
-                None => Ok((ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0))),
-            };
+            let ran = run_in_its_app(&self.modules.0, mint_running(actor), module, input, door).await;
             self.desk().runs.push(ModuleRun {
                 node: self.node,
-                actor: actor.to_owned(),
+                actor: scenario_name(actor),
                 module: module.clone(),
                 ran: !matches!(ran, Ok((ModuleEnded::Refused(_), _))),
             });
@@ -137,10 +143,24 @@ impl NodeSeam for Seam {
     }
 }
 
-/// One node's work, for as long as that node stays up.
+/// One node's work, for as long as that node stays up: the desk its apps' seams share, and the work itself.
 struct OnNode {
-    seam: Seam,
-    work: NodeWork<Seam>,
+    desk: Arc<Mutex<Desk>>,
+    work: OutsideWork<Seam>,
+}
+
+impl OnNode {
+    fn desk(&self) -> MutexGuard<'_, Desk> {
+        self.desk.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What a run's nodes hold of the outside: the world they reach, and each app with outside work, by its key prefix, with
+/// the doors it declares (`temper_host::node_task::asks_outside` has said it has some).
+pub(crate) struct Reach<'a> {
+    pub(crate) world: &'a crate::outside::Outside,
+    pub(crate) apps: &'a [(String, Vec<Door>)],
+    pub(crate) modules: &'a Arc<HeldModules>,
 }
 
 /// Every node's outside work in a run.
@@ -164,7 +184,7 @@ impl NodesWork {
     /// A node is gone, and its work with it.
     pub(crate) fn node_down(&mut self, node: u64) {
         if let Some(on) = self.on.get(&node) {
-            let ran = std::mem::take(&mut on.seam.desk().runs);
+            let ran = std::mem::take(&mut on.desk().runs);
             self.runs.extend(ran);
         }
         self.on.remove(&node);
@@ -173,43 +193,44 @@ impl NodesWork {
 
     /// Which module calls have run on any node, in order.
     pub(crate) fn runs(&self) -> Vec<ModuleRun> {
-        let still_up = self.on.values().flat_map(|on| on.seam.desk().runs.clone());
+        let still_up = self.on.values().flat_map(|on| on.desk().runs.clone());
         self.runs.iter().cloned().chain(still_up).collect()
     }
 
-    fn on_node(&mut self, node: u64, seed: u64, (outside, modules): (&OutsideWork, &Arc<HeldModules>)) -> &mut OnNode {
+    fn on_node(&mut self, node: u64, seed: u64, reach: &Reach<'_>) -> &mut OnNode {
         self.on.entry(node).or_insert_with(|| {
-            let client = Client::over(Box::new(outside.world.clone()));
-            let seam = Seam {
-                node,
-                modules: Arc::clone(modules),
-                desk: Arc::new(Mutex::new(Desk {
-                    next_ticket: 0,
-                    asked: vec![],
-                    kept: vec![],
-                    answers: BTreeMap::new(),
-                    now_ms: 0,
-                    random: Schedule::stream(seed.wrapping_add(node), "effects"),
-                    runs: vec![],
-                })),
-                door: Arc::new(EgressDoor::new(client, &outside.doors, &[])),
-            };
+            let desk = Arc::new(Mutex::new(Desk {
+                next_ticket: 0,
+                asked: vec![],
+                kept: vec![],
+                answers: BTreeMap::new(),
+                now_ms: 0,
+                random: Schedule::stream(seed.wrapping_add(node), "effects"),
+                runs: vec![],
+            }));
+            // Each app's seam reaches that app's doors alone, as a real node's does. Its calls share one door, where serve
+            // builds one for each call.
+            let seams = reach.apps.iter().map(|(prefix, doors)| {
+                let client = Client::over(Box::new(reach.world.clone()));
+                let seam = Seam {
+                    node,
+                    modules: Arc::clone(reach.modules),
+                    desk: Arc::clone(&desk),
+                    door: Arc::new(EgressDoor::new(client, doors, &[])),
+                };
+                (prefix.clone(), seam)
+            });
             OnNode {
-                work: NodeWork::new(seam.clone()),
-                seam,
+                work: OutsideWork::new(seams.collect::<Vec<_>>()),
+                desk,
             }
         })
     }
 
-    /// This node holds this actor under this epoch, and a commit of it is confirmed.
-    pub(crate) fn heard(
-        &mut self,
-        (node, seed): (u64, u64),
-        on: (&OutsideWork, &Arc<HeldModules>),
-        actor: &str,
-        epoch: u64,
-    ) {
-        self.on_node(node, seed, on).work.heard(actor, epoch);
+    /// This node holds this actor, by the name the runtime holds it under, under this epoch, and a commit of it is
+    /// confirmed.
+    pub(crate) fn heard(&mut self, (node, seed): (u64, u64), reach: &Reach<'_>, actor: &str, epoch: u64) {
+        self.on_node(node, seed, reach).work.heard(actor, epoch);
     }
 
     /// This node's turn, at this time. Comes back with what it asked.
@@ -217,16 +238,16 @@ impl NodesWork {
         let Some(on) = self.on.get_mut(&node) else {
             return vec![];
         };
-        on.seam.desk().now_ms = now_ms;
+        on.desk().now_ms = now_ms;
         on.work.turn(&mut Context::from_waker(Waker::noop()));
-        std::mem::take(&mut on.seam.desk().asked)
+        std::mem::take(&mut on.desk().asked)
     }
 
-    /// What this node's work has said to keep loaded or not, since it was last asked.
+    /// What this node's work has said to keep loaded or not since it was last asked, in order.
     pub(crate) fn kept(&mut self, node: u64) -> Vec<(String, bool)> {
         self.on
             .get_mut(&node)
-            .map_or_else(Vec::new, |on| std::mem::take(&mut on.seam.desk().kept))
+            .map_or_else(Vec::new, |on| std::mem::take(&mut on.desk().kept))
     }
 
     /// This ask has become this call.
@@ -240,7 +261,259 @@ impl NodesWork {
             return;
         };
         if let Some(on) = self.on.get_mut(&node) {
-            on.seam.desk().answers.insert(ticket, result.map(<[u8]>::to_vec));
+            on.desk().answers.insert(ticket, result.map(<[u8]>::to_vec));
         }
+    }
+}
+
+/// What a node's program, as it starts (`temper_host::program`), has asked of its node and been told, and the clocks it
+/// reads, in one place the run also reaches. Each listing and each ask becomes a step of the run.
+#[derive(Default)]
+struct ProgramDesk {
+    wall_ms: u64,
+    mono_ms: u64,
+    next_ticket: u64,
+    /// Listings of an actor's files to make, by ticket.
+    to_list: Vec<(u64, String)>,
+    listed: BTreeMap<u64, Option<bool>>,
+    /// Asks to make, by ticket.
+    to_ask: Vec<Ask>,
+    replies: BTreeMap<u64, Option<Vec<u8>>>,
+    pointers_on: bool,
+    handlers_on: bool,
+    /// When the wait it is in ends, on its node's monotonic clock, as a real node's thread sleeps until then.
+    waits_until: Option<u64>,
+}
+
+/// A node's I/O and threads as its program meets them while it starts: the seam the simulator gives
+/// `temper_host::program::node_program`, as `temper-serve` gives its own.
+#[derive(Clone, Default)]
+struct ProgramSeamHere(Arc<Mutex<ProgramDesk>>);
+
+impl ProgramSeamHere {
+    fn desk(&self) -> MutexGuard<'_, ProgramDesk> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn ticket(desk: &mut ProgramDesk) -> u64 {
+        let ticket = desk.next_ticket;
+        desk.next_ticket = ticket.saturating_add(1);
+        ticket
+    }
+}
+
+/// A wait of a node's program, until this time on its node's monotonic clock, as a real node's thread sleeps.
+pub(crate) struct ProgramWait<'a> {
+    seam: &'a ProgramSeamHere,
+    until: u64,
+}
+
+impl Future for ProgramWait<'_> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+        let mut desk = self.seam.desk();
+        if desk.mono_ms >= self.until {
+            desk.waits_until = None;
+            Poll::Ready(())
+        } else {
+            desk.waits_until = Some(self.until);
+            Poll::Pending
+        }
+    }
+}
+
+/// A listing a node's program asked for, under way until the run says what it found.
+pub(crate) struct ProgramListing<'a> {
+    seam: &'a ProgramSeamHere,
+    ticket: u64,
+}
+
+impl Future for ProgramListing<'_> {
+    type Output = Option<bool>;
+
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<bool>> {
+        self.seam
+            .desk()
+            .listed
+            .remove(&self.ticket)
+            .map_or(Poll::Pending, Poll::Ready)
+    }
+}
+
+/// An ask a node's program made, under way until the run says what came of it.
+pub(crate) struct ProgramAsk<'a> {
+    seam: &'a ProgramSeamHere,
+    ticket: u64,
+}
+
+impl Future for ProgramAsk<'_> {
+    type Output = Option<Vec<u8>>;
+
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Vec<u8>>> {
+        self.seam
+            .desk()
+            .replies
+            .remove(&self.ticket)
+            .map_or(Poll::Pending, Poll::Ready)
+    }
+}
+
+impl ProgramSeam for ProgramSeamHere {
+    /// A run's nodes begin their outside work from what the run holds, and nothing of it fails to begin.
+    type Parts = ();
+    type Failed = core::convert::Infallible;
+    type Listing<'a> = ProgramListing<'a>;
+    type Asking<'a> = ProgramAsk<'a>;
+    type Waiting<'a> = ProgramWait<'a>;
+    type Starting<'a> = Pin<Box<dyn Future<Output = Vec<StartReport>> + Send + 'a>>;
+    fn now_ms(&self) -> u64 {
+        self.desk().wall_ms
+    }
+
+    fn cluster_log(&self) -> Result<RunningScope, InputError> {
+        mint_running(CLUSTER_LOG)
+    }
+
+    fn wait(&self, ms: u64) -> ProgramWait<'_> {
+        let until = self.desk().mono_ms.saturating_add(ms);
+        ProgramWait { seam: self, until }
+    }
+
+    fn has_files<'a>(&'a self, actor: &'a str) -> ProgramListing<'a> {
+        let ticket = {
+            let mut desk = self.desk();
+            let ticket = Self::ticket(&mut desk);
+            desk.to_list.push((ticket, actor.to_owned()));
+            ticket
+        };
+        ProgramListing { seam: self, ticket }
+    }
+
+    fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> ProgramAsk<'a> {
+        let ticket = {
+            let mut desk = self.desk();
+            let ticket = Self::ticket(&mut desk);
+            desk.to_ask.push(Ask {
+                ticket,
+                actor: actor.to_owned(),
+                body,
+            });
+            ticket
+        };
+        ProgramAsk { seam: self, ticket }
+    }
+
+    /// What a node's program says goes to whoever runs it, and a run has no one there.
+    fn say(&self, _said: &str) {}
+
+    fn first_start<'a>(&'a self, config: &'a OperatorConfig) -> Self::Starting<'a> {
+        Box::pin(program::asks_of_the_cluster_log(self, config))
+    }
+
+    fn keep_the_pointers(&self) -> Result<(), Self::Failed> {
+        self.desk().pointers_on = true;
+        Ok(())
+    }
+
+    fn run_off_handlers(&self, (): ()) -> Result<(), Self::Failed> {
+        self.desk().handlers_on = true;
+        Ok(())
+    }
+}
+
+/// A node's program under way while it starts, for one life of that node.
+type Underway = Pin<Box<dyn Future<Output = (Vec<StartReport>, Result<(), core::convert::Infallible>)> + Send>>;
+
+/// One life of one node's program: its seam, the program while it starts, and what its start said once it has ended.
+pub(crate) struct ProgramOfALife {
+    pub(crate) boots: u64,
+    seam: ProgramSeamHere,
+    starting: Option<Underway>,
+    pub(crate) reports: Option<Vec<StartReport>>,
+    /// Opened once its start has ended, as serve opens its listener's (`temper_io::listen::Ready`).
+    ready: Ready,
+}
+
+impl Debug for ProgramOfALife {
+    /// Where it is, as what it holds is a future.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProgramOfALife")
+            .field("boots", &self.boots)
+            .field("ended", &self.reports.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// What one turn of a node's program asked of its node: listings of an actor's files and asks of an actor, by ticket.
+pub(crate) struct ProgramAsked {
+    pub(crate) to_list: Vec<(u64, String)>,
+    pub(crate) to_ask: Vec<Ask>,
+}
+
+impl ProgramOfALife {
+    /// A node's program begins for this life of it, as `temper-serve` runs it, with this configuration, following the
+    /// grants of each app it was started with whose policy reads one.
+    pub(crate) fn begins(boots: u64, config: OperatorConfig, followed: Vec<FollowedGrants>) -> Self {
+        let seam = ProgramSeamHere::default();
+        let starting: Underway = Box::pin(program::node_program(seam.clone(), config, followed, ()));
+        Self {
+            boots,
+            seam,
+            starting: Some(starting),
+            reports: None,
+            ready: Ready::not_yet(),
+        }
+    }
+
+    /// The program goes as far as it can at these times on its node's clocks, and says what it asked.
+    pub(crate) fn turn(&mut self, wall_ms: u64, mono_ms: u64) -> ProgramAsked {
+        {
+            let mut desk = self.seam.desk();
+            desk.wall_ms = wall_ms;
+            desk.mono_ms = mono_ms;
+        }
+        if let Some(starting) = self.starting.as_mut()
+            && let Poll::Ready((reports, _)) = starting.as_mut().poll(&mut Context::from_waker(Waker::noop()))
+        {
+            self.starting = None;
+            self.reports = Some(reports);
+            self.ready.open();
+        }
+        let mut desk = self.seam.desk();
+        ProgramAsked {
+            to_list: std::mem::take(&mut desk.to_list),
+            to_ask: std::mem::take(&mut desk.to_ask),
+        }
+    }
+
+    /// What a listing this program asked for found.
+    pub(crate) fn listed(&self, ticket: u64, has_files: Option<bool>) {
+        self.seam.desk().listed.insert(ticket, has_files);
+    }
+
+    /// What an ask this program made came to.
+    pub(crate) fn replied(&self, ticket: u64, reply: Option<Vec<u8>>) {
+        self.seam.desk().replies.insert(ticket, reply);
+    }
+
+    /// Its node's turns at its apps' pointers have begun.
+    pub(crate) fn keeps_the_pointers(&self) -> bool {
+        self.seam.desk().pointers_on
+    }
+
+    /// Its node's outside work has begun, and it hears each commit it confirms.
+    pub(crate) fn runs_off_handlers(&self) -> bool {
+        self.seam.desk().handlers_on
+    }
+
+    /// What its node's callers are held until: opened once its start has ended.
+    pub(crate) fn ready(&self) -> Ready {
+        self.ready.clone()
+    }
+
+    /// When the wait its start is in ends, on its node's monotonic clock, if it is in one.
+    pub(crate) fn waits_until(&self) -> Option<u64> {
+        self.seam.desk().waits_until
     }
 }

@@ -921,8 +921,7 @@ impl<'t, 'l> Judge<'t, 'l> {
                 lemmas@.map_values(|facts: Vec<TermId>| before.trees_of(facts@)), before.trees_of(given_premises@), given_args@, arg_trees(*before.terms, given_args@));
         }
         @*/
-        // `reordering` and `chain_m_resolution` return their argument, of any sort. What is no formula
-        // is no conclusion, as Lean's checker has it.
+        // What a rule gives that is no formula is no conclusion, as Lean's checker has it.
         if self.terms.sort_of(concluded)? != BOOL {
             return Err(Why::Term(TermError::IllSorted));
         }

@@ -40,8 +40,11 @@ class Plant:
 
 
 M = "src/model.rs"
+# Re-anchored (models-round4): EG3-3 made a spawn onto a held id a refused step, so the guard taken out is that one.
 DUP_CHECK = """                if s.logs.get(&actor).is_some_and(|log| log.iter().any(|held| held.record == record)) {
-                    return None;
+                    // EG3-3: a spawn onto an existing id is a step, refused as a typed conflict, and writes nothing.
+                    next.refused_a_held_id = true;
+                    return Some(next);
                 }
 """
 REGISTRY_INSERT = "                next.registry.insert(value, actor.clone());"
@@ -97,9 +100,15 @@ PLANTS = [
             """if part.contains('.') && parent.contains('.') && self.has("an_own_part_holds_no_dot") {""")],
           "an own part may hold a dot under a root whose id has none"),
     Plant("a-message-is-dropped", "check --size=default",
+          # Re-anchored (models-round4) onto the landing as EG3-5 wrote it: the same message landing nowhere.
           [(M, """                let actor = self.sent_to(&record);
                 if !Self::moved(&mut next, &actor, &record) {
-                    next.missed = true;
+                    // EG3-5: a message to an id nobody made is refused as not found where it lands, as a request is.
+                    if Self::exists(s, &record) {
+                        next.missed = true;
+                    } else {
+                        next.message_refused_not_found = true;
+                    }
                 }
                 next.turns = s.turns;""", """                let _ = self.sent_to(&record);
                 next.turns = s.turns;""")],

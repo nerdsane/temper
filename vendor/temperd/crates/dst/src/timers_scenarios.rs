@@ -39,29 +39,17 @@ pub fn start_routed(c: &mut Cluster, nodes: &[u64], tuning: ExecTuning) -> Resul
     start_with(c, nodes, tuning)
 }
 
-/// Every step that moves work along on the nodes that are up. Only nodes with a router have a network.
+/// Every step that moves work along on the nodes that are up.
 fn moving_steps(c: &Cluster) -> Vec<Step> {
     let mut steps = c.io_steps();
     steps.extend(c.net_steps());
     for node in c.nodes.keys().copied().collect::<Vec<_>>() {
         steps.extend(c.executor_steps(node));
     }
-    steps.extend(c.net_steps());
     steps
 }
 fn admits(c: &Cluster, node: u64) -> bool {
     c.engine(node).is_some_and(|e| e.execution().admitting())
-}
-/// A stopped or missing node comes back, as an operator would see to. A storm that leaves stopped nodes
-/// up has no operator for one: nothing in the runtime ends its process, its connections stay open and a
-/// wake can still reach it. Some node has to be left to run things, though.
-fn sparing_stopped_nodes(c: &Cluster, leave_stopped: bool, mut steps: Vec<Step>) -> Vec<Step> {
-    if leave_stopped && c.nodes.keys().any(|n| !c.paused(*n) && admits(c, *n)) {
-        steps.retain(
-            |step| !matches!(step, Step::Crash(n) | Step::PowerLoss(n, _) if c.stopped(*n)),
-        );
-    }
-    steps
 }
 /// The wake goes to the node holding the actor, or to a node that can load it.
 fn route_wake(c: &Cluster) -> Option<Step> {
@@ -299,13 +287,6 @@ const ACTORS: [&str; 6] = [
     "account/47",
 ];
 const POISON: (&str, HookMode) = ("poison/timer", HookMode::Fail);
-/// No client asks for this one, so only a wake can load it, and a message's refusal cannot take a route
-/// away before a wake meets it.
-const WOKEN_ONLY: &str = "woken/only";
-/// Every actor a recovery waits for.
-const OWED: [&str; 7] = [
-    ACTORS[0], ACTORS[1], ACTORS[2], ACTORS[3], ACTORS[4], ACTORS[5], WOKEN_ONLY,
-];
 const MAX_CALLS: u64 = 160;
 const NAMES: [&str; 3] = ["a", "b", "c"];
 /// More than the wakes and messages a storm can have waiting on one peer at once.
@@ -333,6 +314,7 @@ pub fn tuning(seed: u64) -> ExecTuning {
         seam: false,
         start_after_snapshot: false,
         waits_for_its_lease: false,
+        tell_commits: false,
     }
 }
 
@@ -523,150 +505,10 @@ fn up_nodes(c: &Cluster) -> Vec<u64> {
 /// Every fault on, with handlers, timers, wakes and scans all in a seeded order.
 pub fn storm(c: &mut Cluster, seed: u64, steps: usize) -> Result<StormResult> {
     let swarm = Swarm::timers(seed);
-    storm_part(c, seed, steps, &swarm, None, false)?;
-    recover(c, seed, &swarm, false)
+    storm_part(c, seed, steps, &swarm)?;
+    recover(c, seed, &swarm)
 }
-/// As `storm`, on nodes that run Messaging, so that a wake takes the path it takes in production and
-/// no step stands in for it.
-pub fn storm_over_messaging(c: &mut Cluster, seed: u64, steps: usize) -> Result<StormResult> {
-    let mut swarm = Swarm::timers(seed);
-    // With every fault on, few wakes live long enough to reach a route that has gone out of date. So
-    // one storm in two turns off what kills a node, as `Swarm::messaging` does.
-    if seed % 2 == 1 {
-        swarm.pauses = false;
-        swarm.crashes = false;
-        swarm.power_loss = false;
-    }
-    // A wake needs a third node to meet a route that has gone out of date, and that node is one the
-    // storm looks after like the others, or one left shutting down would own its actors for good.
-    if !swarm.nodes.contains(&THIRD_NODE) {
-        swarm.nodes.push(THIRD_NODE);
-    }
-    // One storm in four leaves a node that stopped up for good, so that a wake's route can reach it.
-    // Half of those start with one, and nothing here may end it or its connections before recovery.
-    let leave_stopped = seed.is_multiple_of(4);
-    if seed.is_multiple_of(8) {
-        swarm.pauses = false;
-        swarm.crashes = false;
-        swarm.power_loss = false;
-    }
-    // A storm that starts with a written schedule needs its first message to fit, and a lookup that
-    // fails or a full queue would refuse a wake and so hide what these look for.
-    let messaging = if matches!(seed % 8, 0 | 7) {
-        MessagingTuning::default()
-    } else {
-        messaging_tuning_for(seed)
-    };
-    storm_part(c, seed, steps, &swarm, Some(messaging), leave_stopped)?;
-    recover(c, seed, &swarm, leave_stopped)
-}
-/// The longest idle time a seed can draw, and a little over.
-const IDLE_AT_MOST_MS: u64 = 32_000;
-/// Long enough for the setting up below, whatever a seed's lease and idle time.
-const DUE_AFTER_SETTING_UP_MS: u64 = 4 * MINUTE_MS;
-/// The node each of these starts with, and the one whose route is out of date when the timer comes due.
-const THIRD_NODE: u64 = 3;
-const FIRST_OWNER: u64 = 1;
-const NEXT_OWNER: u64 = 2;
-const ROUTE_ON: u64 = THIRD_NODE;
-
-/// Random schedules almost never leave a scanner a route that is out of date with both nodes up, so
-/// some storms start with one. Node 1 owns an actor with a timer on it, and node 3 knows the way there.
-/// `meanwhile` takes the actor from node 1, or stops it, with no connection or route broken. Then the
-/// minute comes, and node 3 scans. Returns with the wake on its way and the storm ready to go on.
-fn a_route_out_of_date(
-    c: &mut Cluster,
-    client: &mut Client,
-    lease_ms: u64,
-    meanwhile: impl Fn(&mut Cluster, &mut Client, u64) -> Result,
-) -> Result {
-    let deadline_ms = c.wall_now() + DUE_AFTER_SETTING_UP_MS;
-    let set = Op::SetTimer {
-        name: NAMES[0].to_owned(),
-        deadline_ms,
-        retries: 8,
-        setting: client.setting(),
-        fail: 0,
-        then: vec![],
-    };
-    let id = client.id();
-    c.step(request(FIRST_OWNER, WOKEN_ONLY, id, vec![set]))?;
-    settle(c)?;
-    knows_the_way(c, client, ROUTE_ON)?;
-    meanwhile(c, client, lease_ms)?;
-    let minute = deadline_ms / MINUTE_MS * MINUTE_MS;
-    pass(c, minute.saturating_sub(1).saturating_sub(c.wall_now()))?;
-    c.step(Step::Advance(1))?;
-    c.step(Step::Scan(ROUTE_ON))
-}
-fn knows_the_way(c: &mut Cluster, client: &mut Client, node: u64) -> Result {
-    let id = client.id();
-    c.step(request(node, WOKEN_ONLY, id, vec![]))?;
-    settle(c)
-}
-/// Node 2's clock creeps ahead a little at each renewal, so it keeps its own lease and comes to read
-/// node 1's as lapsed, and it takes the actor once it has unloaded. Node 1 goes on serving.
-fn taken_from_a_live_owner(c: &mut Cluster, client: &mut Client, lease_ms: u64) -> Result {
-    pass(c, IDLE_AT_MOST_MS)?;
-    for creeps in 1..=12 {
-        pass(c, lease_ms / 3 + 1)?;
-        c.step(Step::ClockAhead(NEXT_OWNER, creeps * lease_ms / 4))?;
-    }
-    pass(c, lease_ms / 3 + 1)?;
-    knows_the_way(c, client, NEXT_OWNER)?;
-    c.step(Step::ClockAhead(NEXT_OWNER, 0))
-}
-/// Node 1 stalls past its lease, wakes and stops, with its process up and its connections open. Node
-/// 2 knows the way there too, so what later scans find does not hang on the election.
-fn owner_stops_and_stays_up(c: &mut Cluster, client: &mut Client, lease_ms: u64) -> Result {
-    knows_the_way(c, client, NEXT_OWNER)?;
-    pass(c, IDLE_AT_MOST_MS)?;
-    c.step(Step::Pause(FIRST_OWNER))?;
-    pass(c, 2 * lease_ms)?;
-    c.step(Step::Resume(FIRST_OWNER))?;
-    c.step(Step::Timer(FIRST_OWNER))?;
-    settle(c)
-}
-/// A client's message to this node, through its router.
-fn request(node: u64, actor: &str, id: u64, program: Vec<Op>) -> Step {
-    over_messaging(Step::Receive {
-        node,
-        actor: actor.to_owned(),
-        id,
-        program,
-        limit_ms: None,
-    })
-}
-/// On a node with a router, a message goes through it.
-fn over_messaging(step: Step) -> Step {
-    match step {
-        Step::Receive {
-            node,
-            actor,
-            id,
-            program,
-            limit_ms,
-        } => Step::Send {
-            node,
-            actor,
-            id,
-            program,
-            limit_ms,
-            wait_ms: None,
-            has_caller: true,
-            retry_ms: None,
-        },
-        step => step,
-    }
-}
-fn storm_part(
-    c: &mut Cluster,
-    seed: u64,
-    steps: usize,
-    swarm: &Swarm<TimerKind>,
-    messaging: Option<MessagingTuning>,
-    leave_stopped: bool,
-) -> Result {
+fn storm_part(c: &mut Cluster, seed: u64, steps: usize, swarm: &Swarm<TimerKind>) -> Result {
     let mut class = Schedule::stream(seed, "class");
     let mut pick = Schedule::stream(seed, "pick");
     let mut work = Schedule::stream(seed, "work");
@@ -678,10 +520,6 @@ fn storm_part(
         ..tuning_for(seed)
     }))?;
     c.step(Step::UseEngine(tuning(seed)))?;
-    if messaging.is_some() {
-        c.step(Step::UseRouter(messaging))?;
-        c.step(Step::Boot(THIRD_NODE))?;
-    }
     c.step(Step::Boot(1))?;
     c.step(Step::Boot(2))?;
     c.drain(&mut pick)?;
@@ -693,54 +531,22 @@ fn storm_part(
     if seed % 8 == 3 {
         two_scanners(c)?;
     }
-    if messaging.is_some() {
-        let lease_ms = swarm.timing.lease_ms;
-        match seed % 8 {
-            7 => a_route_out_of_date(c, &mut client, lease_ms, taken_from_a_live_owner)?,
-            0 => a_route_out_of_date(c, &mut client, lease_ms, owner_stops_and_stays_up)?,
-            _ => {}
-        }
-    }
     for _ in 0..steps {
         let options = match swarm.kind(&mut class) {
             TimerKind::Executor => executor_steps(c),
-            TimerKind::Io if messaging.is_some() => {
-                let mut steps = c.io_steps();
-                steps.extend(c.net_steps());
-                steps
-            }
             TimerKind::Io => c.io_steps(),
-            // Nothing may end a stopped node's connections, fail its lookups or stop every other node
-            // and so force a restart, before recovery.
-            TimerKind::Loss | TimerKind::LeaseJump | TimerKind::Shutdown | TimerKind::Skew
-                if messaging.is_some() && seed.is_multiple_of(8) =>
-            {
-                vec![]
-            }
-            TimerKind::Loss if messaging.is_some() => {
-                let mut steps = c.loss_steps();
-                steps.extend(c.net_fault_steps());
-                steps
-            }
             TimerKind::Loss => c.loss_steps(),
             TimerKind::Damage => damage_steps(c),
             TimerKind::Hiding => hiding_steps(c, &mut work),
-            TimerKind::Receive if messaging.is_some() => {
-                let steps = client.receive(c, &mut work);
-                steps.into_iter().map(over_messaging).collect()
-            }
             TimerKind::Receive => client.receive(c, &mut work),
             TimerKind::Timer => timer_steps(c),
-            TimerKind::Wake if messaging.is_some() => c.net_steps(),
             TimerKind::Wake => wake_steps(c, &mut work),
             TimerKind::Scan => up_nodes(c).into_iter().map(Step::Scan).collect(),
             TimerKind::Advance => vec![Step::Advance(50 + fault.choose(2_000) as u64)],
             TimerKind::LeaseJump => vec![Step::Advance(swarm.timing.lease_ms + 1)],
             TimerKind::MinuteJump => vec![Step::Advance(MINUTE_MS)],
-            TimerKind::Node => {
-                sparing_stopped_nodes(c, leave_stopped, node_steps(c, swarm, &mut fault))
-            }
-            TimerKind::Revive => sparing_stopped_nodes(c, leave_stopped, revive_steps(c, swarm)),
+            TimerKind::Node => node_steps(c, swarm, &mut fault),
+            TimerKind::Revive => revive_steps(c, swarm),
             TimerKind::Skew => skew_steps(c, swarm, &mut fault),
             TimerKind::Block => block_steps(c),
             TimerKind::DiskError => disk_error_steps(c),
@@ -759,7 +565,7 @@ fn storm_part(
 pub fn routed_storm(c: &mut Cluster, seed: u64, steps: usize) -> Result<StormResult> {
     let swarm = Swarm::wakes(seed);
     routed_storm_part(c, seed, steps, &swarm)?;
-    let result = recover(c, seed, &swarm, false)?;
+    let result = recover(c, seed, &swarm)?;
     if !c.wakes.is_empty() {
         return Err(format!(
             "{} wakes reached no router: {:?}",
@@ -855,12 +661,7 @@ pub struct StormResult {
 const RECOVERY_LIMIT_MS: u64 = 40 * MINUTE_MS;
 
 /// The faults stop. Every stored timer must fire or give up, and every message must end.
-fn recover<K>(
-    c: &mut Cluster,
-    seed: u64,
-    swarm: &Swarm<K>,
-    leave_stopped: bool,
-) -> Result<StormResult> {
+fn recover<K>(c: &mut Cluster, seed: u64, swarm: &Swarm<K>) -> Result<StormResult> {
     let mut rng = Schedule::stream(seed, "recover");
     let nodes = swarm.nodes.clone();
     for &node in &nodes {
@@ -872,11 +673,8 @@ fn recover<K>(
     let begin = c.wall_now();
     for _ in 0..4_000_000 {
         let mut options = moving_steps(c);
-        options.extend(sparing_stopped_nodes(
-            c,
-            leave_stopped,
-            revive_steps(c, swarm),
-        ));
+        // A stopped or missing node comes back, as an operator would see to.
+        options.extend(revive_steps(c, swarm));
         if let Some(step) = route_wake(c) {
             options.push(step);
         }
@@ -898,11 +696,11 @@ fn recover<K>(
                 continue;
             }
             if c.wall_now() - begin > RECOVERY_LIMIT_MS {
-                let owed: Vec<_> = OWED
+                let owed: Vec<_> = ACTORS
                     .iter()
                     .filter_map(|a| c.restorable_timers(a).map(|t| (*a, t.rows.len())))
                     .collect();
-                let current: Vec<_> = OWED
+                let current: Vec<_> = ACTORS
                     .iter()
                     .filter_map(|a| c.restorable_timers(a).map(|t| (*a, t.current.clone())))
                     .collect();
@@ -938,12 +736,13 @@ fn recover<K>(
         return Err("timers left after recovery".into());
     }
     let recovery_ms = c.last_fired_at().saturating_sub(begin);
-    c.timers_settled(&OWED)?;
+    c.timers_settled(&ACTORS)?;
     c.coverage.insert("every timer ended after recovery");
     Ok(StormResult { recovery_ms })
 }
 fn still_owed_healthy(c: &Cluster) -> bool {
-    OWED.iter()
+    ACTORS
+        .iter()
         .any(|a| c.restorable_timers(a).is_some_and(|t| !t.rows.is_empty()))
 }
 

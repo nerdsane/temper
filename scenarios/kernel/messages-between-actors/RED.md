@@ -60,3 +60,63 @@ The builder of unique keys found a message went to an actor named by its receive
 
 scenario=a_message_reaches_the_name_the_door_gives_its_receiver seed=1 commit=18bdfa73b7f3335cda09aae7e299d81c619085f2 assertion=transition 1684: a message went to an actor named by its id alone, d-ready, whose log holds ["Receive"], and the door reads Depot-d-ready
 
+
+## Asked as a node's door asks (DST-FINDINGS 110)
+
+Every send now goes to the actor the door names for its receiver's type and id, `<Set>-<id>`, as on a node (`work/lang-names`, 2fd0cacbc, DST-FINDINGS 110). These scenarios asked each record by its id alone and read its log under that name, so their messages went to actors nothing read. Each now asks and reads each record as a node's door does, through `at_the_door` in `parcels.rs`, which calls the kernel's `name_at_the_door`, and the workload asks the same way. No assertion changed its point. So a scenario asked that way passes before the fix too: there a sender the door named already sent to the door's name. Each red is at the commit below, which takes the door's naming out of `name_to_send_to` for that one commit, as it was before 7f4f1a651, so every send goes to its receiver's id alone. Each failed there on its own assertion on seeds 0, 1 and 2, through `ws-run`. Two commits later the line is back byte for byte.
+
+`a_message_to_an_id_two_types_share_reaches_its_own_type` is new. An order asked by its id alone, `twin`, tells the depot `twin`, which must decide it in `Depot-twin`. Where a sender named by its id alone sends to an id alone, as on main, the message lands in the order's own log and is refused there, which is the line it fails on below.
+
+scenario=refusal_behind_a_success_is_journaled seed=0 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1668: Depot-d-closed was sent one message, and 0 commits decide it: ["Stock", "Close"]
+scenario=refusal_behind_a_success_is_journaled seed=1 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1676: Depot-d-closed was sent one message, and 0 commits decide it: ["Stock", "Close"]
+scenario=refusal_behind_a_success_is_journaled seed=2 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1420: Depot-d-closed was sent one message, and 0 commits decide it: ["Stock", "Close"]
+scenario=failed_receiver_is_never_a_refusal seed=0 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1319: Order-o-waits sent Depot-d-broken a message at 1, and after 300000 ms no handler has run it: nothing tried
+scenario=failed_receiver_is_never_a_refusal seed=1 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1327: Order-o-waits sent Depot-d-broken a message at 1, and after 300000 ms no handler has run it: nothing tried
+scenario=failed_receiver_is_never_a_refusal seed=2 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1063: Order-o-waits sent Depot-d-broken a message at 1, and after 300000 ms no handler has run it: nothing tried
+scenario=message_no_receiver_answers_ends_unknown seed=0 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 45743: with no answer it should have ended unknown on its path, and it ended Some(Refused { reason: NoSuchRecord }) in Bounced
+scenario=message_no_receiver_answers_ends_unknown seed=1 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 45727: with no answer it should have ended unknown on its path, and it ended Some(Refused { reason: NoSuchRecord }) in Bounced
+scenario=message_no_receiver_answers_ends_unknown seed=2 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 51648: with no answer it should have ended unknown on its path, and it ended Some(Refused { reason: NoSuchRecord }) in Bounced
+scenario=fan_out_is_not_cut_at_an_invented_limit seed=0 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1809: Depot-d-spread-0 was sent one message, and its log decides 0
+scenario=fan_out_is_not_cut_at_an_invented_limit seed=1 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1809: Depot-d-spread-0 was sent one message, and its log decides 0
+scenario=fan_out_is_not_cut_at_an_invented_limit seed=2 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1545: Depot-d-spread-0 was sent one message, and its log decides 0
+scenario=work_outlives_the_caller_who_hung_up seed=0 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 5116: a sender journaled Some(Refused { reason: NoSuchRecord }) of a message to Depot-d-ready, and Depot-d-ready's log says None under its key
+scenario=work_outlives_the_caller_who_hung_up seed=1 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 2591: a sender journaled Some(Refused { reason: NoSuchRecord }) of a message to Depot-d-ready, and Depot-d-ready's log says None under its key
+scenario=work_outlives_the_caller_who_hung_up seed=2 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 4323: a sender journaled Some(Refused { reason: NoSuchRecord }) of a message to Depot-d-ready, and Depot-d-ready's log says None under its key
+scenario=retried_request_repeats_no_follow_on seed=0 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 2920: one write retried three times sent Depot-d-ready 0 messages: ["Stock"]
+scenario=retried_request_repeats_no_follow_on seed=1 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 2908: one write retried three times sent Depot-d-ready 0 messages: ["Stock"]
+scenario=retried_request_repeats_no_follow_on seed=2 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 2507: one write retried three times sent Depot-d-ready 0 messages: ["Stock"]
+scenario=stalled_reader_delays_no_follow_on seed=0 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1448: a sender journaled Some(Refused { reason: NoSuchRecord }) of a message to Depot-d-ready, and Depot-d-ready's log says None under its key
+scenario=stalled_reader_delays_no_follow_on seed=1 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1456: a sender journaled Some(Refused { reason: NoSuchRecord }) of a message to Depot-d-ready, and Depot-d-ready's log says None under its key
+scenario=stalled_reader_delays_no_follow_on seed=2 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1387: a sender journaled Some(Refused { reason: NoSuchRecord }) of a message to Depot-d-ready, and Depot-d-ready's log says None under its key
+scenario=every_follow_on_ends_once_under_faults seed=0 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 8729: Order-f0 journaled a refusal from Depot-d-ready, which nothing here can refuse
+scenario=every_follow_on_ends_once_under_faults seed=1 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 10520: Order-f0 journaled a refusal from Depot-d-ready, which nothing here can refuse
+scenario=every_follow_on_ends_once_under_faults seed=2 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 8803: Order-f0 journaled a refusal from Depot-d-ready, which nothing here can refuse
+scenario=messages_land_in_their_senders_log_order seed=0 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 6097: Sink-k-together was freed and sent two messages, and its log holds ["Stick", "Free"]
+scenario=messages_land_in_their_senders_log_order seed=1 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 6097: Sink-k-together was freed and sent two messages, and its log holds ["Stick", "Free"]
+scenario=messages_land_in_their_senders_log_order seed=2 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 4838: Sink-k-together was freed and sent two messages, and its log holds ["Stick", "Free"]
+scenario=a_message_to_an_id_two_types_share_reaches_its_own_type seed=0 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1295: twin's message to Depot twin should be decided once and applied in Depot-twin, which holds ["Stock"], and the logs that decided a message are [("twin", ["Open", "ShipToTwin", "Receive", "Bounced"])]
+scenario=a_message_to_an_id_two_types_share_reaches_its_own_type seed=1 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1303: twin's message to Depot twin should be decided once and applied in Depot-twin, which holds ["Stock"], and the logs that decided a message are [("twin", ["Open", "ShipToTwin", "Receive", "Bounced"])]
+scenario=a_message_to_an_id_two_types_share_reaches_its_own_type seed=2 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1039: twin's message to Depot twin should be decided once and applied in Depot-twin, which holds ["Stock"], and the logs that decided a message are [("twin", ["Open", "ShipToTwin", "Receive", "Bounced"])]
+
+On main's tree, before the naming fix, the same scenario text ran too, at 852b23b7b (origin/main 97d202b10 with these files, a probe kept off every branch that lands): the twelve passed seeds 0 to 2, and `a_message_to_an_id_two_types_share_reaches_its_own_type` failed seeds 0 to 2 on the lines above, with the same traces as at 62be959b2. So the commit before the fix gives the twelve no red, and main fails the new one. At 8a9775495, with the fix, all thirteen passed 20 seeds twice, and so did `a_fire_takes_what_its_arming_stored` and the three here that share `parcels.rs` and `messages_land_in_their_senders_log_order.rs`.
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `messages_land_in_their_senders_log_order` seeds 0,1,2: "Free on Sink-k-together never reached its log: it holds ["St". Cause: under faults in waits (F: reproduce and triage).
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `every_follow_on_ends_once_under_faults` seeds 0,1: "Depot-d-ready was asked from node 3 and said NeverRan(NoConn". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 1).

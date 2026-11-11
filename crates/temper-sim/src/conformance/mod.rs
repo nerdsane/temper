@@ -11,6 +11,7 @@ use crate::{
     scenario_name,
 };
 use std::collections::BTreeSet;
+use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
 use temper_kernel::{MachineError, MakesMachine, Txn};
 use temperd_dst::stream_seed;
 use temperd_execution::GiveUpRecord;
@@ -24,6 +25,16 @@ use temperd_storage::names::{image_of, list_prefix, parse_key, seed_actor};
 pub use temper_host::node::{Barrier, LeaseState};
 pub use temperd_storage::db::Page;
 
+/// The app scope a run serves an actor of a scenario's in, as a node mints it from the name the runtime holds that actor
+/// under: what that actor's machine is started in, and so what its door is made for (`UnderPolicy::of_the_host`).
+#[must_use]
+pub fn app_scope_of(actor: &str) -> Option<ScopeHandle<AppScope>> {
+    match mint_running(&runtime_name(actor)) {
+        Ok(RunningScope::Actor(running)) => Some(running.app()),
+        Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
+    }
+}
+
 /// A timer's give-up, as the runtime recorded it where a later holder can read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GiveUp {
@@ -32,8 +43,9 @@ pub struct GiveUp {
     pub attempts: u32,
 }
 
-/// Each give-up the actor's own rows hold, for the machine to read in a transaction. It commits a
-/// give-up's outcome, and deletes the row with [`give_up_key`] in that commit.
+/// Each give-up the actor's own rows hold, as the runtime wrote them, for the machine to read in a transaction. The
+/// host hands the machine a give-up through `ActorMachine::on_give_up` and takes the record away itself once the
+/// machine says it journaled it (`temper_host::Hosted::on_give_up`).
 pub fn give_ups(txn: &mut impl Txn) -> Result<Vec<GiveUp>, MachineError> {
     let rows = txn.list(temperd_execution::GAVE_UP_PREFIX, b"", usize::MAX)?;
     let records = rows.iter().filter_map(|(key, value)| GiveUpRecord::parse(key, value));
@@ -43,11 +55,6 @@ pub fn give_ups(txn: &mut impl Txn) -> Result<Vec<GiveUp>, MachineError> {
             attempts: record.attempts,
         })
         .collect())
-}
-/// The row that holds this timer's give-up.
-#[must_use]
-pub fn give_up_key(timer: &str) -> Vec<u8> {
-    [temperd_execution::GAVE_UP_PREFIX, timer.as_bytes()].concat()
 }
 
 /// Conditions the kit asks for that a run turns on and the seed's schedule then lands.
@@ -215,8 +222,9 @@ impl<M: MakesMachine> Sim<M> {
             Operation::Delete { .. } => FileTrip::Delete,
         })
     }
-    /// Take seeded steps that move work along, with no faults and no time passing, as far as they go
-    /// with what `hold` picks left where it is.
+    /// Take seeded steps that move work along, with no time passing, as far as they go with what `hold` picks left
+    /// where it is, and while the run's faults are on the seed's faults drawn between them, as `Sim::drive` draws them
+    /// (C-09). What `hold` keeps back is work, not what can happen to it.
     pub fn drive_holding(
         &mut self,
         scenario: &mut impl Scenario,
@@ -230,6 +238,7 @@ impl<M: MakesMachine> Sim<M> {
             }
             let step = steps[self.pick.choose(steps.len())].clone();
             self.take(step, scenario)?;
+            self.a_fault_while_waiting(scenario)?;
         }
         Err(self.failure(format!("a drive was still going after {DRIVE_STEPS} steps")))
     }
@@ -287,8 +296,11 @@ impl<M: MakesMachine> Sim<M> {
             KitFault::SlowNetwork => Step::SlowNetwork(stream_seed(self.kit.seed, "slow network")),
             KitFault::TornRead | KitFault::FullDisk => return,
         };
-        // Neither reaches a node, so neither can fail.
-        let _ = self.take(step, &mut Quiet);
+        // Neither reaches a node, but the step is heard as any other is, by the nodes' turns after it and the assertion
+        // library, and nothing here can say what they made of it. So whatever failed fails the run at its next step.
+        if let Err(failure) = self.take(step, &mut Quiet) {
+            self.fail_at_the_next_step(format!("turning on {fault:?}: {}", failure.message));
+        }
     }
     /// A fault of a condition this run is under, if the seed draws one and one can happen now.
     pub(crate) fn kit_fault_step(&mut self) -> Option<Step> {

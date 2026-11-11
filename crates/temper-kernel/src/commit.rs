@@ -78,11 +78,12 @@ use temper_step::authorized::{
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
 use crate::asked::{AskedAnswer, AskedMove};
+use crate::asks::is_a_callers_key;
 use crate::chain::{CommitRange, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
-    GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_of_record, claim_commit_key, claim_id, give_up_message,
-    is_actor_of, key_changes, names_a_registry,
+    GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_at_the_door, actor_of_record, claim_commit_key, claim_id,
+    give_up_message, is_actor_of, key_changes, names_a_registry,
 };
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::effects::{
@@ -491,6 +492,11 @@ pub enum RefusedFor {
     ChildExists {
         record: Name,
     },
+    /// The move would write a record of this type whose id names another actor, as a spawn under another record's id
+    /// does: a record is committed in the actor its id names, so it writes nothing (S-COMMIT-04, DST findings 155).
+    ChildOfAnother {
+        record: Name,
+    },
     /// The next records would break this rule (S-VERIFY-06).
     RuleBroken {
         rule: Name,
@@ -599,6 +605,7 @@ impl RefusedFor {
             Self::Guard { sentence } => (b'g', None, None, Some(sentence)),
             Self::NoSuchChild { record } => (b'c', Some(record), None, None),
             Self::ChildExists { record } => (b'x', Some(record), None, None),
+            Self::ChildOfAnother { record } => (b'o', Some(record), None, None),
             Self::RuleBroken { rule, sentence } => (b'r', Some(rule), None, Some(sentence)),
             Self::RuleUnreadable { rule, why } => (b'R', Some(rule), Some(why), None),
             Self::EffectCannotApply { effect } => (b'E', Some(effect), None, None),
@@ -667,6 +674,7 @@ impl RefusedFor {
             },
             b'c' => Self::NoSuchChild { record: reader.name()? },
             b'x' => Self::ChildExists { record: reader.name()? },
+            b'o' => Self::ChildOfAnother { record: reader.name()? },
             b'r' => Self::RuleBroken {
                 rule: reader.name()?,
                 sentence: Sentence(reader.read()?),
@@ -1514,39 +1522,45 @@ impl LogSoFar {
         let mut log = Self::default();
         for (_, row) in commit_rows(txn)? {
             let commit = CommitRecord::from_row(&row)?;
-            log.next_position = commit
-                .position
-                .checked_add(1)
-                .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
-            log.follow_work(&commit)?;
-            log.claims.fold(&commit.claims);
-            let changes = timer_changes(&commit.follow_ons)
-                .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
-            log.spend_arming(commit.fired.as_ref());
-            log.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
-            for written in &commit.written {
-                log.records = log
-                    .records
-                    .with_stored(&written.record, &written.id, under_this_bundle(app, written));
-                log.converts.remove(&(written.record.clone(), written.id.clone()));
-                for (at, converter) in app.converters.iter().enumerate() {
-                    if converter.record == written.record
-                        && converter.from_version.as_slice() == commit.bundle.as_bytes()
-                    {
-                        log.converts.insert((written.record.clone(), written.id.clone()), at);
-                    }
-                }
-                log.wrote
-                    .insert((written.record.clone(), written.id.clone()), commit.position);
-            }
-            log.seen.insert(commit.key.clone(), DedupEntry::of(&commit)?);
-            let time = seam_ms(&commit.commit_time).unwrap_or(0);
-            log.effects.fold(&commit, time);
-            log.calls.fold(&commit, time);
-            log.last_time = Some(commit.commit_time);
+            log.fold_commit(app, &commit)?;
         }
         log.wake_due = log.next_outside_wake(app);
         Ok(log)
+    }
+
+    /// What the next commit of the log leaves of the log so far. This is the one fold: a read of every row and a read
+    /// of the log's end each fold their commits through it, so what a commit stored means one thing to a move and to a
+    /// read (S-LOG-01, S-COMMIT-05). An error stops the fold.
+    fn fold_commit(&mut self, app: &App, commit: &CommitRecord) -> Result<(), MachineError> {
+        self.next_position = commit
+            .position
+            .checked_add(1)
+            .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
+        self.follow_work(commit)?;
+        self.claims.fold(&commit.claims);
+        let changes = timer_changes(&commit.follow_ons)
+            .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
+        self.spend_arming(commit.fired.as_ref());
+        self.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
+        for written in &commit.written {
+            let fields = under_this_bundle(app, written);
+            let records = core::mem::take(&mut self.records);
+            self.records = records.with_stored(&written.record, &written.id, fields);
+            self.converts.remove(&(written.record.clone(), written.id.clone()));
+            for (at, converter) in app.converters.iter().enumerate() {
+                if converter.record == written.record && converter.from_version.as_slice() == commit.bundle.as_bytes() {
+                    self.converts.insert((written.record.clone(), written.id.clone()), at);
+                }
+            }
+            self.wrote
+                .insert((written.record.clone(), written.id.clone()), commit.position);
+        }
+        self.seen.insert(commit.key.clone(), DedupEntry::of(commit)?);
+        let time = seam_ms(&commit.commit_time).unwrap_or(0);
+        self.effects.fold(commit, time);
+        self.calls.fold(commit, time);
+        self.last_time = Some(commit.commit_time.clone());
+        Ok(())
     }
 
     /// When the actor wakes behind what is pending off any handler, whichever of its effects and module calls wants it first.
@@ -1557,30 +1571,25 @@ impl LogSoFar {
         }
     }
 
-    /// What these commits, the end of the log, say of one record, if any of them wrote it: its last value and where
-    /// the log ends, which is all a read takes. A read is told nothing of a record they don't hold, since only a fold
-    /// of every row can say it is absent (S-COMMIT-02).
+    /// What these commits, the end of the log, say of one record, if any of them wrote it: the one fold of them, whose
+    /// record and end of the log are all a read takes. Past those it holds only what these commits say, so it answers
+    /// a read and decides no move. A read is told nothing of a record they don't hold, since only a fold of every row
+    /// can say it is absent (S-COMMIT-02).
     fn of_one_record(
         app: &App,
         tail: &[CommitRecord],
         record: &Name,
         id: &OpaqueId,
     ) -> Result<Option<Self>, MachineError> {
-        let mut log = Self::default();
-        let mut holds_it = false;
-        for commit in tail {
-            log.next_position = commit
-                .position
-                .checked_add(1)
-                .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
-            let of_it = |written: &&WrittenRecord| written.record == *record && written.id == *id;
-            for written in commit.written.iter().filter(of_it) {
-                log.records = log.records.with_stored(record, id, under_this_bundle(app, written));
-                holds_it = true;
-            }
-            log.last_time = Some(commit.commit_time.clone());
+        let mut written = tail.iter().flat_map(|commit| &commit.written);
+        if !written.any(|one| one.record == *record && one.id == *id) {
+            return Ok(None);
         }
-        Ok(holds_it.then_some(log))
+        let mut log = Self::default();
+        for commit in tail {
+            log.fold_commit(app, commit)?;
+        }
+        Ok(Some(log))
     }
 
     /// A fire spends its timer's arming before anything its move arms, which may be that timer again. Comes
@@ -2162,8 +2171,10 @@ pub fn asked_first<R>(
     }
 }
 
-/// The move this request asks of this action, if its action's closed schema takes its input.
-fn move_of(
+/// The move this request asks of this action, if its action's closed schema takes its input. It is public so that
+/// whatever asks the door again of a commit (the DST suite's `inv_door`) builds the move as the machine does, from the
+/// request its caller sent, and copies none of it.
+pub fn move_of(
     app: &App,
     request: &MoveRequest,
     declared: &Action,
@@ -2550,7 +2561,7 @@ impl MoveMachine {
             let told = decided_on.filter(|_| may_hear(&reason));
             Ok((MoveReply::Refused { reason }, told))
         };
-        if CallerKey::parse(&request.key).is_none() {
+        if !is_a_callers_key(&request.key) {
             let told = match self.refused_first(request, &now, &log) {
                 Some(first) => decided_on.filter(|_| first.says_how_far_its_log_is() && may_hear(&first)),
                 None => decided_on,
@@ -2607,6 +2618,33 @@ impl MoveMachine {
                     .wrote
                     .contains_key(&(declared.record.clone(), request.record.clone()))
         })
+    }
+
+    /// What a move's follow-ons are keyed by: the sending actor, by its own name, which for an app's record is what the door
+    /// names it, of its type and its id. One id may name records of several types, each in an actor of its own (decision
+    /// 164 (s)), and two of them committing at one place under one key would otherwise send one key twice, which their
+    /// receiver takes as one message's repeat (DST findings 173). A machine with no host behind it has no name of its own,
+    /// so it takes the door's name of its record; a move of no action this bundle declares sends nothing.
+    fn sender_of(&self, request: &MoveRequest) -> String {
+        if let Some(me) = &self.own_name {
+            return me.clone();
+        }
+        let app = self.table.app();
+        app.action(&request.action).map_or_else(
+            || String::from(request.record.as_str()),
+            |declared| actor_at_the_door(app, &declared.record, &request.record),
+        )
+    }
+
+    /// The type of the first of these records that this actor doesn't hold by its id, if one is: a record is committed in
+    /// the actor its id names (S-COMMIT-04), so a move that would write a child under another record's id, or under the id
+    /// of a record nobody made, writes nothing here, where no request naming that id would find it (DST findings 155).
+    /// A transaction with no host behind it has no name to compare, as in `may_hold`.
+    fn held_by_another(&self, written: &[WrittenRecord]) -> Option<Name> {
+        let me = self.own_name.as_deref()?;
+        let app = self.table.app();
+        let stray = written.iter().find(|one| !is_actor_of(me, app, &one.record, &one.id));
+        stray.map(|one| one.record.clone())
     }
 
     /// The same of a move, whose record's actor has its id's name or the one the door gives it.
@@ -2720,7 +2758,9 @@ impl MoveMachine {
                 let changed = written_records(&moved)?;
                 let values = key_changes(self.table.app(), |record, id| log.stored(record, id), &changed)?;
                 let claims = self.claims_needed(request, &values, txn.epoch(), position);
-                let unheld = if let Some((key, by)) = values.twice.clone() {
+                let unheld = if let Some(record) = self.held_by_another(&changed) {
+                    Some(RefusedFor::ChildOfAnother { record })
+                } else if let Some((key, by)) = values.twice.clone() {
                     Some(RefusedFor::KeyHeld { key, by: Some(by) })
                 } else if claims.iter().all(|one| log.claims.may_carry(&log.grants, &one.claim)) {
                     None
@@ -2747,11 +2787,12 @@ impl MoveMachine {
                 }
                 let changes = timer_changes(moved.follow_ons())
                     .map_err(|_| MachineError(format!("{} arms a timer no seam takes", request.action.as_str())))?;
-                // A record's id names its actor, so this tells apart what two actors' commits leave.
-                let sender = request.record.as_str();
+                // The door's name of this record's actor, of its type and its id, tells apart what two actors' commits
+                // leave, two records of two types under one id among them (DST findings 173).
+                let sender = self.sender_of(request);
                 let steps = (0_u64..).zip(moved.follow_ons());
                 let keys: Vec<CommitKey> = steps
-                    .map(|(step, _)| follow_on_key(sender, &stored.key, position, step))
+                    .map(|(step, _)| follow_on_key(&sender, &stored.key, position, step))
                     .collect();
                 log.follow_timers(&changes, moved.follow_ons(), position, &keys)?;
                 for change in &changes {
@@ -2793,7 +2834,7 @@ impl MoveMachine {
         // What it gives up is released by a message after this commit, the kernel's own, after what the step left.
         for given in &gives_up {
             let step = u64::try_from(stored.follow_ons.len()).unwrap_or(u64::MAX);
-            let key = follow_on_key(request.record.as_str(), &stored.key, position, step);
+            let key = follow_on_key(&self.sender_of(request), &stored.key, position, step);
             stored.follow_ons.push(give_up_message(given));
             stored.follow_on_keys.push(key);
         }
@@ -3917,11 +3958,7 @@ impl ActorMachine for MoveMachine {
             return;
         }
         if let (None, RunningScope::Actor(actor)) = (&self.door, running) {
-            let door = doors.door_of(self.table.app(), &actor.app());
-            self.door = Some(UnderPolicy {
-                door: Box::new(door),
-                authority: Authority::default(),
-            });
+            self.door = Some(UnderPolicy::of_the_host(doors, self.table.app(), &actor.app()));
         }
     }
 

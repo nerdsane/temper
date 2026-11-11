@@ -135,16 +135,11 @@ inductive Rule where
   | arraysReadOverWrite1
   | resolution
   | chainMResolution
-  | chainResolution
-  | factoring
   | reordering
   | andElim
   | andIntro
-  | notOrElim
-  | notAnd
   | cnfAndPos
   | cnfAndNeg
-  | cnfOrPos
   | cnfOrNeg
   | symm
   | trans
@@ -154,7 +149,6 @@ inductive Rule where
   | distinctElim
   | distinctValues
   | aciNorm
-  | absorb
   | evaluate
   | arithSumUb
   | arithMultPos
@@ -300,16 +294,11 @@ def conclude : Rule → RuleFn
   | .arraysReadOverWrite1 => Rows.arraysReadOverWrite1.apply
   | .resolution => Checker.resolution
   | .chainMResolution => Checker.chainMResolution
-  | .chainResolution => Checker.chainResolution
-  | .factoring => Checker.factoring
   | .reordering => Checker.reordering
   | .andElim => Checker.andElim
   | .andIntro => Checker.andIntro
-  | .notOrElim => Checker.notOrElim
-  | .notAnd => Checker.notAnd
   | .cnfAndPos => Checker.cnfAndPos
   | .cnfAndNeg => Checker.cnfAndNeg
-  | .cnfOrPos => Checker.cnfOrPos
   | .cnfOrNeg => Checker.cnfOrNeg
   | .symm => Checker.symm
   | .trans => Checker.trans
@@ -319,7 +308,6 @@ def conclude : Rule → RuleFn
   | .distinctElim => Checker.distinctElim
   | .distinctValues => Checker.distinctValues
   | .aciNorm => Checker.aciNorm
-  | .absorb => Checker.absorb
   | .evaluate => Checker.evaluate
   | .arithSumUb => Checker.arithSumUb
   | .arithMultPos => Checker.arithMultPos
@@ -462,16 +450,11 @@ def name : Rule → String
   | .arraysReadOverWrite1 => "arrays_read_over_write_1"
   | .resolution => "resolution"
   | .chainMResolution => "chain_m_resolution"
-  | .chainResolution => "chain_resolution"
-  | .factoring => "factoring"
   | .reordering => "reordering"
   | .andElim => "and_elim"
   | .andIntro => "and_intro"
-  | .notOrElim => "not_or_elim"
-  | .notAnd => "not_and"
   | .cnfAndPos => "cnf_and_pos"
   | .cnfAndNeg => "cnf_and_neg"
-  | .cnfOrPos => "cnf_or_pos"
   | .cnfOrNeg => "cnf_or_neg"
   | .symm => "symm"
   | .trans => "trans"
@@ -481,7 +464,6 @@ def name : Rule → String
   | .distinctElim => "distinct-elim"
   | .distinctValues => "distinct_values"
   | .aciNorm => "aci_norm"
-  | .absorb => "absorb"
   | .evaluate => "evaluate"
   | .arithSumUb => "arith_sum_ub"
   | .arithMultPos => "arith_mult_pos"
@@ -626,16 +608,11 @@ theorem every_rule_is_sound : ∀ r : Rule, Sound r.conclude
   | .arraysReadOverWrite1 => Row.apply_is_sound Rows.arraysReadOverWrite1_valid
   | .resolution => resolution_is_sound
   | .chainMResolution => chainMResolution_is_sound
-  | .chainResolution => chainResolution_is_sound
-  | .factoring => factoring_is_sound
   | .reordering => reordering_is_sound
   | .andElim => andElim_is_sound
   | .andIntro => andIntro_is_sound
-  | .notOrElim => notOrElim_is_sound
-  | .notAnd => notAnd_is_sound
   | .cnfAndPos => cnfAndPos_is_sound
   | .cnfAndNeg => cnfAndNeg_is_sound
-  | .cnfOrPos => cnfOrPos_is_sound
   | .cnfOrNeg => cnfOrNeg_is_sound
   | .symm => symm_is_sound
   | .trans => trans_is_sound
@@ -645,7 +622,6 @@ theorem every_rule_is_sound : ∀ r : Rule, Sound r.conclude
   | .distinctElim => distinctElim_is_sound
   | .distinctValues => distinctValues_is_sound
   | .aciNorm => aciNorm_is_sound
-  | .absorb => absorb_is_sound
   | .evaluate => evaluate_is_sound
   | .arithSumUb => arithSumUb_is_sound
   | .arithMultPos => arithMultPos_is_sound

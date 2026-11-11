@@ -1,0 +1,1056 @@
+"""The three DST guards of decision 183, each a mode of this one program, which its check script runs.
+
+`copies` (checks/47-sim-runs-production, C-04, C-09): the simulator and what scenarios share hold no copy of what
+production holds. It reads the Rust source of `crates/temper-sim`, `crates/temper-scenarios` and `scenarios/` against
+every production crate's (each crate under `crates/` but those two, and each under `vendor/temperd/crates` but the
+pinned harness and its test crates):
+- `dep`: a dependency of temper-sim, by line or by table, that is neither a production crate nor one
+  `OTHER_DEPENDENCIES` names with why;
+- `impl`: an `impl` of a trait a production crate defines and implements itself for a type of its own (a second
+  implementation of what production does), unless the trait is one of `SEAMS`, the I/O boundary each named with why,
+  or the file is one of `SAMPLES`, the folders the determinism linter lets implement the kernel's traits, for the
+  kernel's traits only; a trait production implements only over a type parameter (`MoveTable`, `MakesMachine`) is how
+  a scenario names its app, and its impls are apps;
+- `const`: an integer constant with the value of a production constant whose name it shares, whole or as its last words
+  (`ASK_HEAR_ITS_END_MS` and `HEAR_ITS_END_MS`);
+- `body`: a function whose body is one token shape with a production function's, once names and literals are set
+  aside, and at least `SHORTEST_COPY` tokens long.
+
+`fault-free` (checks/60-no-phase-without-faults, C-07, C-09): no scenario or phase draws no faults unless a row says
+why. In `scenarios/` and `crates/temper-scenarios/src` it finds each call that ends a run's faults (`quiet`,
+`faults_end`, `end_seeded_faults`), each run made with none (`faults: vec![]`, `faults: Vec::new()`, `.faults.clear()`),
+each hand-kept or filtered list of fault kinds (`faults: vec![FaultKind::..]`, `faults.retain(..)`), and each wait the
+simulator runs with no fault drawn (`drive`, `pass`, `pass_where`, `pass_at_the_stores_pace`), counted by file,
+function and kind. The simulator's own default faults are `numbers`' to hold (`fn:default`).
+
+`numbers` (checks/46-dst-numbers-pinned, C-04): no fault weight, bound, retry count or floor of the simulator or a
+scenario changes unless a decision row says so. In `crates/temper-sim/src`, `crates/temper-scenarios/src` and
+`scenarios/` it reads how each constant or static holding an integer literal is written, whole expression and
+operators included; how each function's struct literals write `rates:`, `steps:` and `faults:`; and the whole body of
+each simulator function named `weight...` (the fault weights, arm by arm) and of lib.rs's `default` and
+`as_a_node_runs` (a run's defaults), and holds each to its pin.
+
+Each guard's list sits beside this file. A line of `copies.txt` or a row of `fault-free.txt` marked `owed` is a
+pathology found on main at `BASE` that may only shrink: it must still be found at `BASE`, as many times or more, so no
+line can be written in for a new copy or phase, and a line no longer found fails, saying "a listed violation is
+gone; delete its row" (for a pin, "a pinned number is gone"), until the change that removed its thing removes it too.
+A row of `fault-free.txt` that names a SPEC ID and says why is a phase that draws no faults on purpose. A pin of `numbers.txt` marked `base` must hold how the number was written at `BASE`; anything else takes
+`decision <n>`, and a number new to its file `decision <n>` or `new: <why>`. A file that `BASE` did not have needs no
+pins (a new scenario's numbers change nothing), but a pin it has must hold; except the rebuilt suite, `scenarios/suite/`
+(decision 189), each of whose constants and run-option fields (SUITE_FIELDS) takes a pin from its first commit, `new:
+<the production limit it comes from, or the storm draw it is>`. A literal written inline in an expression is not seen.
+
+What only a rule-11 review can refuse: raising an owed row's count back up to what `BASE` had, moving `BASE` (which
+takes whatever landed before it as owed), adding a seam, a sample folder or an other dependency, and a `decision <n>`
+that names no decision saying so. Exit 1 is a finding, exit 2 that this could not read what it reads. What a token scan
+can't see: a copy with its shape changed or under `SHORTEST_COPY`, a rule re-derived in other words, a trait
+implemented through a macro, a fault-free wait under another name or inside a helper (a helper that quiets is counted
+once, where it calls), a floor written as a literal in an assertion, and whether a decision row says what its pin
+says; the inventory in the records (run/unit-notes/dst-pathologies.md) and the reviews are what catch those.
+"""
+import hashlib
+import os
+import re
+import subprocess
+import sys
+
+BASE = "40cbc331a11cd53460844e61c0e319c8bb45f86d"
+HERE = "checks/dst-guards"
+SIM = "crates/temper-sim/src"
+SUITE = "scenarios/suite"
+SCENARIO_CODE = ("scenarios", "crates/temper-scenarios/src")
+NOT_PRODUCTION = {"temper-sim", "temper-scenarios"}
+VENDOR = "vendor/temperd/crates"
+VENDOR_NOT_PRODUCTION = {"dst", "simdisk", "testing", "probe", "loopback", "macros"}
+OTHER_DEPENDENCIES = {
+    "temperd-dst": "the pinned harness: the simulated cluster, bucket, disk, network, clock and scheduler",
+    "p256": "the simulated world's TLS: P-256's exchange with a secret the seed draws (decision 143, item 12)",
+    "rcgen": "the simulated world's TLS: certificates made from the seed (decision 143, item 12)",
+    "rustls": "the simulated world's TLS: rustls's own server on the far side (decision 143, item 12)",
+    "time": "the simulated world's TLS: a certificate's dates from the run's clock (decision 143, item 12)",
+}
+SEAMS = {
+    "temper_host::node_task::NodeSeam": "a node's outside work's I/O: asks, waits, randomness, sends, module runs",
+    "temper_io::net::Network": "the network",
+    "temper_io::net::Stream": "a connection on the network",
+    "temper_egress::client::World": "the network an egress client goes out on",
+    "temper_kernel::commit::MoveWatch": "S-VERIFY-05's way to hear each move in the simulator, which no node has",
+    "temper_io::listen::Listener": "the listener's socket, which production's take_connections reads connections from",
+    "temper_io::listen::Connection": "one caller's connection to the listener",
+    "temper_io::listen::Turns": "how the listener's work takes its turns, which the run's scheduler gives it",
+    "temper_host::program::ProgramSeam": "a node's program's I/O and threads as it starts: its clock, listings, asks, waits, and its long-running parts begun",
+}
+# The files of temper-sim that may implement the kernel's traits: the assertion library's doctored machines, each
+# breaking one property so that the library shows it can fail (the determinism linter's SAMPLE_FOLDERS name it too).
+SAMPLES = ("crates/temper-sim/src/assertions/report.rs", "crates/temper-scenarios/src/sample.rs", "scenarios/sim/foundation/",
+           "scenarios/host/conformance/")
+STD_TRAITS = {"Debug", "Display", "Write", "Default", "Clone", "Iterator", "Drop", "From", "Future", "Read", "Hash",
+              "PartialEq", "Eq", "PartialOrd", "Ord", "AsRef", "Deref", "Error", "FromStr", "TryFrom"}
+SHORTEST_COPY = 60
+KEYWORDS = set(
+    "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut "
+    "pub ref return self Self static struct super trait true type unsafe use where while".split()
+)
+INTEGER_TYPES = {"u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize"}
+# The struct-literal fields that say what faults a run draws and how long it goes on.
+DST_FIELDS = {"rates", "steps", "faults"}
+# The functions of the simulator's lib.rs that say what a run is when a scenario says nothing: their bodies are pinned.
+RUN_DEFAULTS = {"default", "as_a_node_runs"}
+# The simulator's waits and what draws a fault in them: their bodies are pinned, so that a wait that stops drawing the
+# seed's faults while a run's are on takes a decision row (C-1/C-2, decision 183; finding 175). The rebuilt suite's waits are no
+# fault-free phase of their own on the strength of these pins (`fault-free`).
+WAIT_BODIES = {
+    f"crates/temper-sim/src/lib.rs": {"drive", "drive_drawing", "pass", "pass_where", "pass_at_the_stores_pace",
+                                      "work_until_still", "work_of_a_tick", "work_at_the_stores_pace",
+                                      "a_fault_while_waiting", "a_fault_between", "recoveries_while_waiting"},
+    f"crates/temper-sim/src/conformance/mod.rs": {"drive_holding"},
+}
+# Under the suite every field of a run's Options a struct literal writes with a number is pinned, not only these three:
+# `work_between_faults`, `bucket_ceiling` or `scan_every` can thin a run's faults as surely as `rates` can. The one field
+# that sets how often the world is looked at is not listed: checks/45-every-step-looked-at lets no file but its own three
+# name it at all, this one included, so a suite file that wrote it would break that check first.
+SUITE_FIELDS = DST_FIELDS | {"nodes", "stay_dead", "idle_ms", "log_limit_frames", "peer_waiting_limit", "cut_shapes",
+                             "scan_every", "bucket_ceiling", "work_between_faults"}
+QUIET_CALLS = {"quiet": "quiet", "faults_end": "faults-end", "end_seeded_faults": "end-seeded-faults"}
+WAIT_CALLS = {"drive": "drive", "pass": "pass", "pass_where": "pass-where", "pass_at_the_stores_pace": "pass-at-pace"}
+# In the suite the kit's drive is a wait too (the old folders' calls of it are not counted, as on main).
+SUITE_WAIT_CALLS = {**WAIT_CALLS, "drive_holding": "drive-holding"}
+# What leaves a suite run's faults off, besides the calls and lists above (the suite counts these too).
+PHASE_KINDS = {"quiet", "faults-end", "end-seeded-faults", "no-faults", "kinds-picked", "fault-option"}
+# The run options that can thin a run's faults or turn them off. Under the suite any touch of one is a phase site: a field
+# written by name or by shorthand, read, set, set by `op=`, or called on (`.rates.push(..)`), and any call that names one
+# (`mem::take(&mut o.faults)`). A storm that keeps the simulator's own faults writes none (`..Options::default()`).
+FAULT_FIELDS = {"faults", "rates", "plant", "plant_illegal_steps", "work_between_faults", "cut_shapes"}
+
+
+def fail(message):
+    print(f"dst guards: {message}")
+    sys.exit(2)
+
+
+class Disk:
+    """The tree as it stands."""
+
+    def __init__(self, root):
+        self.root = root
+
+    def files(self, directory, suffix):
+        found = []
+        for base, dirs, names in os.walk(os.path.join(self.root, directory)):
+            dirs[:] = sorted(d for d in dirs if d not in ("target", "tests", "benches", "examples", ".git"))
+            found += [os.path.relpath(os.path.join(base, n), self.root) for n in sorted(names) if n.endswith(suffix)]
+        return found
+
+    def dirs(self, directory):
+        path = os.path.join(self.root, directory)
+        return sorted(n for n in os.listdir(path) if os.path.isdir(os.path.join(path, n)))
+
+    def read(self, path):
+        try:
+            with open(os.path.join(self.root, path), encoding="utf-8") as f:
+                return f.read()
+        except OSError as e:
+            fail(f"{path}: {e}")
+
+
+class AtBase:
+    """The tree at BASE, read from git, so a list can be held to what was found there."""
+
+    def __init__(self, root):
+        self.root = root
+        listed = subprocess.run(["git", "-C", root, "ls-tree", "-r", "--name-only", BASE], capture_output=True, text=True)
+        if listed.returncode != 0:
+            fail(f"git can't read {BASE[:9]}, which the lists are held to: {listed.stderr.strip()}")
+        self.paths = listed.stdout.splitlines()
+        self.cache = {}
+
+    def files(self, directory, suffix):
+        skip = ("/target/", "/tests/", "/benches/", "/examples/")
+        prefix = directory.rstrip("/") + "/"
+        return sorted(p for p in self.paths if p.startswith(prefix) and p.endswith(suffix)
+                      and not any(s in "/" + p[len(prefix):] for s in skip))
+
+    def dirs(self, directory):
+        prefix = directory.rstrip("/") + "/"
+        return sorted({p[len(prefix):].split("/")[0] for p in self.paths if p.startswith(prefix) and "/" in p[len(prefix):]})
+
+    def files_at_base(self):
+        return set(self.paths)
+
+    def read(self, path):
+        if not self.cache:
+            wanted = [p for p in self.paths if p.endswith((".rs", ".toml")) and p.startswith(("crates/", "vendor/temperd/crates/", "scenarios/"))]
+            batch = subprocess.run(["git", "-C", self.root, "cat-file", "--batch"], input="".join(f"{BASE}:{p}\n" for p in wanted).encode(), capture_output=True)
+            if batch.returncode != 0:
+                fail(f"git can't read the files of {BASE[:9]}")
+            data, at = batch.stdout, 0
+            for p in wanted:
+                header_end = data.index(b"\n", at)
+                size = int(data[at:header_end].split()[2])
+                self.cache[p] = data[header_end + 1 : header_end + 1 + size].decode("utf-8", "replace")
+                at = header_end + 1 + size + 1
+        if path not in self.cache:
+            fail(f"{path} is not in {BASE[:9]}")
+        return self.cache[path]
+
+
+TOKEN = re.compile(
+    r"""(?P<ws>\s+)
+    |(?P<line>//[^\n]*)
+    |(?P<raw>b?r(?P<hashes>\#*)")
+    |(?P<str>b?"(?:\\.|[^"\\])*")
+    |(?P<char>b?'(?:\\.|[^'\\])')
+    |(?P<life>'[A-Za-z_][A-Za-z0-9_]*)
+    |(?P<num>0x[0-9a-fA-F_]+(?:[iu]\d+|usize|isize)?|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?(?:[A-Za-z_][A-Za-z0-9_]*)?)
+    |(?P<id>r\#[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*)
+    |(?P<path>::)
+    |(?P<punct>.)""",
+    re.X | re.S,
+)
+
+
+def tokens_of(text):
+    """(kind, text, line) for each token; comments and whitespace dropped, strings and chars as literals."""
+    out = []
+    i, line = 0, 1
+    while i < len(text):
+        if text.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < len(text) and depth:
+                if text.startswith("/*", j):
+                    depth, j = depth + 1, j + 2
+                elif text.startswith("*/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            line += text.count("\n", i, j)
+            i = j
+            continue
+        m = TOKEN.match(text, i)
+        if not m:
+            fail(f"no token at {i}")
+        kind = m.lastgroup
+        if kind == "hashes":
+            kind = "raw"
+        end = m.end()
+        if kind == "raw":
+            close = '"' + m.group("hashes")
+            found = text.find(close, m.end())
+            if found < 0:
+                fail("a raw string with no end")
+            end = found + len(close)
+            out.append(("lit", text[i:end], line))
+        elif kind in ("str", "char"):
+            out.append(("lit", m.group(), line))
+        elif kind in ("num", "id"):
+            out.append((kind, m.group(), line))
+        elif kind in ("path", "punct", "life"):
+            out.append(("p", m.group(), line))
+        line += text.count("\n", i, end)
+        i = end
+    return out
+
+
+def match_close(toks, at, open_="{", close="}"):
+    depth = 0
+    for j in range(at, len(toks)):
+        if toks[j][1] == open_:
+            depth += 1
+        elif toks[j][1] == close:
+            depth -= 1
+            if depth == 0:
+                return j
+    return len(toks) - 1
+
+
+def use_tree(toks, i, prefix, names):
+    path = list(prefix)
+    while i < len(toks):
+        kind, t = toks[i][0], toks[i][1]
+        if t == "{":
+            end = match_close(toks, i)
+            j = i + 1
+            while j < end:
+                j = use_tree(toks, j, path, names)
+                if j < end and toks[j][1] == ",":
+                    j += 1
+            return end + 1
+        if t == "*":
+            return i + 1
+        if kind == "id":
+            path.append(t)
+            if i + 1 < len(toks) and toks[i + 1][1] == "::":
+                i += 2
+                continue
+            alias = t
+            if i + 2 < len(toks) and toks[i + 1][1] == "as":
+                alias = toks[i + 2][1]
+                i += 2
+            if alias != "self":
+                names[alias] = "::".join(path)
+            elif len(path) > 1:
+                names[path[-2]] = "::".join(path[:-1])
+            return i + 1
+        return i + 1
+    return i
+
+
+def uses_of(toks):
+    names = {}
+    for i, tok in enumerate(toks):
+        if tok[1] == "use" and (i == 0 or toks[i - 1][1] in (";", "}", "{", "]", "pub", ")")):
+            use_tree(toks, i + 1, [], names)
+    return names
+
+
+def crate_of(path):
+    parts = path.split("/")
+    if parts[0] == "crates":
+        return parts[1].replace("-", "_")
+    if parts[:3] == ["vendor", "temperd", "crates"]:
+        return "temperd_" + parts[3].replace("-", "_")
+    return None
+
+
+def module_path(path):
+    inside = path.split("/src/", 1)[1][: -len(".rs")].split("/")
+    if inside[-1] in ("lib", "main", "mod"):
+        inside = inside[:-1]
+    if inside and inside[0] == "bin":
+        inside = []
+    return inside
+
+
+def production_files(tree):
+    files = []
+    for name in tree.dirs("crates"):
+        if name not in NOT_PRODUCTION:
+            files += tree.files(f"crates/{name}/src", ".rs")
+    for name in tree.dirs(VENDOR):
+        if name not in VENDOR_NOT_PRODUCTION:
+            files += tree.files(f"{VENDOR}/{name}/src", ".rs")
+    return files
+
+
+def integer_value(toks):
+    text = ""
+    for kind, t, _ in toks:
+        if kind == "num":
+            digits = re.sub(r"(u|i)(8|16|32|64|128|size)$", "", t.replace("_", ""))
+            if not re.fullmatch(r"\d+|0x[0-9a-fA-F]+", digits):
+                return None
+            text += str(int(digits, 0))
+        elif t in ("*", "+", "-", "(", ")"):
+            text += t
+        else:
+            return None
+    if not text or not re.fullmatch(r"[\d*+\-()]+", text):
+        return None
+    try:
+        return eval(text, {"__builtins__": {}}, {})  # digits and + - * ( ) only, as checked above
+    except (SyntaxError, ZeroDivisionError):
+        return None
+
+
+def item_end(toks, at):
+    """The index of the `;` that ends the item starting at `at`, past any brackets."""
+    depth = 0
+    for j in range(at, len(toks)):
+        t = toks[j][1]
+        if t in "([{":
+            depth += 1
+        elif t in ")]}":
+            depth -= 1
+        elif t == ";" and depth == 0:
+            return j
+    return len(toks) - 1
+
+
+def value_start(toks, at):
+    """Where a const's or static's `=` is, its type read from `at`, or None for a const generic or a declaration."""
+    depth = 0
+    for j in range(at, len(toks)):
+        t = toks[j][1]
+        if t in "([<":
+            depth += 1
+        elif t in ")]>":
+            if depth == 0:
+                return None
+            depth -= 1
+        elif depth == 0 and t == "=":
+            return j
+        elif depth == 0 and t in (";", ",", "{"):
+            return None
+    return None
+
+
+def constants_of(toks):
+    """(name, integer value) of each `const NAME: <integer type> = <integer expression>;`."""
+    found = []
+    for i in range(len(toks) - 4):
+        if toks[i][1] == "const" and toks[i + 1][0] == "id" and toks[i + 2][1] == ":" and toks[i + 3][1] in INTEGER_TYPES and toks[i + 4][1] == "=":
+            value = integer_value(toks[i + 5 : item_end(toks, i)])
+            if value is not None:
+                found.append((toks[i + 1][1], value))
+    return found
+
+
+def functions_of(toks):
+    """(name, body shape, size, first token, last token) of each function with a body."""
+    found = []
+    i = 0
+    while i < len(toks):
+        if toks[i][1] == "fn" and i + 1 < len(toks) and toks[i + 1][0] == "id":
+            name = toks[i + 1][1]
+            j, depth = i + 2, 0
+            while j < len(toks):
+                t = toks[j][1]
+                if t in "([<":
+                    depth += 1
+                elif t in ")]>":
+                    depth -= 1
+                elif t in (";", "{") and depth <= 0:
+                    break
+                j += 1
+            if j < len(toks) and toks[j][1] == "{":
+                end = match_close(toks, j)
+                shape = [t if (k == "id" and t in KEYWORDS) else ("I" if k == "id" else ("L" if k in ("num", "lit") else t))
+                         for k, t, _ in toks[j : end + 1]]
+                found.append((name, " ".join(shape), len(shape), j, end))
+            i = j
+        i += 1
+    return found
+
+
+def enclosing(functions, at):
+    """The innermost function whose body holds this token, or `-` for none."""
+    best = None
+    for name, _, _, first, last in functions:
+        if first <= at <= last and (best is None or first >= best[1]):
+            best = (name, first)
+    return best[0] if best else "-"
+
+
+def traits_defined(tree, files):
+    defined = {}
+    for path in files:
+        toks = tokens_of(tree.read(path))
+        prefix = [crate_of(path)] + module_path(path)
+        for i in range(len(toks) - 1):
+            if toks[i][1] == "trait" and toks[i + 1][0] == "id" and (i == 0 or toks[i - 1][1] != "impl"):
+                defined.setdefault(toks[i + 1][1], set()).add("::".join(prefix + [toks[i + 1][1]]))
+    return defined
+
+
+def impls_of(toks, uses):
+    found = []
+    for i, tok in enumerate(toks):
+        if tok[1] != "impl":
+            continue
+        j = i + 1
+        generic = False
+        if j < len(toks) and toks[j][1] == "<":
+            close = match_close(toks, j, "<", ">")
+            generic = any(kind == "id" for kind, _, _ in toks[j + 1 : close])
+            j = close + 1
+        start, depth = j, 0
+        while j < len(toks):
+            t = toks[j][1]
+            if t == "<":
+                depth += 1
+            elif t == ">":
+                depth -= 1
+            elif depth == 0 and t in ("for", "{", "where", ";"):
+                break
+            j += 1
+        if j >= len(toks) or toks[j][1] != "for":
+            continue
+        written = [t for _, t, _ in toks[start:j]]
+        if "<" in written:
+            written = written[: written.index("<")]
+        written = "".join(written)
+        k, ty = j + 1, []
+        while k < len(toks) and toks[k][1] not in ("{", "where"):
+            ty.append(toks[k][1])
+            k += 1
+        first = written.split("::")[0]
+        resolved = uses[first] + written[len(first):] if first in uses else (written if "::" in written else None)
+        found.append((written, resolved, "".join(ty), generic))
+    return found
+
+
+def copies(tree):
+    """What `copies` finds: one line per copy."""
+    sim_files = tree.files(SIM, ".rs") + scenario_files(tree)
+    prod_files = production_files(tree)
+    if len(sim_files) < 100 or len(prod_files) < 50:
+        fail(f"read {len(sim_files)} simulator files and {len(prod_files)} production files, too few to judge by")
+    found = set()
+    production_crates = {n for n in tree.dirs("crates") if n not in NOT_PRODUCTION}
+    production_crates |= {"temperd-" + n for n in tree.dirs(VENDOR) if n not in VENDOR_NOT_PRODUCTION}
+    in_deps = False
+    for line in tree.read("crates/temper-sim/Cargo.toml").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_deps = stripped in ("[dependencies]", "[dev-dependencies]", "[build-dependencies]")
+            table = re.fullmatch(r"\[(?:dev-|build-)?dependencies\.([A-Za-z0-9_-]+)\]", stripped)
+            if table and table.group(1) not in production_crates and table.group(1) not in OTHER_DEPENDENCIES:
+                found.add(f"dep {table.group(1)}")
+            continue
+        m = re.match(r"([A-Za-z0-9_-]+)\s*=", stripped)
+        if in_deps and m and m.group(1) not in production_crates and m.group(1) not in OTHER_DEPENDENCIES:
+            found.add(f"dep {m.group(1)}")
+    defined = traits_defined(tree, prod_files)
+    prod_consts, prod_bodies = {}, {}
+    # The traits production itself implements for a type of its own, not over a type parameter: a second implementation
+    # of one is a copy of what production does. A trait production implements only over a parameter (MoveTable,
+    # MakesMachine) is how a caller names its app, and its impls are apps, not copies.
+    implemented = set()
+    for path in prod_files:
+        toks = tokens_of(tree.read(path))
+        implemented |= {written.split("::")[-1] for written, _, _, generic in impls_of(toks, {}) if not generic}
+        for name, value in constants_of(toks):
+            prod_consts.setdefault(name, []).append((value, path))
+        for name, shape, size, _, _ in functions_of(toks):
+            if size >= SHORTEST_COPY:
+                prod_bodies.setdefault(shape, []).append((path, name))
+    own = set()
+    for path in sim_files:
+        toks = tokens_of(tree.read(path))
+        own |= {toks[i + 1][1] for i in range(len(toks) - 1) if toks[i][1] == "trait" and toks[i + 1][0] == "id"}
+    impls = 0
+    for path in sim_files:
+        toks = tokens_of(tree.read(path))
+        for written, resolved, ty, _ in impls_of(toks, uses_of(toks)):
+            impls += 1
+            name = written.split("::")[-1]
+            if name not in implemented:
+                continue
+            if resolved is None:
+                if name not in defined or name in STD_TRAITS or name in own:
+                    continue
+                resolved = sorted(defined[name])[0]
+            crate = resolved.split("::")[0]
+            if path.startswith(SAMPLES) and crate == "temper_kernel":
+                continue
+            if crate.startswith(("temper_", "temperd_")) and crate not in ("temper_sim", "temperd_dst") and resolved not in SEAMS:
+                found.add(f"impl {path} {resolved} for {ty}")
+        for name, value in constants_of(toks):
+            for pname, entries in prod_consts.items():
+                if "_" in name and "_" in pname and (pname == name or name.endswith("_" + pname) or pname.endswith("_" + name)):
+                    for pvalue, ppath in entries:
+                        if pvalue == value:
+                            found.add(f"const {path} {name} = {value} copies {ppath} {pname}")
+        for name, shape, size, _, _ in functions_of(toks):
+            if size >= SHORTEST_COPY and shape in prod_bodies:
+                ppath, pname = sorted(prod_bodies[shape])[0]
+                found.add(f"body {path} {name} copies {ppath} {pname}")
+    if impls == 0:
+        fail("found no impl of any trait in the simulator, so this reads nothing")
+    return found
+
+
+def scenario_files(tree):
+    files = []
+    for directory in SCENARIO_CODE:
+        files += tree.files(directory, ".rs")
+    if len(files) < 100:
+        fail(f"read only {len(files)} scenario files")
+    return files
+
+
+def fault_free(tree):
+    """What `fault-free` finds: (file, function, kind) -> how many times."""
+    counts = {}
+    suite_waits = {}
+    phase_files = set()
+    for path in scenario_files(tree):
+        toks = tokens_of(tree.read(path))
+        functions = functions_of(toks)
+
+        def note(kind, at):
+            key = (path, enclosing(functions, at), kind)
+            counts[key] = counts.get(key, 0) + 1
+
+        suite = path.startswith(SUITE + "/")
+        # In the suite a wait counts only in a file that holds a phase leaving faults off (quiet.rs): the waits draw the
+        # seed's faults while a run's are on, which `numbers` holds by pinning their bodies (WAIT_BODIES), so a wait is
+        # fault-free only inside such a stretch, and each one there is a site, as on main.
+        waits = []
+        phases_before = sum(1 for key in counts if key[0] == path and key[2] in PHASE_KINDS)
+        for i in range(1, len(toks) - 1):
+            kind, t, _ = toks[i]
+            if suite:
+                # A fault-ending call written by its path (`Sim::quiet(&mut sim, ..)`), or named as a value.
+                if kind == "id" and t in QUIET_CALLS and toks[i - 1][1] == "::":
+                    note(QUIET_CALLS[t], i)
+                # A fault option touched in any way: as a field (`faults:`, `{ rates, ..}`), through a path (`.plant`),
+                # or named inside a call. Only `..Options::default()` keeps the simulator's own faults untouched.
+                if kind == "id" and t in FAULT_FIELDS and (
+                    toks[i - 1][1] in (".", "{", ",") or toks[i + 1][1] in (":", ",", "}", "=", ".")
+                ):
+                    note("fault-option", i)
+            if kind == "id" and toks[i - 1][1] == "." and toks[i + 1][1] == "(":
+                if t in QUIET_CALLS:
+                    note(QUIET_CALLS[t], i)
+                elif t in SUITE_WAIT_CALLS and suite:
+                    waits.append((SUITE_WAIT_CALLS[t], i))
+                elif t in WAIT_CALLS:
+                    note(WAIT_CALLS[t], i)
+                elif t == "clear" and i >= 2 and toks[i - 2][1] == "faults" and not suite:
+                    note("no-faults", i)
+                elif t == "retain" and i >= 2 and toks[i - 2][1] == "faults" and not suite:
+                    note("kinds-picked", i)
+            if t == "faults" and toks[i + 1][1] == ":" and i + 2 < len(toks) and not suite:
+                rest = [x[1] for x in toks[i + 2 : i + 6]]
+                if rest[:4] == ["vec", "!", "[", "]"] or rest[:3] == ["Vec", "::", "new"]:
+                    note("no-faults", i)
+                elif rest[:3] == ["vec", "!", "["]:
+                    note("kinds-picked", i)
+        if suite:
+            suite_waits[path] = (functions, waits, toks)
+            if sum(1 for key in counts if key[0] == path and key[2] in PHASE_KINDS) > phases_before:
+                phase_files.add(path)
+    # A suite file that names a phase file's module (`quiet::settle(..)`, `use super::quiet`), or every module at once
+    # (`use super::*`), runs that phase, so its waits count too; to a fixed point. A storm runs no phase of its own: the
+    # suite's entry, not storm.rs, calls the quiet phase.
+    grew = True
+    while grew:
+        grew = False
+        stems = {os.path.splitext(os.path.basename(p))[0] for p in phase_files}
+        for path, (_, _, toks) in suite_waits.items():
+            if path in phase_files:
+                continue
+            names = any(
+                toks[i][1] in stems and (toks[i + 1][1] == "::" or toks[i - 1][1] == "::")
+                for i in range(1, len(toks) - 1)
+            )
+            glob = any(toks[i][1] == "*" and toks[i - 1][1] == "::" for i in range(1, len(toks)))
+            if names or glob:
+                phase_files.add(path)
+                grew = True
+    for path in sorted(phase_files):
+        functions, waits, _ = suite_waits[path]
+        for kind, at in waits:
+            counts[(path, enclosing(functions, at), kind)] = counts.get((path, enclosing(functions, at), kind), 0) + 1
+    return counts
+
+
+def pinned_text(toks):
+    """How a pin writes an expression: its tokens with no spaces, or a digest when that is long or holds a mark a list
+    line can't (`|`, `#`, whitespace in a literal)."""
+    text = "".join(t for _, t, _ in toks)
+    if len(text) <= 80 and re.fullmatch(r"[A-Za-z0-9_:.*+\-/%()\[\],&<>!=]+", text):
+        return text
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def field_end(toks, at):
+    """The index just past a struct literal field's expression starting at `at`: its `,` or the closing brace."""
+    depth = 0
+    for j in range(at, len(toks)):
+        t = toks[j][1]
+        if t in "([{":
+            depth += 1
+        elif t in ")]}":
+            if depth == 0:
+                return j
+            depth -= 1
+        elif t == "," and depth == 0:
+            return j
+    return len(toks)
+
+
+def numbers(tree):
+    """What `numbers` finds: (file, name) -> how its value is written. A name is a constant's or a static's (`NAME@2`
+    for a second of one name in a file), `fn:<name>` for the body of a fault table or of the run's defaults, and
+    `<function>.<field>@<k>` for the k-th `rates:`, `steps:` or `faults:` a function's struct literals write."""
+    files = tree.files(SIM, ".rs") + scenario_files(tree)
+    found = {}
+    for path in files:
+        toks = tokens_of(tree.read(path))
+        functions = functions_of(toks)
+        seen = {}
+
+        def put(name, value):
+            seen[name] = seen.get(name, 0) + 1
+            if seen[name] > 1:
+                name = f"{name}@{seen[name]}"
+            found[(path, name)] = value
+
+        for i in range(len(toks) - 2):
+            if toks[i][1] in ("const", "static") and toks[i + 1][0] == "id" and toks[i + 2][1] == ":" and (i == 0 or toks[i - 1][1] != "*"):
+                eq = value_start(toks, i + 3)
+                if eq is None:
+                    continue
+                end = item_end(toks, eq)
+                if any(k == "num" for k, _, _ in toks[eq + 1 : end]):
+                    put(toks[i + 1][1], pinned_text(toks[eq + 1 : end]))
+            fields = SUITE_FIELDS if path.startswith(SUITE + "/") else DST_FIELDS
+            # Under the suite a field written by shorthand (`Options { work_between_faults, .. }`) is pinned by its name.
+            if (path.startswith(SUITE + "/") and toks[i][1] in fields and toks[i][0] == "id" and i > 0
+                    and toks[i - 1][1] in ("{", ",") and toks[i + 1][1] in (",", "}")):
+                owner = enclosing(functions, i)
+                if owner != "-":
+                    put(f"{owner}.{toks[i][1]}", "shorthand:" + toks[i][1])
+            if (toks[i][1] in fields and toks[i][0] == "id" and toks[i + 1][1] == ":" and i > 0
+                    and toks[i - 1][1] in ("{", ",") and toks[i + 2][1] != ":"):
+                owner = enclosing(functions, i)
+                if owner != "-":
+                    put(f"{owner}.{toks[i][1]}", pinned_text(toks[i + 2 : field_end(toks, i + 2)]))
+        if path.startswith(SIM):
+            for name, _, _, first, last in functions:
+                if (name.startswith("weight") or (path == f"{SIM}/lib.rs" and name in RUN_DEFAULTS)
+                        or name in WAIT_BODIES.get(path, ())):
+                    put(f"fn:{name}", pinned_text(toks[first : last + 1]))
+    if not found:
+        fail("found no number at all")
+    return found
+
+
+def list_lines(tree, name):
+    lines = []
+    for raw in tree.read(f"{HERE}/{name}").splitlines():
+        if raw.strip() and not raw.lstrip().startswith("#"):
+            lines.append(raw.strip())
+    return lines
+
+
+def run_copies(root):
+    disk, base = Disk(root), AtBase(root)
+    now, then = copies(disk), copies(base)
+    known = list_lines(disk, "copies.txt")
+    broken = 0
+    if len(known) != len(set(known)):
+        print(f"{HERE}/copies.txt names a copy twice")
+        broken = 1
+    for line in sorted(now - set(known)):
+        print(f"a copy of production in the simulator, not on {HERE}/copies.txt: {line}")
+        broken = 1
+    for line in sorted(set(known) - now):
+        print(f"a listed violation is gone; delete its row from {HERE}/copies.txt in the change that removed it: {line}")
+        broken = 1
+    for line in sorted(set(known) - then):
+        print(f"{HERE}/copies.txt names a copy main did not hold at {BASE[:9]}, and the list may only shrink: {line}")
+        broken = 1
+    if not broken:
+        print(f"sim copies: {len(now)} known copies, each from {BASE[:9]}, none new")
+    return broken
+
+
+# The suite's one phase with no faults, and what else of the scenarios' code a suite file may name (`crate::<name>`): the
+# outcome of a run, the registry, and the one client, which holds no phase of its own (checked below).
+SUITE_QUIET = f"{SUITE}/quiet.rs"
+# The suite's files that may leave a run's faults off, each on the design's word (run/unit-notes/new-dst-design.md):
+# the quiet phase after a storm, and the model-trace replay, whose faults are its model's own steps.
+SUITE_MBT = f"{SUITE}/mbt.rs"
+SUITE_PHASE_FILES = {SUITE_QUIET, SUITE_MBT}
+# What leaves faults off that each may hold: the quiet phase any of it, the replay only the run it makes for itself with
+# no faults (its model's own steps are its faults): no quiet, no end of faults, which a replay that starts with none needs not.
+PHASE_FILE_KINDS = {SUITE_QUIET: None, SUITE_MBT: {"fault-option"}}
+SUITE_ENTRY = f"{SUITE}/mod.rs"
+SUITE_MAY_USE = {"Ending", "Entry", "client", "suite"}
+# What the suite's entry may call after the quiet phase: only what makes the run's end in place.
+AFTER_QUIET = {"err", "failed", "passed", "trace_hash", "Some"}
+# Words the suite may not write at all, whatever shape it is put in: each names a way to reach code past the rules here
+# (another crate name, a second name for a file, code pulled in, macros, code that runs unasked).
+SUITE_REFUSED_WORDS = {"extern", "cfg_attr", "macro_use", "macro_rules", "include", "Drop"}
+# Words quiet.rs may not write: it holds functions, and no type of its own or method that another file could call.
+QUIET_REFUSED_WORDS = {"impl", "trait"}
+# The entry's whole tail from its quiet call on, token for token: the call, and the run's end made in place.
+ENTRY_TAIL = (
+    "quiet::settle(&mut run).err()); match failure { Some(failure) => Ending::failed(failure.trace, "
+    'format!("transition {}: {}", failure.transition, failure.message),), None => Ending::passed(run.sim.trace_hash()), } }'
+)
+
+
+def suite_rules(tree, counts):
+    """What the suite may not do, so that a suite wait outside quiet.rs is one under the storm's faults, with nothing
+    taken on trust (the lead's three rules, 11 November): only quiet.rs leaves a run's faults off; a suite file names
+    no old scenario folder and no harness code but `SUITE_MAY_USE`, and that harness code holds no phase; and the quiet
+    phase is named only by the suite's entry, as a call, after which the entry only ends the run: no re-export, no import
+    of it, no function value."""
+    broken = []
+    for path, function, kind in sorted(counts):
+        if path.startswith(SUITE + "/") and path not in SUITE_PHASE_FILES and kind in PHASE_KINDS:
+            broken.append(f"only {', '.join(sorted(SUITE_PHASE_FILES))} may leave a suite run's faults off: {path} {function} {kind}")
+        allowed = PHASE_FILE_KINDS.get(path)
+        if path in PHASE_FILE_KINDS and allowed is not None and kind in PHASE_KINDS and kind not in allowed:
+            broken.append(f"{path} may leave faults off only by {', '.join(sorted(allowed))}: {path} {function} {kind}")
+        if path == f"{SCENARIO_CODE[1]}/client.rs" and kind in PHASE_KINDS:
+            broken.append(f"the one client the suite uses leaves a run's faults off: {path} {function} {kind}")
+    # The file walk skips folders named tests, examples, benches and target, so the suite may have none: a module there
+    # would be read by no rule here.
+    if isinstance(tree, Disk):
+        for base, dirs, names in os.walk(os.path.join(tree.root, SUITE)):
+            # A symlink is read by no walk here (os.walk does not follow one), though Rust compiles through it.
+            for name in dirs + names:
+                if os.path.islink(os.path.join(base, name)):
+                    broken.append(f"{os.path.relpath(os.path.join(base, name), tree.root)} is a symlink, which the suite may not have")
+            for d in dirs:
+                if d in ("target", "tests", "benches", "examples"):
+                    broken.append(f"{os.path.relpath(os.path.join(base, d), tree.root)} is a folder the guards' walk skips, which the suite may not have")
+    # Each phase file's functions, which only the entry may reach, and each phase file's module name.
+    suite_files = tree.files(SUITE, ".rs")
+    phase_names = {}
+    for phase in SUITE_PHASE_FILES & set(suite_files):
+        for name, _, _, _, _ in functions_of(tokens_of(tree.read(phase))):
+            phase_names.setdefault(name, set()).add(phase)
+    stems = {os.path.splitext(os.path.basename(phase))[0] for phase in SUITE_PHASE_FILES}
+    tail = [t for _, t, _ in tokens_of(ENTRY_TAIL)]
+    for path in suite_files:
+        toks = tokens_of(tree.read(path))
+        functions = functions_of(toks)
+        own = {name for name, _, _, _, _ in functions}
+        words = SUITE_REFUSED_WORDS | (QUIET_REFUSED_WORDS if path == SUITE_QUIET else set())
+        for i, (kind, t, _) in enumerate(toks):
+            # `Step::Drop(..)` is the harness's step (a request that never reached the store), not the trait: only it
+            # passes, called, as no trait path is; and `Step` stays the harness's, since nothing in the suite may take the name.
+            harness_step = (t == "Drop" and i > 1 and toks[i - 1][1] == "::" and toks[i - 2][1] == "Step"
+                            and i + 1 < len(toks) and toks[i + 1][1] == "(")
+            if t == "Step" and kind == "id" and i > 0 and (toks[i - 1][1] in ("as", "mod", "struct", "enum", "trait", "type", "fn", "union", "const", "static")):
+                broken.append(f"{path} takes the name Step, which is the harness's, at token {i}")
+            # A raw identifier is the name it spells (`r#Drop` is `Drop`), and would pass every rule here that reads names:
+            # the suite writes none.
+            if kind == "id" and t.startswith("r#"):
+                broken.append(f"{path} writes the raw identifier {t}, which the suite may not, at token {i}")
+            if kind == "id" and t in words and not harness_step:
+                broken.append(f"{path} writes {t}, which the suite may not, at token {i}")
+            # Inside an attribute, a file's second name: `#[path = ..]`, under cfg_attr or not.
+            if t == "path" and kind == "id" and any(toks[k][1] == "#" and toks[k + 1][1] == "[" for k in range(max(0, i - 8), i)):
+                broken.append(f"{path} names a path in an attribute, a second name for a file, at token {i}")
+            # A function of a phase file called from any other suite file but the entry (a file's own function of that name
+            # is its own), or a phase file's module named there.
+            # Only an unqualified call can reach another file's function without naming its module, which the rules below
+            # refuse; a call by a path (`apps::int(..)`) or on a value names its own owner.
+            if (kind == "id" and t in phase_names and path not in phase_names[t] | {SUITE_ENTRY} and t not in own
+                    and i + 1 < len(toks) and toks[i + 1][1] == "(" and (i == 0 or toks[i - 1][1] not in ("fn", "::", "."))):
+                broken.append(f"{path} calls {t}, a function of a phase file, which only the entry may, at token {i}")
+            if (kind == "id" and t in stems - {"quiet"} and path != SUITE_ENTRY and f"{SUITE}/{t}.rs" != path
+                    and (i == 0 or toks[i - 1][1] != ".")):
+                broken.append(f"{path} names {t}, a phase file's module, which only the entry may, at token {i}")
+            # In the entry, the replay's module as the quiet phase's is: `mod mbt;`, and the registry's `run: mbt::f,`,
+            # nothing else (no re-export, no value passed on, no other call).
+            if kind == "id" and t in stems - {"quiet"} and path == SUITE_ENTRY and (i == 0 or toks[i - 1][1] != "."):
+                declared = i > 0 and toks[i - 1][1] == "mod" and toks[i + 1][1] == ";"
+                # The registry's own entry only: `Entry { name: "..", run: mbt::run, }`, its function `run`.
+                registered = (i > 1 and toks[i - 1][1] == ":" and toks[i - 2][1] == "run" and toks[i + 1][1] == "::"
+                              and i + 3 < len(toks) and toks[i + 2][1] == "run" and toks[i + 3][1] in (",", "}")
+                              and any(toks[k][1] == "Entry" and toks[k + 1][1] == "{" for k in range(max(0, i - 12), i - 2)))
+                if not (declared or registered):
+                    broken.append(f"{path} names {t} other than as `mod {t};` or a registry's `run: {t}::f,`, at token {i}")
+        # A phase file adds methods only to its own types, so no method of another file's type (`impl Run`) runs its code.
+        if path in SUITE_PHASE_FILES:
+            types = {toks[k + 1][1] for k in range(len(toks) - 1) if toks[k][1] in ("struct", "enum") and toks[k + 1][0] == "id"}
+            for k in range(len(toks) - 1):
+                # An impl block, at an item's place; `impl Trait` in a signature is no block.
+                if toks[k][1] == "impl" and (k == 0 or toks[k - 1][1] in ("}", ";", "]", "unsafe", "{")):
+                    j = k + 1
+                    if toks[j][1] == "<":
+                        j = match_close(toks, j, "<", ">") + 1
+                    target = [x[1] for x in toks[j : j + 6] if x[0] == "id" and x[1] not in ("for", "dyn")]
+                    named = toks[j + 1][1] == "for" and len(toks) > j + 2 and toks[j + 2][1] or (target[0] if target else "")
+                    if named not in types:
+                        broken.append(f"{path} adds methods to {named}, a type it does not define, at token {k}")
+        if path == SUITE_ENTRY:
+            calls = [i for i in range(len(toks) - 2) if toks[i][1] == "quiet" and toks[i + 1][1] == "::"]
+            if len(calls) > 1:
+                broken.append(f"{path} calls the quiet phase {len(calls)} times, where once is its one call")
+            for at in calls:
+                owner = [f for f in functions if f[3] <= at <= f[4]]
+                end = owner[-1][4] if owner else len(toks) - 1
+                if [t for _, t, _ in toks[at : end + 1]] != tail:
+                    broken.append(f"{path}: the entry's tail from its quiet call is not the one shape it may take (ENTRY_TAIL)")
+        for i in range(len(toks) - 2):
+            t = toks[i][1]
+            if t == "super" and toks[i + 1][1] == "::" and toks[i + 2][1] == "super":
+                broken.append(f"{path} reaches past the suite (super::super) at token {i}")
+            if t == "crate" and toks[i + 1][1] == "as":
+                broken.append(f"{path} renames the crate (crate as ..), past what the suite may name, at token {i}")
+            # The entry is mounted at the crate's root, so its `super` is the root, past the suite.
+            if t == "super" and path == SUITE_ENTRY:
+                broken.append(f"{path} names super, which from the suite's entry is the crate's root, at token {i}")
+            # A second name for a file, or a file's code pulled in: `#[path = ..] mod ..`, `include!(..)`. A file's text as
+            # data (`include_str!`, an app's Quint source) is no code.
+            if t == "path" and i > 1 and toks[i - 1][1] == "[" and toks[i - 2][1] == "#":
+                broken.append(f"{path} mounts a module by #[path], a second name for a file, at token {i}")
+            if t == "mod" and toks[i + 1][1] in ("tests", "examples", "benches", "target"):
+                broken.append(f"{path} declares a module named as a folder the guards' walk skips, at token {i}")
+            if t == "mod" and toks[i + 2][1] in (";", "{") and path != SUITE_ENTRY:
+                broken.append(f"{path} declares a module, which only the suite's entry does, at token {i}")
+
+            if t == "crate" and toks[i + 1][1] == "::":
+                if toks[i + 2][1] == "{":
+                    end = match_close(toks, i + 2)
+                    named, depth = [], 0
+                    for k in range(i + 3, end):
+                        if toks[k][1] in "{([":
+                            depth += 1
+                        elif toks[k][1] in "})]":
+                            depth -= 1
+                        elif depth == 0 and toks[k][0] == "id" and toks[k - 1][1] in ("{", ","):
+                            named.append(toks[k][1])
+                else:
+                    named = [toks[i + 2][1]]
+                for name in named:
+                    if name not in SUITE_MAY_USE:
+                        broken.append(f"{path} names {name} of the scenarios' code (crate::{name}): the suite uses only the simulator and its own files")
+            if t != "quiet" or toks[i][0] != "id" or (i > 0 and toks[i - 1][1] == "."):
+                continue
+            # The quiet phase by name: `mod quiet;` and calls `quiet::f(..)` in the entry, and nothing else anywhere.
+            declared = path == SUITE_ENTRY and i > 0 and toks[i - 1][1] == "mod" and toks[i + 1][1] == ";"
+            called = (path == SUITE_ENTRY and toks[i + 1][1] == "::" and i + 3 < len(toks)
+                      and toks[i + 2][0] == "id" and toks[i + 3][1] == "(")
+            if declared:
+                continue
+            if not called:
+                broken.append(f"{path} names the quiet phase other than as the entry's call of it (a use, a re-export or a value) at token {i}")
+                continue
+            close = match_close(toks, i + 3, "(", ")")
+            owner = [f for f in functions if f[3] <= i <= f[4]]
+            last = owner[-1][4] if owner else len(toks) - 1
+            for k in range(close + 1, last):
+                if toks[k][0] == "id" and toks[k + 1][1] == "(" and toks[k][1] not in AFTER_QUIET:
+                    broken.append(f"{path}: {toks[k][1]} runs after the quiet phase, where only the run's end may")
+    return broken
+
+
+def run_fault_free(root):
+    disk, base = Disk(root), AtBase(root)
+    now, then = fault_free(disk), fault_free(base)
+    refused = suite_rules(disk, now)
+    for why in refused:
+        print(f"suite: {why}")
+    if refused:
+        return 1
+    ids = set(disk.read("promises/ids.txt").split())
+    rows = {}
+    broken = 0
+    for line in list_lines(disk, "fault-free.txt"):
+        parts = [p.strip() for p in line.split("|")]
+        head = parts[0].split()
+        if len(parts) != 3 or len(head) != 4 or not head[3].isdigit():
+            print(f"{HERE}/fault-free.txt: a row is `<file> <function> <kind> <count> | <SPEC ID or owed> | <why>`: {line}")
+            broken = 1
+            continue
+        key = tuple(head[:3])
+        if key in rows:
+            print(f"{HERE}/fault-free.txt names {' '.join(key)} twice")
+            broken = 1
+        rows[key] = (int(head[3]), parts[1], parts[2])
+    for key, count in sorted(now.items()):
+        row = rows.get(key)
+        where = " ".join(key)
+        if row is None:
+            print(f"a phase with no faults and no row in {HERE}/fault-free.txt: {where} ({count})")
+            broken = 1
+            continue
+        listed, spec, why = row
+        if count < listed:
+            gone = "a listed violation is gone" if spec == "owed" else "a listed phase is gone"
+            print(f"{gone} ({listed - count} of {listed}); lower its row's count to {count} in {HERE}/fault-free.txt in the change that removed it: {where}")
+            broken = 1
+        elif count > listed:
+            print(f"a phase with no faults beyond its row: {where} is in the tree {count} times and {HERE}/fault-free.txt says {listed}; make the new one draw faults, or, if it must not, make the row's count {count} with a SPEC ID and why in place of owed")
+            broken = 1
+        if spec == "owed":
+            if then.get(key, 0) < listed:
+                print(f"{HERE}/fault-free.txt marks {where} owed {listed} times, but main had it {then.get(key, 0)} times at {BASE[:9]}, and owed rows may only shrink")
+                broken = 1
+        elif spec not in ids or not why:
+            print(f"{HERE}/fault-free.txt: {where} needs a SPEC ID that says why it draws no faults, and its reason: {spec!r}")
+            broken = 1
+    for key in sorted(set(rows) - set(now)):
+        gone = "a listed violation is gone" if rows[key][1] == "owed" else "a listed phase is gone"
+        print(f"{gone}; delete its row from {HERE}/fault-free.txt in the change that removed it: {' '.join(key)}")
+        broken = 1
+    if not broken:
+        owed = sum(1 for r in rows.values() if r[1] == "owed")
+        print(f"fault-free phases: {len(rows)} rows, {owed} owed from {BASE[:9]}, {sum(now.values())} sites")
+    return broken
+
+
+def run_numbers(root):
+    disk, base = Disk(root), AtBase(root)
+    now, then = numbers(disk), numbers(base)
+    pins = {}
+    broken = 0
+    for line in list_lines(disk, "numbers.txt"):
+        parts = [p.strip() for p in line.split("|")]
+        head = parts[0].split()
+        if len(parts) != 2 or len(head) != 3:
+            print(f"{HERE}/numbers.txt: a pin is `<file> <name> <literals> | base, decision <n> or new: <why>`: {line}")
+            broken = 1
+            continue
+        key = (head[0], head[1])
+        if key in pins:
+            print(f"{HERE}/numbers.txt pins {' '.join(key)} twice")
+            broken = 1
+        pins[key] = (head[2], parts[1])
+    files_then = base.files_at_base()
+    for key, value in sorted(now.items()):
+        where = " ".join(key)
+        pin = pins.get(key)
+        if pin is None:
+            # A file new since BASE needs no pins, but the rebuilt suite (decision 189) does from its first commit:
+            # every number there comes from production or is a storm draw, and its pin says which.
+            if key[0] not in files_then and not key[0].startswith(SUITE + "/"):
+                continue
+            print(f"a number with no pin in {HERE}/numbers.txt: {where} {value}")
+            broken = 1
+            continue
+        pinned, said = pin
+        if pinned != value:
+            print(f"{where} is {value} and its pin says {pinned}: a change takes a decision row in its pin")
+            broken = 1
+        if said == "base":
+            if then.get(key) != pinned:
+                print(f"{HERE}/numbers.txt pins {where} at {pinned} as main held it at {BASE[:9]}, where it was {then.get(key, 'not there')}: a change takes `decision <n>`")
+                broken = 1
+        elif said.startswith("new:"):
+            if key in then or not said[4:].strip():
+                print(f"{HERE}/numbers.txt: {where} was there at {BASE[:9]}, so a change takes `decision <n>`, not `new:`, and `new:` says why")
+                broken = 1
+        elif not re.fullmatch(r"decision \d+[a-z]?( \([a-z0-9]+\))?(;.*)?", said):
+            print(f"{HERE}/numbers.txt: {where}'s pin says {said!r}, which is not base, decision <n> or new: <why>")
+            broken = 1
+    for key in sorted(set(pins) - set(now)):
+        print(f"a pinned number is gone; delete its row from {HERE}/numbers.txt in the change that removed it: {' '.join(key)}")
+        broken = 1
+    if not broken:
+        print(f"dst numbers: {len(now)} pinned, none changed without a decision row")
+    return broken
+
+
+def write_lists(root):
+    """`guards.py write <root>`: the lists as main holds them at BASE, for the commit that first lands them."""
+    base = AtBase(root)
+    with open(os.path.join(root, HERE, "copies.txt"), "w", encoding="utf-8") as f:
+        f.write(f"# Copies of production in crates/temper-sim, crates/temper-scenarios and scenarios/ on main at {BASE[:9]} (decision 183). Only shrinks.\n")
+        for line in sorted(copies(base)):
+            f.write(line + "\n")
+    with open(os.path.join(root, HERE, "fault-free.txt"), "w", encoding="utf-8") as f:
+        f.write(f"# Phases that draw no faults, on main at {BASE[:9]} (decision 183): <file> <function> <kind> <count> | <SPEC ID or owed> | <why>.\n")
+        for key, count in sorted(fault_free(base).items()):
+            f.write(f"{' '.join(key)} {count} | owed | on main at {BASE[:9]}; inventory E-L21, E-L26 and the sweep\n")
+    with open(os.path.join(root, HERE, "numbers.txt"), "w", encoding="utf-8") as f:
+        f.write(f"# The numbers of the simulator and the scenarios, pinned as main held them at {BASE[:9]} (decision 183): <file> <name> <literals> | base, decision <n> or new: <why>.\n")
+        for key, value in sorted(numbers(base).items()):
+            f.write(f"{key[0]} {key[1]} {value} | base\n")
+
+
+def main():
+    if len(sys.argv) != 3:
+        fail("usage: guards.py copies|fault-free|numbers|write <root>")
+    mode, root = sys.argv[1], sys.argv[2]
+    if mode == "write":
+        write_lists(root)
+        sys.exit(0)
+    runs = {"copies": run_copies, "fault-free": run_fault_free, "numbers": run_numbers}
+    if mode not in runs:
+        fail(f"no mode {mode}")
+    sys.exit(runs[mode](root))
+
+
+if __name__ == "__main__":
+    main()

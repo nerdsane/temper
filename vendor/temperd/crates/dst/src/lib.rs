@@ -34,7 +34,7 @@ pub mod timers_observations;
 pub mod timers_scenarios;
 
 pub use audit::{Audit, Call, Ended};
-pub use bucket::{MemoryBucket, sha256_base64};
+pub use bucket::{MemoryBucket, PAGE_KEYS, sha256_base64};
 pub use checks::{ProbeBits, all_probes, messaging_probes, timer_probes};
 pub use conditions::Bitten;
 pub use disk::local_disk;
@@ -295,6 +295,14 @@ pub enum Step {
 
 /// One row of an actor's database, as its key and its value.
 pub type Row = (Vec<u8>, Vec<u8>);
+/// How a committed read of a node's database failed, as the storage has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadFailed {
+    /// A handler's panic poisoned this database's lock, so every call on it fails until a rollback: a bug of what ran.
+    Poisoned(temperd_storage::failure::Failure),
+    /// The storage's own failure, whose kind says whether the disk refused the read.
+    Storage(temperd_storage::failure::Failure),
+}
 
 /// What a fault did to the system, recorded where it happened. A fault that changed nothing leaves
 /// none of these, whatever step asked for it.
@@ -1177,14 +1185,50 @@ impl<A: SimActor> Cluster<A> {
         actor: &str,
         prefix: &[u8],
     ) -> Result<Option<Vec<Row>>, String> {
+        let Some(slot) = self.slot_to_read(node, actor)? else {
+            return Ok(None);
+        };
+        Ok(Some(slot.call(true, |txn| txn.list(prefix))?))
+    }
+    /// As [`Self::committed_rows`], with how the read failed as the storage has it: a lock a handler's panic poisoned,
+    /// which fails every call on this database until a rollback, or else the storage's own failure, whose kind says
+    /// whether the disk refused the read. An actor that has left the node, whose files what still runs there may not
+    /// touch, holds no log here now.
+    pub fn committed_rows_or_failure(
+        &self,
+        node: u64,
+        actor: &str,
+        prefix: &[u8],
+    ) -> Result<Option<Vec<Row>>, ReadFailed> {
+        let Some(slot) = self
+            .slot_to_read(node, actor)
+            .map_err(ReadFailed::Storage)?
+        else {
+            return Ok(None);
+        };
+        if slot.is_closed() {
+            return Ok(None);
+        }
+        if let Err(failure) = slot.writer() {
+            return Err(ReadFailed::Poisoned(failure));
+        }
+        slot.call(true, |txn| txn.list(prefix))
+            .map(Some)
+            .map_err(ReadFailed::Storage)
+    }
+    /// The database of this actor on this node, if it is here and no handler has it open.
+    fn slot_to_read(
+        &self,
+        node: u64,
+        actor: &str,
+    ) -> Result<Option<Arc<temperd_storage::local::Slot>>, temperd_storage::failure::Failure> {
         let Some(h) = self.nodes.get(&node) else {
             return Ok(None);
         };
         if !h.local.has(actor) || h.local.in_handler(actor) {
             return Ok(None);
         }
-        let slot = h.local.slot(actor)?;
-        Ok(Some(slot.call(true, |txn| txn.list(prefix))?))
+        h.local.slot(actor).map(Some)
     }
     /// The timers this node's database holds, as committed, by name. `None` while a handler has it
     /// open or the database is not here.
@@ -1528,16 +1572,11 @@ impl<A: SimActor> Cluster<A> {
                         run_wall.saturating_add(limit),
                     )
                 });
-                // What it moved by, counted wide: a wall past `i64::MAX` milliseconds has no `as i64`.
-                let moved = i64::try_from(i128::from(skewed) - i128::from(wall))
-                    .unwrap_or(if skewed > wall { i64::MAX } else { i64::MIN });
+                let moved = skewed as i64 - wall as i64;
                 h.clock
                     .wall_ms
                     .store(skewed.saturating_add(ahead), Ordering::Relaxed);
-                let skew = h.clock.skew_ms.load(Ordering::Relaxed);
-                h.clock
-                    .skew_ms
-                    .store(skew.saturating_add(moved), Ordering::Relaxed);
+                h.clock.skew_ms.fetch_add(moved, Ordering::Relaxed);
                 if moved != 0 {
                     self.harmed(n, Harm::Skewed);
                 }
@@ -2139,7 +2178,7 @@ impl<A: SimActor> Cluster<A> {
                 });
         let response = if contended {
             self.entries_contended += 1;
-            Response::to_a_refused_write(409).ok_or("a 409 refuses no write")?
+            Response::Contended
         } else {
             self.bucket.execute(&f.op)
         };

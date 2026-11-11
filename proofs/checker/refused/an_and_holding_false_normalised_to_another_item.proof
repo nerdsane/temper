@@ -1,0 +1,6 @@
+; `aci_norm`: an `and` holding `false` is `false`, and not one of its other items.
+(proves @this)
+(assume @either (or p q))
+(step @e aci_norm () ((= (and false (or p q)) (or p q))))
+(step @s symm (@e) ())
+(step @left eq_resolve (@either @s) ())

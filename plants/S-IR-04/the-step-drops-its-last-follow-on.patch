@@ -2,13 +2,12 @@ check: 49-quint-walks-the-step
 why: S-IR-04: the step leaves out the last follow-on a move asks for, so what the machine does after a move is not what Quint's next state holds.
 
 diff --git a/crates/temper-step/src/interpret.rs b/crates/temper-step/src/interpret.rs
-index 7e331165..e6db5e90 100644
 --- a/crates/temper-step/src/interpret.rs
 +++ b/crates/temper-step/src/interpret.rs
-@@ -2745,6 +2745,7 @@ pub fn transition<S: ValueSide>(
-         };
-         follow_ons.push(planned);
+@@ -3023,6 +3023,7 @@ pub fn transition<S: ValueSide>(
+         }
      }
+     @*/
 +    follow_ons.pop();
      Ok(Decided::Applied(Transition {
          next: writes.next,

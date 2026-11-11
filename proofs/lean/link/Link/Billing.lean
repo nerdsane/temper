@@ -127,11 +127,11 @@ def t38 : Term := (.app .ge [t3, (.int (1))])
 def t39 : Term := (.app .add [t3, (.int (1))])
 def t40 : Term := (.app .ge [(.int (0)), t3])
 def t41 : Term := (.app .ge [t3, (.int (0))])
-def t42 : Term := (.app .eq [t3, t10])
-def t43 : Term := (.app .and [t33, t38, t8, t42])
-def t44 : Term := (.app .and [t2, t4, t9, t11, t16])
-def t45 : Term := (.app .and [t41, t38])
-def t46 : Term := (.app .implies [t43, t45])
+def t42 : Term := (.app .and [t41, t38])
+def t43 : Term := (.app .eq [t3, t10])
+def t44 : Term := (.app .and [t33, t38, t8, t43])
+def t45 : Term := (.app .and [t2, t4, t9, t11, t16])
+def t46 : Term := (.app .implies [t44, t42])
 def t47 : Term := (.app .not [.true_])
 def t48 : Term := (.app .ge [(.int (0)), (.int (-1))])
 def t49 : Term := (.app .add [(.int (0)), (.int (-1))])
@@ -149,17 +149,17 @@ def t60 : Term := (.app .eq [t57, t59])
 def t61 : Term := (.app .ge [(.int (1)), t39])
 def t62 : Term := (.app .eq [t61, t40])
 def t63 : Term := (.app .not [t40])
-def t64 : Term := (.app .and [t33, t38, t8, t42, .true_])
-def t65 : Term := (.app .eq [t64, t43])
+def t64 : Term := (.app .and [t33, t38, t8, t43, .true_])
+def t65 : Term := (.app .eq [t64, t44])
 def t66 : Term := (.app .not [.false_])
 def t67 : Term := (.app .sub [t10, t3])
 def t68 : Term := (.app .mul [(.int (1)), t67])
 def t69 : Term := (.app .sub [t3, t10])
 def t70 : Term := (.app .mul [(.int (-1)), t69])
 def t71 : Term := (.app .eq [t68, t70])
-def t72 : Term := (.app .eq [t11, t42])
+def t72 : Term := (.app .eq [t11, t43])
 def t73 : Term := (.app .eq [t9, t8])
-def t74 : Term := (.app .eq [t19, t44])
+def t74 : Term := (.app .eq [t19, t45])
 def t75 : Term := (.app .not [t46])
 def t76 : Term := (.app .lt [(.int (-1)), (.int (0))])
 def t77 : Term := (.app .not [t31])
@@ -251,7 +251,7 @@ def commands : List Command := [
   .step .arithElimLt [] [t0, (.int (0))] none,
   .step .cong [83] [t2] none,
   .step .trans [84, 82] [] none,
-  .step .naryCong [85, 68, 81, 80, 78] [t44] none,
+  .step .naryCong [85, 68, 81, 80, 78] [t45] none,
   .step .trans [86, 74] [] none,
   .step .aciNorm [] [t74] none,
   .step .trans [88, 87] [] none,
@@ -262,13 +262,13 @@ def commands : List Command := [
   .step .andElim [93] [(.int (3))] none,
   .step .cong [94, 58] [t38] none,
   .step .cong [94, 37] [t41] none,
-  .step .naryCong [96, 95] [t45] none,
+  .step .naryCong [96, 95] [t42] none,
   .step .refl [] [t10] none,
-  .step .cong [94, 98] [t42] none,
+  .step .cong [94, 98] [t43] none,
   .step .refl [] [t7] none,
   .step .andElim [93] [(.int (2))] none,
   .step .cong [101, 100] [t8] none,
-  .step .naryCong [53, 95, 102, 99] [t43] none,
+  .step .naryCong [53, 95, 102, 99] [t44] none,
   .step .cong [103, 97] [t46] none,
   .step .cong [104] [t75] none,
   .step .trans [105, 57] [] none,
@@ -283,11 +283,12 @@ def commands : List Command := [
   .step .arithElimLt [] [t10, (.int (0))] none,
   .step .symm [115] [] none,
   .step .notImpliesElim2 [108] [] none,
-  .step .notAnd [117] [] none,
-  .step .chainMResolution [118, 110] [t77, (.list [.false_]), (.list [t30])] none,
-  .step .eqResolve [119, 116] [] none,
-  .step .arithSumUb [120, 114] [] none,
-  .step .eqResolve [121, 46] [] (some .false_)]
+  .step .cnfAndNeg [] [t32] none,
+  .step .resolution [118, 117] [.true_, t32] none,
+  .step .chainMResolution [119, 110] [t77, (.list [.false_]), (.list [t30])] none,
+  .step .eqResolve [120, 116] [] none,
+  .step .arithSumUb [121, 114] [] none,
+  .step .eqResolve [122, 46] [] (some .false_)]
 
 theorem printed : printQuestion qPay =
     some (signatureOf (leaves qPay), print qPay) := by

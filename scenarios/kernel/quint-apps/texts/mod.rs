@@ -5,6 +5,8 @@ use super::running::Sample;
 mod counter;
 mod errands;
 mod fuses;
+mod messengers;
+mod pagers;
 mod parcels;
 mod registry;
 mod shelves;
@@ -12,6 +14,8 @@ mod shop;
 mod shop_charge;
 mod shop_score;
 mod tallies;
+mod tours;
+mod watchers;
 
 /// A carrier's parcels: records, a child type, guards, a timer that arms itself again, intents, a rule on one record
 /// and a rule across moves.
@@ -27,6 +31,15 @@ pub const PARCELS: Sample = Sample {
 pub const ERRANDS: Sample = Sample {
     path: "errands.qnt",
     text: errands::TEXT,
+    modules: &[],
+    leaves_its_marked_part: true,
+    permits_every_move: false,
+};
+
+/// A runner and a courier, of two types, each reaching a desk only by a message: one id may name one of each.
+pub const MESSENGERS: Sample = Sample {
+    path: "messengers.qnt",
+    text: messengers::TEXT,
     modules: &[],
     leaves_its_marked_part: true,
     permits_every_move: false,
@@ -81,6 +94,35 @@ pub const SHELVES: Sample = Sample {
 pub const TALLIES: Sample = Sample {
     path: "tallies.qnt",
     text: tallies::TEXT,
+    modules: &[],
+    leaves_its_marked_part: true,
+    permits_every_move: false,
+};
+
+/// Tours whose booking makes a ticket and a pass under the tour's own code, each a record of its own type, and makes its
+/// venue only if no venue of that name is there: decision 146's make and make if missing.
+pub const TOURS: Sample = Sample {
+    path: "tours.qnt",
+    text: tours::TEXT,
+    modules: &[],
+    leaves_its_marked_part: true,
+    permits_every_move: false,
+};
+
+/// Pagers whose follow-ons depend on the status each move leaves: decision 146's follow-on on the status left.
+pub const PAGERS: Sample = Sample {
+    path: "pagers.qnt",
+    text: pagers::TEXT,
+    modules: &[],
+    leaves_its_marked_part: true,
+    permits_every_move: false,
+};
+
+/// Tickets that tell the desk watching them, if one is: a message sent only while an optional Id field holds an Id, to the
+/// record that Id names, and left out while it holds none.
+pub const WATCHERS: Sample = Sample {
+    path: "watchers.qnt",
+    text: watchers::TEXT,
     modules: &[],
     leaves_its_marked_part: true,
     permits_every_move: false,

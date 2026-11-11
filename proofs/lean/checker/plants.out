@@ -1,11 +1,8 @@
 caught  symm-loses-the-not: breaks symm_is_sound
 caught  modus-ponens-backwards: breaks modusPonens_valid
-caught  not-and-gives-all-negated: breaks notAnd_is_sound
 caught  implies-elim-forgets-the-not: breaks impliesElim_valid
 caught  ite-elim-takes-the-wrong-branch: breaks iteElim1_valid
 caught  resolution-drops-the-second-clause: breaks resolution_is_sound
-caught  chain-may-conclude-anything: breaks chainMResolution_is_sound
-caught  factoring-drops-a-literal: breaks factoring_is_sound
 caught  sum-of-bounds-claims-strict: breaks sumOfBounds_value
 caught  negative-scale-keeps-the-relation: breaks holds_scaled_neg
 caught  tight-bound-off-by-one: breaks intTightUb_is_sound
@@ -28,16 +25,13 @@ caught  cong-does-not-match-the-arguments: breaks evalList_rightSides
 caught  a-repeated-variable-need-not-match: breaks matchShape_spec
 caught  a-literal-in-a-shape-need-not-match: breaks matchShape_spec
 caught  reordering-may-drop-a-literal: breaks reordering_is_sound
+caught  chain-may-conclude-anything: breaks chainMResolution_is_sound
 caught  aci-norm-one-way-only: breaks sameMembers_spec
-caught  absorb-any-and-to-false: breaks absorb_is_sound
-caught  absorb-any-or-to-true: breaks absorb_is_sound
-caught  chain-takes-out-its-own-other-side: breaks holds_chainBack
-caught  chain-forgets-what-is-left: breaks holds_chainBack
-caught  chain-forgets-a-pivot-it-took: breaks holds_chainBack
-caught  chain-unit-on-the-wrong-side: breaks holds_chainBack
-caught  chain-first-clause-gone: breaks chainResolution_is_sound
-caught  chain-first-clause-taken-for-its-pivot: breaks chainResolution_is_sound
-caught  list-diff-drops-what-it-should-keep: breaks mem_listDiff
+caught  int-eq-scaled-not-above: breaks intEqScaled_is_sound
+caught  int-eq-scaled-not-below: breaks intEqScaled_is_sound
+caught  int-geq-scaled-another-variable: breaks intGeqScaled_is_sound
+caught  int-geq-scaled-bound-too-low: breaks intGeqScaled_is_sound
+caught  int-geq-scaled-bound-too-high: breaks intGeqScaled_is_sound
 caught  or-taut-with-no-negation: breaks boolOrTaut_is_sound
 caught  or-taut2-with-no-negation: breaks boolOrTaut2_is_sound
 caught  prenex-merges-any-quantifier: breaks holds_mergedPrenex
@@ -95,12 +89,9 @@ caught  a-proof-cut-short-is-accepted: breaks accepted_proof_refutes_the_facts
 caught  and-elim-reads-a-negative-index: disagrees with the Rust checker in Replay.Steps
 caught  aci-norm-with-neither-and-nor-or: disagrees with the Rust checker in Replay.Steps
 caught  trichotomy-takes-either-order: disagrees with the Rust checker in Replay.Steps
-caught  chain-reads-a-literal-as-a-list: breaks holds_of_clauseList
-caught  chain-takes-out-every-repeat: breaks mem_listDiff
 caught  taut-takes-a-literal-for-a-list: disagrees with the Rust checker in Replay.Steps
 caught  prenex-stops-at-the-first-level: breaks holds_mergedPrenex
 caught  aci-norm-tries-only-the-and: disagrees with the Rust checker in Replay.Steps
-caught  absorb-of-what-is-no-list: breaks absorb_is_sound
 caught  trichotomy-knows-less-of-at-most: breaks not_holds_of_relationDenied
 caught  evaluate-knows-less-of-xor: disagrees with the Rust checker in Replay.Steps
 caught  scaled-difference-knows-less-of-a-last-factor: disagrees with the Rust checker in Replay.Steps
@@ -108,4 +99,6 @@ caught  resolution-on-a-pivot-that-is-no-formula: disagrees with the Rust checke
 caught  a-reading-of-a-witness-of-an-open-formula: disagrees with the Rust checker in Replay.Steps
 caught  a-binder-may-repeat-a-variable: breaks quantMergePrenex_is_sound
 caught  cong-on-a-purified-term: disagrees with the Rust checker in Replay.Steps
-110 of 110 plants caught
+caught  cnf-and-pos-leaves-out-its-item: breaks cnfAndPos_is_sound
+caught  cnf-or-neg-leaves-out-its-item: breaks cnfOrNeg_is_sound
+103 of 103 plants caught

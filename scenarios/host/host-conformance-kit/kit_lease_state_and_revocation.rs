@@ -5,10 +5,7 @@
 //! Each node up can say it holds its lease. A holder's lease is revoked, and it says so. From then on it
 //! can answer nothing for the actor it held: a write it takes ends typed, and another node, asked once,
 //! takes the actor over inside a lease of the revocation, not waiting for the lease to run out.
-use super::kit::{
-    Condition, KitActor, Stale, new_actor_holder_and_another, settle, soak, start, up_nodes, verdict,
-    write_from_elsewhere,
-};
+use super::kit::{Condition, KitActor, Stale, new_actor_holder_and_another, settle, soak, start, up_nodes, verdict};
 use crate::Ending;
 use crate::sample::request;
 use temper_sim::conformance::LeaseState;
@@ -62,7 +59,10 @@ fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Stale) -> 
             sim.lease_ms()
         )));
     }
-    if write_from_elsewhere(sim, checks, &actor, holder)?.is_none() {
+    let elsewhere = checks.id();
+    sim.send(other, &actor, &request("add", elsewhere), checks)?;
+    settle(sim, &up, checks, |checks| checks.answered.contains(&elsewhere))?;
+    if !checks.answered.contains(&elsewhere) {
         return Ok(Err("a revoked holder's actor was never taken over".to_owned()));
     }
     Ok(Ok(()))

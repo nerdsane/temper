@@ -249,7 +249,8 @@ impl<'text> QualifiedName<'text> {
     }
 
     /// The name, if it has no qualifier.
-    pub fn as_plain(&self) -> Option<&Name<'text>> {
+    pub fn as_plain(&self) -> Option<&Name<'text>> /*@ named plain @*/
+    /*@ ensures plain == (if self.rest@.len() == 0 { Some(&self.first) } else { None }), @*/ {
         if self.rest.is_empty() { Some(&self.first) } else { None }
     }
 }
@@ -373,7 +374,7 @@ pub struct OperatorDefinition<'text> {
 }
 
 /// `val`, `def`, `pure val`, `pure def`, `action`, `run`, `temporal` or `nondet`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, /*@ Structural, @*/ Eq)]
 pub enum Qualifier {
     Val,
     Def,

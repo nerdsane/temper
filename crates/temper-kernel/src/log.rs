@@ -608,6 +608,19 @@ pub(crate) fn write_follow_on(follow_on: &Planned<Value>, out: &mut Vec<u8>) -> 
             write_value(to, out)?;
             put_bytes(slot, out)?;
         }
+        Planned::Make {
+            action,
+            to,
+            input,
+            paths: outcomes,
+            if_missing,
+        } => {
+            out.extend([b'k', u8::from(*if_missing)]);
+            write(action, out)?;
+            write_value(to, out)?;
+            fields(input, out)?;
+            paths(outcomes, out)?;
+        }
     }
     Ok(())
 }
@@ -686,6 +699,13 @@ pub(crate) fn read_follow_on(reader: &mut Reader<'_>) -> Result<Planned<Value>, 
         b'u' => Planned::GiveUp {
             to: read_value(reader)?,
             slot: reader.bytes()?,
+        },
+        b'k' => Planned::Make {
+            if_missing: reader.present()?,
+            action: reader.name()?,
+            to: read_value(reader)?,
+            input: fields(reader)?,
+            paths: paths(reader)?,
         },
         _ => return Err(malformed("a follow-on's kind")),
     })

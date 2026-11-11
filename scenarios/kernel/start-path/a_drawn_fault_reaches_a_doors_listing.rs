@@ -7,7 +7,7 @@
 //! again, and one whose every ask was lost tells its caller a typed failure, never absent, while one whose listing came
 //! back says absent. Over a run the seed loses some door's ask, and gives a door of each kind: the losses come often
 //! enough, and the doors are many enough, that some listing loses all its asks. Neither claims anything.
-use super::starting::{Heard, Orders, Run, on_the_seam, read_of, scripted};
+use super::starting::{Heard, Orders, Run, an_order, orders_on_the_seam, read_of, scripted};
 use crate::Ending;
 use temper_kernel::outcome::ReadOutcome;
 use temper_sim::{Failure, FaultKind, Options, Sim};
@@ -32,7 +32,7 @@ fn listings_of(run: &Script, actor: &str) -> u64 {
 fn script(run: &mut Script) -> Result<(), Failure> {
     let (mut absent, mut failed, mut reached) = (0, 0, 0);
     for at in 0..UNHELD_ACTORS {
-        let nothing = format!("nothing-{at}");
+        let nothing = an_order(&format!("nothing-{at}"));
         let from = run.a_node_up();
         let told = run.door_of(from, &nothing, &read_of(&nothing))?;
         run.left_no_trace(&nothing, "a door's read of nothing")?;
@@ -69,7 +69,7 @@ pub fn run(seed: u64) -> Ending {
         faults: vec![FaultKind::StoreReplyLost],
         rates: vec![(FaultKind::StoreReplyLost, LOST_RATE)],
         count_bucket: true,
-        ..on_the_seam()
+        ..orders_on_the_seam()
     };
     scripted::<Orders>(seed, options, Heard::holding_ready_to_its_word(), script)
 }

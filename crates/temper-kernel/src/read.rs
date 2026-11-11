@@ -15,19 +15,53 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use temper_ir::kinds::App;
 use temper_ir::kinds::action::Require;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_step::rule_checks::Reads;
 
 use crate::commit::CommitRecord;
-use crate::policy::{Authority, DecidedBy, PolicyDoor, ReadAnswer, ReadRequest, RequestResource};
+use crate::policy::{Authority, DecidedBy, MakesDoors, PolicyDoor, ReadAnswer, ReadRequest, RequestResource};
+use crate::scope::{AppScope, ScopeHandle};
 
-/// What a machine asks its read decisions of, and the grants it reads.
+/// What a machine asks its decisions of, and the grants it reads.
 #[derive(Debug)]
-pub(crate) struct UnderPolicy {
+pub struct UnderPolicy {
     pub(crate) door: alloc::boxed::Box<dyn PolicyDoor>,
     pub(crate) authority: Authority,
+}
+
+impl UnderPolicy {
+    /// What a machine that answers through its host's doors decides under: the door its host makes for this app as it
+    /// serves it in this scope, and no grants. A machine takes this at its start, and whatever has to know what that
+    /// machine's door says asks this one.
+    pub fn of_the_host(doors: &impl MakesDoors, app: &App, serving_in: &ScopeHandle<AppScope>) -> Self {
+        Self {
+            door: alloc::boxed::Box::new(doors.door_of(app, serving_in)),
+            authority: Authority::default(),
+        }
+    }
+
+    /// The same, deciding under these grants, as a machine decides once its node has adopted them (S-POLICY-04). It is
+    /// public so that whatever asks the door again of a move (the DST suite's inv_door) asks it through this, the one
+    /// [`temper_step::authorized::PolicySide`] a machine's writes pass through, and copies none of it.
+    #[must_use]
+    pub fn under(self, authority: Authority) -> Self {
+        Self { authority, ..self }
+    }
+
+    /// The door every decision goes to.
+    #[must_use]
+    pub fn door(&self) -> &dyn PolicyDoor {
+        self.door.as_ref()
+    }
+
+    /// The grants every decision is made under.
+    #[must_use]
+    pub const fn authority(&self) -> &Authority {
+        &self.authority
+    }
 }
 
 /// One record's stored value at a named position of its actor's log, which the door may be asked about.
@@ -70,37 +104,41 @@ pub(crate) enum Minted {
 }
 
 impl AuthorizedRead {
-    /// The one constructor. A machine under no door has no statements to ask, which only a machine no node runs is:
-    /// `checks/49-read-door` holds that what a node's crates make has one.
+    /// The one constructor. A machine under no door has no statements to ask, so nothing has let this caller through and
+    /// it reads nothing, as it moves nothing (S-POLICY-01). `checks/49-read-door` holds that what a node's crates make
+    /// has one.
     pub(crate) fn mint(
         stored: StoredRecord,
         caller: &Principal,
         at: ReadAt<'_>,
         under: Option<&UnderPolicy>,
     ) -> Minted {
+        let Some(under) = under else {
+            return Minted::Undecided {
+                why: String::from("no host has handed this machine a policy door"),
+            };
+        };
         let StoredRecord {
             record,
             id,
             position,
-            mut fields,
+            fields,
         } = stored;
-        if let Some(under) = under {
-            let resource = RequestResource {
-                record: record.clone(),
-                id: id.clone(),
-                fields,
-            };
-            let asked = ReadRequest::for_record(caller, at.cause, at.now.clone(), resource, &under.authority);
-            let readable = match under.door.readable(&asked) {
-                ReadAnswer::Fields(readable) => readable,
-                ReadAnswer::EngineError { why } => return Minted::Undecided { why },
-            };
-            if readable.is_empty() {
-                return Minted::Refused;
-            }
-            fields = asked.resource.fields;
-            fields.retain(|field, _| readable.contains(field));
+        let resource = RequestResource {
+            record: record.clone(),
+            id: id.clone(),
+            fields,
+        };
+        let asked = ReadRequest::for_record(caller, at.cause, at.now.clone(), resource, &under.authority);
+        let readable = match under.door.readable(&asked) {
+            ReadAnswer::Fields(readable) => readable,
+            ReadAnswer::EngineError { why } => return Minted::Undecided { why },
+        };
+        if readable.is_empty() {
+            return Minted::Refused;
         }
+        let mut fields = asked.resource.fields;
+        fields.retain(|field, _| readable.contains(field));
         Minted::Read(Self {
             caller: caller.clone(),
             record,
