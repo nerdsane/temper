@@ -5,7 +5,8 @@
 # storm's store before its people propose the bundle, and which the storm's nodes and the API read there, as
 # temper-serve's program reads its store. So no solver runs in a storm. This writes each app's marked part with the real
 # generator (checks/authoring-pilot/fill.rs, as an author's tool does), runs the real `temper-admission` on it with its
-# pinned tools and the seed program built beside it on the search path, as checks/85-vacuity-and-seeds does, and holds
+# pinned tools and the seed program first on the search path, built by tools/seeds/pinned.sh so that its bytes, and so
+# the sha256 each record names, are the same from any tree on any machine (DST-FINDINGS 186), and holds
 # the one record it journals to the one held as production reads them (checks/suite-verdicts/as-production-reads.rs):
 # both read as records, a node decides alike on each and serves the same IR from each, and every field is equal but the
 # seed program's own lines (its pinned tool line, whose hash is its build's, and the bounds that say how each seed ran),
@@ -20,7 +21,7 @@
 # covers = ["C-04"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["scenarios/suite/apps", "checks/suite-verdicts", "checks/admission-binary/app.qnt", "checks/authoring-pilot/fill.rs", "crates", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+# reads = ["scenarios/suite/apps", "checks/suite-verdicts", "tools/seeds", "rust-toolchain.toml", "checks/admission-binary/app.qnt", "checks/authoring-pilot/fill.rs", "crates", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
 set -uo pipefail
 dir=scenarios/suite/apps
 # Each app the storm installs, by the name its held record goes by, and its author's file.
@@ -29,7 +30,10 @@ apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt")
 target="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/85-suite-verdicts-are-admissions}"
 built="$target/suite-verdicts"
 mkdir -p "$built/now" || exit 2
-CARGO_TARGET_DIR="$target" cargo build -q --locked -p temper-admission -p temper-check -p temper-ir -p temper-kernel -p temper-sim || exit 2
+CARGO_TARGET_DIR="$target" cargo build -q --locked -p temper-admission -p temper-check -p temper-ir -p temper-kernel || exit 2
+# The seed program, built so that none of this machine's paths reaches its bytes.
+seeds="$(tools/seeds/pinned.sh "$built/seeds")" || exit 2
+seeds="$(dirname "${seeds%% *}")"
 if [ ! -x "$built/fill" ] || [ "$target/debug/libtemper_check.rlib" -nt "$built/fill" ] || [ checks/authoring-pilot/fill.rs -nt "$built/fill" ]; then
     rustc --edition 2024 -o "$built/fill" -L "dependency=$target/debug/deps" \
         --extern "temper_check=$target/debug/libtemper_check.rlib" \
@@ -44,9 +48,9 @@ if [ ! -x "$built/as-production-reads" ] || [ "$target/debug/libtemper_kernel.rl
 fi
 scratch="$(mktemp -d)" || exit 2
 trap 'rm -rf "$scratch"' EXIT
-# The toolchain's own rustc and not rustup's proxy, since the lock compares a tool's bytes, Verus where a workspace keeps
-# it, and the seed program this built.
-tools="${TEMPER_V2_SOLVERS:-$HOME/opt/solvers}:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$target/debug"
+# The seed program pinned.sh built, first, then the toolchain's own rustc and not rustup's proxy, since the lock compares a
+# tool's bytes, and Verus where a workspace keeps it.
+tools="$seeds:${TEMPER_V2_SOLVERS:-$HOME/opt/solvers}:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux"
 status=0
 fail() {
     echo "suite-verdicts-are-admissions: $*"
