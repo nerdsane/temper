@@ -16,7 +16,7 @@
 
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use temper_api::http::{Framing, frame, framed};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, Turn};
@@ -839,24 +839,11 @@ struct OutsideBegins {
 
 /// What this node's program meets of its node as it starts (`temper_host::program`): this host's I/O, each call holding
 /// its thread as the node's own calls do, and its long-running parts begun on threads of their own.
-struct ServeSeam {
-    node: Node<Hosted<PlatformMachine>>,
-    /// What its outside work begins with, taken once.
-    outside: Mutex<Option<OutsideBegins>>,
-    /// What did not begin, if anything did not.
-    failed: Mutex<Option<WillNotServe>>,
-}
-
-impl ServeSeam {
-    fn failed(&self, why: WillNotServe) {
-        self.failed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_or_insert(why);
-    }
-}
+struct ServeSeam(Node<Hosted<PlatformMachine>>);
 
 impl ProgramSeam for ServeSeam {
+    type Parts = OutsideBegins;
+    type Failed = WillNotServe;
     fn now_ms(&self) -> u64 {
         Node::<Hosted<PlatformMachine>>::now_ms()
     }
@@ -868,22 +855,18 @@ impl ProgramSeam for ServeSeam {
         Box::pin(core::future::ready(()))
     }
     fn has_files<'a>(&'a self, actor: &'a str) -> Listing<'a> {
-        Box::pin(core::future::ready(self.node.has_files(actor)))
+        Box::pin(core::future::ready(self.0.has_files(actor)))
     }
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a> {
-        Box::pin(core::future::ready(reply_of(self.node.ask(actor, &body))))
+        Box::pin(core::future::ready(reply_of(self.0.ask(actor, &body))))
     }
     fn say(&self, said: &str) {
         say(&format!("serve: {said}"));
     }
-    fn keep_the_pointers(&self) -> bool {
-        let began = keep_the_pointers(&self.node);
-        began.map_err(|why| self.failed(why)).is_ok()
+    fn keep_the_pointers(&self) -> Result<(), WillNotServe> {
+        keep_the_pointers(&self.0)
     }
-    fn run_off_handlers(&self) {
-        let Some(begins) = self.outside.lock().unwrap_or_else(PoisonError::into_inner).take() else {
-            return;
-        };
+    fn run_off_handlers(&self, begins: OutsideBegins) -> Result<(), WillNotServe> {
         let OutsideBegins {
             apps,
             clock,
@@ -892,10 +875,8 @@ impl ProgramSeam for ServeSeam {
             told,
             learned,
         } = begins;
-        let hear_grants = hear_grants(&self.node, (told, learned));
-        if let Err(why) = outside::start(&self.node, apps, clock, (jitter, &trusted), hear_grants) {
-            self.failed(why);
-        }
+        let hear_grants = hear_grants(&self.0, (told, learned));
+        outside::start(&self.0, apps, clock, (jitter, &trusted), hear_grants)
     }
 }
 
@@ -991,29 +972,22 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     say(&format!("serve: listening on {}", settings.listen));
     // What each effect's jitter draws from: this boot, under what only this operator's root key says.
     let jitter = sha256(&[seed.as_slice(), boot.to_be_bytes().as_slice()].concat()).0;
-    let seam = ServeSeam {
-        node,
-        outside: Mutex::new(Some(OutsideBegins {
-            apps: outside_work,
-            clock: host.deadline_clock(),
-            jitter,
-            trusted,
-            told,
-            learned,
-        })),
-        failed: Mutex::new(None),
+    let seam = ServeSeam(node);
+    let parts = OutsideBegins {
+        apps: outside_work,
+        clock: host.deadline_clock(),
+        jitter,
+        trusted,
+        told,
+        learned,
     };
     let config = OperatorConfig {
         platform_issuer: Some(issuer),
     };
     // The node's program as it starts, the one the simulator runs on each of its nodes: its pointers, its first start,
     // its apps' grants, then its outside work and its hearing of commits.
-    let program = async move {
-        let reports = node_program(&seam, config, following).await;
-        let failed = seam.failed.into_inner().unwrap_or_else(PoisonError::into_inner);
-        (reports, failed)
-    };
-    let (reports, failed) = run_here(Box::pin(program));
+    let program = async move { node_program(&seam, config, following, parts).await };
+    let (reports, began) = run_here(Box::pin(program));
     for report in reports {
         match report {
             StartReport::PlatformIssuerDiffers { stored, configured } => say(&format!(
@@ -1022,9 +996,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             )),
         }
     }
-    if let Some(why) = failed {
-        return Err(why);
-    }
+    began?;
     ready.open();
     listening.until_it_stops().map_err(WillNotServe::Listener)
 }

@@ -25,6 +25,10 @@ pub type Waiting<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
 /// What a node's program needs of the node it runs on, as it starts.
 pub trait ProgramSeam: Send + Sync {
+    /// What the node's long-running parts begin with, handed to the program when it begins and on to them.
+    type Parts: Send;
+    /// What a long-running part says when it could not begin.
+    type Failed: Send;
     /// The node's wall clock, in milliseconds.
     fn now_ms(&self) -> u64;
     /// The cluster's log, as the node's one door reads its name (`mint_running`, which only the door's callers make).
@@ -37,14 +41,17 @@ pub trait ProgramSeam: Send + Sync {
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a>;
     /// Says what happened, for whoever runs the node.
     fn say(&self, said: &str);
-    /// The node's turns at its apps' pointers begin, for as long as it runs: false if they could not, and then the
-    /// program goes no further, as a node that can't keep its pointers serves nothing.
-    fn keep_the_pointers(&self) -> bool;
-    /// The node's outside work begins, and from now on it hears each commit it confirms, its grants' following with it.
-    fn run_off_handlers(&self);
+    /// The node's turns at its apps' pointers begin, for as long as it runs, or why they could not, and then the program
+    /// goes no further, as a node that can't keep its pointers serves nothing.
+    fn keep_the_pointers(&self) -> Result<(), Self::Failed>;
+    /// The node's outside work begins with these, and from now on it hears each commit it confirms, its grants'
+    /// following with it; or why it could not.
+    fn run_off_handlers(&self, parts: Self::Parts) -> Result<(), Self::Failed>;
 }
 
 impl<S: ProgramSeam + ?Sized> ProgramSeam for &S {
+    type Parts = S::Parts;
+    type Failed = S::Failed;
     fn now_ms(&self) -> u64 {
         (**self).now_ms()
     }
@@ -63,24 +70,25 @@ impl<S: ProgramSeam + ?Sized> ProgramSeam for &S {
     fn say(&self, said: &str) {
         (**self).say(said);
     }
-    fn keep_the_pointers(&self) -> bool {
+    fn keep_the_pointers(&self) -> Result<(), Self::Failed> {
         (**self).keep_the_pointers()
     }
-    fn run_off_handlers(&self) {
-        (**self).run_off_handlers();
+    fn run_off_handlers(&self, parts: Self::Parts) -> Result<(), Self::Failed> {
+        (**self).run_off_handlers(parts)
     }
 }
 
 /// The node's program from its node's start until it answers requests, following each app it was started with whose
-/// policy reads a grant: what its start said of the operator's configuration. A node whose pointer turns could not begin
-/// goes no further.
-pub async fn node_program(
-    seam: impl ProgramSeam,
+/// policy reads a grant, its long-running parts begun with `parts`: what its start said of the operator's configuration,
+/// and whether those parts began. A node whose pointer turns could not begin goes no further.
+pub async fn node_program<S: ProgramSeam>(
+    seam: S,
     config: OperatorConfig,
     followed: Vec<FollowedGrants>,
-) -> Vec<StartReport> {
-    if !seam.keep_the_pointers() {
-        return Vec::new();
+    parts: S::Parts,
+) -> (Vec<StartReport>, Result<(), S::Failed>) {
+    if let Err(why) = seam.keep_the_pointers() {
+        return (Vec::new(), Err(why));
     }
     let reports = first_start(&seam, &config).await;
     for one in &followed {
@@ -89,8 +97,8 @@ pub async fn node_program(
             one.heard(reply.as_deref());
         }
     }
-    seam.run_off_handlers();
-    reports
+    let began = seam.run_off_handlers(parts);
+    (reports, began)
 }
 
 /// A cluster's first start: what the node asks its log when it boots, which records the issuer the operator named if

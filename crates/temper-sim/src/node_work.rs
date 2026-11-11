@@ -288,6 +288,9 @@ impl ProgramSeamHere {
 }
 
 impl ProgramSeam for ProgramSeamHere {
+    /// A run's nodes begin their outside work from what the run holds, and nothing of it fails to begin.
+    type Parts = ();
+    type Failed = core::convert::Infallible;
     fn now_ms(&self) -> u64 {
         self.desk().wall_ms
     }
@@ -341,18 +344,19 @@ impl ProgramSeam for ProgramSeamHere {
     /// What a node's program says goes to whoever runs it, and a run has no one there.
     fn say(&self, _said: &str) {}
 
-    fn keep_the_pointers(&self) -> bool {
+    fn keep_the_pointers(&self) -> Result<(), Self::Failed> {
         self.desk().pointers_on = true;
-        true
+        Ok(())
     }
 
-    fn run_off_handlers(&self) {
+    fn run_off_handlers(&self, (): ()) -> Result<(), Self::Failed> {
         self.desk().handlers_on = true;
+        Ok(())
     }
 }
 
 /// A node's program under way while it starts, for one life of that node.
-type Underway = Pin<Box<dyn Future<Output = Vec<StartReport>> + Send>>;
+type Underway = Pin<Box<dyn Future<Output = (Vec<StartReport>, Result<(), core::convert::Infallible>)> + Send>>;
 
 /// One life of one node's program: its seam, the program while it starts, and what its start said once it has ended.
 pub(crate) struct ProgramOfALife {
@@ -383,7 +387,7 @@ impl ProgramOfALife {
     /// grants of each app it was started with whose policy reads one.
     pub(crate) fn begins(boots: u64, config: OperatorConfig, followed: Vec<FollowedGrants>) -> Self {
         let seam = ProgramSeamHere::default();
-        let starting: Underway = Box::pin(program::node_program(seam.clone(), config, followed));
+        let starting: Underway = Box::pin(program::node_program(seam.clone(), config, followed, ()));
         Self {
             boots,
             seam,
@@ -400,7 +404,7 @@ impl ProgramOfALife {
             desk.mono_ms = mono_ms;
         }
         if let Some(starting) = self.starting.as_mut()
-            && let Poll::Ready(reports) = starting.as_mut().poll(&mut Context::from_waker(Waker::noop()))
+            && let Poll::Ready((reports, _)) = starting.as_mut().poll(&mut Context::from_waker(Waker::noop()))
         {
             self.starting = None;
             self.reports = Some(reports);
