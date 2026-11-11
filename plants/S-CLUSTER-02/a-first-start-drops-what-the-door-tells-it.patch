@@ -10,7 +10,7 @@ index 77a31967b..38738ce37 100644
              }
              Some(false) => match a_start_told_on_nothing(log, &ask, asked_at_ms) {
 -                Ok(Some(reply)) => Some(reply),
-+                Ok(Some(_)) => None,
++                Ok(Some(_)) => None::<Vec<u8>>,
                  Ok(None) => {
                      self.to_the_log = true;
                      return;
