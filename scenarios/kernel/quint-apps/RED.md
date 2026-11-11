@@ -218,3 +218,12 @@ scenario=a_quint_shop_runs_under_faults seed=2 commit=2090f0203fce891495ac18e35e
 scenario=a_verifier_no_kernel_ships_is_refused seed=0 commit=2090f0203fce891495ac18e35ecca56afa47034f assertion=a route whose verifier is no_such_verifier was refused as UnknownName
 scenario=a_verifier_no_kernel_ships_is_refused seed=1 commit=2090f0203fce891495ac18e35ecca56afa47034f assertion=a route whose verifier is no_such_verifier was refused as UnknownName
 scenario=a_verifier_no_kernel_ships_is_refused seed=2 commit=2090f0203fce891495ac18e35ecca56afa47034f assertion=a route whose verifier is no_such_verifier was refused as UnknownName
+
+## DST findings 173: two senders of two types under one id mint one follow-on key (stream F)
+
+`a_message_from_each_of_two_types_one_id_is_taken_twice` ran through `temper-v2 dst` on workspace 3 at the commit below, which is main 0ba8c4d16 with the scenario and its app (`texts/messengers.qnt`) added, seeds 0 to 3, each twice. Each failed on its own assertion: the runner and the courier sharing the id `x` each sent `Desk-d1` a message from its first move, under one caller key at one place in their logs, and the desk took only the runner's. The kernel keys a commit's follow-ons by the sender's record id alone, so the two messages had one key, and the desk took the courier's as the runner's repeat.
+
+scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=0 commit=7d054bdc52370dadf408247e787904fc871a2302 assertion=transition 1400: a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]
+scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=1 commit=7d054bdc52370dadf408247e787904fc871a2302 assertion=transition 1392: a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]
+scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=2 commit=7d054bdc52370dadf408247e787904fc871a2302 assertion=transition 1144: a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]
+scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=3 commit=7d054bdc52370dadf408247e787904fc871a2302 assertion=transition 1392: a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]
