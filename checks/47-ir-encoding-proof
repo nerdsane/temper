@@ -42,7 +42,8 @@ exit 0
 //! - Every `impl Canonical` is inside a `verus!` region, so it can't skip the trait's contract. A file
 //!   naming `Canonical` holds no `cfg`, macro definition or include that could show Verus other code.
 //! - Once the IR's values or its `App` exist, they implement `Canonical`, so this proof reaches them.
-//! - The theorems state version 1 of every type that implements `Canonical`, in `pins_of_<type>`: its
+//! - The theorems state version 1 of every type that implements `Canonical`, itself or as a tag enum through `Tag` and
+//!   `FromTag` and the one blanket encoder, in `pins_of_<type>`: its
 //!   form, what counts as a value and what `same` compares, with every field of a kind named. So a type
 //!   with no pin is refused here, and a pin names the whole type, so `Box<Name>`'s says nothing of
 //!   `Box<GrantChange>`. A field a kind gains and its pin leaves out stops Verus reading the
@@ -270,12 +271,16 @@ fn prove(source: &Path, target: &Path) -> Result<Vec<String>, String> {
             ));
         }
     }
+    // A type's form comes from its own `impl Canonical`, or from the one encoder of a tag enum, whose `Tag` and `FromTag`
+    // say its tags: either way it has a pin of its own, so a new tag enum or a moved tag fails here.
+    let states_a_form = |token: &str| matches!(token, "Canonical" | "Tag" | "FromTag");
     for tokens in &every_token {
-        for at in (2..tokens.len()).filter(|&at| tokens[at - 2] == "Canonical" && tokens[at - 1] == "for") {
+        for at in (2..tokens.len()).filter(|&at| states_a_form(&tokens[at - 2]) && tokens[at - 1] == "for") {
             let pin = pin_name(tokens, at);
             if !THEOREMS.contains(&format!("fn {pin}(")) && !THEOREMS.contains(&format!("fn {pin}<")) {
                 broken.push(format!(
-                    "impl Canonical for {} and no {pin} in the theorems, so nothing says what this version of it is",
+                    "impl {} for {} and no {pin} in the theorems, so nothing says what this version of it is",
+                    tokens[at - 2],
                     whole_type(tokens, at).join("")
                 ));
             }
