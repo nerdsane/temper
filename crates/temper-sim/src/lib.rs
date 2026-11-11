@@ -1494,6 +1494,9 @@ pub struct Sim<M: MakesMachine> {
     waiting_out_an_ask: bool,
     /// Asks whose handler a fault held past their asker's limit, not yet heard to end.
     asks_held: BTreeSet<u64>,
+    /// Nodes a script's own step took down and that have not booted since. A script's crash of one again is the script's
+    /// mistake, which the harness refuses ("node not booted"); a crash of a node down by anything else is nothing.
+    scripted_down: BTreeSet<u64>,
     /// Asks out from a node when a drawn AskAnswerLost broke its connection and lost answers on their way to it. Each
     /// lands as AskAnswerLost only once its asker has heard nothing by its limit, as a held one does, so a lost answer
     /// that was no ask's, or an ask heard after all, is no landing.
@@ -1707,6 +1710,7 @@ impl<M: MakesMachine> Sim<M> {
             waiting_out_an_ask: false,
             asks_held: BTreeSet::new(),
             asks_broken: BTreeSet::new(),
+            scripted_down: BTreeSet::new(),
             held_handlers: BTreeMap::new(),
             seen_fault: None,
             seen_landed: vec![],
@@ -2213,7 +2217,9 @@ impl<M: MakesMachine> Sim<M> {
         self.deaths
     }
 
-    /// Take one step exactly as written, a bare actor's name in it as the runtime holds that actor.
+    /// Take one step exactly as written, a bare actor's name in it as the runtime holds that actor. A crash of a node that
+    /// is down already, and not by this script's own step, is nothing: a fault took it down first, and there is no
+    /// process left to kill, as a down node's send is a connection refused (`Self::send`).
     pub fn apply(&mut self, step: Step, scenario: &mut impl Scenario) -> Result<(), Failure> {
         let step = match step {
             Step::DeliverTimer { actor, timer, again } => Step::DeliverTimer {
@@ -2223,7 +2229,21 @@ impl<M: MakesMachine> Sim<M> {
             },
             step => step,
         };
-        self.take(step, scenario)
+        if let Step::Crash(node) = step
+            && !self.cluster.booted(node)
+            && !self.scripted_down.contains(&node)
+        {
+            return Ok(());
+        }
+        let downs = match step {
+            Step::Crash(node) | Step::PowerLoss(node, _) | Step::LoseNode(node) => Some(node),
+            _ => None,
+        };
+        self.take(step, scenario)?;
+        if let Some(node) = downs.filter(|node| !self.cluster.booted(*node)) {
+            self.scripted_down.insert(node);
+        }
+        Ok(())
     }
 
     /// Take seeded steps that move work along, with no faults and no time passing, as far as
@@ -3821,6 +3841,9 @@ impl<M: MakesMachine> Sim<M> {
         let slow_trip = self.slow.contains(&FaultKind::SlowStore)
             && matches!(&step, Step::Apply(id @ IoId::Storage(_))
                 if self.cluster.operations().any(|(of, op, _)| of == *id && matches!(op, Operation::Put { .. })));
+        if let Step::Boot(node) = &step {
+            self.scripted_down.remove(node);
+        }
         let ran = self.cluster.step(step);
         if let Some(work) = &self.options.outside {
             work.world.tell_time(self.cluster.elapsed_ms());
