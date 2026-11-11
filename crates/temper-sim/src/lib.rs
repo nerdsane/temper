@@ -1481,6 +1481,34 @@ pub struct Sim<M: MakesMachine> {
     /// The commits each node has heard are confirmed and has yet to tell its work of.
     confirmed_heard: Vec<(u64, String, u64)>,
     taking_outside_turns: bool,
+    /// The kinds the run was started with, which a last look's [`Self::quiet`] does not clear from its coverage.
+    kinds_on: Vec<FaultKind>,
+}
+
+/// Whether each run keeps its fault coverage when it ends. Only the scenarios binary's `--coverage` sets it, so no trace
+/// and no output of any other run changes.
+static KEEP_COVERAGE: AtomicBool = AtomicBool::new(false);
+/// The coverage of each run that has ended since the binary last took them, in the order they ended.
+static COVERAGE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// From now on each run keeps [`Sim::fault_coverage`] as it ends, for [`take_fault_coverage`].
+pub fn keep_fault_coverage() {
+    KEEP_COVERAGE.store(true, Ordering::Relaxed);
+}
+
+/// The coverage lines of the runs that have ended since this was last called. The binary says them; a run reaches
+/// nothing outside itself.
+pub fn take_fault_coverage() -> Vec<String> {
+    std::mem::take(&mut *COVERAGE.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+impl<M: MakesMachine> Drop for Sim<M> {
+    fn drop(&mut self) {
+        if KEEP_COVERAGE.load(Ordering::Relaxed) {
+            let line = self.fault_coverage();
+            COVERAGE.lock().unwrap_or_else(PoisonError::into_inner).push(line);
+        }
+    }
 }
 
 /// The ordinary moves, against which a fault's weight counts.
@@ -1598,7 +1626,9 @@ impl<M: MakesMachine> Sim<M> {
             grant_calls: BTreeMap::new(),
             grant_replies: vec![],
             modules: Arc::default(),
+            kinds_on: vec![],
         };
+        sim.kinds_on.clone_from(&sim.options.faults);
         sim.cluster.record_outputs();
         sim.cluster.validate_cores_every(sim.options.steps_between_whole_looks);
         // What every node is started with comes with no fault of its own: its program has it before it serves.
@@ -2178,6 +2208,14 @@ impl<M: MakesMachine> Sim<M> {
 
     /// The faults end, for a last look at what a run left once it has run under them: what has a length
     /// ends, every node is up and serving, and time passes until any lease left behind has run out.
+    ///
+    /// Why a phase may have no faults: this is a liveness tail, not a place recovery is tested. What SPEC promises
+    /// will happen in the end (S-VERIFY-03's one fairness predicate: a due timer fires or its give-up is journaled, a
+    /// queued follow-on is delivered or ends in a journaled outcome, every outside call ends in an outcome) can be
+    /// seen to happen in bounded time only once faults stop, as a VOPR's liveness mode heals its cluster first. C-09
+    /// asks faults to stay on through recovery, installs and rolls, so a scenario calls this only after a run whose
+    /// own checks ran under its faults, and what it asserts after this is that what was promised came, never that a
+    /// recovery the faulted run did not have went right.
     pub fn quiet(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         self.options.faults.clear();
         for (_, step) in std::mem::take(&mut self.later) {
@@ -2217,12 +2255,13 @@ impl<M: MakesMachine> Sim<M> {
 
     /// No more faults are drawn, for a last look at what a run left by the schedule's own moves. Unlike
     /// [`Self::quiet`], this hurries nothing: what has a length runs out in its own time, and only the schedule
-    /// brings back what is down.
+    /// brings back what is down. It is a liveness tail for the same reason, under the same rule.
     pub fn faults_end(&mut self) {
         self.options.faults.clear();
     }
 
     /// Every node's clock goes back to agreeing, which no fault's end does: a skew is the machine's, and it stays.
+    /// For a liveness tail too: an operator puts a clock right, and what waited on a clock's time then comes.
     pub fn clocks_agree(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         let skews: Vec<(u64, i64)> = self.skews.iter().map(|(node, skew)| (*node, *skew)).collect();
         for (node, skew) in skews {
@@ -2331,6 +2370,35 @@ impl<M: MakesMachine> Sim<M> {
     #[must_use]
     pub fn took(&self, fits: impl Fn(&Step) -> bool) -> usize {
         self.cluster.trace.iter().filter(|step| fits(step)).count()
+    }
+    /// What this run's faults did, as one line: each kind that did harm, how often and how often to a node in its own
+    /// recovery; each kind the run had on that did none; how many landed during each window; the outside world's failed
+    /// steps; and every path the real code and the harness recorded taking (the cores' probes, among them their recovery
+    /// paths, and the harness's own coverage names). A
+    /// scenario's coverage is the lines of every run it made (C-09: a seed set reports the fault kinds it reached).
+    #[must_use]
+    pub fn fault_coverage(&self) -> String {
+        let landed = self.landed();
+        let mut line = format!("coverage seed={} transitions={} fired=", self.seed, self.transitions);
+        for (kind, landings) in &landed {
+            let _ = write!(line, "{kind:?}:{}/{},", landings.times, landings.in_recovery);
+        }
+        line.push_str(" never=");
+        for kind in self.kinds_on.iter().filter(|kind| !landed.contains_key(kind)) {
+            let _ = write!(line, "{kind:?},");
+        }
+        line.push_str(" windows=");
+        for ((window, kind), count) in &self.during {
+            let _ = write!(line, "{window:?}.{kind:?}:{count},");
+        }
+        if let Some(outside) = &self.options.outside {
+            let _ = write!(line, " outside_failed={}", outside.world.faults());
+        }
+        let _ = write!(line, " paths_reached={}:", self.cluster.coverage.len());
+        for path in &self.cluster.coverage {
+            let _ = write!(line, "{path};");
+        }
+        line
     }
     /// The real code reached this path, by the name the runtime's harness knows it by.
     #[must_use]
