@@ -421,16 +421,10 @@ impl SimDisk {
     }
     /// Remove every file whose path starts with `prefix`.
     pub fn remove_all(&self, prefix: &str) {
-        let state = &mut *self.inner.lock();
-        state.files.retain(|path, _| !path.starts_with(prefix));
-        // The shared memory of those files goes with them, as a `-shm` file does. A connection that could not
-        // finish closing leaves it behind, and the next one to open a file of that name must not read it.
-        let (gone, kept) = std::mem::take(&mut state.shm)
-            .into_iter()
-            .partition(|(path, _)| path.starts_with(prefix));
-        state.shm = kept;
-        let gone: BTreeMap<String, Shm> = gone;
-        state.retired.extend(gone.into_values());
+        self.inner
+            .lock()
+            .files
+            .retain(|path, _| !path.starts_with(prefix));
     }
     /// Every file's path, in order.
     #[must_use]
