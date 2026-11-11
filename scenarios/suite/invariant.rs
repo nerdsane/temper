@@ -38,7 +38,12 @@ pub trait Invariant {
 /// every step already. Each invariant's file adds its one line here.
 #[must_use]
 pub fn every() -> Vec<Box<dyn Invariant>> {
-    vec![Box::new(super::inv_no_gap::NoGap)]
+    vec![
+        Box::new(super::inv_no_gap::NoGap),
+        Box::new(super::inv_holder::OneHolderAtAPosition),
+        Box::new(super::inv_timers_messages::EachArmingEndsOnce),
+        Box::new(super::inv_timers_messages::MessagesInTheirSendersOrder),
+    ]
 }
 
 /// One ask the one client made: what it asked, which node its first try went to, and how its last try ended (`None`:
