@@ -186,10 +186,8 @@ use rustls::crypto::CryptoProvider;
 use rustls::time_provider::TimeProvider;
 use temper_egress::client::{Client, Method, World};
 use temper_egress::door::{EffectDescriptor, EgressDoor, Outcome, Refused, RefusedFor};
-use temper_egress::tls::server::TlsServer;
-use temper_io::listen::{Guard, Guarding};
 use temper_io::net::{Network, Pending, Stream};
-use temper_sim::outside::Outside;
+use temper_sim::outside::{FarConnection, FarSide, Outside};
 use temper_ir::kinds::door::{Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, Verifier, VerifierKind};
 use temper_ir::limits::Milliseconds;
 use temper_ir::values::Name;
@@ -205,12 +203,12 @@ struct Boundary {
     resolved: Arc<Mutex<Vec<String>>>,
     answer: &'static str,
     outside: Outside,
-    server: Arc<TlsServer>,
+    server: Arc<FarSide>,
 }
 impl Boundary {
     fn answering(answer: &'static str) -> Self {
         let outside = Outside::new(0);
-        let server = outside.serving_names(&["api.declared.example"]).expect("a far side's TLS");
+        let server = outside.far_side(&["api.declared.example"]).expect("a far side's TLS");
         Self {
             resolved: Arc::default(),
             answer,
@@ -245,7 +243,7 @@ impl Network for Boundary {
         let stream: Box<dyn Stream> = Box::new(Peer {
             address,
             answer: self.answer.as_bytes().to_vec(),
-            guarding: self.server.guarding().expect("a far side's TLS for the connection"),
+            tls: self.server.connection().expect("a far side's TLS for the connection"),
             wire: Vec::new(),
             asked: false,
             sealed: false,
@@ -258,7 +256,7 @@ impl Network for Boundary {
 struct Peer {
     address: SocketAddr,
     answer: Vec<u8>,
-    guarding: Box<dyn Guarding>,
+    tls: FarConnection,
     wire: Vec<u8>,
     asked: bool,
     sealed: bool,
@@ -269,14 +267,14 @@ impl Stream for Peer {
     }
     fn send<'a>(&'a mut self, bytes: &'a [u8], _: Milliseconds) -> Pending<'a, ()> {
         let mut plain = Vec::new();
-        self.guarding.came(bytes, &mut plain, &mut self.wire).expect("the client's TLS");
+        self.tls.came(bytes, &mut plain, &mut self.wire).expect("the client's TLS");
         self.asked |= !plain.is_empty();
         Box::pin(std::future::ready(Ok(())))
     }
     fn receive(&mut self, _: Milliseconds) -> Pending<'_, Vec<u8>> {
         if self.asked && !self.sealed {
             let answer = std::mem::take(&mut self.answer);
-            self.guarding.last(&answer, &mut self.wire).expect("the answer sealed");
+            self.tls.last(&answer, &mut self.wire).expect("the answer sealed");
             self.sealed = true;
         }
         Box::pin(std::future::ready(Ok(std::mem::take(&mut self.wire))))

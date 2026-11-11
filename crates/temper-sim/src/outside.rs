@@ -42,7 +42,6 @@ use rustls::time_provider::TimeProvider;
 use rustls::unbuffered::{ConnectionState, EncodeError, EncryptError, InsufficientSizeError};
 use rustls::{NamedGroup, PeerMisbehaved, RootCertStore, ServerConfig};
 use temper_egress::client::World;
-use temper_egress::tls::server::TlsServer;
 use temper_io::net::{Network, Pending, Stream};
 use temper_ir::limits::Milliseconds;
 use temperd_dst::Schedule;
@@ -1154,19 +1153,109 @@ fn written(wire: &mut Vec<u8>, mut write: impl FnMut(&mut [u8]) -> Result<usize,
 }
 
 impl Outside {
-    /// What a far side of this world that answers to each of these names serves https with, as one server behind
-    /// several hosts does: rustls's server, as a node's program builds its own, with a certificate for the names from
-    /// this world's authority, under this world's seeded provider and the run's clock.
+    /// A far side of this world that answers https to each of these names, as one server behind several hosts does,
+    /// for a check that stands its own network between the kernel's client and the world: rustls's own server with a
+    /// certificate for the names from this world's authority, under the world's seeded provider and the run's clock,
+    /// TLS 1.3 alone, with no tickets and no session kept, as this world's own far sides serve.
     #[must_use]
-    pub fn serving_names(&self, names: &[&str]) -> Option<TlsServer> {
+    pub fn far_side(&self, names: &[&str]) -> Option<FarSide> {
         let (certificate, secret) = self.tls.leaf(names)?;
-        TlsServer::new(
-            vec![certificate],
-            PrivateKeyDer::Pkcs8(pkcs8_of(secret)),
-            self.tls.crypto.clone(),
-            Arc::new(Calendar(self.tls.draws.clone())),
-        )
-        .ok()
+        let calendar = Arc::new(Calendar(self.tls.draws.clone()));
+        let mut config = ServerConfig::builder_with_details(self.tls.crypto.clone(), calendar)
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .ok()?
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate], PrivateKeyDer::Pkcs8(pkcs8_of(secret)))
+            .ok()?;
+        config.send_tls13_tickets = 0;
+        config.session_storage = Arc::new(NoServerSessionStorage {});
+        Some(FarSide(Arc::new(config)))
+    }
+}
+
+/// What [`Outside::far_side`] gives: one far side's TLS, each connection a [`FarConnection`] of its own.
+pub struct FarSide(Arc<ServerConfig>);
+
+impl FarSide {
+    /// The far side's TLS for one new connection.
+    #[must_use]
+    pub fn connection(&self) -> Option<FarConnection> {
+        let session = UnbufferedServerConnection::new(Arc::clone(&self.0)).ok()?;
+        Some(FarConnection {
+            session,
+            incoming: vec![],
+        })
+    }
+}
+
+/// One connection's TLS at a [`FarSide`]: rustls's server over the bytes the check's network moves.
+pub struct FarConnection {
+    session: UnbufferedServerConnection,
+    /// What came from the client and rustls has not read.
+    incoming: Vec<u8>,
+}
+
+/// Why a far side's TLS can't go on: rustls refused what came, a record did not open, or it could not write.
+#[derive(Debug)]
+pub struct FarRefused;
+
+impl FarConnection {
+    /// What came from the client: what rustls opens goes on the end of `plain`, and what it writes back now, as a
+    /// handshake's, on the end of `wire`.
+    pub fn came(&mut self, raw: &[u8], plain: &mut Vec<u8>, wire: &mut Vec<u8>) -> Result<(), FarRefused> {
+        self.incoming.extend_from_slice(raw);
+        loop {
+            let status = self.session.process_tls_records(&mut self.incoming);
+            let discard = status.discard;
+            let goes_on = match status.state {
+                Err(_) => Err(FarRefused),
+                Ok(ConnectionState::ReadTraffic(mut traffic)) => {
+                    let mut opened = Ok(true);
+                    while let Some(record) = traffic.next_record() {
+                        match record {
+                            Ok(record) => plain.extend_from_slice(record.payload),
+                            Err(_) => {
+                                opened = Err(FarRefused);
+                                break;
+                            }
+                        }
+                    }
+                    opened
+                }
+                Ok(ConnectionState::EncodeTlsData(mut encoding)) => {
+                    let wrote = written(wire, |room| match encoding.encode(room) {
+                        Ok(count) => Ok(count),
+                        Err(EncodeError::InsufficientSize(InsufficientSizeError { required_size })) => {
+                            Err(Some(required_size))
+                        }
+                        Err(EncodeError::AlreadyEncoded) => Err(None),
+                    });
+                    if wrote { Ok(true) } else { Err(FarRefused) }
+                }
+                Ok(ConnectionState::TransmitTlsData(sending)) => {
+                    sending.done();
+                    Ok(true)
+                }
+                Ok(ConnectionState::BlockedHandshake | ConnectionState::WriteTraffic(_)) => Ok(false),
+                Ok(_) => Err(FarRefused),
+            };
+            let rest = self.incoming.split_off(discard.min(self.incoming.len()));
+            self.incoming = rest;
+            if !goes_on? {
+                return Ok(());
+            }
+        }
+    }
+
+    /// The answer, sealed, and then TLS's own word that nothing more comes, on the end of `wire`.
+    pub fn last(&mut self, answer: &[u8], wire: &mut Vec<u8>) -> Result<(), FarRefused> {
+        let status = self.session.process_tls_records(&mut []);
+        let Ok(ConnectionState::WriteTraffic(mut traffic)) = status.state else {
+            return Err(FarRefused);
+        };
+        let sealed = written(wire, |room| traffic.encrypt(answer, room).map_err(too_small))
+            && written(wire, |room| traffic.queue_close_notify(room).map_err(too_small));
+        if sealed { Ok(()) } else { Err(FarRefused) }
     }
 }
 

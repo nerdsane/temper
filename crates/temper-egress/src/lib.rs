@@ -6,5 +6,4 @@ pub mod door;
 pub mod effects;
 pub mod secret;
 pub mod telemetry;
-pub mod tls;
 pub mod vault;

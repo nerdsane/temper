@@ -234,26 +234,6 @@ pub fn take_requests<R: Send + 'static>(
     })
 }
 
-/// What guards each connection on the wire, as whoever serves says: TLS, which this crate can't hold, since admission
-/// links it (decision 138, item 7).
-pub trait Guard: Send + Sync {
-    /// The guard of one new connection, or none, and then the connection says nothing and hears nothing.
-    fn guarding(&self) -> Option<Box<dyn Guarding>>;
-}
-
-/// One connection's guard, which reads what came off the wire and seals what goes back. It moves no byte itself.
-pub trait Guarding: Send {
-    /// What came off the wire: what it opens goes on the end of `plain`, and what must go back on the wire now, as
-    /// a handshake's does, on the end of `wire`.
-    fn came(&mut self, raw: &[u8], plain: &mut Vec<u8>, wire: &mut Vec<u8>) -> Result<(), Unguarded>;
-    /// An answer, as the wire carries it, with the guard's last word after it: a guarded connection carries one.
-    fn last(&mut self, answer: &[u8], wire: &mut Vec<u8>) -> Result<(), Unguarded>;
-}
-
-/// The guard can't go on, so the connection ends with nothing more said.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Unguarded;
-
 /// This host's listener. Each accept is done by the time it returns, so it holds the listener's thread until then.
 #[derive(Debug)]
 pub struct OsListener(TcpListener);
