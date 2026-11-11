@@ -769,6 +769,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, by temperd's: `temperd_runtime::node::Node` has no call that keeps an actor loaded, and temperd is not v2's to change (decision 169). The ask is in `run/for-arun.md`.
 - **Fixed:** not yet. `checks/83-start-read-idle` stays red on main with this finding named (`run/reds.md`), the lead's ruling under decision 183.
 
+## 169. A node that came back took no connection until its start had ended
+
+- **Scenario:** `a_held_request_is_answered_by_its_deadline` seeds 0 to 2 (start-path), on the listener a node runs; first met as `a_request_before_ready_waits_for_its_answer` seeds 0 and 1 on `work/dstp-a1-l3b` 2175ce85f, where a simulated node ran serve's start in serve's order.
+- **Found at:** `work/dstp-a1-l3b` 2175ce85f (decision 183, A1), then shown on main's listener at e10f1a038.
+- **Found by:** (b) DST, with no fault needed.
+- **Wrong:** `temper-serve`'s `run` bound its listener only after its start (the first start's asks of the cluster's log and its wait, its apps' grants asks, its outside work), so a caller of a node coming back had its connection refused and heard that its request never ran, against S-CLUSTER-03: "requests that arrive before then wait for the ready actor's answer or its typed failure". On the listener itself, a request that came was answered at once, whether or not its node was ready.
+- **Where:** our code: `crates/temper-serve/src/bin/temper-serve.rs` `run`, and `crates/temper-io/src/listen.rs` `take_connections`.
+- **Fixed:** this push. Serve binds and takes connections before its start (`listen_from_now`) and opens a `Ready` once it has ended. `take_connections` holds each whole request until its node is ready, counted under `REQUESTS_AT_ONCE`, and one still held at `REQUEST_READ_WITHIN` hears `not_ready`, a 503 `unavailable` that nothing of it committed, which a caller may ask again under its key (the lead's design, 11 November). What still says nothing of a node's readiness is NOT-WIRED's row "A node's readiness".
+
 # Part 2: bugs in the DST harness itself
 
 ## 167. A drawn fault handed a restore torn bytes as if whole, which no real node's bucket client does
