@@ -89,8 +89,9 @@ pub async fn node_program<S: ProgramSeam>(
 /// What a node's shell asks before it answers a request (S-POLICY-03, S-POLICY-04), as serve's does, so a request finds
 /// its app's grants heard where they can be: the control actor of each app the node was started with that this life has
 /// confirmed a commit of, whatever the time, so a node that holds it decides under its own latest commit (DST findings
-/// 179), and of each other app it was started with whose grants a machine here has needed and whose time to ask has come;
-/// and of each app it found as it ran and has heard nothing from yet, whatever the time; with what to ask each.
+/// 179), and of each other app it was started with once `GRANTS_ASK_AGAIN` has passed since its shell last asked (DST
+/// findings 181); and of each app it found as it ran and has heard nothing from yet, whatever the time; with what to ask
+/// each.
 pub fn asks_before_a_request<'a>(
     started_with: impl IntoIterator<Item = &'a FollowedGrants>,
     found_unheard: impl IntoIterator<Item = &'a FollowedGrants>,

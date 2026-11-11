@@ -130,11 +130,18 @@ pub struct Judge {
     pub actors: Vec<String>,
     /// Each app the storm loaded, by the hash of the bundle it is served under.
     pub apps: Vec<(String, App)>,
+    /// Each app's control actor, by its runtime name, with the hash of the bundle its app was loaded under there.
+    pub served: Vec<(String, String)>,
 }
 
 impl Scenario for Judge {
     fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
-        let seen = Observed::of(world, (&self.heard, self.asking.as_ref()), &self.actors, &self.apps);
+        let seen = Observed::of(
+            world,
+            (&self.heard, self.asking.as_ref()),
+            &self.actors,
+            (&self.apps, &self.served),
+        );
         for invariant in &self.invariants {
             let covers = invariant.covers().join(", ");
             invariant
@@ -191,6 +198,13 @@ impl Run {
         } else {
             vec![]
         };
+        // Each control actor whose app a node serves, with the hash of the bundle it serves: the run scope's from the
+        // start, each installed app's as its deploy goes through.
+        let served = if swarm.run_scope {
+            vec![(RUN_SCOPE.control(), counter.hash.clone())]
+        } else {
+            vec![]
+        };
         // Every node is configured with the platform's issuer, and its own start records it (S-CLUSTER-02).
         let platform = Issuer::drawn(seed, "https://operator.example/", 1);
         let operator = OperatorConfig {
@@ -221,6 +235,7 @@ impl Run {
             asking: None,
             actors: vec![],
             apps: vec![(counter.hash, counter.app), (relay.hash, relay.app)],
+            served,
         };
         let sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
