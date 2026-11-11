@@ -1004,6 +1004,8 @@ pub struct NodeView<'a> {
     starts: Option<&'a NodeStarts>,
     /// What this life's first start said of its configuration, once its program's start has ended.
     reports: &'a [StartReport],
+    /// This life's program has begun its outside work and its hearing of the commits it confirms.
+    hears_its_commits: bool,
 }
 impl NodeView<'_> {
     #[must_use]
@@ -1127,6 +1129,12 @@ impl NodeView<'_> {
     pub fn start_reports(&self) -> Vec<StartReport> {
         self.reports.to_vec()
     }
+    /// This life's program runs off its handlers and hears each commit this node confirms from now on, as a real node's
+    /// program does once its start has ended (`temperd_runtime::node::Node::run_off_handlers`).
+    #[must_use]
+    pub const fn hears_its_commits(&self) -> bool {
+        self.hears_its_commits
+    }
 }
 
 /// Every node at one moment.
@@ -1165,6 +1173,10 @@ impl World<'_> {
                     .get(&id)
                     .and_then(|program| program.reports.as_deref())
                     .unwrap_or_default(),
+                hears_its_commits: self
+                    .programs
+                    .get(&id)
+                    .is_some_and(node_work::ProgramOfALife::runs_off_handlers),
             })
             .collect()
     }
