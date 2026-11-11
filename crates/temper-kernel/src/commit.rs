@@ -1604,13 +1604,15 @@ impl LogSoFar {
                     };
                     let due = (*due).clone();
                     let name = (*timer).clone();
-                    // A timer already armed keeps its arming: a move that leaves a timer alone never moves it.
-                    self.timers.entry((*timer).clone()).or_insert(ArmedTimer {
-                        name,
-                        due,
-                        armed_at,
-                        key,
-                    });
+                    self.timers.insert(
+                        (*timer).clone(),
+                        ArmedTimer {
+                            name,
+                            due,
+                            armed_at,
+                            key,
+                        },
+                    );
                 }
                 TimerChange::Cancel { timer } => {
                     self.timers.remove(*timer);
@@ -2669,9 +2671,9 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
         let decided_on = log.last_position();
-        let armed = fired.and_then(|timer| log.timers.get(timer));
-        let caused_by = armed.map(|armed| armed.armed_at).or(answers);
-        let key = armed.map_or_else(|| request.commit_key(CommitCause::Move(cause)), |armed| Ok(armed.key.clone()))?;
+        let armed = log.spend_arming(fired);
+        let caused_by = armed.as_ref().map(|armed| armed.armed_at).or(answers);
+        let key = armed.map_or_else(|| request.commit_key(CommitCause::Move(cause)), |armed| Ok(armed.key))?;
         let commit_time = log.commit_time(txn.now());
         let time_ms = seam_ms(&commit_time).unwrap_or(0);
         log.effects.journal(&journal, time_ms);
@@ -2774,10 +2776,6 @@ impl MoveMachine {
                 let written = written_records(&moved)?;
                 stored.follow_on_keys = keys;
                 stored.holding_move(moved, written, log.next_due());
-                if fired.is_some() {
-                    stored.follow_ons = Vec::new();
-                    stored.follow_on_keys = Vec::new();
-                }
             }
         }
         let touches_effects = touches_effects || !stored.asked_effects.is_empty() || !stored.asked_modules.is_empty();
@@ -3915,10 +3913,16 @@ impl ActorMachine for MoveMachine {
         let request = MoveRequest::from_bytes(&timer.payload)?;
         let fired = Name::parse(&timer.name)?;
         let log = LogSoFar::read(self.table.app(), txn)?;
-        if log.live_arming(&fired, &request).is_none() {
+        let Some(armed) = log.live_arming(&fired, &request) else {
             return Ok(());
+        };
+        // Commit time is what the due check reads, and this clock may have stepped back since the host
+        // read it, so the row goes back to its due time and nothing fires yet.
+        if log.commit_time(txn.now()) < armed.due {
+            let deadline_ms = seam_ms(&armed.due)
+                .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
+            return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
         }
-        // The host delivers a timer once its deadline has passed, so a delivery is due.
         let log = self.converted_first(log.next_position, log, txn)?;
         self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;
         Ok(())
@@ -3936,9 +3940,20 @@ impl ActorMachine for MoveMachine {
             self.wake_gave_up(txn)?;
             return Ok(true);
         }
-        // The host has its own record of the give-up and drops the timer, so nothing is left here to fire.
-        MoveRequest::from_bytes(&timer.payload)?;
-        Name::parse(&timer.name)?;
+        let delivered = MoveRequest::from_bytes(&timer.payload)?;
+        let given_up = Name::parse(&timer.name)?;
+        let mut log = LogSoFar::read(self.table.app(), txn)?;
+        let Some(arming) = log.live_arming(&given_up, &delivered).map(|armed| armed.armed_at) else {
+            return Ok(true);
+        };
+        log.spend_arming(Some(&given_up));
+        let key = give_up_key(arming, &given_up);
+        let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
+        stored.fired = Some(given_up);
+        stored.caused_by = Some(arming);
+        let request = kernel_request(delivered.trace_context)?;
+        let cause = CommitCause::Kernel(KernelCause::GiveUp { arming });
+        Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)?;
         Ok(true)
     }
 }

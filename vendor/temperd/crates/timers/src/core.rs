@@ -323,9 +323,7 @@ impl Timers {
         match event {
             Event::LeaseReady => {
                 self.live = true;
-                // A node that has run before finds the scanner it knew still scanning, and leaves the scan to it.
-                let first_boot = self.process.boot <= 1;
-                self.elect_at = (self.config.elect && first_boot).then_some(now.mono_ms);
+                self.elect_at = self.config.elect.then_some(now.mono_ms);
                 self.timer(now);
             }
             Event::Stopped => {}
@@ -652,8 +650,9 @@ impl Timers {
         }
         match response {
             // Names do not repeat, so a conflict means an earlier send of this PUT reached the
-            // bucket, and S3's 409 is a conflict too.
-            Response::Stored { .. } | Response::Conflict | Response::Contended => {
+            // bucket. A `Contended` (S3's 409) does not say that, so it is sent again, as an unknown
+            // outcome is.
+            Response::Stored { .. } | Response::Conflict => {
                 self.out.push(Effect::EntryStored { work: put.work });
             }
             _ if now.mono_ms >= put.limit => {
@@ -696,8 +695,16 @@ impl Timers {
         }
     }
     fn wake_arrived(&mut self, now: Now, actor: String, entry: String) {
-        // A wake is for an actor this node runs: one not in memory has no timers here to run.
         let Some(a) = self.actors.get(&actor) else {
+            self.reached.hit(Probe::WakeLoaded);
+            let waiting = self.waiting_wakes.entry(actor.clone()).or_default();
+            if !waiting.is_empty() {
+                self.reached.hit(Probe::WakeJoinedWaiting);
+            }
+            if !waiting.contains(&entry) {
+                waiting.push(entry);
+            }
+            self.out.push(Effect::Load(actor));
             return;
         };
         let is_current = a

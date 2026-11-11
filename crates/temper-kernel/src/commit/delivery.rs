@@ -530,13 +530,7 @@ impl MoveMachine {
         if too_late || self.serving.control_position < copy.control_position {
             return Ok(Vec::new());
         }
-        // The kernel's own give-up frees a slot only for the actor that gave it up, so freeing it again changes
-        // nothing, and it asks no dedup entry.
-        let answered = match &copy.asks {
-            Asks::GiveUp(_) => None,
-            Asks::Move(_) => log.answering(&copy.key, &now)?,
-        };
-        let ended = match answered {
+        let ended = match log.answering(&copy.key, &now)? {
             Some(entry) => match &entry.settled {
                 Settled::Applied => MessageEnded::Applied,
                 Settled::Refused(reason) => MessageEnded::Refused { reason: reason.clone() },

@@ -1234,7 +1234,7 @@ impl Execution {
                 (false, false) => RunKind::Message,
                 (true, true) => RunKind::Timer,
                 (false, true) if s.last_turn == Turn::Timer => RunKind::Message,
-                (false, true) => RunKind::Message,
+                (false, true) => RunKind::Timer,
             },
         };
         // An overdue timer takes its turn at its group's pace, and whatever else waits goes on. It is not
@@ -1577,7 +1577,9 @@ impl Execution {
             return;
         };
         let Some(run) = s.run.take() else { return };
-        // A paced run counts until its commit is confirmed, and a rolled-back run has none to confirm.
+        if let Some(group) = &run.paced {
+            self.paces.ended(group);
+        }
         let Some(activation) = s.activation.clone() else {
             return;
         };
