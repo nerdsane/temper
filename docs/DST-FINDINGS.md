@@ -787,6 +787,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `Asks::of` in `crates/temper-kernel/src/asks.rs`.
 - **Fixed:** this push. `Asks::of` reads a `KernelMove` as `UnderItsKey`. Red, then green, on ws-9 (11 November): seed 2 at 361dc0172, "a kernel move was never answered"; at 4eebbe537, 361dc0172 with only this change, it passes.
 
+## 177. What the kernel says a granted move asks was "under no key", though it settles one as a write under its caller's key
+
+- **Scenario:** real-app-inputs, the folder whose world asks through the scenarios' one client since 4c7f3a195, at seeds 0 to 3 and its RED.md seeds, on main 538373554 and at the fix: at main 327 runs failed, 52 of them on a 503 `{"code":"unknown"}` (a claimed create's granted move that may have run, never asked again), and 37 passed; at the fix 308 failed, 25 on such a 503, and 56 passed. Among those main fails and the fix passes: a_child_is_reached_after_a_live_deploy seeds 8 and 19, a_create_with_no_id_gets_one_by_its_key seed 1 ("a repeat should have gone through, and got 503 {"code":"unknown"}"), a_path_names_its_actions_record seeds 1, 9, 10 and 12. Workspace 4. Seen first by stream T3 on authorized-door's `a_commit_writes_what_the_door_let_through_there` on its branch (b8715bbf8), "order-script was asked and said the caller's node died", a granted move told it may have run and not asked again.
+- **Found at:** 538373554 (the shared client reads `Asks::of` since decision 164 (h)).
+- **Found by:** (e) reading, stream T3's, then the runs above.
+- **Wrong:** `temper_kernel::asks::Asks::of` is the kernel's own statement of what a request asks of its actor, and so whether a caller may ask it again (S-COMMIT-03). It read a `GrantedMove` (b'g', a move with the claims it was granted) and an `AskedOfASet` (b'j', a move asked of its record's set) as `UnderNoKey`, while `MoveMachine::handle` runs the first through `run_write` and the second as the move it carries, each settled by that move's own caller key. So a client that reads it never asked a claimed create's move again after an answer it may have run, where S-COMMIT-03 answers a repeat under its key with the first receipt. temper-serve reads only whether a request reads, so no node's answer changed.
+- **Where:** our code: `Asks::of` in `crates/temper-kernel/src/asks.rs`.
+- **Fixed:** this push. A granted move is under its move's key, and a move asked of its set is what the move it carries asks.
+
 # Part 2: bugs in the DST harness itself
 
 ## 167. A drawn fault handed a restore torn bytes as if whole, which no real node's bucket client does
