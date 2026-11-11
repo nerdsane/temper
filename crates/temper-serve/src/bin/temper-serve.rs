@@ -730,9 +730,10 @@ impl ShellsNode for Shell {
     fn reports(&self) -> Option<Vec<NodeReport>> {
         let commit = self.kernel_commit.clone()?;
         // The runtime gives a node's program no earliest timer of an actor, so none is said (docs/NOT-WIRED.md).
+        // A node whose runtime did not say how it holds its actors can't say what it serves them under either.
         let placed = self
             .node
-            .actors_held()
+            .actors_held()?
             .into_iter()
             .map(|held| placed(held.actor, held.epoch, (held.serving, held.in_its_hook), None))
             .collect();
@@ -1017,36 +1018,11 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         }
         api.find_others_in(Box::new(AdmissionStores(stores.clone())));
     }
-    let node = Node::start(
-        NodeSettings {
-            node: node_number,
-            root: settings.data.clone(),
-            bucket_endpoint: settings.bucket_endpoint.clone(),
-            bucket_name: settings.bucket.clone(),
-            bucket_keys,
-            scan_ms: WAKE_SCAN_EVERY.value().0,
-            messaging,
-        },
-        given,
-    )
-    .map_err(node_failed("starting the node"))?;
-    let boot = Node::<Hosted<PlatformMachine>>::now_ms();
-    // What a status says of this node: the commit a release stamped, or else the one its operator names, and how each
-    // start here ended, which the runtime tells from now on, the starts before now first.
-    let commit = built_from::stamped()
-        .map(|from| from.commit.to_owned())
-        .or_else(|| settings.kernel_commit.clone());
-    let kernel_commit = match commit {
-        Some(commit) => Some(
-            KernelCommit::parse(&commit)
-                .ok_or(WillNotServe::Usage("--kernel-commit takes a commit in lower-case hex"))?,
-        ),
-        None => None,
-    };
+    // How each start here ends and each unload, for a status (S-CLUSTER-07): told from the node's first start on.
     let starts = Arc::new(Mutex::new(NodeStarts::booted_on(&OperatorConfig::default())));
     let status = Arc::new(StatusHearing::default());
     let (heard_starts, told) = (starts.clone(), status.clone());
-    node.hear_starts(move |heard| {
+    let hear = move |heard: StartHeard| {
         let mut starts = heard_starts.lock().unwrap_or_else(PoisonError::into_inner);
         let actor = match heard {
             StartHeard::Ended { actor, epoch, ended } => {
@@ -1060,11 +1036,37 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
                 starts.store_failed(&actor, epoch, said_by(reason.kind));
                 actor
             }
-            StartHeard::Unloaded { actor } => actor,
+            StartHeard::Unloaded { actor, .. } => actor,
         };
         drop(starts);
         told.tell(StatusMoved::Start(actor));
-    });
+    };
+    let node = Node::start_hearing(
+        NodeSettings {
+            node: node_number,
+            root: settings.data.clone(),
+            bucket_endpoint: settings.bucket_endpoint.clone(),
+            bucket_name: settings.bucket.clone(),
+            bucket_keys,
+            scan_ms: WAKE_SCAN_EVERY.value().0,
+            messaging,
+        },
+        given,
+        Some(Box::new(hear)),
+    )
+    .map_err(node_failed("starting the node"))?;
+    let boot = Node::<Hosted<PlatformMachine>>::now_ms();
+    // What a status says of this node's kernel: the commit a release stamped, or else the one its operator names.
+    let commit = built_from::stamped()
+        .map(|from| from.commit.to_owned())
+        .or_else(|| settings.kernel_commit.clone());
+    let kernel_commit = match commit {
+        Some(commit) => Some(
+            KernelCommit::parse(&commit)
+                .ok_or(WillNotServe::Usage("--kernel-commit takes a commit in lower-case hex"))?,
+        ),
+        None => None,
+    };
     // The authorities every https call of this node trusts, read once (decision 143, item 12).
     let trusted = match &settings.egress_authorities {
         Some(file) => Authorities::from_pem(&read("the egress authorities", file)?).map_err(|_| {

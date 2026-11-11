@@ -178,8 +178,9 @@ pub enum StartHeard {
         epoch: u64,
         reason: StartFailed,
     },
-    /// This node holds the actor no more: it closed its activation, or handed it to another node.
-    Unloaded { actor: String },
+    /// This node holds the actor no more: it closed its activation under this epoch, or handed it to another node,
+    /// which the runtime tells with no epoch.
+    Unloaded { actor: String, epoch: Option<u64> },
 }
 
 /// How this node holds one actor it has a place for, as its program may read it of the runtime's view: the epoch of
@@ -192,25 +193,8 @@ pub struct ActorHeld {
     pub in_its_hook: bool,
 }
 
-impl StartHeard {
-    /// Which actor it is of, and whether it says the actor went: what is kept of it until a hearer asks.
-    fn kept_as(&self) -> (String, bool) {
-        match self {
-            Self::Ended { actor, .. } | Self::StoreFailed { actor, .. } => (actor.clone(), false),
-            Self::Unloaded { actor } => (actor.clone(), true),
-        }
-    }
-}
-
-/// Who hears how each start ended and each unload, once someone has asked to, and until then the latest of each actor,
-/// which is told first: a node's first starts end before its program can ask.
-#[derive(Default)]
-struct Starts {
-    hear: Option<Box<dyn FnMut(StartHeard) + Send>>,
-    before: BTreeMap<(String, bool), StartHeard>,
-}
-
-type StartHearing = Arc<Mutex<Starts>>;
+/// Who hears how each start ended and each unload, handed to the node as it starts, so none goes before it can hear.
+type StartHearing = Arc<Mutex<Option<Box<dyn FnMut(StartHeard) + Send>>>>;
 
 /// What a node's work off any handler is told.
 enum Told {
@@ -253,8 +237,6 @@ struct Running<A: Actor> {
     runtime: Mutex<Runtime<A>>,
     waiting: Waiting,
     telling: Telling,
-    /// Who hears how each start here ended, if anyone has asked to.
-    starts: StartHearing,
     next: AtomicU64,
     /// What its actors' code starts with, which a door reads as well.
     given: Arc<A::Given>,
@@ -277,12 +259,8 @@ fn hear_events(
     starts: &StartHearing,
 ) {
     let tell_start = |heard: StartHeard| {
-        let mut starts = held(starts);
-        match starts.hear.as_mut() {
-            Some(hear) => hear(heard),
-            None => {
-                starts.before.insert(heard.kept_as(), heard);
-            }
+        if let Some(hear) = held(starts).as_mut() {
+            hear(heard);
         }
     };
     while let Ok(event) = events.recv() {
@@ -333,9 +311,11 @@ fn hear_events(
                     ended: ended.map_err(|failure| StartFailed::of(&failure)),
                 });
             }
-            Event::HandedOff(actor) | Event::Unloaded { actor, .. } => {
-                tell_start(StartHeard::Unloaded { actor });
-            }
+            Event::HandedOff(actor) => tell_start(StartHeard::Unloaded { actor, epoch: None }),
+            Event::Unloaded { actor, epoch } => tell_start(StartHeard::Unloaded {
+                actor,
+                epoch: Some(epoch),
+            }),
             Event::LeaseReady
             | Event::Reply { .. }
             | Event::Refuse { .. }
@@ -372,6 +352,17 @@ impl<A: Actor> Node<A> {
     /// A node on a real S3 bucket as its store and real disk, whose actors' code starts with `given`. Each start is
     /// a new boot of its node, by the clock.
     pub fn start(settings: NodeSettings, given: A::Given) -> io::Result<Self> {
+        Self::start_hearing(settings, given, None)
+    }
+
+    /// The same, with `hear` told how each start of an actor on this node ends, and each unload, from the node's first
+    /// start on. It runs on the thread that hears the runtime's events, so it must neither wait nor panic: a wait holds
+    /// every event behind it, and a panic ends that thread.
+    pub fn start_hearing(
+        settings: NodeSettings,
+        given: A::Given,
+        hear: Option<Box<dyn FnMut(StartHeard) + Send>>,
+    ) -> io::Result<Self> {
         say_open_files();
         let mut execution = Config::of_a_node();
         execution.timers.scan_ms = settings.scan_ms;
@@ -415,8 +406,8 @@ impl<A: Actor> Node<A> {
             .ok_or_else(|| io::Error::other("a new node's events were taken"))?;
         let waiting = Waiting::default();
         let telling = Telling::default();
-        let starts = StartHearing::default();
-        let (hearing, tells, ended) = (waiting.clone(), telling.clone(), starts.clone());
+        let ended: StartHearing = Arc::new(Mutex::new(hear));
+        let (hearing, tells) = (waiting.clone(), telling.clone());
         spawn::thread("node-events".to_owned(), move || {
             hear_events(&events, &hearing, &tells, &ended);
         })?;
@@ -424,7 +415,6 @@ impl<A: Actor> Node<A> {
             runtime: Mutex::new(runtime),
             waiting,
             telling,
-            starts,
             next: AtomicU64::new(1),
             given,
             store,
@@ -469,29 +459,23 @@ impl<A: Actor> Node<A> {
         Some(any)
     }
 
-    /// How this node holds each actor its runtime has a place for now, as the runtime's views say.
+    /// How this node holds each actor its runtime has a place for now, as the runtime's views say, or nothing if the
+    /// runtime did not say within an ask's time: which is not that it holds none.
     #[must_use]
-    pub fn actors_held(&self) -> Vec<ActorHeld> {
-        self.views()
-            .into_iter()
-            .map(|(actor, view)| ActorHeld {
-                actor,
-                epoch: view.epoch(),
-                serving: view.serving(),
-                in_its_hook: view.in_its_hook(),
-            })
-            .collect()
-    }
-
-    /// Tells `hear` how each start of an actor on this node ends, and each unload, from now on, on the thread that
-    /// hears the runtime's events, so it must not wait: first the latest of each actor before this was asked, then each
-    /// as it comes. One hearer at a time; a later one takes the place of an earlier.
-    pub fn hear_starts(&self, mut hear: impl FnMut(StartHeard) + Send + 'static) {
-        let mut starts = held(&self.0.starts);
-        for (_, heard) in std::mem::take(&mut starts.before) {
-            hear(heard);
-        }
-        starts.hear = Some(Box::new(hear));
+    pub fn actors_held(&self) -> Option<Vec<ActorHeld>> {
+        let hears = held(&self.0.runtime).look();
+        let views = hears.recv_timeout(Duration::from_millis(ASK_WITHIN_MS)).ok()?;
+        Some(
+            views
+                .into_iter()
+                .map(|(actor, view)| ActorHeld {
+                    actor,
+                    epoch: view.epoch(),
+                    serving: view.serving(),
+                    in_its_hook: view.in_its_hook(),
+                })
+                .collect(),
+        )
     }
 
     /// Runs `work` off any handler, on a thread of its own, one call at a time: with each commit this node confirms
