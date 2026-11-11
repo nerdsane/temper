@@ -963,6 +963,17 @@ fn pending_keeps_it_loaded(seed: u64, broken: &mut Vec<String>) -> Done<()> {
             "S-CLUSTER-06: seed {seed}: an actor with nothing left pending did not unload in {} ms, with its idle period {IDLE_MS} ms",
             4 * IDLE_MS
         ));
+        return Ok(());
+    }
+    // Unloaded with nothing left pending, it has no requests and nothing due, so an idle stretch runs it no more, loaded
+    // or not: no wake of its own brings it back to read its log.
+    let ran = heard.runs.get(PAYMENT).copied().unwrap_or(0);
+    sim.pass(STRETCH_MS, &NODES, &mut heard).map_err(said)?;
+    let more = heard.runs.get(PAYMENT).copied().unwrap_or(0).saturating_sub(ran);
+    if more != 0 {
+        broken.push(format!(
+            "S-CLUSTER-06: seed {seed}: an actor unloaded with nothing left pending ran {more} more times in an idle stretch of {STRETCH_MS} ms"
+        ));
     }
     Ok(())
 }
