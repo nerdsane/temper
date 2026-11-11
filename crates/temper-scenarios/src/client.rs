@@ -127,6 +127,17 @@ pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: 
     Ok(asked)
 }
 
+/// One try of exactly this node, sent now, and nothing waited for: what comes of it comes under what runs next, as a
+/// script that means to see it says.
+pub fn send_now<M: MakesMachine>(
+    sim: &mut Sim<M>,
+    checks: &mut impl Scenario,
+    node: u64,
+    ask: Ask<'_>,
+) -> Result<(), Failure> {
+    send(sim, checks, node, &ask)
+}
+
 /// The seed's schedule runs, one transition at a time, until `done` holds, the run's clock reaches `until_ms`, or the
 /// schedule has nothing more to do.
 fn run_until<M: MakesMachine, S: Scenario>(
