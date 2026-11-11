@@ -9,6 +9,7 @@ use super::running::{COMMITS_IN_A_RUN, Run, STEPS, ask, committed, committed_at_
 use super::table_workload::scripted;
 use super::texts::FUSES;
 use crate::Ending;
+use temper_ir::limits::WAKE_SCAN_EVERY;
 use temper_ir::values::{Int, Value};
 use temper_kernel::served::ServedMachine;
 use temper_sim::{Failure, NodeView, Sim};
@@ -16,8 +17,8 @@ use temper_sim::{Failure, NodeView, Sim};
 const FUSE: &str = "scripted-fuse";
 /// Past the year 9999, the furthest a host will set a timer.
 const PAST_ANY_DEADLINE_MS: i128 = 400_000_000_000_000;
-const MINUTE_MS: u64 = 60_000;
-/// How long the host may go on with its retries, at a worst backoff of two minutes.
+/// How many of the elected scanner's periods the host may go on with its retries for, at a worst backoff of two minutes:
+/// an actor that is not loaded waits a scan (`WAKE_SCAN_EVERY`, as every node is started with) for each.
 const MOST_MINUTES: u64 = 180;
 
 fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), Failure> {
@@ -30,7 +31,7 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
         if run.checks.seen.give_ups > 0 {
             return Ok(());
         }
-        sim.pass(MINUTE_MS, &up, run)?;
+        sim.pass(WAKE_SCAN_EVERY.value().0, &up, run)?;
     }
     Err(stopped(
         sim,

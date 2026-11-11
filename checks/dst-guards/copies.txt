@@ -5,7 +5,6 @@ const scenarios/auth/agent-kind/world.rs MINUTE_MS = 60000 copies vendor/temperd
 const scenarios/host/conformance/wake_scripted.rs MINUTE_MS = 60000 copies vendor/temperd/crates/timers/src/names.rs MINUTE_MS
 const scenarios/kernel/messages-between-actors/parcels.rs MINUTE_MS = 60000 copies vendor/temperd/crates/timers/src/names.rs MINUTE_MS
 const scenarios/kernel/outside-effects/world.rs ONE_MINUTE_MS = 60000 copies vendor/temperd/crates/timers/src/names.rs MINUTE_MS
-const scenarios/kernel/quint-apps/a_quint_fuse_past_any_deadline_gives_up.rs MINUTE_MS = 60000 copies vendor/temperd/crates/timers/src/names.rs MINUTE_MS
 const scenarios/kernel/timers/a_give_up_is_one_commit_of_its_arming.rs MINUTE_MS = 60000 copies vendor/temperd/crates/timers/src/names.rs MINUTE_MS
 const scenarios/kernel/timers/an_early_delivery_keeps_the_timers_retries.rs MINUTE_MS = 60000 copies vendor/temperd/crates/timers/src/names.rs MINUTE_MS
 const scenarios/kernel/timers/tickets.rs MINUTE_MS = 60000 copies vendor/temperd/crates/timers/src/names.rs MINUTE_MS
