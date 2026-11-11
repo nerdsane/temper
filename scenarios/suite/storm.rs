@@ -147,6 +147,9 @@ pub struct Judge {
     pub apps: Vec<(String, App)>,
     /// Each app's control actor, by its runtime name, with the hash of the bundle its app was loaded under there.
     pub served: Vec<(String, String)>,
+    /// Which of `heard` a node's shell asked, for a request at its front (front.rs): its caller asks again by sending its
+    /// request again under its key, as the install path does (`Run::install_the_rest`), not by the shell's ask.
+    pub by_a_shell: Vec<usize>,
 }
 
 impl Scenario for Judge {
@@ -278,6 +281,7 @@ impl Run {
                 (relay.hash.clone(), relay.app.clone()),
             ],
             served,
+            by_a_shell: vec![],
         };
         let sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
@@ -578,15 +582,23 @@ impl Run {
         self.sim.run_for(steps, &mut self.judge)
     }
 
-    /// Each keyed ask whose last try ended with no answer: it may have run, or nothing was heard of it.
+    /// Each keyed ask a caller made at a node's door whose last try ended with no answer: it may have run, or nothing
+    /// was heard of it. A node's shell's ask for a request at its front is its caller's request's, which that caller
+    /// sends again under its key (`install_the_rest`).
     #[must_use]
     pub fn open(&self) -> Vec<Heard> {
-        let open = self
-            .judge
-            .heard
-            .iter()
-            .filter(|heard| heard.is == Asks::UnderItsKey && !heard.answered());
-        open.cloned().collect()
+        let by_a_shell = &self.judge.by_a_shell;
+        let open = self.judge.heard.iter().enumerate().filter(|(at, heard)| {
+            heard.is == Asks::UnderItsKey && !heard.answered() && !by_a_shell.contains(at)
+        });
+        open.map(|(_, heard)| heard.clone()).collect()
+    }
+
+    /// Each request of the install path not yet gone through, sent again under its key, once each, in its order: whether
+    /// none is left. Its caller asks again by its request, as a real operator does.
+    pub fn install_the_rest(&mut self) -> Result<bool, Failure> {
+        self.found()?;
+        Ok(self.pending.is_empty())
     }
 
     /// A keyed write this actor's app takes, under a key of its own: its own rules may refuse it, which is an answer.

@@ -98,6 +98,10 @@ impl OnNode<'_> {
         if let Some(heard) = heard.as_mut() {
             heard.ended.clone_from(&ended);
         }
+        if heard.is_some() {
+            let at = judge.heard.len();
+            judge.by_a_shell.push(at);
+        }
         judge.heard.extend(heard);
         match ended.as_ref().and_then(Event::call_ended).map(|(_, ended)| ended) {
             Some(CallEnded::Replied(reply)) => AskEnded::Replied(reply.to_vec()),
