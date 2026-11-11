@@ -876,10 +876,9 @@ impl ProgramSeam for ServeSeam {
     fn say(&self, said: &str) {
         say(&format!("serve: {said}"));
     }
-    fn keep_the_pointers(&self) {
-        if let Err(why) = keep_the_pointers(&self.node) {
-            self.failed(why);
-        }
+    fn keep_the_pointers(&self) -> bool {
+        let began = keep_the_pointers(&self.node);
+        began.map_err(|why| self.failed(why)).is_ok()
     }
     fn run_off_handlers(&self) {
         let Some(begins) = self.outside.lock().unwrap_or_else(PoisonError::into_inner).take() else {
@@ -1015,9 +1014,6 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         (reports, failed)
     };
     let (reports, failed) = run_here(Box::pin(program));
-    if let Some(why) = failed {
-        return Err(why);
-    }
     for report in reports {
         match report {
             StartReport::PlatformIssuerDiffers { stored, configured } => say(&format!(
@@ -1025,6 +1021,9 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
                 stored.issuer, configured.issuer
             )),
         }
+    }
+    if let Some(why) = failed {
+        return Err(why);
     }
     ready.open();
     listening.until_it_stops().map_err(WillNotServe::Listener)

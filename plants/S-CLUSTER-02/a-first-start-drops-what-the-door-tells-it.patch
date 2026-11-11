@@ -4,7 +4,7 @@ why: S-CLUSTER-02: a node's program, which serve and the simulator both run (tem
 diff --git a/crates/temper-host/src/program.rs b/crates/temper-host/src/program.rs
 --- a/crates/temper-host/src/program.rs
 +++ b/crates/temper-host/src/program.rs
-@@ -102,7 +102,7 @@
+@@ -106,7 +106,7 @@
                  let listed = seam.has_files(CLUSTER_LOG).await;
                  let reply = match starting.listed(seam.cluster_log(), listed, at_ms) {
                      Some(AtTheLog::Ask(ask)) => seam.ask(CLUSTER_LOG, ask).await,

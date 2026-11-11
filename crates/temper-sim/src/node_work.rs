@@ -341,8 +341,9 @@ impl ProgramSeam for ProgramSeamHere {
     /// What a node's program says goes to whoever runs it, and a run has no one there.
     fn say(&self, _said: &str) {}
 
-    fn keep_the_pointers(&self) {
+    fn keep_the_pointers(&self) -> bool {
         self.desk().pointers_on = true;
+        true
     }
 
     fn run_off_handlers(&self) {

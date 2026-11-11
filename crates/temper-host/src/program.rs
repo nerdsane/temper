@@ -37,8 +37,9 @@ pub trait ProgramSeam: Send + Sync {
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a>;
     /// Says what happened, for whoever runs the node.
     fn say(&self, said: &str);
-    /// The node's turns at its apps' pointers begin, for as long as it runs.
-    fn keep_the_pointers(&self);
+    /// The node's turns at its apps' pointers begin, for as long as it runs: false if they could not, and then the
+    /// program goes no further, as a node that can't keep its pointers serves nothing.
+    fn keep_the_pointers(&self) -> bool;
     /// The node's outside work begins, and from now on it hears each commit it confirms, its grants' following with it.
     fn run_off_handlers(&self);
 }
@@ -62,8 +63,8 @@ impl<S: ProgramSeam + ?Sized> ProgramSeam for &S {
     fn say(&self, said: &str) {
         (**self).say(said);
     }
-    fn keep_the_pointers(&self) {
-        (**self).keep_the_pointers();
+    fn keep_the_pointers(&self) -> bool {
+        (**self).keep_the_pointers()
     }
     fn run_off_handlers(&self) {
         (**self).run_off_handlers();
@@ -71,13 +72,16 @@ impl<S: ProgramSeam + ?Sized> ProgramSeam for &S {
 }
 
 /// The node's program from its node's start until it answers requests, following each app it was started with whose
-/// policy reads a grant: what its start said of the operator's configuration.
+/// policy reads a grant: what its start said of the operator's configuration. A node whose pointer turns could not begin
+/// goes no further.
 pub async fn node_program(
     seam: impl ProgramSeam,
     config: OperatorConfig,
     followed: Vec<FollowedGrants>,
 ) -> Vec<StartReport> {
-    seam.keep_the_pointers();
+    if !seam.keep_the_pointers() {
+        return Vec::new();
+    }
     let reports = first_start(&seam, &config).await;
     for one in &followed {
         if let Some(body) = one.ask() {

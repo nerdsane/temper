@@ -1603,6 +1603,8 @@ pub struct Sim<M: MakesMachine> {
     program_listings: BTreeMap<IoId, (u64, u64, u64)>,
     /// Each ask a node's program made, out now, by call: the node, its life, and the program's ticket.
     program_calls: BTreeMap<u64, (u64, u64, u64)>,
+    /// The operator's configuration each node's latest life booted on, which its program begins with.
+    booted_on: BTreeMap<u64, OperatorConfig>,
     /// A node's program's turn is going, so what it does brings no other.
     in_start_turn: bool,
     /// The assertion library (C-10): every property judges every transition, whatever the scenario.
@@ -1740,6 +1742,7 @@ impl<M: MakesMachine> Sim<M> {
             programs: BTreeMap::new(),
             program_listings: BTreeMap::new(),
             program_calls: BTreeMap::new(),
+            booted_on: BTreeMap::new(),
             in_start_turn: false,
             bucket_work: BTreeMap::new(),
             assertions: assertions::Library::ready(assertions::Simulator::default()),
@@ -3667,6 +3670,7 @@ impl<M: MakesMachine> Sim<M> {
             }
             Step::Boot(n) => {
                 self.starts.insert(*n, NodeStarts::booted_on(&self.options.operator));
+                self.booted_on.insert(*n, self.options.operator.clone());
                 self.programs.remove(n);
                 self.program_listings.retain(|_, (on, ..)| on != n);
                 self.program_calls.retain(|_, (on, ..)| on != n);
@@ -4098,12 +4102,14 @@ impl<M: MakesMachine> Sim<M> {
                 }
             }
         }
-        for node in self.admitting() {
+        // A node's program begins as its node starts, lease or none, as serve begins it once `Node::start` returns.
+        for node in self.up() {
             let boots = self.cluster.boots(node);
             if self.programs.get(&node).is_none_or(|program| program.boots != boots) {
                 let followed = self.followed.get(&node).into_iter().flatten();
                 let followed = followed.map(FollowedGrants::again).collect();
-                let program = node_work::ProgramOfALife::begins(boots, self.options.operator.clone(), followed);
+                let config = self.booted_on.get(&node).unwrap_or(&self.options.operator).clone();
+                let program = node_work::ProgramOfALife::begins(boots, config, followed);
                 self.programs.insert(node, program);
             }
             let (wall_ms, mono_ms) = (self.wall_on(node), self.cluster.mono_ms(node));
