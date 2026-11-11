@@ -328,6 +328,19 @@ scenario=a_body_past_its_cap_is_heard_refused seed=1 commit=8c13c1d58c09021d72f9
 scenario=a_body_past_its_cap_is_heard_refused seed=2 commit=8c13c1d58c09021d72f9e04c2dd366c5f3bf8986 assertion=a caller that declared a body past its cap and went on sending should hear 413 whole, and heard "", its connection reset
 scenario=a_body_past_its_cap_is_heard_refused seed=3 commit=8c13c1d58c09021d72f9e04c2dd366c5f3bf8986 assertion=a caller that declared a body past its cap and went on sending should hear 413 whole, and heard "", its connection reset
 
+## A spawn under another order's id
+
+`a_spawn_makes_only_its_own_records_child` ran through `temper-v2 dst` on workspace 8 at the commit below, which is main's f793732b2 with only the scenario added, and failed on seeds 0 to 3 (DST findings 155). Its app's `Order.add_line` puts a line under whichever order its input names. On each seed, o2's line under its own id went and read back from o2's actor. Then o1's line under `ghost`, an order no one made, committed `Line('ghost.l1')` in o1's actor, and the invariant on every row caught it before its answer came back. The case after it, o1's line under o2's id, where o2's own line stands, wasn't reached.
+
+scenario=a_spawn_makes_only_its_own_records_child seed=0 commit=acd341dc65d4ed1c9c9dbc6463b8f31ed8693c3f assertion=transition 1866: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Order-o1, add_line at position 1: it wrote Order-ghost, which is another actor's
+scenario=a_spawn_makes_only_its_own_records_child seed=1 commit=acd341dc65d4ed1c9c9dbc6463b8f31ed8693c3f assertion=transition 1287: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote Order-ghost, which is another actor's
+scenario=a_spawn_makes_only_its_own_records_child seed=2 commit=acd341dc65d4ed1c9c9dbc6463b8f31ed8693c3f assertion=transition 1526: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote Order-ghost, which is another actor's
+scenario=a_spawn_makes_only_its_own_records_child seed=3 commit=acd341dc65d4ed1c9c9dbc6463b8f31ed8693c3f assertion=transition 1216: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Order-o1, add_line at position 1: it wrote Order-ghost, which is another actor's
+
+## A spawn under another order's id: the fix, and the log's form it moved
+
+At 65c7dfdb8 (main 20e3ffcc7 merged, the fix in, `LOG_SCHEMA_VERSION` still 1), workspace 5: `a_spawn_makes_only_its_own_records_child` passed seeds 0 to 3, twice each, the four lines above among them. The refusal it gives, `ChildOfAnother`, is a new form of a stored row, so `checks/log-frozen` failed there on its rule that every refusal a kernel move can journal is held by a frozen row of the build's version: `one-log-schema-frozen: a kernel move can journal the refusal "child of another", and no frozen row of schema version 1, this build's, holds it: a reader of version 1 would meet it past its version, not by it. A new form moves the version`. The next commit moves the version to 2, with version 2's rows frozen by its own build (DST findings 155, decision 145).
+
 ## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
 
 With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that

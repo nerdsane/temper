@@ -5,9 +5,6 @@ crates/temper-scenarios/src/heavy.rs one_seed faults-end 1 | owed | on main at 4
 crates/temper-scenarios/src/trace_check.rs passed_a_lease pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/auth/agent-kind/credentials.rs answered_once_settled quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/auth/agent-kind/credentials.rs verified_the_same_under_faults quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/auth/agent-kind/world.rs answered drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/auth/agent-kind/world.rs answered pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/auth/agent-kind/world.rs every_node_restarts pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/auth/agent-kind/world.rs script pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/auth/agent-kind/world.rs script quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/auth/agent-kind/world.rs settle quiet 2 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
@@ -361,7 +358,6 @@ scenarios/kernel/timers/tickets.rs answer_to pass 1 | owed | on main at 40cbc331
 scenarios/kernel/timers/tickets.rs ask_again quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/timers/tickets.rs settle quiet 2 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/timers/tickets.rs watch pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/kernel/timers/tickets.rs watch quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/timers/timer_fires_on_an_unloaded_actor.rs run no-faults 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/timers/timer_fires_on_an_unloaded_actor.rs script pass 2 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/typed-status/a_failure_stays_typed_in_its_actor_or_app.rs every_node_down_while drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
@@ -434,8 +430,6 @@ scenarios/read/api-and-install/a_first_move_on_anothers_app_records_the_mover.rs
 scenarios/read/api-and-install/a_first_move_on_anothers_app_records_the_mover.rs asked_together pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/api-and-install/a_first_move_on_anothers_app_records_the_mover.rs holder_dies drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/api-and-install/a_first_move_on_anothers_app_records_the_mover.rs holder_dies pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/read/api-and-install/world.rs ask_now drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/read/api-and-install/world.rs ask_now pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/api-and-install/world.rs holder_dies drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/api-and-install/world.rs holder_dies pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/api-and-install/world.rs under_faults quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep

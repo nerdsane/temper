@@ -438,6 +438,15 @@ scenario=each_attempt_answers_for_itself seed=6 commit=9a1657a46aa7ba4b564118163
 
 All of these ran on a build workspace, through `ws-run` (workspace-temper-v2-10, log `~/logs/tls-rework/co-reds2.log`). At bb768a274, the code back, `cargo fmt --all --check` passed and the folder's 18 passed seeds 0 to 2 and each seed RED.md named then. Each scenario's green must come after these lines.
 
+## DST findings 170: a takeover served under its node's older pointer (stream F)
+
+`replay_folds_under_the_seeds_faults` ran through `temper-v2 dst` on workspace 5 at main as below, seeds 50 to 53, each twice. Each runs four seeds from its own, and all four reach seed 53, where each failed on the scenario's own fold rule: a read of `o1` at position 7 held no `copied`, a field only the second bundle declares, though a commit up to it stored one. Traced with scratch prints, never committed here: node 3 took `o1` over after node 1 had committed 4 and 5 under the second bundle, with its own pointer row still naming the first, and committed 6 and 7 under the first. Seeds 0 to 2 passed.
+
+scenario=replay_folds_under_the_seeds_faults seed=50 commit=e0069c0fb7e2e1a9566f81d524298976b838440b assertion=seed 53, transition 7780: a read of o1 at 7 said Name("copied") is None, and its commit stored Int(Int { negative: false, magnitude: [] })
+scenario=replay_folds_under_the_seeds_faults seed=51 commit=e0069c0fb7e2e1a9566f81d524298976b838440b assertion=seed 53, transition 7780: a read of o1 at 7 said Name("copied") is None, and its commit stored Int(Int { negative: false, magnitude: [] })
+scenario=replay_folds_under_the_seeds_faults seed=52 commit=e0069c0fb7e2e1a9566f81d524298976b838440b assertion=seed 53, transition 7780: a read of o1 at 7 said Name("copied") is None, and its commit stored Int(Int { negative: false, magnitude: [] })
+scenario=replay_folds_under_the_seeds_faults seed=53 commit=e0069c0fb7e2e1a9566f81d524298976b838440b assertion=seed 53, transition 7780: a read of o1 at 7 said Name("copied") is None, and its commit stored Int(Int { negative: false, magnitude: [] })
+
 ## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
 
 With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
