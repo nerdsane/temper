@@ -63,7 +63,6 @@ pub enum To {
 /// One ask, as its client sends it.
 #[derive(Clone, Copy, Debug)]
 pub struct Ask<'a> {
-    pub to: To,
     pub way: Way,
     /// What it asks of its actor, as the kernel reads it ([`Asks::of`]), which says when it may be asked again.
     pub is: Asks,
@@ -79,8 +78,19 @@ pub struct Asked {
 }
 
 /// Asks, and asks again only as this module says a real client may, for as long as a node promises its caller, and
-/// says how its last try ended. Everything that happens meanwhile is heard by `checks`, as it would have been.
+/// says how its last try ended. Everything that happens meanwhile is heard by `checks`, as it would have been. Its
+/// first try goes to the first node the world lists that takes work.
 pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: Ask<'_>) -> Result<Asked, Failure> {
+    ask_to(sim, checks, To::Any, ask)
+}
+
+/// As [`ask`], its first try to the node `to` names if that node takes work.
+pub fn ask_to<M: MakesMachine, S: Scenario>(
+    sim: &mut Sim<M>,
+    checks: &mut S,
+    to: To,
+    ask: Ask<'_>,
+) -> Result<Asked, Failure> {
     let asking_until = sim.world().elapsed_ms().saturating_add(ASK_WITHIN_MS);
     let heard_by = asking_until.saturating_add(ASK_HEAR_ITS_END_MS);
     let mut hearing = Hearing {
@@ -93,7 +103,6 @@ pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: 
     let mut delay_ms = FIRST_DELAY_MS;
     let mut tried = None;
     loop {
-        let to = ask.to;
         run_until(sim, &mut hearing, asking_until, |world, _| {
             next_node(world, to, tried).is_some()
         })?;

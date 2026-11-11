@@ -595,13 +595,12 @@ fn answered<M: MakesMachine>(
     body: &[u8],
 ) -> Result<(), Failure> {
     let ask = Ask {
-        to: To::Prefer(from),
         way: Way::Shell,
         is: Asks::of(body),
         actor,
         body,
     };
-    match client::ask(sim, judge, ask)?.ended {
+    match client::ask_to(sim, judge, To::Prefer(from), ask)?.ended {
         Some(Event::Answered { .. }) => Ok(()),
         other => {
             let said = match other {
