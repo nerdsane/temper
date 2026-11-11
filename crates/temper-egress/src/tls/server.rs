@@ -3,7 +3,7 @@
 //! unbuffered server, as a listener's [`Guard`]: each connection guarded on its own, and every byte it reads or writes
 //! moved by the listener under the listener's deadlines and cap. A node runs it under rustls's standard provider and this
 //! host's clock; the simulator runs it under its seeded provider and the run's clock, as it runs the client. No
-//! listener serves with it yet (docs/NOT-WIRED.md); the simulator's far sides do.
+//! listener serves with it yet (docs/NOT-WIRED.md); the far sides of two door checks do.
 
 use std::sync::Arc;
 
@@ -124,8 +124,7 @@ impl Guarding for Served {
         let Ok(ConnectionState::WriteTraffic(mut traffic)) = status.state else {
             return Err(Unguarded);
         };
-        seal(&mut traffic, answer, wire)?;
-        close(&mut traffic, wire)
+        seal_and_close(&mut traffic, answer, wire)
     }
 }
 
@@ -145,28 +144,23 @@ fn encode(encoding: &mut EncodeTlsData<'_, ServerConnectionData>, wire: &mut Vec
     Ok(())
 }
 
-/// `answer`, sealed by rustls, at the end of `wire`.
-fn seal(
+/// `answer`, sealed by rustls, and then TLS's word that nothing more comes, at the end of `wire`.
+fn seal_and_close(
     traffic: &mut WriteTraffic<'_, ServerConnectionData>,
     answer: &[u8],
     wire: &mut Vec<u8>,
 ) -> Result<(), Unguarded> {
     let needed = match traffic.encrypt(answer, &mut []) {
-        Ok(_) => return Ok(()),
+        Ok(_) => 0,
         Err(EncryptError::InsufficientSize(InsufficientSizeError { required_size })) => required_size,
         Err(EncryptError::EncryptExhausted) => return Err(Unguarded),
     };
     let at = wire.len();
     wire.resize(at.saturating_add(needed), 0);
-    let written = traffic
+    let sealed = traffic
         .encrypt(answer, wire.get_mut(at..).unwrap_or_default())
         .map_err(|_| Unguarded)?;
-    wire.truncate(at.saturating_add(written));
-    Ok(())
-}
-
-/// TLS's word that nothing more comes, at the end of `wire`.
-fn close(traffic: &mut WriteTraffic<'_, ServerConnectionData>, wire: &mut Vec<u8>) -> Result<(), Unguarded> {
+    wire.truncate(at.saturating_add(sealed));
     let needed = match traffic.queue_close_notify(&mut []) {
         Ok(_) => return Ok(()),
         Err(EncryptError::InsufficientSize(InsufficientSizeError { required_size })) => required_size,
@@ -174,9 +168,9 @@ fn close(traffic: &mut WriteTraffic<'_, ServerConnectionData>, wire: &mut Vec<u8
     };
     let at = wire.len();
     wire.resize(at.saturating_add(needed), 0);
-    let written = traffic
+    let closed = traffic
         .queue_close_notify(wire.get_mut(at..).unwrap_or_default())
         .map_err(|_| Unguarded)?;
-    wire.truncate(at.saturating_add(written));
+    wire.truncate(at.saturating_add(closed));
     Ok(())
 }
