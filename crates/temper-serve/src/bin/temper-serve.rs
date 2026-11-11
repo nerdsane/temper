@@ -511,7 +511,8 @@ impl StatusHearing {
     /// that fell behind what is kept reads again, since what it missed may have moved it.
     fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) {
         let Milliseconds(longest) = STATUS_WAIT_HELD.value();
-        let until = std::time::Instant::now() + Duration::from_millis(longest);
+        let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
+        let until = now_ms().saturating_add(longest);
         let mut heard = self.held();
         let mut from = heard.next;
         loop {
@@ -523,13 +524,13 @@ impl StatusHearing {
                 return;
             }
             from = heard.next;
-            let left = until.saturating_duration_since(std::time::Instant::now());
-            if left.is_zero() {
+            let left = until.saturating_sub(now_ms());
+            if left == 0 {
                 return;
             }
             heard = self
                 .moved
-                .wait_timeout(heard, left)
+                .wait_timeout(heard, Duration::from_millis(left))
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }

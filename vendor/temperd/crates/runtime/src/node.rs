@@ -263,13 +263,25 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling, s
                 reason,
             } => {
                 eprintln!("node: the store gave up on {actor}: {reason}");
-                tell_start(StartHeard::StoreFailed { actor, epoch, reason });
+                tell_start(StartHeard::StoreFailed {
+                    actor,
+                    epoch,
+                    reason,
+                });
             }
-            Event::StartEnded { actor, epoch, ended } => {
+            Event::StartEnded {
+                actor,
+                epoch,
+                ended,
+            } => {
                 if let Err(why) = &ended {
                     eprintln!("node: the start of {actor} failed: {why}");
                 }
-                tell_start(StartHeard::Ended { actor, epoch, ended });
+                tell_start(StartHeard::Ended {
+                    actor,
+                    epoch,
+                    ended,
+                });
             }
             Event::LeaseReady
             | Event::HandedOff(_)
