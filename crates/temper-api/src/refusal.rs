@@ -169,6 +169,7 @@ fn code_of_move(reason: &RefusedFor) -> (Status, &'static str, Option<&str>) {
         RefusedFor::Guard { sentence } => (Status::Refused, "guard", Some(&sentence.0)),
         RefusedFor::NoSuchChild { record } => (Status::NotFound, "no_such_child", Some(record.as_str())),
         RefusedFor::ChildExists { record } => (Status::Conflict, "child_exists", Some(record.as_str())),
+        RefusedFor::ChildOfAnother { record } => (Status::Conflict, "child_of_another", Some(record.as_str())),
         RefusedFor::RuleBroken { sentence, .. } => (Status::Refused, "rule_broken", Some(&sentence.0)),
         RefusedFor::RuleUnreadable { rule, .. } => (Status::Refused, "rule_unreadable", Some(rule.as_str())),
         RefusedFor::EffectCannotApply { effect } => (Status::Refused, "effect", Some(effect.as_str())),

@@ -23,12 +23,12 @@ def t5 : Term := (.app .not [t4])
 def t6 : Term := (.app .or [t1, t3, t5])
 def t7 : Term := (.quant .forall_ [⟨"v", .int⟩] t6)
 def t8 : Term := (.app .not [t7])
-def t9 : Term := (.app .not [.true_])
-def t10 : Term := (.quant .forall_ [⟨"v", .int⟩] .true_)
-def t11 : Term := (.app .eq [t10, .true_])
-def t12 : Term := (.app .or [t1])
-def t13 : Term := (.app .or [t1, t4, t5])
-def t14 : Term := (.quant .forall_ [⟨"v", .int⟩] t13)
+def t9 : Term := (.app .or [t1, t4, t5])
+def t10 : Term := (.app .not [.true_])
+def t11 : Term := (.quant .forall_ [⟨"v", .int⟩] .true_)
+def t12 : Term := (.app .eq [t11, .true_])
+def t13 : Term := (.app .or [t1])
+def t14 : Term := (.quant .forall_ [⟨"v", .int⟩] t9)
 def t15 : Term := (.app .sub [t0, t2])
 def t16 : Term := (.app .mul [(.int (1)), t15])
 def t17 : Term := (.app .sub [t2, t0])
@@ -44,22 +44,23 @@ def commands : List Command := [
   .read t6,
   .read t7,
   .read t8,
+  .read t9,
   .assume t8,
-  .step .evaluate [] [t9] none,
-  .step .quantUnusedVars [] [t11] none,
-  .step .boolOrTaut [] [t12, t4, .false_, .false_] none,
-  .step .cong [10] [t14] none,
-  .step .trans [11, 9] [] none,
+  .step .evaluate [] [t10] none,
+  .step .quantUnusedVars [] [t12] none,
+  .step .boolOrTaut [] [t13, t4, .false_, .false_] none,
+  .step .cong [11] [t14] none,
+  .step .trans [12, 10] [] none,
   .step .refl [] [t5] none,
   .step .arithPolyNorm [] [t19] none,
-  .step .arithPolyNormRel [14] [t20] none,
+  .step .arithPolyNormRel [15] [t20] none,
   .step .refl [] [t1] none,
-  .step .naryCong [16, 15, 13] [t6] none,
-  .step .cong [17] [t7] none,
-  .step .trans [18, 12] [] none,
-  .step .cong [19] [t8] none,
-  .step .trans [20, 8] [] none,
-  .step .eqResolve [7, 21] [] (some .false_)]
+  .step .naryCong [17, 16, 14] [t6] none,
+  .step .cong [18] [t7] none,
+  .step .trans [19, 13] [] none,
+  .step .cong [20] [t8] none,
+  .step .trans [21, 9] [] none,
+  .step .eqResolve [8, 22] [] (some .false_)]
 
 /-- Both checkers accept this proof. -/
 theorem accepted : accepts signature [] facts commands = true := by

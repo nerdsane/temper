@@ -1,6 +1,8 @@
 //! What the scenarios here share: an app the one loader takes from Quint's text, who calls it, and a judge that holds
 //! every answer and every commit row to what each caller's move must end as, on every transition, whatever the faults
-//! do. Each kind of caller walks every move once with no fault drawn, and then the seed draws them again under faults.
+//! do. Each kind of caller walks every move once, asked as the scenarios' one client asks (the seed's schedule and its
+//! faults running while it waits for an answer, as they do while every node's restart waits out its leases), and then
+//! the seed draws them again under faults.
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_check::loader::{BundleFile, generate_marked_part, load};
@@ -17,6 +19,7 @@ use temper_policy::machine_for;
 use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World};
 
 use crate::Ending;
+use crate::client::{self, Ask, Asks, To, Way};
 
 /// Past the longest lease a seed can draw.
 const PAST_ANY_LEASE_MS: u64 = 25_000;
@@ -425,8 +428,6 @@ pub struct Judge {
     /// Fires seen in a log.
     fired: BTreeSet<String>,
     unread: BTreeSet<(u64, String)>,
-    reply: Option<Vec<u8>>,
-    not_answered: Option<String>,
     keys: u64,
     drawn_armings: usize,
 }
@@ -513,7 +514,9 @@ impl Judge {
         if !asked.ends.says_of(&said) {
             return Err(format!("{}, and it answered {said:?}", asked.said()));
         }
-        if asked.action == ARM && matches!(said, MoveReply::Applied { .. }) {
+        // A resend of an arming under its key hears its first receipt, `Replayed`, when the first try committed: that
+        // arming is owed its fire as surely as one heard `Applied`.
+        if asked.action == ARM && matches!(said, MoveReply::Applied { .. } | MoveReply::Replayed { .. }) {
             self.owed.insert(actor.to_owned());
         }
         Ok(())
@@ -545,11 +548,7 @@ impl Scenario for Judge {
             Event::Finished { node, actor, .. } | Event::Restored { node, actor, .. } => {
                 self.unread.insert((*node, actor.clone()));
             }
-            Event::Answered { actor, body, reply, .. } => {
-                self.reply = Some(reply.clone());
-                self.hear_reply(actor, body, reply)?;
-            }
-            Event::NotAnswered { error, .. } => self.not_answered = Some(error.clone()),
+            Event::Answered { actor, body, reply, .. } => self.hear_reply(actor, body, reply)?,
             _ => {}
         }
         Ok(())
@@ -586,8 +585,8 @@ fn up<M: MakesMachine>(sim: &Sim<M>) -> Vec<u64> {
     sim.world().nodes().iter().map(NodeView::id).collect()
 }
 
-/// A body that must be answered, with no faults on and no time passing unless the work needs it. The judge reads
-/// what it answers.
+/// A body that must be answered, asked of this node if it takes work as the scenarios' one client asks (decision 164
+/// (h)), the seed's schedule and its faults going on while it waits. The judge reads what it answers.
 fn answered<M: MakesMachine>(
     sim: &mut Sim<M>,
     judge: &mut Judge,
@@ -595,26 +594,29 @@ fn answered<M: MakesMachine>(
     (from, actor): (u64, &str),
     body: &[u8],
 ) -> Result<(), Failure> {
-    judge.reply = None;
-    judge.not_answered = None;
-    sim.send(from, actor, body, judge)?;
-    sim.drive(judge, |_| true, |_| false)?;
-    if judge.reply.is_none() && judge.not_answered.is_none() {
-        let nodes = up(sim);
-        sim.pass(PAST_ANY_LEASE_MS, &nodes, judge)?;
+    let ask = Ask {
+        way: Way::Shell,
+        is: Asks::of(body),
+        actor,
+        body,
+    };
+    match client::ask_to(sim, judge, To::Prefer(from), ask)?.ended {
+        Some(Event::Answered { .. }) => Ok(()),
+        other => {
+            let said = match other {
+                Some(Event::NotAnswered { error, .. }) => error,
+                _ => "nothing".to_owned(),
+            };
+            Err(stopped(
+                sim,
+                seed,
+                format!("{actor} was asked from node {from}, and said {said}"),
+            ))
+        }
     }
-    if judge.reply.is_some() {
-        return Ok(());
-    }
-    let said = judge.not_answered.take().unwrap_or_else(|| "nothing".to_owned());
-    Err(stopped(
-        sim,
-        seed,
-        format!("{actor} was asked from node {from} with no fault on, and said {said}"),
-    ))
 }
 
-/// The scenario's script, its draws and what it arms: every move once with no fault drawn, a restart of every node,
+/// The scenario's script, its draws and what it arms: every move once as the one client asks it, a restart of every node,
 /// every move again from what they restored, its draws under the seed's faults, and every fire it owes.
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
@@ -644,8 +646,26 @@ fn every_node_restarts<M: MakesMachine>(sim: &mut Sim<M>, judge: &mut Judge, see
     for node in &nodes {
         sim.apply(Step::Boot(*node), judge)?;
     }
-    // Whatever the old holders had leased runs out, so the first ask after this meets holders who serve.
-    sim.pass(PAST_ANY_LEASE_MS, &nodes, judge)
+    // Whatever the old holders had leased runs out, so the first ask after this can meet holders who serve.
+    wait_ms(sim, judge, seed, PAST_ANY_LEASE_MS)
+}
+
+/// This much time passes under the seed's schedule, a transition at a time, its faults drawn as they are while the
+/// client waits.
+fn wait_ms<M: MakesMachine>(sim: &mut Sim<M>, judge: &mut Judge, seed: u64, ms: u64) -> Result<(), Failure> {
+    let until = sim.world().elapsed_ms().saturating_add(ms);
+    while sim.world().elapsed_ms() < until {
+        let before = sim.world().transition();
+        sim.run_for(1, judge)?;
+        if sim.world().transition() == before {
+            return Err(stopped(
+                sim,
+                seed,
+                "the seed's schedule took no step while the world waited".to_owned(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The faults end, and what they left is over: only the scheduler's own moves take a version roll under way to its

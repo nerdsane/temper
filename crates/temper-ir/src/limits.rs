@@ -868,7 +868,7 @@ pub const VERIFIER_VERSION: Limit<Count> = Limit::new(
 /// accepts, and `small-checker-` with this number is what the checker calls itself.
 pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     "version of the proof checker",
-    Count(6),
+    Count(7),
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
 );
 
@@ -879,7 +879,7 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
 /// `checks/44-admission-no-modes` holds the whole table's hash to the key.
 pub const PROOF_CHECKER_ROWS: Limit<Count> = Limit::new(
     "rows in the rule table of this release's proof checker",
-    Count(160),
+    Count(154),
     Reason::Spec("S-EVOLVE-12: a changed rule table is a new proof checker, which a verdict's key names"),
 );
 
