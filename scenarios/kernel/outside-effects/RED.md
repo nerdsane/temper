@@ -127,3 +127,16 @@ Inventory row E-W59, history rows 24 and 26: red at the commit below with `resen
 scenario=retries_end_inside_every_window seed=0 commit=86fa3594b9ef56dd1ddf1335ddef77bf70cf10e9 assertion=13 attempts went out past the stated bound of 259200000 ms
 scenario=retries_end_inside_every_window seed=1 commit=86fa3594b9ef56dd1ddf1335ddef77bf70cf10e9 assertion=13 attempts went out past the stated bound of 259200000 ms
 scenario=retries_end_inside_every_window seed=2 commit=86fa3594b9ef56dd1ddf1335ddef77bf70cf10e9 assertion=12 attempts went out past the stated bound of 259200000 ms
+
+## Red of 169 (A) before its hold (stream A1, decision 183)
+
+With 169 (A), a simulated node runs serve's node program as it starts (`temper_host::program::node_program`), and so
+hears the commits it confirms only once that program has run off its handlers, as serve's node does. The simulator does
+not yet hold a caller until then, as serve's listener does (169 (b), the next piece). So a commit a caller makes before
+its node's start has ended is told to no one, which serve's listener never lets happen. At 8b00ee608, through `ws-run` on
+ws-10, at seeds 0 to 2, against main c9097f2de's same seeds, this is the one red here that main does not have:
+
+- `an_answer_no_statement_permits_writes_nothing` seeds 0, 2: "the far side answered paying-script, and no view of its log
+  holds that answer's refusal" (transitions 597 and 485). Its script pays at once after the run's start, so, by reading,
+  its payment commits before node 1's program has run off its handlers and its effect is never started. It passed at
+  seeds 0 to 2 with the hold (db6254b21, ws-7), which is (b): it goes when (b) lands.
