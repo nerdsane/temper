@@ -43,7 +43,7 @@ use temper_ir::hash::{bundle_hash, sha256};
 use temper_ir::json::{Json, field_to_json, from_json, to_json};
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
-use temper_ir::kinds::principal::{CallerKind, Principal};
+use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
     Bytes, Count, DEPLOY_ANSWER_ASK_AGAIN, DEPLOY_ANSWER_ASKS, DepthLeft, IDEMPOTENCY_KEY, Limit,
     MOVES_ONE_AUTHORIZE_ASKS, PROPOSALS_OF_ONE_REQUEST, RECURSION, REQUEST_BODY,
@@ -58,9 +58,7 @@ use temper_kernel::caller::{
 use temper_kernel::chain::{CommitRange, HeadNamed, Link, links_from_reply};
 use temper_kernel::claims::{ClaimedMove, TaskStep, actor_at_the_door, created_id};
 use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPosition, RefusedFor};
-use temper_kernel::control::{
-    AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest, Grant, GrantAsked,
-};
+use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest, GrantAsked};
 use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::history::{
     HistoryCursor, HistoryOutcome, HistoryPage, HistoryRequest, history_outcome, refused_page_told,
