@@ -25,6 +25,8 @@ pub const TOTAL: i128 = 10;
 pub const PRIORITY: i128 = 7;
 /// How long after the move that arms it `soon` comes due.
 pub const SOON_MS: i128 = 2_000;
+/// What `Postpone`'s pause divides into, for how long `far` waits: past all a seam's deadline can hold.
+pub const FAR_REACH_MS: i128 = 1 << 64;
 
 /// What a node holds of this app in a run that deploys: both bundles, serving the first until its pointer moves.
 pub fn both_bundles() -> HeldBundle {
@@ -33,6 +35,15 @@ pub fn both_bundles() -> HeldBundle {
         control_position: 0,
     };
     HeldBundle::of(shipping_app(false), serving).also_holds(SECOND_BUNDLE, shipping_app(true))
+}
+
+/// The value a field reads as when no commit stored it, for the fields only the second bundle declares.
+pub fn declared_by_the_second_alone(field: &Name) -> Option<i128> {
+    match field.as_str() {
+        "priority" => Some(PRIORITY),
+        "copied" => Some(0),
+        _ => None,
+    }
 }
 
 pub fn name_of(text: &str) -> Name {
@@ -172,10 +183,12 @@ fn everyone_moves(actions: &[Action]) -> Policy {
 
 /// The shipping app, in its first version or its second. An order is an actor of its own, with the labels
 /// it owns. Every move a workload makes writes the number it came with into `last`, so a log says whose it
-/// is. The second version changes what the first did: `Ship` no longer ends in `Shipped` and makes another
-/// label, a `Note` of a number at or above zero is refused, `Expired` takes an order out of `Closed`, no
-/// order may be `Shipped`, and an order has a `priority`, with a declared initial value, that none stored
-/// under the first version holds.
+/// is. A divisor or a pause of zero stops an effect of each kind a move can declare: `Tally`'s set of a field,
+/// `SpawnScaled`'s spawn, `ArmScaled`'s argument to a timer and `Postpone`'s wait, and a pause of one puts `far`
+/// past what a seam can hold. The second version changes what the first did: `Ship` no longer ends in `Shipped`
+/// and makes another label, a `Note` of a number at or above zero is refused, `Expired` takes an order out of
+/// `Closed`, no order may be `Shipped`, and an order has a `priority`, with a declared initial value, that none
+/// stored under the first version holds.
 pub fn shipping_app(second: bool) -> App {
     let value = ("value", Type::Int);
     const OPEN: &[&str] = &["Planned", "Shipped"];
@@ -212,6 +225,30 @@ pub fn shipping_app(second: bool) -> App {
         timer: name_of("soon"),
         input: [(name_of("mark"), own("last"))].into(),
     }];
+    let mut arm_scaled = action(
+        "ArmScaled",
+        from(OPEN),
+        &[value.clone(), ("divisor", Type::Int)],
+        vec![set("last", input("value"))],
+    );
+    arm_scaled.follow_ons = vec![FollowOn::ArmTimer {
+        timer: name_of("soon"),
+        input: [(
+            name_of("mark"),
+            binary(BinaryOp::Divide, own("total"), input("divisor")),
+        )]
+        .into(),
+    }];
+    let mut postpone = action(
+        "Postpone",
+        from(OPEN),
+        &[value.clone(), ("pause", Type::Milliseconds)],
+        vec![set("last", input("value")), set("pause", input("pause"))],
+    );
+    postpone.follow_ons = vec![FollowOn::ArmTimer {
+        timer: name_of("far"),
+        input: [(name_of("mark"), own("last"))].into(),
+    }];
     let mut order_fields = vec![
         status_of(ANY),
         field("last", Type::Int, Some(int_value(0))),
@@ -220,6 +257,11 @@ pub fn shipping_app(second: bool) -> App {
         field("ratio", Type::Int, Some(int_value(0))),
         field("mark", Type::Int, Some(int_value(0))),
         field("note", Type::Text, Some(Value::Text("".into()))),
+        field(
+            "pause",
+            Type::Milliseconds,
+            Some(Value::Milliseconds(Int::from_i128(0))),
+        ),
     ];
     let mut rules = vec![];
     let mut more = vec![];
@@ -280,7 +322,7 @@ pub fn shipping_app(second: bool) -> App {
         action(
             "Tally",
             from(OPEN),
-            &[value, ("divisor", Type::Int)],
+            &[value.clone(), ("divisor", Type::Int)],
             vec![
                 set("last", input("value")),
                 set(
@@ -290,7 +332,33 @@ pub fn shipping_app(second: bool) -> App {
                 set("ratio", binary(BinaryOp::Divide, own("total"), input("divisor"))),
             ],
         ),
+        action(
+            "SpawnScaled",
+            from(OPEN),
+            &[value, ("divisor", Type::Int)],
+            vec![
+                set("last", input("value")),
+                Effect::Spawn {
+                    record: name_of("Label"),
+                    id: binary(
+                        BinaryOp::ChildId,
+                        Expr::This,
+                        Expr::Literal(Value::Text("scaled".into())),
+                    ),
+                    fields: [
+                        (name_of("status"), status("Fresh")),
+                        (
+                            name_of("scale"),
+                            binary(BinaryOp::Divide, own("total"), input("divisor")),
+                        ),
+                    ]
+                    .into(),
+                },
+            ],
+        ),
         arm,
+        arm_scaled,
+        postpone,
         guarded(
             expired,
             Expr::CausedBy(Cause::TimerFire),
@@ -311,7 +379,7 @@ pub fn shipping_app(second: bool) -> App {
             },
             Record {
                 name: name_of("Label"),
-                fields: vec![status_of(&["Fresh"])],
+                fields: vec![status_of(&["Fresh"]), field("scale", Type::Int, Some(int_value(0)))],
                 status: name_of("status"),
                 status_sentences: Default::default(),
                 superstates: vec![],
@@ -322,14 +390,28 @@ pub fn shipping_app(second: bool) -> App {
         policy: everyone_moves(&actions),
         actions,
         rules,
-        timers: vec![Timer {
-            name: name_of("soon"),
-            record: name_of("Order"),
-            when: TimerWhen::Wait {
-                after: Expr::Literal(Value::Milliseconds(Int::from_i128(SOON_MS))),
+        timers: vec![
+            Timer {
+                name: name_of("soon"),
+                record: name_of("Order"),
+                when: TimerWhen::Wait {
+                    after: Expr::Literal(Value::Milliseconds(Int::from_i128(SOON_MS))),
+                },
+                fires: name_of("Expired"),
             },
-            fires: name_of("Expired"),
-        }],
+            Timer {
+                name: name_of("far"),
+                record: name_of("Order"),
+                when: TimerWhen::Wait {
+                    after: binary(
+                        BinaryOp::Divide,
+                        Expr::Literal(Value::Milliseconds(Int::from_i128(FAR_REACH_MS))),
+                        own("pause"),
+                    ),
+                },
+                fires: name_of("Expired"),
+            },
+        ],
         imports: vec![],
         doors: vec![],
         module_contracts: vec![],

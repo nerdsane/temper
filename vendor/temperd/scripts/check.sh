@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-crates=(-p temperd-probe -p temperd-ownership -p temperd-storage -p temperd-simdisk -p temperd-timers -p temperd-execution -p temperd-dst -p temperd-s3 -p temperd-loopback -p temperd-runtime -p temperd-messaging)
+crates=(-p temperd-probe -p temperd-ownership -p temperd-storage -p temperd-simdisk -p temperd-timers -p temperd-execution -p temperd-dst -p temperd-s3 -p temperd-postgres -p temperd-loopback -p temperd-runtime -p temperd-messaging)
 # The linter sees these without their test targets, which use real threads, clocks and a HashMap on purpose.
 actor_crates=(-p temperd -p temperd-testing -p temperd-macros)
 

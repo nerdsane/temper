@@ -6,10 +6,12 @@
 //! can't apply yet, and the second it could. A receiver gets its next message only once the earlier one's outcome is in
 //! its sender's log, so while the first fails the second is never decided, and once the receiver is mended the two are
 //! decided in the sender's log order. Then the seed's workload runs the same way under the seed's faults, with no
-//! sequence number anywhere, and on every log the faults leave the decisions keep their senders' order.
+//! sequence number anywhere, and on every log the faults leave the decisions keep their senders' order. The script and
+//! the workload ask each record as a node's door asks it, by its type and id, and each log is read under the name the
+//! door gives its actor.
 use super::parcels::{
-    IDLE_MS, MINUTE_MS, NODES, PAST_ANY_LEASE_MS, SOON_MS, WATCHED_MS, Watching, Work, actions_of, decisions_of,
-    faults_here, move_of, name, outcomes_of, receiver_of,
+    IDLE_MS, MINUTE_MS, NODES, PAST_ANY_LEASE_MS, SOON_MS, WATCHED_MS, Watching, Work, actions_of, at_the_door,
+    decisions_of, faults_here, move_of, name, outcomes_of, receiver_of,
 };
 use crate::Ending;
 use temper_ir::kinds::App;
@@ -265,8 +267,37 @@ pub fn moved(
     actor: &str,
     called: &str,
 ) -> Result<u64, Failure> {
+    moved_on(sim, checks, seed, (actor, actor), called)
+}
+
+/// A move a script needs, asked as a node's door asks it: of the actor the door names for the record its action is on
+/// and this id. It must commit. Returns its position, read from that actor's log.
+fn moved_at_the_door(
+    sim: &mut Sim<Relay>,
+    checks: &mut Watching,
+    seed: u64,
+    id: &str,
+    called: &str,
+) -> Result<u64, Failure> {
+    let app = app();
+    let Some(declared) = app.action(&name(called)) else {
+        return Err(stopped(sim, seed, format!("{called} is not this app's action")));
+    };
+    let actor = at_the_door(declared.record.as_str(), id);
+    moved_on(sim, checks, seed, (&actor, id), called)
+}
+
+/// This move on the record with this id, asked of this actor, which must commit. Returns its position, read from
+/// that actor's log.
+fn moved_on(
+    sim: &mut Sim<Relay>,
+    checks: &mut Watching,
+    seed: u64,
+    (actor, id): (&str, &str),
+    called: &str,
+) -> Result<u64, Failure> {
     let key = checks.next_key();
-    sim.send(1, actor, &move_of(called, actor, &key), checks)?;
+    sim.send(1, actor, &move_of(called, id, &key), checks)?;
     sim.drive(checks, |_| true, |_| false)?;
     let wanted = CommitKey::Caller(key);
     let position = |checks: &Watching| {
@@ -356,17 +387,19 @@ fn both_landed_in_order(sender: &[CommitRecord], to: &str, receiver: &[CommitRec
 }
 
 fn script(sim: &mut Sim<Relay>, checks: &mut Watching, seed: u64) -> Result<(), Failure> {
-    for sink in [TOGETHER, APART, OPEN] {
-        moved(sim, checks, seed, sink, "Stick")?;
+    let sink = |id: &str| at_the_door("Sink", id);
+    let (sender, open) = (at_the_door("Sender", SENDER), sink(OPEN));
+    for id in [TOGETHER, APART, OPEN] {
+        moved_at_the_door(sim, checks, seed, id, "Stick")?;
     }
-    moved(sim, checks, seed, OPEN, "Free")?;
-    moved(sim, checks, seed, SENDER, "Open")?;
-    moved(sim, checks, seed, SENDER, "TellTwice")?;
-    moved(sim, checks, seed, SENDER, "TellJam")?;
-    moved(sim, checks, seed, SENDER, "TellNote")?;
+    moved_at_the_door(sim, checks, seed, OPEN, "Free")?;
+    moved_at_the_door(sim, checks, seed, SENDER, "Open")?;
+    moved_at_the_door(sim, checks, seed, SENDER, "TellTwice")?;
+    moved_at_the_door(sim, checks, seed, SENDER, "TellJam")?;
+    moved_at_the_door(sim, checks, seed, SENDER, "TellNote")?;
     sim.pass(SOON_MS, &NODES, checks)?;
-    for sink in [TOGETHER, APART] {
-        let log = checks.seen(sink);
+    for sink in [TOGETHER, APART].map(sink) {
+        let log = checks.seen(&sink);
         if !decisions_of(log).is_empty() {
             return Err(stopped(
                 sim,
@@ -379,11 +412,11 @@ fn script(sim: &mut Sim<Relay>, checks: &mut Watching, seed: u64) -> Result<(), 
         }
     }
 
-    moved(sim, checks, seed, TOGETHER, "Free")?;
-    moved(sim, checks, seed, APART, "Free")?;
+    moved_at_the_door(sim, checks, seed, TOGETHER, "Free")?;
+    moved_at_the_door(sim, checks, seed, APART, "Free")?;
     sim.pass(WATCHED_MS, &NODES, checks)?;
-    for sink in [TOGETHER, APART] {
-        both_landed_in_order(checks.seen(SENDER), sink, checks.seen(sink)).map_err(|why| stopped(sim, seed, why))?;
+    for sink in [TOGETHER, APART].map(sink) {
+        both_landed_in_order(checks.seen(&sender), &sink, checks.seen(&sink)).map_err(|why| stopped(sim, seed, why))?;
     }
 
     sim.run(checks)?;
@@ -395,8 +428,8 @@ fn script(sim: &mut Sim<Relay>, checks: &mut Watching, seed: u64) -> Result<(), 
         sim.pass(by, &NODES, checks)?;
         sim.quiet(checks)?;
     }
-    for sender in SENDERS {
-        decided_in_log_order(checks.seen(sender), OPEN, checks.seen(OPEN)).map_err(|why| stopped(sim, seed, why))?;
+    for sender in SENDERS.map(|id| at_the_door("Sender", id)) {
+        decided_in_log_order(checks.seen(&sender), &open, checks.seen(&open)).map_err(|why| stopped(sim, seed, why))?;
     }
     Ok(())
 }
@@ -409,6 +442,7 @@ pub fn run(seed: u64) -> Ending {
         ..Options::default()
     };
     let mut checks = Watching::with_work(Work {
+        of: "Sender",
         orders: &SENDERS,
         actions: &ACTIONS,
         left: MOVES,

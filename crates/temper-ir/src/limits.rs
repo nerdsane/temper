@@ -158,19 +158,29 @@ pub const RECORD_ID: Limit<Bytes> = Limit::new(
 
 //@ verus! {
 
+/*~ verus! { ~*/
+
 //@ /// `RECORD_ID`, where a proof can read it.
 //@ pub open spec fn record_id_most() -> nat { 1024 }
 
+/*~
+/// `RECORD_ID`, where the core's proof can read it, as the encoding's proof reads it above.
+pub open spec fn record_id_most() -> nat { 1024 }
+~*/
+
 /// Does this many bytes fit `RECORD_ID`? A proof can't read a `Limit`'s value, so this says it in a form a
 /// proof can read, and `checks/48-typed-ids` holds the two to one number.
-pub const fn fits_a_record_id(length: usize) -> Option<usize>
+pub const fn fits_a_record_id(length: usize) -> Option<usize> /*~ named fits ~*/
 //@ ensures result is Some == (length <= record_id_most()),
+/*~ ensures fits is Some == (length <= record_id_most()), ~*/
 {
     match length {
         0x0..=0x400 => Some(length),
         _ => None,
     }
 }
+
+/*~ } ~*/
 
 //@ } // verus!
 
@@ -858,7 +868,7 @@ pub const VERIFIER_VERSION: Limit<Count> = Limit::new(
 /// accepts, and `small-checker-` with this number is what the checker calls itself.
 pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     "version of the proof checker",
-    Count(6),
+    Count(7),
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
 );
 
@@ -869,7 +879,7 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
 /// `checks/44-admission-no-modes` holds the whole table's hash to the key.
 pub const PROOF_CHECKER_ROWS: Limit<Count> = Limit::new(
     "rows in the rule table of this release's proof checker",
-    Count(160),
+    Count(154),
     Reason::Spec("S-EVOLVE-12: a changed rule table is a new proof checker, which a verdict's key names"),
 );
 
@@ -878,7 +888,7 @@ pub const PROOF_CHECKER_ROWS: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(6),
+    Count(7),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 

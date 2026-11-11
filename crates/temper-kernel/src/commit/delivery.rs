@@ -15,6 +15,11 @@
 //! is one more delivery, which returns nothing, and the sender journals it in the one commit that takes the path it
 //! declared for that end.
 //!
+//! Every message goes to the actor the door names for its receiver's type and id, as a node is asked, whoever sends it.
+//! A make is such a message (decision 146): its record type's initial action, asked of the actor that type and the id
+//! its sender gave name. Its receiver decides it as any first move, so on a record that is there it is
+//! refused and writes nothing, and a make if missing that hears so goes on by the path its sender declared for applied.
+//!
 //! What other units build on this: a message's receiver is the id it names, since no message yet reaches a child of
 //! another actor's group, and a message to another app and a module are not delivered here (S-WORK-06, S-MODULE-11),
 //! so their follow-ons wait in their commit. An outside call goes by [`effects`](crate::effects).
@@ -36,7 +41,7 @@ use temper_step::explore::{FollowOn, PendingRow, may_go_next};
 
 use super::{
     Carried, CommitCause, CommitKey, CommitRecord, KernelCause, LogSoFar, MessageEnded, MessageOutcome, MoveMachine,
-    MoveReply, MoveRequest, Slot, Stored, kernel_request, seam_ms, set_wake,
+    MoveReply, MoveRequest, RefusedFor, Slot, Stored, kernel_request, seam_ms, set_wake,
 };
 use crate::claims::{ClaimFact, name_to_send_to};
 use crate::dedup::{Settled, outcome_key};
@@ -56,7 +61,7 @@ pub(super) fn leaves_work(follow_ons: &[Planned<Value>]) -> bool {
 const fn is_work(follow_on: &Planned<Value>) -> bool {
     matches!(
         follow_on,
-        Planned::Intent { .. } | Planned::Message { .. } | Planned::GiveUp { .. }
+        Planned::Intent { .. } | Planned::Message { .. } | Planned::GiveUp { .. } | Planned::Make { .. }
     )
 }
 
@@ -80,25 +85,32 @@ pub(in crate::commit) struct Pending {
 }
 
 impl Pending {
-    /// The bare name of the actor a message goes to. Its id names it.
-    fn receiver(&self) -> Option<&str> {
+    /// The record a message goes to, by its type and id.
+    const fn receiver(&self) -> Option<(&Name, &OpaqueId)> {
         if let Planned::Message {
-            to: Value::Id { id, .. },
+            to: Value::Id { record, id },
             ..
         }
         | Planned::GiveUp {
-            to: Value::Id { id, .. },
+            to: Value::Id { record, id },
+            ..
+        }
+        | Planned::Make {
+            to: Value::Id { record, id },
             ..
         } = &self.follow_on
         {
-            Some(id.as_str())
+            Some((record, id))
         } else {
             None
         }
     }
 
     const fn is_message(&self) -> bool {
-        matches!(self.follow_on, Planned::Message { .. } | Planned::GiveUp { .. })
+        matches!(
+            self.follow_on,
+            Planned::Message { .. } | Planned::GiveUp { .. } | Planned::Make { .. }
+        )
     }
 
     /// A move this work makes, as the identity its commit stored (S-AUTH-07).
@@ -117,23 +129,18 @@ impl Pending {
         }
     }
 
-    /// A copy of this message as this actor sends it, and the record it goes to, unless it is past its bound or names no
-    /// actor.
-    fn copy_from(&self, from: &str, now_ms: u64) -> Result<Option<(&Value, Vec<u8>)>, MachineError> {
-        let Some(to) = self.receiver() else {
+    /// A copy of this message as this actor sends it, unless it is past its bound or names no actor.
+    fn copy_from(&self, from: &str, now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+        let Some((_, to)) = self.receiver() else {
             return Ok(None);
         };
-        let (record, asks) = match &self.follow_on {
-            Planned::Message {
-                action,
-                input,
-                to: record,
-                ..
-            } => {
-                let request = self.move_of(action.clone(), OpaqueId::new(String::from(to)), input);
-                (record, Asks::Move(Box::new(request)))
+        let asks = match &self.follow_on {
+            // A make is its type's initial action, asked of the record its id names: on a record that is there it is
+            // refused as any first move there is, writing nothing, and its sender reads that by its own commit.
+            Planned::Message { action, input, .. } | Planned::Make { action, input, .. } => {
+                Asks::Move(Box::new(self.move_of(action.clone(), to.clone(), input)))
             }
-            Planned::GiveUp { to: record, slot } => (record, Asks::GiveUp(Slot(slot.clone()))),
+            Planned::GiveUp { slot, .. } => Asks::GiveUp(Slot(slot.clone())),
             Planned::Intent { .. }
             | Planned::ToOtherApp { .. }
             | Planned::ArmTimer { .. }
@@ -154,7 +161,7 @@ impl Pending {
             control_position: self.control_position,
             asks,
         };
-        Ok(Some((record, copy.to_bytes()?)))
+        Ok(Some(copy.to_bytes()?))
     }
 }
 
@@ -315,14 +322,15 @@ impl LogSoFar {
         Ok(())
     }
 
-    /// The pending work as `may_go_next` reads it: in log order, each actor it goes to a lane of its own, and an intent
-    /// a message from this actor to itself. A message that names no actor is in no lane, and waits to end unknown.
-    fn rows<'a>(&'a self, me: &'a str) -> Vec<PendingRow<&'a Pending>> {
-        let mut lanes: BTreeMap<&str, u64> = BTreeMap::from([(me, 0)]);
+    /// The pending work as `may_go_next` reads it: in log order, each actor it goes to a lane of its own, by the name
+    /// its sends reach it by, and an intent a message from this actor to itself. A message that names no actor is in no
+    /// lane, and waits to end unknown.
+    fn rows(&self, me: String, name_of: impl Fn(&Pending) -> Option<String>) -> Vec<PendingRow<&Pending>> {
+        let mut lanes: BTreeMap<String, u64> = BTreeMap::from([(me, 0)]);
         let mut rows = Vec::new();
         for (place, one) in (0_u64..).zip(self.pending.values()) {
             let lane = if one.is_message() {
-                let Some(to) = one.receiver() else {
+                let Some(to) = name_of(one) else {
                     continue;
                 };
                 let next = u64::try_from(lanes.len()).unwrap_or(u64::MAX).saturating_add(1);
@@ -380,17 +388,25 @@ fn named(log: &LogSoFar) -> Result<String, MachineError> {
 }
 
 impl MoveMachine {
+    /// The name this actor sends as, which a message's answer comes back to: what its start was told, if it was, and
+    /// otherwise what its log's first record is called.
+    fn sends_as<'a>(&'a self, me: &'a str) -> &'a str {
+        self.own_name.as_deref().unwrap_or(me)
+    }
+
+    /// The name a send reaches this message's receiver by: what the door names for its type and id, as on a node.
+    fn receiver_name(&self, message: &Pending) -> Option<String> {
+        let (record, id) = message.receiver()?;
+        Some(name_to_send_to(self.table.app(), record, id))
+    }
+
     /// A copy of this message as this actor sends it, and the name a send reaches its receiver by. `me` is what its log's
     /// first record is called, and its answer comes back to the name this actor's start was told, if it was.
     fn copy_of(&self, message: &Pending, me: &str, now_ms: u64) -> Result<Option<(String, Vec<u8>)>, MachineError> {
-        let from = self.own_name.as_deref().unwrap_or(me);
-        let Some((to, body)) = message.copy_from(from, now_ms)? else {
+        let Some(body) = message.copy_from(self.sends_as(me), now_ms)? else {
             return Ok(None);
         };
-        let Value::Id { record, id } = to else {
-            return Ok(None);
-        };
-        Ok(Some((name_to_send_to(from, me, self.table.app(), record, id), body)))
+        Ok(self.receiver_name(message).map(|to| (to, body)))
     }
 
     /// One run of the wake-up with work pending, as this file's head says. What comes back for what is left is one wake
@@ -412,7 +428,7 @@ impl MoveMachine {
         }
         let me = named(&log)?;
         let intent = {
-            let rows = log.rows(&me);
+            let rows = log.rows(String::from(self.sends_as(&me)), |one| self.receiver_name(one));
             let allowed = may_go_next(&rows);
             let intent = allowed.iter().find(|row| !row.delivers.is_message());
             let intent = intent.map(|row| row.delivers.clone());
@@ -474,9 +490,10 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<(), MachineError> {
         let no_paths = OutcomePaths::default();
-        let paths = match &message.follow_on {
-            Planned::Message { paths, .. } => paths,
-            Planned::GiveUp { .. } => &no_paths,
+        let (paths, if_missing) = match &message.follow_on {
+            Planned::Message { paths, .. } => (paths, false),
+            Planned::Make { paths, if_missing, .. } => (paths, *if_missing),
+            Planned::GiveUp { .. } => (&no_paths, false),
             Planned::Intent { .. }
             | Planned::ToOtherApp { .. }
             | Planned::ArmTimer { .. }
@@ -487,6 +504,11 @@ impl MoveMachine {
         };
         let path = match &ended {
             MessageEnded::Applied => &paths.applied,
+            // A make if missing asked only that its record stand, and a refusal for one that is there says it does, so
+            // it goes on as applied. Its log still says which it was (decision 146).
+            MessageEnded::Refused {
+                reason: RefusedFor::RecordExists,
+            } if if_missing => &paths.applied,
             MessageEnded::Refused { .. } => &paths.refused,
             MessageEnded::Unknown => &paths.unknown,
         };
@@ -590,11 +612,12 @@ impl MoveMachine {
         let me = named(&log)?;
         let now_ms = ms_of(&log.commit_time(txn.now()))?;
         let next = {
-            let rows = log.rows(&me);
+            let rows = log.rows(String::from(self.sends_as(&me)), |one| self.receiver_name(one));
             let allowed = may_go_next(&rows);
+            let to = self.receiver_name(&message);
             let next = allowed
                 .iter()
-                .find(|row| row.delivers.is_message() && row.delivers.receiver() == message.receiver());
+                .find(|row| row.delivers.is_message() && self.receiver_name(row.delivers) == to);
             next.map(|row| self.copy_of(row.delivers, &me, now_ms))
                 .transpose()?
                 .flatten()

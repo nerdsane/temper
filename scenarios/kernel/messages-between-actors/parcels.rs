@@ -9,6 +9,10 @@
 //!
 //! The rule on every view of every log: no key commits twice, and an outcome names a message its log holds, once.
 //! What each scenario adds is that every follow-on ended, which it can only say when it has given it the time.
+//!
+//! A node's door names the actor of a record `<Set>-<id>` and asks it that way, and every message goes to the actor the
+//! door names for its receiver's type and id (DST-FINDINGS 110). So a script here asks each record as the door does, by
+//! its type and id, and reads each log under the name the door gives its actor.
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::App;
@@ -21,6 +25,7 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::MakesMachine;
+use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{
     CommitCause, CommitRecord, KernelCause, MachineFrom, MessageEnded, MoveReply, MoveRequest, MoveTable, Serving,
 };
@@ -38,6 +43,8 @@ pub const CLOSED_DEPOT: &str = "d-closed";
 pub const NO_DEPOT: &str = "d-nowhere";
 /// The depot `ShipToBroken` tells, which a script dooms.
 pub const BROKEN_DEPOT: &str = "d-broken";
+/// The id an order and a depot share: `ShipToTwin` tells the depot of the id its own order has.
+pub const TWIN: &str = "twin";
 /// How many depots one `Spread` tells: past the 8 where v1's limit dropped spawns with a warning (L2-077).
 pub const SPREAD: usize = 12;
 /// How long after `Ship` an order's `reminder` comes due.
@@ -64,6 +71,12 @@ const SETTLING_RUNS: usize = 5;
 
 pub fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this app is a name")
+}
+
+/// The actor a node's door names for the record of this type and id, `<Set>-<id>`: the one it asks, and the one every
+/// message to that record reaches.
+pub fn at_the_door(record: &str, id: &str) -> String {
+    name_at_the_door(&name(record), id)
 }
 
 fn status(variant: &str) -> Expr {
@@ -272,6 +285,13 @@ pub fn app() -> App {
             shipped(),
             vec![tell("Swallow", BROKEN_DEPOT)],
         ),
+        action(
+            "ShipToTwin",
+            "Order",
+            from(ORDER),
+            shipped(),
+            vec![tell("Receive", TWIN)],
+        ),
         action("Spread", "Order", from(ORDER), shipped(), spread),
         action(
             "Doubt",
@@ -373,10 +393,10 @@ pub fn time_ms(time: &Time) -> i128 {
     if time.0.is_negative() { -value } else { value }
 }
 
-/// Where a message is going.
+/// The actor a message is going to: the one the door names for its receiver's type and id, as on a node.
 pub fn receiver_of(to: &Value) -> Option<String> {
     match to {
-        Value::Id { id, .. } => Some(id.as_str().to_owned()),
+        Value::Id { record, id } => Some(name_at_the_door(record, id.as_str())),
         _ => None,
     }
 }
@@ -586,10 +606,12 @@ pub fn outcomes_are_true(logs: &BTreeMap<String, Vec<CommitRecord>>) -> Result<(
     Ok(())
 }
 
-/// The moves of a seed's workload: these actions on these orders, and now and then one it asked before, as a caller
-/// that heard nothing asks again.
+/// The moves of a seed's workload: these actions on the records of this type with these ids, each asked of the actor
+/// the door names for it, and now and then one it asked before, as a caller that heard nothing asks again.
 #[derive(Debug)]
 pub struct Work {
+    /// The type of the records the workload moves.
+    pub of: &'static str,
     pub orders: &'static [&'static str],
     pub actions: &'static [&'static str],
     pub left: u64,
@@ -657,7 +679,7 @@ impl Scenario for Watching {
         let action = work.actions[rng.choose(work.actions.len())];
         let key = format!("work-{}", work.left);
         let request = Request {
-            actor: order.to_owned(),
+            actor: at_the_door(work.of, order),
             body: move_of(action, order, &key),
         };
         work.asked.push(request.clone());
@@ -795,6 +817,25 @@ pub fn committed_at(sim: &Sim<Parcels>, seed: u64, what: &str, reply: &[u8]) -> 
     }
 }
 
+/// A move a script needs, asked as a node's door asks it: of the actor the door names for the record its action is on
+/// and this id, with the id in the request. It must commit, from this node. Returns its position.
+pub fn moved_at_the_door(
+    sim: &mut Sim<Parcels>,
+    checks: &mut Watching,
+    seed: u64,
+    (from, id): (u64, &str),
+    action: &str,
+) -> Result<u64, Failure> {
+    let app = app();
+    let Some(declared) = app.action(&name(action)) else {
+        return Err(stopped(sim, seed, format!("{action} is not this app's action")));
+    };
+    let actor = at_the_door(declared.record.as_str(), id);
+    let key = checks.next_key();
+    let reply = ask(sim, checks, seed, (from, &actor), &move_of(action, id, &key))?;
+    committed_at(sim, seed, &format!("{action} on {actor}"), &reply)
+}
+
 /// A move a script needs, which must commit, from this node. Returns its position.
 pub fn moved(
     sim: &mut Sim<Parcels>,
@@ -816,17 +857,19 @@ pub fn rows_on(world: &World<'_>, node: u64, actor: &str) -> Option<usize> {
     Some(rows.len())
 }
 
-/// The log of this actor as its holder has it, asked for so that it is the holder's, and no replaced holder's tail: a
-/// request that writes nothing wakes it if it sleeps, and the reply says its holder serves it. A scenario asks only
-/// once it has looked at what happened with nothing asking.
+/// The log of the actor the door names for the record of this type and id, as its holder has it, asked for so that it
+/// is the holder's, and no replaced holder's tail: a request that writes nothing wakes it if it sleeps, and the reply
+/// says its holder serves it. A scenario asks only once it has looked at what happened with nothing asking.
 pub fn log_when_asked(
     sim: &mut Sim<Parcels>,
     checks: &mut Watching,
     seed: u64,
-    actor: &str,
+    (record, id): (&str, &str),
 ) -> Result<Vec<CommitRecord>, Failure> {
+    let actor = at_the_door(record, id);
+    let actor = actor.as_str();
     let key = checks.next_key();
-    ask_again(sim, checks, seed, actor, &move_of("Look", actor, &key))?;
+    ask_again(sim, checks, seed, actor, &move_of("Look", id, &key))?;
     let Some(node) = checks.ran_on.get(actor).copied() else {
         return Err(stopped(sim, seed, format!("{actor} answered and no handler ran it")));
     };
@@ -845,16 +888,17 @@ pub fn log_when_asked(
     Err(stopped(sim, seed, format!("node {node} has no log of {actor} to read")))
 }
 
-/// These actors' logs, each from its holder.
+/// The logs of the actors the door names for these records, each from its holder, under the name the door gives it.
 pub fn logs_when_asked(
     sim: &mut Sim<Parcels>,
     checks: &mut Watching,
     seed: u64,
-    actors: &[&str],
+    records: &[(&str, &str)],
 ) -> Result<BTreeMap<String, Vec<CommitRecord>>, Failure> {
     let mut logs = BTreeMap::new();
-    for actor in actors {
-        logs.insert((*actor).to_owned(), log_when_asked(sim, checks, seed, actor)?);
+    for &(record, id) in records {
+        let log = log_when_asked(sim, checks, seed, (record, id))?;
+        logs.insert(at_the_door(record, id), log);
     }
     Ok(logs)
 }

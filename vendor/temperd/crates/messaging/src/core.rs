@@ -389,10 +389,6 @@ pub struct Counts {
     pub highest_arrivals_held: usize,
     /// Sends that used up their refusals.
     pub refusal_limit_ended: u64,
-    /// Wakes that reached Execution, here or on the node they were sent to.
-    pub wakes_delivered: u64,
-    /// Wakes that ended any other way. Each entry stays, and a later scan sends another.
-    pub wakes_ended: u64,
 }
 
 #[derive(Debug)]
@@ -473,8 +469,6 @@ impl Messaging {
                 highest_peer_waiting: 0,
                 highest_arrivals_held: 0,
                 refusal_limit_ended: 0,
-                wakes_delivered: 0,
-                wakes_ended: 0,
             },
             stopped: false,
             reached: Reached::new(),
@@ -953,11 +947,6 @@ impl Messaging {
         };
         self.left_peer(&y.stage);
         if y.wake {
-            if result.is_err() {
-                self.counts.wakes_ended += 1;
-            } else {
-                self.counts.wakes_delivered += 1;
-            }
             self.out.push(Effect::WakeEnded {
                 actor: y.actor,
                 result,

@@ -1,4 +1,9 @@
 //! The object-store operations ownership needs. An executor performs them.
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,16 +117,6 @@ pub enum Response {
 }
 
 impl Response {
-    /// What a conditional write hears when the store refuses it with this HTTP status. `None` for a
-    /// status that is no such refusal. The real client and the simulator's bucket both ask this.
-    #[must_use]
-    pub const fn to_a_refused_write(status: u16) -> Option<Self> {
-        match status {
-            412 => Some(Self::Conflict),
-            409 => Some(Self::Contended),
-            _ => None,
-        }
-    }
     /// Decode a GET result. `Ok(None)` means the object does not exist.
     pub fn object<T: DeserializeOwned>(self) -> Result<Option<(T, String)>, String> {
         match self {
@@ -136,5 +131,26 @@ impl Response {
             | Self::Listed { .. }
             | Self::Deleted => Err("unexpected response to GET".into()),
         }
+    }
+}
+
+/// The answer to one [`Operation`], still to come. It borrows the store and the operation for as long as it runs.
+pub type Answer<'a> = Pin<Box<dyn Future<Output = Response> + Send + 'a>>;
+
+/// A store that carries out [`Operation`]s: S3 today, and any other store that gives the same answers.
+///
+/// It is called as `store.execute(&op).await`. Each call is one indivisible step: nothing is held open between two calls.
+/// Every failure, whether a dropped connection, a timeout or an error from the store, answers [`Response::Failed`], which
+/// the layers above already treat as an unknown outcome. The method returns a boxed future so that a node can hold any
+/// store behind one shared pointer, `Arc<dyn ObjectStore>`.
+pub trait ObjectStore: fmt::Debug + Send + Sync {
+    /// Carry out one operation and answer it.
+    fn execute<'a>(&'a self, op: &'a Operation) -> Answer<'a>;
+}
+
+/// A shared store is a store, so a caller can hand over an `Arc<dyn ObjectStore>` where a store is asked for.
+impl<T: ObjectStore + ?Sized> ObjectStore for Arc<T> {
+    fn execute<'a>(&'a self, op: &'a Operation) -> Answer<'a> {
+        (**self).execute(op)
     }
 }
