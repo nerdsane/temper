@@ -275,9 +275,8 @@ pub fn reading_of<'a>(actors: &str, nodes: &'a [NodeReport]) -> AppReading {
     let adopted_through = if held_under.is_empty() {
         latest_served.map(|serving| serving.control_position)
     } else {
-        held_under
-            .into_iter()
-            .try_fold(u64::MAX, |least, one| one.map(|position| least.min(position)))
+        let positions: Option<Vec<u64>> = held_under.into_iter().collect();
+        positions.and_then(|positions| positions.into_iter().min())
     };
     AppReading {
         state: state_of(&latest),
