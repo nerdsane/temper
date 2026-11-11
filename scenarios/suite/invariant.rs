@@ -1,0 +1,170 @@
+//! What the suite judges a run by. An invariant is checked after every step of a run, and reads only what a real
+//! observer could see: the answers the one client heard, the bucket's files, and each node's log as it serves it. Never
+//! the simulator's private state. Each names the SPEC promises it holds (`covers`), for run/unit-notes/suite-coverage.md.
+#![expect(
+    dead_code,
+    reason = "what an observer sees, for the suite's invariants that come next (run/unit-notes/new-dst-design.md)"
+)]
+use crate::client::{Asks, To};
+use temper_ir::kinds::App;
+use temper_kernel::commit::CommitRecord;
+use temper_kernel::log::{LOG_PREFIX, log_key};
+use temper_sim::{Event, Request, StoredFile, World};
+
+/// A SPEC promise, by its id.
+pub type SpecId = &'static str;
+
+/// A node's log of one actor as it serves it: each row's key, and the commit the row holds.
+pub type ServedLog = Vec<(Vec<u8>, CommitRecord)>;
+
+/// What an invariant found broken, and which one found it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Broken {
+    pub invariant: &'static str,
+    pub what: String,
+}
+
+/// One promise the suite holds a run to.
+pub trait Invariant {
+    /// How a failure names it.
+    fn name(&self) -> &'static str;
+    /// The SPEC promises it holds.
+    fn covers(&self) -> &'static [SpecId];
+    /// Whether what an observer sees now keeps it.
+    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken>;
+}
+
+/// Every invariant the suite holds a run to. Each invariant's file adds its one line here.
+#[must_use]
+pub fn every() -> Vec<Box<dyn Invariant>> {
+    vec![Box::new(super::inv_one_log::OneOrderedLog)]
+}
+
+/// One ask the one client made: what it asked, which node its first try went to, and how its last try ended (`None`:
+/// nothing was heard of it).
+#[derive(Clone, Debug)]
+pub struct Heard {
+    pub actor: String,
+    pub body: Vec<u8>,
+    pub is: Asks,
+    pub to: To,
+    pub ended: Option<Event>,
+}
+
+impl Heard {
+    /// The request it was, to ask again under its own key.
+    #[must_use]
+    pub fn request(&self) -> Request {
+        Request {
+            actor: self.actor.clone(),
+            body: self.body.clone(),
+        }
+    }
+
+    /// An answer came back to it, whatever the answer said: not "may have run", and not nothing.
+    #[must_use]
+    pub const fn answered(&self) -> bool {
+        answered(self.ended.as_ref())
+    }
+}
+
+/// An answer came back to an ask that ended so: its actor replied, whatever the reply said.
+#[must_use]
+pub const fn answered(ended: Option<&Event>) -> bool {
+    matches!(ended, Some(Event::Answered { .. }))
+}
+
+/// What a real observer of the run can see at one moment.
+pub struct Observed<'a> {
+    world: &'a World<'a>,
+    heard: &'a [Heard],
+    asking: Option<&'a Heard>,
+    actors: &'a [String],
+    apps: &'a [(String, App)],
+}
+
+impl<'a> Observed<'a> {
+    #[must_use]
+    pub const fn of(
+        world: &'a World<'a>,
+        (heard, asking): (&'a [Heard], Option<&'a Heard>),
+        actors: &'a [String],
+        apps: &'a [(String, App)],
+    ) -> Self {
+        Self {
+            world,
+            heard,
+            asking,
+            actors,
+            apps,
+        }
+    }
+
+    /// The run's clock.
+    #[must_use]
+    pub fn now_ms(&self) -> u64 {
+        self.world.elapsed_ms()
+    }
+
+    /// The nodes there are.
+    #[must_use]
+    pub fn nodes(&self) -> Vec<u64> {
+        self.world.nodes().iter().map(temper_sim::NodeView::id).collect()
+    }
+
+    /// Each actor a client has asked of.
+    #[must_use]
+    pub const fn actors(&self) -> &[String] {
+        self.actors
+    }
+
+    /// Each ask the one client has finished, and how its last try ended.
+    #[must_use]
+    pub const fn heard(&self) -> &[Heard] {
+        self.heard
+    }
+
+    /// Every request the one client has sent, in order, the one it is asking now last, with nothing heard of it yet:
+    /// what an observer of the client sees, answered or not.
+    #[must_use]
+    pub fn sent(&self) -> Vec<&Heard> {
+        self.heard.iter().chain(self.asking).collect()
+    }
+
+    /// The app a bundle of this hash is, as the storm loaded it.
+    #[must_use]
+    pub fn app_of(&self, bundle: &str) -> Option<&App> {
+        self.apps.iter().find(|(hash, _)| hash == bundle).map(|(_, app)| app)
+    }
+
+    /// The change files the bucket holds for this actor.
+    #[must_use]
+    pub fn bucket_files(&self, actor: &str) -> Vec<StoredFile> {
+        self.world.stored_files(actor)
+    }
+
+    /// This node's log of this actor as it serves it, each row by the key it is under and the commit it holds: `None`
+    /// if the node holds no such log now.
+    pub fn served_log(&self, node: u64, actor: &str) -> Result<Option<ServedLog>, String> {
+        let nodes = self.world.nodes();
+        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
+            return Ok(None);
+        };
+        let Some(rows) = view.rows(actor, LOG_PREFIX)? else {
+            return Ok(None);
+        };
+        let mut log = vec![];
+        for (key, row) in rows {
+            let commit = CommitRecord::from_row(&row)
+                .map_err(|why| format!("{actor} on node {node}: a row of its log does not read: {why:?}"))?;
+            log.push((key, commit));
+        }
+        Ok(Some(log))
+    }
+
+    /// The key a log keeps the commit at this position under.
+    #[must_use]
+    pub fn log_key(position: u64) -> Vec<u8> {
+        log_key(position)
+    }
+}

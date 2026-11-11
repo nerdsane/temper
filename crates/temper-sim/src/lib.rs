@@ -1712,6 +1712,33 @@ const ORDINARY: [(Move, u32); 9] = [
     (Move::Resume, 400),
 ];
 
+/// What a store operation still on its way asks of the bucket (see [`Sim::pending_store_ops`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreKind {
+    Get,
+    Put,
+    /// A page of a listing; its key is the prefix listed.
+    List,
+    Delete,
+}
+
+/// A store operation still on its way: which it is, the node that asked and the key it names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingStore {
+    pub id: IoId,
+    pub node: u64,
+    pub kind: StoreKind,
+    pub key: String,
+}
+
+/// The cluster's store operations not yet answered, as the cluster itself holds them: the one reader of them.
+fn open_store_ops<A: SimActor>(cluster: &Cluster<A>) -> impl Iterator<Item = (IoId, &Operation)> {
+    cluster
+        .operations()
+        .filter(|(_, _, answered)| !answered)
+        .map(|(id, op, _)| (id, op))
+}
+
 impl<M: MakesMachine> Sim<M> {
     /// Boot the nodes, and let them take their leases.
     pub fn start(seed: u64, mut options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
@@ -2191,12 +2218,75 @@ impl<M: MakesMachine> Sim<M> {
         if held != Some(Held::Goes) {
             return self.told_while_held(from, (actor, body), held, scenario);
         }
+        if !self.asks_before_a_request(from, scenario)? {
+            return self.told_while_held(from, (actor, body), None, scenario);
+        }
+        self.handed_to_the_actor(from, actor, body, scenario)
+    }
+
+    /// What a node's shell hands its actor once it has done what it does before a request: the request, sent as the
+    /// node's door sends it to the actor. A node whose life ended meanwhile has no connection left to answer on.
+    fn handed_to_the_actor(
+        &mut self,
+        from: u64,
+        actor: &str,
+        body: &[u8],
+        scenario: &mut impl Scenario,
+    ) -> Result<(), Failure> {
+        self.until_it_runs(from, scenario)?;
+        if !self.cluster.booted(from) {
+            return self.refused(from, actor, body, scenario);
+        }
         let request = Request {
             actor: actor.to_owned(),
             body: body.to_vec(),
         };
         let step = self.send_step(from, self.next_call + 1, request);
         self.take(step, scenario)
+    }
+
+    /// What a node's shell asks before it answers a request, as serve's does (`temper_host::program::asks_before_a_request`,
+    /// S-POLICY-04): each ask a node's own, a step under the seed's faults, its reply adopted as any grants reply is, and
+    /// the request waits for their ends, the seed's schedule going on meanwhile. Says whether the node's life lasted
+    /// through it: one that ended took the request and its connection with it.
+    fn asks_before_a_request(&mut self, node: u64, scenario: &mut impl Scenario) -> Result<bool, Failure> {
+        let life = self.cluster.boots(node);
+        let now_ms = self.wall_on(node);
+        let asks: Vec<(String, Vec<u8>)> = {
+            let started_with = self.followed.get(&node).into_iter().flatten();
+            let learned = self.learned.get(&node).map(LearnedGrants::held);
+            let unheard = learned
+                .iter()
+                .flat_map(|all| all.iter())
+                .filter(|(here, _)| here.adopted().is_none())
+                .map(|(_, one)| one);
+            program::asks_before_a_request(started_with, unheard, now_ms)
+                .into_iter()
+                .map(|(one, body)| (one.control().to_owned(), body))
+                .collect()
+        };
+        let mut out = vec![];
+        for (control, body) in asks {
+            self.next_call += 1;
+            let call = self.next_call;
+            self.grant_calls
+                .insert(call, (node, self.cluster.boots(node), control.clone()));
+            out.push(call);
+            let step = self.node_ask(node, call, (runtime_name(&control), body));
+            self.take(step, scenario)?;
+        }
+        for _ in 0..DRIVE_STEPS {
+            if !self.cluster.booted(node) || self.cluster.boots(node) != life {
+                return Ok(false);
+            }
+            if !out.iter().any(|call| self.grant_calls.contains_key(call)) {
+                return Ok(true);
+            }
+            self.scheduled_step(scenario)?;
+        }
+        Err(self.failure(format!(
+            "node {node}'s shell was still asking its grants after {DRIVE_STEPS} steps"
+        )))
     }
 
     /// A caller of a stalled node waits for it to run again, as its connection waits on a stalled listener, while the
@@ -2306,6 +2396,9 @@ impl<M: MakesMachine> Sim<M> {
             if held != Some(Held::Goes) {
                 return self.told_while_held(from, (actor, body), held, scenario).map(|()| from);
             }
+            if !self.asks_before_a_request(from, scenario)? {
+                return self.told_while_held(from, (actor, body), None, scenario).map(|()| from);
+            }
         }
         let name = runtime_name(actor);
         let has_files = self.door_lists(from, &name, scenario)?;
@@ -2315,7 +2408,7 @@ impl<M: MakesMachine> Sim<M> {
         // The door is the node's, so what it decides under is what that life of the node was started with.
         let given = self.cluster.given_of(from);
         let told = match at_the_door::<M>(given.as_ref(), mint_running(&name), (has_files, on_board), body, now_ms) {
-            AtTheDoor::ToTheActor => return self.send(from, actor, body, scenario).map(|()| from),
+            AtTheDoor::ToTheActor => return self.handed_to_the_actor(from, actor, body, scenario).map(|()| from),
             AtTheDoor::Answered(reply) => Ok(reply),
             AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
             AtTheDoor::Unreadable(why) => Err(SendError::Handler(why.0)),
@@ -2963,6 +3056,17 @@ impl<M: MakesMachine> Sim<M> {
         let stored = self.cluster.stored_objects("");
         stored.map(|(key, bytes)| (key.to_owned(), bytes.to_vec())).collect()
     }
+    /// What a restore of this actor would hold, as temperd's own replay rebuilds it from the bucket as it stands, an
+    /// independent reader (`temperd_dst::replay::restorable_rows`): each row of its newest epoch with a first commit, in
+    /// key order. `None` when no epoch of its files has one. What a judge reads, as the suite's audit does, not anything a
+    /// node or a caller can see; a read mid-run may move SQLite's random generator, as the audit's own reads do.
+    ///
+    /// # Errors
+    /// What the replay says of files it can't rebuild or an image it can't read.
+    pub fn rebuilt_rows(&self, actor: &str) -> Rows {
+        let prefix = Self::bucket_prefix(actor);
+        temperd_dst::replay::restorable_rows(prefix.trim_end_matches('/'), self.cluster.stored_objects(&prefix))
+    }
     /// The name this actor's files sit under in the bucket.
     #[must_use]
     pub fn bucket_prefix(actor: &str) -> String {
@@ -2981,6 +3085,29 @@ impl<M: MakesMachine> Sim<M> {
             disks_damaged: &self.disks_damaged,
             seam: self.options.seam,
         }
+    }
+
+    /// The store operations still on their way, each with the node that asked, its kind and its key, as the bucket is
+    /// asked them. Read-only, and only what the bucket is asked: for driving a named schedule (the suite's model-trace
+    /// replay and written schedules) and for judging. A world's caller must not use it to decide what to send.
+    #[must_use]
+    pub fn pending_store_ops(&self) -> Vec<PendingStore> {
+        open_store_ops(&self.cluster)
+            .map(|(id, op)| {
+                let (kind, key) = match op {
+                    Operation::Get { key } => (StoreKind::Get, key.clone()),
+                    Operation::Put { key, .. } => (StoreKind::Put, key.clone()),
+                    Operation::List { prefix, .. } => (StoreKind::List, prefix.clone()),
+                    Operation::Delete { key } => (StoreKind::Delete, key.clone()),
+                };
+                PendingStore {
+                    id,
+                    node: id.process().node,
+                    kind,
+                    key,
+                }
+            })
+            .collect()
     }
 
     // ---- The scheduler ----
@@ -3209,6 +3336,15 @@ impl<M: MakesMachine> Sim<M> {
         steps.extend(self.cluster.net_steps());
         steps.retain(|step| !self.crosses(step) && !self.held_for_its_drop(step));
         steps
+    }
+    /// The steps that move work along now, with no time passing: each node's executor polls, wakes and handler steps,
+    /// the IO applies and deliveries, and the frames on their way. Read-only, for a named schedule (the suite's
+    /// model-trace replay and written schedules) to choose from by node, as temperd's mbt `advance_node_until` does. A
+    /// seeded run's scheduler draws from this same list and adds the seed's faults among them; a named schedule takes a
+    /// fault only as its model's own step. A world's caller must not use it to decide what to send.
+    #[must_use]
+    pub fn enabled_steps(&self) -> Vec<Step> {
+        self.work_steps()
     }
     /// The bucket's taking of a door's ask that a scenario says is dropped on its way, while the ask's node is stalled:
     /// the harness delivers nothing to a stalled node, a drop included, so the drop waits for the node to run again, and
