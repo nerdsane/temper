@@ -30,6 +30,7 @@ use temper_wasm::NamedArtefact;
 
 use super::modules::compiled;
 use crate::Ending;
+use crate::client::{self, Ask, Asks, Way};
 
 pub const DOUBLES: &str = "doubles";
 pub const COUNTS: &str = "counts";
@@ -81,10 +82,8 @@ const ANSWER: &str = "answer";
 
 /// How far a wait lets time pass before it looks again.
 const TICK_MS: u64 = 1_000;
-const ANSWERED_WITHIN_MS: u64 = 60_000;
 /// How long a call may take to come to its outcome with no faults on.
 pub const COMES_TO_ITS_OUTCOME_WITHIN_MS: u64 = 60_000;
-const TRIES: usize = 4;
 /// How many ordinary moves one workload move takes, on average.
 const WORK_ODDS: usize = 4;
 /// Every way a call of one input can come out, so each is reached with the seed's faults on.
@@ -536,7 +535,6 @@ pub struct Ledger {
     unread: BTreeSet<(u64, String)>,
     epochs: BTreeMap<(u64, String), u64>,
     views: BTreeMap<(u64, String), View>,
-    replies: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
     pub touched: BTreeSet<String>,
     workload: Option<Workload>,
 }
@@ -547,7 +545,6 @@ impl Ledger {
             unread: BTreeSet::new(),
             epochs: BTreeMap::new(),
             views: BTreeMap::new(),
-            replies: BTreeMap::new(),
             touched: BTreeSet::new(),
             workload: None,
         }
@@ -603,12 +600,6 @@ impl Scenario for Ledger {
                 self.views.retain(|(on, _), _| on != node);
                 self.epochs.retain(|(on, _), _| on != node);
                 self.unread.retain(|(on, _)| on != node);
-            }
-            Event::Answered { body, reply, .. } => {
-                self.replies.insert(body.clone(), Some(reply.clone()));
-            }
-            Event::NotAnswered { body, .. } => {
-                self.replies.entry(body.clone()).or_insert(None);
             }
             _ => {}
         }
@@ -717,10 +708,6 @@ impl Run {
         self.sim.world().nodes().iter().map(NodeView::id).collect()
     }
 
-    fn up_first(&self) -> u64 {
-        self.up().first().copied().unwrap_or(1)
-    }
-
     /// Time passes until this holds, a second at a time, or stops the script with what it was waiting for.
     pub fn pass_until(
         &mut self,
@@ -757,24 +744,19 @@ impl Run {
             .to_bytes()
             .map_err(|why| Stop::Said(why.0))?;
         self.ledger.touched.insert(record.to_owned());
-        for _ in 0..TRIES {
-            self.ledger.replies.remove(&body);
-            let from = self.up_first();
-            self.sim.send(from, record, &body, &mut self.ledger)?;
-            let wanted = body.clone();
-            let said = || format!("{action} on {record} was never answered");
-            self.pass_until(ANSWERED_WITHIN_MS, said, move |run| {
-                run.ledger.replies.contains_key(&wanted)
-            })?;
-            let Some(reply) = self.ledger.replies.get(&body).cloned().flatten() else {
-                continue;
-            };
-            return match MoveReply::from_bytes(&reply) {
+        let ask = Ask {
+            way: Way::Shell,
+            is: Asks::of(&body),
+            actor: record,
+            body: &body,
+        };
+        match client::ask(&mut self.sim, &mut self.ledger, ask)?.ended {
+            Some(Event::Answered { reply, .. }) => match MoveReply::from_bytes(&reply) {
                 Ok(MoveReply::Applied { position }) => Ok(position),
                 other => Err(Stop::Said(format!("{action} on {record} answered {other:?}"))),
-            };
+            },
+            _ => Err(Stop::Said(format!("{action} on {record} was never answered"))),
         }
-        Err(Stop::Said(format!("{action} on {record}: no answer in {TRIES} tries")))
     }
 
     /// A move that gives its module this number.
@@ -853,20 +835,16 @@ impl Run {
             principal: the_agent(),
         };
         let body = read.to_bytes().map_err(|why| Stop::Said(why.0))?;
-        for _ in 0..TRIES {
-            self.ledger.replies.remove(&body);
-            let from = self.up_first();
-            self.sim.send(from, actor, &body, &mut self.ledger)?;
-            let wanted = body.clone();
-            let said = || format!("a read of {actor} was never answered");
-            self.pass_until(ANSWERED_WITHIN_MS, said, move |run| {
-                run.ledger.replies.contains_key(&wanted)
-            })?;
-            if self.ledger.replies.get(&body).is_some_and(Option::is_some) {
-                return Ok(());
-            }
+        let ask = Ask {
+            way: Way::Shell,
+            is: Asks::Nothing,
+            actor,
+            body: &body,
+        };
+        match client::ask(&mut self.sim, &mut self.ledger, ask)?.ended {
+            Some(Event::Answered { .. }) => Ok(()),
+            _ => Err(Stop::Said(format!("a read of {actor} was never answered"))),
         }
-        Err(Stop::Said(format!("no read of {actor} was answered in {TRIES} tries")))
     }
 
     /// The seed's faults, and its workload under them, and then a last look with them over.

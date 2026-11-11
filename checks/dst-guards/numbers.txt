@@ -606,7 +606,6 @@ scenarios/kernel/module-node/every_call_is_a_fresh_instance_on_any_node.rs FRESH
 scenarios/kernel/module-node/under_faults_each_call_ends_once.rs FRESH 42_011 | base
 scenarios/kernel/module-node/under_faults_each_call_ends_once.rs MOVES 32 | base
 scenarios/kernel/module-node/under_faults_each_call_ends_once.rs STEPS 4_000 | base
-scenarios/kernel/module-node/world.rs ANSWERED_WITHIN_MS 60_000 | base
 scenarios/kernel/module-node/world.rs COMES_TO_ITS_OUTCOME_WITHIN_MS 60_000 | base
 scenarios/kernel/module-node/world.rs CONTROL_POSITION 1 | base
 scenarios/kernel/module-node/world.rs ONE_PAGE 65_536 | base
@@ -617,7 +616,6 @@ scenarios/kernel/module-node/world.rs STEPS_BEFORE_A_SCRIPT 2_000 | base
 scenarios/kernel/module-node/world.rs TENANT 5 | base
 scenarios/kernel/module-node/world.rs THE_APP 21 | base
 scenarios/kernel/module-node/world.rs TICK_MS 1_000 | base
-scenarios/kernel/module-node/world.rs TRIES 4 | base
 scenarios/kernel/module-node/world.rs WORK_BEFORE_A_SCRIPT 16 | base
 scenarios/kernel/module-node/world.rs WORK_ODDS 4 | base
 scenarios/kernel/outside-effects/a_nodes_ask_ends_at_its_limit.rs AFTER_MS 30_000 | base
