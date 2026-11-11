@@ -2396,7 +2396,12 @@ impl<M: MakesMachine> Sim<M> {
     pub fn harm_in_last_quarter(&self) -> usize {
         let from = self.cluster.trace.len() * 3 / 4;
         let records = self.cluster.landed.iter();
-        let lost = self.seen_landed.iter().filter(|(.., at_step)| *at_step >= from).count();
+        // The harm this counts is what it always counted: the harness's records, and an asker that heard nothing by its
+        // limit. The kinds the run sees land for itself count toward their own landings, not toward this.
+        let lost = self.seen_landed.iter();
+        let lost = lost
+            .filter(|(kind, _, at_step)| *kind == FaultKind::AskAnswerLost && *at_step >= from)
+            .count();
         records.filter(|record| record.at_step >= from).count() + lost
     }
     /// For each crash that came inside disk work, what work it was and the changes to the disk that
