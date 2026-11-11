@@ -680,8 +680,13 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants) 
     let mut turns = PointerTurns::default();
     let grants = grants.clone();
     node.keep_running(PointerTurns::every_ms(), move |node| {
-        // What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161).
-        for ask in grants.wanted() {
+        // What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161): an app
+        // this node found as it ran among them, looked for among the actors it holds, each by the runtime's own name.
+        let held = || {
+            let held = node.held_under("");
+            held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
+        };
+        for ask in grants.wanted(held) {
             adopt_grants(node, &grants, &ask);
         }
         if let Err(why) = turns.begin(&node.board_rows(), &OnThisNode(node)) {
