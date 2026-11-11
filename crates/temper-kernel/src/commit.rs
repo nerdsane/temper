@@ -3170,15 +3170,7 @@ impl MoveMachine {
             position: effect.position,
         });
         let request = kernel_request(effect.trace_context.clone())?;
-        let resends = stored
-            .effect_journal
-            .iter()
-            .any(|entry| matches!(entry, EffectEntry::Ended { retry_at: Some(_), .. }));
         Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
-        // The node's task waits out a resend's backoff, so the wake-up has nothing to watch.
-        if resends {
-            return txn.cancel_timer(WAKE_TIMER);
-        }
         set_wake(log.wake_after_commit(false, time_ms), txn)
     }
 
