@@ -1,15 +1,15 @@
 //! covers = ["S-WORK-03"]
 //! route = "dst"
 //!
-//! Each ticket is armed, and a seed's workload then arms, replaces and cancels its timers under the faults on the
-//! list and a version roll, a full disk apart (`faults_here`). Once the workload is done no request comes. When the
-//! faults end and time has passed, no log leaves an arming live: each fired or was cancelled, or a give-up ended it.
+//! Each ticket is armed, and a seed's workload then arms, replaces and cancels its timers under every fault on the
+//! list and a version roll. Once the workload is done no request comes. When the faults end and time has passed, no
+//! log leaves an arming live: each fired or was cancelled, or a give-up ended it.
 //! Each log is the real one, since a view can hold a tail lost with its node, and an arming in that tail was never
 //! armed. A request asks to see it, and what it finds is all from before the asking, since one that woke a ticket
 //! would fire what was still due.
 use super::real_log::log_from_before_asking;
 use super::tickets::{
-    IDLE_MS, Tickets, WATCHED_MS, Watching, Work, faults_here, live_armings, moved, scripted, settle, stopped, watch,
+    IDLE_MS, Tickets, WATCHED_MS, Watching, Work, live_armings, moved, scripted, settle, stopped, watch,
 };
 use crate::Ending;
 use temper_sim::{Failure, FaultKind, Options, Sim};
@@ -51,7 +51,6 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
 pub fn run(seed: u64) -> Ending {
     let options = Options {
         idle_ms: IDLE_MS,
-        faults: faults_here(),
         steps: STEPS,
         scan_every: 20,
         rates: vec![(FaultKind::RollingUpgrade, ROLL_RATE)],

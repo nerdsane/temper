@@ -22,8 +22,9 @@ use super::orders::{LogRule, LogView, PAST_ANY_LEASE_MS, Watching, Workload, mil
 use crate::Ending;
 use std::collections::BTreeSet;
 use temper_ir::kinds::principal::Cause;
-use temper_ir::values::{Name, Value};
+use temper_ir::values::Value;
 use temper_kernel::commit::{CommitCause, CommitRecord, WrittenRecord};
+use temper_kernel::effects::WAKE_TIMER;
 use temper_sim::{Event, Failure, Request, Schedule, Sim, Step};
 
 const ORDER: &str = "fired";
@@ -174,9 +175,10 @@ impl LogRule for FireHoldsItsMove {
                 seen = Some(saw);
             }
         }
-        // The machine's own wake-up behind pending work is no timer of the IR's (S-WORK-01), and has no declared name.
+        // The machine's own wake-up behind pending work is no timer of the IR's (S-WORK-01). Every other timer set
+        // beside the log is one the log holds armed.
         let declared = view.timers.iter().map(String::as_str);
-        let set: BTreeSet<&str> = declared.filter(|one| Name::parse(one).is_ok()).collect();
+        let set: BTreeSet<&str> = declared.filter(|one| *one != WAKE_TIMER).collect();
         if !set.is_subset(&armed.names()) {
             return Err(format!(
                 "{} on node {}: its log holds {:?} armed, and the timers set beside it are {set:?}",
