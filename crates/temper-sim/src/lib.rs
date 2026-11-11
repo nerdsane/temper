@@ -285,9 +285,8 @@ impl FaultKind {
             Self::StalledHolder | Self::LostFsync | Self::ClockSkew => 8,
             Self::Takeover => 12,
             Self::MessageLost | Self::MessageDelayed | Self::StoreReplyLost => 30,
-            // It needs an answer on its way or a handler an ask waits on at the moment it is drawn, and a held handler's
-            // asker waits out its 65 s.
-            Self::AskAnswerLost => 30,
+            // Each lost answer is waited out for its asker's 65 s, which costs a run far more than a lost frame.
+            Self::AskAnswerLost => 10,
             Self::UploadCorrupted | Self::DiskError => 30,
             Self::DiskCorrupted => 8,
             Self::CrashBetweenWrites => 30,
@@ -311,7 +310,7 @@ impl FaultKind {
             Self::ClockSkew | Self::StalledHolder | Self::DiskCorrupted => 8,
             Self::LostFsync | Self::DiskFull | Self::Partition | Self::Takeover => 30,
             Self::StoreReplyLost | Self::MessageLost => 60,
-            Self::AskAnswerLost => 300,
+            Self::AskAnswerLost => 20,
             Self::MessageDelayed | Self::MessageDuplicated | Self::MessageReordered => 300,
             Self::CrashInCommit | Self::CrashBetweenWrites | Self::UploadCorrupted | Self::DiskError => 300,
             // A roll is no fault, and has no business going for a recovering node.
