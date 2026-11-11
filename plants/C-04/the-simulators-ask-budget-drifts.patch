@@ -1,0 +1,16 @@
+check: 46-ask-limits-are-the-nodes
+why: C-04: the simulator's copy of the budget a real node's Node::ask gives an ask drifts from the runtime's (30 s against 60 s), so every simulated ask would run out sooner than a real one.
+
+diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
+index 8dedd9231..6fd931511 100644
+--- a/crates/temper-sim/src/lib.rs
++++ b/crates/temper-sim/src/lib.rs
+@@ -1286,7 +1286,7 @@ impl<A: SimActor> NodeFacts for OnThisNode<'_, A> {
+ /// How long a real node's `Node::ask` has the core go on with an ask, its goes again included: `temperd_runtime::node`'s
+ /// `ASK_WITHIN_MS`, which that module keeps to itself. temperd is not v2's to change (decision 169), so a run holds its
+ /// nodes' asks to these numbers as that module states them, and DST-FINDINGS 151 says where they come from.
+-const ASK_WITHIN_MS: u64 = 60_000;
++const ASK_WITHIN_MS: u64 = 30_000;
+ /// How long past that an ask's caller waits to hear so: that module's `HEAR_ITS_END_MS`.
+ const ASK_HEAR_ITS_END_MS: u64 = 5_000;
+ /// How long an ask a node makes, its own or a request's at its door, waits for its end before its asker hears that a

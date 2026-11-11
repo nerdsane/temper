@@ -106,12 +106,21 @@ struct PersonBehind {
     generation: u64,
     issuer: String,
     subject: Vec<u8>,
+    /// Whether the tenant's log held this person's identity record when verifying read their standing.
+    recorded: bool,
 }
 
 impl VerifiedCaller {
     /// The platform log of the tenant this caller acts in. The platform's caller and an anonymous one have none.
     pub fn tenant_log(&self) -> Option<&str> {
         self.identity.as_ref().map(|person| person.log.as_str())
+    }
+
+    /// Whether this caller has a person behind it whose identity record the tenant's log did not hold when verifying
+    /// read their standing, so the door makes it with [`CallerDoor::identity_ask`] before anything else (S-AUTH-01).
+    /// Verifying reads the standing anyway, so a person who has one costs no ask of it.
+    pub fn lacks_identity_record(&self) -> bool {
+        self.identity.as_ref().is_some_and(|person| !person.recorded)
     }
 }
 
@@ -541,12 +550,13 @@ impl CallerDoor {
         if is_set(fact, field::REVOKED) {
             return refused(CallerRefusal::Revoked);
         }
-        self.found(reading, bound, generation)
+        self.found(reading, bound, generation, is_set(fact, field::RECORDED))
     }
 
     /// Who this makes the caller. With no mark that its binding signs people in, or with a client id, it is an
-    /// agent, whatever it claims, acting for its subject (S-AUTH-08).
-    fn found(&self, reading: Reading, bound: Bound, generation: u64) -> Verifying {
+    /// agent, whatever it claims, acting for its subject (S-AUTH-08). `recorded` is whether the log holds the person's
+    /// identity record.
+    fn found(&self, reading: Reading, bound: Bound, generation: u64, recorded: bool) -> Verifying {
         let shown = reading.shown;
         let Some(person) = self.person_id(bound.tenant, &shown, generation) else {
             return UNAVAILABLE;
@@ -593,6 +603,7 @@ impl CallerDoor {
                 generation,
                 issuer: shown.issuer,
                 subject: shown.subject,
+                recorded,
             }),
         })))
     }
@@ -639,8 +650,9 @@ impl CallerDoor {
         Some(KeyMaterial::from_bytes(keyed_digest(&self.root, &framed).0))
     }
 
-    /// What makes this caller's identity record and user key, for the door to ask before its first write
-    /// (S-AUTH-01), under a key that tells this ask from another and a nonce the shell drew. The subject goes in
+    /// What makes this caller's identity record and user key, for the door to ask the first time it verifies them in
+    /// their tenant, before anything else they asked goes on (S-AUTH-01; [`VerifiedCaller::lacks_identity_record`] says
+    /// when), under a key that tells this ask from another and a nonce the shell drew. The subject goes in
     /// only sealed under that person's key, and the record says where the count of erasures is held, under the
     /// person's first id. A caller with no person behind it needs none.
     pub fn identity_ask(&self, caller: &VerifiedCaller, key: u64, nonce: &Nonce) -> Option<PendingAsk> {

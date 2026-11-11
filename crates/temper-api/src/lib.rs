@@ -385,6 +385,13 @@ enum At {
     Verifying {
         door: VerifyingAsk,
         job: Job,
+        nonce: NonceBytes,
+    },
+    /// The door verified a person their tenant's log held no identity record of, and asked it to make one before what
+    /// they asked goes on (S-AUTH-01).
+    RecordingIdentity {
+        caller: Box<VerifiedCaller>,
+        job: Job,
     },
     MakingTenant,
     Claiming {
@@ -406,7 +413,7 @@ enum At {
         key: u64,
         nonce: NonceBytes,
     },
-    RecordingIdentity {
+    RecordingMaker {
         first: ApiAnswer,
     },
     AppToChange {
@@ -658,8 +665,8 @@ fn frame(part: &[u8], framed: &mut Vec<u8>) {
     framed.extend_from_slice(part);
 }
 
-/// A key for a platform log: a digest of what a request asks, so a repeat of it is the same move. A platform log's
-/// keys are numbers.
+/// A key for a platform log: a digest of these parts, the caller's key alone for a request, so a repeat of it is the
+/// same key, and the log compares what else it asks. A platform log's keys are numbers.
 fn platform_key(what: &[&[u8]]) -> u64 {
     let mut framed = Vec::new();
     for part in what {
@@ -673,16 +680,34 @@ fn platform_key(what: &[&[u8]]) -> u64 {
     u64::from_be_bytes(bytes)
 }
 
-/// The caller's key, of which one is a request's only key, if it came with one the limit takes.
-fn key_of(request: &ApiRequest) -> Option<String> {
+/// What a request says of the caller's key.
+enum KeyOf {
+    /// One key, which the limit takes.
+    Key(String),
+    /// No key: none, an empty one, or more than one, which is a request's only key.
+    Missing,
+    /// One key, past [`IDEMPOTENCY_KEY`], which a caller hears as that (S-TENANT-04).
+    PastItsLimit,
+}
+
+/// The caller's key, of which one is a request's only key.
+fn key_of(request: &ApiRequest) -> KeyOf {
     let mut values = request
         .headers
         .iter()
         .filter(|(name, _)| name.eq_ignore_ascii_case(IDEMPOTENCY_HEADER))
         .map(|(_, value)| value.trim());
-    let key = values.next()?;
+    let Some(key) = values.next() else {
+        return KeyOf::Missing;
+    };
+    if values.next().is_some() || key.is_empty() {
+        return KeyOf::Missing;
+    }
     let length = Bytes(u64::try_from(key.len()).unwrap_or(u64::MAX));
-    (values.next().is_none() && !key.is_empty() && IDEMPOTENCY_KEY.within(length).is_ok()).then(|| key.to_owned())
+    if IDEMPOTENCY_KEY.within(length).is_err() {
+        return KeyOf::PastItsLimit;
+    }
+    KeyOf::Key(key.to_owned())
 }
 
 /// The one value of this header, if it came, and a refusal if it came more than once.
@@ -1175,15 +1200,24 @@ impl Api {
         };
         match Self::read_of(route, request, &options) {
             Ok(Read::Write(route)) => {
-                let Some(key) = key_of(request) else {
-                    return done(refused(Status::Malformed, "no_idempotency_key"));
+                let key = match key_of(request) {
+                    KeyOf::Key(key) => key,
+                    KeyOf::Missing => return done(refused(Status::Malformed, "no_idempotency_key")),
+                    KeyOf::PastItsLimit => {
+                        return done(refused_past(
+                            Status::Malformed,
+                            "key_past_its_limit",
+                            None,
+                            IDEMPOTENCY_KEY,
+                        ));
+                    }
                 };
                 match Self::job_of(route, key, request, nonce) {
-                    Ok(job) => self.go_on_from(first, job),
+                    Ok(job) => self.go_on_from(first, job, nonce.0),
                     Err(refusal) => done(refusal),
                 }
             }
-            Ok(Read::Job(job)) => self.go_on_from(first, job),
+            Ok(Read::Job(job)) => self.go_on_from(first, job, nonce.0),
             Err(refusal) => done(refusal),
         }
     }
@@ -1375,10 +1409,9 @@ impl Api {
         wait_ms: Option<u64>,
     ) -> Option<Job> {
         let body = request.body.as_slice();
+        // A platform log's key is the caller's key alone, and the log compares what else a repeat asks (S-COMMIT-03).
         // A vault write's body is the value, so nothing kept is worked out from it.
-        let vault_write = matches!(route, Route::WriteVaultKey { .. });
-        let keyed_body: &[u8] = if vault_write { &[] } else { body };
-        let numbered = platform_key(&[key.as_bytes(), request.path.as_bytes(), keyed_body]);
+        let numbered = platform_key(&[key.as_bytes()]);
         Some(match route {
             Route::WriteVaultKey { app, handle } => {
                 (!body.is_empty()).then_some(())?;
@@ -1476,15 +1509,48 @@ impl Api {
     }
 
     /// Goes on from what the door said so far.
-    fn go_on_from(&self, verifying: Verifying, job: Job) -> Turn {
+    fn go_on_from(&self, verifying: Verifying, job: Job, nonce: NonceBytes) -> Turn {
         match verifying {
             Verifying::Ask(door) => {
                 let (actor, body) = (door.log.clone(), door.body.clone());
-                asking(actor, body, At::Verifying { door, job })
+                asking(actor, body, At::Verifying { door, job, nonce })
             }
             Verifying::Done(Verification::Refused(reason)) => done(of_caller(reason)),
             Verifying::Done(Verification::Unavailable) => done(unavailable()),
-            Verifying::Done(Verification::Verified(caller)) => self.verified(*caller, job),
+            Verifying::Done(Verification::Verified(caller)) => self.known(*caller, job, nonce),
+        }
+    }
+
+    /// Who is calling is verified. A person whose tenant's log holds no identity record of them has it made now, the
+    /// first time the door verifies them there, before anything they asked goes on, so whatever their move starts
+    /// finds who it acts for (S-AUTH-01). The standing that verifying read anyway says whether it is held, so a person
+    /// who has one costs no ask of it. A new app is the exception: its maker's record goes with it as their first
+    /// write, after it, as its first owner does, so a maker the log refuses has made nothing (S-AUTH-02).
+    fn known(&self, caller: VerifiedCaller, job: Job, nonce: NonceBytes) -> Turn {
+        if !caller.lacks_identity_record() || matches!(job, Job::MakeApp { .. }) {
+            return self.verified(caller, job);
+        }
+        let key = platform_key(&[&nonce, field::USER.as_bytes()]);
+        let Some(ask) = self.door.identity_ask(&caller, key, &Nonce(nonce)) else {
+            return done(unavailable());
+        };
+        let caller = Box::new(caller);
+        asking(ask.log, ask.body, At::RecordingIdentity { caller, job })
+    }
+
+    /// The tenant's log made the caller's identity record, or holds it already: another request of theirs got there
+    /// first, and the log, which decides one at a time, made one (S-AUTH-01). Then what they asked goes on.
+    fn heard_identity(&self, reply: Option<PlatformReply>, caller: VerifiedCaller, job: Job) -> Turn {
+        match reply {
+            Some(
+                PlatformReply::Applied { .. }
+                | PlatformReply::Refused {
+                    reason: PlatformRefusal::AlreadyRecorded,
+                    ..
+                },
+            ) => self.verified(caller, job),
+            Some(PlatformReply::Refused { reason, .. }) => done(of_platform(&reason)),
+            Some(PlatformReply::Found { .. }) | None => done(unavailable()),
         }
     }
 
@@ -1826,7 +1892,8 @@ impl Api {
         let ended = ended.into();
         let reply = ended.reply();
         match *asked.at {
-            At::Verifying { door, job } => self.go_on_from(self.door.heard(door, reply), job),
+            At::Verifying { door, job, nonce } => self.go_on_from(self.door.heard(door, reply), job, nonce),
+            At::RecordingIdentity { caller, job } => self.heard_identity(platform_reply(reply), *caller, job),
             At::MakingTenant => Self::heard_tenant(platform_reply(reply), platform_head(reply).as_ref()),
             At::Claiming {
                 key,
@@ -1844,7 +1911,7 @@ impl Api {
                 key,
                 nonce,
             } => self.heard_owner(control_reply(reply), first, &caller, key, nonce),
-            At::RecordingIdentity { first } => done(first),
+            At::RecordingMaker { first } => done(first),
             At::AppToChange {
                 principal,
                 key,
@@ -1939,7 +2006,8 @@ impl Api {
     }
 
     /// What a status says may have moved, for an ask of [`NodeAsk::Change`]: it starts again, from who is asking, so it
-    /// goes on under no decision made before it waited. A status seals nothing, so it needs no nonce of its own.
+    /// goes on under no decision made before it waited. A status seals nothing, so it needs no nonce of its own: it is
+    /// the platform's alone, and the platform has no identity record to make.
     pub fn changed(&self, asked: Asking, now_ms: u64) -> Turn {
         if let At::Status(StatusAt::Change(waiting)) = asked.at.as_ref() {
             self.begin(&waiting.request, now_ms, &Nonce(NonceBytes::default()))
@@ -2006,8 +2074,8 @@ impl Api {
         }
     }
 
-    /// The app is made. Its maker's identity record goes with their first write, and once they have one this is
-    /// refused and costs nothing (S-AUTH-01). Whether that lands or not, the app is made.
+    /// The app is made. Its maker's identity record goes with it as their first write, if verifying found none
+    /// (S-AUTH-01). Whether that lands or not, the app is made, and the door makes the record on their next request.
     fn heard_app(
         reply: Option<PlatformReply>,
         head: Option<&HeadNamed>,
@@ -2042,8 +2110,9 @@ impl Api {
         Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &asked, at)
     }
 
-    /// The app has its first owner, so its maker's identity record is what is left of making it. A caller who hears
-    /// otherwise asks again under its key, which is one app and one owner however often it comes.
+    /// The app has its first owner, so its maker's identity record, if their tenant's log held none when they were
+    /// verified, is what is left of making it. A caller who hears otherwise asks again under its key, which is one app
+    /// and one owner however often it comes.
     fn heard_owner(
         &self,
         reply: Option<ControlReply>,
@@ -2057,9 +2126,12 @@ impl Api {
             Some(ControlReply::Refused { reason }) => return done(of_control(&reason)),
             Some(_) | None => return done(unavailable()),
         }
+        if !caller.lacks_identity_record() {
+            return done(first);
+        }
         let identity_key = platform_key(&[&key.to_be_bytes(), field::USER.as_bytes()]);
         match self.door.identity_ask(caller, identity_key, &Nonce(nonce)) {
-            Some(ask) => asking(ask.log, ask.body, At::RecordingIdentity { first }),
+            Some(ask) => asking(ask.log, ask.body, At::RecordingMaker { first }),
             None => done(first),
         }
     }
