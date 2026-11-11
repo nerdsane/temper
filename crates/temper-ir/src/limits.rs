@@ -158,19 +158,29 @@ pub const RECORD_ID: Limit<Bytes> = Limit::new(
 
 //@ verus! {
 
+/*~ verus! { ~*/
+
 //@ /// `RECORD_ID`, where a proof can read it.
 //@ pub open spec fn record_id_most() -> nat { 1024 }
 
+/*~
+/// `RECORD_ID`, where the core's proof can read it, as the encoding's proof reads it above.
+pub open spec fn record_id_most() -> nat { 1024 }
+~*/
+
 /// Does this many bytes fit `RECORD_ID`? A proof can't read a `Limit`'s value, so this says it in a form a
 /// proof can read, and `checks/48-typed-ids` holds the two to one number.
-pub const fn fits_a_record_id(length: usize) -> Option<usize>
+pub const fn fits_a_record_id(length: usize) -> Option<usize> /*~ named fits ~*/
 //@ ensures result is Some == (length <= record_id_most()),
+/*~ ensures fits is Some == (length <= record_id_most()), ~*/
 {
     match length {
         0x0..=0x400 => Some(length),
         _ => None,
     }
 }
+
+/*~ } ~*/
 
 //@ } // verus!
 
@@ -878,7 +888,7 @@ pub const PROOF_CHECKER_ROWS: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(6),
+    Count(7),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 

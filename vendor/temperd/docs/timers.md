@@ -19,11 +19,10 @@ The one rule most of this code protects: while an actor has a timer, the bucket 
 3. The commit, its file, the ownership check and the reply follow as for any run.
 4. The actor unloads. The entry stays.
 5. The elected scanner lists `wake/` every 60 s in key order and stops at the first key not due. Each due entry produces a wake, up to 1,000 first wakes a scan. A wake sent again for an entry already woken backs off from 60 s, doubling to 10 min, and it does not count toward that limit.
-6. The wake goes where a message for the actor would go: to this node if Execution holds the actor, or else by the route, or by a lookup of the owner record and its lease. The node it reaches looks again and hands it to Execution if the record names that node or nobody, and refuses it as moved if the record names another, which the wake follows. If the record moves between that look and Execution's load, the load is refused and the entry stays, so a later scan's wake finds the new owner. A node that admits nothing, because it has stopped or is shutting down, refuses it with the reason it would give a message, and the sender drops its route, so the next scan looks again. A wake has no reply and no budget, so a failure of any kind ends it, the entry stays, and a later scan sends another, after the scan's backoff. A wake that met a peer's waiting limit never left, so it owes no backoff, and the next scan sends it.
-7. A node loads the actor. At or after the deadline, the library runs the timer when the handler slot is free, with the row chosen by a query in the transaction.
-8. The handler succeeds, and its commit deletes the row. An entry no longer needed goes on that run's ticket and is deleted after the ticket's check passes.
+6. A node loads the actor. At or after the deadline, the library runs the timer when the handler slot is free, with the row chosen by a query in the transaction.
+7. The handler succeeds, and its commit deletes the row. An entry no longer needed goes on that run's ticket and is deleted after the ticket's check passes.
 
-Three library runs take the handler slot and run no author code. `Retry` follows a failed firing, spends a retry and moves the deadline by a backoff of 2 s doubling to 2 min, or marks the row as given up and leaves a row naming the timer, and the next run of it is the actor's `on_give_up`. `Reconcile` stores a new entry when the current one woke the actor early. `Cleanup` retires an entry that is not the current one. These three go ahead of messages and timers and take no turn. A due timer and a waiting message take turns.
+Three library runs take the handler slot and run no author code. `Retry` follows a failed firing, spends a retry and moves the deadline by a backoff of 2 s doubling to 2 min, or deletes the row and records nothing. `Reconcile` stores a new entry when the current one woke the actor early. `Cleanup` retires an entry that is not the current one. These three go ahead of messages and timers and take no turn. A due timer and a waiting message take turns.
 
 The scanner holds `wake/scanner.json`, renewed every 20 s and expiring after 60 s. Every node reads it every 20 s, and the first to find it expired wins with a conditional write. Two scanners at once send duplicate wakes, which do no harm.
 
@@ -43,7 +42,7 @@ A rolled-back run's entry goes at once, because no saved state names it. That in
 | --- | --- | --- |
 | `models/timer_firing.qnt` | Which timer runs next, and what does a failure or a crash leave in the table? One actor on one node, with no bucket. | 13 properties, 14 rule switches |
 | `models/timer_entries.qnt` | Does a restorable timer always have an entry while owners change? One actor, three nodes and a network that holds requests. | 5 properties, 9 rule switches |
-| `models/timer_scan.qnt` | Does a due timer eventually fire in every fair run, with its wake going where the owner record says or where a route remembers? One actor, two nodes, a wake that can be lost or meet a dead node, an old owner or a node stopped with its process up. | 1 temporal property, 5 rule switches |
+| `models/timer_scan.qnt` | Does a due timer eventually fire in every fair run? | 1 temporal property, 3 rule switches |
 
 Model 1 has three copies of the timer table: the open transaction, the local database and what a restart returns. A commit moves a change to the local database, and only a stored file survives a crash. So a firing can repeat after a crash, and `storedFiringNotRepeated` forbids a repeat only once the firing is stored, on one owner. All of Model 1's properties hold per state, so a model where nothing fires breaks none of them. Model 3 and storm recovery check that a due timer runs.
 
@@ -57,7 +56,7 @@ Measured on November 5 and 6, 2026, on the tree merged with main at `3619c01`. `
 | --- | --- |
 | Scenarios | 35 in Model 1 and 29 in Model 2 pass. |
 | TLC races | 6 scripts finished, distinct states in brackets: entry and file (15), old owner's late file (62), rollback and next entry (2,149), wake and new change (5,309), wake and open change (1,096), failure and next firing (306). Each of the 6 removals reports its violation. About 12 s each, in `check.sh`. |
-| Model 3 | Measured on November 8, on our copy, with the owner record, the wake, a route and a stopped node added. `timerFires` holds, 13,750 distinct states, finished. Removals: `SCANNER_NEVER_REPLACED` (14,326 states), `SCAN_FROM_NOW` (56,638), `DELETE_ENTRY_ON_WAKE` (4,918), `WAKE_STAYS_ON_SCANNER` (9,888), `STOPPED_TAKES_WAKE` (13,578). |
+| Model 3 | `timerFires` holds, 180 states, finished. Removals: `SCANNER_NEVER_REPLACED` (204 states), `SCAN_FROM_NOW` (622), `DELETE_ENTRY_ON_WAKE` (226). |
 | Whole model, small | Model 1: 364,301 states, finished, no violation. Model 2: 24,516,505 states, finished, no violation, 1712 s. Removals found at 1,073, 800,114 and 21,406 states. By hand, with `timers_tlc.py`. |
 | Whole model, medium | No violation in either. Model 1 stopped at 60 minutes with 26,742,192 states seen and 1,587,164 queued. Model 2 stopped at 90 minutes with 91,826,522 states seen and 46,802,582 queued. |
 | Unscripted search | 138 of 138 switch and seed pairs found a violation, across 23 switches and 6 seeds. The slowest took 102 s, for MESSAGES_FIRST. |
@@ -67,7 +66,6 @@ Measured on November 5 and 6, 2026, on the tree merged with main at `3619c01`. `
 | Model-based | 60 traces at 4,515 checkpoints for Model 1, and 60 at 2,392 for Model 2. All 4 and all 3 false states noticed. |
 | Trace validation | 24 journals with 1,040 facts through Model 1, and 24 with 1,200 through Model 2. All 7 and all 6 false journals rejected at the false fact. |
 | Storms | 120 seeds of 2,000 steps in `check.sh`, with 34 required paths, all reached. Soak: 5,000 seeds, 8,573,128 steps, 33,956 firings, audit clean, every timer on the 6 ordinary actors ended, 165 s on a release build. Recovery does not wait for the poison actor, whose activation hook fails for good. |
-| Storms over Messaging | Measured on November 8, on our copy. 400 seeds of 4,000 steps on three nodes or more with a router, with no step standing in for a wake: audit clean, every timer on the 6 ordinary actors and the one only a wake loads ended, 1,615 wakes reached Execution and 1,473 ended short of it, longest recovery 409 s of simulated time. A wake was told the actor had moved in 23 runs and a stopped node refused one in 63. One storm in four leaves stopped nodes up, and one in four starts with a route gone out of date. Those starts also run with no steps after them, on all 100 of their seeds. A soak of 5,000 seeds, by hand: no failure, 21,738 firings, longest recovery 699 s. These do not hold the exact list of probes the storms above do. With a stopped node's refusal taken out, the 50 seeds that start with a stopped owner all fail with no steps after them, and 2 of the 50 fail as full storms, since the rest of a storm mostly takes the route away. |
 | Real threads | A timer fires in a loaded actor with its entry stored before the reply and deleted afterwards. A timer set before a shutdown wakes its actor on the restarted node with no message. |
 | Real processes | 8 tests in the real-time lane and 11 measurements. See below. |
 
@@ -140,6 +138,17 @@ One actor took 32 messages at a time, with another actor beside it sending one a
 | 50 ms | Timer, entry covers it | 243 | 111 ms | 432 ms | 0 |
 | 50 ms | New entry each | 18.5 | 1,675 ms | 1,894 ms | 1 |
 | 50 ms | Due at once | 18.4 | 1,691 ms | 1,900 ms | 1 |
+
+**The four rows with no added latency were not reproduced on November 10, 2026.** The same test at the same commit, `ec92879`, run three times on each of two quiet machines, gave these ranges:
+
+| Kind of message, no added latency | Messages a second | Reply p50 | Reply p99 |
+| --- | --- | --- | --- |
+| No timer | 3,481 to 4,141 | 7.0 to 8.3 ms | 15.6 to 22.8 ms |
+| Timer, entry covers it | 2,672 to 2,764 | 10.2 to 10.6 ms | 24.7 to 26.4 ms |
+| New entry each | 980 to 1,157 | 26.2 to 31.1 ms | 43.0 to 48.8 ms |
+| Due at once | 676 to 797 | 38.3 to 43.8 ms | 55.4 to 68.6 ms |
+
+Every p99 is below the table's, by 6 to 24 ms. The rows with 20 ms and 50 ms of added latency came out within a few percent of the table on rate and p50. The code is the same commit, so the difference is the machine or its load on November 8, which was not recorded. These rows are limited by the machine's processors, and their p99 follows load closely. Read the table's first four rows as one run under unknown load. `docs/postgres.md`, "Reply times", has the runs.
 
 A change that needs a new entry runs at most one per PUT round trip, as decision 1 expected: 50 a second at 20 ms and 20 at 50 ms were the ceilings. Against a message with no timer it costs a factor of 13 to 14 at either latency. A timer the current entry covers costs little. The stall stays on its own actor: the actor beside it had a reply p50 of 44 ms against 45 ms beside a busy actor with no timer at 20 ms, and 104 ms against 106 ms at 50 ms. Its p99 reads higher beside the new-entry runs, 173 ms and 383 ms, and those runs have 50 samples, so that p99 is the slowest of them, which appears to be the actor's first load. The longest step on the core thread was 1 ms throughout.
 
@@ -238,7 +247,6 @@ The same person chose the bugs and wrote the tests, so these rates are not an es
 ## What the tests leave out
 
 - **Model-based exclusions:** an out-of-date hint, a timer handler's own writes in Model 1, an unload, a lost PUT while its sender lives, and any rollback except when a check comes next and passes. Time jumps only when nothing is in the network.
-- **Wakes over Messaging:** `models/messaging.qnt` and its journals and traces have no wake. Model 3 has one, in the abstract. The core's written tests, `storm_over_messaging`, four written schedules and the real-thread tests are what run a wake's real path.
 - **Journals cannot express:** a message-less run that finds nothing due because of a stale hint, a rollback's error ticket in Model 2, a handler's writes as they happen, a store with commits after its capture, a restore as anything but one step, retries and lost requests, and the scanner and wakes. Model 3 has no journal.
 - **Model 1:** no entries, no time bounds, a backoff of one tick, and no reconcile or cleanup in the turn rule. The audit's rule on turns and storm recovery cover those.
 
@@ -259,14 +267,9 @@ The same person chose the bugs and wrote the tests, so these rates are not an es
 
 - **Across machines:** a wake crosses nodes through the Router in the simulator, and across real processes over gRPC with mutual TLS on loopback in `timer_workload`. No run has crossed real machines.
 - **Placement:** a woken actor no node owns loads on the scanner's node. A node with no room refuses it, and the scanner reads leases and sends it to the node with the most room. It gets no wait for room and no time budget, and any ending other than a loaded actor drops the wake, so the next scan does the retrying. After a whole-cluster restart, 1,000 of 1,000 woken actors loaded on the scanner's node. A node with no Messaging still loads only on itself and drops a wake for an actor another node owns.
+- **A wake past a limit:** a wake past the limit on waiting sends to a peer, or on arrivals waiting for a lookup, is dropped like any other ending. A scan sends wakes in key order, so wakes that fill a limit on every scan can keep a later key out. Soak seed 4693 found this with a limit of 1 per peer: `account/43` never got a wake past the keys ahead of it. The router storm now keeps both limits at 64 or more, and the real limits are 10,000. The real limit on waiting sends does fill against a peer that has stopped keeping up, as measured above, and each actor still got its wake once the peer recovered. Nothing here shows that this holds in every case.
 - **A wake's end:** a wake ends at the claim or at a loaded actor, so a load that fails after its claim says nothing to the scanner. The next scan offers it again, after the backoff of 60 s doubling to 600 s.
-- **A scanner cut off from its peers:** an elected scanner that can reach the bucket and not the other nodes keeps its record, so no other node scans. While that lasts, a timer on an unloaded actor another node owns does not run, though that node is up and joined to the rest. In the simulator no such timer ran in 3 hours on 20 of 20 seeds. It runs within the backoff once the split ends. Nothing here tells a scanner to give up its record for this, and a wake looped back had the same limit.
-- **A stopped node stays up:** nothing here ends the process of a node that has stopped, and it rejoins only by a crash and a boot. `Event::Stopped` says so to whoever runs the node, and acting on it is theirs. A wake that reaches it is refused, and once its lease has run out a lookup lets another node take the actor.
-- **A drain whose process stays up:** a node shutting down refuses a wake and goes on renewing its lease while its process lives. So a timer on an unloaded actor whose record names it waits until the process exits, which is how a drain ends.
-- **A wake's share of a peer:** wakes stop at half of a peer's waiting limit, so that callers always have the other half. Past that a wake never leaves and the next scan sends it, a minute later. At the default of 10,000 no run has come near this. With the limit scaled down to 4, twelve due at once on one peer all ran within 12 minutes, on 100 of 100 seeds.
-- **Routes:** a wake adds to the scanner's route table, which has no size limit and no expiry, as a send does. A scanner comes to hold a route for every actor it has woken on another node. Not measured.
-- **What an arriving wake is trusted for:** a node checks that a wake's entry is a wake key naming its actor, and nothing about who sent it beyond the transport's certificate. A peer with a certificate can have a node delete an entry of that actor's other than its current one, which is less than a node's bucket credentials can do.
-- **Giving up:** a timer out of retries keeps its row, marked, until the actor has run `on_give_up`, and a row under `GAVE_UP_PREFIX` names it until the actor forgets it.
+- **Giving up:** a give-up deletes the row and records nothing. The plan says it logs.
 - **Audit:** its turn and mailbox rules read Execution's own view, so those two depend on the code they check.
 - **Real S3:** the bucket here is `MemoryBucket` or a loopback server around it. `crates/s3/tests/real_s3.rs` has not been run.
 - **Other scripts:** `storage_models.py` and `execution_models.py` start TLC with no watcher. They use `subprocess.run(timeout=...)`, which kills `quint` and leaves its Java children running. Their sizes finish within their limits, so this has not happened, but a timeout or a killed caller would leave Java running.

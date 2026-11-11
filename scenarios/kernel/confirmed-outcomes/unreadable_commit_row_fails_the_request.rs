@@ -6,11 +6,15 @@
 //! never absent, and a move is failed and never committed. Here the row goes bad where a row can: one byte of it
 //! changes on the holder's disk, and it no longer says a version of the log's schema. The bucket's copy is whole,
 //! so the node that takes over reads the row and answers. When that node's own copy goes bad, it fails the same
-//! way, on a row it restored.
+//! way, on a row it restored. The failure is the store's, and says so.
+//!
+//! This run stays clear of the seed's faults: the pinned runtime keeps none of its facts on a disk gone bad, and a
+//! stored file with a row its owner never committed ends a run as a harness's audit failure. What a restore does
+//! under the seed's faults is `replay_folds_under_the_seeds_faults`.
 use super::truth::{Caller, Run, note, number_of, read, said_of_read, scripted, write};
 use crate::Ending;
 use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_VERSION, log_key};
-use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
+use temper_kernel::outcome::{FailureCode, ReadOutcome, WriteOutcome};
 use temper_sim::{Failure, FaultKind, NodeView, Options, Step};
 
 const ORDER: &str = "damaged";
@@ -29,14 +33,26 @@ const NOTE_THAT_FILLS_THE_CACHE: usize = 300 * 1024;
 
 fn stays_failed(run: &mut Run<Caller>, node: u64, value: i128) -> Result<(), Failure> {
     let outcome = run.read(node, ORDER, &read(ORDER))?;
-    if !matches!(outcome, Some(ReadOutcome::Failed { .. })) {
+    if !matches!(
+        outcome,
+        Some(ReadOutcome::Failed {
+            code: FailureCode::Store,
+            ..
+        })
+    ) {
         return run.fail(format!(
             "on node {node} a read of a log with a bad row was told {}",
             said_of_read(&outcome)
         ));
     }
     let outcome = run.write(node, ORDER, &write("Close", ORDER, value))?;
-    if !matches!(outcome, Some(WriteOutcome::Failed { .. })) {
+    if !matches!(
+        outcome,
+        Some(WriteOutcome::Failed {
+            code: FailureCode::Store,
+            ..
+        })
+    ) {
         return run.fail(format!(
             "on node {node} a move on a log with a bad row was told {outcome:?}"
         ));

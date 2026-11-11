@@ -52,17 +52,9 @@ impl Ownership {
                     Pending::LeaseRead,
                 );
             }
-            (p, r) => {
+            _ => {
                 self.hit(P::StartupProbeFailed);
-                // A 409 does what a conflict does, here too in what the stop says.
-                let told = if matches!(r, Response::Contended) {
-                    Response::Conflict
-                } else {
-                    r
-                };
-                self.stop(format!(
-                    "S3 startup conditional-write probe failed: {p:?} was told {told:?}"
-                ));
+                self.stop("S3 startup conditional-write probe failed");
             }
         }
     }

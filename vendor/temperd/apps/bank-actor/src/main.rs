@@ -23,7 +23,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 use temperd::{
-    Bucket, Call, CallError, Delivery, Message, MessagingOptions, System, TLS_NAME, TimerScan, Tls,
+    Bucket, Call, CallError, Delivery, Message, MessagingOptions, StoreChoice, System, TLS_NAME,
+    TimerScan, Tls, open_store,
 };
 use tokio::runtime::Handle;
 
@@ -296,6 +297,11 @@ fn port(flags: &Flags, name: &str) -> Result<u16> {
 }
 
 fn node(flags: &Flags) -> Result {
+    let choice = StoreChoice::from_flags(
+        flags.named.get("store").map(String::as_str),
+        flags.named.get("postgres-url").map(String::as_str),
+        flags.named.get("postgres-commit").map(String::as_str),
+    )?;
     let id = flags.number("node")?;
     let sabotage = Sabotage::parse(&flags.text("sabotage").unwrap_or_else(|_| "none".to_owned()))?;
 
@@ -325,22 +331,25 @@ fn node(flags: &Flags) -> Result {
         .map_err(|e| e.to_string())?
         .to_string();
 
-    let env = |name: &str| std::env::var(name).map_err(|_| format!("{name} is not set"));
-    let s3 = S3Config::new()
-        .region(Region::new(env("AWS_REGION")?))
-        .credentials_provider(Credentials::new(
-            env("AWS_ACCESS_KEY_ID")?,
-            env("AWS_SECRET_ACCESS_KEY")?,
-            None,
-            None,
-            "environment",
-        ));
-    let endpoint = flags.named.get("s3-endpoint").map(String::as_str);
-    let bucket = Bucket::new(s3, flags.text("bucket")?, endpoint);
+    let store = open_store(&choice, || {
+        let env = |name: &str| std::env::var(name).map_err(|_| format!("{name} is not set"));
+        let s3 = S3Config::new()
+            .region(Region::new(env("AWS_REGION")?))
+            .credentials_provider(Credentials::new(
+                env("AWS_ACCESS_KEY_ID")?,
+                env("AWS_SECRET_ACCESS_KEY")?,
+                None,
+                None,
+                "environment",
+            ));
+        let endpoint = flags.named.get("s3-endpoint").map(String::as_str);
+        let bucket = Bucket::new(s3, flags.text("bucket")?, endpoint);
+        Ok(Arc::new(bucket))
+    })?;
 
     let system = System::builder()
         .node(id)
-        .bucket(bucket)
+        .bucket(store)
         .messaging(MessagingOptions::new(listener, tls))
         .data_dir(flags.text("root")?)
         .idle_after(idle)

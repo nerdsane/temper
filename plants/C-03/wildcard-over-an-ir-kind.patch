@@ -2,10 +2,9 @@ check: 45-app-input
 why: C-03: a `_ =>` arm over the IR's follow-on kinds, so a new closed kind that gives a grant passes this match unnoticed and the loader never asks whether it raises anyone.
 
 diff --git a/crates/temper-check/src/loader_checks/raising.rs b/crates/temper-check/src/loader_checks/raising.rs
-index 1fa660089..748545dc5 100644
 --- a/crates/temper-check/src/loader_checks/raising.rs
 +++ b/crates/temper-check/src/loader_checks/raising.rs
-@@ -118,13 +118,7 @@ fn lacks(app: &App, who: &Who, change: &GrantChange) -> Option<Option<Power>> {
+@@ -118,16 +118,7 @@
  fn grants_of(action: &Action) -> impl Iterator<Item = &GrantChange> {
      action.follow_ons.iter().filter_map(|one| match one {
          FollowOn::Grant(change) => Some(&**change),
@@ -15,7 +14,10 @@ index 1fa660089..748545dc5 100644
 -        | FollowOn::ArmTimer { .. }
 -        | FollowOn::CancelTimer { .. }
 -        | FollowOn::OutsideCall { .. }
--        | FollowOn::ModuleCall { .. } => None,
+-        | FollowOn::ModuleCall { .. }
+-        | FollowOn::Make { .. }
+-        | FollowOn::WhenLeft { .. }
+-        | FollowOn::WhenHolds { .. } => None,
 +        _ => None,
      })
  }

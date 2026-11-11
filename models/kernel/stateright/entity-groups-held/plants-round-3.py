@@ -8,8 +8,14 @@ defect: it changes the size, or adds what a finding asks for, to show what the m
 SIZES = ["--size=default", "--size=small", "--size=long"]
 M = "src/model.rs"
 
+# OPEN_GUARD, SPAWN_EXISTING_GUARD and LAND re-anchored (models-round4) onto the text EG3-3 and EG3-5 wrote; each plant on them
+# makes the same wrong change it did. The size plants and the send plant that anchor on PARTS and SEND_ANY no longer apply:
+# the model's size now has the part y and its steps the send to any id, so `a-claim-its-own-actor-holds-is-granted-again` and
+# `a-message-to-an-absent-id-makes-it` alone are those plants now.
 OPEN_GUARD = """                if Self::exists(s, &record) {
-                    return None;
+                    // EG3-3: a create onto an existing id is a step, refused as a typed conflict, and writes nothing.
+                    next.refused_a_held_id = true;
+                    return Some(next);
                 }
                 let actor = self.door(&record);
                 next.opened.push(record.1.clone());"""
@@ -19,7 +25,9 @@ SPAWN_PARENT_GUARD = """                if !Self::exists(s, &parent_record) {
                 }"""
 
 SPAWN_EXISTING_GUARD = """                if s.logs.get(&actor).is_some_and(|log| log.iter().any(|held| held.record == record)) {
-                    return None;
+                    // EG3-3: a spawn onto an existing id is a step, refused as a typed conflict, and writes nothing.
+                    next.refused_a_held_id = true;
+                    return Some(next);
                 }"""
 
 SPAWN_COMMIT = "                next.logs.entry(actor).or_default().push(Held { record, moves: 0, value: Some(value) });"
@@ -37,7 +45,12 @@ SENT_TO = """        if self.has("a_send_goes_to_the_groups_actor") {
             self.door(record)"""
 
 LAND = """                if !Self::moved(&mut next, &actor, &record) {
-                    next.missed = true;
+                    // EG3-5: a message to an id nobody made is refused as not found where it lands, as a request is.
+                    if Self::exists(s, &record) {
+                        next.missed = true;
+                    } else {
+                        next.message_refused_not_found = true;
+                    }
                 }
                 next.turns = s.turns;"""
 

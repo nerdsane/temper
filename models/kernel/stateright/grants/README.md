@@ -8,6 +8,8 @@ An app's grants and owners, as entries of its control actor's log: who may give 
 
 Nine callers: two people who can become owners and a member, an agent acting for the first owner, a timer armed by that owner, the app's approver, a guest with only a link, the app, and the platform. Each move is one entry, which lands or is lost, and a node reads the log and decides under the position it heard. A decision a caller asks for is an entry too, answered by a person's move or by the approver's journaled answer.
 
+The agent holds the first owner's grants at the door (decision 134), so while that person owns the app it makes every move they may, changing the owners and giving and taking the role included (Sesh, decision 164 (d), "Everything an owner can"), and the properties count its move as the owner's. It answers no decision: an approval is a person's own (S-POLICY-05). The timer makes no owner's move.
+
 `door` (`Grants::refuses`) is under test. `props.rs` walks the log one entry at a time and judges each on `fold` of what came before it. `fold` is shared with the door, so a mistake in what an entry means is on both sides, and it's kept to a line per entry so it can be read against SPEC.
 
 The door and the nodes are searched apart: `default` and `two-versions` have no nodes and every caller, and `lost-tail`, `adoption` and `lease` have one simple change and nodes. Together the search of 16 million states stopped at 120 s, and it would say nothing more, since no rule here reads both.
