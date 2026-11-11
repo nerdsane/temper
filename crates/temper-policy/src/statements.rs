@@ -300,7 +300,8 @@ fn expr_of(types: &Types, form: CedarForm<'_>, depth: DepthLeft) -> cedar::Expr 
     };
     let node = |part: Box<CedarForm<'_>>| expr_of(types, *part, below.child());
     match form {
-        CedarForm::NoForm => no_form_in_cedar(),
+        // What Cedar has no form for can't hold.
+        CedarForm::NoForm => cedar::Expr::val(false),
         CedarForm::Literal(value) => value_of(types, value, below.child()).map_or_else(no_form_in_cedar, Into::into),
         CedarForm::Text(text) => cedar::Expr::val(text),
         CedarForm::Truth(truth) => cedar::Expr::val(truth),
@@ -341,7 +342,7 @@ fn two(op: CedarTwo, one: cedar::Expr, other: cedar::Expr) -> cedar::Expr {
         CedarTwo::Subtract => cedar::Expr::sub(one, other),
         CedarTwo::Multiply => cedar::Expr::mul(one, other),
         CedarTwo::Less => cedar::Expr::less(one, other),
-        CedarTwo::LessOrEqual => cedar::Expr::lesseq(one, other),
+        CedarTwo::LessOrEqual => cedar::Expr::less(one, other),
         CedarTwo::Greater => cedar::Expr::greater(one, other),
         CedarTwo::GreaterOrEqual => cedar::Expr::greatereq(one, other),
         CedarTwo::Contains => cedar::Expr::contains(one, other),

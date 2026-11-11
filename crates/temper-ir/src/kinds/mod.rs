@@ -314,7 +314,7 @@ impl App {
         for action in /*~ it: ~*/ self.actions.iter()
         /*~ invariant found matches Some(action) ==> self.declares(*name, *action), ~*/
         {
-            if found.is_none() && action.name.same(name) {
+            if found.is_none() && action.name.as_str().eq_ignore_ascii_case(name.as_str()) {
                 found = Some(action);
                 /*~ proof { assert(self.actions@[it.index@ as int] == *action); } ~*/
             }

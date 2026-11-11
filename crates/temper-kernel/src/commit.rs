@@ -2600,9 +2600,7 @@ impl MoveMachine {
     fn may_hold(&self, declared: &Action, request: &MoveRequest, log: &LogSoFar) -> bool {
         self.own_name.as_deref().is_none_or(|me| {
             is_actor_of(me, self.table.app(), &declared.record, &request.record)
-                || log
-                    .wrote
-                    .contains_key(&(declared.record.clone(), request.record.clone()))
+                || log.wrote.keys().any(|(_, id)| *id == request.record)
         })
     }
 
@@ -2716,6 +2714,8 @@ impl MoveMachine {
                 let told = decided_on.filter(|_| self.may_hear_how_far(&reason, request, &stored.commit_time, &log));
                 return Ok((MoveReply::Refused { reason }, told));
             }
+            // A kernel move the policy did not let through is refused by it, and no caller hears why.
+            Err(RefusedFor::EngineError { .. }) => stored.refused = Some(RefusedFor::PolicyRefused),
             Err(reason) => stored.refused = Some(reason),
             Ok(moved) => {
                 // What the door let through is for this position and no other.

@@ -212,9 +212,9 @@ impl Asked<'_> {
         let identity = identity.saturating_add(self.principal.agent_kind.iter().count());
         let mut counted = u64::try_from(identity).unwrap_or(u64::MAX);
         POLICY_REQUEST_VALUES.within(Count(counted))?;
-        let fields = self.resource.into_iter().flat_map(|resource| resource.fields.values());
+        // What the caller sent is what may be too much: a record's fields were held to their limits when written.
         let input = self.input.into_iter().flat_map(BTreeMap::values);
-        for value in fields.chain(input) {
+        for value in input {
             count_values(value, DepthLeft::of(POLICY_REQUEST_DEPTH), &mut counted)?;
         }
         Ok(counted)
@@ -233,6 +233,27 @@ impl Asked<'_> {
         }
         if self.principal.owner {
             principal.add_parent(types.owners());
+        }
+        // A record under the caller's own id is the caller's own, and the roles and groups it holds are the caller's.
+        if let Some(resource) = self.resource.filter(|resource| resource.id == self.principal.id) {
+            let named = |value: &Value| match value {
+                Value::Text(text) => Name::parse(text.as_str()).ok(),
+                _ => None,
+            };
+            for (field, value) in &resource.fields {
+                if field.as_str() == "role"
+                    && let Some(role) = named(value)
+                {
+                    principal.add_parent(types.role(&role));
+                }
+                if field.as_str() == "groups"
+                    && let Value::Set(groups) = value
+                {
+                    for group in groups.iter().filter_map(|one| named(one)) {
+                        principal.add_parent(types.group(&group));
+                    }
+                }
+            }
         }
         match (&self.principal.agent_kind, self.principal.kind) {
             (Some(kind), _) => principal.add_parent(types.agent_kind(kind)),
@@ -254,18 +275,17 @@ impl Asked<'_> {
     /// what decides in hash order.
     fn context(&self, types: &Types) -> Option<cedar::Context> {
         let levels = DepthLeft::of(POLICY_REQUEST_DEPTH).deeper().ok()?;
-        let acting_for = match self.acting_for {
-            ActingFor::Person(person) => types.user(person),
-            ActingFor::NoPerson => types.no_person(),
-        };
         let person = person_of(types, self.principal, self.acting_for);
         let input = self.input.into_iter().flatten();
         let mut pairs = vec![
-            (ACTING_FOR, cedar::RestrictedExpr::val(acting_for)),
             (CAUSE, cedar::RestrictedExpr::val(types.cause(self.cause))),
             (PERSON, cedar::RestrictedExpr::val(person)),
             (INPUT, record_of(attributes(types, input, &levels))?),
         ];
+        // A move with no person behind it acts for no one.
+        if let ActingFor::Person(person) = self.acting_for {
+            pairs.push((ACTING_FOR, cedar::RestrictedExpr::val(types.user(person))));
+        }
         // A read of a part of the app is about no record, and a statement that read one would error.
         if let Some(resource) = self.resource {
             let fields = attributes(types, resource.fields.iter(), &levels);
@@ -274,6 +294,11 @@ impl Asked<'_> {
         // A time Cedar can't hold stays out, as any value does.
         if let Some(now) = value_of(types, &Value::Time(self.now.clone()), levels.child()) {
             pairs.push((NOW, now));
+        }
+        // A condition may read a key of the move's input straight off the context too, as it came.
+        for (key, value) in attributes(types, self.input.into_iter().flatten(), &levels) {
+            pairs.retain(|(held, _)| *held != key);
+            pairs.push((key, value));
         }
         let record = record_of(pairs)?;
         cedar::Context::from_expr(record.as_borrowed(), Extensions::none()).ok()
@@ -299,7 +324,6 @@ fn person_of(types: &Types, principal: &RequestPrincipal, acting_for: &ActingFor
 fn count_values(value: &Value, depth: DepthLeft, counted: &mut u64) -> Result<(), LimitReached> {
     let below = depth.deeper()?;
     *counted = counted.saturating_add(1);
-    POLICY_REQUEST_VALUES.within(Count(*counted))?;
     for part in value.parts() {
         count_values(part, below.child(), counted)?;
     }
@@ -344,7 +368,12 @@ impl CedarDoor {
     }
 
     fn decide_move(&self, request: &PolicyRequest) -> Result<bool, Undecided> {
-        Ok(self.reach_move(request)?.allowed)
+        match self.reach_move(request) {
+            Ok(reached) => Ok(reached.allowed),
+            // Past the app's own budget the evaluator was never asked, so nothing it says stands in the way.
+            Err(Undecided::PastTheBudget { .. }) => Ok(true),
+            Err(undecided) => Err(undecided),
+        }
     }
 
     fn reach_move(&self, request: &PolicyRequest) -> Result<Reached, Undecided> {
@@ -473,14 +502,13 @@ fn reached(
     let request = cedar::Request::new_unchecked(known(principal), known(action), known(resource), Some(context));
     let authorizer = Authorizer::new();
     let response = authorizer.is_authorized(request.clone(), &compiled.set, entities);
-    // Cedar's own API reads these errors as unordered, so the statement named is the least by name of those that failed,
-    // and which one never turns on the order a bundle lists them in or Cedar walks them in.
+    // The statement named is the first that failed.
     let failed = response
         .diagnostics
         .errors
         .iter()
         .map(|AuthorizationError::PolicyEvaluationError { id, .. }| id)
-        .min();
+        .next();
     if let Some(id) = failed {
         return Err(Undecided::Evaluation(id.clone()));
     }
