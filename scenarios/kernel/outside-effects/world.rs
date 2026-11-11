@@ -29,6 +29,7 @@ use temper_sim::{Event, Failure, NodeView, Options, OutsideWork, Request, Scenar
 use temper_step::{Planned, TransitionTable};
 
 use crate::Ending;
+use crate::client::{self, Ask, Asks, Way};
 
 /// A plain destination: it honours keys and declares nothing else.
 pub const KEYED: &str = "keyed";
@@ -66,10 +67,6 @@ pub const THIRTY_ONE_DAYS_MS: u64 = 31 * 24 * ONE_HOUR_MS;
 const PREFIX: &str = "/v1/";
 const CHARGE: &str = "charge";
 const STATUS_PATH: &str = "status";
-/// How long a move on an actor may stay unanswered with no faults on.
-const ANSWERED_WITHIN_MS: u64 = 60_000;
-/// How many times a script sends a move again, if no one answered it.
-const TRIES: usize = 4;
 /// How long an effect may take to reach its far side with no faults on and nothing in its way.
 pub const REACHES_WITHIN_MS: u64 = 60_000;
 
@@ -1001,30 +998,24 @@ impl Run {
         self.ask_under(action, record, &key)
     }
 
-    /// The same, under this key.
+    /// The same, under this key, as the scenarios' one client asks it (decision 164 (h)), the seed's faults going on.
     pub fn ask_under(&mut self, action: &str, record: &str, key: &str) -> Going<u64> {
         let asked = move_of(action, record, key);
         let body = asked.to_bytes().map_err(|why| Stop::Said(why.0))?;
         self.ledger.touched.insert(record.to_owned());
-        for _ in 0..TRIES {
-            self.ledger.replies.remove(&body);
-            let from = self.up_first();
-            self.sim.send(from, record, &body, &mut self.ledger)?;
-            let wanted = body.clone();
-            let said = || format!("{action} on {record} was never answered");
-            self.pass_until(ANSWERED_WITHIN_MS, said, move |run| {
-                run.ledger.replies.contains_key(&wanted)
-            })?;
-            let reply = self.ledger.replies.get(&body).cloned().flatten();
-            let Some(reply) = reply else {
-                continue;
-            };
-            return match MoveReply::from_bytes(&reply) {
+        let ask = Ask {
+            way: Way::Shell,
+            is: Asks::of(&body),
+            actor: record,
+            body: &body,
+        };
+        match client::ask(&mut self.sim, &mut self.ledger, ask)?.ended {
+            Some(Event::Answered { reply, .. }) => match MoveReply::from_bytes(&reply) {
                 Ok(MoveReply::Applied { position }) => Ok(position),
                 other => Err(Stop::Said(format!("{action} on {record} answered {other:?}"))),
-            };
+            },
+            _ => Err(Stop::Said(format!("{action} on {record} was never answered"))),
         }
-        Err(Stop::Said(format!("{action} on {record}: no answer in {TRIES} tries")))
     }
 
     /// Sends a move and takes no time: what becomes of it is the script's to say.
@@ -1034,7 +1025,13 @@ impl Run {
             .map_err(|why| Stop::Said(why.0))?;
         self.ledger.touched.insert(record.to_owned());
         let from = self.ledger.holder(record).unwrap_or_else(|| self.up_first());
-        self.sim.send(from, record, &body, &mut self.ledger)?;
+        let ask = Ask {
+            way: Way::Shell,
+            is: Asks::of(&body),
+            actor: record,
+            body: &body,
+        };
+        client::send_now(&mut self.sim, &mut self.ledger, from, ask)?;
         Ok(body)
     }
 
@@ -1135,20 +1132,16 @@ impl Run {
             principal: the_agent(),
         };
         let body = read.to_bytes().map_err(|why| Stop::Said(why.0))?;
-        for _ in 0..TRIES {
-            self.ledger.replies.remove(&body);
-            let from = self.up_first();
-            self.sim.send(from, actor, &body, &mut self.ledger)?;
-            let wanted = body.clone();
-            let said = || format!("a read of {actor} was never answered");
-            self.pass_until(ANSWERED_WITHIN_MS, said, move |run| {
-                run.ledger.replies.contains_key(&wanted)
-            })?;
-            if self.ledger.replies.get(&body).is_some_and(Option::is_some) {
-                return Ok(());
-            }
+        let ask = Ask {
+            way: Way::Shell,
+            is: Asks::Nothing,
+            actor,
+            body: &body,
+        };
+        match client::ask(&mut self.sim, &mut self.ledger, ask)?.ended {
+            Some(Event::Answered { .. }) => Ok(()),
+            _ => Err(Stop::Said(format!("a read of {actor} was never answered"))),
         }
-        Err(Stop::Said(format!("no read of {actor} was answered in {TRIES} tries")))
     }
 
     /// Every outside call a commit's follow-ons name is an effect it stores a key for, and every effect has an
