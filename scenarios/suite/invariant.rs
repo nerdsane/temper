@@ -5,14 +5,17 @@
     dead_code,
     reason = "what an observer sees, for the suite's invariants that come next (run/unit-notes/new-dst-design.md)"
 )]
+use crate::client::{Asks, To};
 use temper_ir::kinds::App;
 use temper_kernel::commit::CommitRecord;
 use temper_kernel::log::{LOG_PREFIX, log_key};
-use crate::client::{Asks, To};
 use temper_sim::{Event, Request, StoredFile, World};
 
 /// A SPEC promise, by its id.
 pub type SpecId = &'static str;
+
+/// A node's log of one actor as it serves it: each row's key, and the commit the row holds.
+pub type ServedLog = Vec<(Vec<u8>, CommitRecord)>;
 
 /// What an invariant found broken, and which one found it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,7 +145,7 @@ impl<'a> Observed<'a> {
 
     /// This node's log of this actor as it serves it, each row by the key it is under and the commit it holds: `None`
     /// if the node holds no such log now.
-    pub fn served_log(&self, node: u64, actor: &str) -> Result<Option<Vec<(Vec<u8>, CommitRecord)>>, String> {
+    pub fn served_log(&self, node: u64, actor: &str) -> Result<Option<ServedLog>, String> {
         let nodes = self.world.nodes();
         let Some(view) = nodes.iter().find(|view| view.id() == node) else {
             return Ok(None);

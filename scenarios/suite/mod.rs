@@ -3,8 +3,8 @@
 use crate::Entry;
 
 pub mod apps;
-pub mod invariant;
 mod inv_one_log;
+pub mod invariant;
 pub mod storm;
 
 pub const SCENARIOS: &[Entry] = &[Entry {

@@ -1,11 +1,11 @@
-//! The storm runner, after temperd's own DST storms (vendor/temperd/crates/dst/src/scenarios/swarm.rs). A seed draws its
-//! run: how many nodes, which apps are loaded, the mix of steps and how many there are. Each step is one draw: a
+//! The storm runner, after temperd's own DST storms (vendor/temperd/crates/dst/src/scenarios/swarm.rs). A seed draws
+//! its run: how many nodes, which apps are loaded, the mix of steps and how many there are. Each step is one draw: a
 //! caller's request through the one client (crates/temper-scenarios/src/client.rs) at a node's real door, or a step of
 //! the seed's own schedule, which draws the faults of the simulator's fault model by its weights. Every invariant
 //! (`invariant::every`) is checked after every transition of the run, whatever took it.
 #![expect(
     dead_code,
-    reason = "the storm's calls for the suite's files that come next (run/unit-notes/new-dst-design.md): quiet.rs, schedules.rs"
+    reason = "the storm's calls for quiet.rs and schedules.rs, which come next (run/unit-notes/new-dst-design.md)"
 )]
 use temper_ir::kinds::App;
 use temper_kernel::served::ServedMachine;
@@ -98,9 +98,10 @@ impl Scenario for Judge {
     fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
         let seen = Observed::of(world, (&self.heard, self.asking.as_ref()), &self.actors, &self.apps);
         for invariant in &self.invariants {
+            let covers = invariant.covers().join(", ");
             invariant
                 .check(&seen)
-                .map_err(|broken| format!("{} ({}) broke: {}", broken.invariant, invariant.covers().join(", "), broken.what))?;
+                .map_err(|broken| format!("{} ({covers}) broke: {}", broken.invariant, broken.what))?;
         }
         Ok(())
     }

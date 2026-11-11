@@ -33,7 +33,11 @@ pub fn counter() -> Result<Loaded, String> {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
     let admitted = load(&files, &ceilings).map_err(|why| format!("the one loader refused the counter: {why:?}"))?;
-    let hash: String = sha256(COUNTER.as_bytes()).0.iter().map(|byte| format!("{byte:02x}")).collect();
+    let hash: String = sha256(COUNTER.as_bytes())
+        .0
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     let serving = Serving {
         bundle: hash.clone(),
         control_position: 0,

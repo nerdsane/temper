@@ -18,7 +18,7 @@ impl Invariant for OneOrderedLog {
         };
         for node in seen.nodes() {
             for actor in seen.actors() {
-                let Some(log) = seen.served_log(node, actor).map_err(&broken)? else {
+                let Some(log) = seen.served_log(node, actor).map_err(broken)? else {
                     continue;
                 };
                 for (at, (key, commit)) in log.iter().enumerate() {
