@@ -3304,11 +3304,11 @@ impl<M: MakesMachine> Sim<M> {
                 self.read_fail_polls.clear();
                 for node in &up {
                     let polls = self.cluster.executor_steps(*node).into_iter();
-                    let work = polls.filter_map(|step| match step {
+                    let mut work = polls.filter_map(|step| match step {
                         Step::Poll(_, work) => Some(work),
                         _ => None,
                     });
-                    if let Some(work) = work.last() {
+                    if let Some(work) = work.next_back() {
                         self.read_fail_polls.insert(*node, work);
                     }
                 }
