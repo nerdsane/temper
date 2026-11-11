@@ -615,12 +615,13 @@ fn judge_heard(seen: &Observed<'_>, bundles: &[Bundle], heard: &Heard) -> Result
         return Ok(());
     };
     let at = || format!("{} answered by node {node}", heard.actor);
-    let served = seen.app_served(&heard.actor);
-    let Some(bundle) = bundles.iter().find(|bundle| Some(&bundle.app) == served) else {
-        return Err(format!(
-            "{}: the client asked a move of an app no table here holds",
-            at()
-        ));
+    // At a place the storm serves no app, no bundle's policy decides; anything that committed there is judged by its
+    // log, by the bundle its commit names.
+    let Some(served) = seen.app_served(&heard.actor) else {
+        return Ok(());
+    };
+    let Some(bundle) = bundles.iter().find(|bundle| bundle.app == *served) else {
+        return Err(format!("{}: the client asked a move of an app no table here holds", at()));
     };
     let table = bundle.table;
     let who = request.principal.kind();
