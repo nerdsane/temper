@@ -219,7 +219,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         name: "a_given_id_in_the_minted_form_is_refused",
         entry: "S-COMMIT-04, S-IR-05, decision 191 (p)",
-        says: "a caller's or sender's id in the form the kernel mints is refused, so a minted id names no record but its make's",
+        says: "a caller's id in the form the kernel mints is refused, so a minted id names no record but its make's (a sender gives only its own id)",
         breaks: &["a_minted_make_is_never_turned_back"],
         size: "minted",
     },

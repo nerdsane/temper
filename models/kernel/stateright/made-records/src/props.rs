@@ -2,7 +2,7 @@
 //! journals.
 
 use crate::model::*;
-use stateright::{Model, Property};
+use stateright::Property;
 
 /// No receiver's log holds a key twice: each make is decided once, however many copies came.
 fn each_key_is_decided_once(_: &MadeRecords, s: &State) -> bool {
