@@ -165,7 +165,8 @@ pub struct State {
 }
 
 /// An app as UniKon installs it: its maker deploys the first bundle, and its control plane, as the platform, gives the maker
-/// the role the bundle's policy calls owner (decision 191 (p), with the grant route the lead recommends to Sesh).
+/// the role the bundle's policy calls owner, which that bundle's own statements permit it (the grant route the lead recommends
+/// to Sesh; S-POLICY-09's built-ins don't give the platform grants).
 pub const INSTALL: [Entry; 2] = [Entry::Deploy { by: Who::Maker, content: 1 }, Entry::GiveRole { by: Who::Platform, to: Who::Maker, role: Role::Owner }];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -259,9 +260,10 @@ fn apply(held: &mut Authority, log: &[Entry], entry: Entry) {
 }
 
 // What each version's bundle says, one statement to an arm, to be read against SPEC. Content 0 is no bundle, so no statement.
-// Content 1 is as UniKon's ports say it: the role owner may make every change (`HasRole("owner")`). Content 2 says much: the
-// role editor may make every change, anyone may deploy, and anyone may answer an approval it may make; the role
-// owner may do nothing, and the platform may not take the editor role.
+// Content 1 is as UniKon's ports say it: the role owner may make every change (`HasRole("owner")`), and the platform, as
+// UniKon's control plane calls, may give and take roles, which is how the maker comes to hold owner at the install. Content 2
+// says much: the role editor may make every change, anyone may deploy, and anyone may answer an approval it may make; the role
+// owner may do nothing, the platform nothing, and no one may take the editor role.
 
 pub fn a_role_may(content: u8, role: Role, _change: Change) -> bool {
     matches!((content, role), (1, Role::Owner) | (2, Role::Editor))
@@ -276,14 +278,19 @@ pub fn anyone_may_answer(content: u8) -> bool {
     content == 2
 }
 
-pub fn forbids(content: u8, who: Who, change: Change) -> bool {
-    content == 2 && who == Who::Platform && change == Change::Take(Role::Editor)
+pub fn the_platform_may(content: u8, change: Change) -> bool {
+    content == 1 && matches!(change, Change::Give(_) | Change::Take(_))
+}
+
+pub fn forbids(content: u8, _who: Who, change: Change) -> bool {
+    content == 2 && change == Change::Take(Role::Editor)
 }
 
 /// The library's built-in statements, under every app's own (S-POLICY-09). They name no role an app declares (decision 191
-/// (p), A2): the platform gives and takes any role, and nothing else here.
-pub fn built_in_may(who: Who, change: Change) -> bool {
-    who == Who::Platform && matches!(change, Change::Give(_) | Change::Take(_))
+/// (p), A2), and permit the platform to delete an app, hold it, read its status and write its vault keys, none of which is a
+/// change here. So here they permit nothing; giving and taking a role is the app's own statements' to permit.
+pub fn built_in_may(_who: Who, _change: Change) -> bool {
+    false
 }
 
 /// Whether the version served where `held` stands permits this caller this change: an app's forbid first, then the
@@ -294,6 +301,7 @@ pub fn permitted(held: &Authority, who: Who, change: Change, forbids_count: bool
     }
     let person = who.holds_the_grants_of();
     built_in_may(who, change)
+        || (who == Who::Platform && the_platform_may(held.content, change))
         || anyone_may(held.content, change)
         || ROLES.iter().any(|role| person.is_some_and(|p| held.holds(p, *role)) && a_role_may(held.content, *role, change))
 }
@@ -319,13 +327,14 @@ pub enum Names {
 }
 
 /// The same statements as `permitted` reads, written as the sheet lists them: (version, permit or not, who, which changes).
-/// Version 0 stands for every version that serves a bundle. `props::from_the_sheet` reads these, apart from the door.
+/// Version 0 would stand for every version, as a built-in statement does; none here names a change this model has.
+/// `props::from_the_sheet` reads these, apart from the door.
 pub const SHEET: &[(u8, bool, Names, &[Change])] = &[
-    (0, true, Names::ThePlatform, &[Change::Give(Role::Owner), Change::Give(Role::Editor), Change::Take(Role::Owner), Change::Take(Role::Editor)]),
+    (1, true, Names::ThePlatform, &[Change::Give(Role::Owner), Change::Give(Role::Editor), Change::Take(Role::Owner), Change::Take(Role::Editor)]),
     (1, true, Names::Holder(Role::Owner), &[Change::Deploy, Change::Give(Role::Owner), Change::Give(Role::Editor), Change::Take(Role::Owner), Change::Take(Role::Editor), Change::Link]),
     (2, true, Names::Holder(Role::Editor), &[Change::Deploy, Change::Give(Role::Owner), Change::Give(Role::Editor), Change::Take(Role::Owner), Change::Take(Role::Editor), Change::Link]),
     (2, true, Names::Anyone, &[Change::Deploy]),
-    (2, false, Names::ThePlatform, &[Change::Take(Role::Editor)]),
+    (2, false, Names::Anyone, &[Change::Take(Role::Editor)]),
 ];
 
 pub const CHANGES: [Change; 6] =
@@ -347,9 +356,9 @@ pub const RULES: &[Rule] = &[
         size: "two-versions",
     },
     Rule {
-        name: "an_apps_forbid_overrides_the_built_ins",
+        name: "a_forbid_overrides_a_permit",
         entry: "S-POLICY-02",
-        says: "a forbid among the app's statements overrides a built-in statement's permit",
+        says: "a forbid among a version's statements overrides every permit, a built-in statement's included",
         breaks: &["each_change_was_permitted_by_the_policy_it_was_decided_under"],
         size: "two-versions",
     },
@@ -494,7 +503,7 @@ impl Grants {
     /// Whether the door lets this caller make this change of an app that serves a bundle: what the policy permits, or,
     /// with a rule taken out, what that rule kept out.
     fn allows(&self, held: &Authority, by: Who, change: Change) -> bool {
-        let by_policy = permitted(held, by, change, self.has("an_apps_forbid_overrides_the_built_ins"));
+        let by_policy = permitted(held, by, change, self.has("a_forbid_overrides_a_permit"));
         let by_the_name_owner = !self.has("no_kernel_rule_keys_on_a_role_called_owner")
             && by.holds_the_grants_of().is_some_and(|person| held.holds(person, Role::Owner));
         !self.has("the_door_asks_the_served_policy") || by_policy || by_the_name_owner
