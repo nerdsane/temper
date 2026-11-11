@@ -2516,7 +2516,8 @@ pub closed spec fn keeps<S: ValueSide>(
 
 /// What a move on these records leaves of each timer the app declares on a status of the move's own type, as the step
 /// works it out from the status its record was in and the one the move leaves it in (`status_plans_as`), wherever the
-/// move goes on past where it may start (S-WORK-01).
+/// move goes on past where it may start, and nothing anywhere else (S-WORK-01). So what follows a move's declared
+/// follow-ons is exactly these, and no plan of any other kind.
 pub closed spec fn status_timers_left<S: ValueSide>(
     answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
     app: App,
@@ -2535,15 +2536,15 @@ pub closed spec fn status_timers_left<S: ValueSide>(
                         Some(Began::Goes(this)) => status_plans_as::<S>(
                             answers, app, record, action, this, exists, id, next, levels, app.timers@.len(), planned,
                         ),
-                        _ => true,
+                        _ => planned.len() == 0,
                     },
-                    None => true,
+                    None => planned.len() == 0,
                 },
-                None => true,
+                None => planned.len() == 0,
             },
-            None => true,
+            None => planned.len() == 0,
         },
-        None => true,
+        None => planned.len() == 0,
     }
 }
 
