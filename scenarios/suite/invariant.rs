@@ -34,8 +34,8 @@ pub trait Invariant {
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken>;
 }
 
-/// Every invariant the suite holds a run to, beside the simulator's own assertion library, which judges every run on
-/// every step already. Each invariant's file adds its one line here.
+/// Every invariant the suite holds a run to, beside the simulator's own assertion library, which judges a run's
+/// commits, restores and replies as they happen. Each invariant's file adds its one line here.
 #[must_use]
 pub fn every() -> Vec<Box<dyn Invariant>> {
     vec![
@@ -43,6 +43,8 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_holder::OneHolderAtAPosition),
         Box::new(super::inv_timers_messages::EachArmingEndsOnce),
         Box::new(super::inv_timers_messages::MessagesInTheirSendersOrder),
+        Box::new(super::inv_door::DoorHolds::default()),
+        Box::new(super::inv_tenant::NoTenantCrossed),
     ]
 }
 

@@ -3,17 +3,26 @@
 use crate::{Ending, Entry};
 
 pub mod apps;
+mod inv_door;
 mod inv_holder;
 mod inv_no_gap;
+mod inv_tenant;
 mod inv_timers_messages;
 pub mod invariant;
+mod mbt;
 mod quiet;
 pub mod storm;
 
-pub const SCENARIOS: &[Entry] = &[Entry {
-    name: "a_storm_holds_every_invariant",
-    run: a_storm,
-}];
+pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_storm_holds_every_invariant",
+        run: a_storm,
+    },
+    Entry {
+        name: "the_log_models_traces_replay_on_the_cluster",
+        run: mbt::run,
+    },
+];
 
 /// One seed's storm, judged after every step, and then its quiet phase (quiet.rs). The suite's phases after the storm
 /// come here, in their order, so that storm.rs never names one.

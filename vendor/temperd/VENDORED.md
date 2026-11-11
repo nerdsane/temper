@@ -176,6 +176,15 @@ production code run in DST, and none copies temperd's logic into v2. Each is dro
   hash, or one key at a time. Red first: `replay::tests::read_rows_gives_back_each_row_an_image_holds_in_key_order`
   against a stub at 095c865c4, green at daa91f375 (ws-10). v2 calls it through `Sim::rebuilt_rows`, which the suite's
   audit is to read; no v2 scenario calls it yet.
+- **The scanner election's read waits while a scanner write is out** (crates/timers/src/core.rs: `Timers::timer` and
+  `scanner_write_out`). The timers core's own rule holds one scanner write at a time (`validate`). An election read
+  answered after its deadline, and before the timer turn that would have ended it, as after a stall, sent its write
+  when the next read was already due; that read's answer then sent a second write beside it. Now a read that falls due
+  while a write is out waits until that write's deadline, which that turn's time-outs reach first (DST-FINDINGS 180).
+  It is temperd's own logic, fixed here because DST broke one of its rules: `run/for-arun.md`'s bug 8, which 946240320
+  fixed on 8 November by skipping that round, before decision 169 dropped it. Red first: start-path's
+  `first_start_records_the_platform_issuer_once` seed 102 on main 1b1dc1a13, "node 1 broke a core rule: 2 scanner
+  writes at once", trace 899c745fba3c6f5b as at f2592f90d; with the patch it passes, and `cargo test -p temperd-timers` passes (76 and 8).
 
 ### Kept, frozen, because Temper v2 can't build or run without them
 
@@ -381,6 +390,7 @@ Each is one commit on this repo's history, small enough to offer back.
 | Vendored runtime and linter: `Node::ask`'s limits are public (v2's own patch, decision 188) | `crates/runtime/src/node.rs`: `pub const ASK_WITHIN_MS`, `pub const HEAR_ITS_END_MS`; `determinism/linter/src/structure.rs`: `SIMULATOR` lists both | How long a node's `Node::ask` has an ask go on, and how long past that its caller waits, were private, so v2's simulator stated them again and a check held the copies equal (DST-FINDINGS 151). Two constants; nothing else changes |
 | Vendored linter: the simulator may reach the listener a node runs, and the vault (v2's own patch, decision 188) | `determinism/linter/src/structure.rs`: `SIMULATOR` lists `temper_io::listen`'s `Answers`, `Connection`, `Ended`, `Held`, `Listener`, `Reading`, `Reads`, `Ready`, `Turns`, `Waiting`, `deadline_from`, `held_for_its_node` and `take_connections`, and `temper_egress::vault`'s `Vault`, `Draws` and `VaultFailed` with `temper_egress::client::target::ParseRefused` | The rows are v2's configuration of a linter v2 runs. The simulator runs production's listener and vault over its own network and turns, so DST runs their code and no copy. Without the rows, `47-determinism` read each call as the harness reaching past production. Neither reads a clock, randomness, a file or the network but what it is handed |
 | Vendored harness: the replay reads back every row an image holds (v2's own patch, decision 188) | `crates/dst/src/replay.rs`: `read_rows`, `rebuild_rows`, `restorable_rows`, and a test of `read_rows` | `read_image` read an image's `_temperd_kv` through SQLite only into `ActorState`'s hash of its rows, and `read_value` one key, so no reader of temperd's could say which rows an actor holds. `read_rows` hands them back in key order, the same read; `rebuild_rows` rebuilds an epoch's files and reads them so. Nothing upstream calls them, so its runs are as they were |
+| Vendored timers: the scanner election's read waits while a scanner write is out (v2's own patch, decision 188) | `crates/timers/src/core.rs`: `Timers::timer`, `Timers::scanner_write_out` | An election read heard after its deadline, before the timer turn that would end it, sent a scanner write when the next read was already due, and that read's answer sent a second one: the core's own rule holds one at a time (DST-FINDINGS 180) |
 
 Five more commits touch this tree and are not for offering, because they cancel out. "Red, for one commit: a wake loops back to its scanner, as the runtime came" put one line of `crates/messaging/src/router.rs` back so that the scenarios could fail on the tree merged with foundation-sim, and "Vendored messaging: a wake goes to its owner again" took it out. On the tree merged with main, "Red, for one commit: the runtime's wake as it came, looped back to its scanner and going no further" and "Red, for one commit: a wake goes nowhere" changed the same file so that the scenarios could fail in `temper-v2 dst`'s format, and "Vendored messaging: a wake goes to its owner again, and a load's refusal sends it on" took both out.
 
