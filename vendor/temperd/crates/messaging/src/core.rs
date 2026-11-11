@@ -1737,7 +1737,7 @@ impl Messaging {
             node: envelope.sender_node,
             boot: envelope.sender_boot,
         };
-        let frame = (envelope.sequence, 0);
+        let frame = (envelope.sequence, envelope.attempt);
         let remembered = self.config.frames_remembered;
         let read = self.frames_of(process);
         if read.forgotten.is_some_and(|line| frame <= line) {
