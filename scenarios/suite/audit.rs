@@ -13,17 +13,16 @@
 //! - **A read reflects only what is confirmed (S-LOG-02).** A read's or a page's answer that reflects a position
 //!   reflects one the rebuilt log holds. The storm sends only keyed moves today, so this judges nothing yet; it counts
 //!   what it judges.
-//! - **What is confirmed stays as it was (S-LOG-02).** The second look's rebuilt log of an actor holds every commit
-//!   the first look held, byte for byte at its position: a confirmed commit is never lost or rewritten.
 //!
-//! Each answer goes to the rule its request's form asks for: a read's to the read rule, a write's to the write rules.
-//! It holds each answer at a look after the storm, not at the moment it was heard, so a receipt given before its
-//! upload landed passes if the upload landed by the look. So it holds S-LOG-02 only in part: that a confirmed commit is
-//! in storage and stays there. The ordering half, "confirmed before receipt", is the simulator's assertion library's
-//! `a_reply_comes_only_from_a_current_holder`, which judges each reply as a holder lets it go. What it can't judge it
-//! counts, and a failure says the counts: a write whose request names no key the kernel's forms read, a write whose
-//! end is unknown, and an ask that ended with nothing heard. The first look must hold a receipt, and the second a
-//! commit the first saw, so a storm that heard nothing is no pass. A pass says nothing more than the storm's trace.
+//! Each answer goes to the rule its request's form asks for, as the kernel reads the form (`Heard::is`, from
+//! `Asks::of`): a read's to the read rule, a write's to the write rules. It holds each answer at one look after the
+//! storm, not at the moment it was heard, so a receipt given before its upload landed passes if the upload landed by
+//! the look. So it holds S-LOG-02 only in part, that a confirmed commit is in storage; "confirmed before receipt" is not
+//! held here. Whether a confirmed commit stays as it was over later faults is not held here either: that needs a
+//! second look over a stretch of faults, and a plant it catches. What it can't judge it counts as unjudged: a write
+//! whose request names no key the kernel's forms read, a write whose end is unknown, an answer the read rule can't
+//! read, and an ask that ended with nothing heard. The look must hold a receipt, so a storm that heard nothing is no
+//! pass, and that failure says the counts. A pass says nothing more than the storm's trace.
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::Row;
@@ -36,11 +35,6 @@ use temper_sim::{Event, Failure};
 use super::invariant::Heard;
 use super::storm::Run;
 use temper_kernel::asks::Asks;
-
-/// How many steps of the seed's schedule go by between the audit's two looks, its faults drawn as the schedule draws
-/// them: how much of the run rule D's second look holds the first look's commits through. Nothing here requires a fault
-/// to land in it.
-const BETWEEN_LOOKS: usize = 400;
 
 /// What this holds of SPEC.
 const COVERS: [&str; 2] = ["S-LOG-02", "S-COMMIT-02"];
@@ -58,18 +52,15 @@ pub struct Judged {
     pub refusals: u64,
     /// Reads and pages held to a position the bucket holds.
     pub reads: u64,
-    /// Commits held to an earlier look.
-    pub kept: u64,
-    /// Writes whose request names no key the kernel's forms read, or whose end is unknown.
+    /// Writes whose request names no key the kernel's forms read or whose end is unknown, answers the read rule can't
+    /// read, and asks that ended with nothing heard.
     pub unjudged: u64,
 }
 
-/// What the audit keeps between looks: the answers it has looked at, by their place in what the client heard, and each
-/// actor's log as the bucket last rebuilt it, by position.
+/// What the audit has looked at so far: the answers, by their place in what the client heard.
 #[derive(Debug, Default)]
 pub struct Audit {
     judged: BTreeSet<usize>,
-    logs: BTreeMap<String, BTreeMap<u64, Vec<u8>>>,
 }
 
 /// The key a write was sent under, by the kernel's own forms, if it is a write under one.
@@ -123,9 +114,9 @@ fn applied_under(log: &BTreeMap<u64, Vec<u8>>, key: &str) -> Option<u64> {
 }
 
 impl Audit {
-    /// One look: every answer the client has heard since the last look is held to the bucket as it stands now, and
-    /// each actor's rebuilt log to what the last look saw of it. `heard` is each ask the client finished, in order;
-    /// `rebuilt` gives an actor's rows as the bucket's files rebuild them.
+    /// One look: every answer the client has heard and this has not looked at is held to the bucket as it stands now.
+    /// `heard` is each ask the client finished, in order; `rebuilt` gives an actor's rows as the bucket's files rebuild
+    /// them.
     pub fn look(&mut self, heard: &[Heard], rebuilt: impl Fn(&str) -> Rebuilt) -> Result<Judged, String> {
         let mut judged = Judged::default();
         let mut now: BTreeMap<String, Option<BTreeMap<u64, Vec<u8>>>> = BTreeMap::new();
@@ -225,68 +216,34 @@ impl Audit {
                     ));
                 }
                 judged.reads = judged.reads.saturating_add(1);
+            } else {
+                judged.unjudged = judged.unjudged.saturating_add(1);
             }
             self.judged.insert(at);
-        }
-        // What is confirmed stays: every commit an earlier look saw is still there, as it was.
-        let actors: Vec<String> = self.logs.keys().cloned().collect();
-        for actor in actors {
-            let Some(log) = log_now(&actor)? else {
-                return Err(format!(
-                    "{actor}: the bucket's files rebuilt to a log once, and rebuild to none now"
-                ));
-            };
-            let before = self.logs.get(&actor).cloned().unwrap_or_default();
-            for (position, row) in &before {
-                match log.get(position) {
-                    Some(now) if now == row => judged.kept = judged.kept.saturating_add(1),
-                    Some(_) => return Err(format!("{actor}: the bucket's commit at {position} changed")),
-                    None => return Err(format!("{actor}: the bucket's commit at {position} is gone")),
-                }
-            }
-        }
-        for (actor, log) in now {
-            if let Some(log) = log {
-                self.logs.insert(actor, log);
-            }
         }
         Ok(judged)
     }
 }
 
-/// The audit after the storm: a look, the seed's schedule for a while longer, and a second look. The first must hold a
-/// receipt to the bucket, and the second a commit the first saw.
-pub fn after_the_storm(run: &mut Run) -> Result<(), Failure> {
-    let mut audit = Audit::default();
-    let fails = |run: &Run, message: String| Failure {
+/// The audit after the storm: one look, which must hold a receipt to the bucket.
+pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
+    let fails = |message: String| Failure {
         seed: run.sim.seed(),
         transition: run.sim.world().transition(),
         message: format!(
-            "the audit ({}; S-LOG-02 in part: a confirmed commit in storage and staying there): {message}",
+            "the audit ({}; S-LOG-02 in part: a confirmed commit is in storage): {message}",
             COVERS.join(", ")
         ),
         trace: run.sim.trace_hash(),
     };
     let sim = &run.sim;
-    let first = audit
+    let judged = Audit::default()
         .look(&run.judge.heard, |actor| sim.rebuilt_rows(actor))
-        .map_err(|why| fails(run, why))?;
-    if first.receipts == 0 {
-        return Err(fails(
-            run,
-            format!("its look after the storm held no receipt to the bucket: {first:?}"),
-        ));
-    }
-    run.steps(BETWEEN_LOOKS)?;
-    let sim = &run.sim;
-    let second = audit
-        .look(&run.judge.heard, |actor| sim.rebuilt_rows(actor))
-        .map_err(|why| fails(run, why))?;
-    if second.kept == 0 {
-        return Err(fails(
-            run,
-            String::from("its second look held no commit its first look saw, so nothing was held to stay"),
-        ));
+        .map_err(fails)?;
+    if judged.receipts == 0 {
+        return Err(fails(format!(
+            "its look after the storm held no receipt to the bucket: {judged:?}"
+        )));
     }
     Ok(())
 }

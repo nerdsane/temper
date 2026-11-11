@@ -31,6 +31,6 @@ fn a_storm(seed: u64) -> Ending {
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    let failure = run.storm().and_then(|()| audit::after_the_storm(&mut run)).err();
+    let failure = run.storm().and_then(|()| audit::after_the_storm(&run)).err();
     run.ended(failure)
 }
