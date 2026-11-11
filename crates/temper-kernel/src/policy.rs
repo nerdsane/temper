@@ -145,6 +145,9 @@ pub struct PolicyRequest {
     pub acting_for: ActingFor,
     pub cause: Cause,
     pub now: Time,
+    /// The record type whose action it is, which is the resource's unless the move writes a child of its record: an
+    /// action is named by its record type and its name (S-IR-05).
+    pub set: Name,
     pub action: ActionRef,
     pub resource: RequestResource,
     pub input: BTreeMap<Name, Value>,
@@ -194,6 +197,7 @@ impl PolicyRequest {
             acting_for: acting_for(&one.principal),
             cause: one.cause,
             now: one.now.clone(),
+            set: one.set.clone(),
             action: ActionRef(one.action.clone()),
             resource: RequestResource {
                 record: record.clone(),
