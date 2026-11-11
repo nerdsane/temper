@@ -1,5 +1,7 @@
-//! The suite's first invariant, the simplest: an actor's log is one ordered log (S-LOG-01). On every node that serves
-//! it, its commits sit at positions 0, 1, 2 and on, each under the key of its position, with no gap and none twice.
+//! The suite's first invariant, the simplest, which shows the storm's hook runs: on every node that serves an actor's
+//! log, its commits sit at positions 0, 1, 2 and on, each under the key of its position, with no gap and none twice. It
+//! names no SPEC promise until a plant shows it can fail (run/unit-notes/new-dst-design.md): that is part of what
+//! S-LOG-01's one ordered log says, and far from all of it.
 use super::invariant::{Broken, Invariant, Observed, SpecId};
 
 pub struct OneOrderedLog;
@@ -9,7 +11,7 @@ impl Invariant for OneOrderedLog {
         "one_ordered_log"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &["S-LOG-01"]
+        &[]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         let broken = |what: String| Broken {
