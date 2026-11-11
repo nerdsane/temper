@@ -655,10 +655,10 @@ pub struct Request {
 }
 
 /// Does this request's actor come with it? A takeover's fault can't aim it at another actor, as a real caller's
-/// routing never would: a move on a record that is its own actor, or an ask of the one platform log it means.
+/// routing never would: any move, which its caller sent to the actor of the record it names by whatever name the door
+/// gives it, or an ask of the one platform log it means.
 fn keeps_its_actor(request: &Request) -> bool {
-    MoveRequest::from_bytes(&request.body).is_ok_and(|asked| asked.record.as_str() == request.actor)
-        || PlatformRequest::from_bytes(&request.body).is_ok()
+    MoveRequest::from_bytes(&request.body).is_ok() || PlatformRequest::from_bytes(&request.body).is_ok()
 }
 
 /// Does this request name its actor whole, as the runtime holds it? Its sender aimed it at that actor, so a takeover's
