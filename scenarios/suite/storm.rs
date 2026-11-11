@@ -5,7 +5,9 @@
 //! install path the storm has not yet heard go through: the platform making a tenant or binding its issuer, a person
 //! making an app, or proposing its bundle, each by a caller who sends it again under its key after a `503`, as a real
 //! operator does, for as long as a node promises its caller of an ask. What a fault kept from going through at the
-//! start is drawn again later. Every invariant (`invariant::every`) is checked after every transition of the run,
+//! start is drawn again later. The storm's own steps count from its first app installed through the front, after a
+//! setup of a length the seed draws as it draws the storm's, under the same faults; a setup that installs nothing in
+//! that length fails the seed. Every invariant (`invariant::every`) is checked after every transition of the run,
 //! whatever took it.
 #![expect(
     dead_code,
@@ -26,7 +28,7 @@ use temper_kernel::start::{ConfiguredIssuer, OperatorConfig};
 
 /// How many nodes a seed's cluster has, each as likely: a storm draw.
 const NODES: [u64; 3] = [3, 4, 5];
-/// How many steps a storm draws, each as likely: a storm draw.
+/// How many steps a storm draws, each as likely, and how many its setup may take before them: a storm draw.
 const STEPS: [usize; 3] = [40, 80, 160];
 /// How many records of each app a storm's callers ask of, each as likely: a storm draw.
 const RECORDS: [usize; 3] = [2, 4, 8];
@@ -78,6 +80,9 @@ pub struct Swarm {
     pub seed: u64,
     pub nodes: Vec<u64>,
     pub steps: usize,
+    /// How many steps the storm's setup may take, drawn as the storm's length is, until an app is installed through
+    /// the front for its callers to ask of; the storm's own steps count from then.
+    pub setup: usize,
     pub records: usize,
     /// How many tenants the platform makes, each with a counter and a relay.
     pub tenants: usize,
@@ -108,10 +113,12 @@ impl Swarm {
             .map(|(kind, weight)| (*kind, weight.saturating_mul(SCALES[draw.choose(SCALES.len())])))
             .collect();
         let run_scope = draw.choose(RUN_SCOPE_ONE_IN) == 0;
+        let setup = STEPS[draw.choose(STEPS.len())];
         Self {
             seed,
             nodes: (1..=count).collect(),
             steps,
+            setup,
             records,
             tenants,
             run_scope,
@@ -633,33 +640,59 @@ impl Run {
         &self.callers
     }
 
-    /// The storm itself: each of the seed's steps, one draw at a time.
+    /// The storm itself: its setup's steps, until an app is installed through the front, and then each of the seed's
+    /// steps, one draw at a time, under the seed's faults throughout. A setup whose length runs out with no app installed
+    /// fails the seed: nothing was installed under its faults.
     pub fn storm(&mut self) -> Result<(), Failure> {
-        for _ in 0..self.swarm.steps {
-            match self.swarm.kind(&mut self.draw) {
-                Kind::Request => {
-                    let request = self.a_request();
-                    let nodes = self
-                        .sim
-                        .world()
-                        .nodes()
-                        .iter()
-                        .map(temper_sim::NodeView::id)
-                        .collect::<Vec<_>>();
-                    let to = nodes
-                        .get(self.draw.choose(nodes.len().max(1)))
-                        .map_or(To::Any, |node| To::Prefer(*node));
-                    if let Some(request) = request {
-                        self.ask(to, &request)?;
-                    } else if self.places.is_empty() {
-                        // No app is installed yet for a caller to ask of: its caller's step is the install path's.
-                        self.install_next(|_| true)?;
-                    }
-                }
-                Kind::Schedule => self.steps(1)?,
-                Kind::Install => self.install_next(|is| !matches!(is, Install::Deploy(..)))?,
-                Kind::Deploy => self.install_next(|is| matches!(is, Install::Deploy(..)))?,
+        let mut setup = 0;
+        while !self.installed() {
+            if setup == self.swarm.setup {
+                return Err(self.failed(format!(
+                    "nothing installed under its faults: seed {}'s setup took its {} steps and installed no app through \
+                     the front",
+                    self.swarm.seed, self.swarm.setup
+                )));
             }
+            setup = setup.saturating_add(1);
+            self.a_step()?;
+        }
+        for _ in 0..self.swarm.steps {
+            self.a_step()?;
+        }
+        Ok(())
+    }
+
+    /// Whether an app is installed through the front for a caller to ask of (the run scope's counter is held, not
+    /// installed).
+    fn installed(&self) -> bool {
+        let through_the_front = |place: &Option<Place>| place.is_some_and(|place| place != RUN_SCOPE);
+        self.places
+            .iter()
+            .any(|tenant| through_the_front(&tenant.counter) || through_the_front(&tenant.relay))
+    }
+
+    /// One step of the storm, of the kind its mix draws.
+    fn a_step(&mut self) -> Result<(), Failure> {
+        match self.swarm.kind(&mut self.draw) {
+            Kind::Request => {
+                let request = self.a_request();
+                let nodes = self
+                    .sim
+                    .world()
+                    .nodes()
+                    .iter()
+                    .map(temper_sim::NodeView::id)
+                    .collect::<Vec<_>>();
+                let to = nodes
+                    .get(self.draw.choose(nodes.len().max(1)))
+                    .map_or(To::Any, |node| To::Prefer(*node));
+                if let Some(request) = request {
+                    self.ask(to, &request)?;
+                }
+            }
+            Kind::Schedule => self.steps(1)?,
+            Kind::Install => self.install_next(|is| !matches!(is, Install::Deploy(..)))?,
+            Kind::Deploy => self.install_next(|is| matches!(is, Install::Deploy(..)))?,
         }
         Ok(())
     }
