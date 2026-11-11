@@ -19,13 +19,16 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use temper_sdk::determinism::time;
 use temperd_execution::Config;
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_loopback::client;
 use temperd_messaging::retry::send_with_budget;
+use temperd_ownership::store::{Answer, Condition, ObjectStore, Operation};
 use temperd_ownership::{Now, Process};
+use temperd_postgres::{Commit, PostgresStore};
 use temperd_runtime::{Event, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
 
 const PLAN: &str = "timer-node-plan.json";
@@ -141,11 +144,19 @@ struct NodePlan {
     node: u64,
     boot: u64,
     endpoint: String,
+    /// A Postgres database to keep everything in, in place of the server at `endpoint`.
+    postgres: Option<PostgresPlan>,
     root: String,
     authority: Vec<u8>,
     certificate: Vec<u8>,
     key: Vec<u8>,
     settings: Settings,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PostgresPlan {
+    url: String,
+    commit: String,
 }
 
 /// What a load sends, one message for each number below its count.
@@ -226,6 +237,10 @@ enum Order {
         window: u64,
     },
     Report,
+    /// Say how long the store calls took, and with `clear` forget them, so the next ask covers what follows.
+    StoreTimes {
+        clear: bool,
+    },
     Exit,
 }
 
@@ -273,7 +288,88 @@ enum Say {
     },
     LoadEnded(LoadResult),
     Report(Report),
+    StoreTimes(Vec<KindTimes>),
     Stopped(String),
+}
+
+/// How long the calls of one kind took, as the node saw them: from the call to its answer.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct KindTimes {
+    kind: String,
+    calls: u64,
+    p50_ms: f64,
+    p99_ms: f64,
+    max_ms: f64,
+}
+
+/// A store that times each call it passes to the store under it.
+#[derive(Debug)]
+struct Timed {
+    inner: Arc<dyn ObjectStore>,
+    /// Microseconds for each call, by kind.
+    took_us: Mutex<BTreeMap<&'static str, Vec<u64>>>,
+}
+impl Timed {
+    fn new(inner: impl ObjectStore + 'static) -> Arc<Self> {
+        Arc::new(Self {
+            inner: Arc::new(inner),
+            took_us: Mutex::new(BTreeMap::new()),
+        })
+    }
+    fn kind(op: &Operation) -> &'static str {
+        match op {
+            Operation::Get { .. } => "get",
+            Operation::Put {
+                condition: Condition::Absent,
+                ..
+            } => "put-new",
+            Operation::Put { .. } => "put-replace",
+            Operation::List { .. } => "list",
+            Operation::Delete { .. } => "delete",
+        }
+    }
+    /// Every call so far, as one more kind called `all`. With `clear`, forget them.
+    fn times(&self, clear: bool) -> Vec<KindTimes> {
+        // A poisoned lock means a timing thread panicked, and then the numbers are not to be trusted.
+        let mut guard = self.took_us.lock().unwrap();
+        let mut all: Vec<u64> = guard.values().flatten().copied().collect();
+        all.sort_unstable();
+        let mut out = vec![];
+        for (kind, took) in guard.iter_mut() {
+            took.sort_unstable();
+            out.push(kind_times(kind, took));
+        }
+        out.push(kind_times("all", &all));
+        if clear {
+            guard.clear();
+        }
+        out
+    }
+}
+fn kind_times(kind: &str, sorted: &[u64]) -> KindTimes {
+    KindTimes {
+        kind: kind.to_owned(),
+        calls: sorted.len() as u64,
+        p50_ms: percentile(sorted, 0.50),
+        p99_ms: percentile(sorted, 0.99),
+        max_ms: percentile(sorted, 1.0),
+    }
+}
+impl ObjectStore for Timed {
+    fn execute<'a>(&'a self, op: &'a Operation) -> Answer<'a> {
+        Box::pin(async move {
+            let began = time::monotonic();
+            let response = self.inner.execute(op).await;
+            let took = (time::monotonic() - began).as_micros() as u64;
+            self.took_us
+                .lock()
+                .unwrap()
+                .entry(Self::kind(op))
+                .or_default()
+                .push(took);
+            response
+        })
+    }
 }
 
 fn say(what: &Say) {
@@ -348,9 +444,14 @@ fn node_process() {
         },
     );
     messaging.config.peer_waiting_limit = s.peer_waiting_limit;
+    let store = match &plan.postgres {
+        Some(p) => {
+            Timed::new(PostgresStore::new(&p.url, p.commit.parse::<Commit>().unwrap()).unwrap())
+        }
+        None => Timed::new(client(&plan.endpoint)),
+    };
     let mut runtime =
-        Runtime::<Worker>::start_with_messaging(options, client(&plan.endpoint), messaging)
-            .unwrap();
+        Runtime::<Worker>::start_with_messaging(options, store.clone(), messaging).unwrap();
     let events = runtime.take_events().unwrap();
     let (commands, from_parent) = mpsc::channel();
     spawn::thread("parent-input".into(), move || {
@@ -409,6 +510,7 @@ fn node_process() {
                         longest_step_ms: runtime.longest_step_ms(),
                     }));
                 }
+                Order::StoreTimes { clear } => say(&Say::StoreTimes(store.times(clear))),
                 Order::Load {
                     label,
                     work,
@@ -496,6 +598,9 @@ struct Cluster {
     loaded: BTreeMap<u64, u64>,
     ended: BTreeMap<String, LoadResult>,
     reports: BTreeMap<u64, Report>,
+    store_times: BTreeMap<u64, Vec<KindTimes>>,
+    /// The Postgres database and commit setting the nodes use, when not the loopback bucket.
+    postgres: Option<(String, String)>,
     stopped: Vec<(u64, String)>,
 }
 impl Cluster {
@@ -514,6 +619,8 @@ impl Cluster {
             loaded: BTreeMap::new(),
             ended: BTreeMap::new(),
             reports: BTreeMap::new(),
+            store_times: BTreeMap::new(),
+            postgres: None,
             stopped: vec![],
         }
     }
@@ -528,6 +635,10 @@ impl Cluster {
                 node,
                 boot,
                 endpoint: self.bucket.endpoint.clone(),
+                postgres: self
+                    .postgres
+                    .clone()
+                    .map(|(url, commit)| PostgresPlan { url, commit }),
                 root: self
                     .dir
                     .join(format!("root-{node}"))
@@ -575,6 +686,24 @@ impl Cluster {
         })
         .unwrap();
         self.procs.insert(node, Proc { child, stdin });
+        if self.postgres.is_some() {
+            // The loopback server sees nothing then, so ask the node's own store wrapper for a write.
+            let deadline = time::monotonic() + Duration::from_secs(60);
+            loop {
+                let wrote = self
+                    .store_times(node, false)
+                    .iter()
+                    .any(|t| t.kind.starts_with("put") && t.calls > 0);
+                if wrote {
+                    return;
+                }
+                assert!(
+                    time::monotonic() < deadline,
+                    "node {node} wrote nothing in 60 s"
+                );
+                self.pass(200);
+            }
+        }
         let writes_before = self.lease_writes(node);
         self.until(&format!("node {node} takes a lease"), 60_000, |c| {
             c.lease_writes(node) > writes_before
@@ -618,6 +747,9 @@ impl Cluster {
             }
             Say::Report(report) => {
                 self.reports.insert(node, report);
+            }
+            Say::StoreTimes(times) => {
+                self.store_times.insert(node, times);
             }
             Say::Stopped(reason) => self.stopped.push((node, reason)),
         }
@@ -680,6 +812,15 @@ impl Cluster {
             c.reports.contains_key(&node)
         });
         self.reports[&node].clone()
+    }
+    /// How long the node's store calls took since the last `clear`.
+    fn store_times(&mut self, node: u64, clear: bool) -> Vec<KindTimes> {
+        self.store_times.remove(&node);
+        self.tell(node, &Order::StoreTimes { clear });
+        self.until(&format!("node {node} gives store times"), 60_000, |c| {
+            c.store_times.contains_key(&node)
+        });
+        self.store_times.remove(&node).unwrap_or_default()
     }
     fn fired_ids(&self, ids: std::ops::Range<u64>) -> BTreeSet<u64> {
         self.fired
@@ -1191,6 +1332,102 @@ fn measure_entry_stall() {
         result_line(&format!(
             "stall added_ms={added} longest_core_step_ms={}",
             report.longest_step_ms
+        ));
+    }
+    result_line(&format!("machine load after: {}", machine_load().trim()));
+}
+
+/// The "No timer" row of `docs/timers.md`: one actor taking 32 messages at a time, with a second actor
+/// beside it sending one at a time, on the in-process loopback server with no added delay. Each run
+/// prints one `RESULT reply` line with the replies' p50 and p99, and one `RESULT store` line for each
+/// kind of store call, from the node's timing wrapper.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn measure_reply_times_no_timer() {
+    result_line(&format!("machine load before: {}", machine_load().trim()));
+    let mut c = Cluster::new("reply-times");
+    // With TEMPERD_POSTGRES_URL set at build time, as the Postgres runner does, the nodes keep everything in that
+    // database, at the commit setting in TEMPERD_POSTGRES_COMMIT, also read at build time (default local). Otherwise they use
+    // the loopback server in this process.
+    let mut store_name = "loopback".to_owned();
+    if let Ok(url) = option_env!("TEMPERD_POSTGRES_URL").ok_or(()) {
+        let commit = option_env!("TEMPERD_POSTGRES_COMMIT")
+            .unwrap_or("local")
+            .to_owned();
+        let store = PostgresStore::new(url, commit.parse::<Commit>().unwrap()).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(store.create_table()).unwrap();
+        let read_back = runtime.block_on(store.session_commit()).unwrap();
+        assert_eq!(read_back, commit, "the session's commit setting");
+        store_name = format!("postgres commit={read_back}");
+        c.postgres = Some((url.to_owned(), commit));
+    }
+    result_line(&format!("store {store_name}"));
+    let settings = Settings {
+        idle_ms: 600_000,
+        ..Settings::real()
+    };
+    c.start(1, 1, settings);
+    let (n, window) = (4_000, 32);
+    // Load the actors once, outside what is timed.
+    c.load(
+        1,
+        "warm-busy",
+        Work::Plain {
+            actor: "plain".into(),
+        },
+        64,
+        32,
+    );
+    c.load(
+        1,
+        "warm-beside",
+        Work::Plain {
+            actor: "beside-plain".into(),
+        },
+        8,
+        1,
+    );
+    c.store_times(1, true);
+    c.start_load(
+        1,
+        "beside",
+        Work::Plain {
+            actor: "beside-plain".into(),
+        },
+        n / 4,
+        1,
+    );
+    let r = c.load(
+        1,
+        "plain",
+        Work::Plain {
+            actor: "plain".into(),
+        },
+        n,
+        window,
+    );
+    let b = c.end_of_load("beside");
+    let times = c.store_times(1, false);
+    result_line(&format!(
+        "reply mode=plain messages={} failed={} per_second={:.1} reply_p50_ms={:.1} reply_p99_ms={:.1} reply_max_ms={:.1} beside_p50_ms={:.1} beside_p99_ms={:.1} first_error={:?}",
+        r.ended_ok,
+        r.failed,
+        r.per_second(),
+        r.p50_ms,
+        r.p99_ms,
+        r.max_ms,
+        b.p50_ms,
+        b.p99_ms,
+        r.first_error,
+    ));
+    for t in times {
+        result_line(&format!(
+            "store kind={} calls={} p50_ms={:.2} p99_ms={:.2} max_ms={:.2}",
+            t.kind, t.calls, t.p50_ms, t.p99_ms, t.max_ms
         ));
     }
     result_line(&format!("machine load after: {}", machine_load().trim()));

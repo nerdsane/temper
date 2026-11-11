@@ -8,9 +8,10 @@
 //! failing on it is how it gets found. The audit run shows how Ethos judges the same mutants.
 
 use temper_check::checker::Why;
-use temper_check::checker::table::RULES;
 use temper_check::checker::text::{Sexp, read_sexps, write_sexp};
 use temper_ir::limits::{DepthLeft, RECURSION};
+
+use crate::solvers::solver_rule_names;
 
 /// The ways a proof is broken, as SPEC lists them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -303,8 +304,8 @@ fn edited_step(commands: &[Sexp<'_>], at: usize, mutants: &mut Vec<Mutant>) -> R
     Ok(())
 }
 
-/// The proof with one step citing a rule it did not use: first one no table has, then the table's next
-/// row after its own.
+/// The proof with one step citing a rule it did not use: first one no table has, then the next after its own among
+/// the rules a solver's proof may name, the table's and those the translation writes out in it.
 fn wrong_rule_name(commands: &[Sexp<'_>], at: usize, mutants: &mut Vec<Mutant>) -> Result<(), Why> {
     let Some(items) = commands.get(at).and_then(step_of) else {
         return Ok(());
@@ -313,12 +314,13 @@ fn wrong_rule_name(commands: &[Sexp<'_>], at: usize, mutants: &mut Vec<Mutant>) 
         return Ok(());
     };
     let rule = items.get(place).and_then(Sexp::word).unwrap_or_default();
-    let next = RULES
+    let names = solver_rule_names();
+    let next = names
         .iter()
-        .position(|row| row.name == rule)
-        .and_then(|own| RULES.get(own.saturating_add(1)).or(RULES.first()));
+        .position(|name| *name == rule)
+        .and_then(|own| names.get(own.saturating_add(1)).or(names.first()));
     let mut wrong_names = vec!["no_such_rule"];
-    wrong_names.extend(next.map(|row| row.name));
+    wrong_names.extend(next.copied());
     for wrong in wrong_names {
         let mut new_items = items.to_vec();
         if let Some(slot) = new_items.get_mut(place) {

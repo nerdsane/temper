@@ -396,6 +396,11 @@ pub open spec fn resolution(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> 
     }
 }
 
+/// `t` is a step's `(list ..)`.
+pub open spec fn is_list(t: Tm) -> bool {
+    t is App && t->App_0 == Head::List
+}
+
 /// Lean's `readClause`.
 pub open spec fn read_clause(pivot: Option<Tm>, c: Tm) -> Seq<Tm> {
     if pivot == Some(c) { seq![c] } else { literals_of(c) }
@@ -425,11 +430,6 @@ pub open spec fn chain_left(sig: Sig, acc: Seq<Tm>, cs: Seq<Tm>, pols: Seq<Tm>, 
     } else {
         None
     }
-}
-
-/// `t` is a step's `(list ..)`.
-pub open spec fn is_list(t: Tm) -> bool {
-    t is App && t->App_0 == Head::List
 }
 
 /// What Lean's `chainMResolution` asks of what is left: all of it is the conclusion, or among its literals.
@@ -463,97 +463,6 @@ pub open spec fn chain_m_resolution(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Opt
     }
 }
 
-/// Lean's `clauseList`.
-pub open spec fn clause_list(t: Tm) -> Option<Seq<Tm>> {
-    match t {
-        Tm::App(Head::Op(Op::Or), ls) => Some(ls),
-        Tm::Bool(false) => Some(seq![]),
-        _ => None,
-    }
-}
-
-/// Lean's `listDiff`.
-pub open spec fn list_diff(items: Seq<Tm>, takes: Seq<Tm>) -> Seq<Tm>
-    decreases items.len(),
-{
-    if items.len() == 0 {
-        seq![]
-    } else if takes.contains(items[0]) {
-        list_diff(items.drop_first(), erase(takes, items[0]))
-    } else {
-        seq![items[0]] + list_diff(items.drop_first(), takes)
-    }
-}
-
-/// Lean's `chainBack`.
-pub open spec fn chain_back(sig: Sig, cs: Seq<Tm>, pols: Seq<Tm>, ls: Seq<Tm>) -> Option<(Seq<Tm>, Seq<Tm>)>
-    decreases cs.len(),
-{
-    if cs.len() == 0 {
-        if pols.len() == 0 && ls.len() == 0 { Some((seq![], seq![])) } else { None }
-    } else if pols.len() == 0 || ls.len() == 0 {
-        None
-    } else if pols[0] is Bool && sort_of(sig, ls[0]) == Some(BOOL) {
-        let (here, there) = pivot_sides(pols[0]->Bool_0, ls[0]);
-        match chain_back(sig, cs.drop_first(), pols.drop_first(), ls.drop_first()) {
-            Some((left, pivots)) => {
-                if cs[0] == there {
-                    Some((left, seq![here] + pivots))
-                } else {
-                    match clause_list(cs[0]) {
-                        Some(items) => Some((list_diff(items, seq![there] + pivots) + left, seq![here] + pivots)),
-                        None => None,
-                    }
-                }
-            }
-            None => None,
-        }
-    } else {
-        None
-    }
-}
-
-/// Lean's `chainResolution`.
-pub open spec fn chain_resolution(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
-    if ps.len() >= 1 && args.len() == 2 && is_list(args[0]) && is_list(args[1]) {
-        match chain_back(sig, ps.drop_first(), args[0]->App_1, args[1]->App_1) {
-            Some((left, pivots)) => {
-                if pivots.len() == 0 {
-                    None
-                } else if ps[0] == pivots[0] {
-                    Some(clause_of(left))
-                } else {
-                    match clause_list(ps[0]) {
-                        Some(items) => Some(clause_of(list_diff(items, pivots) + left)),
-                        None => None,
-                    }
-                }
-            }
-            None => None,
-        }
-    } else {
-        None
-    }
-}
-
-/// Lean's `factoring`, with `List.eraseDups`: each literal kept at its first place.
-pub open spec fn factoring(ps: Seq<Tm>) -> Option<Tm> {
-    if ps.len() == 1 { Some(clause_of(erase_dups(literals_of(ps[0])))) } else { None }
-}
-
-/// Lean's `List.eraseDups`.
-pub open spec fn erase_dups(ls: Seq<Tm>) -> Seq<Tm>
-    decreases ls.len(),
-{
-    if ls.len() == 0 {
-        ls
-    } else {
-        let last = ls.last();
-        let front = erase_dups(ls.drop_last());
-        if ls.drop_last().contains(last) { front } else { front.push(last) }
-    }
-}
-
 /// Lean's `reordering`.
 pub open spec fn reordering(ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
     if ps.len() == 1 && args.len() == 1 {
@@ -583,18 +492,6 @@ pub open spec fn and_intro(ps: Seq<Tm>) -> Option<Tm> {
     Some(tm_and(ps))
 }
 
-/// Lean's `notOrElim`.
-pub open spec fn not_or_elim(ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
-    if ps.len() == 1 && args.len() == 1 && args[0] is Int && is_not_of(ps[0], Op::Or) {
-        match item_at(under_not(ps[0])->App_1, args[0]->Int_0) {
-            Some(f) => Some(tm_not(f)),
-            None => None,
-        }
-    } else {
-        None
-    }
-}
-
 /// `t` is `(not (op ..))`.
 pub open spec fn is_not_of(t: Tm, op: Op) -> bool {
     &&& t is App
@@ -614,30 +511,9 @@ pub open spec fn each_not(fs: Seq<Tm>) -> Seq<Tm> {
     fs.map_values(|f: Tm| tm_not(f))
 }
 
-/// Lean's `notAnd`.
-pub open spec fn not_and(ps: Seq<Tm>) -> Option<Tm> {
-    if ps.len() == 1 && is_not_of(ps[0], Op::And) {
-        Some(tm_or(each_not(under_not(ps[0])->App_1)))
-    } else {
-        None
-    }
-}
-
 /// `t` is `(op ..)`.
 pub open spec fn is_op(t: Tm, op: Op) -> bool {
     t is App && t->App_0 == Head::Op(op)
-}
-
-/// Lean's `cnfAndPos`.
-pub open spec fn cnf_and_pos(args: Seq<Tm>) -> Option<Tm> {
-    if args.len() == 2 && is_op(args[0], Op::And) && args[1] is Int {
-        match item_at(args[0]->App_1, args[1]->Int_0) {
-            Some(f) => Some(tm_or(seq![tm_not(args[0]), f])),
-            None => None,
-        }
-    } else {
-        None
-    }
 }
 
 /// Lean's `cnfAndNeg`.
@@ -648,28 +524,6 @@ pub open spec fn cnf_and_neg(args: Seq<Tm>) -> Option<Tm> {
         None
     }
 }
-
-/// Lean's `cnfOrPos`.
-pub open spec fn cnf_or_pos(args: Seq<Tm>) -> Option<Tm> {
-    if args.len() == 1 && is_op(args[0], Op::Or) {
-        Some(tm_or(seq![tm_not(args[0])] + args[0]->App_1))
-    } else {
-        None
-    }
-}
-
-/// Lean's `cnfOrNeg`.
-pub open spec fn cnf_or_neg(args: Seq<Tm>) -> Option<Tm> {
-    if args.len() == 2 && is_op(args[0], Op::Or) && args[1] is Int {
-        match item_at(args[0]->App_1, args[1]->Int_0) {
-            Some(f) => Some(tm_or(seq![args[0], tm_not(f)])),
-            None => None,
-        }
-    } else {
-        None
-    }
-}
-
 
 // ---- Checker/Rules/Equality.lean ----
 
@@ -953,20 +807,6 @@ pub open spec fn same_under_aci(a: Tm, b: Tm) -> bool {
 pub open spec fn aci_norm(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
     if args.len() == 1 && is_eq(args[0]) && sort_of(sig, eq_left(args[0])) == Some(BOOL)
         && same_under_aci(eq_left(args[0]), eq_right(args[0])) {
-        Some(args[0])
-    } else {
-        None
-    }
-}
-
-/// Lean's `absorb`.
-pub open spec fn absorb(args: Seq<Tm>) -> Option<Tm> {
-    if args.len() == 1 && is_eq(args[0]) && (
-        (eq_right(args[0]) == Tm::Bool(false) && is_op(eq_left(args[0]), Op::And)
-            && flatten(Op::And, true, eq_left(args[0])).contains(Tm::Bool(false)))
-        || (eq_right(args[0]) == Tm::Bool(true) && is_op(eq_left(args[0]), Op::Or)
-            && flatten(Op::Or, false, eq_left(args[0])).contains(Tm::Bool(true)))
-    ) {
         Some(args[0])
     } else {
         None
@@ -2145,17 +1985,10 @@ pub open spec fn computed_conclude(
     match rule {
         Computed::Resolution => resolution(sig, ps, args),
         Computed::ChainMResolution => chain_m_resolution(sig, ps, args),
-        Computed::ChainResolution => chain_resolution(sig, ps, args),
-        Computed::Factoring => factoring(ps),
         Computed::Reordering => reordering(ps, args),
         Computed::AndElim => and_elim(ps, args),
         Computed::AndIntro => and_intro(ps),
-        Computed::NotOrElim => not_or_elim(ps, args),
-        Computed::NotAnd => not_and(ps),
-        Computed::CnfAndPos => cnf_and_pos(args),
         Computed::CnfAndNeg => cnf_and_neg(args),
-        Computed::CnfOrPos => cnf_or_pos(args),
-        Computed::CnfOrNeg => cnf_or_neg(args),
         Computed::Symm => symm(ps),
         Computed::Trans => trans(ps),
         Computed::Cong => cong_step(opens, ps, args),
@@ -2164,7 +1997,6 @@ pub open spec fn computed_conclude(
         Computed::DistinctElim => distinct_elim(args),
         Computed::DistinctValues => distinct_values(sig, args),
         Computed::AciNorm => aci_norm(sig, args),
-        Computed::Absorb => absorb(args),
         Computed::Evaluate => evaluate(args),
         Computed::ArithSumUb => arith_sum_ub(ps),
         Computed::ArithMultPos => arith_mult(true, args),

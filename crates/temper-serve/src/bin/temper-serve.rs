@@ -37,11 +37,12 @@ use temper_ir::limits::{Count, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load, verdicts_among};
+use temper_kernel::asks::Asks;
 use temper_kernel::commit::{MoveReply, Serving};
 use temper_kernel::control::{CONTROL_ACTOR, ControlRequest};
 use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
 use temper_kernel::keys::{KeyTable, RootKey};
-use temper_kernel::outcome::{CallEnded, ReadRequest};
+use temper_kernel::outcome::CallEnded;
 use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{
     CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, changes_in_commit, commit_ask,
@@ -753,11 +754,12 @@ fn vault_of(
     Ok(Some(Arc::new(vault)))
 }
 
-/// Whether this ask is of a move's: none of what else an actor is asked, by the forms those are in.
+/// Whether this ask is of a move's: one that may change its record, as the kernel reads what a request asks
+/// ([`Asks::of`]), and no platform log's or control actor's.
 fn is_of_a_move(body: &[u8]) -> bool {
-    PlatformRequest::from_bytes(body).is_err()
+    Asks::of(body) != Asks::Nothing
+        && PlatformRequest::from_bytes(body).is_err()
         && ControlRequest::from_bytes(body).is_err()
-        && ReadRequest::from_bytes(body).is_err()
 }
 
 /// What a move came to, in the kernel's own terms, for whoever runs this node: only that, as its reply holds no

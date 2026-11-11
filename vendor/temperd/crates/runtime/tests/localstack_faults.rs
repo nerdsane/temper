@@ -5,14 +5,18 @@
 mod localstack_support;
 
 use localstack_support::{
-    ANSWER, Answer, Ask, Cloud, Dir, Node, Paused, Unplugged, now_ms, options, put, spin,
+    ANSWER, Answer, Ask, Cloud, Dir, Node, Paused, Unplugged, now_ms, options, postgres_ctl,
+    postgres_only, put, spin,
 };
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use temper_sdk::determinism::time;
 use temperd_execution::Outcome;
-use temperd_ownership::store::{Operation, Response};
+use temperd_ownership::store::{Condition, ObjectStore, Operation, Response};
 use temperd_ownership::{LEASE_MS, Owner, owner_key};
+use temperd_runtime::spawn;
 
 const ACTORS: u64 = 8;
 
@@ -423,6 +427,12 @@ fn a_node_cut_off_from_the_store_loses_its_actors_to_one_that_is_not() {
     assert!(why.contains("lease"), "{why}");
     let oks_after_stop = ledger.answered_since(at);
     assert_eq!(oks_after_stop, 0, "it answered Ok after it stopped");
+    let lost = cloud
+        .log()
+        .iter()
+        .filter(|r| r.client == 1 && r.lost)
+        .count();
+    println!("{lost} operations of the cut-off node were carried out with their answers lost");
     one.recorder.set_down(false);
     one.stop();
 
@@ -595,4 +605,182 @@ fn a_long_pause_stops_the_whole_cluster_and_both_nodes_restart() {
         ledger.answered.len()
     );
     assert_eq!(missing, Vec::<String>::new());
+}
+
+// ---- Postgres killed under writers ----
+
+const WRITERS: u64 = 8;
+
+/// Writes the store answered `Stored`, with their bytes and tags, and how many answered otherwise.
+#[derive(Default)]
+struct Answered {
+    stored: Vec<(String, Vec<u8>, String)>,
+    failed: u64,
+    other: Vec<String>,
+}
+
+/// Eight writers, each on a store of its own at `local`, writing new keys until told to stop.
+struct Writers {
+    answered: Arc<Mutex<Answered>>,
+    stop: Arc<AtomicBool>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+impl Writers {
+    fn start(cloud: &Cloud) -> Self {
+        let answered = Arc::new(Mutex::new(Answered::default()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let tasks = (0..WRITERS)
+            .map(|w| {
+                let store = cloud.direct();
+                let answered = answered.clone();
+                let stop = stop.clone();
+                spawn::task(cloud.threads.handle(), async move {
+                    let mut i = 0_u64;
+                    while !stop.load(Ordering::SeqCst) {
+                        i += 1;
+                        let key = format!("kill/{w}/{i}");
+                        let bytes = format!("{w}-{i}").into_bytes();
+                        let op = Operation::put(&key, Condition::Absent, bytes.clone());
+                        let response =
+                            tokio::time::timeout(Duration::from_secs(10), store.execute(&op))
+                                .await
+                                .unwrap_or_else(|_| Response::Failed("no answer in 10 s".into()));
+                        let failed = matches!(response, Response::Failed(_));
+                        {
+                            let mut answered = answered.lock().unwrap();
+                            match response {
+                                Response::Stored { etag } => {
+                                    answered.stored.push((key, bytes, etag));
+                                }
+                                Response::Failed(_) => answered.failed += 1,
+                                other => answered.other.push(format!("{key}: {other:?}")),
+                            }
+                        }
+                        if failed {
+                            tokio::time::sleep(Duration::from_millis(20)).await;
+                        }
+                    }
+                })
+            })
+            .collect();
+        Self {
+            answered,
+            stop,
+            tasks,
+        }
+    }
+    fn stored(&self) -> usize {
+        self.answered.lock().unwrap().stored.len()
+    }
+    fn end(self, cloud: &Cloud) -> Answered {
+        self.stop.store(true, Ordering::SeqCst);
+        for task in self.tasks {
+            cloud.threads.block_on(task).unwrap();
+        }
+        Arc::try_unwrap(self.answered)
+            .ok()
+            .unwrap()
+            .into_inner()
+            .unwrap()
+    }
+}
+
+/// Every write answered `Stored` that a fresh client does not read back with its bytes and tag.
+fn not_read_back(cloud: &Cloud, stored: &[(String, Vec<u8>, String)]) -> Vec<String> {
+    let store = cloud.direct();
+    let mut missing = vec![];
+    for (key, bytes, etag) in stored {
+        let found = cloud.threads.block_on(store.execute(&Operation::get(key)));
+        let good =
+            matches!(&found, Response::Found { etag: e, bytes: b } if e == etag && b == bytes);
+        if !good {
+            missing.push(format!("{key}: {found:?}"));
+        }
+    }
+    missing
+}
+
+/// Writers run, Postgres is killed with no clean shutdown, writers keep trying, it starts again and
+/// writers go on. Each answered write is read back by a client that was not there before.
+fn writes_through_a_kill(cloud: &Cloud) -> Answered {
+    let writers = Writers::start(cloud);
+    spin(Duration::from_secs(3));
+    let before = writers.stored();
+    let killed = now_ms();
+    postgres_ctl("stop");
+    println!(
+        "killed Postgres after {before} writes answered Stored, in {} ms",
+        now_ms() - killed
+    );
+    spin(Duration::from_secs(2));
+    let restart = now_ms();
+    postgres_ctl("restart");
+    println!(
+        "Postgres answered again {} ms after its restart began",
+        now_ms() - restart
+    );
+    let back = writers.stored();
+    spin(Duration::from_secs(3));
+    let answered = writers.end(cloud);
+    println!(
+        "{} writes answered Stored ({before} before the kill, {} after the restart), {} failed, other answers {:?}",
+        answered.stored.len(),
+        answered.stored.len() - back,
+        answered.failed,
+        answered.other
+    );
+    assert!(before > 0, "no write was answered before the kill");
+    assert!(
+        answered.stored.len() > back,
+        "no write was answered after the restart"
+    );
+    assert!(
+        answered.failed > 0,
+        "no write failed while Postgres was down"
+    );
+    assert_eq!(answered.other, Vec::<String>::new());
+    answered
+}
+
+/// Postgres is killed and started again while 8 writers run at `local`, and every write it answered
+/// `Stored` is read back afterwards. This checks the store crate: it answers only once Postgres has
+/// committed.
+#[test]
+fn a_killed_postgres_keeps_every_write_it_answered_stored() {
+    if !postgres_only("it kills the store, and LocalStack keeps its objects in memory") {
+        return;
+    }
+    let Some(cloud) = Cloud::new("pgkill") else {
+        return;
+    };
+    let answered = writes_through_a_kill(&cloud);
+    let missing = not_read_back(&cloud, &answered.stored);
+    println!(
+        "read back {} answered writes, {} missing: {missing:?}",
+        answered.stored.len(),
+        missing.len()
+    );
+    assert_eq!(missing, Vec::<String>::new());
+}
+
+/// Control for the kill: take one answered row away, and the same check reports it. So the empty
+/// list the test above asserts means something.
+#[test]
+fn control_the_kill_check_sees_a_row_taken_away() {
+    if !postgres_only("it is the control of a test that needs Postgres") {
+        return;
+    }
+    let Some(cloud) = Cloud::new("pgkillcontrol") else {
+        return;
+    };
+    let answered = writes_through_a_kill(&cloud);
+    let (key, _, _) = &answered.stored[answered.stored.len() / 2];
+    assert_eq!(cloud.execute(&Operation::delete(key)), Response::Deleted);
+    let missing = not_read_back(&cloud, &answered.stored);
+    println!("took {key} away, and the check found missing: {missing:?}");
+    assert_eq!(
+        missing.len(),
+        1,
+        "the check did not see exactly the row taken away"
+    );
 }

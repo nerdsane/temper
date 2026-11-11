@@ -1,6 +1,0 @@
-; `chain_resolution`: each clause after the first takes one polarity and one pivot.
-(proves @this)
-(suppose @x (or p q))
-(suppose @y (not p))
-(suppose @z (not q))
-(step @s chain_resolution (@x @y @z) ((list true) (list p)))

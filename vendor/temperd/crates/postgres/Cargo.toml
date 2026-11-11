@@ -1,0 +1,24 @@
+[package]
+name = "temperd-postgres"
+description = "Runs temperd ownership's store operations on one Postgres table."
+version.workspace = true
+edition = "2024"
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+missing_debug_implementations = "deny"
+
+[dependencies]
+temperd-ownership = { path = "../ownership" }
+tokio = { version = "1", features = ["sync", "time"] }
+# The client library. Assumed, not yet confirmed by the owner. Nothing outside this crate names it.
+tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }
+
+[dev-dependencies]
+temperd-dst = { path = "../dst" }
+temperd-storage = { path = "../storage" }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }

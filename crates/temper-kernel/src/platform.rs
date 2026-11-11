@@ -255,7 +255,7 @@ impl PlatformAction {
 
     /// Whether this only reads. A read commits nothing, so it has no receipt and no write's key is its business: the
     /// door's reads all go under one key, and a start's read under the key of the record it may go on to make.
-    const fn only_reads(self) -> bool {
+    pub(crate) const fn only_reads(self) -> bool {
         matches!(
             self,
             Self::ReadPlatformIssuer

@@ -1,0 +1,5 @@
+; `cong`: `distinct` compares all its items with each other, so its last item replaced by an equal one is
+; no step of it.
+(proves @this)
+(suppose @e (= b a))
+(step @s cong (@e) ((distinct a b)))

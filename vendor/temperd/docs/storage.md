@@ -244,10 +244,43 @@ Since these rows were first measured, before the swarm, journals have come to ca
 
 The same person chose the bugs and wrote the tests, so these rates are not an estimate of how many unknown bugs the tests would catch.
 
+## The store contract
+
+`crates/s3/tests/contract.rs` holds the scripts that say how a store must answer. They are written once against any `ObjectStore` and run in three legs: `simulated` (`MemoryBucket` behind the trait), `s3` (the S3 adapter over HTTP to a loopback server around `MemoryBucket`), and `postgres` (`temperd-postgres` on the server `scripts/postgres_tests.py` starts). The first two run in the gate. The Postgres leg is built with `TEMPERD_POSTGRES_URL` set by the runner, and without it each test prints that it skipped:
+
+```sh
+python3 scripts/postgres_tests.py --test temperd-s3/contract --filter postgres:: --out DIR
+python3 scripts/postgres_contract_control.py --out DIR   # the control: the replace statement's tag check removed
+```
+
+Each answer is compared with what `MemoryBucket` answers to the same operation. Three things each store makes for itself are compared by what they do. A tag goes through a one-to-one map between the store's tags and the bucket's, so tags must come from the content in both. A page holds exactly the bucket's keys after the previous page's last key, cut at the store's own page size (3 for the bucket, 1,000 for S3 and Postgres), and says that more follow exactly when they do; a token is opaque, as on S3. Any `Failed` matches any other.
+
+Six controls run the scripts on a `MemoryBucket` with one check broken (tag check off, absent check off, pages reversed, tokens dropped, tags not from the content, no key limit) and require each to fail.
+
+### Results
+
+On `pg-d-contract` at 0350bae (C's five statements merged from `efa8ffe`, Postgres 16 in a container on one machine):
+
+- `cargo test -p temperd-s3 --test contract`: 41 passed, the simulated and S3 legs among them. The Postgres leg prints that it skipped there.
+- `scripts/postgres_tests.py --test temperd-s3/contract --filter postgres::`: 11 of 11 passed, each log saying the script ran, the key past 1,024 bytes among them, both before and after the control ran.
+- `scripts/postgres_contract_control.py`: with `AND etag = $4` replaced by a condition that always holds, `every_conditional_outcome_matches_the_simulated_bucket` fails at the stale replace (the store answered `Stored`, the bucket `Conflict`), and `startup_probe_claim_check_and_routing_run_through_the_store` fails at the probe. The other nine still pass.
+- An earlier version of the control built its sabotaged tree into the shared target folder, and the next run of the leg linked that library and failed the same two scripts. The control now builds into a folder of its own.
+- Taking the tag map's two assertions out of the comparison turns the tags-not-from-content control red, and taking out the page comparison turns the out-of-order control red.
+
+What these leave out: two writers at once, a server that fails or is slow, a real S3 bucket or LocalStack (the S3 leg is loopback), and a store with more than one server.
+
+### How the code differs from the plan
+
+- **The key limit.** The card asks for the same scripts to pass on all three stores and for the script of a key past 1,024 bytes to pass on Postgres. `MemoryBucket` has no key limit, and the loopback server stores what it stores, so that one script has S3's documented answer of its own (refused, nothing stored), is not compared with the bucket, and runs on Postgres only. A key of exactly 1,024 bytes, half of them in two-byte characters, is compared on all three. The orchestrator decided this; it is not the owner's. It leaves open that the simulated store accepts a key that real S3 and Postgres refuse.
+- **Tokens.** The old scripts compared a listing token's text with the bucket's. S3's token is opaque and need not be the last key, so it is now compared by whether it is there and by the page it leads to.
+- **What the scripts send.** The conditional script first asks the store for its tag of `b"1"`, by writing it to `contract/tag-of` and deleting it, because a tag can no longer be computed from the bucket. The paging script's `pages > 1` became an exact page count for the store's page size, and a new script lists 3, 4, 1,000 and 1,001 keys so that each store meets a page that ends exactly at its size.
+
 ## Limits
 
 - **Executor:** `temperd-runtime` runs `Node` on real threads through `Engine`. See `docs/execution.md`.
-- **Real S3:** `crates/s3/tests/real_s3.rs` needs `TEMPERD_S3_TEST_BUCKET` and AWS credentials and has not been run. `contract.rs` runs against a loopback server around `MemoryBucket`. Listing and checksum behaviour on AWS is an assumption.
+- **Real S3:** `crates/s3/tests/real_s3.rs` needs `TEMPERD_S3_TEST_BUCKET` and AWS credentials and has not been run. `contract.rs`'s S3 leg runs against a loopback server around `MemoryBucket`. Listing and checksum behaviour on AWS is an assumption.
+- **Key limit in the simulator:** `MemoryBucket` and the loopback server store a key of any length, where S3 and Postgres refuse one past 1,024 bytes. The simulator never sees that refusal. `an_actor_name_past_the_key_limit_is_reported` in `localstack_size.rs` shows what a node does with it on LocalStack.
+- **Contract scripts are sequential:** each sends one operation at a time, so they say nothing about two writers at once. Piece C's own tests race 32 writers on Postgres.
 - **Log growth:** the log does not reset while a commit lands between every capturer step. `nonstop_writes_report_the_peak_log_size` measures a 4.7 MB peak at 40 iterations, and the peak grew with more iterations when that was tried before LTX (12.3 MB at 100). Storage does not bound it. With handlers running, Execution's log limit does. See `docs/execution.md`.
 - **Storm reach:** 5,000 seeds did not catch a reuse after another owner or a checkpoint after a log reset. Storms detect the data going wrong, and each of these needs a specific further sequence. The first needs a node to stay live through another node's whole ownership, which takes a lagging clock. Written tests cover both. A checkpoint on uncopied frames was also out of reach before LTX. One seed in 5,000 now catches it, because a later snapshot compares the rolling checksum of the files with the database.
 - **Journal reach:** 8 seeded pipeline tours did not catch a read past the commit mark or an ignored log reset. Seeded tours rarely line up those orders.
