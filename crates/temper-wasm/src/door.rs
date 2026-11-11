@@ -240,6 +240,7 @@ pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
         path: text_of(field(PATH)?)?,
         headers,
         body: text_of(field(BODY)?)?,
+        key: None,
     })
 }
 

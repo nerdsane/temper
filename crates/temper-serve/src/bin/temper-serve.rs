@@ -456,7 +456,7 @@ struct Shell {
     apps: Vec<NamedApp>,
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
-    vault: Option<Arc<Vault<RootKey, ShellDraws>>>,
+    vault: NodeVault,
     /// What this life of the node follows of its apps' grants, which a machine may be waiting on.
     grants: NodeGrants,
     /// What makes each request's nonce its own: a digest of the root key's file, this node, this boot, and how many came
@@ -528,6 +528,9 @@ impl Shell {
 
 /// The vault's randomness on this node: a digest of the root key's file, this node, this boot and how many came before
 /// it, since a program of ours reads no other source, and only who holds the root can work it out.
+/// The vault a node keeps, if its operator named a store for one.
+type NodeVault = Option<Arc<Vault<RootKey, ShellDraws>>>;
+
 struct ShellDraws {
     seed: KeyBytes,
     node: u64,
@@ -558,7 +561,7 @@ fn vault_of(
     seed: KeyBytes,
     (node, boot): (u64, u64),
     trusted: &Authorities,
-) -> Result<Option<Arc<Vault<RootKey, ShellDraws>>>, WillNotServe> {
+) -> Result<NodeVault, WillNotServe> {
     let Some(store) = &settings.vault_store else {
         return Ok(None);
     };
@@ -731,6 +734,8 @@ struct OutsideBegins {
     clock: DeadlineClock,
     jitter: KeyBytes,
     trusted: Authorities,
+    /// The node's vault, which a call that asks for a key reads that key's value from (S-DOOR-03, S-DOOR-10).
+    vault: NodeVault,
     /// What it follows of each app's grants from then on: those it was started with, and those it finds as it runs.
     grants: NodeGrants,
 }
@@ -815,10 +820,11 @@ impl ProgramSeam for ServeSeam {
             clock,
             jitter,
             trusted,
+            vault,
             grants,
         } = begins;
         let hear_grants = hear_grants(&self.0, grants);
-        outside::start(&self.0, (apps, finding), clock, (jitter, &trusted), hear_grants)
+        outside::start(&self.0, (apps, finding), clock, (jitter, &trusted, vault), hear_grants)
     }
 }
 
@@ -894,7 +900,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         node,
         apps: settings.apps,
         stores: settings.stores,
-        vault,
+        vault: vault.clone(),
         grants: grants.clone(),
         seed,
         node_number,
@@ -932,6 +938,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         clock: host.deadline_clock(),
         jitter,
         trusted,
+        vault,
         grants,
     };
     let config = OperatorConfig {
@@ -990,11 +997,13 @@ mod outside {
     use temper_egress::effects::{DoorCall, DoorCalling};
     use temper_host::Hosted;
     use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
-    use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting, asks_outside};
+    use temper_egress::vault::VaultFailed;
+    use temper_host::node_task::{AskFailed, Asking, Keying, NodeSeam, OutsideWork, Running, Waiting, asks_outside};
     use temper_ir::hash::sha256;
     use temper_ir::kinds::door::Door;
     use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
     use temper_ir::values::{Name, Value};
+    use temper_kernel::keys::VaultKey;
     use temper_kernel::module_call::{ModuleEnded, RunStopped};
     use temper_kernel::platform::PlatformMachine;
     use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, ScopedMap, mint_running};
@@ -1002,7 +1011,7 @@ mod outside {
     use temper_wasm::{AppModules, DeadlineClock, ModuleDoor, ModuleHost, run_in_its_app};
     use temperd_runtime::node::{Asked, Confirmed, Node, on_a_thread, run_here};
 
-    use super::{WillNotServe, as_loaded, node_failed, say};
+    use super::{NodeVault, WillNotServe, as_loaded, node_failed, say};
 
     type ThisNode = Node<Hosted<PlatformMachine>>;
 
@@ -1018,12 +1027,19 @@ mod outside {
         /// What makes each draw of jitter its own: a digest of the root key's file and this boot.
         seed: KeyBytes,
         draws: AtomicU64,
+        /// The node's vault, if it keeps one.
+        vault: NodeVault,
     }
 
     impl OnThisHost {
         /// It takes its authorities whole and copies nothing, so `clone` calls this and this never calls back: a copy is the
         /// caller's to make.
-        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (seed, trusted): (KeyBytes, Authorities)) -> Self {
+        fn of(
+            node: ThisNode,
+            doors: &[Door],
+            modules: ModulesHere,
+            (seed, trusted, vault): (KeyBytes, Authorities, NodeVault),
+        ) -> Self {
             Self {
                 node,
                 door: EgressDoor::new(Client::on_this_host(&trusted), doors, &[]),
@@ -1032,12 +1048,13 @@ mod outside {
                 modules,
                 seed,
                 draws: AtomicU64::new(0),
+                vault,
             }
         }
 
         /// The seam an app this node finds in its store as it runs is loaded from: no doors, and no modules yet.
-        fn finding(node: ThisNode, modules: ModulesHere, (seed, trusted): (KeyBytes, Authorities)) -> Self {
-            Self::of(node, &[], modules, (seed, trusted))
+        fn finding(node: ThisNode, modules: ModulesHere, (seed, trusted, vault): (KeyBytes, Authorities, NodeVault)) -> Self {
+            Self::of(node, &[], modules, (seed, trusted, vault))
         }
 
         fn drawn(&self) -> KeyBytes {
@@ -1053,7 +1070,7 @@ mod outside {
                 self.node.clone(),
                 &self.doors,
                 self.modules.clone(),
-                (self.drawn(), self.trusted.clone()),
+                (self.drawn(), self.trusted.clone(), self.vault.clone()),
             )
         }
     }
@@ -1126,7 +1143,7 @@ mod outside {
                         self.node.clone(),
                         &found.ir.doors,
                         modules,
-                        (self.drawn(), self.trusted.clone()),
+                        (self.drawn(), self.trusted.clone(), self.vault.clone()),
                     ))
                 }
                 Err(Some(refused)) => {
@@ -1157,6 +1174,16 @@ mod outside {
 
         fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<String> {
             self.modules.found.as_ref()?.bundle_of(app)
+        }
+
+        /// The node's vault reads the value off its store, on a thread of its own, as each of this host's calls holds its
+        /// thread until done. A node started with no `--vault-store` keeps no vault, and holds no value.
+        fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64) -> Keying<'a> {
+            let (vault, key) = (self.vault.clone(), key.clone());
+            Box::pin(on_a_thread(move || match vault {
+                Some(vault) => run_here(Box::pin(async move { vault.read(&key, version).await })),
+                None => Err(VaultFailed::NoSuchValue),
+            }))
         }
     }
 
@@ -1197,7 +1224,7 @@ mod outside {
         node: &ThisNode,
         (apps, finding): (Vec<AppHeld>, Option<(FoundBundles, FoundIn)>),
         clock: DeadlineClock,
-        (seed, trusted): (KeyBytes, &Authorities),
+        (seed, trusted, vault): (KeyBytes, &Authorities, NodeVault),
         mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
     ) -> Result<(), WillNotServe> {
         // What each app's bundle declares of its doors is copied whole, and nothing here writes one (S-EVOLVE-08).
@@ -1217,7 +1244,7 @@ mod outside {
             found: found.clone(),
         };
         let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
-            let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted.clone()));
+            let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted.clone(), vault.clone()));
             (prefix, seam)
         }));
         // An app this node finds in its store as it runs has its outside work here too, by the node's program's rule
@@ -1228,7 +1255,7 @@ mod outside {
                 clock: clock.clone(),
                 found,
             };
-            let seam = OnThisHost::finding(node.clone(), none, (seed, trusted.clone()));
+            let seam = OnThisHost::finding(node.clone(), none, (seed, trusted.clone(), vault));
             works = works.finding_others_by(found_in, seam);
         }
         // A module call stops at its deadline only if this goes on (S-MODULE-09). It never ends, and dies with the process.

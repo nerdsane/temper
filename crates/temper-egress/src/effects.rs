@@ -8,6 +8,12 @@
 //!
 //! A call is a [`DoorCall`], which owns all it says, because the real network holds its thread while a step is under
 //! way: a node runs one where its deadline can still end the wait for it.
+//!
+//! A call goes with a key only when it asks for one, by its handle (decision 173): an `OutsideCall`'s request by a
+//! `key_handle` field, of text, beside the other three, and a calling module's door call by its request's `key`. Its node
+//! reads that key's value from the app's vault and hands it to the call, and the door attaches it only where the bundle
+//! binds that handle to the call's destination (S-DOOR-10). A call that asks for a key and is handed none sends nothing:
+//! the door's `no_key`. One that asks for none goes out with none, even to a destination a key is bound to.
 
 use std::future::{Future, poll_fn};
 use std::pin::{Pin, pin};
@@ -20,11 +26,14 @@ use temper_kernel::effects::AttemptHeard;
 use temper_kernel::module_call::{DoorHeard, DoorRequest};
 
 use crate::client::{ClientError, Method};
-use crate::door::{EffectDescriptor, EgressDoor, Outcome};
+use crate::door::{EffectDescriptor, EgressDoor, Outcome, Refused, RefusedFor};
+use crate::secret::Secret;
 
 /// The header that carries an effect's stored key, on every attempt and every status query, whether or not
 /// its destination honours keys.
 pub const KEY_HEADER: &str = "idempotency-key";
+/// The field of an `OutsideCall`'s request that names the key it goes with, by its handle, when it goes with one.
+pub const KEY_HANDLE_FIELD: &str = "key_handle";
 
 /// The work done, or nothing if the deadline came first. The deadline is read first, so what has no time left never
 /// starts.
@@ -59,6 +68,19 @@ fn field<'a>(request: &'a Value, name: &str) -> Option<&'a str> {
     match fields.iter().find(|(held, _)| held.as_str() == name) {
         Some((_, Value::Text(text))) => Some(text.as_str()),
         Some(_) | None => None,
+    }
+}
+
+/// The key handle a request names: `Some(None)` for a request with no such field, and `None` for one whose field is not
+/// a handle's name, which is no request a door can send.
+fn handle_named(request: &Value) -> Option<Option<Name>> {
+    let Value::Record(fields) = request else {
+        return None;
+    };
+    match fields.iter().find(|(held, _)| held.as_str() == KEY_HANDLE_FIELD) {
+        None => Some(None),
+        Some((_, Value::Text(text))) => Name::parse(text.as_str()).ok().map(Some),
+        Some(_) => None,
     }
 }
 
@@ -104,6 +126,10 @@ pub struct DoorCall {
     /// What a calling module's call adds to the key's header. An effect's attempt and a status query add nothing.
     headers: Vec<(String, String)>,
     body: String,
+    /// The key this call asks to go with, by its handle, if it asks for one (decision 173).
+    handle: Option<Name>,
+    /// That key's value, once its node has read it from the app's vault.
+    secret: Option<Secret>,
 }
 
 /// A call of the door still under way.
@@ -120,6 +146,8 @@ impl DoorCall {
             key: key.to_owned(),
             headers: Vec::new(),
             body: field(request, "body")?.to_owned(),
+            handle: handle_named(request)?,
+            secret: None,
         })
     }
 
@@ -141,6 +169,8 @@ impl DoorCall {
             key: key.to_owned(),
             headers: request.headers.clone(),
             body: request.body.clone(),
+            handle: request.key.clone(),
+            secret: None,
         })
     }
 
@@ -178,10 +208,28 @@ impl DoorCall {
             key: key.to_owned(),
             headers: Vec::new(),
             body: String::new(),
+            handle: None,
+            secret: None,
         }
     }
 
-    /// This call, through this door.
+    /// The key this call asks to go with, by its handle, if it asks for one.
+    pub fn handle(&self) -> Option<&Name> {
+        self.handle.as_ref()
+    }
+
+    /// This call, handed the value of the key it asks for. A value under another handle, or for a call that asks for
+    /// none, is not this call's, and it goes as it was.
+    #[must_use]
+    pub fn with_key(mut self, secret: Secret) -> Self {
+        if self.handle.as_ref() == Some(secret.handle()) {
+            self.secret = Some(secret);
+        }
+        self
+    }
+
+    /// This call, through this door: with the key it asks for, where the door attaches it, or with none if it asks for
+    /// none. A call that asks for a key it was not handed sends nothing (decision 173).
     pub async fn through(&self, door: &EgressDoor) -> Outcome {
         let added = self.headers.iter().map(|(name, value)| (name.as_str(), value.as_str()));
         let headers: Vec<(&str, &str)> = core::iter::once((KEY_HEADER, self.key.as_str())).chain(added).collect();
@@ -192,7 +240,14 @@ impl DoorCall {
             headers: &headers,
             body: self.body.as_bytes(),
         };
-        door.call(&descriptor).await
+        match (&self.handle, &self.secret) {
+            (None, _) => door.call(&descriptor).await,
+            (Some(_), Some(secret)) => door.call_with_key(&descriptor, secret).await,
+            (Some(_), None) => Outcome::Refused(Refused {
+                hop: 0,
+                cause: RefusedFor::NoKey,
+            }),
+        }
     }
 }
 

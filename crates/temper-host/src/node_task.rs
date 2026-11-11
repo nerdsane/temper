@@ -16,12 +16,16 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard};
+use temper_egress::secret::Secret;
+use temper_egress::vault::VaultFailed;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::{Count, EFFECT_JOURNAL_ASKS, Milliseconds};
 use temper_ir::values::{Name, Value};
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
 use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorReply, DoorRequest, ModuleEnded, RunStopped};
+use temper_kernel::keys::{KeyId, VaultKey};
+use temper_kernel::platform::{vault_entry_ask, vault_entry_version};
 use temper_kernel::scope::{AppScope, ScopeHandle};
 
 use crate::modules::{FoundApp, FoundIn, found_app};
@@ -41,6 +45,9 @@ pub type Running<'a> = Pin<Box<dyn Future<Output = Result<(ModuleEnded, Count), 
 pub type RunsDoor = Box<
     dyn FnMut(u32, DoorRequest, Count) -> Pin<Box<dyn Future<Output = Result<DoorReply, RunStopped>> + Send>> + Send,
 >;
+
+/// A key's value still being read from a node's vault.
+pub type Keying<'a> = Pin<Box<dyn Future<Output = Result<Secret, VaultFailed>> + Send + 'a>>;
 
 /// What a node's outside work needs of the node it runs on. Each is at the I/O boundary.
 pub trait NodeSeam: Send + Sync {
@@ -71,6 +78,9 @@ pub trait NodeSeam: Send + Sync {
     /// The app this actor is of, as the node's one door reads the name the runtime holds it under (`mint_running`, which
     /// only the door's callers make), or `None` for a name of no app's actor.
     fn app_of(&self, actor: &str) -> Option<ScopeHandle<AppScope>>;
+    /// The value sealed under exactly this vault key at this version, as this node's vault reads it off the store, with no
+    /// fallback to any other key (S-DOOR-03), under its handle. A node that keeps no vault holds no value.
+    fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64) -> Keying<'a>;
     /// The bundle of this app this life of the node found in its store, if it found one: what its own reads kept
     /// (`crate::modules::FoundBundles`), which nothing else writes.
     fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<String>;
@@ -399,7 +409,11 @@ async fn door_call(
         DoorGoAhead::Send { key, deadline } => (key, deadline),
     };
     let heard = match DoorCall::of_module_call(&request, &call_key) {
-        Some(call) => DoorCall::heard_by_a_module(seam.send(call), seam.after(deadline)).await,
+        Some(call) => match keyed(seam, actor, call).await {
+            Ok(call) => DoorCall::heard_by_a_module(seam.send(call), seam.after(deadline)).await,
+            // Nothing was sent: a failure with no status, as a call that made no connection is.
+            Err(KeyNotRead) => DoorHeard::Failed { status: 0 },
+        },
         None => DoorHeard::Refused,
     };
     let ended = EffectAsk::DoorEnded {
@@ -411,6 +425,41 @@ async fn door_call(
     match DoorGoAhead::from_bytes(&said).map_err(|_| RunStopped)? {
         DoorGoAhead::Reply(reply) => Ok(reply),
         DoorGoAhead::Send { .. } | DoorGoAhead::Stop => Err(RunStopped),
+    }
+}
+
+/// A call that asks for a key can't go yet: what its app's tenant's log or vault holds of that key could not be read now,
+/// so nothing was sent, and the same call can go again.
+struct KeyNotRead;
+
+/// This call with the value of the key it asks for, if it asks for one (decision 173): its app's own key under that handle,
+/// at the version its tenant's log names, read from this node's vault (S-DOOR-03), for the door to attach only where the
+/// app's bundle binds that handle to the call's destination (S-DOOR-10). The app's deployed bundle is the permission: its
+/// declared destination and that binding. Only a key scoped to the app is read, never a user's. A call whose key the log
+/// or the vault holds no value for, or none that opens, goes on with none, which the door refuses `no_key` with nothing
+/// sent; a call that asks for none goes as it is.
+async fn keyed(seam: &dyn NodeSeam, actor: &str, call: DoorCall) -> Result<DoorCall, KeyNotRead> {
+    let Some(handle) = call.handle().cloned() else {
+        return Ok(call);
+    };
+    let Some(app) = seam.app_of(actor) else {
+        return Ok(call);
+    };
+    let ask = vault_entry_ask(app.scope().app(), &handle).map_err(|_| KeyNotRead)?;
+    let said = seam
+        .ask(&app.tenant().platform_log_name(), ask)
+        .await
+        .map_err(|_| KeyNotRead)?;
+    let Some(version) = vault_entry_version(&said).ok_or(KeyNotRead)? else {
+        return Ok(call);
+    };
+    let Some(key) = VaultKey::of_app(&KeyId::of_app(&app), handle) else {
+        return Ok(call);
+    };
+    match seam.read_key(&key, version).await {
+        Ok(secret) => Ok(call.with_key(secret)),
+        Err(VaultFailed::Store(_)) => Err(KeyNotRead),
+        Err(VaultFailed::NoSuchValue | VaultFailed::DoesNotOpen | VaultFailed::NotWhatWasJournaled) => Ok(call),
     }
 }
 
@@ -454,7 +503,11 @@ async fn attempt_once(
         return Ok(Vec::new());
     };
     let heard = match DoorCall::of_attempt((&destination, &request), &key) {
-        Some(call) => attempt_heard(seam.send(call), refused_path.as_ref(), seam.after(deadline)).await,
+        Some(call) => match keyed(seam, actor, call).await {
+            Ok(call) => attempt_heard(seam.send(call), refused_path.as_ref(), seam.after(deadline)).await,
+            // Nothing was sent, and the same attempt can go again.
+            Err(KeyNotRead) => AttemptHeard::Transient,
+        },
         None => AttemptHeard::Failed,
     };
     let ended = EffectAsk::End {

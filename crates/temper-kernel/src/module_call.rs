@@ -163,8 +163,10 @@ pub enum DoorMethod {
 }
 
 /// One door call a calling module's run makes, as the module asked it: a destination its contract declares, and below that
-/// destination's fixed prefix, the rest of the path and the query, the headers and the body. It holds no secret, since a
-/// module can't read one, and the door attaches a destination's key by its declared place (S-DOOR-10).
+/// destination's fixed prefix, the rest of the path and the query, the headers and the body, and the key it goes with, if
+/// it asks for one, by its handle (decision 173). It holds no secret, since a module can't read one: its node reads that
+/// key's value from the app's vault, and the door attaches it in the place the bundle binds it to for that destination
+/// (S-DOOR-10).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DoorRequest {
     pub destination: Name,
@@ -172,6 +174,7 @@ pub struct DoorRequest {
     pub path: String,
     pub headers: Vec<(String, String)>,
     pub body: String,
+    pub key: Option<Name>,
 }
 
 /// What the door's function returns to a calling module, as the run's journal holds it, and a replay hands back by place
@@ -263,7 +266,15 @@ impl DoorRequest {
             put_text(header, out)?;
             put_text(value, out)?;
         }
-        put_text(&self.body, out)
+        put_text(&self.body, out)?;
+        match &self.key {
+            None => out.push(b'-'),
+            Some(handle) => {
+                out.push(b'k');
+                put_text(handle.as_str(), out)?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
@@ -274,17 +285,31 @@ impl DoorRequest {
         for _ in 0..reader.number()? {
             headers.push((reader.text()?, reader.text()?));
         }
+        let body = reader.text()?;
+        let key = match reader.byte()? {
+            b'-' => None,
+            b'k' => Some(reader.name()?),
+            _ => {
+                return Err(InputError::Malformed {
+                    reading: "a door call's key handle",
+                });
+            }
+        };
         Ok(Self {
             destination,
             method,
             path,
             headers,
-            body: reader.text()?,
+            body,
+            key,
         })
     }
 
     /// What the journal holds of this request: a digest of all of it, each part framed so two can't read as one. A
-    /// request holds no secret, so nothing here needs a handle in a secret's place.
+    /// request holds no secret, only a key's handle, so nothing here needs a handle in a secret's place. A key's handle
+    /// is fed last, and only when there is one, so a request that asks for no key has the digest it had before a call
+    /// could ask for one: its parts are the four, then two a header, then the body, an even count, and one with a handle
+    /// has an odd count, so the two can't read as one.
     pub fn digest(&self) -> Vec<u8> {
         let mut fed = Vec::new();
         feed(self.destination.as_str().as_bytes(), &mut fed);
@@ -295,6 +320,9 @@ impl DoorRequest {
             feed(value.as_bytes(), &mut fed);
         }
         feed(self.body.as_bytes(), &mut fed);
+        if let Some(handle) = &self.key {
+            feed(handle.as_str().as_bytes(), &mut fed);
+        }
         sha256(&fed).0.to_vec()
     }
 }

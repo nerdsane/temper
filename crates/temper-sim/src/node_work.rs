@@ -16,13 +16,15 @@ use temper_egress::client::Client;
 use temper_egress::door::EgressDoor;
 use temper_egress::effects::{DoorCall, DoorCalling};
 use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
-use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting};
+use temper_egress::vault::VaultFailed;
+use temper_host::node_task::{AskFailed, Asking, Keying, NodeSeam, OutsideWork, Running, Waiting};
 use temper_host::program::{self, ProgramSeam};
 use temper_io::listen::Ready;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::Milliseconds;
 use temper_ir::values::{Name, Value};
 use temper_kernel::grants::FollowedGrants;
+use temper_kernel::keys::VaultKey;
 use temper_kernel::module_call::ModuleEnded;
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle, ScopedMap, mint_running};
@@ -195,6 +197,13 @@ impl NodeSeam for Seam {
 
     fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<String> {
         self.found.as_ref()?.bundle_of(app)
+    }
+
+    /// A simulated node keeps no vault yet, as a node started with no `--vault-store` keeps none, so it holds no value:
+    /// a call that asks for a key goes with none, and the door sends nothing (decision 173). `docs/NOT-WIRED.md` says
+    /// what reads each node's vault over the run's store here.
+    fn read_key<'a>(&'a self, _key: &'a VaultKey, _version: u64) -> Keying<'a> {
+        Box::pin(std::future::ready(Err(VaultFailed::NoSuchValue)))
     }
 }
 
