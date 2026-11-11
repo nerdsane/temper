@@ -1700,6 +1700,33 @@ const ORDINARY: [(Move, u32); 9] = [
     (Move::Resume, 400),
 ];
 
+/// What a store operation still on its way asks of the bucket (see [`Sim::pending_store_ops`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreKind {
+    Get,
+    Put,
+    /// A page of a listing; its key is the prefix listed.
+    List,
+    Delete,
+}
+
+/// A store operation still on its way: which it is, the node that asked and the key it names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingStore {
+    pub id: IoId,
+    pub node: u64,
+    pub kind: StoreKind,
+    pub key: String,
+}
+
+/// The cluster's store operations not yet answered, as the cluster itself holds them: the one reader of them.
+fn open_store_ops<A: SimActor>(cluster: &Cluster<A>) -> impl Iterator<Item = (IoId, &Operation)> {
+    cluster
+        .operations()
+        .filter(|(_, _, answered)| !answered)
+        .map(|(id, op, _)| (id, op))
+}
+
 impl<M: MakesMachine> Sim<M> {
     /// Boot the nodes, and let them take their leases.
     pub fn start(seed: u64, mut options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
@@ -2966,6 +2993,29 @@ impl<M: MakesMachine> Sim<M> {
             disks_damaged: &self.disks_damaged,
             seam: self.options.seam,
         }
+    }
+
+    /// The store operations still on their way, each with the node that asked, its kind and its key, as the bucket is
+    /// asked them. Read-only, and only what the bucket is asked: for driving a named schedule (the suite's model-trace
+    /// replay and written schedules) and for judging. A world's caller must not use it to decide what to send.
+    #[must_use]
+    pub fn pending_store_ops(&self) -> Vec<PendingStore> {
+        open_store_ops(&self.cluster)
+            .map(|(id, op)| {
+                let (kind, key) = match op {
+                    Operation::Get { key } => (StoreKind::Get, key.clone()),
+                    Operation::Put { key, .. } => (StoreKind::Put, key.clone()),
+                    Operation::List { prefix, .. } => (StoreKind::List, prefix.clone()),
+                    Operation::Delete { key } => (StoreKind::Delete, key.clone()),
+                };
+                PendingStore {
+                    id,
+                    node: id.process().node,
+                    kind,
+                    key,
+                }
+            })
+            .collect()
     }
 
     // ---- The scheduler ----
