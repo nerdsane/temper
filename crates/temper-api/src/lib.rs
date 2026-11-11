@@ -2075,7 +2075,11 @@ impl Api {
             principal: writing.principal.clone(),
             key: control_key(&writing.key.to_string(), "vault", 0),
         };
-        Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &asked, At::KeyWriteDecided { writing })
+        Self::ask_control(
+            &format!("{actors}{CONTROL_ACTOR}"),
+            &asked,
+            At::KeyWriteDecided { writing },
+        )
     }
 
     /// What the control actor permitted, the platform carries to the tenant's log, naming the position that decided it.
