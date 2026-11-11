@@ -1113,8 +1113,16 @@ pub struct World<'a> {
     disks_damaged: &'a BTreeSet<u64>,
     reads_failing: &'a BTreeSet<u64>,
     seam: bool,
+    outside: Option<&'a outside::Outside>,
 }
 impl World<'_> {
+    /// Every whole request the outside world's services have read so far, in order, as each service's own log would show
+    /// it: where it reached, what it named, and its headers and body. A scenario reads what a destination received, or how
+    /// many times one idempotency key came, from these (`Heard::header`). Nothing without an outside world.
+    #[must_use]
+    pub fn outside_heard(&self) -> Vec<outside::Heard> {
+        self.outside.map(outside::Outside::heard).unwrap_or_default()
+    }
     /// A drawn `DiskReadsFail` has this node's disk fail its reads now, and its end is not taken yet: the run's own record
     /// of that fault, as `disk_damaged` is of a changed disk.
     #[must_use]
@@ -3070,6 +3078,7 @@ impl<M: MakesMachine> Sim<M> {
             disks_damaged: &self.disks_damaged,
             reads_failing: &self.reads_failing,
             seam: self.options.seam,
+            outside: self.options.outside.as_ref().map(|work| &work.world),
         }
     }
 
@@ -4683,6 +4692,7 @@ impl<M: MakesMachine> Sim<M> {
             disks_damaged: &self.disks_damaged,
             reads_failing: &self.reads_failing,
             seam: self.options.seam,
+            outside: self.options.outside.as_ref().map(|work| &work.world),
         };
         // The library judges every event of every run, a damaged disk's included: it reads no rows from a node
         // whose disk was damaged, and the rest of what that node and every other does is held to every property.
