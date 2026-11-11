@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use crate::dst::{self, DstLine, twice_first_in};
 use crate::json::quote;
 use crate::plant::{self, PlantLine};
+use crate::push;
 use crate::source::{attributes, is_plain_name, scan, source_files};
 use crate::structure;
 use crate::{
@@ -524,6 +525,10 @@ pub fn check_cmd() -> Result<bool> {
     broken.extend(broken_suite);
     let (plant_cases, broken_plants) = plant::judged_cases();
     broken.extend(broken_plants);
+    let (invariant_cases, broken_invariants) = dst::invariant_cases();
+    broken.extend(broken_invariants);
+    let (list_cases, broken_lists) = push::list_cases();
+    broken.extend(broken_lists);
 
     for line in &broken {
         println!("ledger-check: {line}");
@@ -531,7 +536,8 @@ pub fn check_cmd() -> Result<bool> {
     if broken.is_empty() {
         println!(
             "ledger-check: ok ({} IDs, {} covers lines, {} cases of the rules of red, {sample_cases} of a sample, \
-             {suite_cases} of the suite's invariants, {plant_cases} of the plant runner's)",
+             {suite_cases} of the suite's invariants, {plant_cases} of the plant runner's, {invariant_cases} of dst's \
+             list of invariants, {list_cases} of push's lists)",
             ids.len(),
             decls.len(),
             red_cases.ran

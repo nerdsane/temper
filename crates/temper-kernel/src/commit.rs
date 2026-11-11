@@ -74,7 +74,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 use temper_step::authorized::{
     Authorized, AuthorizedMove, NotAuthorized, PolicySide, WriteAsked, WriteRecord, through_the_door,
 };
-use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
+use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step, step_on_message};
 
 use crate::asked::{AskedAnswer, AskedMove};
 use crate::asks::is_a_callers_key;
@@ -2068,6 +2068,8 @@ impl MoveMachine {
 struct Carried {
     key: CommitKey,
     message_outcome: Option<MessageOutcome>,
+    /// The record whose message this move takes, as an id of its type, if a message caused it (decision 191 (j)).
+    sender: Option<Value>,
 }
 
 /// Which app a machine serves: its table and what it runs under. That is all it can say, so whoever writes one
@@ -2321,7 +2323,7 @@ impl MoveMachine {
     /// What the one step makes of this request on this log, for the commit at the position after it.
     fn decide(
         &mut self,
-        request: &MoveRequest,
+        (request, sender): (&MoveRequest, Option<&Value>),
         cause: Cause,
         now: &Time,
         log: &LogSoFar,
@@ -2337,7 +2339,11 @@ impl MoveMachine {
             return Err(RefusedFor::NoSuchRecord);
         }
         self.guard_reads(declared, &one, log)?;
-        let outcome = step(&self.table, records, &one);
+        // A move a message caused reads the record that sent it, as the delivery handed it (decision 191 (j)).
+        let outcome = match sender {
+            Some(sender) => step_on_message(&self.table, records, &one, sender),
+            None => step(&self.table, records, &one),
+        };
         if let Some(watch) = &mut self.watch {
             watch.decided(records, &one, &outcome);
         }
@@ -2459,7 +2465,7 @@ impl MoveMachine {
                 None => AskedAnswer::NotARepeat,
             }
         } else {
-            match self.decide(&asked.request, Cause::Request, &now, &log) {
+            match self.decide((&asked.request, None), Cause::Request, &now, &log) {
                 Ok(_moved) => AskedAnswer::Allowed { position },
                 Err(reason) => {
                     let says =
@@ -2729,15 +2735,17 @@ impl MoveMachine {
         let touches_effects = !journal.is_empty() || !calls_ended.is_empty();
         let mut leaves_work = false;
         let mut gives_up = Vec::new();
+        let mut sent_by = None;
         if let Some(carried) = carried {
             stored.key = carried.key;
             stored.message_outcome = carried.message_outcome;
+            sent_by = carried.sender;
         }
         stored.effect_journal = journal;
         stored.module_journal = calls_ended;
         stored.fired = fired.cloned();
         stored.caused_by = caused_by;
-        match self.decide(request, cause, &stored.commit_time, &log) {
+        match self.decide((request, sent_by.as_ref()), cause, &stored.commit_time, &log) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => {
                 let told = decided_on.filter(|_| self.may_hear_how_far(&reason, request, &stored.commit_time, &log));

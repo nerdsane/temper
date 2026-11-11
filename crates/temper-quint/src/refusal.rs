@@ -196,7 +196,7 @@ pub enum Reason {
     AmbiguousMove,
     /// An action is lower-case, and the move value that names it capitalised.
     MoveNotLowerCase,
-    /// The move's own id read other than as a child's parent.
+    /// The move's own id read other than as a child's parent, or than by `own_id` in a make's id.
     OwnIdRead,
     /// The whole input read as a value, and not one key.
     WholeInputRead,

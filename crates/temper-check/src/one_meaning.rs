@@ -136,12 +136,33 @@ fn read_follow_on(reader: &mut Evaluator<'_>, planned: &Planned<TermId>) -> Resu
     })
 }
 
-/// What the formula's variables hold on this move: the records before it, its id and what the kernel handed it.
+/// What the formula's variables hold on this move: the records before it, its id and what the kernel handed it. No
+/// message caused it, so it has no sender: a move a message caused is [`values_of_the_message_move`]'s.
 pub fn values_of_the_move(
     over_terms: &OverTerms,
     tables: &Tables<Value>,
     one: &Move,
     id: Value,
+) -> BTreeMap<TermId, Value> {
+    values_handed(over_terms, tables, one, id, None)
+}
+
+/// The same of a move a message caused, the kernel having handed it this sender (decision 191 (j)).
+pub fn values_of_the_message_move(
+    over_terms: &OverTerms,
+    tables: &Tables<Value>,
+    (one, sender): (&Move, &Value),
+    id: Value,
+) -> BTreeMap<TermId, Value> {
+    values_handed(over_terms, tables, one, id, Some(sender))
+}
+
+fn values_handed(
+    over_terms: &OverTerms,
+    tables: &Tables<Value>,
+    one: &Move,
+    id: Value,
+    sender: Option<&Value>,
 ) -> BTreeMap<TermId, Value> {
     let mut assigned = BTreeMap::new();
     for (record, var) in &over_terms.tables {
@@ -151,7 +172,7 @@ pub fn values_of_the_move(
     }
     assigned.insert(over_terms.id, id);
     for (var, fact) in over_terms.side.facts() {
-        if let Some(value) = fact.on(one) {
+        if let Some(value) = fact.on(one, sender) {
             assigned.insert(*var, value);
         }
     }
@@ -165,14 +186,14 @@ fn read_on_values(
     over_terms: &OverTerms,
     action: &Action,
     tables: &Tables<Value>,
-    one: &Move,
+    (one, sender): (&Move, Option<&Value>),
     id: Value,
 ) -> Result<Read, NotRead> {
     let side = &over_terms.side;
     if side.went_past_a_limit() {
         return Err(NotRead::NoAnswer);
     }
-    let assigned = values_of_the_move(over_terms, tables, one, id);
+    let assigned = values_handed(over_terms, tables, one, id, sender);
     let mut reader = Evaluator::new(side.terms(), side.definitions(), assigned);
     for condition in side.conditions() {
         if !reader.holds(*condition)? {
@@ -210,11 +231,30 @@ fn read_on_values(
 }
 
 /// Does the step over solver terms, evaluated on this move's concrete values, come to what the step over
-/// values did from these records?
+/// values did from these records? No message caused it: a move a message caused is [`compare_message_move`]'s.
 pub fn compare_move(
     table: &TransitionTable,
     before: &ActorRecords,
     one: &Move,
+    over_values: &StepOutcome,
+) -> Result<(), Disagreement> {
+    compare_handed(table, before, (one, None), over_values)
+}
+
+/// The same of a move a message caused, which the kernel handed this sender (decision 191 (j)).
+pub fn compare_message_move(
+    table: &TransitionTable,
+    before: &ActorRecords,
+    (one, sender): (&Move, &Value),
+    over_values: &StepOutcome,
+) -> Result<(), Disagreement> {
+    compare_handed(table, before, (one, Some(sender)), over_values)
+}
+
+fn compare_handed(
+    table: &TransitionTable,
+    before: &ActorRecords,
+    (one, sender): (&Move, Option<&Value>),
     over_values: &StepOutcome,
 ) -> Result<(), Disagreement> {
     let app = table.app();
@@ -228,7 +268,7 @@ pub fn compare_move(
                 record: action.record.clone(),
                 id: one.record.clone(),
             };
-            match read_on_values(&over_terms, action, &tables, one, id) {
+            match read_on_values(&over_terms, action, &tables, (one, sender), id) {
                 Ok(read) => read,
                 Err(NotRead::Stopped) => None,
                 Err(NotRead::NoAnswer) => return Err(Disagreement::NoAnswer),

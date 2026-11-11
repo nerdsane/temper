@@ -153,6 +153,7 @@ impl ActorRecords {
             now,
             principal,
             cause: Cause::Request,
+            sender: None,
         });
         let this = Value::Record(
             fields
@@ -450,7 +451,13 @@ fn checked_transition<S: ValueSide>(
 
 /// One move: the one step, then every generated rule check on the records it computed. A refused move
 /// changes nothing, and what could not be read refuses too, so this has no error to return.
-fn step_within(table: &TransitionTable, actor: &ActorRecords, one: &Move, depth: &Below) -> StepOutcome /*@ named outcome @*/
+fn step_within(
+    table: &TransitionTable,
+    actor: &ActorRecords,
+    one: &Move,
+    sender: Option<&Value>,
+    depth: &Below,
+) -> StepOutcome /*@ named outcome @*/
 /*@
     requires
         names_are_ordered(),
@@ -469,6 +476,7 @@ fn step_within(table: &TransitionTable, actor: &ActorRecords, one: &Move, depth:
         now: &one.now,
         principal: &one.principal,
         cause: one.cause,
+        sender,
     });
     let id = id_value(&action.record, &one.record);
     let moved = match checked_transition(&mut side, table, action, &before, &id, depth) {
@@ -504,9 +512,17 @@ fn step_within(table: &TransitionTable, actor: &ActorRecords, one: &Move, depth:
 /*@ } @*/
 
 /// One move: the one step, then every generated rule check on the records it computed. A refused move
-/// changes nothing, and what could not be read refuses too, so this has no error to return.
+/// changes nothing, and what could not be read refuses too, so this has no error to return. No message caused it, so it
+/// has no sender: a move a message caused is [`step_on_message`]'s.
 pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOutcome {
-    step_within(table, actor, one, &DepthLeft::whole(RECURSION))
+    step_within(table, actor, one, None, &DepthLeft::whole(RECURSION))
+}
+
+/// The one step of a move a message caused, handed the record that sent it, as an id of its type, which the kernel
+/// takes from the message it delivered, as it takes the time from its clock (S-WORK-05, decision 191 (j)). The move reads
+/// it as `Expr::Sender`, and a move with none is [`step`]'s.
+pub fn step_on_message(table: &TransitionTable, actor: &ActorRecords, one: &Move, sender: &Value) -> StepOutcome {
+    step_within(table, actor, one, Some(sender), &DepthLeft::whole(RECURSION))
 }
 
 /// Is this expression of a rule true on these tables, for a search over values? `this` is the record and the id
@@ -533,6 +549,7 @@ pub fn rule_reads_true(
         now,
         principal,
         cause: Cause::Request,
+        sender: None,
     });
     let frame = Frame::over(table.app(), tables);
     let frame = match this {
@@ -568,6 +585,7 @@ pub fn step_rule_reads_true(
         now,
         principal,
         cause: Cause::Request,
+        sender: None,
     });
     let frame = Frame::over(table.app(), before).reading_next(after);
     let Ok(value) = evaluate(&mut side, expr, &frame, DepthLeft::of(RECURSION)) else {

@@ -7,12 +7,21 @@
 //! the helpers a value inlines, is refused for that limit at a place in the file, however deep it goes. Nothing
 //! it holds can overflow the stack, since each level spends the typed depth.
 
+#[path = "../one-door/under_the_door.rs"]
+mod under_the_door;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use temper_check::loader::{BundleFile, LoadRefusal, load};
+use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, Serving, WrittenRecord};
+use temper_kernel::effects::WAKE_TIMER;
+use temper_kernel::log::log_key;
+use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
+use under_the_door::under_the_door;
+
+use temper_check::loader::{BundleFile, LoadRefusal, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
@@ -24,7 +33,7 @@ use temper_quint::Reason;
 use temper_quint::closed::{FORMS, OPERATORS};
 use temper_quint::types::{Nominal, Ty, show};
 use temper_quint_parser::ParseErrorKind;
-use temper_step::{ActorRecords, Move, Refusal, StepOutcome, TransitionTable, step};
+use temper_step::{ActorRecords, Move, Planned, Refusal, StepOutcome, TransitionTable, step, step_on_message};
 
 const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
@@ -305,6 +314,251 @@ fn the_operators(table: &TransitionTable, broken: &mut Vec<String>) -> BTreeSet<
     the_callers_and_causes(table, &worked, &mut answered, broken);
     what_quint_stands_in_for(table, &worked, &mut answered, broken);
     answered
+}
+
+/// `own_id` and `sender`, on `forms/sender.qnt` (S-IR-02, S-WORK-05, decisions 164 (s) and 191 (j)): a note's first move
+/// makes its entry under the note's own id, and a later move makes a second entry under an id made from it. The entry's
+/// first move, which that make caused, answers the record the kernel hands it as its sender, the note, whatever the note
+/// wrote; the same move with no message behind it is refused by its guard, and with no sender handed it is refused by the
+/// name of the answer it can't plan. The
+/// note, told so by a message, keeps who told it. Each comes out of the real step as worked out by hand here.
+fn the_own_id_and_sender(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
+    let read = fs::read_to_string(dir.join("forms/sender.qnt")).map_err(|why| why.to_string());
+    let written = read.and_then(|text| generate_marked_part(&text).map_err(|why| format!("{why:?}")));
+    let loaded = written.and_then(|text| load(&[file("sender.qnt", &text)], &CEILINGS).map_err(|why| format!("{why:?}")));
+    let table = match loaded {
+        Ok(admitted) => TransitionTable::new(admitted.ir),
+        Err(why) => {
+            broken.push(format!("own_id and sender: forms/sender.qnt does not load: {why}"));
+            return;
+        }
+    };
+    let id = |record: &str, of: &str| Value::Id { record: name(record), id: OpaqueId::new(of.to_string()) };
+    let on = |action: &str, record: &str, keys: &[(&str, Value)], cause: Cause| {
+        let mut one = a_move(&table, action, keys);
+        one.record = OpaqueId::new(record.to_string());
+        one.cause = cause;
+        one
+    };
+    let made = |planned: &Planned<Value>| match planned {
+        Planned::Make { to, input, .. } => Some((to.clone(), input.get(&name("note")).cloned())),
+        _ => None,
+    };
+    let added = match step(&table, &ActorRecords::new(), &on("add", "n1", &[], Cause::Request)) {
+        StepOutcome::Applied(done) => done,
+        StepOutcome::Refused(refused) => {
+            broken.push(format!("own_id: a note's first move is refused: {:?}", refused.refusal));
+            return;
+        }
+    };
+    let restated = match step(&table, added.next_records(), &on("restate", "n1", &[], Cause::Request)) {
+        StepOutcome::Applied(done) => done,
+        StepOutcome::Refused(refused) => {
+            broken.push(format!("own_id: a note's later move is refused: {:?}", refused.refusal));
+            return;
+        }
+    };
+    let first: Vec<_> = added.follow_ons().iter().map(made).collect();
+    let again: Vec<_> = restated.follow_ons().iter().map(made).collect();
+    let by_hand = (
+        vec![Some((id("Entry", "n1"), Some(text("first"))))],
+        vec![Some((id("Entry", "n1-again"), Some(text("again"))))],
+    );
+    if (first.clone(), again.clone()) == by_hand {
+        answered.insert("own_id");
+    } else {
+        broken.push(format!("own_id: the first move planned {first:?} and the later one {again:?}, and by hand they are {by_hand:?}"));
+    }
+    the_sender(&table, restated.next_records(), answered, broken);
+}
+
+/// `sender`, on the entry and the note of `forms/sender.qnt`, through the real step as the kernel runs a move a message
+/// caused, handed the record that sent it (decision 191 (j)).
+fn the_sender(table: &TransitionTable, notes: &ActorRecords, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
+    let id = |record: &str, of: &str| Value::Id { record: name(record), id: OpaqueId::new(of.to_string()) };
+    let on = |action: &str, record: &str, keys: &[(&str, Value)], cause: Cause| {
+        let mut one = a_move(table, action, keys);
+        one.record = OpaqueId::new(record.to_string());
+        one.cause = cause;
+        one
+    };
+    let answers = |outcome: &StepOutcome| match outcome {
+        StepOutcome::Applied(done) => Ok(done
+            .follow_ons()
+            .iter()
+            .map(|planned| match planned {
+                Planned::Message { action, to, input, .. } => Some((action.clone(), to.clone(), input.get(&name("by")).cloned())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()),
+        StepOutcome::Refused(refused) => Err(refused.refusal.clone()),
+    };
+    let log = on("log", "n1", &[("note", text("first"))], Cause::Message);
+    let logged = answers(&step_on_message(table, &ActorRecords::new(), &log, &id("Note", "n1")));
+    let unasked = answers(&step(table, &ActorRecords::new(), &on("log", "n1", &[("note", text("first"))], Cause::Request)));
+    let unsent = answers(&step(table, &ActorRecords::new(), &log));
+    let noted = on("noted", "n1", &[("by", text("its entry"))], Cause::Message);
+    let heard = match step_on_message(table, notes, &noted, &id("Entry", "n1")) {
+        StepOutcome::Applied(done) => done.next_records().record(&name("Note"), &OpaqueId::new("n1".to_string())),
+        StepOutcome::Refused(_) => None,
+    };
+    let heard = heard.and_then(|fields| fields.get(&name("heard")).cloned());
+    let by_hand = Ok(vec![Some((name("noted"), id("Note", "n1"), Some(text("its entry"))))]);
+    let guarded = matches!(&unasked, Err(Refusal::Guard { .. }));
+    // With no sender handed, the follow-on that answers it can't be planned, and the step refuses the move by its name.
+    let stopped = unsent
+        == Err(Refusal::EffectCannotApply {
+            effect: name("noted"),
+        });
+    let delivered = the_sender_delivered(table);
+    // The kernel's own delivery: the note's commit leaves the make, the note's wake-up sends its copy, and the entry's
+    // machine receives it. The entry's answer goes to the record whose commit sent it, by its type and id.
+    let delivered_by_hand = Ok(vec![Planned::Message {
+        action: name("noted"),
+        to: id("Note", "n7"),
+        input: [(name("by"), text("its entry"))].into_iter().collect(),
+        paths: Default::default(),
+    }]);
+    if delivered != delivered_by_hand {
+        broken.push(format!(
+            "sender: through the kernel's delivery the entry's commit left {delivered:?}, and by hand it answers the sending record, {delivered_by_hand:?}"
+        ));
+        return;
+    }
+    if logged == by_hand && guarded && stopped && heard == Some(text("its entry from n1")) {
+        answered.insert("sender");
+    } else {
+        broken.push(format!(
+            "sender: the entry made by a message answered {logged:?}, by a request {unasked:?}, with no sender handed {unsent:?}, and the note heard {heard:?}; by hand the first is {by_hand:?}, the second a guard's refusal, the third its answer's EffectCannotApply and the last \"its entry from n1\""
+        ));
+    }
+}
+
+/// What the entry's commit left when its first move came as a make through the kernel's own path, each machine the real
+/// one under the real door: a note's commit, as its log holds it, wrote note n7 and left the make of entry n1; the note's
+/// wake-up sends the make's copy; the entry's machine receives it. The sender is of another type than its receiver, so
+/// a kernel that named the receiver's type, or the receiver, as the sender is seen here.
+fn the_sender_delivered(table: &TransitionTable) -> Result<Vec<Planned<Value>>, String> {
+    let serving = Serving {
+        bundle: "sender".to_string(),
+        control_position: 0,
+    };
+    let (mut entry, mut note) = (under_the_door(table.clone(), serving.clone()), under_the_door(table.clone(), serving.clone()));
+    let principal = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
+    let made = Planned::Make {
+        action: name("log"),
+        to: Value::Id { record: name("Entry"), id: OpaqueId::new("n1".to_string()) },
+        input: [(name("note"), text("first"))].into_iter().collect(),
+        paths: Default::default(),
+        if_missing: false,
+    };
+    let sending = CommitRecord {
+        position: 0,
+        action: name("add"),
+        cause: CommitCause::Move(Cause::Request),
+        principal,
+        commit_time: Time(Int::from_i128(1_000)),
+        written: vec![WrittenRecord {
+            record: name("Note"),
+            id: OpaqueId::new("n7".to_string()),
+            fields: BTreeMap::new(),
+        }],
+        key: CommitKey::Caller("the note's add".to_string()),
+        params_digest: Vec::new(),
+        bundle: serving.bundle.clone(),
+        control_position: serving.control_position,
+        platform_positions: Vec::new(),
+        follow_ons: vec![made],
+        follow_on_keys: vec![CommitKey::Kernel(b"the make's own key".to_vec())],
+        next_due: None,
+        trace_context: Vec::new(),
+        refused: None,
+        fired: None,
+        caused_by: None,
+        message_outcome: None,
+        claims: Vec::new(),
+        asked_effects: Vec::new(),
+        effect_journal: Vec::new(),
+        previous_hash: Vec::new(),
+        asked_modules: Vec::new(),
+        module_journal: Vec::new(),
+    };
+    let mut notes = Rows::default();
+    notes.rows.insert(log_key(0), sending.to_row().map_err(|why| why.0)?);
+    let wake_up = DueTimer {
+        name: WAKE_TIMER.to_string(),
+        deadline_ms: 1_000,
+        attempt: 0,
+        payload: Vec::new(),
+    };
+    note.on_timer(&wake_up, &mut notes).map_err(|why| why.0)?;
+    let [(_, copy)] = notes.sent.as_slice() else {
+        return Err(format!("the note's wake-up sent {} copies", notes.sent.len()));
+    };
+    let mut entries = Rows::default();
+    entry.handle(copy, &mut entries).map_err(|why| why.0)?;
+    let logged = entries.commit_at(0).map_err(|why| why.0)?;
+    match logged.refused {
+        None if logged.cause == CommitCause::Move(Cause::Message) => Ok(logged.follow_ons),
+        None => Err(format!("the entry's commit came of {:?}", logged.cause)),
+        Some(reason) => Err(format!("the entry's move was refused: {reason:?}")),
+    }
+}
+
+/// One actor's rows behind the transaction: all a machine sees of the world.
+#[derive(Default)]
+struct Rows {
+    rows: BTreeMap<Vec<u8>, Vec<u8>>,
+    /// What left with them, to whom.
+    sent: Vec<(String, Vec<u8>)>,
+}
+
+impl Txn for Rows {
+    fn now(&self) -> u64 {
+        1_000
+    }
+
+    fn epoch(&self) -> u64 {
+        1
+    }
+
+    fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
+        Ok(self.rows.get(key).cloned())
+    }
+
+    fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError> {
+        self.rows.insert(key.to_vec(), value.to_vec());
+        Ok(())
+    }
+
+    fn delete(&mut self, key: &[u8]) -> Result<(), MachineError> {
+        self.rows.remove(key);
+        Ok(())
+    }
+
+    fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
+        let under = self.rows.iter().filter(|(key, _)| key.starts_with(prefix) && key.as_slice() >= start);
+        Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
+    }
+
+    fn send(&mut self, to: &str, _id: u64, body: Vec<u8>) {
+        self.sent.push((to.to_string(), body));
+    }
+
+    fn set_timer(&mut self, _name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
+        Ok(())
+    }
+
+    fn cancel_timer(&mut self, _name: &str) -> Result<(), MachineError> {
+        Ok(())
+    }
+}
+
+impl Rows {
+    fn commit_at(&self, position: u64) -> Result<CommitRecord, MachineError> {
+        let row = self.rows.get(&log_key(position));
+        CommitRecord::from_row(row.ok_or_else(|| MachineError(format!("no commit at {position}")))?)
+    }
 }
 
 /// `is_person` and its like, each true of its own kind alone, `by_request` of its own cause, and an agent's kind.
@@ -596,6 +850,7 @@ fn main() -> ExitCode {
             if settled.is_some_and(|action| format!("{action:?}").contains("CronNext { timer: Name(\"nightly\")")) {
                 answered.insert("cron_next");
             }
+            the_own_id_and_sender(dir, &mut answered, &mut broken);
             println!("quint-forms: not yet: cron_next's answer through the step, which waits on S-WORK-10's cron function");
             for operator in OPERATORS.iter().chain(FORMS.iter()).filter(|operator| !answered.contains(*operator)) {
                 broken.push(format!("the closed operator {operator} has no answer worked out by hand that holds"));

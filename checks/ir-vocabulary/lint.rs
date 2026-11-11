@@ -118,6 +118,10 @@ const CLOSED_ENUMS: [(&str, &[&str]); 24] = [
             "Literal",
             "Bound",
             "This",
+            // Decision 164 (s): a move's own id, which a make's id reads.
+            "OwnId",
+            // Decision 191 (j): the record whose message the move takes, which the kernel hands it.
+            "Sender",
             "Table",
             "NextTable",
             "Input",
@@ -233,7 +237,7 @@ const NO_CATCH_ALL: [&str; 19] = [
 
 /// Each operator and form the library lists, and the one thing it lowers to. A word with no `::` is what
 /// the skin reads whole, with no operator of the IR's own: a value it computes as it lowers, or a form.
-const LIBRARY_OPERATORS: [(&str, &str); 92] = [
+const LIBRARY_OPERATORS: [(&str, &str); 94] = [
     ("and", "ManyOp::And"),
     ("or", "ManyOp::Or"),
     ("not", "UnaryOp::Not"),
@@ -296,6 +300,8 @@ const LIBRARY_OPERATORS: [(&str, &str); 92] = [
     ("child_id", "BinaryOp::ChildId"),
     ("person_of", "UnaryOp::PersonOf"),
     ("acting_for", "Expr::Context"),
+    ("own_id", "Expr::OwnId"),
+    ("sender", "Expr::Sender"),
     ("created_at", "Expr::Stamp"),
     ("updated_at", "Expr::Stamp"),
     ("cron_next", "Expr::CronNext"),
