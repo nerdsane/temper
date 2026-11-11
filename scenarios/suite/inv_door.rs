@@ -63,17 +63,6 @@ pub struct Judged {
     pub unjudged: u64,
 }
 
-impl Judged {
-    /// Both looks' counts together.
-    #[must_use]
-    pub const fn and(self, other: Self) -> Self {
-        Self {
-            writes: self.writes.saturating_add(other.writes),
-            unjudged: self.unjudged.saturating_add(other.unjudged),
-        }
-    }
-}
-
 /// Every write of this log holds at the door, or the first that does not, said. `app_of` gives the app a commit's bundle
 /// names, with its control log; `sent` gives the request the client sent under this caller's key. A commit at a position
 /// in `judged_at` was judged on this node before, and a position, once filled, holds the same commit, so it is only read
