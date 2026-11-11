@@ -8,6 +8,7 @@ mod a_key_belongs_to_the_actor_it_reaches;
 mod a_platform_key_from_another_caller_is_a_conflict;
 mod a_platform_key_with_another_body_is_a_conflict;
 mod a_repeat_comes_before_if_match_and_a_pin;
+mod a_repeat_crosses_an_answered_deploy;
 mod a_repeat_gets_its_first_receipt;
 mod a_write_without_a_key_is_refused;
 mod accounts;
@@ -71,3 +72,15 @@ pub const SCENARIOS: &[Entry] = &[
         run: a_platform_key_from_another_caller_is_a_conflict::run,
     },
 ];
+
+/// This folder's known-failing facts (`crate::known`): strict checks restored from main's history that fail on today's
+/// code, kept out of `--list` until what each waits on is settled.
+pub const KNOWN_FAILING: &[crate::known::KnownFailing] = &[crate::known::KnownFailing {
+    scenario: "a_repeat_crosses_an_answered_deploy",
+    run: a_repeat_crosses_an_answered_deploy::run,
+    fact: "a deploy is answered once each node serving the app has adopted it or lost its lease (S-EVOLVE-03)",
+    seed: 0,
+    every_seed: false,
+    fails_with: &["the deploy of the version after was never answered"],
+    description: "DST-FINDINGS 166: on a cluster of three the deploy commits and AnswerOf says Waiting for good on seeds 0, 5, 6, 9, 10, 11, 16, 17 and 19 of 0-19, since beyond one node the barrier waits on cluster-and-barrier (docs/NOT-WIRED.md); a_repeat_comes_before_if_match_and_a_pin with the deploy's answer waited for again (history row 89, dd406550b)",
+}];

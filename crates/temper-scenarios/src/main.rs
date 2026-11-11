@@ -141,6 +141,7 @@ fn known_elsewhere() -> impl Iterator<Item = &'static known::KnownFailing> {
         .iter()
         .chain(read_api_and_install::KNOWN_FAILING)
         .chain(kernel_unique_key_claims::KNOWN_FAILING)
+        .chain(kernel_idempotent_retries::KNOWN_FAILING)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {

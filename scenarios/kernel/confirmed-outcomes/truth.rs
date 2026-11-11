@@ -13,7 +13,7 @@ use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{ReadOutcome, ReadRequest, Receipt, Reflects, WriteOutcome};
 use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 
-use super::shipping::{FIRST_BUNDLE, SECOND_BUNDLE, Shipping, name_of};
+use super::shipping::{FIRST_BUNDLE, SECOND_BUNDLE, SOON_MS, Shipping, name_of};
 use crate::Ending;
 use crate::workload::folded;
 
@@ -23,14 +23,9 @@ pub const ORDERS: [&str; 3] = ["o0", "o1", "o2"];
 pub const PAST_ANY_LEASE_MS: u64 = 25_000;
 /// What a workload's moves count from, far above any number a script uses.
 const FIRST_DRAWN: i128 = 1_000_000;
-/// How many times a read goes around the nodes up once the faults have ended.
-const LOOK_AROUND_ASKS: usize = 4;
 /// How long a script waits for a deploy's answer, a little at a time.
 const DEPLOY_WAITS: usize = 240;
 const DEPLOY_WAIT_MS: u64 = 1_000;
-/// How long a timer due soon may take to fire, in waits of this length.
-const FIRE_WAITS: usize = 30;
-const FIRE_WAIT_MS: u64 = 5_000;
 /// A run under the seed's faults, after a script.
 const STEPS_UNDER_FAULTS: usize = 1_500;
 
@@ -348,26 +343,6 @@ impl<S: Hears> Run<S> {
         }
     }
 
-    /// Once the faults have ended, a read asked of each node up. Between rounds the cluster runs on, so that a
-    /// node that has stopped is replaced and ownership settles. Comes back with the node that answered, and
-    /// what it was told.
-    pub fn read_around(&mut self, actor: &str, body: &[u8]) -> Result<(u64, Option<ReadOutcome>), Failure> {
-        let mut told = (0, None);
-        for _ in 0..LOOK_AROUND_ASKS {
-            let up = self.up();
-            for from in &up {
-                let outcome = self.read(*from, actor, body)?;
-                let settled = !matches!(outcome, Some(ReadOutcome::Failed { .. }));
-                told = (*from, outcome);
-                if settled {
-                    return Ok(told);
-                }
-            }
-            self.sim.run(&mut self.checks)?;
-        }
-        Ok(told)
-    }
-
     /// The log of this actor as this node has it now. A script reads it when no handler is open.
     pub fn log_on(&self, node: u64, actor: &str) -> Result<Vec<CommitRecord>, Failure> {
         let world = self.sim.world();
@@ -384,19 +359,17 @@ impl<S: Hears> Run<S> {
     }
 }
 
-/// Time passes until this actor's timer has fired and this node's log holds its fire, and that log comes back.
+/// Twice the time this actor's timer waits passes, and this node's log must hold its fire by then. That log comes back.
 pub fn until_it_fires<S: Hears>(run: &mut Run<S>, node: u64, actor: &str) -> Result<Vec<CommitRecord>, Failure> {
-    for _ in 0..FIRE_WAITS {
-        let log = run.log_on(node, actor)?;
-        if log.iter().any(|commit| commit.action == name_of("Expired")) {
-            return Ok(log);
-        }
-        let up = run.up();
-        run.pass(FIRE_WAIT_MS, &up)?;
+    let up = run.up();
+    run.pass(u64::try_from(2 * SOON_MS).unwrap_or(u64::MAX), &up)?;
+    let log = run.log_on(node, actor)?;
+    if log.iter().any(|commit| commit.action == name_of("Expired")) {
+        return Ok(log);
     }
     run.fail(format!(
-        "{actor}'s timer was due and no fire reached node {node}'s log in {} ms",
-        u64::try_from(FIRE_WAITS).unwrap_or(0) * FIRE_WAIT_MS
+        "the timer came due and the log holds no fire, in {} commits",
+        log.len()
     ))
 }
 
@@ -843,14 +816,14 @@ impl Run<Truth> {
         self.sim.quiet(&mut self.checks)?;
         self.checks.working = false;
         for order in ORDERS {
+            let Some(from) = self.up().first().copied() else {
+                return self.fail("no node is up once the faults have ended");
+            };
             let (of_the_actor, of_the_order) = self.checks.owed_to_a_read(order);
-            let (_, outcome) = self.read_around(order, &read(order))?;
-            match outcome {
+            match self.read(from, order, &read(order))? {
                 Some(ReadOutcome::Found { reflects, .. })
                     if of_the_actor.is_none_or(|last| reflects.position.is_some_and(|at| at >= last)) => {}
                 Some(ReadOutcome::Absent { .. }) if of_the_order.is_none() => {}
-                // Nothing is owed to a read of an actor with no receipt, and a failure is an answer.
-                Some(ReadOutcome::Failed { .. }) if of_the_actor.is_none() => {}
                 other => {
                     return self.fail(format!(
                         "{order}, its last receipt at {of_the_actor:?} and the faults over, read as {}",

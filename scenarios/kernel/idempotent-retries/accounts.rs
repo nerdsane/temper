@@ -55,6 +55,9 @@ const SENDS: usize = 5;
 /// How long a script looks for what a timer's fire should leave, a little at a time, before it says so.
 const WAITS: usize = 120;
 const WAIT_MS: u64 = 1_000;
+/// How long a script waits for a deploy's answer, a little at a time.
+const DEPLOY_WAITS: usize = 240;
+const DEPLOY_WAIT_MS: u64 = 1_000;
 
 pub fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this app is a name")
@@ -651,6 +654,71 @@ impl<R: Rule> Script<'_, R> {
         self.sim.quiet(self.checks)
     }
 
+    /// The deploy as [`Self::deploy`] makes it, but waited for as far as its answer before every node starts again, as
+    /// it was before dd406550b: the barrier answers a deploy once each node serving the app has adopted it or lost its
+    /// lease (S-EVOLVE-03). On a cluster of three it is not answered on some seeds, DST finding 166, so only a
+    /// known-failing scenario asks for it.
+    pub fn deploy_answered(&mut self) -> Result<(), Failure> {
+        let person = Principal::verified(
+            CallerKind::Person,
+            OpaqueId::new("the-deployer".to_owned()),
+            Some(OpaqueId::new("the-deployer".to_owned())),
+        );
+        let versions = THIS_RELEASE;
+        let propose = ControlRequest::Propose {
+            bundle: BUNDLE_AFTER.to_owned(),
+            parent: BUNDLE_BEFORE.to_owned(),
+            principal: person.clone(),
+            key: "propose-the-version-after".to_owned(),
+        };
+        let ControlReply::Proposed { position: proposal } = self.of_control(&propose)? else {
+            return Err(self.failed("a proposal of the version after was not journaled".to_owned()));
+        };
+        let bundle = BUNDLE_AFTER;
+        let verdict = format!(
+            "temper-verdict\nbundle {bundle}\nkernel {}\nverifier {}\nproof-checker {}\nreviewer {}\nbudget {}\n\
+         tool z3 4.13.0 0000000000000000000000000000000000000000000000000000000000000000\ntrusted-base rustc\nnot-yet-proven the-step\nend\n",
+            versions.kernel, versions.verifier, versions.proof_checker, versions.reviewer, versions.calibration
+        );
+        let end = ControlRequest::EndAdmission { proposal, verdict };
+        if !matches!(
+            self.of_control(&end)?,
+            ControlReply::Admission {
+                outcome: AdmissionOutcome::Admitted
+            }
+        ) {
+            return Err(
+                self.failed("a verdict that admits the version after did not end its admission Admitted".to_owned())
+            );
+        }
+        let deploy = ControlRequest::Deploy {
+            proposal,
+            principal: person,
+            key: "deploy-the-version-after".to_owned(),
+        };
+        let ControlReply::Committed { position } = self.of_control(&deploy)? else {
+            return Err(self.failed("a deploy of an admitted version did not commit".to_owned()));
+        };
+        let mut answered = false;
+        for _ in 0..DEPLOY_WAITS {
+            match self.of_control(&ControlRequest::AnswerOf { deploy: position })? {
+                ControlReply::Answered { .. } => {
+                    answered = true;
+                    break;
+                }
+                ControlReply::Waiting { .. } => self.time_passes(DEPLOY_WAIT_MS)?,
+                other => return Err(self.failed(format!("a deploy's answer was asked for: {other:?}"))),
+            }
+        }
+        if !answered {
+            return Err(self.failed("the deploy of the version after was never answered".to_owned()));
+        }
+        for node in self.nodes_up() {
+            self.sim.apply(Step::Crash(node), self.checks)?;
+        }
+        self.sim.quiet(self.checks)
+    }
+
     /// The answer to this body, sent from this node, and sent again from others if no answer came, as any caller
     /// would. `Err` holds what it was told last.
     fn answer(&mut self, from: u64, actor: &str, body: &[u8]) -> Result<Answer, Failure> {
@@ -712,6 +780,57 @@ impl<R: Rule> Script<'_, R> {
         self.require(reply == *wanted, || {
             format!("{what}, from node {from}: {actor} answered {reply:?}, and must answer {wanted:?}")
         })
+    }
+
+    /// This body must apply at the next position after `after`, and that position comes back. Only the outcome of a
+    /// message a commit up to `after` sent may come between, since it takes a position of its sender's log when it
+    /// comes back (S-WORK-05). Any other commit there, a position skipped, or one message's outcome twice, is a move
+    /// nobody made.
+    pub fn applies_next(
+        &mut self,
+        what: &str,
+        (from, actor): (u64, &str),
+        body: &[u8],
+        after: u64,
+    ) -> Result<u64, Failure> {
+        let reply = self.ask(from, actor, body)?;
+        let MoveReply::Applied { position } = reply else {
+            return Err(self.failed(format!(
+                "{what}, from node {from}: {actor} answered {reply:?}, and must apply next after {after}"
+            )));
+        };
+        let log = self.log(actor)?;
+        let between: Vec<&CommitRecord> = log
+            .commits
+            .iter()
+            .filter(|commit| commit.position > after && commit.position < position)
+            .collect();
+        let sent_up_to_after = |commit: &&CommitRecord| {
+            commit.message_outcome.as_ref().is_some_and(|outcome| {
+                outcome.sent_at <= after
+                    && log.commit_at(outcome.sent_at).is_some_and(|sender| {
+                        usize::try_from(outcome.step).is_ok_and(|step| step < sender.follow_ons.len())
+                    })
+            })
+        };
+        let outcomes = log.commits.iter().filter(|commit| commit.position < position);
+        let outcomes: Vec<(u64, u64)> = outcomes
+            .filter_map(|commit| commit.message_outcome.as_ref())
+            .map(|outcome| (outcome.sent_at, outcome.step))
+            .collect();
+        let once_each = outcomes.iter().collect::<BTreeSet<_>>().len() == outcomes.len();
+        let filled = |between: u64| between + 1 == position - after;
+        let next = position > after && u64::try_from(between.len()).is_ok_and(filled);
+        self.require(next && between.iter().all(sent_up_to_after) && once_each, || {
+            format!(
+                "{what}, from node {from}: {actor} applied it at {position}, and after {after} its log holds {:?}",
+                between
+                    .iter()
+                    .map(|commit| (commit.position, commit.action.as_str(), &commit.message_outcome))
+                    .collect::<Vec<_>>()
+            )
+        })?;
+        Ok(position)
     }
 
     /// The log of this actor as its holder last left it.

@@ -108,16 +108,9 @@ fn script(run: &mut Script<'_, OwnKeys>) -> Result<(), Failure> {
     })?;
 
     // One commit's follow-ons, and a repeat of it, which leaves nothing more behind.
-    // The message above may have ended and taken a position by now, so this commit's is the one its reply names.
+    // The message above may have ended and taken a position by now, and nothing else may have.
     let all = body_of(&plain("Everything", ONE, "all-of-it"));
-    let position = match run.ask(1, ONE, &all)? {
-        MoveReply::Applied { position } if position > 1 => position,
-        other => {
-            return Err(run.failed(format!(
-                "a commit with three follow-ons, from node 1: {ONE} answered {other:?}, and must apply after 1"
-            )));
-        }
-    };
+    let position = run.applies_next("a commit with three follow-ons", (1, ONE), &all, 1)?;
     run.expect("a repeat of it", (2, ONE), &all, &MoveReply::Replayed { position })?;
     let log = run.log(ONE)?;
     let kept = log
