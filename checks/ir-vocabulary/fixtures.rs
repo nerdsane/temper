@@ -2040,7 +2040,7 @@ fn action_breaks() -> Vec<Break> {
             change: |app| {
                 let greet = the_action(app, "Greet");
                 greet.published = false;
-                greet.effects.push(set("nick", sender_as_text()));
+                greet.effects = vec![set("nick", sender_as_text())];
             },
             kind: Kind::Action,
             problem: Problem::SenderOutsideAMessage,
@@ -2061,14 +2061,25 @@ fn action_breaks() -> Vec<Break> {
             change: |app| {
                 let greet = the_action(app, "Greet");
                 greet.guard.push(by_message());
-                greet.effects.push(set("nick", sender_as_text()));
+                greet.effects = vec![set("nick", sender_as_text())];
             },
             kind: Kind::Action,
             problem: Problem::SenderOutsideAMessage,
         },
         Break {
-            what: "how a message ended, read as though a record sent it",
+            what: "how a message ended, read as though a record sent it, by an action a message names too",
             change: |app| {
+                // A message names Settled, so what refuses its sender is that it is a path: how a message ended runs as a
+                // message, and no record sent it.
+                the_action(app, "Greet").follow_ons.push(FollowOn::Message {
+                    action: name("Settled"),
+                    to: Expr::Literal(Value::Id {
+                        record: name("Order"),
+                        id: OpaqueId::new("o1".to_string()),
+                    }),
+                    input: Default::default(),
+                    paths: OutcomePaths::default(),
+                });
                 let settled = the_action(app, "Settled");
                 settled.guard.push(by_message());
                 settled.effects.push(set("summary", sender_as_text()));
@@ -2085,6 +2096,26 @@ fn action_breaks() -> Vec<Break> {
                 greet.follow_ons.push(FollowOn::Message {
                     action: name("Greet"),
                     to: Expr::Sender,
+                    input: [(name("note"), input("note"))].into(),
+                    paths: OutcomePaths::default(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::AnswersItsSenderAsAnotherType(name("Greet")),
+        },
+        Break {
+            what: "a message's receiver that answers its sender, held in a branch, by an action of another type",
+            change: |app| {
+                let greet = the_action(app, "Greet");
+                greet.published = false;
+                greet.guard.push(by_message());
+                greet.follow_ons.push(FollowOn::Message {
+                    action: name("Greet"),
+                    to: Expr::If {
+                        condition: Box::new(Expr::Literal(Value::Bool(true))),
+                        then: Box::new(Expr::Sender),
+                        otherwise: Box::new(Expr::Sender),
+                    },
                     input: [(name("note"), input("note"))].into(),
                     paths: OutcomePaths::default(),
                 });

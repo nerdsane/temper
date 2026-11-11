@@ -7,12 +7,13 @@
 # so are a type built up by helpers and a helper that copies its argument past the budget. What must be a literal or
 # a hash is refused for that when it isn't.
 # The move's own id is a make's id, and the record a move a message caused reads as its sender is the one whose
-# commit sent that message, through the kernel's own delivery to a real machine under the real door (decision 191 (j)).
+# commit sent that message, by its type and id, through the kernel's own delivery from a note's commit to an entry's
+# machine, each the real one under the real door (decision 191 (j)).
 # Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-IR-02"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/quint-skin", "checks/one-step/delivered.rs", "checks/one-door/under_the_door.rs", "crate:temper-check", "crate:temper-quint", "crate:temper-quint-parser", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", ".cargo"]
+# reads = ["checks/quint-skin", "checks/one-door/under_the_door.rs", "crate:temper-check", "crate:temper-quint", "crate:temper-quint-parser", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", ".cargo"]
 set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT

@@ -7,9 +7,6 @@
 //! the helpers a value inlines, is refused for that limit at a place in the file, however deep it goes. Nothing
 //! it holds can overflow the stack, since each level spends the typed depth.
 
-#[allow(dead_code)]
-#[path = "../one-step/delivered.rs"]
-mod delivered;
 #[path = "../one-door/under_the_door.rs"]
 mod under_the_door;
 
@@ -18,10 +15,10 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use delivered::{FixtureLog, SENDER, deliver_follow_on};
-use temper_kernel::commit::{CommitRecord, MoveReply, MoveRequest, Serving};
-use temper_kernel::log::{LOG_PREFIX, log_key};
-use temper_kernel::{MachineError, Row, Txn};
+use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, Serving, WrittenRecord};
+use temper_kernel::effects::WAKE_TIMER;
+use temper_kernel::log::log_key;
+use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use under_the_door::under_the_door;
 
 use temper_check::loader::{BundleFile, LoadRefusal, generate_marked_part, load};
@@ -36,7 +33,7 @@ use temper_quint::Reason;
 use temper_quint::closed::{FORMS, OPERATORS};
 use temper_quint::types::{Nominal, Ty, show};
 use temper_quint_parser::ParseErrorKind;
-use temper_step::{ActorRecords, Move, Planned, Refusal, StepError, StepOutcome, TransitionTable, step, step_on_message};
+use temper_step::{ActorRecords, Move, Planned, Refusal, StepOutcome, TransitionTable, step, step_on_message};
 
 const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
@@ -322,7 +319,8 @@ fn the_operators(table: &TransitionTable, broken: &mut Vec<String>) -> BTreeSet<
 /// `own_id` and `sender`, on `forms/sender.qnt` (S-IR-02, S-WORK-05, decisions 164 (s) and 191 (j)): a note's first move
 /// makes its entry under the note's own id, and a later move makes a second entry under an id made from it. The entry's
 /// first move, which that make caused, answers the record the kernel hands it as its sender, the note, whatever the note
-/// wrote; the same move with no message behind it is refused by its guard, and with no sender handed it can't run. The
+/// wrote; the same move with no message behind it is refused by its guard, and with no sender handed it is refused by the
+/// name of the answer it can't plan. The
 /// note, told so by a message, keeps who told it. Each comes out of the real step as worked out by hand here.
 fn the_own_id_and_sender(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
     let read = fs::read_to_string(dir.join("forms/sender.qnt")).map_err(|why| why.to_string());
@@ -407,13 +405,17 @@ fn the_sender(table: &TransitionTable, notes: &ActorRecords, answered: &mut BTre
     let heard = heard.and_then(|fields| fields.get(&name("heard")).cloned());
     let by_hand = Ok(vec![Some((name("noted"), id("Note", "n1"), Some(text("its entry"))))]);
     let guarded = matches!(&unasked, Err(Refusal::Guard { .. }));
-    let stopped = unsent == Err(Refusal::CouldNotRun(StepError::NoSender));
+    // With no sender handed, the follow-on that answers it can't be planned, and the step refuses the move by its name.
+    let stopped = unsent
+        == Err(Refusal::EffectCannotApply {
+            effect: name("noted"),
+        });
     let delivered = the_sender_delivered(table);
-    // The kernel's own delivery: another actor's commit leaves the message, that actor's wake-up sends its copy, and the
-    // entry's machine receives it. The entry's answer goes to the record whose commit sent it, as that commit holds it.
+    // The kernel's own delivery: the note's commit leaves the make, the note's wake-up sends its copy, and the entry's
+    // machine receives it. The entry's answer goes to the record whose commit sent it, by its type and id.
     let delivered_by_hand = Ok(vec![Planned::Message {
         action: name("noted"),
-        to: id("Entry", SENDER),
+        to: id("Note", "n7"),
         input: [(name("by"), text("its entry"))].into_iter().collect(),
         paths: Default::default(),
     }]);
@@ -427,34 +429,79 @@ fn the_sender(table: &TransitionTable, notes: &ActorRecords, answered: &mut BTre
         answered.insert("sender");
     } else {
         broken.push(format!(
-            "sender: the entry made by a message answered {logged:?}, by a request {unasked:?}, with no sender handed {unsent:?}, and the note heard {heard:?}; by hand the first is {by_hand:?}, the second a guard's refusal, the third NoSender and the last \"its entry from n1\""
+            "sender: the entry made by a message answered {logged:?}, by a request {unasked:?}, with no sender handed {unsent:?}, and the note heard {heard:?}; by hand the first is {by_hand:?}, the second a guard's refusal, the third its answer's EffectCannotApply and the last \"its entry from n1\""
         ));
     }
 }
 
-/// What the entry's commit left when its first move came as a message through the kernel's own path: a sending actor's
-/// commit holds the message, its wake-up sends the copy, and the entry's machine, under the real door, receives it
-/// (`one-step/delivered.rs`). The sending record is the one that commit wrote, of the entry's type and id `SENDER`.
+/// What the entry's commit left when its first move came as a make through the kernel's own path, each machine the real
+/// one under the real door: a note's commit, as its log holds it, wrote note n7 and left the make of entry n1; the note's
+/// wake-up sends the make's copy; the entry's machine receives it. The sender is of another type than its receiver, so
+/// a kernel that named the receiver's type, or the receiver, as the sender is seen here.
 fn the_sender_delivered(table: &TransitionTable) -> Result<Vec<Planned<Value>>, String> {
     let serving = Serving {
         bundle: "sender".to_string(),
         control_position: 0,
     };
-    let (mut own, mut sending) = (under_the_door(table.clone(), serving.clone()), under_the_door(table.clone(), serving.clone()));
-    let request = MoveRequest {
+    let (mut entry, mut note) = (under_the_door(table.clone(), serving.clone()), under_the_door(table.clone(), serving.clone()));
+    let principal = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
+    let made = Planned::Make {
         action: name("log"),
-        record: OpaqueId::new("n1".to_string()),
-        input: vec![("note".to_string(), text("first"))],
-        principal: Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None),
-        key: "a message's own key".to_string(),
-        trace_context: Vec::new(),
-        platform_positions: Vec::new(),
+        to: Value::Id { record: name("Entry"), id: OpaqueId::new("n1".to_string()) },
+        input: [(name("note"), text("first"))].into_iter().collect(),
+        paths: Default::default(),
+        if_missing: false,
     };
-    let mut rows = Rows::default();
-    let delivered = deliver_follow_on((&mut own, &mut sending), (table.app(), &serving), &request, Cause::Message, &mut rows);
-    match delivered.map_err(|why| why.0)? {
-        (MoveReply::Applied { .. }, position) => Ok(rows.commit_at(position).map_err(|why| why.0)?.follow_ons),
-        (other, _) => Err(format!("the entry's move was not applied: {other:?}")),
+    let sending = CommitRecord {
+        position: 0,
+        action: name("add"),
+        cause: CommitCause::Move(Cause::Request),
+        principal,
+        commit_time: Time(Int::from_i128(1_000)),
+        written: vec![WrittenRecord {
+            record: name("Note"),
+            id: OpaqueId::new("n7".to_string()),
+            fields: BTreeMap::new(),
+        }],
+        key: CommitKey::Caller("the note's add".to_string()),
+        params_digest: Vec::new(),
+        bundle: serving.bundle.clone(),
+        control_position: serving.control_position,
+        platform_positions: Vec::new(),
+        follow_ons: vec![made],
+        follow_on_keys: vec![CommitKey::Kernel(b"the make's own key".to_vec())],
+        next_due: None,
+        trace_context: Vec::new(),
+        refused: None,
+        fired: None,
+        caused_by: None,
+        message_outcome: None,
+        claims: Vec::new(),
+        asked_effects: Vec::new(),
+        effect_journal: Vec::new(),
+        previous_hash: Vec::new(),
+        asked_modules: Vec::new(),
+        module_journal: Vec::new(),
+    };
+    let mut notes = Rows::default();
+    notes.rows.insert(log_key(0), sending.to_row().map_err(|why| why.0)?);
+    let wake_up = DueTimer {
+        name: WAKE_TIMER.to_string(),
+        deadline_ms: 1_000,
+        attempt: 0,
+        payload: Vec::new(),
+    };
+    note.on_timer(&wake_up, &mut notes).map_err(|why| why.0)?;
+    let [(_, copy)] = notes.sent.as_slice() else {
+        return Err(format!("the note's wake-up sent {} copies", notes.sent.len()));
+    };
+    let mut entries = Rows::default();
+    entry.handle(copy, &mut entries).map_err(|why| why.0)?;
+    let logged = entries.commit_at(0).map_err(|why| why.0)?;
+    match logged.refused {
+        None if logged.cause == CommitCause::Move(Cause::Message) => Ok(logged.follow_ons),
+        None => Err(format!("the entry's commit came of {:?}", logged.cause)),
+        Some(reason) => Err(format!("the entry's move was refused: {reason:?}")),
     }
 }
 
@@ -462,6 +509,8 @@ fn the_sender_delivered(table: &TransitionTable) -> Result<Vec<Planned<Value>>, 
 #[derive(Default)]
 struct Rows {
     rows: BTreeMap<Vec<u8>, Vec<u8>>,
+    /// What left with them, to whom.
+    sent: Vec<(String, Vec<u8>)>,
 }
 
 impl Txn for Rows {
@@ -492,7 +541,9 @@ impl Txn for Rows {
         Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
     }
 
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
+    fn send(&mut self, to: &str, _id: u64, body: Vec<u8>) {
+        self.sent.push((to.to_string(), body));
+    }
 
     fn set_timer(&mut self, _name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
         Ok(())
@@ -503,16 +554,7 @@ impl Txn for Rows {
     }
 }
 
-impl FixtureLog for Rows {
-    fn next_position(&self) -> u64 {
-        u64::try_from(self.rows.keys().filter(|key| key.starts_with(LOG_PREFIX)).count()).unwrap_or(u64::MAX)
-    }
-
-    fn store(&mut self, commit: &CommitRecord) -> Result<(), MachineError> {
-        self.rows.insert(log_key(commit.position), commit.to_row()?);
-        Ok(())
-    }
-
+impl Rows {
     fn commit_at(&self, position: u64) -> Result<CommitRecord, MachineError> {
         let row = self.rows.get(&log_key(position));
         CommitRecord::from_row(row.ok_or_else(|| MachineError(format!("no commit at {position}")))?)
