@@ -25,7 +25,14 @@ mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
 # and rustls too: the one rustls the egress crate was built with, as cargo names it.
 artifacts=$(CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked --message-format=json \
     -p temper-ir -p temper-kernel -p temper-io -p temper-egress -p temper-sim) || exit 2
-rustls_lib=$(printf '%s\n' "$artifacts" | sed -n 's/.*"name":"rustls".*"filenames":\["\([^"]*\.rlib\)".*/\1/p' | tail -1)
+# The workspace can hold more than one rustls (the pinned runtime's S3 client brings 0.21), so the one taken is the one
+# Cargo.lock names for the egress crate, by its version, and a lock with one rustls names it bare.
+egress_rustls=$(awk '/^name = "temper-egress"$/ { on = 1 } on && /^$/ { exit } on' "$root/Cargo.lock" |
+    sed -n -e 's/^ "rustls \([0-9][^ "]*\)",$/\1/p' -e 's/^ "rustls",$/[^"]*/p')
+[ "$(printf '%s\n' "$egress_rustls" | grep -c .)" -eq 1 ] || exit 2
+version=$(printf '%s' "$egress_rustls" | sed 's/[.]/[.]/g')
+rustls_lib=$(printf '%s\n' "$artifacts" |
+    sed -n "s/.*\"package_id\":\"[^\"]*#rustls@$version\".*\"filenames\":\[\"\([^\"]*\.rlib\)\".*/\1/p" | tail -1)
 [ -n "$rustls_lib" ] || exit 2
 RUSTLS_RLIB="$rustls_lib" "$built/declared_destinations" "$built"
 exit 0
