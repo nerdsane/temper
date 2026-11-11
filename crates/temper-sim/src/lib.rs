@@ -2176,7 +2176,9 @@ impl<M: MakesMachine> Sim<M> {
         if held != Some(Held::Goes) {
             return self.told_while_held(from, (actor, body), held, scenario);
         }
-        self.asks_before_a_request(from, scenario)?;
+        if !self.asks_before_a_request(from, scenario)? {
+            return self.told_while_held(from, (actor, body), None, scenario);
+        }
         self.handed_to_the_actor(from, actor, body, scenario)
     }
 
@@ -2203,8 +2205,10 @@ impl<M: MakesMachine> Sim<M> {
 
     /// What a node's shell asks before it answers a request, as serve's does (`temper_host::program::asks_before_a_request`,
     /// S-POLICY-04): each ask a node's own, a step under the seed's faults, its reply adopted as any grants reply is, and
-    /// the request waits for their ends, the seed's schedule going on meanwhile.
-    fn asks_before_a_request(&mut self, node: u64, scenario: &mut impl Scenario) -> Result<(), Failure> {
+    /// the request waits for their ends, the seed's schedule going on meanwhile. Says whether the node's life lasted
+    /// through it: one that ended took the request and its connection with it.
+    fn asks_before_a_request(&mut self, node: u64, scenario: &mut impl Scenario) -> Result<bool, Failure> {
+        let life = self.cluster.boots(node);
         let now_ms = self.wall_on(node);
         let asks: Vec<(String, Vec<u8>)> = {
             let started_with = self.followed.get(&node).into_iter().flatten();
@@ -2230,8 +2234,11 @@ impl<M: MakesMachine> Sim<M> {
             self.take(step, scenario)?;
         }
         for _ in 0..DRIVE_STEPS {
+            if !self.cluster.booted(node) || self.cluster.boots(node) != life {
+                return Ok(false);
+            }
             if !out.iter().any(|call| self.grant_calls.contains_key(call)) {
-                return Ok(());
+                return Ok(true);
             }
             self.scheduled_step(scenario)?;
         }
@@ -2347,7 +2354,9 @@ impl<M: MakesMachine> Sim<M> {
             if held != Some(Held::Goes) {
                 return self.told_while_held(from, (actor, body), held, scenario).map(|()| from);
             }
-            self.asks_before_a_request(from, scenario)?;
+            if !self.asks_before_a_request(from, scenario)? {
+                return self.told_while_held(from, (actor, body), None, scenario).map(|()| from);
+            }
         }
         let name = runtime_name(actor);
         let has_files = self.door_lists(from, &name, scenario)?;
