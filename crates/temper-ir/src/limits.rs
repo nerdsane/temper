@@ -963,7 +963,8 @@ pub const CHAIN_RANGE_COMMITS: Limit<Count> = Limit::new(
     Reason::Resource("a reply stays one message's size, and the next range starts where this one stops"),
 );
 
-/// How long a caller's idempotency key may be. A longer one is refused like a missing one (S-COMMIT-03).
+/// How long a caller's idempotency key may be. A route refuses a longer one as past this limit, naming it
+/// (S-TENANT-04), and the kernel, which a route never hands one to, takes it for no key (S-COMMIT-03).
 pub const IDEMPOTENCY_KEY: Limit<Bytes> = Limit::new(
     "a caller's idempotency key",
     Bytes(255),

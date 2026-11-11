@@ -24,6 +24,25 @@ Two plants the round explained are caught too, since each breaks words SPEC says
 
 Who counts as an owner's move in G-3 to G-5 is a current owner, or one acting for a current owner who holds that person's grants at the door: an agent acting for them (decision 134, S-POLICY-03's status) or a follow-on they armed, which acts as them (S-AUTH-07). That is SPEC's widest reading, so these properties fail only on a move no reading allows. The door here is narrower, as `../grants`'s is: it refuses an agent and a timer every owner's move. Approvals are narrower still (S-POLICY-05), and these properties don't judge one.
 
+## From the third plant round
+
+The third independent round (`RESULTS-round-3.md`) caught nine of its eleven plants that change a step, and two of its readings failed with no plant. The two plants it missed are each read now:
+
+| Finding | SPEC | Here |
+|---|---|---|
+| F1. The approver's call was bound to a position only, so after a lost tail one decision id named two asks, and with the call sent before its ask landed the approver's answer about one ask committed to the other | S-POLICY-10 ("the decision's id and content hash"), S-POLICY-05 | Ghost `approver_was_sent`, each call's position and the ask that stood there, and `each_approver_answer_answers_the_ask_it_was_sent` |
+| F2. Nothing said a node that holds its lease catches up: one reading only its own copy never adopted, so no change was answered, and every property held | S-POLICY-04, S-CLUSTER-01 | `a_node_holding_its_lease_can_catch_up`, in G-6's shape, through `next_state`: such a node can read and hear its way to the log's end |
+
+Each adds a property, and F1 a ghost, which adds no state, so every count is as before (`RESULTS.md`).
+
+**F3 and F4 are held for Sesh.** With no plant, the kernel here calls the approver about an ask for ownership (F3; S-POLICY-10: such a request "goes only to an owner"), and an erased person answers an ask by a role they held (F4, 8 steps at `long`; S-POLICY-09, S-LOG-08: "a pseudonym no one can act as"). Each is fixed by narrowing a step, with a property that reads it: `an_ask_about_the_owners_goes_only_to_an_owner` widened to the approver's call with `no_ask_about_the_owners_goes_to_the_approver`, and a rule `an_erased_person_answers_nothing` with `an_erased_person_makes_no_move`. The independent review of that change (`run/reviews/work-models-round4-5096a6bba.md`) found each narrows what the model reads: they remove reachable states (`default` 31,637 to 23,795), and F3 leaves the older half of its rule, an approver's answer to an ownership ask, unreachable, so a plant dropping only that half would pass. Under rule 11 they wait on branch `work/models-round4-grants-held` (`run/held-for-sesh.md`), and this model still allows both.
+
+In the code: approvals aren't on `main`; on `work/approvals-build` an answer is matched by a key made from the decision's id and the content its attempt journaled, and the approver is called only once that attempt's commit is confirmed (`crates/temper-kernel/src/approvals.rs` there), so F1 isn't there; F3 and F4 were read against it by plant round 3 and aren't either. F2's shape is on `main` across nodes, as `docs/NOT-WIRED.md`'s row "What a node hears of a grant's change" says (a node hears only of commits of what it holds, until the barrier carries a grant's change), so it is no new finding.
+
+## Plant round 4
+
+A fourth independent round wrote seven plants from this model's property list and SPEC rows alone (`RESULTS-round-4.md`). Four could be written here, and three are caught. The fourth, `an-owner-is-refused-while-the-approver-holds-the-ask` (S-POLICY-10: "an owner may always approve or revoke directly"), is not: no property says an owner can still answer while the approver holds an ask. The property that reads it, `an_owner_may_always_answer_a_pending_ask`, waits with F3 and F4 on `work/models-round4-grants-held`, since the review found its exclusion of a widening to the content already live is argued, not proved: that case is reachable at `default` in four steps, and in it this model's door lets no owner answer. Whether a widening whose content is already live still needs an owner's answer is for Sesh. The other three plants need what this model leaves out: the approver's envelope, which neither grants model holds, work a node decides that lands later, and a decision store.
+
 ## Promises and what fails without each rule
 
 `grants-held-model rules` lists the 20 rules, `../grants`'s 19 and `the_approver_answers_only_what_it_was_asked`, and `races` takes each out and prints the shortest run. `../grants`'s README has the table of the 19; the new one is:

@@ -595,6 +595,7 @@ impl FirstStart {
                 None
             }
             (
+                // Another node's first start recorded one under this key, and with what it was configured with.
                 Some(
                     PlatformReply::Applied { .. }
                     | PlatformReply::Refused {
