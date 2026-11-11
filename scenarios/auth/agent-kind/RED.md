@@ -44,17 +44,19 @@ B2-base-main, ws-4, 10 Nov), so it left no red line here.
 
 On the scenarios' one client (faults drawn while it waits, asked again only as production lets a caller, an end heard
 by its actor and bytes) and the restart's lease wait under the seed's schedule, at the commit below, seeds 0-19 twice
-(B2-land-ak-642dfcc33, ws-3, 07:26-07:33 UTC, 11 Nov): a_kind_on_the_list_is_read_and_no_other and
-a_forged_claim_changes_nothing pass every seed, and a_guard_reads_an_agents_kind and
-the_cap_and_the_forbid_through_the_real_door fail every seed, the same both times. Every answer behind those 40 is one
+(B2-land-ak-642dfcc33, ws-3, 07:26-07:33 UTC, 11 Nov): a_guard_reads_an_agents_kind and
+the_cap_and_the_forbid_through_the_real_door fail every seed, the same both times. a_kind_on_the_list_is_read_and_no_other
+and a_forged_claim_changes_nothing pass every seed, but they ask through caller-identity's world (credentials.rs), which
+keeps its own caller until that folder moves onto the client, so here they are not yet on it. Every answer behind those 40 is one
 production may give, and none is production's by its message; four seeds read step by step (a_guard 0, 8, 18; the_cap
 6) agree. Both kinds are the world's (stream B2's row B2-10 in run/unit-notes/dst-pathologies.md):
 
 - The Judge's workload (`next_request`) is drawn while the script walks, since the client waits under the seed's whole
   schedule, where the old caller's `drive` drew no request. A workload move on the-note sent before the opening's
   `open` has committed answers `NoSuchRecord`, where the Judge's table expects its guard's or its policy's end: 4 seeds.
-- The walk's own ask to the-note, the one record every workload move goes to, waits behind dozens of workload calls on
-  it (54 and 70 in the two such seeds read step by step), and under the seed's faults each try ends before its turn
+- The walk's own ask, while the workload runs: in 35 seeds an ask to the-note, the one record every workload move goes
+  to, which waits behind dozens of workload calls on it (54 and 70 in the two such seeds read step by step), and in one
+  (a_guard seed 9) an ask to the scripted arming armed-8. Under the seed's faults each try ends before its answer
   comes, so within its 65 s it hears only
   `Unknown("the connection broke")`, "the caller's node died", "may have run", `NeverRan(NoConnection)`, "this node
   stopped", "this node lost the actor", or nothing: 36 seeds.
@@ -63,8 +65,9 @@ The fix is the world's: keep the walk's record apart from the workload's, or pau
 walks. No assertion changed.
 
 S-COMMIT-03's repeat, planted (`heard_again`'s first receipt made a KeyConflict; scratch, never committed), seeds 0-19
-once each: with the world's own caller, at the base, none of the four caught it (80 of 80 passed). On the client (the
-same scenario code on `work/real-client-pf` @ aeb90268e, stream B2's run B2-w3-1) the client's keyed resends after a
+once each: with the world's own caller, at the base, none of the four caught it (80 of 80 passed). On the client, at
+ce891aeb5 (this move on `work/real-client-pf` @ aeb90268e, kept as `work/dstp-B2-agent-kind-on-pf-aeb90268e`: its agent-kind folder is the commit below's, and
+its client.rs differs from it in one doc comment; stream B2's run B2-w3-1), the client's keyed resends after a
 "may have run" reach it: a_guard 2, 6, 8, 9 and the_cap 2, 3, 4, 8, 9, 12, 17 end on its KeyConflict instead (for
 instance "ann moving open on the-note must end as Applied, and it answered Refused { reason: KeyConflict }"). Those
 seeds are red without it, so here it is reached, not caught cleanly.
@@ -76,7 +79,7 @@ scenario=a_guard_reads_an_agents_kind seed=18 commit=642dfcc33771236e86da2d40a7a
 scenario=the_cap_and_the_forbid_through_the_real_door seed=6 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 689: Principal { kind: AgentForPerson, id: OpaqueId(agent-reviewer, 14), acting_for: Some(OpaqueId(ann, 3)), agent_kind: Some(Name("reviewer")) } moving forbids_on_a_condition on the-note must end as PolicyRefused, and it answered Refused { reason: NoSuchRecord }
 scenario=the_cap_and_the_forbid_through_the_real_door seed=15 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 530: Principal { kind: AgentForPerson, id: OpaqueId(agent-service, 13), acting_for: Some(OpaqueId(ann, 3)), agent_kind: Some(Name("service")) } moving capped_by_forbid on the-note must end as Applied, and it answered Refused { reason: NoSuchRecord }
 
-The walk's own ask, behind the workload:
+The walk's own ask, while the workload runs (the node a line names is the one the walk asked first):
 
 scenario=a_guard_reads_an_agents_kind seed=0 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1128: the-note was asked from node 2, and said Unknown("the connection broke")
 scenario=a_guard_reads_an_agents_kind seed=1 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 2368: the-note was asked from node 3, and said the caller's node died

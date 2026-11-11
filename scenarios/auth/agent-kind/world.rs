@@ -1,7 +1,8 @@
 //! What the scenarios here share: an app the one loader takes from Quint's text, who calls it, and a judge that holds
 //! every answer and every commit row to what each caller's move must end as, on every transition, whatever the faults
 //! do. Each kind of caller walks every move once, asked as the scenarios' one client asks (the seed's schedule and its
-//! faults running only while it waits for an answer), and then the seed draws them again under faults.
+//! faults running while it waits for an answer, as they do while every node's restart waits out its leases), and then
+//! the seed draws them again under faults.
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_check::loader::{BundleFile, generate_marked_part, load};
@@ -614,7 +615,7 @@ fn answered<M: MakesMachine>(
     }
 }
 
-/// The scenario's script, its draws and what it arms: every move once with no fault drawn, a restart of every node,
+/// The scenario's script, its draws and what it arms: every move once as the one client asks it, a restart of every node,
 /// every move again from what they restored, its draws under the seed's faults, and every fire it owes.
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
@@ -644,7 +645,7 @@ fn every_node_restarts<M: MakesMachine>(sim: &mut Sim<M>, judge: &mut Judge, see
     for node in &nodes {
         sim.apply(Step::Boot(*node), judge)?;
     }
-    // Whatever the old holders had leased runs out, so the first ask after this meets holders who serve.
+    // Whatever the old holders had leased runs out, so the first ask after this can meet holders who serve.
     wait_ms(sim, judge, seed, PAST_ANY_LEASE_MS)
 }
 
