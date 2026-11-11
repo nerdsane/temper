@@ -17,12 +17,16 @@ scenario=a_wait_on_a_status_costs_nothing seed=1 commit=7157fc2aae817b40fa63bc85
 On the one client with faults drawn in every wait (`work/dstp-B3-typed-status` @ 1c1127e28, on `work/real-client-pf` @
 aeb90268e: the world's own `ask_now` and `Hearing::raw`, replies matched by a request's bytes alone, removed; every ask
 the API's turns make goes through the node's door by crates/temper-scenarios/src/client.rs), seeds 0-19 once (run
-ts-1c1127e28, ws-4, 04:33-04:53 UTC, 11 Nov): 80 of 80 red. Under triage, stream F (row B3-9 of
-run/unit-notes/dst-pathologies.md): each is a script's request answered 503 "unavailable" or "unknown" (an app made, a
-deploy, a binding, a tenant, a status or a wait refused first), the cluster's first start unanswered, or a status read
-under the run's faults (an app "asleep" where ready, a node's commit missing). The world runs three nodes under
-`Options::default()`'s faults, which every wait now meets; in seed 5 every restore of the platform log ends StoreFailed
-and then every node stops on "lease expired", which F is reading as a possible liveness bug (decision 145). No
+ts-1c1127e28, ws-4, 04:33-04:53 UTC, 11 Nov): 80 of 80 red, every one a request of the script's own setup or body
+under the seed's faults (row B3-9 of run/unit-notes/dst-pathologies.md): a request answered 503 "unavailable" or
+"unknown" (an app made, a deploy, a binding, a tenant, a write of a note, an ownership taken, a status or a wait
+refused first), the cluster's first start unanswered (seeds 5 and 14), or a status read under the run's faults (an app
+"asleep" where ready, a node's commit missing). The world runs three nodes under `Options::default()`'s faults, which
+every wait now meets. Stream F traced seed 5 (row F-10): a full disk on node 1 from 217 ms refuses its start of the
+platform log ten times, and as the disk is freed a partition cuts all three nodes from the bucket until 61.7 s, so every
+lease expires and each node stops for its supervisor, as temperd's node does; the first start's ask reaches its 65 s
+inside the cut. Not production's: the world's setup ask and the script, written for a quiet cluster, meet faults that
+nothing could answer through. The other lines are of the same kind by their messages, not each traced. No
 assertion changed. At the base, main 8c72881f6, with the world's own client, seeds 0-19 once (main-8c72881f6, ws-4,
 05:13-06:08 UTC): none red. With a planted door that answers an actor with files as one with none (scratch, never
 committed), seeds 0-2: here every seed fails "401 {"code":"unknown_issuer"}" on its first request after the first start;
