@@ -8,8 +8,9 @@
     reason = "the storm's calls for quiet.rs and schedules.rs, which come next (run/unit-notes/new-dst-design.md)"
 )]
 use temper_ir::kinds::App;
+use temper_kernel::commit::MoveReply;
 use temper_kernel::served::ServedMachine;
-use temper_sim::{Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
+use temper_sim::{Event, Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
 
 use super::apps::{self, Place};
 use super::invariant::{self, Heard, Invariant, Observed};
@@ -443,7 +444,6 @@ impl Run {
 fn stopped_before_its_key(heard: &Heard) -> bool {
     matches!(
         &heard.ended,
-        Some(temper_sim::Event::Answered { reply, .. })
-            if matches!(temper_kernel::commit::MoveReply::from_bytes(reply), Ok(temper_kernel::commit::MoveReply::BeforeItsKey { .. }))
+        Some(Event::Answered { reply, .. }) if matches!(MoveReply::from_bytes(reply), Ok(MoveReply::BeforeItsKey { .. }))
     )
 }
