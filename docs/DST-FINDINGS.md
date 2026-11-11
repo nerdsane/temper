@@ -890,6 +890,20 @@ This record starts from what was written down by 9 November, so some details are
   - **An ask with no answer.** `due()` moves the time when the ask goes out, so an ask that finds no answer leaves its node on the older grants for another 10 s. Under message loss the bound is not kept.
   - **Apps found as the node runs.** Once one has been heard, it is asked before a request no more, the same fault as this one. In serve its mark of a confirmed commit is lost too, since a new following is made each call.
 
+## 185. A write under its caller's key whose try never ran was answered failed, though an earlier try under its key had committed
+
+- **Scenario:** the suite's storm, `a_storm_holds_every_invariant`, under the suite's audit (scenarios/suite/audit.rs, rule B: "a refused or failed write committed nothing").
+  - Seed 2 on stream B's install path (b5aab6040, B's scratch, not on main): "transition 18338: the audit (S-LOG-02, S-COMMIT-02; ...): ...-afbff680e21f79c1d67628aa720e6eab0-Counter-r1: the client heard storm-26 refused or failed, and the bucket holds its move applied at 1: Failed { code: Runtime, ... }".
+  - Main's storm at 49f45c68f, seeds 14 and 60, the same, from stream suite-reads' run.
+- **Found at:** 49f45c68f, the audit's landing. The code it fails on is older.
+- **Found by:** (a) DST, with the faults it needed: a node's death while a try was out, then the runtime's budget for a send used up. Found by the suite's audit, seed 2. Traced with scratch prints in the client (never pushed), storm-26's three tries at node 1:
+  - call 287, transition 9646: not answered, may have run, "the caller's node died", which reads as unknown, and its move committed at position 1;
+  - call 295, transition 9849: not answered, "NeverRan(BudgetUsed)", which reads as failed { runtime };
+  - call 298, transition 9914: the same; this was the last try.
+- **Wrong:** S-COMMIT-02: "Every kernel operation that can fail answers a closed typed outcome that never claims more than the kernel knows: a write is refused or failed only when nothing of its move was committed ... unknown only when the kernel cannot yet tell". A repeat under its key is the same move: S-COMMIT-03, "a repeat that matches all three returns the first receipt". A try that never ran tells the kernel only that this try committed nothing. Whether its move committed under an earlier try it can't tell, and only a repeat under the key settles that. So "failed" claimed more than the kernel knew. A real caller of temper-api heard 503 with `"failed":"runtime"`, whose words say nothing of the move committed.
+- **Where:** our code: `write_outcome` and `outcome_of_write` in `crates/temper-kernel/src/outcome.rs`, with its Verus contract `write_is_told`. temper-api's `heard_move` answers through it.
+- **Fixed:** this push. `write_outcome` takes what the request asks (`Asks`). A write under its caller's key whose call never ran is unknown, which temper-api answers 503 `"unknown"`, as it does for a call that may have run. A write under no key that never ran stays failed, since nothing else is its move. The contract `write_is_told` changes with the code (a `keyed` argument), and `checks/core-proofs/promises.txt` pins outcome.rs again. Every caller passes what its request asks: temper-api (every move through it is under its caller's key), the simulator's `Event::write_outcome` (`Asks::of` the event's body), the suite's quiet phase (each ask's own), and two callers that only read a reply. Stream B's client and the audit's rule B stay as they are. RESULT_LINES
+
 # Part 2: bugs in the DST harness itself
 
 ## 178. The assertion library saw a reply under its caller's name for the actor and its release under the simulator's, so a reply a current holder let go broke a_reply_comes_only_from_a_current_holder

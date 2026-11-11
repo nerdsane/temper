@@ -582,6 +582,8 @@ impl MoveMachine {
                     {
                         MoveReply::Refused { reason } => MessageEnded::Refused { reason },
                         MoveReply::Applied { .. } | MoveReply::Replayed { .. } => MessageEnded::Applied,
+                        // Only a caller's write is answered so. Anything else that stops fails, and comes again.
+                        MoveReply::BeforeItsKey { why } => return Err(MachineError(why)),
                     }
                 }
             },
