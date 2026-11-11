@@ -224,7 +224,10 @@ mod target {
 #[must_use]
 pub fn host_alone(name: &str) -> Option<String> {
     let target = Target::parse(&format!("http://{name}/")).ok()?;
-    let bare = name.strip_prefix('[').and_then(|inner| inner.strip_suffix(']')).unwrap_or(name);
+    let bare = name
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(name);
     (target.host() == bare.to_ascii_lowercase()).then(|| target.host().to_owned())
 }
 
