@@ -3443,7 +3443,15 @@ impl Tag for CalendarPart {
 
 impl FromTag for CalendarPart {
     fn of_tag(tag: u8) -> Option<Self> {
-        let variants = [Self::Year, Self::Month, Self::Day, Self::Hour, Self::Minute, Self::Second, Self::Weekday];
+        let variants = [
+            Self::Year,
+            Self::Month,
+            Self::Day,
+            Self::Hour,
+            Self::Minute,
+            Self::Second,
+            Self::Weekday,
+        ];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
     }
@@ -3803,7 +3811,13 @@ impl Tag for CallerKind {
 
 impl FromTag for CallerKind {
     fn of_tag(tag: u8) -> Option<Self> {
-        let variants = [Self::Person, Self::AgentForPerson, Self::App, Self::Platform, Self::Anonymous];
+        let variants = [
+            Self::Person,
+            Self::AgentForPerson,
+            Self::App,
+            Self::Platform,
+            Self::Anonymous,
+        ];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
     }
@@ -3983,7 +3997,10 @@ impl Tag for StreamDecoder {
 
 impl FromTag for StreamDecoder {
     fn of_tag(tag: u8) -> Option<Self> {
-        let variants = [Self::TextDeltasInServerSentEvents, Self::TextDeltasInNewlineDelimitedJson];
+        let variants = [
+            Self::TextDeltasInServerSentEvents,
+            Self::TextDeltasInNewlineDelimitedJson,
+        ];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
     }
