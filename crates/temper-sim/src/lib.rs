@@ -43,7 +43,7 @@ pub use temper_host::BundleStore;
 use temper_host::Given;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
-use temper_host::grants::{Following, GrantsAsk, Kept, NodeGrants, Place};
+use temper_host::grants::{GrantsAsk, NodeGrants};
 use temper_host::node_task;
 use temper_host::pointers::{
     BoardApp, NodeFacts, NodeWork, OpenWork, PointerTurns, Standing, barrier_key, waiting_key,
@@ -148,20 +148,6 @@ fn runtime_name(actor: &str) -> String {
         format!("{RUN_APP}{}", actor.replace('/', APP_MARK))
     }
 }
-
-/// Where a simulated node keeps what its threads share of its apps' grants: its own lock, one step at a time, as a real
-/// node keeps it behind temperd's `Latest`.
-#[derive(Clone, Debug, Default)]
-struct Shared<T>(Arc<Mutex<T>>);
-
-impl<T: Clone + Debug + Default + Send + 'static> Kept<T> for Shared<T> {
-    fn change<R>(&self, change: impl FnOnce(&mut T) -> R) -> R {
-        change(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
-    }
-}
-
-/// One life of a node's following of its apps' grants, the one a node's program runs (`temper_host::grants`), kept here.
-type Grants = NodeGrants<Shared<Place>, Shared<Vec<Following<Shared<Place>>>>>;
 
 /// The name a scenario knows a runtime's actor by.
 fn scenario_name(actor: &str) -> String {
@@ -1579,7 +1565,7 @@ pub struct Sim<M: MakesMachine> {
     served: Vec<(String, HeldBundle)>,
     /// What each life of each node follows of its apps' grants, the following a real node's program runs
     /// (`temper_host::grants::NodeGrants`). A boot starts its node's over.
-    grants: BTreeMap<u64, Grants>,
+    grants: BTreeMap<u64, NodeGrants>,
     /// The asks of a control actor out now, by call: the node, its life, and the ask.
     grant_calls: BTreeMap<u64, (u64, u64, GrantsAsk)>,
     /// What came of those asks, for that life's next turn.
@@ -2182,7 +2168,7 @@ impl<M: MakesMachine> Sim<M> {
         if held != Some(Held::Goes) {
             return self.told_while_held(from, (actor, body), held, scenario);
         }
-        if !self.asks_before_a_request(from, scenario)? {
+        if !self.asks_before_a_request(from, actor, scenario)? {
             return self.told_while_held(from, (actor, body), None, scenario);
         }
         self.handed_to_the_actor(from, actor, body, scenario)
@@ -2213,14 +2199,16 @@ impl<M: MakesMachine> Sim<M> {
     /// S-POLICY-04): each ask a node's own, a step under the seed's faults, its reply adopted as any grants reply is, and
     /// the request waits for their ends, the seed's schedule going on meanwhile. Says whether the node's life lasted
     /// through it: one that ended took the request and its connection with it.
-    fn asks_before_a_request(&mut self, node: u64, scenario: &mut impl Scenario) -> Result<bool, Failure> {
+    fn asks_before_a_request(&mut self, node: u64, actor: &str, scenario: &mut impl Scenario) -> Result<bool, Failure> {
         let life = self.cluster.boots(node);
         let now_ms = self.wall_on(node);
-        let asks = self
-            .grants
-            .get(&node)
-            .map(|grants| grants.before_a_request(now_ms))
-            .unwrap_or_default();
+        let asks = self.grants.get(&node).map_or_else(Vec::new, |grants| {
+            let mut asks = grants.before_a_request(now_ms);
+            if let Ok(running) = mint_running(&runtime_name(actor)) {
+                asks.extend(grants.before_asking(&running, now_ms));
+            }
+            asks
+        });
         let mut out = vec![];
         for ask in asks {
             self.next_call += 1;
@@ -2351,7 +2339,7 @@ impl<M: MakesMachine> Sim<M> {
             if held != Some(Held::Goes) {
                 return self.told_while_held(from, (actor, body), held, scenario).map(|()| from);
             }
-            if !self.asks_before_a_request(from, scenario)? {
+            if !self.asks_before_a_request(from, actor, scenario)? {
                 return self.told_while_held(from, (actor, body), None, scenario).map(|()| from);
             }
         }
@@ -4442,7 +4430,7 @@ impl<M: MakesMachine> Sim<M> {
     fn program_of_this_life(&mut self, node: u64) {
         let boots = self.cluster.boots(node);
         if self.programs.get(&node).is_none_or(|program| program.boots != boots) {
-            let followed = self.grants.get(&node).map(Grants::started).unwrap_or_default();
+            let followed = self.grants.get(&node).map(NodeGrants::started).unwrap_or_default();
             let config = self.booted_on.get(&node).unwrap_or(&self.options.operator).clone();
             let program = node_work::ProgramOfALife::begins(boots, config, followed);
             self.programs.insert(node, program);
@@ -4509,9 +4497,9 @@ impl<M: MakesMachine> Sim<M> {
             held.hold(&actor.app(), bundle.clone());
         }
         let mut grants = if self.options.store.is_some() {
-            Grants::finding_others()
+            NodeGrants::finding_others()
         } else {
-            Grants::new()
+            NodeGrants::new()
         };
         for (named, bundle) in &self.served {
             let Ok(RunningScope::Actor(actor)) = mint_running(named) else {

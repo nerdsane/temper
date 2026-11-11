@@ -10,8 +10,7 @@ pinned harness and its test crates):
   implementation of what production does), unless the trait is one of `SEAMS`, the I/O boundary each named with why,
   or the file is one of `SAMPLES`, the folders the determinism linter lets implement the kernel's traits, for the
   kernel's traits only; a trait production implements only over a type parameter (`MoveTable`, `MakesMachine`) is how
-  a scenario names its app, and its impls are apps, except the traits `OVER_A_PARAMETER` names, which production
-  implements over where a node keeps them and a second implementation of which is still a copy;
+  a scenario names its app, and its impls are apps;
 - `const`: an integer constant with the value of a production constant whose name it shares, whole or as its last words
   (`ASK_HEAR_ITS_END_MS` and `HEAR_ITS_END_MS`);
 - `body`: a function whose body is one token shape with a production function's, once names and literals are set
@@ -80,12 +79,6 @@ SEAMS = {
     "temper_io::listen::Connection": "one caller's connection to the listener",
     "temper_io::listen::Turns": "how the listener's work takes its turns, which the run's scheduler gives it",
     "temper_host::program::ProgramSeam": "a node's program's I/O and threads as it starts: its clock, listings, asks, waits, and its long-running parts begun",
-}
-# Traits production implements only over a type parameter that is not an app but where a node keeps its state, so that a
-# second implementation of one in the simulator is still a copy of what production does, and is read as one.
-OVER_A_PARAMETER = {
-    "HeldGrants": "where a life keeps what it has adopted of an app's grants: temper_host::grants::GrantsHere, over the node's own keeping",
-    "FollowsGrants": "how a life gives an app it finds as it runs its place: temper_host::grants::NodeGrants, over the node's own keeping",
 }
 # The files of temper-sim that may implement the kernel's traits: the assertion library's doctored machines, each
 # breaking one property so that the library shows it can fail (the determinism linter's SAMPLE_FOLDERS name it too).
@@ -493,7 +486,6 @@ def copies(tree):
     for path in prod_files:
         toks = tokens_of(tree.read(path))
         implemented |= {written.split("::")[-1] for written, _, _, generic in impls_of(toks, {}) if not generic}
-        implemented |= {written.split("::")[-1] for written, _, _, _ in impls_of(toks, {})} & set(OVER_A_PARAMETER)
         for name, value in constants_of(toks):
             prod_consts.setdefault(name, []).append((value, path))
         for name, shape, size, _, _ in functions_of(toks):
