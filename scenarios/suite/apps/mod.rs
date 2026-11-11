@@ -4,7 +4,11 @@
 //! app's scope, as a node is started with an app's bundles.
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
-use temper_ir::hash::sha256;
+use std::sync::OnceLock;
+use temper_check::gate::bundle_hash;
+use temper_ir::encoding::value_to_ir_bytes;
+use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_kernel::scope::{AppScope, ScopeHandle};
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
@@ -24,8 +28,10 @@ const RELAY: &str = include_str!("relay.qnt");
 pub struct Loaded {
     pub app: App,
     pub bundle: HeldBundle,
-    /// The hash of the bundle it is served under.
+    /// The hash of the bundle it is served under, as production hashes a bundle's bytes.
     pub hash: String,
+    /// The bundle's bytes as its author proposes them: its text, its marked part written.
+    pub written: String,
 }
 
 /// The counter, through the real generator and the one loader.
@@ -49,11 +55,7 @@ fn loaded(path: &str, text: &str) -> Result<Loaded, String> {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
     let admitted = load(&files, &ceilings).map_err(|why| format!("the one loader refused {path}: {why:?}"))?;
-    let hash: String = sha256(text.as_bytes())
-        .0
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let hash = bundle_hash(files[0].text.as_bytes());
     let serving = Serving {
         bundle: hash.clone(),
         control_position: 0,
@@ -62,7 +64,26 @@ fn loaded(path: &str, text: &str) -> Result<Loaded, String> {
         bundle: HeldBundle::of(admitted.ir.clone(), serving),
         app: admitted.ir,
         hash,
+        written: files[0].text.clone(),
     })
+}
+
+/// What a node's program finds in admission's store for a bundle it was not started with: the IR the one loader made of
+/// each of the suite's apps, as the IR's one encoder writes it, by the hash of the bundle it was admitted from.
+pub fn stored(_at: &str, _app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>> {
+    static HELD: OnceLock<Vec<(String, Vec<u8>)>> = OnceLock::new();
+    let held = HELD.get_or_init(|| {
+        let depth = || DepthLeft::of(RECURSION);
+        [counter(), relay()]
+            .into_iter()
+            .flatten()
+            .filter_map(|loaded| {
+                let bytes = value_to_ir_bytes(&loaded.app, depth(), depth()).ok()?;
+                Some((loaded.hash, bytes.as_slice().to_vec()))
+            })
+            .collect()
+    });
+    held.iter().find(|(hash, _)| hash == bundle).map(|(_, bytes)| bytes.clone())
 }
 
 /// An app's place: the tenant and the app it is, as a node's runtime names scope its actors.

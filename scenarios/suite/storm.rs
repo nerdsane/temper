@@ -9,7 +9,7 @@
 )]
 use temper_ir::kinds::App;
 use temper_kernel::platform::PlatformMachine;
-use temper_sim::{Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
+use temper_sim::{BundleStore, Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
 
 use super::apps::{self, Place};
 use super::caller::{Claims, Issuer};
@@ -26,12 +26,13 @@ const NODES: [u64; 3] = [3, 4, 5];
 const STEPS: [usize; 3] = [40, 80, 160];
 /// How many records of each app a storm's callers ask of, each as likely: a storm draw.
 const RECORDS: [usize; 3] = [2, 4, 8];
-/// One seed in this many puts its first tenant's counter in the simulator's own run scope (tenant 1's app 1), the scope
-/// whose actors the assertion library once named two ways (DST-FINDINGS 178), so that path stays judged: a storm draw.
+/// One seed in this many also holds a counter in the simulator's own run scope (tenant 1's app 1), the scope whose actors
+/// the assertion library once named two ways (DST-FINDINGS 178), so that path stays judged: a storm draw. It is held as a
+/// node is started with an app's bundle, since no install mints that scope.
 const RUN_SCOPE_ONE_IN: usize = 4;
 /// The simulator's own run scope, tenant 1's app 1 (crates/temper-sim's `RUN_APP`): a name, not a bound.
 const RUN_SCOPE: Place = Place { tenant: 1, app: 1 };
-/// How many tenants a seed's cluster serves, each holding one counter and one relay: a storm draw.
+/// How many tenants the platform makes in a seed's cluster, each with one counter and one relay: a storm draw.
 const TENANTS: [usize; 2] = [2, 3];
 /// One caller in this many is of a kind the apps' policies refuse (an app or no one), and one relay in this many names
 /// a desk of another tenant's: a storm draw.
@@ -63,22 +64,19 @@ pub struct Swarm {
     pub nodes: Vec<u64>,
     pub steps: usize,
     pub records: usize,
-    /// Each tenant's counter and relay, each app under an id the seed draws, as the kernel mints a tenant's and an
-    /// app's ids: none is a fixed name.
-    pub tenants: Vec<Tenant>,
+    /// How many tenants the platform makes, each with a counter and a relay.
+    pub tenants: usize,
+    /// Whether the seed holds a counter in the simulator's own run scope as well.
+    pub run_scope: bool,
     kinds: Vec<(Kind, u32)>,
 }
 
-/// One tenant of a storm: its counter's place and its relay's.
+/// One tenant's apps a storm's callers ask of, each by its place, as the kernel minted its ids: one a fault kept from
+/// being made or installed is none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tenant {
-    pub counter: Place,
-    pub relay: Place,
-}
-
-/// An id the seed draws, past the simulator's own run scope's (tenant 1's app 1), which a storm's apps never take.
-fn an_id(draw: &mut Schedule) -> u128 {
-    u128::try_from(draw.choose(usize::MAX)).unwrap_or(0).saturating_add(2)
+    pub counter: Option<Place>,
+    pub relay: Option<Place>,
 }
 
 impl Swarm {
@@ -89,38 +87,19 @@ impl Swarm {
         let count = NODES[draw.choose(NODES.len())];
         let steps = STEPS[draw.choose(STEPS.len())];
         let records = RECORDS[draw.choose(RECORDS.len())];
-        let tenant_count = TENANTS[draw.choose(TENANTS.len())];
-        let mut tenants = (0..tenant_count)
-            .map(|_| {
-                let tenant = an_id(&mut draw);
-                Tenant {
-                    counter: Place {
-                        tenant,
-                        app: an_id(&mut draw),
-                    },
-                    relay: Place {
-                        tenant,
-                        app: an_id(&mut draw),
-                    },
-                }
-            })
-            .collect::<Vec<Tenant>>();
+        let tenants = TENANTS[draw.choose(TENANTS.len())];
         let kinds = KINDS
             .iter()
             .map(|(kind, weight)| (*kind, weight.saturating_mul(SCALES[draw.choose(SCALES.len())])))
             .collect();
-        if let Some(first) = tenants.first_mut()
-            && draw.choose(RUN_SCOPE_ONE_IN) == 0
-        {
-            first.counter = RUN_SCOPE;
-            first.relay.tenant = RUN_SCOPE.tenant;
-        }
+        let run_scope = draw.choose(RUN_SCOPE_ONE_IN) == 0;
         Self {
             seed,
             nodes: (1..=count).collect(),
             steps,
             records,
             tenants,
+            run_scope,
             kinds,
         }
     }
@@ -196,6 +175,8 @@ pub struct Run {
     asked: u64,
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
     written: Vec<(String, (Place, String, String))>,
+    /// Each tenant's installed apps, which the storm's callers ask of.
+    pub places: Vec<Tenant>,
 }
 
 impl Run {
@@ -204,12 +185,12 @@ impl Run {
         let swarm = Swarm::of(seed);
         let refused = |why: String| Ending::failed(String::new(), why);
         let (counter, relay) = (apps::counter().map_err(refused)?, apps::relay().map_err(refused)?);
-        // Each tenant holds a counter and a relay, as each node is started with every app's bundles.
-        let mut held = vec![];
-        for tenant in &swarm.tenants {
-            held.push((tenant.counter.control(), counter.bundle.clone()));
-            held.push((tenant.relay.control(), relay.bundle.clone()));
-        }
+        // The run scope's counter is held as a node is started with it; every other app is installed through the front.
+        let held = if swarm.run_scope {
+            vec![(RUN_SCOPE.control(), counter.bundle.clone())]
+        } else {
+            vec![]
+        };
         // Every node is configured with the platform's issuer, and its own start records it (S-CLUSTER-02).
         let platform = Issuer::drawn(seed, "https://operator.example/", 1);
         let operator = OperatorConfig {
@@ -218,12 +199,22 @@ impl Run {
                 keys: platform.keys_value(),
             }),
         };
+        // A node finds a bundle it was not started with where admission writes, as temper-serve's program does.
+        let store = BundleStore {
+            at: "where admission writes".to_owned(),
+            read: apps::stored,
+        };
         let options = Options {
             nodes: swarm.nodes.clone(),
             apps: held,
             operator,
+            store: Some(store),
             ..Options::default()
         };
+        let texts = [
+            (APP_NAMES[0], counter.written.clone()),
+            (APP_NAMES[1], relay.written.clone()),
+        ];
         let mut judge = Judge {
             invariants: invariant::every(),
             heard: vec![],
@@ -242,10 +233,17 @@ impl Run {
             draw: Schedule::stream(seed, "suite storm steps"),
             asked: 0,
             written: vec![],
+            places: vec![],
             swarm,
         };
-        run.found()
+        run.found(&texts)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
+        if run.swarm.run_scope {
+            run.places.push(Tenant {
+                counter: Some(RUN_SCOPE),
+                relay: None,
+            });
+        }
         Ok(run)
     }
 
@@ -258,8 +256,8 @@ impl Run {
     /// The platform makes each of the storm's tenants through a node's front, under the seed's faults; then it binds each
     /// tenant's issuer, and one of that tenant's people makes each of the storm's apps in it. What a fault keeps from
     /// being made is not made, and the storm goes on with what was; a well-formed request refused ends the run.
-    fn found(&mut self) -> Result<(), Failure> {
-        for _ in 0..self.swarm.tenants.len() {
+    fn found(&mut self, texts: &[(&str, String)]) -> Result<(), Failure> {
+        for _ in 0..self.swarm.tenants {
             let credential = self.platform.signed(&Claims::of("platform", "operator", self.now_ms()));
             let key = self.a_key();
             let answer = self.at_a_door(&front::post("/tenants", &key, Some(&credential), "{}"))?;
@@ -279,6 +277,51 @@ impl Run {
         }
         for at in 0..self.made.len() {
             self.make_its_apps(at)?;
+            self.install_its_apps(at, texts)?;
+        }
+        Ok(())
+    }
+
+    /// One of a tenant's people proposes each of its apps' bundles through a node's front (`POST /apps/<app>/bundles`),
+    /// which admission's gate decides and its control actor deploys, under the seed's faults. An app whose bundle a fault
+    /// kept from being deployed is not asked of.
+    fn install_its_apps(&mut self, at: usize, texts: &[(&str, String)]) -> Result<(), Failure> {
+        let Some(made) = self.made.get(at).cloned() else {
+            return Ok(());
+        };
+        let Ok(tenant) = u128::from_str_radix(&made.tenant, 16) else {
+            return Err(self.failed(format!("a made tenant's id {} is no hex", made.tenant)));
+        };
+        let mut place = Tenant {
+            counter: None,
+            relay: None,
+        };
+        for (readable, app) in &made.apps {
+            let Some((_, text)) = texts.iter().find(|(name, _)| name == readable) else {
+                continue;
+            };
+            let Ok(app_id) = u128::from_str_radix(app, 16) else {
+                return Err(self.failed(format!("a made app's id {app} is no hex")));
+            };
+            let person = made.issuer.signed(&Claims::of(
+                AUDIENCE,
+                &format!("person-of-{}", made.tenant),
+                self.now_ms(),
+            ));
+            let key = self.a_key();
+            let path = format!("/apps/{app}/bundles");
+            let answer = self.at_a_door(&front::post(&path, &key, Some(&person), text))?;
+            if front::goes_through(&answer) {
+                let installed = Some(Place { tenant, app: app_id });
+                if *readable == APP_NAMES[0] {
+                    place.counter = installed;
+                } else {
+                    place.relay = installed;
+                }
+            }
+        }
+        if place.counter.is_some() || place.relay.is_some() {
+            self.places.push(place);
         }
         Ok(())
     }
@@ -467,32 +510,32 @@ impl Run {
         } else {
             CallerKind::Person
         };
-        let principal = apps::caller(tenant.counter.tenant, kind);
+        let principal = apps::caller(tenant.counter.or(tenant.relay)?.tenant, kind);
         let (place, set, action, input) = match self.draw.choose(5) {
             0 => (
-                tenant.counter,
+                tenant.counter?,
                 COUNTER_SET,
                 "start",
                 vec![("from_count".to_owned(), apps::int(0))],
             ),
             1 => (
-                tenant.counter,
+                tenant.counter?,
                 COUNTER_SET,
                 "bump",
                 vec![("amount".to_owned(), apps::int(1))],
             ),
-            2 => (tenant.counter, COUNTER_SET, "stop", vec![]),
-            3 => (tenant.relay, DESK_SET, "open_desk", vec![]),
+            2 => (tenant.counter?, COUNTER_SET, "stop", vec![]),
+            3 => (tenant.relay?, DESK_SET, "open_desk", vec![]),
             _ => {
                 // A runner's desk is one of its own app's, or now and then another tenant's, by its whole name.
                 let desk = format!("r{}", self.draw.choose(self.swarm.records.max(1)));
                 let desk = if self.draw.choose(ONE_IN) == 0 {
-                    self.a_tenant()?.relay.record(DESK_SET, &desk)
+                    self.a_tenant()?.relay?.record(DESK_SET, &desk)
                 } else {
                     desk
                 };
                 (
-                    tenant.relay,
+                    tenant.relay?,
                     RUNNER_SET,
                     "send_run",
                     vec![("desk".to_owned(), apps::id(DESK_SET, &desk)?)],
@@ -509,8 +552,8 @@ impl Run {
 
     /// One of the storm's tenants, each as likely.
     fn a_tenant(&mut self) -> Option<Tenant> {
-        let at = self.draw.choose(self.swarm.tenants.len().max(1));
-        self.swarm.tenants.get(at).copied()
+        let at = self.draw.choose(self.places.len().max(1));
+        self.places.get(at).copied()
     }
 
     /// How the run ended: what broke, if anything did.
