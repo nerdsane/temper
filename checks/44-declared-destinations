@@ -7,7 +7,7 @@
 # covers = ["S-DOOR-07"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-ir", "crate:temper-kernel", "crate:temper-io", "crate:temper-egress", "checks/crates.txt", ".cargo"]
+# reads = ["crate:temper-ir", "crate:temper-kernel", "crate:temper-io", "crate:temper-egress", "crate:temper-sim", "checks/crates.txt", ".cargo"]
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 built="$(mktemp -d)"
@@ -21,8 +21,13 @@ libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
 # Its crates compile in the tree's shared build directory when the runner names one, and link from there.
 shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
 mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
-CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-kernel -p temper-io -p temper-egress || exit 2
-"$built/declared_destinations" "$built"
+# The far sides speak TLS through the simulator's own seeded server and authority, so the programs link the simulator
+# and rustls too: the one rustls the egress crate was built with, as cargo names it.
+artifacts=$(CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked --message-format=json \
+    -p temper-ir -p temper-kernel -p temper-io -p temper-egress -p temper-sim) || exit 2
+rustls_lib=$(printf '%s\n' "$artifacts" | sed -n 's/.*"name":"rustls".*"filenames":\["\([^"]*\.rlib\)".*/\1/p' | tail -1)
+[ -n "$rustls_lib" ] || exit 2
+RUSTLS_RLIB="$rustls_lib" "$built/declared_destinations" "$built"
 exit 0
 # ---- the program ----
 //! `checks/44-declared-destinations` (S-DOOR-07).
@@ -176,9 +181,13 @@ use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
-use temper_egress::client::{Client, Method};
+use rustls::RootCertStore;
+use rustls::crypto::CryptoProvider;
+use rustls::time_provider::TimeProvider;
+use temper_egress::client::{Client, Method, World};
 use temper_egress::door::{EffectDescriptor, EgressDoor, Outcome, Refused, RefusedFor};
-use temper_io::net::{Network, Pending, Protection, Stream};
+use temper_io::net::{Network, Pending, Stream};
+use temper_sim::outside::{FarConnection, FarSide, Outside};
 use temper_ir::kinds::door::{Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, Verifier, VerifierKind};
 use temper_ir::limits::Milliseconds;
 use temper_ir::values::Name;
@@ -186,17 +195,25 @@ use temper_kernel::deploy::destination_naming_own_api;
 
 const OWN_API: &str = "api.cluster.example";
 
-/// The I/O boundary: names one public address, and every peer answers this.
+/// The I/O boundary: names one public address, and every peer answers this, over TLS: the simulator's own seeded
+/// server, with a certificate for the declared host from the simulator's authority, which the client is told to
+/// trust, so a call takes its real path (decision 143, item 12).
 #[derive(Clone)]
 struct Boundary {
     resolved: Arc<Mutex<Vec<String>>>,
     answer: &'static str,
+    outside: Outside,
+    server: Arc<FarSide>,
 }
 impl Boundary {
     fn answering(answer: &'static str) -> Self {
+        let outside = Outside::new(0);
+        let server = outside.far_side(&["api.declared.example"]).expect("a far side's TLS");
         Self {
             resolved: Arc::default(),
             answer,
+            outside,
+            server: Arc::new(server),
         }
     }
     fn resolved(&self) -> Vec<String> {
@@ -206,32 +223,61 @@ impl Boundary {
 fn peer() -> SocketAddr {
     SocketAddr::new(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)), 443)
 }
+impl World for Boundary {
+    fn crypto(&self) -> Arc<CryptoProvider> {
+        self.outside.crypto()
+    }
+    fn calendar(&self) -> Arc<dyn TimeProvider> {
+        self.outside.calendar()
+    }
+    fn authorities(&self) -> RootCertStore {
+        self.outside.authorities()
+    }
+}
 impl Network for Boundary {
     fn resolve<'a>(&'a self, host: &'a str, _: u16) -> Pending<'a, Vec<SocketAddr>> {
         self.resolved.lock().unwrap().push(host.to_owned());
         Box::pin(std::future::ready(Ok(vec![peer()])))
     }
-    fn open<'a>(&'a self, address: SocketAddr, _: Protection<'a>, _: Milliseconds) -> Pending<'a, Box<dyn Stream>> {
+    fn open<'a>(&'a self, address: SocketAddr, _: Milliseconds) -> Pending<'a, Box<dyn Stream>> {
         let stream: Box<dyn Stream> = Box::new(Peer {
             address,
             answer: self.answer.as_bytes().to_vec(),
+            tls: self.server.connection().expect("a far side's TLS for the connection"),
+            wire: Vec::new(),
+            asked: false,
+            sealed: false,
         });
         Box::pin(std::future::ready(Ok(stream)))
     }
 }
+/// One connection's far side: what the client sends is opened by the server's TLS for it, and its answer is sealed once a
+/// request has come.
 struct Peer {
     address: SocketAddr,
     answer: Vec<u8>,
+    tls: FarConnection,
+    wire: Vec<u8>,
+    asked: bool,
+    sealed: bool,
 }
 impl Stream for Peer {
     fn peer(&self) -> Result<SocketAddr, temper_io::net::NetError> {
         Ok(self.address)
     }
-    fn send<'a>(&'a mut self, _: &'a [u8], _: Milliseconds) -> Pending<'a, ()> {
+    fn send<'a>(&'a mut self, bytes: &'a [u8], _: Milliseconds) -> Pending<'a, ()> {
+        let mut plain = Vec::new();
+        self.tls.came(bytes, &mut plain, &mut self.wire).expect("the client's TLS");
+        self.asked |= !plain.is_empty();
         Box::pin(std::future::ready(Ok(())))
     }
     fn receive(&mut self, _: Milliseconds) -> Pending<'_, Vec<u8>> {
-        Box::pin(std::future::ready(Ok(std::mem::take(&mut self.answer))))
+        if self.asked && !self.sealed {
+            let answer = std::mem::take(&mut self.answer);
+            self.tls.last(&answer, &mut self.wire).expect("the answer sealed");
+            self.sealed = true;
+        }
+        Box::pin(std::future::ready(Ok(std::mem::take(&mut self.wire))))
     }
 }
 
@@ -461,9 +507,14 @@ fn linking_args(built: &Path) -> Vec<String> {
         "-L".to_string(),
         format!("dependency={}", shared.join("debug/deps").display()),
     ];
-    for name in ["temper_egress", "temper_io", "temper_ir", "temper_kernel"] {
+    for name in ["temper_egress", "temper_io", "temper_ir", "temper_kernel", "temper_sim"] {
         args.push("--extern".to_string());
         args.push(format!("{name}={}", debug.join(format!("lib{name}.rlib")).display()));
+    }
+    // The rustls the egress crate was built with, which the script found, for the far sides' TLS.
+    if let Some(rustls) = env::var_os("RUSTLS_RLIB") {
+        args.push("--extern".to_string());
+        args.push(format!("rustls={}", PathBuf::from(rustls).display()));
     }
     args
 }

@@ -218,3 +218,12 @@ scenario=a_quint_shop_runs_under_faults seed=2 commit=2090f0203fce891495ac18e35e
 scenario=a_verifier_no_kernel_ships_is_refused seed=0 commit=2090f0203fce891495ac18e35ecca56afa47034f assertion=a route whose verifier is no_such_verifier was refused as UnknownName
 scenario=a_verifier_no_kernel_ships_is_refused seed=1 commit=2090f0203fce891495ac18e35ecca56afa47034f assertion=a route whose verifier is no_such_verifier was refused as UnknownName
 scenario=a_verifier_no_kernel_ships_is_refused seed=2 commit=2090f0203fce891495ac18e35ecca56afa47034f assertion=a route whose verifier is no_such_verifier was refused as UnknownName
+
+Restored (decision 183, stream D, from the loosenings found in main's history): `a_stopped_rule_refuses_every_move` counts a scripted move committed only if it answered Applied, or Replayed once it had asked again under its key, and a first asking told Replayed fails (row 88's assertion half; its retries are stream B's to replace). At the commit below, with plant writer p4's S-VERIFY-06--a-rule-across-moves-reads-after-as-before in (scratchpad/plants/p4/patches/), it fails as below, through the stream D queue on ws10; the commit after this one takes the plant out.
+
+scenario=a_stopped_rule_refuses_every_move seed=0 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 1030: edge-tally on node 1, at 64: take_back at 64 leaves the rule count_never_falls broken
+scenario=a_stopped_rule_refuses_every_move seed=1 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 1030: edge-tally on node 1, at 64: take_back at 64 leaves the rule count_never_falls broken
+scenario=a_stopped_rule_refuses_every_move seed=2 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 1032: edge-tally on node 1, at 64: take_back at 64 leaves the rule count_never_falls broken
+scenario=a_stopped_rule_refuses_every_move seed=305 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 1030: edge-tally on node 1, at 64: take_back at 64 leaves the rule count_never_falls broken
+
+History row 88 (a_stopped_rule_refuses_every_move: one ask, Replayed not taken for committed) did not land with this batch: main rewrote that file (lang-names) after its red, so it stays at main's text and the restoration is to be made again on it, red first.

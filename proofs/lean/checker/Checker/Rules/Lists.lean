@@ -1,11 +1,12 @@
 import Checker.Rules.Common
 
 /-!
-# Rewrites whose variable is a list
+# Rows whose variable is a list
 
-These six are data in the Rust table, but their `List` variable spreads into the list it is written
+These eight are data in the Rust table, but their `List` variable spreads into the list it is written
 in, which a shape can't say, so they are written out. A list argument is the operator's own list, or
-its identity for none.
+its identity for none. `cnf_and_pos` and `cnf_or_neg` name an item by the items before it and those
+after, so they are rows too, with no index to read.
 -/
 
 namespace Checker
@@ -160,6 +161,46 @@ theorem boolOrTaut2_is_sound : Sound boolOrTaut2 := by
       by_cases hw : Holds m env w
       · exact ⟨w, by simp, hw⟩
       · exact ⟨.not w, by simp, by simpa using hw⟩
+    · simp at h
+  · simp at h
+
+/-- `¬ (xs ∧ f ∧ ys) ∨ f` -/
+def cnfAndPos : RuleFn
+  | _, [], [xs', f, ys'] =>
+      match listUnderAnd xs', listUnderAnd ys' with
+      | some xs, some ys => some (.or [.not (.and (xs ++ f :: ys)), f])
+      | _, _ => none
+  | _, _, _ => none
+
+theorem cnfAndPos_is_sound : Sound cnfAndPos := by
+  intro sig premises args c h _ _ m env _ _
+  unfold cnfAndPos at h
+  split at h
+  · split at h
+    · simp only [Option.some.injEq] at h; subst h
+      simp only [holds_or, holds_not, holds_and, List.mem_cons, List.not_mem_nil, or_false,
+        exists_eq_or_imp, exists_eq_left, List.mem_append]
+      grind
+    · simp at h
+  · simp at h
+
+/-- `(xs ∨ f ∨ ys) ∨ ¬ f` -/
+def cnfOrNeg : RuleFn
+  | _, [], [xs', f, ys'] =>
+      match listUnderOr xs', listUnderOr ys' with
+      | some xs, some ys => some (.or [.or (xs ++ f :: ys), .not f])
+      | _, _ => none
+  | _, _, _ => none
+
+theorem cnfOrNeg_is_sound : Sound cnfOrNeg := by
+  intro sig premises args c h _ _ m env _ _
+  unfold cnfOrNeg at h
+  split at h
+  · split at h
+    · simp only [Option.some.injEq] at h; subst h
+      simp only [holds_or, holds_not, List.mem_cons, List.not_mem_nil, or_false,
+        exists_eq_or_imp, exists_eq_left, List.mem_append]
+      grind
     · simp at h
   · simp at h
 

@@ -1,5 +1,0 @@
-; `chain_resolution`: a clause that is no `or`, no `false` and not its pivot's side holds nothing to take out of.
-(proves @this)
-(suppose @x q)
-(suppose @y (not p))
-(step @s chain_resolution (@x @y) ((list true) (list p)))

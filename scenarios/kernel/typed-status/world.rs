@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Ending;
+use crate::client::{self, Ask, Asks, Way};
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use temper_api::{Api, ApiAnswer, ApiRequest, Asking, NodeAsk, NodeHeard, Turn};
@@ -20,6 +21,7 @@ use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::MachineError;
 use temper_kernel::commit::{MachineFrom, MoveRequest, MoveTable, Serving};
 use temper_kernel::control::CONTROL_ACTOR;
+use temper_kernel::outcome::CallEnded;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, field};
 use temper_kernel::seal::{KeyMaterial, Nonce};
 use temper_kernel::start::{Holding, StartStatus};
@@ -34,8 +36,6 @@ pub const ROLLED: u64 = 3;
 pub const IDLE_MS: u64 = 5_000;
 /// Past the longest lease a seed can draw, and past the idle time of anything loaded.
 pub const LEASE_PASSED_MS: u64 = 25_000;
-/// How many times one ask is sent, with time passing, before it counts as never answered.
-const ATTEMPTS: usize = 6;
 /// More turns than any exchange takes.
 const MOST_TURNS: usize = 256;
 /// How many transitions a run's last part takes under its faults.
@@ -194,8 +194,6 @@ pub struct Held {
 /// A shell's part of a run: it hears what a node would and holds what must hold on every transition.
 #[derive(Default)]
 pub struct Hearing {
-    /// Replies to what a shell asked an actor.
-    raw: BTreeMap<Vec<u8>, Vec<u8>>,
     /// The waits it holds, each by the number it was given.
     held: BTreeMap<u64, Held>,
     next_held: u64,
@@ -274,9 +272,6 @@ impl Scenario for Hearing {
 
     fn heard(&mut self, event: &Event, _world: &SimWorld<'_>) -> Result<(), String> {
         match event {
-            Event::Answered { body, reply, .. } => {
-                self.raw.insert(body.clone(), reply.clone());
-            }
             Event::Started { .. } => self.cost.handlers += 1,
             Event::Committing { made, actor, .. } if !made.is_empty() => {
                 self.cost.commits += 1;
@@ -362,8 +357,11 @@ impl World {
             principal: Principal::verified(CallerKind::Platform, OpaqueId::new("platform".to_owned()), None),
             verified_under: None,
         };
-        let reply = world.ask_now(CLUSTER_LOG, &recorded.to_bytes()?)?;
-        let reply = reply.ok_or("the cluster's first start got no answer from its platform log")?;
+        let ended = world.ask(CLUSTER_LOG, &recorded.to_bytes()?)?;
+        let reply = match ended.as_ref().and_then(Event::call_ended) {
+            Some((_, CallEnded::Replied(reply))) => reply.to_vec(),
+            _ => return Err("the cluster's first start got no answer from its platform log".into()),
+        };
         match PlatformReply::from_bytes(&reply)? {
             PlatformReply::Applied { .. } => Ok(world),
             other => Err(format!("the cluster's first start did not record its issuer: {other:?}").into()),
@@ -384,24 +382,16 @@ impl World {
         world.nodes().iter().map(NodeView::id).collect()
     }
 
-    /// Asks one actor one thing, sent again as it was if time has to pass, and `None` if nothing ever answered.
-    fn ask_now(&mut self, actor: &str, body: &[u8]) -> Result<Option<Vec<u8>>, Stop> {
-        self.hearing.raw.remove(body);
-        for _ in 0..ATTEMPTS {
-            let up = self.up();
-            if let Some(from) = up.get(self.turns.choose(up.len().max(1))).copied() {
-                self.sim.send(from, actor, body, &mut self.hearing)?;
-            }
-            self.sim.drive(&mut self.hearing, |_| true, |_| false)?;
-            if let Some(reply) = self.hearing.raw.remove(body) {
-                return Ok(Some(reply));
-            }
-            self.sim.pass(LEASE_PASSED_MS, &up, &mut self.hearing)?;
-            if let Some(reply) = self.hearing.raw.remove(body) {
-                return Ok(Some(reply));
-            }
-        }
-        Ok(None)
+    /// One ask of an actor, through a node's door as a node's shell asks it, by the scenarios' one client (decision
+    /// 164 (h)), and how its last try ended, if anything was heard of it.
+    fn ask(&mut self, actor: &str, body: &[u8]) -> Result<Option<Event>, Stop> {
+        let ask = Ask {
+            way: Way::Door,
+            is: Asks::of(body),
+            actor,
+            body,
+        };
+        Ok(client::ask(&mut self.sim, &mut self.hearing, ask)?.ended)
     }
 
     /// Moves a request on as far as it goes on its own. The install gate runs here as the program does, on the bytes it
@@ -431,8 +421,13 @@ impl World {
                         return Ok(Ended::Waiting(wait));
                     }
                     None => {
-                        let reply = self.ask_now(&asking.actor, &asking.body)?;
-                        self.api.heard(asking, reply.as_deref(), now_ms)
+                        let ended = self.ask(&asking.actor, &asking.body)?;
+                        // How the call ended, as the shell tells the API: nothing heard may have run.
+                        let ended = ended
+                            .as_ref()
+                            .and_then(Event::call_ended)
+                            .map_or(CallEnded::MayHaveRun, |(_, ended)| ended);
+                        self.api.heard(asking, ended, self.now_ms())
                     }
                 },
             };
