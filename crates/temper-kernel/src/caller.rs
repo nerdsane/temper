@@ -267,8 +267,14 @@ enum Stage {
 
 /// What asks a platform log for what the door reads, as the platform, under no key since a read commits nothing.
 pub fn platform_read(action: PlatformAction, input: Vec<(String, Value)>) -> Option<Vec<u8>> {
+    platform_asks(0, action, input)
+}
+
+/// What the platform asks of a platform log under this key: a read, or a change of an app its control actor decided,
+/// which the platform carries there (C1).
+pub fn platform_asks(key: u64, action: PlatformAction, input: Vec<(String, Value)>) -> Option<Vec<u8>> {
     let asked = PlatformRequest {
-        key: 0,
+        key,
         action,
         input,
         principal: platform_principal().ok()?,

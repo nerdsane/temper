@@ -172,6 +172,14 @@ pub enum ControlRequest {
     /// Where the admission of the proposal at this position stands, for this caller, if the policy of the version the
     /// pointer names lets it read the app's proposals (S-POLICY-09). It writes nothing.
     ProposalOf { proposal: u64, principal: Principal },
+    /// Decide this change of the app, which the tenant's platform log makes (C1): its rename, its delete or a vault key's
+    /// write. A permitted one is journaled here, and the platform carries it to that log naming this position. Holding an
+    /// app (S-EVOLVE-15) is not built, so it is no change this takes yet.
+    Change {
+        change: AppChange,
+        principal: Principal,
+        key: String,
+    },
 }
 
 /// A part of the app as a control request holds it: the IR's one byte for it.
@@ -217,6 +225,7 @@ impl ControlRequest {
                 | Self::Deploy { .. }
                 | Self::Give { .. }
                 | Self::Take { .. }
+                | Self::Change { .. }
         )
     }
 
@@ -229,6 +238,7 @@ impl ControlRequest {
             Self::Propose { key, .. }
             | Self::Deploy { key, .. }
             | Self::RecordMaker { key, .. }
+            | Self::Change { key, .. }
             | Self::Give { key, .. }
             | Self::Take { key, .. } => Some(key),
             Self::EndAdmission { .. }
@@ -331,6 +341,12 @@ impl ControlRequest {
                 write_u64(*proposal, &mut out);
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
             }
+            Self::Change { change, principal, key } => {
+                out.push(b'z');
+                out.push(change.tag());
+                write_value(&Value::Principal(principal.clone()), &mut out)?;
+                put_text(key, &mut out)?;
+            }
         }
         Ok(out)
     }
@@ -402,6 +418,11 @@ impl ControlRequest {
             b'q' => Self::ProposalOf {
                 proposal: reader.number()?,
                 principal: principal(&mut reader)?,
+            },
+            b'z' => Self::Change {
+                change: AppChange::of_tag(reader.byte()?).ok_or_else(|| malformed("a change of the app"))?,
+                principal: principal(&mut reader)?,
+                key: reader.text()?,
             },
             _ => return Err(malformed("a control request's form")),
         };
@@ -722,6 +743,10 @@ pub(crate) const ADMITTED: &str = "admitted";
 pub(crate) const GRANT: &str = "Grant";
 pub(crate) const ERASED: &str = "Erased";
 const RECORD_MAKER: &str = "RecordMaker";
+const CHANGE: &str = "Change";
+/// What holds a change of the app this log decided, which the tenant's log makes (C1).
+pub(crate) const DECIDED: &str = "Decided";
+pub(crate) const WHAT: &str = "change";
 /// What holds the person who made the app (S-POLICY-09).
 pub(crate) const MAKER: &str = "Maker";
 const GIVE: &str = "Give";
@@ -1501,6 +1526,48 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         self.platform_move(position, move_name, fact, principal, key, txn)
     }
 
+    /// A change of the app that the tenant's log makes (C1), decided here by the policy of the version the pointer names:
+    /// its rename or delete, by whom the policy permits, and a vault key's write, by a person it permits, never an agent,
+    /// an app or a module (S-DOOR-03). The platform holds what the built-in statements give it. A permitted one is
+    /// journaled, and its position is what the platform carries to that log.
+    fn change(
+        &self,
+        position: u64,
+        change: AppChange,
+        principal: &Principal,
+        key: &str,
+        txn: &mut impl Txn,
+    ) -> Result<ControlReply, MachineError> {
+        let refused = |reason| Ok(ControlReply::Refused { reason });
+        let may_ask = match change {
+            AppChange::Rename | AppChange::Delete => true,
+            AppChange::WriteVaultKey => matches!(principal.kind(), CallerKind::Person | CallerKind::Platform),
+            AppChange::Hold
+            | AppChange::Propose
+            | AppChange::Deploy
+            | AppChange::GiveGrant
+            | AppChange::TakeGrant
+            | AppChange::ReadProposals
+            | AppChange::SetApprover
+            | AppChange::SetEnvelope
+            | AppChange::SetStandingPolicy => false,
+        };
+        if !may_ask {
+            return refused(ControlRefusal::Caller);
+        }
+        let what = vec![(String::from(WHAT), Value::Text(change.name().as_str().into()))];
+        let request = Self::asked(name(CHANGE)?, what, principal, key)?;
+        if let Some(known) = self.known_key(&request)? {
+            return Ok(known);
+        }
+        if let Err(reason) = self.may_change(change, principal, &self.decided_at(txn)) {
+            return refused(reason);
+        }
+        let fact = Fact::Decided { at: position, change };
+        self.append(position, &request, Cause::Request, fact, txn)?;
+        Ok(ControlReply::Committed { position })
+    }
+
     /// What this grant can be: only what the bundle declares, and never an ownership, which no app gives any more
     /// (S-POLICY-03, decision 191 (l)).
     fn can_be_given(&self, grant: &GrantAsked) -> bool {
@@ -1779,6 +1846,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
                 self.record_maker(position, maker, principal, key, txn)
             }
             ControlRequest::Give { grant, principal, .. } => self.give(position, grant, principal, key, txn),
+            ControlRequest::Change { change, principal, .. } => self.change(position, *change, principal, key, txn),
             ControlRequest::Take { grant, principal, .. } => self.take(position, grant, principal, key, txn),
             ControlRequest::AskDecision {
                 asked,
@@ -1817,6 +1885,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             | ControlRequest::EndAdmission { .. }
             | ControlRequest::Deploy { .. }
             | ControlRequest::RecordMaker { .. }
+            | ControlRequest::Change { .. }
             | ControlRequest::Give { .. }
             | ControlRequest::Take { .. }
             | ControlRequest::AskDecision { .. } => Err(MachineError(String::from(

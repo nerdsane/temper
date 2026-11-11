@@ -42,7 +42,7 @@ use temper_ir::encoding::write_u64;
 use temper_ir::hash::{bundle_hash, sha256};
 use temper_ir::json::{Json, field_to_json, from_json, to_json};
 use temper_ir::kinds::App;
-use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
+use temper_ir::kinds::policy::{AppChange, Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
     Bytes, Count, DEPLOY_ANSWER_ASK_AGAIN, DEPLOY_ANSWER_ASKS, DepthLeft, IDEMPOTENCY_KEY, Limit,
@@ -53,7 +53,8 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::asked::{AskedAnswer, AskedMove};
 use temper_kernel::caller::{
-    ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_read,
+    ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_asks,
+    platform_read,
 };
 use temper_kernel::chain::{CommitRange, HeadNamed, Link, links_from_reply};
 use temper_kernel::claims::{ClaimedMove, TaskStep, actor_at_the_door, created_id};
@@ -410,6 +411,13 @@ enum At {
         binding: Binding,
     },
     Binding,
+    /// A person's vault write, decided by the app's control actor and carried to the tenant's log as the platform (C1).
+    KeyToWrite {
+        writing: Box<KeyWriting>,
+    },
+    KeyWriteDecided {
+        writing: Box<KeyWriting>,
+    },
     WritingVaultKey,
     MakingApp {
         caller: Box<VerifiedCaller>,
@@ -535,6 +543,15 @@ enum At {
     AppNamed {
         rest: String,
     },
+}
+
+/// A vault key's write on its way: the tenant's log it goes to, the caller's key, what it names and who asks it.
+#[derive(Debug)]
+struct KeyWriting {
+    log: String,
+    key: u64,
+    input: Vec<(String, Value)>,
+    principal: Principal,
 }
 
 /// What a move's answer names of what it ran under.
@@ -1704,14 +1721,15 @@ impl Api {
                 if let Some(user) = user {
                     input.push((field::USER.to_owned(), Value::User(user)));
                 }
-                let asked = PlatformRequest {
+                // The app's control actor decides it by its policy, and the platform carries it (S-DOOR-03, C1).
+                let principal = caller.principal.clone();
+                let writing = Box::new(KeyWriting {
+                    log,
                     key,
-                    action: PlatformAction::WriteVaultKey,
                     input,
-                    principal: caller.principal.clone(),
-                    verified_under: caller.verified_under.clone(),
-                };
-                Self::ask_log(&log, &asked, At::WritingVaultKey)
+                    principal,
+                });
+                Self::ask_its_log(&caller, app, At::KeyToWrite { writing })
             }
             Job::Propose {
                 app,
@@ -1886,6 +1904,8 @@ impl Api {
                 binding,
             } => Self::heard_claim(platform_reply(reply), key, principal, binding),
             At::Binding => Self::heard_binding(platform_reply(reply), platform_head(reply).as_ref()),
+            At::KeyToWrite { writing } => Self::heard_key_to_write(platform_reply(reply), writing),
+            At::KeyWriteDecided { writing } => Self::heard_key_write_decided(control_reply(reply), *writing),
             At::WritingVaultKey => Self::heard_vault_write(platform_reply(reply)),
             At::MakingApp { caller, key, nonce } => {
                 Self::heard_app(platform_reply(reply), platform_head(reply).as_ref(), caller, key, nonce)
@@ -2041,6 +2061,35 @@ impl Api {
             Some(PlatformReply::Applied { position, .. }) => done(answer(Status::Done, &at_position(position, head))),
             Some(PlatformReply::Refused { reason, .. }) => done(of_platform(&reason)),
             Some(PlatformReply::Found { .. }) | None => done(unavailable()),
+        }
+    }
+
+    /// The app's control actor decides a person's vault write by the policy of the version its pointer names (C1).
+    fn heard_key_to_write(reply: Option<PlatformReply>, writing: Box<KeyWriting>) -> Turn {
+        let actors = match actors_named(reply) {
+            Ok((actors, _)) => actors,
+            Err(turn) => return turn,
+        };
+        let asked = ControlRequest::Change {
+            change: AppChange::WriteVaultKey,
+            principal: writing.principal.clone(),
+            key: control_key(&writing.key.to_string(), "vault", 0),
+        };
+        Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &asked, At::KeyWriteDecided { writing })
+    }
+
+    /// What the control actor permitted, the platform carries to the tenant's log, naming the position that decided it.
+    fn heard_key_write_decided(reply: Option<ControlReply>, mut writing: KeyWriting) -> Turn {
+        let position = match reply {
+            Some(ControlReply::Committed { position }) => position,
+            Some(ControlReply::Refused { reason }) => return done(of_control(&reason)),
+            Some(_) | None => return done(unavailable()),
+        };
+        let decided_at = Value::Int(Int::from_i128(i128::from(position)));
+        writing.input.push((field::DECIDED_AT.to_owned(), decided_at));
+        match platform_asks(writing.key, PlatformAction::WriteVaultKey, writing.input) {
+            Some(body) => asking(writing.log, body, At::WritingVaultKey),
+            None => done(unavailable()),
         }
     }
 
