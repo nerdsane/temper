@@ -203,12 +203,13 @@ fn schema_of(ty: &Type, depth: DepthLeft) -> Option<Json> {
         Type::Record(fields) => {
             let mut properties = Vec::new();
             for (name, field) in fields {
-                properties.push((name.as_str().to_owned(), schema_of(field, below.child())?));
+                properties.push((name.as_str().to_owned(), keyed_schema(field, below.child())?));
             }
+            let required = fields.iter().filter(|(_, field)| field.left_out_value().is_none());
             object(vec![
                 ("type", text("object")),
                 ("additionalProperties", Json::Bool(false)),
-                ("required", texts(fields.keys().map(Name::as_str))),
+                ("required", texts(required.map(|(name, _)| name.as_str()))),
                 ("properties", Json::Object(properties)),
             ])
         }
@@ -254,6 +255,34 @@ fn schema_of(ty: &Type, depth: DepthLeft) -> Option<Json> {
     })
 }
 
+/// What a key holding a value of this type says in JSON Schema (S-IR-06): of an option, what it holds, since its `None` is
+/// the key left out and so never required; of any other type, its schema.
+fn keyed_schema(ty: &Type, depth: DepthLeft) -> Option<Json> {
+    let below = depth.deeper().ok()?;
+    let held = match ty {
+        Type::Sum(variants) if ty.left_out_value().is_some() => variants
+            .iter()
+            .find(|(name, _)| name.as_str() == "Some")
+            .and_then(|(_, held)| held.as_ref()),
+        Type::Sum(_)
+        | Type::Bool
+        | Type::Int
+        | Type::Text
+        | Type::Time
+        | Type::Milliseconds
+        | Type::Blob
+        | Type::Record(_)
+        | Type::List(_)
+        | Type::Set(_)
+        | Type::Map(..)
+        | Type::Id(_)
+        | Type::ForeignId(_)
+        | Type::User
+        | Type::Principal => None,
+    };
+    schema_of(held.unwrap_or(ty), below.child())
+}
+
 /// A field that keeps a text form, in the form it keeps (`temper_ir::json`): its number's digits.
 fn digits_schema() -> Json {
     object(vec![("type", text("string")), ("pattern", text(DIGITS))])
@@ -269,7 +298,7 @@ fn row_schema(app: &App, record: &Record) -> Option<Json> {
         let schema = if app.keeps_text_form(&record.name, &field.name) {
             digits_schema()
         } else {
-            schema_of(&field.ty, DepthLeft::of(RECURSION))?
+            keyed_schema(&field.ty, DepthLeft::of(RECURSION))?
         };
         properties.push((field.name.as_str().to_owned(), schema));
     }
@@ -288,7 +317,7 @@ fn input_schema(app: &App, action: &Action) -> Option<Json> {
         let schema = if field_keeping_text(app, action, key).is_some() {
             digits_schema()
         } else {
-            schema_of(&key.ty, DepthLeft::of(RECURSION))?
+            keyed_schema(&key.ty, DepthLeft::of(RECURSION))?
         };
         properties.push((key.name.as_str().to_owned(), schema));
         if key.ty.left_out_value().is_none() {
