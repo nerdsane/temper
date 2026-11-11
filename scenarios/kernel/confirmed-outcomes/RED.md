@@ -460,3 +460,23 @@ run/unit-notes/dst-pathologies.md):
 - `missing_value_reads_one_way_under_a_newer_bundle` seeds 0,1: "a read of a record on stored was told Some(Failed { code: Ru". Cause: under faults in waits (F: reproduce and triage).
 - `replay_folds_under_the_seeds_faults` seeds 1,2: "seed 4, transition 187: a move on timed that commits was tol". Cause: under faults in waits (F: reproduce and triage).
 - `replay_folds_what_was_stored_under_a_newer_bundle` seeds 0,1: "a fire on a closed order is one commit that holds its refusa". Cause: a timer promise under faults in waits (F: reproduce and triage) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 1).
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `answers_name_their_actor_and_position` seeds 0,1,2,7,68: "a read of what Reflects { actor: "never", position: None } d". Cause: under faults in waits (F: reproduce and triage).
+- `armed_work_takes_what_its_commit_stored` seeds 0,1,2: "a move on armed that commits was told Some(Failed { code: Ru". Cause: under faults in waits (F: reproduce and triage).
+- `blocked_reply_is_unknown_never_failed` seeds 0,1,2: "the next owner dies: transition 52: a move on late that comm". Cause: under faults in waits (F: reproduce and triage).
+- `effect_that_cannot_apply_is_refused_by_name` seeds 0,1,14,16,45: "a move on tally that commits was told Some(Failed { code: Ru". Cause: under faults in waits (F: reproduce and triage).
+- `failed_read_is_never_absent_or_a_create` seeds 0,1,2: "an I/O error: transition 52: a move on big that commits was". Cause: under faults in waits (F: reproduce and triage).
+- `failures_hold_a_code_and_a_fixed_sentence` seeds 0,1: "a move on failing that commits was told Some(Failed { code:". Cause: under faults in waits (F: reproduce and triage).
+- `missing_value_reads_one_way_under_a_newer_bundle` seeds 2: "stored was asked from node 2 and its caller heard nothing". Cause: under faults in waits (F: reproduce and triage).
+- `outcomes_tell_the_truth_under_faults` seeds 0,1,2,8,9,10,11,52,112,174,189: "seed 0, transition 52: a move on big that commits was told S". Cause: under faults in waits (F: reproduce and triage).
+- `receipts_and_reads_wait_for_the_bucket` seeds 0,1,2: "the file lands: transition 52: a move on waiting that commit". Cause: under faults in waits (F: reproduce and triage).
+- `replay_folds_under_the_seeds_faults` seeds 0: "seed 0, transition 52: a move on timed that commits was told". Cause: under faults in waits (F: reproduce and triage).
+- `replay_folds_what_was_stored_under_a_newer_bundle` seeds 2: "Deploy { proposal: 0, principal: Principal { kind: Person, i". Cause: under faults in waits (F: reproduce and triage).

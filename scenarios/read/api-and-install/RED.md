@@ -310,3 +310,23 @@ run/unit-notes/dst-pathologies.md):
 - `an_owner_by_grant_deploys_and_one_taken_does_not` seeds 0: "/grants/take of subject-ann's ownership should have gone thr". Cause: one ask under faults, none again under its key (B: the one client).
 - `each_log_names_its_head_on_a_receipt` seeds 0: "a read of a proposal should have gone through, and got 503 {". Cause: one ask under faults, none again under its key (B: the one client).
 - `what_is_outside_the_subset_is_refused_by_name` seeds 0: "POST /apps/a331ad2abb6ef1f5e5db4e15dbeb5a34/tdata/Depot('p')". Cause: one ask under faults, none again under its key (B: the one client).
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_first_move_on_anothers_app_records_the_mover` seeds 2,10,17: "the move that made e1 should have gone through, and got 503". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_first_version_is_compared_with_nothing_stored` seeds 1,6: "a move under the first version, which stores a record should". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_proposal_may_only_check` seeds 10,17: "a read of the proposal under way should have gone through, a". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_range_of_commits_is_an_owners_alone` seeds 2,11: "the owner's deploy should have gone through, and got 503 {"c". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_read_takes_what_the_subset_lets_it` seeds 3,6: "the owner's deploy should have gone through, and got 503 {"c". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_refusal_says_what_to_do_instead` seeds 11,17: "a tenant should have gone through, and got 503 {"code":"unav". Cause: one ask under faults, none again under its key (B: the one client).
+- `an_app_is_described_from_what_it_serves` seeds 1,10: "a readable name should redirect to its id: 503 {"code":"unav". Cause: one ask under faults, none again under its key (B: the one client).
+- `an_owner_by_grant_deploys_and_one_taken_does_not` seeds 11: "a tenant should have gone through, and got 503 {"code":"unav". Cause: one ask under faults, none again under its key (B: the one client).
+- `authorize_answers_each_move_and_writes_nothing` seeds 2,3,11: "the owner's deploy should have gone through, and got 503 {"c". Cause: one ask under faults, none again under its key (B: the one client).
+- `each_log_names_its_head_on_a_receipt` seeds 3,7: "an app should have gone through, and got 503 {"code":"unavai". Cause: one ask under faults, none again under its key (B: the one client).
+- `what_is_outside_the_subset_is_refused_by_name` seeds 1,3,11: "a first move on a depot should have gone through, and got 50". Cause: one ask under faults, none again under its key (B: the one client).

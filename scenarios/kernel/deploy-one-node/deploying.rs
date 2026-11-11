@@ -17,6 +17,7 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type, Value};
 use temper_ir::verdict_record::THIS_RELEASE;
+use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{CommitRecord, MoveReply, MoveRequest, Serving};
 use temper_kernel::control::{
     AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest, PointerMove, pointer_moves,
@@ -73,17 +74,39 @@ pub fn control_of(app: u128) -> String {
     actor_of(app, CONTROL_ACTOR)
 }
 
-pub fn order(of: &str) -> String {
-    actor_of(APP, of)
+/// What a node's door names the actor of the order of this id, as a real request and a real send name it: by its record's
+/// type and its id (S-COMMIT-04, decision 135, DST-FINDINGS 129 and 171). An app record's actor has no other name.
+pub fn order_named(id: &str) -> String {
+    name_at_the_door(&name("Order"), id)
 }
 
+/// The order of this id, of the first app.
+pub fn order(of: &str) -> String {
+    actor_of(APP, &order_named(of))
+}
+
+/// The order of this id, of the other app.
 pub fn other_order(of: &str) -> String {
-    actor_of(OTHER_APP, of)
+    actor_of(OTHER_APP, &order_named(of))
+}
+
+/// What every actor of this app's name begins with.
+pub fn scope_of(app: u128) -> String {
+    actor_of(app, "")
+}
+
+/// The id of the order the door names by this name, or the name as it is when no order's door gives it.
+fn id_of_order(own: &str) -> &str {
+    own.split_once('-')
+        .map(|(_, id)| id)
+        .filter(|id| order_named(id) == own)
+        .unwrap_or(own)
 }
 
 fn control_of_actor(actor: &str) -> Option<String> {
-    let (app, own) = actor.rsplit_once('-')?;
-    (own != CONTROL_ACTOR).then(|| format!("{app}-{CONTROL_ACTOR}"))
+    let scope = actor.get(..scope_of(APP).len())?;
+    let own = actor.get(scope.len()..)?;
+    (own != CONTROL_ACTOR).then(|| format!("{scope}{CONTROL_ACTOR}"))
 }
 
 fn field(called: &str, ty: Type, initial: Option<Value>) -> Field {
@@ -241,11 +264,11 @@ pub fn verdict(bundle: &str, admits: bool) -> String {
     )
 }
 
-/// The id of the record an actor of this name holds, which is the name past its scope: the scope is the kernel's, and no
-/// part of an id.
+/// The id of the record an actor of this name holds, which is the name past its scope, as the door named it from the id:
+/// the scope is the kernel's, and no part of an id.
 fn id_held_by(actor: &str) -> OpaqueId {
     match mint_running(actor) {
-        Ok(RunningScope::Actor(actor)) => OpaqueId::new(actor.scope().actor().as_str().to_owned()),
+        Ok(RunningScope::Actor(actor)) => OpaqueId::new(id_of_order(actor.scope().actor().as_str()).to_owned()),
         Ok(RunningScope::PlatformLog(_)) | Err(_) => OpaqueId::new(actor.to_owned()),
     }
 }

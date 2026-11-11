@@ -172,3 +172,30 @@ scenario=over_deep_request_is_an_engine_error seed=2 commit=bf858e90c1d8fab866be
 scenario=record_fields_named_like_the_request seed=0 commit=bf858e90c1d8fab866be239f6cc946f21dd1f1a5 assertion=transition 328: alice moving ShadowStamp on Shadow-n0 must end as Applied, and it answered Refused { reason: PolicyRefused }
 scenario=record_fields_named_like_the_request seed=1 commit=bf858e90c1d8fab866be239f6cc946f21dd1f1a5 assertion=transition 143: dave moving ShadowStamp on Shadow-n0 must end as Applied, and it answered Refused { reason: PolicyRefused }
 scenario=record_fields_named_like_the_request seed=2 commit=bf858e90c1d8fab866be239f6cc946f21dd1f1a5 assertion=transition 152: bob moving ShadowPeek on Shadow-n0 must end as Applied, and it answered Refused { reason: PolicyRefused }
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_condition_decides_what_it_says` seeds 0,1,2: "alice moving DialOpen on d0 must end as Applied, and it was". Cause: under faults in waits (F: reproduce and triage).
+- `a_condition_with_no_form_is_never_dropped` seeds 0,1,2: "alice moving GaugeOpen on g0 must end as Applied, and it was". Cause: under faults in waits (F: reproduce and triage).
+- `a_fire_is_decided_under_every_fault_but_a_bad_disk` seeds 0,1: "alice moving NoteOpen on Note-fired must end as Applied, and". Cause: a timer promise under faults in waits (F: reproduce and triage).
+- `a_grant_gives_only_what_it_names` seeds 0,1,2: "pat moving DeskOpen on desk-0 must end as Applied, and it wa". Cause: under faults in waits (F: reproduce and triage).
+- `a_permit_moves_only_a_record_of_its_actor` seeds 0,1: "alice moving NoteOpen on Note-here must end as Applied, and". Cause: under faults in waits (F: reproduce and triage).
+- `a_request_is_weighed_before_it_is_read` seeds 0,1,2: "small did not answer with no fault drawn". Cause: under faults in waits (F: reproduce and triage).
+- `acting_for_is_the_person_behind_the_move` seeds 0,1,2,3: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage) (seeds 0,1,2); one ask under faults, none again under its key (B: the one client) (seeds 3).
+- `an_engine_error_names_one_statement_in_any_order` seeds 0,1,4,5,7,9,12,15,16,19: "AccountOpen on acct-474 was never answered". Cause: under faults in waits (F: reproduce and triage).
+- `erroring_statement_is_never_skipped` seeds 0,1,2: "alice moving AccountOpen on small must end as Applied, and i". Cause: under faults in waits (F: reproduce and triage).
+- `exhausted_budget_is_an_engine_error` seeds 0,1,2: "alice moving AccountOpen on small must end as Applied, and i". Cause: under faults in waits (F: reproduce and triage).
+- `input_keys_named_like_the_request` seeds 0,1,2: "alice moving NoteOpen on Note-n0 must end as Applied, and it". Cause: under faults in waits (F: reproduce and triage).
+- `nested_input_stops_no_one_else` seeds 0,1,2: "alice moving AccountOpen on small must end as Applied, and i". Cause: under faults in waits (F: reproduce and triage).
+- `no_person_is_a_value_every_statement_reads` seeds 0,1,2: "alice moving NoteOpen on Note-n0 must end as Applied, and it". Cause: under faults in waits (F: reproduce and triage).
+- `one_action_has_one_spelling` seeds 0,1,2: "alice moving NoteOpen on Note-n0 must end as Applied, and it". Cause: under faults in waits (F: reproduce and triage).
+- `over_deep_request_is_an_engine_error` seeds 0,1: "alice moving AccountOpen on small must end as Applied, and i". Cause: under faults in waits (F: reproduce and triage).
+- `over_large_request_is_an_engine_error` seeds 0,1,2: "alice moving AccountOpen on small must end as Applied, and i". Cause: under faults in waits (F: reproduce and triage).
+- `record_fields_named_like_the_request` seeds 0,1,2: "alice moving NoteOpen on Note-n0 must end as Applied, and it". Cause: under faults in waits (F: reproduce and triage).
+- `record_with_the_callers_id_merges_nothing` seeds 0,1,2: "alice moving PersonOpen on Person-alice must end as Applied,". Cause: under faults in waits (F: reproduce and triage).

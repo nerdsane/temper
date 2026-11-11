@@ -167,3 +167,14 @@ scenario=a_forged_claim_changes_nothing seed=0 commit=c952d892d24bc4600377a5f803
 scenario=a_forged_claim_changes_nothing seed=1 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=create_tenant on cluster-platform was never answered
 scenario=a_forged_claim_changes_nothing seed=2 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=a program with a kind in a header should have verified, and got Unavailable
 scenario=a_forged_claim_changes_nothing seed=3 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=a program with a kind in a header should have verified, and got Unavailable
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_forged_claim_changes_nothing` seeds 0,1,2,3: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage) (seeds 0,1); one ask under faults, none again under its key (B: the one client) (seeds 2,3).
+- `a_kind_on_the_list_is_read_and_no_other` seeds 0,1,2,3: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage) (seeds 0,1); a claim release or binding under faults in waits (F: reproduce and triage) (seeds 2); one ask under faults, none again under its key (B: the one client) (seeds 3).

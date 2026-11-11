@@ -162,3 +162,24 @@ run/unit-notes/dst-pathologies.md):
 
 - `a_fire_no_statement_permits_changes_nothing` seeds 0: "note-fired's reminder came due, and no view of its log holds". Cause: a timer promise under faults in waits (F: reproduce and triage).
 - `a_new_version_replaces_the_policy_whole` seeds 0,1: "t0000000000000000000000000000000b-a0000000000000000000000000". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 1).
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_commit_writes_what_the_door_let_through_there` seeds 0,1: "order-told was asked and said NeverRan(Refused(ShuttingDown)". Cause: under faults in waits (F: reproduce and triage).
+- `a_door_is_over_the_bundle_its_actor_loads` seeds 0,1: "Person moving NoteOpen on note-loaded was asked and said Nev". Cause: under faults in waits (F: reproduce and triage).
+- `a_door_that_answers_for_another_write_moves_nothing` seeds 0: "a move on order-astray was asked and said NeverRan(Refused(S". Cause: under faults in waits (F: reproduce and triage).
+- `a_fire_no_statement_permits_changes_nothing` seeds 1: "Person moving NoteOpen on note-fired was asked and said Unkn". Cause: a timer promise under faults in waits (F: reproduce and triage).
+- `a_guard_at_a_nodes_door_says_nothing_to_a_stranger` seeds 0: "at its actor, a stranger heard None". Cause: under faults in waits (F: reproduce and triage).
+- `a_machine_no_one_handed_a_door_reads_nothing` seeds 0,1: "Person moving NoteOpen on note-doorless was asked and said N". Cause: under faults in waits (F: reproduce and triage).
+- `a_new_version_replaces_the_policy_whole` seeds 2: "t0000000000000000000000000000000b-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_repeated_statement_still_weighs` seeds 0,1: "a first move said Some("NeverRan(Refused(ShuttingDown))")". Cause: under faults in waits (F: reproduce and triage).
+- `an_app_with_no_statements_moves_nothing` seeds 0: "Person moving NoteOpen on note-script was asked and said Nev". Cause: under faults in waits (F: reproduce and triage).
+- `another_apps_statements_decide_nothing` seeds 0,1: "NoteOpen on t00000000000000000000000000000009-a0000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `no_statement_permits_no_move` seeds 0,1: "Person moving NoteOpen on note-script was asked and said Nev". Cause: under faults in waits (F: reproduce and triage).
+- `the_same_words_in_two_apps_are_two_statements` seeds 0,1: "NoteOpen on t00000000000000000000000000000009-a0000000000000". Cause: under faults in waits (F: reproduce and triage).
