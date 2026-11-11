@@ -76,13 +76,14 @@ use temperd_dst::messaging::MessagingTuning;
 use temperd_dst::net::wake_sent;
 use temperd_dst::replay::parse_file_key;
 use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
-pub use temperd_dst::{IoId, Schedule, Step};
+pub use temperd_dst::{IoId, ReadFailed, Schedule, Step};
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind as AnswerKind;
 use temperd_messaging::{NeverRan, SendError};
 use temperd_ownership::store::Operation;
 use temperd_ownership::{APP_MARK, Effect, Now, Process, RequestId, Timing};
+pub use temperd_storage::failure::{Failure as StoreFailure, FailureKind as StoreFailureKind};
 use temperd_storage::node::Notice;
 pub use watch::{
     BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
@@ -95,8 +96,8 @@ const DELAYED_MS: u64 = 200;
 const CONTROL_ACTOR: &str = "control";
 /// How far a skew puts one wall clock from the others, either way.
 pub const WIDEST_SKEW_MS: u64 = 4_000;
-/// A scripted drive that takes more steps than this has wedged.
-const DRIVE_STEPS: usize = 20_000;
+/// A scripted drive that takes more steps than this has wedged, a drive of the simulator's or a written schedule's.
+pub const DRIVE_STEPS: usize = 20_000;
 /// While a disk is full, a tick of time gets this many steps. The runtime tries a commit the disk refuses again at
 /// once, with no time passing, so a drive there would never run out of steps.
 const STEPS_IN_A_TICK_ON_A_FULL_DISK: usize = 500;
@@ -865,6 +866,8 @@ impl Event {
 
 /// Committed rows under a prefix. `None` while a handler has the database open.
 pub type Rows = Result<Option<Vec<Row>>, String>;
+/// As [`Rows`], with the storage's own failure, whose kind says whether the disk refused the read.
+pub type RowsOrFailure = Result<Option<Vec<Row>>, ReadFailed>;
 
 /// What checks may read of a cluster, whichever actor it runs.
 trait Peek {
@@ -874,8 +877,10 @@ trait Peek {
     fn can_serve(&self, node: u64) -> bool;
     fn engine(&self, node: u64) -> Option<&Engine>;
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows;
+    fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure;
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String>;
     fn owner_epoch(&self, actor: &str) -> Option<u64>;
+    fn owner_node(&self, actor: &str) -> Option<u64>;
     fn elapsed_ms(&self) -> u64;
     fn wall_ms(&self) -> u64;
     fn entries_contended(&self) -> u64;
@@ -911,11 +916,17 @@ impl<A: SimActor> Peek for Cluster<A> {
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows {
         self.committed_rows(node, &runtime_name(actor), prefix)
     }
+    fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure {
+        self.committed_rows_or_failure(node, &runtime_name(actor), prefix)
+    }
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String> {
         self.committed_timers(node, &runtime_name(actor))
     }
     fn owner_epoch(&self, actor: &str) -> Option<u64> {
         self.owner_of(&runtime_name(actor)).map(|owner| owner.epoch)
+    }
+    fn owner_node(&self, actor: &str) -> Option<u64> {
+        self.owner_of(&runtime_name(actor))?.holder.map(|process| process.node)
     }
     fn elapsed_ms(&self) -> u64 {
         Self::elapsed_ms(self)
@@ -1021,6 +1032,11 @@ impl NodeView<'_> {
     pub fn rows(&self, actor: &str, prefix: &[u8]) -> Rows {
         self.cluster.rows(self.id, actor, prefix)
     }
+    /// As [`Self::rows`], with the storage's own failure if the read fails: an observer can tell from its kind whether
+    /// the node's disk refused the read.
+    pub fn rows_or_failure(&self, actor: &str, prefix: &[u8]) -> RowsOrFailure {
+        self.cluster.rows_or_failure(self.id, actor, prefix)
+    }
     /// The timers committed here, by name. `None` while a handler has the database open.
     pub fn timers(&self, actor: &str) -> Result<Option<Vec<String>>, String> {
         self.cluster.timers(self.id, actor)
@@ -1099,9 +1115,24 @@ pub struct World<'a> {
     fired: &'a BTreeMap<FaultKind, u64>,
     fired_in_recovery: u64,
     disks_damaged: &'a BTreeSet<u64>,
+    reads_failing: &'a BTreeSet<u64>,
     seam: bool,
+    outside: Option<&'a outside::Outside>,
 }
 impl World<'_> {
+    /// Every whole request the outside world's services have read so far, in order, as each service's own log would show
+    /// it: where it reached, what it named, and its headers and body. A scenario reads what a destination received, or how
+    /// many times one idempotency key came, from these (`Heard::header`). Nothing without an outside world.
+    #[must_use]
+    pub fn outside_heard(&self) -> Vec<outside::Heard> {
+        self.outside.map(outside::Outside::heard).unwrap_or_default()
+    }
+    /// A drawn `DiskReadsFail` has this node's disk fail its reads now, and its end is not taken yet: the run's own record
+    /// of that fault, as `disk_damaged` is of a changed disk.
+    #[must_use]
+    pub fn reads_failing(&self, node: u64) -> bool {
+        self.reads_failing.contains(&node)
+    }
     /// A fault has changed this node's own disk where it lay, since it was last lost with its disk.
     #[must_use]
     pub fn disk_damaged(&self, node: u64) -> bool {
@@ -1137,6 +1168,13 @@ impl World<'_> {
     #[must_use]
     pub fn owner_epoch(&self, actor: &str) -> Option<u64> {
         self.cluster.owner_epoch(actor)
+    }
+    /// What the bucket's owner record of this actor says, as anyone who reads the bucket can see it: the node it names
+    /// as holder, if any, and the epoch a claim has moved it to.
+    #[must_use]
+    pub fn owner(&self, actor: &str) -> Option<(Option<u64>, u64)> {
+        let epoch = self.cluster.owner_epoch(actor)?;
+        Some((self.cluster.owner_node(actor), epoch))
     }
     /// Simulated time since the run began.
     #[must_use]
@@ -3049,7 +3087,9 @@ impl<M: MakesMachine> Sim<M> {
             fired: &self.fired,
             fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
             disks_damaged: &self.disks_damaged,
+            reads_failing: &self.reads_failing,
             seam: self.options.seam,
+            outside: self.options.outside.as_ref().map(|work| &work.world),
         }
     }
 
@@ -4578,10 +4618,19 @@ impl<M: MakesMachine> Sim<M> {
             asks.extend(grants.on_commit(&running).into_iter().map(|ask| (node, ask)));
         }
         // What a machine left wanting, asked something with none of its app's grants adopted, as a node's program asks at
-        // each turn of its pointers (DST-FINDINGS 161).
+        // each turn of its pointers (DST-FINDINGS 161): an app the node found as it ran among them, looked for among the
+        // actors it holds, each by the runtime's own name, as serve's program lists them.
         for (node, grants) in &self.grants {
             if self.cluster.booted(*node) && !self.cluster.paused(*node) {
-                asks.extend(grants.wanted().into_iter().map(|ask| (*node, ask)));
+                let facts = OnThisNode {
+                    cluster: &self.cluster,
+                    node: *node,
+                };
+                let held = || {
+                    let held = facts.held_under("");
+                    held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
+                };
+                asks.extend(grants.wanted(held).into_iter().map(|ask| (*node, ask)));
             }
         }
         for (node, ask) in asks {
@@ -4652,7 +4701,9 @@ impl<M: MakesMachine> Sim<M> {
             fired: &self.fired,
             fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
             disks_damaged: &self.disks_damaged,
+            reads_failing: &self.reads_failing,
             seam: self.options.seam,
+            outside: self.options.outside.as_ref().map(|work| &work.world),
         };
         // The library judges every event of every run, a damaged disk's included: it reads no rows from a node
         // whose disk was damaged, and the rest of what that node and every other does is held to every property.

@@ -12,7 +12,7 @@ use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::start::Holding;
-use temper_sim::{Event, Request, StoredFile, World};
+use temper_sim::{Event, ReadFailed, Request, StoreFailure, StoreFailureKind, StoredFile, World};
 
 /// A SPEC promise, by its id.
 pub type SpecId = &'static str;
@@ -48,6 +48,7 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_timers_messages::MessagesInTheirSendersOrder),
         Box::new(super::inv_door::DoorHolds::default()),
         Box::new(super::inv_door::RefusalsHold::default()),
+        Box::new(super::inv_grants::GrantsReachInTime::default()),
         Box::new(super::inv_tenant::NoTenantCrossed),
         Box::new(super::inv_policy::PolicyHolds::default()),
     ]
@@ -237,6 +238,47 @@ impl<'a> Observed<'a> {
             return Ok(None);
         };
         view.rows(actor, LOG_PREFIX)
+    }
+
+    /// This node's rows of this actor's log as it serves them, undecoded, for an invariant to judge: `None` if the node
+    /// holds no such log now (an actor that has left the node holds none), and `None` too if the read failed for a
+    /// cause that is the storm's own fault on this node at this step and says nothing of what the log holds, which a
+    /// later step reads again: the disk refused it (the storage's own `DiskRefused`) while the run's record says a
+    /// drawn `DiskReadsFail` has this node's reads fail, or the storage failed it on a disk the run's record says a
+    /// fault changed where it lay. Any other failure is `Err`, for the invariant to break on, and a lock a handler's
+    /// panic poisoned always is, on any disk, since a handler's panic is a bug.
+    pub fn log_rows(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, String> {
+        let nodes = self.world.nodes();
+        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
+            return Ok(None);
+        };
+        let unread = |failure: &StoreFailure| format!("{actor} on node {node}: its log does not read: {failure}");
+        match view.rows_or_failure(actor, LOG_PREFIX) {
+            Ok(rows) => Ok(rows),
+            Err(ReadFailed::Poisoned(failure)) => Err(unread(&failure)),
+            Err(ReadFailed::Storage(failure))
+                if (failure.kind == StoreFailureKind::DiskRefused && self.world.reads_failing(node))
+                    || self.world.disk_damaged(node) =>
+            {
+                Ok(None)
+            }
+            Err(ReadFailed::Storage(failure)) => Err(unread(&failure)),
+        }
+    }
+
+    /// As [`Self::log_rows`], each row by the key it is under and the commit it holds, as [`Self::served_log`] gives
+    /// them: a row that does not decode is `Err`.
+    pub fn log(&self, node: u64, actor: &str) -> Result<Option<ServedLog>, String> {
+        let Some(rows) = self.log_rows(node, actor)? else {
+            return Ok(None);
+        };
+        let mut log = vec![];
+        for (key, row) in rows {
+            let commit = CommitRecord::from_row(&row)
+                .map_err(|why| format!("{actor} on node {node}: a row of its log does not read: {why:?}"))?;
+            log.push((key, commit));
+        }
+        Ok(Some(log))
     }
 
     /// A fault has changed this node's own disk where it lay, so what its database shows says nothing of what a commit

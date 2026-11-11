@@ -17,10 +17,12 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 use temperd_execution::Config;
 use temperd_execution::actor::Actor;
+use temperd_execution::core::View;
+use temperd_execution::facts::{self, NodeReads};
 use temperd_messaging::SendError;
 use temperd_messaging::retry::send_with_budget;
 use temperd_ownership::store::{ObjectStore, Operation, Response};
-use temperd_ownership::{Now, Owner, Process, actor_prefix, is_shortened, named_in, owner_key};
+use temperd_ownership::{Now, Process};
 use temperd_s3::{Bucket, PlainSettings};
 use temperd_storage::names::{Listed, Listing};
 use tokio::runtime::Handle;
@@ -77,27 +79,9 @@ pub enum Asked {
     MayHaveRun,
 }
 
-/// What is open on one actor of a node, as its execution says.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct OpenWork {
-    /// The messages running or held behind their check.
-    pub messages: Vec<u64>,
-    /// A run with no caller is running or held.
-    pub no_caller: bool,
-}
-
-/// How an actor stands in the store, as far as an older life of its holder goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Standing {
-    /// No owner record names a holder, so it was handed off clean.
-    Clean,
-    /// This life holds it, and its first snapshot is stored.
-    Stored,
-    /// This life holds it, and its first snapshot is on its way.
-    Claimed,
-    /// A holder other than this life is named, or the store did not say.
-    Older,
-}
+/// What is open on one actor of a node, and how an actor stands in the store: the node's facts, whose rules are
+/// `temperd_execution::facts`'s (v2's own patch, decision 188).
+pub use temperd_execution::facts::{OpenWork, Standing};
 
 /// The path of this under that directory, for what a program keeps beside its node.
 #[must_use]
@@ -480,116 +464,26 @@ impl<A: Actor> Node<A> {
     /// What is open on this actor now.
     #[must_use]
     pub fn open_work(&self, actor: &str) -> OpenWork {
-        self.view_of(actor).map_or_else(OpenWork::default, |view| {
-            let held_with_a_caller = view.tickets.len();
-            OpenWork {
-                messages: view.running.into_iter().chain(view.tickets).collect(),
-                no_caller: view.running_timer || view.held > held_with_a_caller,
-            }
-        })
+        facts::open_work(self, actor)
     }
 
     /// The actors this node holds whose names start with this.
     #[must_use]
     pub fn held_under(&self, start: &str) -> Vec<String> {
-        let views = self.views();
-        views
-            .into_keys()
-            .filter(|actor| actor.starts_with(start))
-            .collect()
+        facts::held_under(self, start)
     }
 
     /// The actors the store has an owner record for, whose names start with this. A listing that failed
     /// names none, and so settles nothing for whoever asked it to wait for them: see [`Self::standing`].
     #[must_use]
     pub fn stored_under(&self, start: &str) -> Vec<String> {
-        let keys = self.listed(&actor_prefix(start));
-        let records = keys.iter().filter_map(|key| {
-            let segment = key.strip_prefix("actors/")?.strip_suffix("/owner.json")?;
-            Some((key, segment))
-        });
-        // A shortened segment names its actor by a digest, so its record is read for the name it holds. A read that
-        // said nothing names none, as a listing that failed does.
-        records
-            .filter_map(|(key, segment)| {
-                if !is_shortened(segment) {
-                    return Some(segment.to_owned());
-                }
-                match self.of_store(Operation::get(key.clone()))? {
-                    Response::Found { bytes, .. } => named_in(segment, &bytes),
-                    _ => None,
-                }
-            })
-            .collect()
+        facts::stored_under(self, start)
     }
 
     /// How this actor stands in the store. A read that said nothing reads as a holder still to be claimed.
     #[must_use]
     pub fn standing(&self, actor: &str) -> Standing {
-        let asked = self.of_store(Operation::get(owner_key(actor)));
-        let Some(read) = asked.map(Response::object::<Owner>) else {
-            return Standing::Older;
-        };
-        let owner = match read {
-            Ok(Some((owner, _))) => owner,
-            Ok(None) => return Standing::Clean,
-            Err(_) => return Standing::Older,
-        };
-        if owner.holder.is_none() {
-            return Standing::Clean;
-        }
-        let holds = self.view_of(actor).and_then(|view| view.activation);
-        if !holds.is_some_and(|held| held.epoch == owner.epoch) {
-            return Standing::Older;
-        }
-        let epoch_files = format!("{}/e{}/", actor_prefix(actor), owner.epoch);
-        if self
-            .listed(&epoch_files)
-            .iter()
-            .any(|key| key.ends_with(".snapshot"))
-        {
-            Standing::Stored
-        } else {
-            Standing::Claimed
-        }
-    }
-
-    fn views(&self) -> BTreeMap<String, temperd_execution::core::View> {
-        let hears = held(&self.0.runtime).look();
-        hears
-            .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
-            .unwrap_or_default()
-    }
-
-    fn view_of(&self, actor: &str) -> Option<temperd_execution::core::View> {
-        self.views().remove(actor)
-    }
-
-    fn of_store(&self, operation: Operation) -> Option<Response> {
-        let hears = held(&self.0.runtime).of_store(operation);
-        hears
-            .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
-            .ok()
-    }
-
-    /// Every key under this, page by page, as far as the store answers.
-    fn listed(&self, prefix: &str) -> Vec<String> {
-        let mut keys = Vec::new();
-        let mut token = None;
-        loop {
-            let asked = Operation::List {
-                prefix: prefix.to_owned(),
-                token: token.take(),
-            };
-            let Some(Response::Listed { keys: page, next }) = self.of_store(asked) else {
-                return keys;
-            };
-            keys.extend(page);
-            match next {
-                Some(more) => token = Some(more),
-                None => return keys,
-            }
-        }
+        facts::standing(self, actor)
     }
 
     /// This node's wall clock, in milliseconds.
@@ -601,6 +495,32 @@ impl<A: Actor> Node<A> {
     /// Ends this long from now.
     pub fn wait_ms(ms: u64) {
         std::thread::sleep(Duration::from_millis(ms));
+    }
+}
+
+/// What this node's facts read of it, each asked of its runtime and waited on for as long as an ask is: its clock, its
+/// execution's views and its store (`temperd_execution::facts`).
+impl<A: Actor> NodeReads for Node<A> {
+    fn now_ms(&self) -> u64 {
+        Now::sample().wall_ms
+    }
+
+    fn view_of(&self, actor: &str) -> Option<View> {
+        self.views().remove(actor)
+    }
+
+    fn views(&self) -> BTreeMap<String, View> {
+        let hears = held(&self.0.runtime).look();
+        hears
+            .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
+            .unwrap_or_default()
+    }
+
+    fn of_store(&self, operation: Operation) -> Option<Response> {
+        let hears = held(&self.0.runtime).of_store(operation);
+        hears
+            .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
+            .ok()
     }
 }
 
