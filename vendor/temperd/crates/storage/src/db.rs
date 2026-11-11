@@ -377,7 +377,9 @@ impl Writer {
         if self.open {
             return Err("a handler is already running".into());
         }
-        run(&self.connection, "BEGIN IMMEDIATE", []).map_err(text)?;
+        self.connection
+            .execute_batch("BEGIN IMMEDIATE")
+            .map_err(text)?;
         self.open = true;
         self.wrote = false;
         Ok(())
@@ -421,14 +423,11 @@ impl Writer {
         let result = (|| {
             self.still_open()?;
             if self.wrote {
-                run(
-                    &self.connection,
-                    "UPDATE _temperd_meta SET seq = seq + 1",
-                    [],
-                )
-                .map_err(text)?;
+                self.connection
+                    .execute("UPDATE _temperd_meta SET seq = seq + 1", [])
+                    .map_err(text)?;
             }
-            run(&self.connection, "COMMIT", []).map(drop).map_err(text)
+            self.connection.execute_batch("COMMIT").map_err(text)
         })();
         match result {
             Ok(()) => {
@@ -449,7 +448,7 @@ impl Writer {
         if self.open {
             self.open = false;
             if !self.connection.is_autocommit() {
-                run(&self.connection, "ROLLBACK", []).map_err(text)?;
+                self.connection.execute_batch("ROLLBACK").map_err(text)?;
             }
         }
         Ok(())
@@ -471,7 +470,7 @@ impl Capturer {
     pub fn release(&mut self) -> Result {
         if self.reading {
             self.reading = false;
-            run(&self.reader, "COMMIT", []).map_err(text)?;
+            self.reader.execute_batch("COMMIT").map_err(text)?;
         }
         Ok(())
     }
@@ -489,11 +488,10 @@ impl Capturer {
         if self.reading {
             return Err("the capturer is already reading".into());
         }
-        run(&self.reader, "BEGIN", []).map_err(text)?;
+        self.reader.execute_batch("BEGIN").map_err(text)?;
         self.mark_seq = self
             .reader
-            .prepare_cached("SELECT seq FROM _temperd_meta")
-            .and_then(|mut query| query.query_row([], |r| r.get::<_, i64>(0)))
+            .query_row("SELECT seq FROM _temperd_meta", [], |r| r.get::<_, i64>(0))
             .map_err(text)? as u64;
         self.reading = true;
         Ok(self.disk.files.read(&self.wal_path()))
@@ -751,7 +749,7 @@ fn timer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TimerRow> {
 
 fn timer_rows(c: &Connection) -> Result<Vec<TimerRow>> {
     let mut query = c
-        .prepare_cached(&format!(
+        .prepare(&format!(
             "SELECT {TIMER_COLUMNS} FROM _temperd_timers ORDER BY deadline_ms, name"
         ))
         .map_err(text)?;
@@ -774,7 +772,7 @@ pub fn image_kv(c: &Connection, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>
 
 fn kv_list(c: &Connection, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
     let mut query = c
-        .prepare_cached("SELECT key, value FROM _temperd_kv WHERE key >= ?1 ORDER BY key")
+        .prepare("SELECT key, value FROM _temperd_kv WHERE key >= ?1 ORDER BY key")
         .map_err(text)?;
     let rows = query
         .query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -788,12 +786,6 @@ fn kv_list(c: &Connection, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         out.push((key, value));
     }
     Ok(out)
-}
-
-/// One statement from this connection's cache of them: the same few run all day, and parsing each
-/// again took a tenth of what a handler cost.
-fn run(c: &Connection, sql: &str, values: impl rusqlite::Params) -> rusqlite::Result<usize> {
-    c.prepare_cached(sql)?.execute(values)
 }
 
 fn connect(disk: &LocalDisk, path: &str, config: &Config) -> Result<Connection> {
@@ -876,32 +868,33 @@ impl Txn<'_> {
         self.usable()?;
         self.db
             .connection
-            .prepare_cached("SELECT value FROM _temperd_kv WHERE key = ?1")
-            .and_then(|mut query| query.query_row([key], |r| r.get(0)).optional())
+            .query_row("SELECT value FROM _temperd_kv WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()
             .map_err(text)
     }
     pub fn put(&mut self, key: &[u8], value: &[u8]) -> Result {
         self.writable()?;
         self.db.wrote = true;
-        run(
-            &self.db.connection,
-            "INSERT INTO _temperd_kv(key, value) VALUES (?1, ?2)
+        self.db
+            .connection
+            .execute(
+                "INSERT INTO _temperd_kv(key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![key, value],
-        )
-        .map(drop)
-        .map_err(text)
+                params![key, value],
+            )
+            .map(drop)
+            .map_err(text)
     }
     pub fn delete(&mut self, key: &[u8]) -> Result {
         self.writable()?;
         self.db.wrote = true;
-        run(
-            &self.db.connection,
-            "DELETE FROM _temperd_kv WHERE key = ?1",
-            params![key],
-        )
-        .map(drop)
-        .map_err(text)
+        self.db
+            .connection
+            .execute("DELETE FROM _temperd_kv WHERE key = ?1", [key])
+            .map(drop)
+            .map_err(text)
     }
     pub fn list(&mut self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         self.usable()?;

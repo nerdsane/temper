@@ -162,6 +162,37 @@ pub enum ControlRequest {
 }
 
 impl ControlRequest {
+    /// Whether this only reads the control actor's log and commits nothing: its pointer, its grants, a proposal's
+    /// admission or a deploy's answer. The control actor's own dispatch splits by it (`Control::run`), and what a
+    /// request asks of its actor is said by it too ([`crate::asks::Asks::of`]).
+    #[must_use]
+    pub const fn only_reads(&self) -> bool {
+        matches!(
+            self,
+            Self::Pointer | Self::Grants | Self::AdmissionOf { .. } | Self::AnswerOf { .. }
+        )
+    }
+
+    /// The key a caller's write of this goes under, as the caller sent it, which the control actor refuses `NoKey`
+    /// unless it is one it takes (S-COMMIT-03): none for a read, and none for what no caller's key settles, an
+    /// admission's end or an ask for a decision. The control actor's dispatch hands each write this key.
+    #[must_use]
+    pub fn callers_key(&self) -> Option<&str> {
+        match self {
+            Self::Propose { key, .. }
+            | Self::Deploy { key, .. }
+            | Self::RecordOwner { key, .. }
+            | Self::Give { key, .. }
+            | Self::Take { key, .. } => Some(key),
+            Self::EndAdmission { .. }
+            | Self::AskDecision { .. }
+            | Self::Pointer
+            | Self::Grants
+            | Self::AdmissionOf { .. }
+            | Self::AnswerOf { .. } => None,
+        }
+    }
+
     /// What the commit at this position of a tenant's log, which made an app for this person, asks of its control
     /// actor: that person is its first owner (S-POLICY-09). However often it comes it is one move, under the key the
     /// commit's position gives.
@@ -1529,41 +1560,64 @@ impl<G: FindsTables> Control<'_, G> {
         request: &ControlRequest,
         txn: &mut impl OnNode,
     ) -> Result<ControlReply, MachineError> {
+        if request.only_reads() {
+            return self.read(request, txn);
+        }
+        let key = request.callers_key().unwrap_or_default();
         match request {
             ControlRequest::Propose {
                 bundle,
                 parent,
                 principal,
-                key,
+                ..
             } => self.propose(position, bundle, parent, principal, key, txn),
             ControlRequest::EndAdmission { proposal, verdict } => self.end_admission(position, *proposal, verdict, txn),
+            ControlRequest::Deploy {
+                proposal, principal, ..
+            } => self.deploy(position, *proposal, principal, key, txn),
+            ControlRequest::RecordOwner { owner, principal, .. } => {
+                self.record_owner(position, owner, principal, key, txn)
+            }
+            ControlRequest::Give { grant, principal, .. } => self.give(position, grant, principal, key, txn),
+            ControlRequest::Take { grant, principal, .. } => self.take(position, grant, principal, key, txn),
+            ControlRequest::AskDecision {
+                asked,
+                record,
+                principal,
+            } => self.ask_decision(position, asked, record, principal, txn),
+            ControlRequest::Pointer
+            | ControlRequest::Grants
+            | ControlRequest::AdmissionOf { .. }
+            | ControlRequest::AnswerOf { .. } => Err(MachineError(String::from(
+                "a read the control actor's dispatch took for a write",
+            ))),
+        }
+    }
+
+    /// A request that only reads ([`ControlRequest::only_reads`]): what the log holds now, and nothing committed.
+    fn read(&self, request: &ControlRequest, txn: &mut impl OnNode) -> Result<ControlReply, MachineError> {
+        match request {
             ControlRequest::AdmissionOf { proposal } => Ok(match self.log.proposal(*proposal, txn.epoch()) {
                 Some(asked) => ControlReply::Admission { outcome: asked.outcome },
                 None => ControlReply::Refused {
                     reason: ControlRefusal::NoSuchProposal,
                 },
             }),
-            ControlRequest::Deploy {
-                proposal,
-                principal,
-                key,
-            } => self.deploy(position, *proposal, principal, key, txn),
             ControlRequest::AnswerOf { deploy } => Ok(self.answer_of(*deploy, txn)),
             ControlRequest::Pointer => Ok(self.pointer(txn)),
             ControlRequest::Grants => Ok(ControlReply::Grants {
                 position: self.log.next_position,
                 grants: Held::of(&self.log.commits).live(),
             }),
-            ControlRequest::RecordOwner { owner, principal, key } => {
-                self.record_owner(position, owner, principal, key, txn)
-            }
-            ControlRequest::Give { grant, principal, key } => self.give(position, grant, principal, key, txn),
-            ControlRequest::Take { grant, principal, key } => self.take(position, grant, principal, key, txn),
-            ControlRequest::AskDecision {
-                asked,
-                record,
-                principal,
-            } => self.ask_decision(position, asked, record, principal, txn),
+            ControlRequest::Propose { .. }
+            | ControlRequest::EndAdmission { .. }
+            | ControlRequest::Deploy { .. }
+            | ControlRequest::RecordOwner { .. }
+            | ControlRequest::Give { .. }
+            | ControlRequest::Take { .. }
+            | ControlRequest::AskDecision { .. } => Err(MachineError(String::from(
+                "a write the control actor's dispatch took for a read",
+            ))),
         }
     }
 }

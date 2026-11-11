@@ -20,4 +20,5 @@ aws-config = { version = "1", default-features = false, features = ["behavior-ve
 temper-sdk = { path = "../../sdk" }
 temperd-dst = { path = "../dst" }
 temperd-loopback = { path = "../loopback" }
+temperd-postgres = { path = "../postgres" }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync"] }
