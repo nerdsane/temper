@@ -1880,17 +1880,31 @@ impl<M: MakesMachine> Sim<M> {
             }
             let step = steps[self.pick.choose(steps.len())].clone();
             self.take(step, scenario)?;
-            if let Some(fault) = self.sustained_step().or_else(|| self.drawn_fault()) {
-                self.take(fault, scenario)?;
-                if let Some((creeping, holder)) = self.creep_wanted.take() {
-                    self.creep(creeping, holder, scenario)?;
-                }
-                if let Some(other) = self.ask_to_wait_out.take() {
-                    self.wait_out_an_ask(other, scenario)?;
-                }
+            self.a_fault_between(scenario)?;
+        }
+        Ok(())
+    }
+    /// A fault, if the seed draws one now, between two steps of a wait: as the schedule draws one between its own moves,
+    /// faults that last ending in their time, a creeping clock or a held ask going on as they do there.
+    fn a_fault_between(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        if let Some(fault) = self.sustained_step().or_else(|| self.drawn_fault()) {
+            self.take(fault, scenario)?;
+            if let Some((creeping, holder)) = self.creep_wanted.take() {
+                self.creep(creeping, holder, scenario)?;
+            }
+            if let Some(other) = self.ask_to_wait_out.take() {
+                self.wait_out_an_ask(other, scenario)?;
             }
         }
         Ok(())
+    }
+    /// The same, in a wait a scenario asked for or a supervisor's revive: only while the run's faults are on, so a run with
+    /// none, or one whose faults have ended, draws nothing more here and runs as it did.
+    fn a_fault_while_waiting(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        if self.options.faults.is_empty() {
+            return Ok(());
+        }
+        self.a_fault_between(scenario)
     }
 
     /// Runs what a node does outside any handler, such as a call through the door, on a node the seed
@@ -2161,12 +2175,15 @@ impl<M: MakesMachine> Sim<M> {
         Err(self.failure(format!("a drive was still going after {DRIVE_STEPS} steps")))
     }
 
-    /// Time passes in small moves, with the timers of these nodes running and their work done.
+    /// Time passes in small moves, with the timers of these nodes running and their work done, and while the run's faults
+    /// are on the seed's faults drawn between its steps as the schedule draws them (C-09: faults stay on through a wait and
+    /// a recovery). Only [`Self::quiet`] and [`Self::faults_end`] end them.
     pub fn pass(&mut self, ms: u64, nodes: &[u64], scenario: &mut impl Scenario) -> Result<(), Failure> {
         self.pass_where(ms, |_| true, nodes, scenario)
     }
 
-    /// As [`Self::pass`], but only the steps `allowed` lets through move work along.
+    /// As [`Self::pass`], but only the steps `allowed` lets through move work along. A fault drawn meanwhile may go for
+    /// any node: what is held back is work, not what can happen to it.
     pub fn pass_where(
         &mut self,
         ms: u64,
@@ -2240,9 +2257,12 @@ impl<M: MakesMachine> Sim<M> {
             }
             let step = steps[self.pick.choose(steps.len())].clone();
             self.take(step, scenario)?;
+            self.a_fault_while_waiting(scenario)?;
         }
     }
-    /// A supervisor brings back what is down and replaces what has stopped, while time passes.
+    /// A supervisor brings back what is down and replaces what has stopped, while time passes. A node it boots recovers
+    /// with the seed's faults drawn on the way, as anywhere else a node recovers (C-09), so the faults that go for a node
+    /// in its own recovery (`FaultKind::weight_in_recovery`) get their draws here too.
     fn supervise(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         for _ in 0..2 {
             for step in self.revive_steps() {
@@ -2253,28 +2273,47 @@ impl<M: MakesMachine> Sim<M> {
                 };
                 self.take(step, scenario)?;
                 if let Some(node) = booted {
-                    self.drive(scenario, |step| node_of(step) == Some(node), |_| false)?;
+                    // With no faults on this is a drive of the node's own steps, as it always was.
+                    let cut_short = !self.options.faults.is_empty();
+                    self.work_until_still(scenario, |step| node_of(step) == Some(node), cut_short)?;
                 }
             }
         }
         Ok(())
     }
 
-    /// What moves along as a tick of time passes: all of it, or while a disk is full, as much as a tick holds.
+    /// What moves along as a tick of time passes: all of it, or while a disk is full, as much as a tick holds, with a
+    /// fault drawn between its steps while the run's faults are on. A disk a fault fills meanwhile cuts the tick short
+    /// as one full from its start does: the runtime tries a commit the disk refuses again at once, with no time passing.
     fn work_of_a_tick(&mut self, scenario: &mut impl Scenario, allowed: impl Fn(&Step) -> bool) -> Result<(), Failure> {
-        if self.full.is_empty() {
-            return self.drive(scenario, allowed, |_| false).map(drop);
-        }
-        for _ in 0..STEPS_IN_A_TICK_ON_A_FULL_DISK {
+        self.work_until_still(scenario, allowed, true)
+    }
+    /// The steps `allowed` lets through, until none is left, with a fault drawn between them while the run's faults are
+    /// on; if `full_cuts_short`, a full disk ends it after as much as a tick holds.
+    fn work_until_still(
+        &mut self,
+        scenario: &mut impl Scenario,
+        allowed: impl Fn(&Step) -> bool,
+        full_cuts_short: bool,
+    ) -> Result<(), Failure> {
+        let mut on_a_full_disk = 0;
+        for _ in 0..DRIVE_STEPS {
+            if full_cuts_short && !self.full.is_empty() {
+                if on_a_full_disk == STEPS_IN_A_TICK_ON_A_FULL_DISK {
+                    return Ok(());
+                }
+                on_a_full_disk += 1;
+            }
             let mut steps = self.work_steps();
             steps.retain(&allowed);
             if steps.is_empty() {
-                break;
+                return Ok(());
             }
             let step = steps[self.pick.choose(steps.len())].clone();
             self.take(step, scenario)?;
+            self.a_fault_while_waiting(scenario)?;
         }
-        Ok(())
+        Err(self.failure(format!("a drive was still going after {DRIVE_STEPS} steps")))
     }
 
     /// The faults end, for a last look at what a run left once it has run under them: what has a length
