@@ -92,7 +92,10 @@ fn log_of(actor: &str, rows: &[Row]) -> Result<BTreeMap<u64, Vec<u8>>, String> {
         let commit = CommitRecord::from_row(row)
             .map_err(|why| format!("{actor}: the bucket's row {key:?} reads as no commit: {why:?}"))?;
         if *key != log_key(commit.position) {
-            return Err(format!("{actor}: the bucket's row {key:?} holds the commit at {}", commit.position));
+            return Err(format!(
+                "{actor}: the bucket's row {key:?} holds the commit at {}",
+                commit.position
+            ));
         }
         log.insert(commit.position, row.clone());
     }
