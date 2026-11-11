@@ -92,17 +92,22 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
         run.sim.pass(lease_ms, &up, &mut run.judge)?;
         Ok(false)
     })?;
-    within(run, bound, "a module call a held actor's log asked had no journaled outcome", |run| {
-        let world = run.sim.world();
-        let judge = &run.judge;
-        let seen = Observed::of(
-            &world,
-            (&judge.heard, judge.asking.as_ref()),
-            &judge.actors,
-            (&judge.apps, &judge.served),
-        );
-        super::inv_modules::every_call_has_an_outcome(&seen).map_err(|what| broke(run, what))
-    })
+    within(
+        run,
+        bound,
+        "a module call a held actor's log asked had no journaled outcome",
+        |run| {
+            let world = run.sim.world();
+            let judge = &run.judge;
+            let seen = Observed::of(
+                &world,
+                (&judge.heard, judge.asking.as_ref()),
+                &judge.actors,
+                (&judge.apps, &judge.served),
+            );
+            super::inv_modules::every_call_has_an_outcome(&seen).map_err(|what| broke(run, what))
+        },
+    )
 }
 
 /// What a write's actor decided, if it did: its log committed it, or its app's rules refused it. The kernel's own

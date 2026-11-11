@@ -351,7 +351,9 @@ fn modules_in(stores: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option
 /// A file admission wrote beside the verdicts on a bundle this node was not started with, by its name there.
 fn artefact_in(stores: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle) -> Option<Vec<u8>> {
     let held = verdicts_of(stores, &app.app_key_prefix(), &beside.bundle);
-    read_text(&file_under(&held, &[&beside.file])).ok().map(String::into_bytes)
+    read_text(&file_under(&held, &[&beside.file]))
+        .ok()
+        .map(String::into_bytes)
 }
 
 /// Where the API finds the description of a bundle deployed since this program started.
@@ -1137,7 +1139,10 @@ mod outside {
                     None
                 }
                 Err(None) => {
-                    say(&format!("serve: no module engine for {}, so it has no outside work here", found.prefix));
+                    say(&format!(
+                        "serve: no module engine for {}, so it has no outside work here",
+                        found.prefix
+                    ));
                     None
                 }
             }
