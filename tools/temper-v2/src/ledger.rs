@@ -97,12 +97,31 @@ impl Tree {
 // ---- covers lines ----
 
 /// One `covers = ["S-..."]` line, with the route beside it, and the name of the check it declares:
-/// a `check = "..."` beside it, or else the file's stem.
+/// a `check = "..."` beside it, or else the file's stem. Under `scenarios/suite/` it may also name the invariant that
+/// holds those IDs (`invariant = "..."`): one of the storm's invariants, by the name its failure gives it, which
+/// `temper-v2 dst all` holds to the invariant's `covers()`. Such an ID counts on a plant that invariant catches, never
+/// on a red, since an invariant written over code that already exists has no red to show.
 pub struct Decl {
     pub file: String,
     pub check: String,
     pub route: String,
     pub ids: Vec<String>,
+    pub invariant: Option<String>,
+    /// Who owns the invariant, `owner = "<stream>"` beside it: no plant of its owner's counts for it.
+    pub owner: Option<String>,
+}
+
+/// Where the suite's invariants are declared.
+pub const SUITE: &str = "scenarios/suite/";
+
+/// The names the suite's own registry gives its scenarios: each `name: "..."` in `scenarios/suite/mod.rs`.
+fn suite_scenarios(root: &Path, tree: &Tree) -> Vec<String> {
+    let text = tree.read(root, &format!("{SUITE}mod.rs")).unwrap_or_default();
+    let named = text.lines().filter_map(|line| line.trim().strip_prefix("name:"));
+    named
+        .filter_map(|value| quoted(value.trim()))
+        .map(str::to_string)
+        .collect()
 }
 
 fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
@@ -153,6 +172,8 @@ pub fn parse_decls(file: &str, text: &str) -> Vec<Decl> {
             check: beside(i, "check").unwrap_or_else(|| stem.clone()),
             route: beside(i, "route").unwrap_or_default(),
             ids: ids.filter(|id| !id.is_empty()).collect(),
+            invariant: beside(i, "invariant"),
+            owner: beside(i, "owner"),
         });
     }
     found
@@ -346,6 +367,7 @@ pub fn check_cmd() -> Result<bool> {
     }
 
     let decls = decls(&root, &tree);
+    let suite_scenarios = suite_scenarios(&root, &tree);
     for decl in &decls {
         let at = format!("{}: {}", decl.file, decl.check);
         if !ROUTES.contains(&decl.route.as_str()) {
@@ -378,6 +400,25 @@ pub fn check_cmd() -> Result<bool> {
                 broken.push(format!("{at}: a scenario's name is one plain word"));
             }
         }
+        if let Some(invariant) = &decl.invariant {
+            if !decl.file.starts_with(SUITE) {
+                broken.push(format!("{at}: only the suite's files name an invariant ({SUITE})"));
+            }
+            if decl.owner.as_deref().is_none_or(|owner| !is_plain_name(owner)) {
+                broken.push(format!(
+                    "{at}: an invariant names its owner, `owner = \"<stream>\"`, beside it"
+                ));
+            }
+            if !suite_scenarios.contains(&decl.check) {
+                broken.push(format!(
+                    "{at}: an invariant's check is one of the suite's own scenarios ({SUITE}mod.rs), and {} is not",
+                    decl.check
+                ));
+            }
+            if !is_plain_name(invariant) {
+                broken.push(format!("{at}: an invariant's name is one plain word"));
+            }
+        }
     }
     for file in tree.grep(&root, COVERS_LINE, &MAY_MENTION_COVERS) {
         broken.push(format!(
@@ -402,11 +443,44 @@ pub fn check_cmd() -> Result<bool> {
             broken.push(format!("{at}: {} is not a SPEC ID", plant.id));
         }
         let route = route_of.get(&plant.id);
-        let covering = |d: &Decl| d.check == plant.check && d.ids.contains(&plant.id) && Some(&d.route) == route;
+        let covering = |d: &Decl| {
+            d.check == plant.check
+                && d.invariant == plant.invariant
+                && d.ids.contains(&plant.id)
+                && Some(&d.route) == route
+        };
+        if plant.invariant.is_some() {
+            match &plant.by {
+                None => broken.push(format!(
+                    "{at}: a plant against an invariant names its author, `by: <stream>`"
+                )),
+                Some(by) if !is_plain_name(by) => {
+                    broken.push(format!(
+                        "{at}: a plant's author, `by: <stream>`, is one plain word, not {by:?}"
+                    ));
+                }
+                Some(by) => {
+                    let owned = decls
+                        .iter()
+                        .filter(|d| covering(d))
+                        .any(|d| d.owner.as_deref() == Some(by.as_str()));
+                    if owned {
+                        broken.push(format!(
+                            "{at}: its author, {by}, owns the invariant it is filed against, and an invariant counts only \
+                             on another hand's plant"
+                        ));
+                    }
+                }
+            }
+        }
         if !decls.iter().any(covering) {
             let shown = route.map_or("?", String::as_str);
+            let of = plant
+                .invariant
+                .as_ref()
+                .map_or_else(String::new, |i| format!(" (invariant {i:?})"));
             broken.push(format!(
-                "{at}: its check {:?} does not cover {} by its route, {shown}",
+                "{at}: its check {:?}{of} does not cover {} by its route, {shown}",
                 plant.check, plant.id
             ));
         }
@@ -446,13 +520,21 @@ pub fn check_cmd() -> Result<bool> {
     broken.extend(red_cases.broken.iter().cloned());
     let (sample_cases, broken_sample) = dst::sample_cases()?;
     broken.extend(broken_sample);
+    let (suite_cases, broken_suite) = suite_cases();
+    broken.extend(broken_suite);
+    let (plant_cases, broken_plants) = plant::judged_cases();
+    broken.extend(broken_plants);
+    let (invariant_cases, broken_invariants) = dst::invariant_cases();
+    broken.extend(broken_invariants);
 
     for line in &broken {
         println!("ledger-check: {line}");
     }
     if broken.is_empty() {
         println!(
-            "ledger-check: ok ({} IDs, {} covers lines, {} cases of the rules of red, {sample_cases} of a sample)",
+            "ledger-check: ok ({} IDs, {} covers lines, {} cases of the rules of red, {sample_cases} of a sample, \
+             {suite_cases} of the suite's invariants, {plant_cases} of the plant runner's, {invariant_cases} of dst's \
+             list of invariants)",
             ids.len(),
             decls.len(),
             red_cases.ran
@@ -817,6 +899,8 @@ impl RedCases {
             check: "it".to_string(),
             route: "dst".to_string(),
             ids: Vec::new(),
+            invariant: None,
+            owner: None,
         };
         self.ran = self.ran.saturating_add(1);
         let covering = self.history.scenario(&decl);
@@ -1097,6 +1181,10 @@ struct Row {
 /// One check that covers a row, and whether it counts.
 struct Covering {
     name: String,
+    /// The suite invariant it is, if it is one: it counts for an ID only on a plant of that ID it caught.
+    invariant: Option<String>,
+    /// That invariant's owner, as its covers line names it.
+    owner: Option<String>,
     route: String,
     ran: bool,
     /// It ran at the tip, and failed: a scenario still red, as it may be until its machine exists.
@@ -1114,6 +1202,8 @@ struct Covering {
 struct PlantState {
     name: String,
     check: String,
+    invariant: Option<String>,
+    by: Option<String>,
     verdict: String,
     commit: Option<String>,
 }
@@ -1169,8 +1259,8 @@ fn main_shares(tokens: &[String], unit: &str) -> bool {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     (0..tokens.len()).any(|i| {
         let declares = i.checked_sub(1).is_some_and(|before| word(before) == "mod");
-        let lists =
-            word(i.saturating_add(1)) == "::" && matches!(word(i.saturating_add(2)), "SCENARIOS" | "KNOWN_FAILING");
+        let lists = word(i.saturating_add(1)) == "::"
+            && matches!(word(i.saturating_add(2)), "SCENARIOS" | "KNOWN_FAILING" | "INVARIANTS");
         word(i) == unit && !declares && !lists
     })
 }
@@ -1251,6 +1341,8 @@ impl History {
         let last_pass = self.commits.iter().find(|c| self.gates.get(*c).is_some_and(passed));
         Covering {
             name: decl.check.clone(),
+            invariant: None,
+            owner: None,
             route: decl.route.clone(),
             ran,
             failing: false,
@@ -1294,12 +1386,17 @@ impl History {
         let mut passes = self.commits.iter().rev().filter(|c| self.passed_at(name, c));
         let green = passes.find(|c| as_it_stands(c));
         let red = green.and_then(|green| self.red_before(name, &decl.file, green, &at_tip));
+        // A suite invariant has no red to show: it counts on its seeds here, and for each ID only on a plant of that ID
+        // it caught (`counts_for`).
+        let shown = decl.invariant.is_some() || red.is_some();
         Covering {
             name: name.to_string(),
+            invariant: decl.invariant.clone(),
+            owner: decl.owner.clone(),
             route: decl.route.clone(),
             ran,
             failing: !at_tip.is_empty() && !ran,
-            counts: ran && red.is_some() && seeds.is_some_and(|n| n >= self.seeds_needed),
+            counts: ran && shown && seeds.is_some_and(|n| n >= self.seeds_needed),
             last_pass: self.commits.iter().find(|c| self.passed_at(name, c)).cloned(),
             seeds,
             twice_only_on: answers.filter(|l| !l.twice).map(|l| l.repeated),
@@ -1459,10 +1556,125 @@ impl History {
         PlantState {
             name: plant.name.clone(),
             check: plant.check.clone(),
+            invariant: plant.invariant.clone(),
+            by: plant.by.clone(),
             verdict: found.map_or("not run".to_string(), |line| line.verdict.clone()),
             commit: found.and(self.commits.first().cloned()),
         }
     }
+}
+
+/// The rule for a suite invariant, on checks and plants made up for it: it counts for an ID on a plant of that ID it
+/// caught, and on nothing else.
+fn suite_cases() -> (usize, Vec<String>) {
+    let check = |invariant: Option<&str>, counts: bool| Covering {
+        name: "a_storm_holds_every_invariant".to_string(),
+        invariant: invariant.map(str::to_string),
+        owner: invariant.map(|_| "t2".to_string()),
+        route: "dst".to_string(),
+        ran: counts,
+        failing: false,
+        counts,
+        last_pass: None,
+        seeds: None,
+        twice_only_on: None,
+        red: None,
+        green: None,
+    };
+    let plant = |invariant: Option<&str>, verdict: &str, by: Option<&str>| PlantState {
+        name: "a-bug".to_string(),
+        check: "a_storm_holds_every_invariant".to_string(),
+        invariant: invariant.map(str::to_string),
+        by: by.map(str::to_string),
+        verdict: verdict.to_string(),
+        commit: None,
+    };
+    let it = Some("one_holder_at_a_position");
+    let other = Some("a_log_has_no_gap");
+    let writer = Some("plant-writer");
+    let cases = [
+        (
+            "a plant filed against it by another hand is caught",
+            check(it, true),
+            vec![plant(it, "caught", writer)],
+            true,
+        ),
+        (
+            "its plant was missed",
+            check(it, true),
+            vec![plant(it, "missed", writer)],
+            false,
+        ),
+        (
+            "its plant has not run",
+            check(it, true),
+            vec![plant(it, "not run", writer)],
+            false,
+        ),
+        (
+            "its caught plant is by its own owner",
+            check(it, true),
+            vec![plant(it, "caught", Some("t2"))],
+            false,
+        ),
+        (
+            "its caught plant names no author",
+            check(it, true),
+            vec![plant(it, "caught", None)],
+            false,
+        ),
+        (
+            "only a plant against another invariant is caught",
+            check(it, true),
+            vec![plant(other, "caught", writer)],
+            false,
+        ),
+        (
+            "only a plant against the scenario as a whole is caught",
+            check(it, true),
+            vec![plant(None, "caught", writer)],
+            false,
+        ),
+        ("it has no plant", check(it, true), vec![], false),
+        (
+            "its plant is caught but it does not pass on its seeds",
+            check(it, false),
+            vec![plant(it, "caught", writer)],
+            false,
+        ),
+        (
+            "a check that is no invariant counts as its rules say",
+            check(None, true),
+            vec![],
+            true,
+        ),
+    ];
+    let mut broken = vec![];
+    for (what, check, plants, want) in &cases {
+        if counts_for(check, plants) != *want {
+            let verdict = if *want {
+                "must count, and did not"
+            } else {
+                "must not count, and did"
+            };
+            broken.push(format!("the suite's invariants: when {what}, the invariant {verdict}"));
+        }
+    }
+    (cases.len(), broken)
+}
+
+/// Whether a check counts for the ID these plants are of. A suite invariant counts only when one of those plants was
+/// filed against it and it caught that plant: the plant runner calls a plant caught by an invariant only when that
+/// invariant is the one that broke (`plant::judged`). Any other check counts as its own rules say.
+fn counts_for(check: &Covering, plants: &[PlantState]) -> bool {
+    let against = |p: &&PlantState| {
+        p.check == check.name
+            && p.invariant == check.invariant
+            && p.by.is_some()
+            && check.owner.is_some()
+            && p.by != check.owner
+    };
+    check.counts && (check.invariant.is_none() || plants.iter().filter(against).any(|p| p.verdict == "caught"))
 }
 
 pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
@@ -1497,9 +1709,20 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
         // Met: a check by the route SPEC gives this ID that counts, and every planted bug caught by
         // one. Other checks may cover the ID too, but a route of one's own choosing proves nothing.
         let route = route_of.get(&id).cloned().unwrap_or_default();
+        // What a check's `counts` says, in the printout and the JSON, is whether it counts for this row.
+        let counted: Vec<bool> = checks.iter().map(|c| counts_for(c, &plants)).collect();
+        let mut checks = checks;
+        for (check, counts) in checks.iter_mut().zip(counted) {
+            check.counts = counts;
+        }
         let by_route = |c: &&Covering| c.route == route && c.counts;
-        let caught =
-            |p: &PlantState| p.verdict == "caught" && checks.iter().filter(by_route).any(|c| c.name == p.check);
+        let caught = |p: &PlantState| {
+            p.verdict == "caught"
+                && checks
+                    .iter()
+                    .filter(by_route)
+                    .any(|c| c.name == p.check && c.invariant == p.invariant)
+        };
         let met = checks.iter().any(|c| by_route(&c)) && !plants.is_empty() && plants.iter().all(caught);
         let held = held.get(&id).cloned();
         rows.push(Row {
@@ -1575,7 +1798,11 @@ impl Ledger {
             };
             println!("  {} [{}] {state}", row.id, row.route);
             for check in &row.checks {
-                let mut line = format!("    {} [{}]", check.name, check.route);
+                let of = check
+                    .invariant
+                    .as_ref()
+                    .map_or_else(String::new, |i| format!(", invariant {i}"));
+                let mut line = format!("    {}{of} [{}]", check.name, check.route);
                 line.push_str(match (check.ran, check.failing) {
                     (true, _) => " ran",
                     (_, true) => " red at the gate",
@@ -1590,7 +1817,12 @@ impl Ledger {
                 if let Some(repeated) = check.twice_only_on {
                     line.push_str(&format!(", each once and {repeated} of them twice"));
                 }
-                if check.route == "dst" {
+                if check.invariant.is_some() {
+                    let caught = if check.counts { "caught" } else { "no caught" };
+                    line.push_str(&format!(
+                        ", a suite invariant: no red asked, {caught} plant of this row against it"
+                    ));
+                } else if check.route == "dst" {
                     match (&check.red, &check.green) {
                         (Some(red), Some(green)) => {
                             line.push_str(&format!(", red {} before green {}", short(red), short(green)));
@@ -1605,7 +1837,11 @@ impl Ledger {
                     .commit
                     .as_deref()
                     .map_or(String::new(), |c| format!(" at {}", short(c)));
-                println!("    plant {} by {}: {}{at}", plant.name, plant.check, plant.verdict);
+                let of = plant
+                    .invariant
+                    .as_ref()
+                    .map_or_else(String::new, |i| format!(", invariant {i}"));
+                println!("    plant {} by {}{of}: {}{at}", plant.name, plant.check, plant.verdict);
             }
         }
         let bare: Vec<&str> = self
@@ -1631,8 +1867,9 @@ impl Ledger {
                     .iter()
                     .map(|c| {
                         format!(
-                            "{{\"check\":{},\"route\":{},\"ran\":{},\"failing\":{},\"counts\":{},\"last_pass\":{},\"seeds\":{},\"twice_only_on\":{},\"red\":{},\"green\":{}}}",
+                            "{{\"check\":{},\"invariant\":{},\"route\":{},\"ran\":{},\"failing\":{},\"counts\":{},\"last_pass\":{},\"seeds\":{},\"twice_only_on\":{},\"red\":{},\"green\":{}}}",
                             quote(&c.name),
+                            or_null(&c.invariant),
                             quote(&c.route),
                             c.ran,
                             c.failing,
@@ -1650,9 +1887,10 @@ impl Ledger {
                     .iter()
                     .map(|p| {
                         format!(
-                            "{{\"plant\":{},\"check\":{},\"verdict\":{},\"caught\":{},\"commit\":{}}}",
+                            "{{\"plant\":{},\"check\":{},\"invariant\":{},\"verdict\":{},\"caught\":{},\"commit\":{}}}",
                             quote(&p.name),
                             quote(&p.check),
+                            or_null(&p.invariant),
                             quote(&p.verdict),
                             p.verdict == "caught",
                             or_null(&p.commit),

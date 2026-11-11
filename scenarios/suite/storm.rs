@@ -252,6 +252,55 @@ impl Run {
         self.sim.apply(step, &mut self.judge)
     }
 
+    /// One try of exactly this node at its door, sent now and nothing waited for, as a written schedule sends one: what
+    /// comes of it comes under what runs next. It is kept among what the client asked, with nothing heard of it, since
+    /// it waited for nothing; a schedule that means to hear its end asks it again under its key.
+    pub fn send_now(&mut self, node: u64, request: &Request) -> Result<(), Failure> {
+        if !self.judge.actors.contains(&request.actor) {
+            self.judge.actors.push(request.actor.clone());
+        }
+        let is = Asks::of(&request.body);
+        let ask = Ask {
+            way: Way::Door,
+            is,
+            actor: &request.actor,
+            body: &request.body,
+        };
+        self.judge.asking = Some(Heard {
+            actor: request.actor.clone(),
+            body: request.body.clone(),
+            is,
+            to: To::Prefer(node),
+            ended: None,
+        });
+        let sent = client::send_now(&mut self.sim, &mut self.judge, node, ask);
+        let heard = self.judge.asking.take();
+        self.judge.heard.extend(heard);
+        sent
+    }
+
+    /// One step of those `allowed` that moves work along, if there is one, with the seed's faults drawn after it while the
+    /// run's faults are on, as `Sim::drive` draws them: a schedule holds back one kind of step this way and nothing else.
+    /// Returns whether it took one.
+    pub fn drive_one(&mut self, allowed: impl Fn(&Step) -> bool) -> Result<bool, Failure> {
+        let before = self.sim.world().transition();
+        self.sim
+            .drive(&mut self.judge, allowed, |world| world.transition() > before)
+    }
+
+    /// What an observer sees now, as the invariants see it after each step, read by `look`.
+    pub fn observed<T>(&self, look: impl FnOnce(&Observed<'_>) -> T) -> T {
+        let world = self.sim.world();
+        let judge = &self.judge;
+        let seen = Observed::of(
+            &world,
+            (&judge.heard, judge.asking.as_ref()),
+            &judge.actors,
+            (&judge.apps, &judge.served),
+        );
+        look(&seen)
+    }
+
     /// This many steps of the seed's own schedule, its faults among them.
     pub fn steps(&mut self, steps: usize) -> Result<(), Failure> {
         self.sim.run_for(steps, &mut self.judge)
