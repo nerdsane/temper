@@ -140,7 +140,8 @@ pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: 
             next_node(world, tried).is_some()
         })?;
         // Past a node's ask time a client sends nothing more.
-        let Some(node) = next_node(&sim.world(), tried).filter(|_| sim.world().elapsed_ms() < asking_until) else {
+        let in_time = sim.world().elapsed_ms() < asking_until;
+        let Some(node) = next_node(&sim.world(), tried).filter(|_| in_time) else {
             break;
         };
         tried = Some(node);
