@@ -99,3 +99,14 @@ scenario=a_message_to_an_id_two_types_share_reaches_its_own_type seed=1 commit=6
 scenario=a_message_to_an_id_two_types_share_reaches_its_own_type seed=2 commit=62be959b2b4650b8d72f4a08e90f66727e17bf38 assertion=transition 1039: twin's message to Depot twin should be decided once and applied in Depot-twin, which holds ["Stock"], and the logs that decided a message are [("twin", ["Open", "ShipToTwin", "Receive", "Bounced"])]
 
 On main's tree, before the naming fix, the same scenario text ran too, at 852b23b7b (origin/main 97d202b10 with these files, a probe kept off every branch that lands): the twelve passed seeds 0 to 2, and `a_message_to_an_id_two_types_share_reaches_its_own_type` failed seeds 0 to 2 on the lines above, with the same traces as at 62be959b2. So the commit before the fix gives the twelve no red, and main fails the new one. At 8a9775495, with the fix, all thirteen passed 20 seeds twice, and so did `a_fire_takes_what_its_arming_stored` and the three here that share `parcels.rs` and `messages_land_in_their_senders_log_order.rs`.
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` a6733a763, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `messages_land_in_their_senders_log_order` seeds 0,1,2: "Free on Sink-k-together never reached its log: it holds ["St". Cause: under faults in waits (F: reproduce and triage).

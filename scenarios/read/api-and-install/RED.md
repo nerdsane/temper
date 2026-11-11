@@ -41,3 +41,18 @@ scenario=each_log_names_its_head_on_a_receipt seed=1 commit=53fca71f71f39e01c990
 scenario=a_first_move_on_anothers_app_records_the_mover seed=0 commit=3b09c5e09c7da1cdd4bfcbf870da72b5d28a0a66 assertion=cara made c1 on another's app, and that move's commit names 3131fd85c7ad049a994f8f700af44ec5a65df99b4d2cc550a040cf11b9822be7, of whom the tenant's log holds 0 identity records, not one
 scenario=a_first_move_on_anothers_app_records_the_mover seed=1 commit=3b09c5e09c7da1cdd4bfcbf870da72b5d28a0a66 assertion=cara made c1 on another's app, and that move's commit names 9c0aac80d34a3c0704b375caa182fb064cf8e44d4705101db23cd77d68fa2635, of whom the tenant's log holds 0 identity records, not one
 scenario=a_first_move_on_anothers_app_records_the_mover seed=2 commit=3b09c5e09c7da1cdd4bfcbf870da72b5d28a0a66 assertion=cara made c1 on another's app, and that move's commit names dba5416efa3c07e5490b9d3df04ba939050fdcf5ebf734681e47c94fd625b330, of whom the tenant's log holds 0 identity records, not one
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` a6733a763, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `a_proposal_may_only_check` seeds 0: "the proposal's end, past its caller's wait should have gone". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_read_takes_what_the_subset_lets_it` seeds 0: "a read of no set should have been refused as undeclared_set". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_request_says_what_it_was_built_for` seeds 0: "a repeat under the If-Match its first attempt made stale sho". Cause: one ask under faults, none again under its key (B: the one client).
+- `an_owner_by_grant_deploys_and_one_taken_does_not` seeds 0: "/grants/take of subject-ann's ownership should have gone thr". Cause: one ask under faults, none again under its key (B: the one client).
+- `each_log_names_its_head_on_a_receipt` seeds 0: "a read of a proposal should have gone through, and got 503 {". Cause: one ask under faults, none again under its key (B: the one client).

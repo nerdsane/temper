@@ -185,3 +185,14 @@ scenario=one_apps_move_cant_reach_anothers_pointer seed=1 commit=40b452eb071a64a
 
 scenario=a_node_serves_a_bundle_it_was_not_started_with seed=0 commit=25f6be0db5c0a581526e00be1574d597bcdfbfdc assertion=transition 263: a move at the door was told Handler("the door's listing failed")
 scenario=a_node_serves_a_bundle_it_was_not_started_with seed=1 commit=25f6be0db5c0a581526e00be1574d597bcdfbfdc assertion=transition 263: a move at the door was told Handler("the door's listing failed")
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` a6733a763, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `an_admission_ends_once_by_its_verdict` seeds 0,1,2: "a control log that does not read left its start at None". Cause: under faults in waits (F: reproduce and triage).

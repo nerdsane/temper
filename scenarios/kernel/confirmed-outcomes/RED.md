@@ -437,3 +437,15 @@ scenario=each_attempt_answers_for_itself seed=5 commit=9a1657a46aa7ba4b564118163
 scenario=each_attempt_answers_for_itself seed=6 commit=9a1657a46aa7ba4b56411816348ec7777b4892be assertion=a second attempt finds the record: transition 123: a second attempt once the record is there was told Some(Refused { reason: NoSuchRecord, reflects: Reflects { actor: "attempted", position: Some(1) } })
 
 All of these ran on a build workspace, through `ws-run` (workspace-temper-v2-10, log `~/logs/tls-rework/co-reds2.log`). At bb768a274, the code back, `cargo fmt --all --check` passed and the folder's 18 passed seeds 0 to 2 and each seed RED.md named then. Each scenario's green must come after these lines.
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` a6733a763, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `answers_name_their_actor_and_position` seeds 18: "a read of a record on one was told Some(Failed { code: Runti". Cause: under faults in waits (F: reproduce and triage).
+- `replay_folds_what_was_stored_under_a_newer_bundle` seeds 0: "node 1 has no log of closed to read: None". Cause: under faults in waits (F: reproduce and triage).
