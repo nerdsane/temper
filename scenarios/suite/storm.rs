@@ -721,7 +721,13 @@ impl Run {
             CallerKind::Person
         };
         let principal = apps::caller(tenant.counter.or(tenant.relay)?.tenant, kind);
-        let (place, set, action, input) = match self.draw.choose(5) {
+        // A caller asks a move of an app its tenant has installed.
+        let moves: Vec<usize> = [(tenant.counter, [0, 1, 2].as_slice()), (tenant.relay, [3, 4].as_slice())]
+            .iter()
+            .filter(|(app, _)| app.is_some())
+            .flat_map(|(_, moves)| moves.iter().copied())
+            .collect();
+        let (place, set, action, input) = match moves.get(self.draw.choose(moves.len().max(1))).copied()? {
             0 => (
                 tenant.counter?,
                 COUNTER_SET,
@@ -739,11 +745,12 @@ impl Run {
             _ => {
                 // A runner's desk is one of its own app's, or now and then another tenant's, by its whole name.
                 let desk = format!("r{}", self.draw.choose(self.swarm.records.max(1)));
-                let desk = if self.draw.choose(ONE_IN) == 0 {
-                    self.a_tenant()?.relay?.record(DESK_SET, &desk)
+                let other = if self.draw.choose(ONE_IN) == 0 {
+                    self.a_tenant().and_then(|other| other.relay)
                 } else {
-                    desk
+                    None
                 };
+                let desk = other.map_or_else(|| desk.clone(), |relay| relay.record(DESK_SET, &desk));
                 (
                     tenant.relay?,
                     RUNNER_SET,
