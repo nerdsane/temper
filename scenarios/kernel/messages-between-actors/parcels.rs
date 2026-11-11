@@ -22,6 +22,7 @@ use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
+use temper_ir::limits::WAKE_SCAN_EVERY;
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::MakesMachine;
@@ -52,18 +53,18 @@ pub const REMINDER_MS: u64 = 30_000;
 /// From a commit to all its follow-ons but a timer ending, with no fault and nothing asking: a dead scanner's lease,
 /// the scans it missed and a load, as from due to fired.
 pub const SOON_MS: u64 = 5 * 60_000;
-/// Long past any resend, through many scans and their backoff, with nothing asking.
-pub const WATCHED_MS: u64 = 20 * MINUTE_MS;
+/// Long past any resend, through many scans and their backoff, with nothing asking: twenty of the elected scanner's
+/// periods (`WAKE_SCAN_EVERY`, which a run's nodes scan by).
+pub const WATCHED_MS: u64 = 20 * WAKE_SCAN_EVERY.value().0;
 /// How long an actor stays loaded with nothing to do, in a run that wants actors to sleep between its follow-ons.
 pub const IDLE_MS: u64 = 5_000;
 /// Past the longest lease a seed can draw.
 pub const PAST_ANY_LEASE_MS: u64 = 25_000;
-pub const MINUTE_MS: u64 = 60_000;
 pub const NODES: [u64; 3] = [1, 2, 3];
 /// From any time a run reaches, past the year 9999, where the host refuses to set a timer.
 const PAST_THE_LAST_DEADLINE_MS: i128 = 253_402_300_800_000;
-/// One jump of a span of days. Each is what a suspended cluster sees on waking.
-const JUMP_MS: u64 = 60 * MINUTE_MS;
+/// One jump of a span of days, an hour. Each is what a suspended cluster sees on waking.
+const JUMP_MS: u64 = 3_600_000;
 /// How many times a scenario asks to see a log, once the faults have ended.
 const LOOKS: usize = 5;
 /// How many runs with no faults a roll under way may take to finish.
@@ -208,7 +209,7 @@ fn until_beyond() -> Expr {
             Box::new(status("Doomed")),
         )),
         then: Box::new(millis(PAST_THE_LAST_DEADLINE_MS)),
-        otherwise: Box::new(millis(i128::from(MINUTE_MS))),
+        otherwise: Box::new(millis(60_000)),
     }
 }
 
@@ -921,11 +922,12 @@ pub fn settle(sim: &mut Sim<Parcels>, checks: &mut Watching, seed: u64) -> Resul
     ))
 }
 
-/// Time passes with nothing asking and no more faults, with nodes kept running as a supervisor would.
+/// Time passes with nothing asking and no more faults, with nodes kept running as a supervisor would, a scanner's period
+/// (`WAKE_SCAN_EVERY`) at a time.
 pub fn watch(sim: &mut Sim<Parcels>, checks: &mut Watching, ms: u64) -> Result<(), Failure> {
     let mut left = ms;
     while left > 0 {
-        let by = left.min(MINUTE_MS);
+        let by = left.min(WAKE_SCAN_EVERY.value().0);
         left -= by;
         sim.pass(by, &NODES, checks)?;
         sim.quiet(checks)?;
