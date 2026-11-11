@@ -39,7 +39,7 @@ use temper_ir::limits::{Below, Count, DepthLeft, QUINT_TOKENS_READ_AGAIN, RECURS
 
 use crate::error::{ParseError, ParseErrorKind, Wanted};
 use crate::lexer::{Group, OfTheFile, Token, TokenKind, in_range, read_tokens};
-/*@ use crate::lexer::{ends_with_its_end, file_reads_as, letters_refuse}; @*/
+/*@ use crate::lexer::{brackets_close, ends_with_its_end, file_reads_as, joined, kinds_of, letters_refuse, no_bracket, nothing_bracketed, well_bracketed, wrapped}; @*/
 /*@ use crate::syntax::location_at; @*/
 use crate::syntax::{
     AnnotatedParameter, ArmPattern, ArmPayload, BinaryOperator, Binder, Declaration, DeclarationKind, Definition,
@@ -365,6 +365,2041 @@ spec fn word_at(bytes: Seq<u8>, start: int, end: int) -> Option<Seq<u8>> {
 }
 @*/
 
+/*@
+// ---- the grammar ----
+//
+// What Quint's grammar reads the tokens as, form by form, as relations on the file's tokens: a form read from one token
+// to another, and the tree it is read as. Each holds a tree by where its parts are in the file, their spans, and not by
+// their text, which is the file's at that span (`Spelling::slice`).
+
+/// The kind of the token at this index: past the last one, that token's.
+spec fn kind_in(tokens: Seq<Token>, at: int) -> TokenKind {
+    if 0 <= at < tokens.len() { tokens[at].kind } else { TokenKind::End }
+}
+
+/// Where a token is in the file.
+spec fn span_of(token: Token) -> Span {
+    Span { start: token.start, end: token.end }
+}
+
+/// A word Quint reads as a name: `LOW_ID`, `CAP_ID`, and `Set`, `List`, `from` and `as` (`keywordAsID`).
+spec fn name_kind(kind: TokenKind) -> bool {
+    kind == TokenKind::LowerName || kind == TokenKind::UpperName || kind == TokenKind::SetWord
+        || kind == TokenKind::ListWord || kind == TokenKind::From || kind == TokenKind::As
+}
+
+/// A reserved word, which Quint's grammar reads where a name goes and complains of (`reserved`).
+spec fn reserved_kind(kind: TokenKind) -> bool {
+    kind == TokenKind::And || kind == TokenKind::Or || kind == TokenKind::Iff || kind == TokenKind::Implies
+        || kind == TokenKind::LeadsTo || kind == TokenKind::Match || kind == TokenKind::Import
+        || kind == TokenKind::Export
+}
+
+/// `identifier : LOW_ID | CAP_ID | keywordAsID | reserved`: the token at this index reads as this name.
+spec fn identifier_reads(tokens: Seq<Token>, at: int, name: Name) -> bool {
+    &&& 0 <= at < tokens.len()
+    &&& name_kind(tokens[at].kind) || reserved_kind(tokens[at].kind)
+    &&& name.span == span_of(tokens[at])
+}
+
+/// One part after a qualified name's first, read from `start`: a `::` and the identifier after it.
+spec fn later_part_reads(tokens: Seq<Token>, start: int, rest: Seq<Name>, part: int) -> bool {
+    &&& kind_in(tokens, start + 2 * part + 1) == TokenKind::DoubleColon
+    &&& identifier_reads(tokens, start + 2 * part + 2, rest[part])
+}
+
+/// `qualId : identifier ('::' identifier)*`: from `start`, the first part and then each of the rest, two tokens on
+/// past a `::`.
+spec fn parts_read(tokens: Seq<Token>, start: int, first: Name, rest: Seq<Name>) -> bool {
+    &&& identifier_reads(tokens, start, first)
+    &&& forall|part: int| 0 <= part < rest.len() ==> #[trigger] later_part_reads(tokens, start, rest, part)
+}
+
+/// The tokens from `start` read as this qualified name.
+spec fn qualified_name_reads(tokens: Seq<Token>, start: int, name: QualifiedName) -> bool {
+    parts_read(tokens, start, name.first, name.rest@)
+}
+
+/// The token just past a qualified name read from `start`.
+spec fn qualified_end(start: int, name: QualifiedName) -> int {
+    start + 2 * name.rest@.len() + 1
+}
+
+/// Two names are the same parts of the file, part by part.
+spec fn same_qualified_name(one: QualifiedName, other: QualifiedName) -> bool {
+    &&& one.rest@.len() == other.rest@.len()
+    &&& one.first.span == other.first.span
+    &&& forall|part: int| 0 <= part < one.rest@.len() ==> (#[trigger] one.rest@[part]).span == other.rest@[part].span
+}
+
+/// A qualified name reads one way. Its `('::' identifier)*` goes on at each `::`, so a reading stops only where no `::`
+/// comes next, and of two such readings from one token neither can stop short of the other: at the token past the
+/// shorter, the longer has a `::`.
+proof fn one_qualified_name(tokens: Seq<Token>, start: int, one: QualifiedName, other: QualifiedName)
+    requires
+        qualified_name_reads(tokens, start, one),
+        qualified_name_reads(tokens, start, other),
+        kind_in(tokens, qualified_end(start, one)) != TokenKind::DoubleColon,
+        kind_in(tokens, qualified_end(start, other)) != TokenKind::DoubleColon,
+    ensures
+        same_qualified_name(one, other),
+        qualified_end(start, one) == qualified_end(start, other),
+{
+    if one.rest@.len() < other.rest@.len() {
+        assert(later_part_reads(tokens, start, other.rest@, one.rest@.len() as int));
+    }
+    if other.rest@.len() < one.rest@.len() {
+        assert(later_part_reads(tokens, start, one.rest@, other.rest@.len() as int));
+    }
+    assert forall|part: int| 0 <= part < one.rest@.len() implies (#[trigger] one.rest@[part]).span == other.rest@[part].span by {
+        assert(later_part_reads(tokens, start, one.rest@, part));
+        assert(later_part_reads(tokens, start, other.rest@, part));
+    }
+}
+
+/// The tokens from `start` read as this qualified name, which stops where the grammar does, and no other reading that
+/// stops there is other parts of the file.
+spec fn the_qualified_name(tokens: Seq<Token>, start: int, name: QualifiedName) -> bool {
+    &&& qualified_name_reads(tokens, start, name)
+    &&& kind_in(tokens, qualified_end(start, name)) != TokenKind::DoubleColon
+    &&& forall|other: QualifiedName| #[trigger] qualified_name_reads(tokens, start, other)
+        && kind_in(tokens, qualified_end(start, other)) != TokenKind::DoubleColon ==> same_qualified_name(name, other)
+}
+
+// ---- types, where no body is owed ----
+//
+// Quint's `type` rule lists its readings in this order: `(...) => T`, `Set[T]`, `List[T]`, `()`, a tuple, a record,
+// `int`, `str`, `bool`, a type variable, a qualified name, `(T)`, `T[...]`, and `T(...)`, which it reads and complains
+// of; then `->` and `=>` go on from a type as far as their precedence lets them. Where a reading listed earlier reads
+// the same tokens a later one never stands, which these say by what may come after the later one: a parenthesis that
+// is not the operator's only where no `=>` comes after its `)`, and a type variable or a qualified name alone only
+// where no `(` or `[` comes after it, as where no body is owed nothing that comes after a type opens with either.
+
+/// The bytes from the token at `start` to the one before `end`.
+spec fn span_over(tokens: Seq<Token>, start: int, end: int) -> Span {
+    Span { start: tokens[start].start, end: tokens[end - 1].end }
+}
+
+/// How tightly `->` and `=>` hold.
+spec fn type_link(kind: TokenKind) -> Option<TypeBinding> {
+    if kind == TokenKind::Arrow {
+        Some(TypeBinding::Function)
+    } else if kind == TokenKind::FatArrow {
+        Some(TypeBinding::Operator)
+    } else {
+        None
+    }
+}
+
+/// A type asked for `floor` goes on at this token: `type '->' type` where `{precpred(16)}` lets it, and
+/// `type '=>' type` where `{precpred(15)}` does.
+spec fn type_goes_on_at(tokens: Seq<Token>, floor: TypeBinding, at: int) -> bool {
+    match type_link(kind_in(tokens, at)) {
+        Some(holds) => type_tightness(holds) >= type_tightness(floor),
+        None => false,
+    }
+}
+
+/// `type`, asked for `floor`, read from `start` to `end`, and stopping where the grammar does.
+spec fn type_reads(tokens: Seq<Token>, floor: TypeBinding, start: int, end: int, read: Type) -> bool
+    decreases end - start, 4nat,
+{
+    type_chain_reads(tokens, floor, start, end, read) && !type_goes_on_at(tokens, floor, end)
+}
+
+/// A type and the links after it as far as `end`: a reading of the first, or a link of what comes before it to the
+/// type after it, by `->` or `=>`, where the floor lets that go on.
+spec fn type_chain_reads(tokens: Seq<Token>, floor: TypeBinding, start: int, end: int, read: Type) -> bool
+    decreases end - start, 3nat,
+{
+    ||| primary_type_reads(tokens, start, end, read)
+    ||| 0 <= start < end <= tokens.len() && read.span == span_over(tokens, start, end) && match read.kind {
+        TypeKind::Function { argument, result } => exists|link: int| start < link < end
+            && #[trigger] kind_in(tokens, link) == TokenKind::Arrow
+            && type_tightness(TypeBinding::Function) >= type_tightness(floor)
+            && type_chain_reads(tokens, floor, start, link, *argument)
+            && type_reads(tokens, TypeBinding::Function, link + 1, end, *result),
+        TypeKind::Operator { arguments, result } => arguments@.len() == 1 && exists|link: int| start < link < end
+            && #[trigger] kind_in(tokens, link) == TokenKind::FatArrow
+            && type_tightness(TypeBinding::Operator) >= type_tightness(floor)
+            && type_chain_reads(tokens, floor, start, link, arguments@[0])
+            && type_reads(tokens, TypeBinding::Operator, link + 1, end, *result),
+        _ => false,
+    }
+}
+
+/// One of the readings before any link.
+spec fn primary_type_reads(tokens: Seq<Token>, start: int, end: int, read: Type) -> bool
+    decreases end - start, 2nat,
+{
+    &&& 0 <= start < end <= tokens.len()
+    &&& read.span == span_over(tokens, start, end)
+    &&& primary_type_kind_reads(tokens, start, end, read.kind)
+}
+
+spec fn primary_type_kind_reads(tokens: Seq<Token>, start: int, end: int, kind: TypeKind) -> bool
+    decreases end - start, 1nat,
+{
+    let first = kind_in(tokens, start);
+    if !(0 <= start < end) {
+        false
+    } else {
+        ||| first == TokenKind::IntType && end == start + 1 && kind is Int
+        ||| first == TokenKind::StrType && end == start + 1 && kind is Str
+        ||| first == TokenKind::BoolType && end == start + 1 && kind is Bool
+        ||| first == TokenKind::LeftParen && parenthesized_type_reads(tokens, start, end, kind)
+        ||| first == TokenKind::LeftBrace && record_type_reads(tokens, start, end, kind)
+        ||| (name_kind(first) || reserved_kind(first)) && named_type_reads(tokens, start, end, kind)
+    }
+}
+
+/// What a `(` at `start` opens: `'(' (type (',' type)*)? ','? ')' '=>' type`, or else, where no `=>` comes after
+/// its `)`, `()`, a tuple `'(' type ',' type (',' type)* ','? ')'` or one type in parentheses, which is that type.
+spec fn parenthesized_type_reads(tokens: Seq<Token>, start: int, end: int, kind: TypeKind) -> bool
+    decreases end - start, 0nat,
+{
+    if !(0 <= start && start + 1 < end) {
+        false
+    } else {
+        ||| match kind {
+            TypeKind::Operator { arguments, result } => exists|close: int| start < close && close + 1 < end
+                && #[trigger] kind_in(tokens, close) == TokenKind::RightParen
+                && kind_in(tokens, close + 1) == TokenKind::FatArrow
+                && operator_arguments_read(tokens, start, close, arguments@)
+                && type_reads(tokens, TypeBinding::Any, close + 2, end, *result),
+            _ => false,
+        }
+        ||| kind_in(tokens, end - 1) == TokenKind::RightParen && kind_in(tokens, end) != TokenKind::FatArrow && {
+            ||| kind is Unit && end == start + 2
+            ||| kind matches TypeKind::Tuple(items) && items@.len() >= 2 && types_listed(tokens, start, end - 1, items@, true)
+            ||| type_reads(tokens, TypeBinding::Any, start + 1, end - 1, Type { kind, span: span_over(tokens, start + 1, end - 1) })
+        }
+    }
+}
+
+/// An operator type's arguments between its parentheses: `(type (',' type)*)? ','?`.
+spec fn operator_arguments_read(tokens: Seq<Token>, open: int, close: int, arguments: Seq<Type>) -> bool
+    decreases close - open, 7nat,
+{
+    ||| arguments.len() == 0 && (close == open + 1 || close == open + 2 && kind_in(tokens, open + 1) == TokenKind::Comma)
+    ||| arguments.len() > 0 && types_listed(tokens, open, close, arguments, true)
+}
+
+/// Between the bracket at `open` and the one at `close`, types with commas between them, and if `trailing` says so
+/// perhaps a comma after the last: `type (',' type)*`, then `','?`.
+spec fn types_listed(tokens: Seq<Token>, open: int, close: int, items: Seq<Type>, trailing: bool) -> bool
+    decreases close - open, 6nat,
+{
+    ||| open < close && types_between(tokens, open + 1, close, items)
+    ||| trailing && open + 1 < close && kind_in(tokens, close - 1) == TokenKind::Comma
+        && types_between(tokens, open + 1, close - 1, items)
+}
+
+/// Types with commas between them from `start` to `end`.
+spec fn types_between(tokens: Seq<Token>, start: int, end: int, items: Seq<Type>) -> bool
+    decreases end - start, 5nat,
+{
+    if items.len() == 0 || !(start < end) {
+        false
+    } else if items.len() == 1 {
+        type_reads(tokens, TypeBinding::Any, start, end, items[0])
+    } else {
+        exists|comma: int| start < comma < end && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && types_between(tokens, start, comma, items.drop_last())
+            && type_reads(tokens, TypeBinding::Any, comma + 1, end, items.last())
+    }
+}
+
+/// `'{' row? '}'` from the `{` at `start`.
+spec fn record_type_reads(tokens: Seq<Token>, start: int, end: int, kind: TypeKind) -> bool
+    decreases end - start, 0nat,
+{
+    0 <= start && start + 1 < end && kind_in(tokens, end - 1) == TokenKind::RightBrace && match kind {
+        TypeKind::Record(row) => row_reads(tokens, start, end - 1, row.fields@, row.rest),
+        _ => false,
+    }
+}
+
+/// Between the braces at `open` and `close`: nothing, `'|' identifier`, or fields with commas between them and then
+/// a comma, `'|' identifier` or nothing.
+spec fn row_reads(tokens: Seq<Token>, open: int, close: int, fields: Seq<RowField>, rest: Option<Name>) -> bool
+    decreases close - open, 2nat,
+{
+    if !(open < close) {
+        false
+    } else {
+        ||| fields.len() == 0 && rest is None && close == open + 1
+        ||| fields.len() == 0 && close == open + 3 && kind_in(tokens, open + 1) == TokenKind::Pipe
+            && (rest matches Some(variable) && identifier_reads(tokens, open + 2, variable))
+        ||| fields.len() > 0 && rest is None && fields_between(tokens, open + 1, close, fields)
+        ||| fields.len() > 0 && rest is None && open + 1 < close && kind_in(tokens, close - 1) == TokenKind::Comma
+            && fields_between(tokens, open + 1, close - 1, fields)
+        ||| fields.len() > 0 && open + 3 < close && kind_in(tokens, close - 2) == TokenKind::Pipe
+            && fields_between(tokens, open + 1, close - 2, fields)
+            && (rest matches Some(variable) && identifier_reads(tokens, close - 1, variable))
+    }
+}
+
+/// Fields with commas between them from `start` to `end`.
+spec fn fields_between(tokens: Seq<Token>, start: int, end: int, fields: Seq<RowField>) -> bool
+    decreases end - start, 1nat,
+{
+    if fields.len() == 0 || !(start < end) {
+        false
+    } else if fields.len() == 1 {
+        field_reads(tokens, start, end, fields[0])
+    } else {
+        exists|comma: int| start < comma < end && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && fields_between(tokens, start, comma, fields.drop_last())
+            && field_reads(tokens, comma + 1, end, fields.last())
+    }
+}
+
+/// `rowLabel ':' type`, whose label is `simpleId`: a qualified name, complained of if it is qualified, whose first
+/// part is the label.
+spec fn field_reads(tokens: Seq<Token>, start: int, end: int, field: RowField) -> bool
+    decreases end - start, 0nat,
+{
+    exists|label: QualifiedName| #[trigger] the_qualified_name(tokens, start, label) && field.label == label.first
+        && start < qualified_end(start, label) < end
+        && kind_in(tokens, qualified_end(start, label)) == TokenKind::Colon
+        && type_reads(tokens, TypeBinding::Any, qualified_end(start, label) + 1, end, field.field_type)
+}
+
+/// What comes after a name that a type variable or a qualified name alone can't have after it.
+spec fn goes_on_from_type_name(kind: TokenKind) -> bool {
+    kind == TokenKind::DoubleColon || kind == TokenKind::LeftParen || kind == TokenKind::LeftBracket
+}
+
+/// A type that starts with a name: a type variable `LOW_ID`; a qualified name alone, which is not one; `Set[T]` or
+/// `List[T]`; `T[...]`, but for those; or `T(...)`, read and complained of as the qualified name alone.
+spec fn named_type_reads(tokens: Seq<Token>, start: int, end: int, kind: TypeKind) -> bool
+    decreases end - start, 0nat,
+{
+    if !(0 <= start < end) {
+        false
+    } else {
+        match kind {
+            TypeKind::Variable(variable) => end == start + 1 && kind_in(tokens, start) == TokenKind::LowerName
+                && identifier_reads(tokens, start, variable) && !goes_on_from_type_name(kind_in(tokens, end)),
+            TypeKind::Named(name) => the_qualified_name(tokens, start, name) && {
+                ||| end == qualified_end(start, name) && !goes_on_from_type_name(kind_in(tokens, end))
+                    && !(kind_in(tokens, start) == TokenKind::LowerName && name.rest@.len() == 0)
+                ||| kind_in(tokens, qualified_end(start, name)) == TokenKind::LeftParen
+                    && kind_in(tokens, end - 1) == TokenKind::RightParen && start < qualified_end(start, name) < end - 1
+                    && exists|arguments: Seq<Type>| 0 < #[trigger] arguments.len()
+                        && types_listed(tokens, qualified_end(start, name), end - 1, arguments, false)
+            },
+            TypeKind::Set(element) => kind_in(tokens, start) == TokenKind::SetWord
+                && kind_in(tokens, start + 1) == TokenKind::LeftBracket && kind_in(tokens, end - 1) == TokenKind::RightBracket
+                && start + 2 < end - 1 && type_reads(tokens, TypeBinding::Any, start + 2, end - 1, *element),
+            TypeKind::List(element) => kind_in(tokens, start) == TokenKind::ListWord
+                && kind_in(tokens, start + 1) == TokenKind::LeftBracket && kind_in(tokens, end - 1) == TokenKind::RightBracket
+                && start + 2 < end - 1 && type_reads(tokens, TypeBinding::Any, start + 2, end - 1, *element),
+            TypeKind::Application { constructor, arguments } => the_qualified_name(tokens, start, constructor)
+                && kind_in(tokens, qualified_end(start, constructor)) == TokenKind::LeftBracket
+                && kind_in(tokens, end - 1) == TokenKind::RightBracket
+                && qualified_end(start, constructor) < end - 1
+                && types_listed(tokens, qualified_end(start, constructor), end - 1, arguments@, false)
+                && !(arguments@.len() == 1 && constructor.rest@.len() == 0
+                    && (kind_in(tokens, start) == TokenKind::SetWord || kind_in(tokens, start) == TokenKind::ListWord)),
+            _ => false,
+        }
+    }
+}
+
+/// What the parser promises of a type it reads where no body is owed: the grammar's reading, which is well bracketed.
+spec fn type_read(tokens: Seq<Token>, floor: TypeBinding, start: int, end: int, read: Type) -> bool {
+    type_reads(tokens, floor, start, end, read) && well_bracketed(kinds_of(tokens), start, end)
+}
+
+// ---- one reading ----
+
+/// Two types are the same tree but for the text of their names, which is the file's at each name's span: the same
+/// forms, at the same spans.
+spec fn same_type(one: Type, other: Type) -> bool
+    decreases one,
+{
+    &&& one.span == other.span
+    &&& match (one.kind, other.kind) {
+        (TypeKind::Int, TypeKind::Int) => true,
+        (TypeKind::Str, TypeKind::Str) => true,
+        (TypeKind::Bool, TypeKind::Bool) => true,
+        (TypeKind::Unit, TypeKind::Unit) => true,
+        (TypeKind::Variable(a), TypeKind::Variable(b)) => a.span == b.span,
+        (TypeKind::Named(a), TypeKind::Named(b)) => same_qualified_name(a, b),
+        (TypeKind::Set(a), TypeKind::Set(b)) => same_type(*a, *b),
+        (TypeKind::List(a), TypeKind::List(b)) => same_type(*a, *b),
+        (TypeKind::Function { argument: a, result: r }, TypeKind::Function { argument: b, result: q }) =>
+            same_type(*a, *b) && same_type(*r, *q),
+        (TypeKind::Operator { arguments: a, result: r }, TypeKind::Operator { arguments: b, result: q }) =>
+            a@.len() == b@.len() && (forall|item: int| 0 <= item < a@.len() ==> same_type(#[trigger] a@[item], b@[item]))
+                && same_type(*r, *q),
+        (TypeKind::Tuple(a), TypeKind::Tuple(b)) =>
+            a@.len() == b@.len() && forall|item: int| 0 <= item < a@.len() ==> same_type(#[trigger] a@[item], b@[item]),
+        (TypeKind::Record(a), TypeKind::Record(b)) => {
+            &&& a.fields@.len() == b.fields@.len()
+            &&& forall|field: int| 0 <= field < a.fields@.len() ==> (#[trigger] a.fields@[field]).label.span
+                == b.fields@[field].label.span && same_type(a.fields@[field].field_type, b.fields@[field].field_type)
+            &&& match (a.rest, b.rest) {
+                (Some(x), Some(y)) => x.span == y.span,
+                (None, None) => true,
+                _ => false,
+            }
+        },
+        (TypeKind::Application { constructor: c, arguments: a }, TypeKind::Application { constructor: d, arguments: b }) =>
+            same_qualified_name(c, d) && a@.len() == b@.len()
+                && forall|item: int| 0 <= item < a@.len() ==> same_type(#[trigger] a@[item], b@[item]),
+        _ => false,
+    }
+}
+
+/// A token a type can start with.
+spec fn starts_a_type(kind: TokenKind) -> bool {
+    kind == TokenKind::IntType || kind == TokenKind::StrType || kind == TokenKind::BoolType || kind == TokenKind::LeftParen
+        || kind == TokenKind::LeftBrace || name_kind(kind) || reserved_kind(kind)
+}
+
+/// A chain of types starts with a reading before any link, and if it goes on, its first link comes right after
+/// that reading, where the floor lets it go on.
+proof fn chain_starts_with_a_primary(tokens: Seq<Token>, floor: TypeBinding, start: int, end: int, read: Type)
+    requires
+        type_chain_reads(tokens, floor, start, end, read),
+    ensures
+        exists|first_end: int, first: Type| #[trigger] primary_type_reads(tokens, start, first_end, first)
+            && (first_end == end && first == read || first_end < end && type_goes_on_at(tokens, floor, first_end)),
+        starts_a_type(kind_in(tokens, start)),
+    decreases end - start,
+{
+    if primary_type_reads(tokens, start, end, read) {
+        assert(primary_type_kind_reads(tokens, start, end, read.kind));
+    } else {
+        let argument = match read.kind {
+            TypeKind::Function { argument, result: _ } => *argument,
+            TypeKind::Operator { arguments, result: _ } => arguments@[0],
+            _ => read,
+        };
+        let link = choose|link: int| start < link < end && #[trigger] kind_in(tokens, link) == match read.kind {
+            TypeKind::Function { argument: _, result: _ } => TokenKind::Arrow,
+            _ => TokenKind::FatArrow,
+        } && type_chain_reads(tokens, floor, start, link, argument)
+            && type_reads(tokens, match read.kind {
+                TypeKind::Function { argument: _, result: _ } => TypeBinding::Function,
+                _ => TypeBinding::Operator,
+            }, link + 1, end, match read.kind {
+                TypeKind::Function { argument: _, result } => *result,
+                TypeKind::Operator { arguments: _, result } => *result,
+                _ => read,
+            });
+        chain_starts_with_a_primary(tokens, floor, start, link, argument);
+        let (first_end, first) = choose|first_end: int, first: Type| #[trigger] primary_type_reads(tokens, start, first_end, first)
+            && (first_end == link && first == argument || first_end < link && type_goes_on_at(tokens, floor, first_end));
+        if first_end == link {
+            assert(type_goes_on_at(tokens, floor, link));
+        }
+        assert(primary_type_reads(tokens, start, first_end, first));
+    }
+}
+
+/// What a link joins on to: a function's argument, or an operator's only one.
+spec fn left_of(read: Type) -> Type {
+    match read.kind {
+        TypeKind::Function { argument, result: _ } => *argument,
+        TypeKind::Operator { arguments, result: _ } => arguments@[0],
+        _ => read,
+    }
+}
+
+/// What a link holds after it: the result.
+spec fn right_of(read: Type) -> Type {
+    match read.kind {
+        TypeKind::Function { argument: _, result } => *result,
+        TypeKind::Operator { arguments: _, result } => *result,
+        _ => read,
+    }
+}
+
+/// How tightly the link a type is read by holds: `->` for a function, `=>` for an operator.
+spec fn link_binding(read: Type) -> TypeBinding {
+    match read.kind {
+        TypeKind::Function { argument: _, result: _ } => TypeBinding::Function,
+        _ => TypeBinding::Operator,
+    }
+}
+
+/// A chain read to `end` whose last link is at `link`: a chain before it, and after it the type the link holds.
+spec fn linked_at(tokens: Seq<Token>, floor: TypeBinding, start: int, link: int, end: int, read: Type) -> bool {
+    &&& 0 <= start < link < end <= tokens.len()
+    &&& read.span == span_over(tokens, start, end)
+    &&& match read.kind {
+        TypeKind::Function { argument, result } => kind_in(tokens, link) == TokenKind::Arrow
+            && type_tightness(TypeBinding::Function) >= type_tightness(floor)
+            && type_chain_reads(tokens, floor, start, link, *argument)
+            && type_reads(tokens, TypeBinding::Function, link + 1, end, *result),
+        TypeKind::Operator { arguments, result } => arguments@.len() == 1 && kind_in(tokens, link) == TokenKind::FatArrow
+            && type_tightness(TypeBinding::Operator) >= type_tightness(floor)
+            && type_chain_reads(tokens, floor, start, link, arguments@[0])
+            && type_reads(tokens, TypeBinding::Operator, link + 1, end, *result),
+        _ => false,
+    }
+}
+
+/// `node`, read from `start` to `at`, is on the left spine of the chain `read` read to `end`: it is that chain, or is
+/// on the spine of what the chain's last link joins on to.
+spec fn on_spine(tokens: Seq<Token>, floor: TypeBinding, start: int, at: int, node: Type, end: int, read: Type) -> bool
+    decreases end - at,
+{
+    if at == end {
+        node == read
+    } else {
+        at < end && exists|link: int| at <= link < end && #[trigger] linked_at(tokens, floor, start, link, end, read)
+            && on_spine(tokens, floor, start, at, node, link, left_of(read))
+    }
+}
+
+/// A chain linked at `link`: its parts, and that the floor lets a chain go on there.
+proof fn link_parts(tokens: Seq<Token>, floor: TypeBinding, start: int, link: int, end: int, read: Type)
+    requires
+        linked_at(tokens, floor, start, link, end, read),
+    ensures
+        type_chain_reads(tokens, floor, start, link, left_of(read)),
+        type_reads(tokens, link_binding(read), link + 1, end, right_of(read)),
+        type_link(kind_in(tokens, link)) == Some(link_binding(read)),
+        type_goes_on_at(tokens, floor, link),
+{
+}
+
+/// A chain that is no reading before any link has a last link.
+proof fn chain_linked(tokens: Seq<Token>, floor: TypeBinding, start: int, end: int, read: Type) -> (link: int)
+    requires
+        type_chain_reads(tokens, floor, start, end, read),
+        !primary_type_reads(tokens, start, end, read),
+    ensures
+        linked_at(tokens, floor, start, link, end, read),
+{
+    match read.kind {
+        TypeKind::Function { argument, result } => choose|link: int| start < link < end
+            && #[trigger] kind_in(tokens, link) == TokenKind::Arrow
+            && type_tightness(TypeBinding::Function) >= type_tightness(floor)
+            && type_chain_reads(tokens, floor, start, link, *argument)
+            && type_reads(tokens, TypeBinding::Function, link + 1, end, *result),
+        TypeKind::Operator { arguments, result } => choose|link: int| start < link < end
+            && #[trigger] kind_in(tokens, link) == TokenKind::FatArrow
+            && type_tightness(TypeBinding::Operator) >= type_tightness(floor)
+            && type_chain_reads(tokens, floor, start, link, arguments@[0])
+            && type_reads(tokens, TypeBinding::Operator, link + 1, end, *result),
+        _ => 0,
+    }
+}
+
+/// A chain's reading before any link is on its spine, at the bottom.
+proof fn spine_bottom(tokens: Seq<Token>, floor: TypeBinding, start: int, end: int, read: Type) -> (bottom: (int, Type))
+    requires
+        type_chain_reads(tokens, floor, start, end, read),
+    ensures
+        start < bottom.0 <= end,
+        primary_type_reads(tokens, start, bottom.0, bottom.1),
+        on_spine(tokens, floor, start, bottom.0, bottom.1, end, read),
+    decreases end - start,
+{
+    if primary_type_reads(tokens, start, end, read) {
+        assert(on_spine(tokens, floor, start, end, read, end, read));
+        (end, read)
+    } else {
+        let link = chain_linked(tokens, floor, start, end, read);
+        link_parts(tokens, floor, start, link, end, read);
+        let (at, bottom) = spine_bottom(tokens, floor, start, link, left_of(read));
+        assert(on_spine(tokens, floor, start, at, bottom, end, read));
+        (at, bottom)
+    }
+}
+
+/// Above a node on a chain's spine short of its end, the next node up links it on, right after it.
+proof fn spine_step<'t>(tokens: Seq<Token>, floor: TypeBinding, start: int, at: int, node: Type<'t>, end: int, read: Type<'t>) -> (next: (int, Type<'t>))
+    requires
+        on_spine(tokens, floor, start, at, node, end, read),
+        at < end,
+    ensures
+        at < next.0 <= end,
+        on_spine(tokens, floor, start, next.0, next.1, end, read),
+        linked_at(tokens, floor, start, at, next.0, next.1),
+        left_of(next.1) == node,
+    decreases end - at,
+{
+    let link = choose|link: int| at <= link < end && #[trigger] linked_at(tokens, floor, start, link, end, read)
+        && on_spine(tokens, floor, start, at, node, link, left_of(read));
+    assert(on_spine(tokens, floor, start, end, read, end, read));
+    if link == at {
+        assert(on_spine(tokens, floor, start, at, node, at, left_of(read)));
+        (end, read)
+    } else {
+        let (next_end, next) = spine_step(tokens, floor, start, at, node, link, left_of(read));
+        assert(on_spine(tokens, floor, start, next_end, next, end, read));
+        (next_end, next)
+    }
+}
+
+/// Two chains linked at one token, to one end, by alike parts, are alike.
+proof fn links_alike(tokens: Seq<Token>, floor: TypeBinding, start: int, link: int, end: int, one: Type, other: Type)
+    requires
+        linked_at(tokens, floor, start, link, end, one),
+        linked_at(tokens, floor, start, link, end, other),
+        same_type(left_of(one), left_of(other)),
+        same_type(right_of(one), right_of(other)),
+    ensures
+        same_type(one, other),
+{
+    match (one.kind, other.kind) {
+        (TypeKind::Operator { arguments: a, result: _ }, TypeKind::Operator { arguments: b, result: _ }) => {
+            assert forall|item: int| 0 <= item < a@.len() implies same_type(#[trigger] a@[item], b@[item]) by {
+                assert(item == 0);
+            }
+        },
+        _ => {},
+    }
+}
+
+/// A type reads one way: two readings asked for one floor from one token stop at one token, and are the same tree
+/// but for the text of their names, which is the file's at each name's span.
+proof fn one_type(tokens: Seq<Token>, floor: TypeBinding, start: int, end1: int, one: Type, end2: int, other: Type)
+    requires
+        type_reads(tokens, floor, start, end1, one),
+        type_reads(tokens, floor, start, end2, other),
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 10int, 0int,
+{
+    type_takes_a_token(tokens, floor, start, end1, one);
+    if end1 <= end2 {
+        let node = chain_prefix(tokens, floor, start, end1, one, end2, other);
+        assert(on_spine(tokens, floor, start, end1, node, end2, other));
+    } else {
+        chain_prefix(tokens, floor, start, end2, other, end1, one);
+    }
+}
+
+/// Two chains asked for one floor from one token: the one that ends first is alike to a node on the other's spine,
+/// and if it ends short of the other, the floor lets a link go on where it ends.
+proof fn chain_prefix<'t>(tokens: Seq<Token>, floor: TypeBinding, start: int, end1: int, one: Type<'t>, end2: int, other: Type<'t>) -> (node: Type<'t>)
+    requires
+        type_chain_reads(tokens, floor, start, end1, one),
+        type_chain_reads(tokens, floor, start, end2, other),
+        end1 <= end2,
+    ensures
+        on_spine(tokens, floor, start, end1, node, end2, other),
+        same_type(one, node),
+        end1 < end2 ==> type_goes_on_at(tokens, floor, end1),
+    decreases tokens.len() - start, 9int, end1 - start,
+{
+    if primary_type_reads(tokens, start, end1, one) {
+        let (at, bottom) = spine_bottom(tokens, floor, start, end2, other);
+        primary_alike(tokens, start, end1, one, at, bottom);
+        if end1 < end2 {
+            let (next_end, next) = spine_step(tokens, floor, start, end1, bottom, end2, other);
+            link_parts(tokens, floor, start, end1, next_end, next);
+        }
+        bottom
+    } else {
+        let link = chain_linked(tokens, floor, start, end1, one);
+        link_parts(tokens, floor, start, link, end1, one);
+        let below = chain_prefix(tokens, floor, start, link, left_of(one), end2, other);
+        let (next_end, next) = spine_step(tokens, floor, start, link, below, end2, other);
+        link_parts(tokens, floor, start, link, next_end, next);
+        type_takes_a_token(tokens, link_binding(one), link + 1, end1, right_of(one));
+        one_type(tokens, link_binding(one), link + 1, end1, right_of(one), next_end, right_of(next));
+        links_alike(tokens, floor, start, link, end1, one, next);
+        if end1 < end2 {
+            let (after_end, after) = spine_step(tokens, floor, start, end1, next, end2, other);
+            link_parts(tokens, floor, start, end1, after_end, after);
+        }
+        next
+    }
+}
+
+/// A reading before any link reads one way.
+proof fn primary_alike(tokens: Seq<Token>, start: int, end1: int, one: Type, end2: int, other: Type)
+    requires
+        primary_type_reads(tokens, start, end1, one),
+        primary_type_reads(tokens, start, end2, other),
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 8int, 0int,
+{
+    let first = kind_in(tokens, start);
+    assert(primary_type_kind_reads(tokens, start, end1, one.kind));
+    assert(primary_type_kind_reads(tokens, start, end2, other.kind));
+    if first == TokenKind::LeftParen {
+        assert(parenthesized_type_reads(tokens, start, end1, one.kind));
+        assert(parenthesized_type_reads(tokens, start, end2, other.kind));
+        paren_alike(tokens, start, end1, one, end2, other);
+    } else if first == TokenKind::LeftBrace {
+        assert(record_type_reads(tokens, start, end1, one.kind));
+        assert(record_type_reads(tokens, start, end2, other.kind));
+        record_alike(tokens, start, end1, one, end2, other);
+    } else if name_kind(first) || reserved_kind(first) {
+        assert(named_type_reads(tokens, start, end1, one.kind));
+        assert(named_type_reads(tokens, start, end2, other.kind));
+        named_alike(tokens, start, end1, one, end2, other);
+    }
+}
+
+// ---- lists ----
+
+/// A bracket that ends a list of types: no comma, and no type starts with it.
+spec fn closes_a_list(kind: TokenKind) -> bool {
+    kind == TokenKind::RightParen || kind == TokenKind::RightBracket
+}
+
+/// The first of some types with commas between them, as many as `count`, read from where they start, and where
+/// more come after them, a comma and then a type.
+proof fn between_take(tokens: Seq<Token>, start: int, end: int, items: Seq<Type>, count: int) -> (stop: int)
+    requires
+        types_between(tokens, start, end, items),
+        1 <= count <= items.len(),
+    ensures
+        types_between(tokens, start, stop, items.take(count)),
+        count == items.len() ==> stop == end,
+        count < items.len() ==> start < stop < end && kind_in(tokens, stop) == TokenKind::Comma
+            && starts_a_type(kind_in(tokens, stop + 1)),
+    decreases items.len(),
+{
+    if count == items.len() {
+        assert(items.take(count) =~= items);
+        end
+    } else {
+        let comma = choose|comma: int| start < comma < end && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && types_between(tokens, start, comma, items.drop_last())
+            && type_reads(tokens, TypeBinding::Any, comma + 1, end, items.last());
+        if count == items.len() - 1 {
+            assert(items.take(count) =~= items.drop_last());
+            assert(type_chain_reads(tokens, TypeBinding::Any, comma + 1, end, items.last()));
+            chain_starts_with_a_primary(tokens, TypeBinding::Any, comma + 1, end, items.last());
+            comma
+        } else {
+            let stop = between_take(tokens, start, comma, items.drop_last(), count);
+            assert(items.drop_last().take(count) =~= items.take(count));
+            stop
+        }
+    }
+}
+
+/// Types listed after a bracket start right after it, with a type.
+proof fn listed_first(tokens: Seq<Token>, open: int, close: int, items: Seq<Type>)
+    requires
+        types_listed(tokens, open, close, items, true),
+    ensures
+        items.len() >= 1,
+        starts_a_type(kind_in(tokens, open + 1)),
+{
+    let end = if types_between(tokens, open + 1, close, items) { close } else { close - 1 };
+    assert(types_between(tokens, open + 1, end, items));
+    let stop = between_take(tokens, open + 1, end, items, 1);
+    assert(items.take(1)[0] == items[0]);
+    assert(type_reads(tokens, TypeBinding::Any, open + 1, stop, items.take(1)[0]));
+    assert(type_chain_reads(tokens, TypeBinding::Any, open + 1, stop, items.take(1)[0]));
+    chain_starts_with_a_primary(tokens, TypeBinding::Any, open + 1, stop, items.take(1)[0]);
+}
+
+/// One type between brackets is a list of one.
+proof fn one_listed(tokens: Seq<Token>, open: int, close: int, item: Type) -> (items: Seq<Type>)
+    requires
+        0 <= open,
+        type_reads(tokens, TypeBinding::Any, open + 1, close, item),
+    ensures
+        types_listed(tokens, open, close, items, true),
+        items.len() == 1,
+        items[0] == item,
+{
+    type_takes_a_token(tokens, TypeBinding::Any, open + 1, close, item);
+    let items = seq![item];
+    assert(items[0] == item);
+    assert(types_between(tokens, open + 1, close, items));
+    items
+}
+
+/// Types with commas between them, as many on each side, from one token: they end at one token and are alike, item
+/// by item.
+proof fn between_same(tokens: Seq<Token>, start: int, end1: int, items1: Seq<Type>, end2: int, items2: Seq<Type>)
+    requires
+        types_between(tokens, start, end1, items1),
+        types_between(tokens, start, end2, items2),
+        items1.len() == items2.len(),
+    ensures
+        end1 == end2,
+        forall|item: int| 0 <= item < items1.len() ==> same_type(#[trigger] items1[item], items2[item]),
+    decreases tokens.len() - start + 1, 4int, items1.len() as int,
+{
+    if items1.len() == 1 {
+        assert(type_reads(tokens, TypeBinding::Any, start, end1, items1[0]));
+        assert(type_reads(tokens, TypeBinding::Any, start, end2, items2[0]));
+        type_takes_a_token(tokens, TypeBinding::Any, start, end1, items1[0]);
+        one_type(tokens, TypeBinding::Any, start, end1, items1[0], end2, items2[0]);
+    } else {
+        let comma1 = choose|comma: int| start < comma < end1 && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && types_between(tokens, start, comma, items1.drop_last())
+            && type_reads(tokens, TypeBinding::Any, comma + 1, end1, items1.last());
+        let comma2 = choose|comma: int| start < comma < end2 && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && types_between(tokens, start, comma, items2.drop_last())
+            && type_reads(tokens, TypeBinding::Any, comma + 1, end2, items2.last());
+        between_same(tokens, start, comma1, items1.drop_last(), comma2, items2.drop_last());
+        type_takes_a_token(tokens, TypeBinding::Any, comma1 + 1, end1, items1.last());
+        one_type(tokens, TypeBinding::Any, comma1 + 1, end1, items1.last(), end2, items2.last());
+        assert forall|item: int| 0 <= item < items1.len() implies same_type(#[trigger] items1[item], items2[item]) by {
+            if item < items1.len() - 1 {
+                assert(items1.drop_last()[item] == items1[item]);
+                assert(items2.drop_last()[item] == items2[item]);
+            }
+        }
+    }
+}
+
+/// Types listed from one bracket, each list closed by a bracket that ends a list: they close at one bracket and are
+/// alike, item by item.
+proof fn list_alike(tokens: Seq<Token>, open: int, close1: int, items1: Seq<Type>, close2: int, items2: Seq<Type>)
+    requires
+        types_listed(tokens, open, close1, items1, true),
+        types_listed(tokens, open, close2, items2, true),
+        closes_a_list(kind_in(tokens, close1)),
+        closes_a_list(kind_in(tokens, close2)),
+    ensures
+        close1 == close2,
+        items1.len() == items2.len(),
+        forall|item: int| 0 <= item < items1.len() ==> same_type(#[trigger] items1[item], items2[item]),
+    decreases tokens.len() - open, 5int, 0int,
+{
+    let end1 = if types_between(tokens, open + 1, close1, items1) { close1 } else { close1 - 1 };
+    let end2 = if types_between(tokens, open + 1, close2, items2) { close2 } else { close2 - 1 };
+    assert(types_between(tokens, open + 1, end1, items1));
+    assert(types_between(tokens, open + 1, end2, items2));
+    if items1.len() <= items2.len() {
+        let stop = between_take(tokens, open + 1, end2, items2, items1.len() as int);
+        between_same(tokens, open + 1, end1, items1, stop, items2.take(items1.len() as int));
+        if items1.len() == items2.len() {
+            assert(items2.take(items1.len() as int) =~= items2);
+        }
+    } else {
+        let stop = between_take(tokens, open + 1, end1, items1, items2.len() as int);
+        between_same(tokens, open + 1, end2, items2, stop, items1.take(items2.len() as int));
+    }
+}
+
+// ---- parentheses ----
+
+/// `'(' arguments ')' '=>' type` from the `(` at `start`, its `)` at `close`.
+spec fn operator_closes_at(tokens: Seq<Token>, start: int, close: int, end: int, kind: TypeKind) -> bool {
+    match kind {
+        TypeKind::Operator { arguments, result } => start < close && close + 1 < end
+            && kind_in(tokens, close) == TokenKind::RightParen && kind_in(tokens, close + 1) == TokenKind::FatArrow
+            && operator_arguments_read(tokens, start, close, arguments@)
+            && type_reads(tokens, TypeBinding::Any, close + 2, end, *result),
+        _ => false,
+    }
+}
+
+/// What a `(` at `start` opens where it is no operator's: `()`, a tuple, or one type in parentheses, up to the `)`
+/// before `end`, with no `=>` after it.
+spec fn parenthesized_alone(tokens: Seq<Token>, start: int, end: int, kind: TypeKind) -> bool {
+    kind_in(tokens, end - 1) == TokenKind::RightParen && kind_in(tokens, end) != TokenKind::FatArrow && {
+        ||| kind is Unit && end == start + 2
+        ||| kind matches TypeKind::Tuple(items) && items@.len() >= 2 && types_listed(tokens, start, end - 1, items@, true)
+        ||| type_reads(tokens, TypeBinding::Any, start + 1, end - 1, Type { kind, span: span_over(tokens, start + 1, end - 1) })
+    }
+}
+
+/// Where an operator's `)` is, if a `(` at `start` reads as an operator's, and else that it reads as no operator's.
+proof fn operator_close(tokens: Seq<Token>, start: int, end: int, kind: TypeKind) -> (close: int)
+    requires
+        parenthesized_type_reads(tokens, start, end, kind),
+    ensures
+        0 <= start,
+        start + 1 < end,
+        operator_closes_at(tokens, start, close, end, kind) || parenthesized_alone(tokens, start, end, kind),
+{
+    match kind {
+        TypeKind::Operator { arguments, result } => if exists|close: int| start < close && close + 1 < end
+            && #[trigger] kind_in(tokens, close) == TokenKind::RightParen
+            && kind_in(tokens, close + 1) == TokenKind::FatArrow
+            && operator_arguments_read(tokens, start, close, arguments@)
+            && type_reads(tokens, TypeBinding::Any, close + 2, end, *result) {
+            choose|close: int| start < close && close + 1 < end
+                && #[trigger] kind_in(tokens, close) == TokenKind::RightParen
+                && kind_in(tokens, close + 1) == TokenKind::FatArrow
+                && operator_arguments_read(tokens, start, close, arguments@)
+                && type_reads(tokens, TypeBinding::Any, close + 2, end, *result)
+        } else {
+            0
+        },
+        _ => 0,
+    }
+}
+
+/// The types a `(` holds where it is a tuple or one type in parentheses, listed up to its `)`.
+proof fn parenthesized_items(tokens: Seq<Token>, start: int, end: int, kind: TypeKind) -> (items: Seq<Type>)
+    requires
+        0 <= start,
+        parenthesized_alone(tokens, start, end, kind),
+        !(kind is Unit && end == start + 2),
+    ensures
+        types_listed(tokens, start, end - 1, items, true),
+        kind matches TypeKind::Tuple(listed) && listed@ == items && items.len() >= 2
+            || items.len() == 1 && items[0] == (Type { kind, span: span_over(tokens, start + 1, end - 1) }),
+{
+    let listed = match kind {
+        TypeKind::Tuple(listed) => listed@,
+        _ => seq![],
+    };
+    if kind is Tuple && listed.len() >= 2 && types_listed(tokens, start, end - 1, listed, true) {
+        listed
+    } else {
+        one_listed(tokens, start, end - 1, Type { kind, span: span_over(tokens, start + 1, end - 1) })
+    }
+}
+
+/// A `(` read as an operator's is read as no other parenthesis: that one's `)` would be the operator's, with the `=>`
+/// after it.
+proof fn operator_alone(tokens: Seq<Token>, start: int, close: int, end1: int, kind1: TypeKind, end2: int, kind2: TypeKind)
+    requires
+        0 <= start,
+        operator_closes_at(tokens, start, close, end1, kind1),
+        parenthesized_alone(tokens, start, end2, kind2),
+    ensures
+        false,
+    decreases tokens.len() - start, 6int, 0int,
+{
+    let arguments = match kind1 {
+        TypeKind::Operator { arguments, result: _ } => arguments@,
+        _ => seq![],
+    };
+    assert(operator_arguments_read(tokens, start, close, arguments));
+    if arguments.len() > 0 {
+        listed_first(tokens, start, close, arguments);
+    }
+    if !(kind2 is Unit && end2 == start + 2) {
+        let items = parenthesized_items(tokens, start, end2, kind2);
+        listed_first(tokens, start, end2 - 1, items);
+        if arguments.len() > 0 {
+            list_alike(tokens, start, close, arguments, end2 - 1, items);
+        }
+    }
+}
+
+/// Two operators' readings of one `(` are alike.
+proof fn operators_alike(tokens: Seq<Token>, start: int, close1: int, end1: int, one: Type, close2: int, end2: int, other: Type)
+    requires
+        0 <= start,
+        one.span == span_over(tokens, start, end1),
+        other.span == span_over(tokens, start, end2),
+        operator_closes_at(tokens, start, close1, end1, one.kind),
+        operator_closes_at(tokens, start, close2, end2, other.kind),
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 6int, 0int,
+{
+    match (one.kind, other.kind) {
+        (TypeKind::Operator { arguments: a, result: r }, TypeKind::Operator { arguments: b, result: q }) => {
+            assert(operator_arguments_read(tokens, start, close1, a@));
+            assert(operator_arguments_read(tokens, start, close2, b@));
+            if a@.len() > 0 {
+                listed_first(tokens, start, close1, a@);
+            }
+            if b@.len() > 0 {
+                listed_first(tokens, start, close2, b@);
+            }
+            if a@.len() > 0 && b@.len() > 0 {
+                list_alike(tokens, start, close1, a@, close2, b@);
+            }
+            assert(close1 == close2);
+            type_takes_a_token(tokens, TypeBinding::Any, close1 + 2, end1, *r);
+            one_type(tokens, TypeBinding::Any, close1 + 2, end1, *r, end2, *q);
+        },
+        _ => {},
+    }
+}
+
+/// Two readings of one `(` as no operator's are alike.
+proof fn parens_alone_alike(tokens: Seq<Token>, start: int, end1: int, one: Type, end2: int, other: Type)
+    requires
+        0 <= start,
+        one.span == span_over(tokens, start, end1),
+        other.span == span_over(tokens, start, end2),
+        parenthesized_alone(tokens, start, end1, one.kind),
+        parenthesized_alone(tokens, start, end2, other.kind),
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 6int, 0int,
+{
+    let unit1 = one.kind is Unit && end1 == start + 2;
+    let unit2 = other.kind is Unit && end2 == start + 2;
+    if !unit1 && !unit2 {
+        let items1 = parenthesized_items(tokens, start, end1, one.kind);
+        let items2 = parenthesized_items(tokens, start, end2, other.kind);
+        list_alike(tokens, start, end1 - 1, items1, end2 - 1, items2);
+        if items1.len() == 1 {
+            assert(same_type(items1[0], items2[0]));
+        }
+    } else if !unit1 {
+        let items1 = parenthesized_items(tokens, start, end1, one.kind);
+        listed_first(tokens, start, end1 - 1, items1);
+    } else if !unit2 {
+        let items2 = parenthesized_items(tokens, start, end2, other.kind);
+        listed_first(tokens, start, end2 - 1, items2);
+    }
+}
+
+/// What a `(` opens reads one way.
+proof fn paren_alike(tokens: Seq<Token>, start: int, end1: int, one: Type, end2: int, other: Type)
+    requires
+        one.span == span_over(tokens, start, end1),
+        other.span == span_over(tokens, start, end2),
+        parenthesized_type_reads(tokens, start, end1, one.kind),
+        parenthesized_type_reads(tokens, start, end2, other.kind),
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 7int, 0int,
+{
+    let close1 = operator_close(tokens, start, end1, one.kind);
+    let close2 = operator_close(tokens, start, end2, other.kind);
+    let operator1 = operator_closes_at(tokens, start, close1, end1, one.kind);
+    let operator2 = operator_closes_at(tokens, start, close2, end2, other.kind);
+    if operator1 && operator2 {
+        operators_alike(tokens, start, close1, end1, one, close2, end2, other);
+    } else if operator1 {
+        operator_alone(tokens, start, close1, end1, one.kind, end2, other.kind);
+    } else if operator2 {
+        operator_alone(tokens, start, close2, end2, other.kind, end1, one.kind);
+    } else {
+        parens_alone_alike(tokens, start, end1, one, end2, other);
+    }
+}
+
+// ---- records ----
+
+/// How a row with fields ends after them, at `after`: at its `}`, with a comma, or with `'|' identifier`.
+spec fn row_ends(tokens: Seq<Token>, after: int, close: int, rest: Option<Name>) -> bool {
+    ||| rest is None && close == after
+    ||| rest is None && close == after + 1 && kind_in(tokens, after) == TokenKind::Comma
+    ||| close == after + 2 && kind_in(tokens, after) == TokenKind::Pipe
+        && (rest matches Some(variable) && identifier_reads(tokens, after + 1, variable))
+}
+
+/// Where a row's fields end.
+proof fn fields_end(tokens: Seq<Token>, open: int, close: int, fields: Seq<RowField>, rest: Option<Name>) -> (after: int)
+    requires
+        row_reads(tokens, open, close, fields, rest),
+        fields.len() > 0,
+    ensures
+        fields_between(tokens, open + 1, after, fields),
+        row_ends(tokens, after, close, rest),
+{
+    if rest is None && fields_between(tokens, open + 1, close, fields) {
+        close
+    } else if rest is None && open + 1 < close && kind_in(tokens, close - 1) == TokenKind::Comma
+        && fields_between(tokens, open + 1, close - 1, fields) {
+        close - 1
+    } else {
+        close - 2
+    }
+}
+
+/// A field starts with its label, a name.
+proof fn field_starts(tokens: Seq<Token>, start: int, end: int, field: RowField)
+    requires
+        field_reads(tokens, start, end, field),
+    ensures
+        name_kind(kind_in(tokens, start)) || reserved_kind(kind_in(tokens, start)),
+        start < end,
+{
+    let label = choose|label: QualifiedName| #[trigger] the_qualified_name(tokens, start, label) && field.label == label.first
+        && start < qualified_end(start, label) < end
+        && kind_in(tokens, qualified_end(start, label)) == TokenKind::Colon
+        && type_reads(tokens, TypeBinding::Any, qualified_end(start, label) + 1, end, field.field_type);
+    assert(identifier_reads(tokens, start, label.first));
+}
+
+/// The first of some fields with commas between them, as many as `count`, read from where they start, and where
+/// more come after them, a comma and then a name.
+proof fn fields_take(tokens: Seq<Token>, start: int, end: int, fields: Seq<RowField>, count: int) -> (stop: int)
+    requires
+        fields_between(tokens, start, end, fields),
+        1 <= count <= fields.len(),
+    ensures
+        fields_between(tokens, start, stop, fields.take(count)),
+        count == fields.len() ==> stop == end,
+        count < fields.len() ==> start < stop < end && kind_in(tokens, stop) == TokenKind::Comma
+            && (name_kind(kind_in(tokens, stop + 1)) || reserved_kind(kind_in(tokens, stop + 1))),
+    decreases fields.len(),
+{
+    if count == fields.len() {
+        assert(fields.take(count) =~= fields);
+        end
+    } else {
+        let comma = choose|comma: int| start < comma < end && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && fields_between(tokens, start, comma, fields.drop_last())
+            && field_reads(tokens, comma + 1, end, fields.last());
+        if count == fields.len() - 1 {
+            assert(fields.take(count) =~= fields.drop_last());
+            field_starts(tokens, comma + 1, end, fields.last());
+            comma
+        } else {
+            let stop = fields_take(tokens, start, comma, fields.drop_last(), count);
+            assert(fields.drop_last().take(count) =~= fields.take(count));
+            stop
+        }
+    }
+}
+
+/// Fields start with a name.
+proof fn fields_first(tokens: Seq<Token>, start: int, end: int, fields: Seq<RowField>)
+    requires
+        fields_between(tokens, start, end, fields),
+    ensures
+        name_kind(kind_in(tokens, start)) || reserved_kind(kind_in(tokens, start)),
+{
+    let stop = fields_take(tokens, start, end, fields, 1);
+    assert(fields.take(1)[0] == fields[0]);
+    assert(field_reads(tokens, start, stop, fields.take(1)[0]));
+    field_starts(tokens, start, stop, fields.take(1)[0]);
+}
+
+/// A field reads one way.
+proof fn field_alike(tokens: Seq<Token>, start: int, end1: int, one: RowField, end2: int, other: RowField)
+    requires
+        field_reads(tokens, start, end1, one),
+        field_reads(tokens, start, end2, other),
+    ensures
+        end1 == end2,
+        one.label.span == other.label.span,
+        same_type(one.field_type, other.field_type),
+    decreases tokens.len() - start, 3int, 0int,
+{
+    let label1 = choose|label: QualifiedName| #[trigger] the_qualified_name(tokens, start, label) && one.label == label.first
+        && start < qualified_end(start, label) < end1
+        && kind_in(tokens, qualified_end(start, label)) == TokenKind::Colon
+        && type_reads(tokens, TypeBinding::Any, qualified_end(start, label) + 1, end1, one.field_type);
+    let label2 = choose|label: QualifiedName| #[trigger] the_qualified_name(tokens, start, label) && other.label == label.first
+        && start < qualified_end(start, label) < end2
+        && kind_in(tokens, qualified_end(start, label)) == TokenKind::Colon
+        && type_reads(tokens, TypeBinding::Any, qualified_end(start, label) + 1, end2, other.field_type);
+    names_alike(tokens, start, label1, label2);
+    type_takes_a_token(tokens, TypeBinding::Any, qualified_end(start, label1) + 1, end1, one.field_type);
+    one_type(tokens, TypeBinding::Any, qualified_end(start, label1) + 1, end1, one.field_type, end2, other.field_type);
+}
+
+/// Fields with commas between them, as many on each side, from one token: they end at one token and are alike,
+/// field by field.
+proof fn fields_same(tokens: Seq<Token>, start: int, end1: int, fields1: Seq<RowField>, end2: int, fields2: Seq<RowField>)
+    requires
+        fields_between(tokens, start, end1, fields1),
+        fields_between(tokens, start, end2, fields2),
+        fields1.len() == fields2.len(),
+    ensures
+        end1 == end2,
+        forall|field: int| 0 <= field < fields1.len() ==> (#[trigger] fields1[field]).label.span == fields2[field].label.span
+            && same_type(fields1[field].field_type, fields2[field].field_type),
+    decreases tokens.len() - start + 1, 4int, fields1.len() as int,
+{
+    if fields1.len() == 1 {
+        assert(field_reads(tokens, start, end1, fields1[0]));
+        assert(field_reads(tokens, start, end2, fields2[0]));
+        field_starts(tokens, start, end1, fields1[0]);
+        field_alike(tokens, start, end1, fields1[0], end2, fields2[0]);
+    } else {
+        let comma1 = choose|comma: int| start < comma < end1 && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && fields_between(tokens, start, comma, fields1.drop_last())
+            && field_reads(tokens, comma + 1, end1, fields1.last());
+        let comma2 = choose|comma: int| start < comma < end2 && #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && fields_between(tokens, start, comma, fields2.drop_last())
+            && field_reads(tokens, comma + 1, end2, fields2.last());
+        fields_same(tokens, start, comma1, fields1.drop_last(), comma2, fields2.drop_last());
+        field_starts(tokens, comma1 + 1, end1, fields1.last());
+        field_alike(tokens, comma1 + 1, end1, fields1.last(), end2, fields2.last());
+        assert forall|field: int| 0 <= field < fields1.len() implies (#[trigger] fields1[field]).label.span
+            == fields2[field].label.span && same_type(fields1[field].field_type, fields2[field].field_type) by {
+            if field < fields1.len() - 1 {
+                assert(fields1.drop_last()[field] == fields1[field]);
+                assert(fields2.drop_last()[field] == fields2[field]);
+            }
+        }
+    }
+}
+
+/// A row between braces from one `{`, each closed by a `}`, reads one way.
+proof fn row_alike(
+    tokens: Seq<Token>,
+    open: int,
+    close1: int,
+    fields1: Seq<RowField>,
+    rest1: Option<Name>,
+    close2: int,
+    fields2: Seq<RowField>,
+    rest2: Option<Name>,
+)
+    requires
+        row_reads(tokens, open, close1, fields1, rest1),
+        row_reads(tokens, open, close2, fields2, rest2),
+        kind_in(tokens, close1) == TokenKind::RightBrace,
+        kind_in(tokens, close2) == TokenKind::RightBrace,
+    ensures
+        close1 == close2,
+        fields1.len() == fields2.len(),
+        forall|field: int| 0 <= field < fields1.len() ==> (#[trigger] fields1[field]).label.span == fields2[field].label.span
+            && same_type(fields1[field].field_type, fields2[field].field_type),
+        match (rest1, rest2) {
+            (Some(x), Some(y)) => x.span == y.span,
+            (None, None) => true,
+            _ => false,
+        },
+    decreases tokens.len() - open, 5int, 0int,
+{
+    if fields1.len() > 0 && fields2.len() > 0 {
+        let after1 = fields_end(tokens, open, close1, fields1, rest1);
+        let after2 = fields_end(tokens, open, close2, fields2, rest2);
+        if fields1.len() <= fields2.len() {
+            let stop = fields_take(tokens, open + 1, after2, fields2, fields1.len() as int);
+            fields_same(tokens, open + 1, after1, fields1, stop, fields2.take(fields1.len() as int));
+            if fields1.len() == fields2.len() {
+                assert(fields2.take(fields1.len() as int) =~= fields2);
+            }
+        } else {
+            let stop = fields_take(tokens, open + 1, after1, fields1, fields2.len() as int);
+            fields_same(tokens, open + 1, after2, fields2, stop, fields1.take(fields2.len() as int));
+        }
+    } else if fields1.len() > 0 {
+        let after1 = fields_end(tokens, open, close1, fields1, rest1);
+        fields_first(tokens, open + 1, after1, fields1);
+    } else if fields2.len() > 0 {
+        let after2 = fields_end(tokens, open, close2, fields2, rest2);
+        fields_first(tokens, open + 1, after2, fields2);
+    }
+}
+
+/// What a `{` opens reads one way.
+proof fn record_alike(tokens: Seq<Token>, start: int, end1: int, one: Type, end2: int, other: Type)
+    requires
+        one.span == span_over(tokens, start, end1),
+        other.span == span_over(tokens, start, end2),
+        record_type_reads(tokens, start, end1, one.kind),
+        record_type_reads(tokens, start, end2, other.kind),
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 7int, 0int,
+{
+    match (one.kind, other.kind) {
+        (TypeKind::Record(a), TypeKind::Record(b)) => {
+            row_alike(tokens, start, end1 - 1, a.fields@, a.rest, end2 - 1, b.fields@, b.rest);
+        },
+        _ => {},
+    }
+}
+
+// ---- names ----
+
+/// The name a type read from a name starts with, where it is one: a named type's, or an application's.
+spec fn name_in(kind: TypeKind) -> Option<QualifiedName> {
+    match kind {
+        TypeKind::Named(name) => Some(name),
+        TypeKind::Application { constructor, arguments: _ } => Some(constructor),
+        _ => None,
+    }
+}
+
+/// Where the name a type read from a name starts with ends.
+spec fn name_end(start: int, kind: TypeKind) -> int {
+    match name_in(kind) {
+        Some(name) => qualified_end(start, name),
+        None => start + 1,
+    }
+}
+
+/// Two names read from one token, each as far as the grammar reads it, are the same parts of the file.
+proof fn names_alike(tokens: Seq<Token>, start: int, one: QualifiedName, other: QualifiedName)
+    requires
+        the_qualified_name(tokens, start, one),
+        the_qualified_name(tokens, start, other),
+    ensures
+        same_qualified_name(one, other),
+        qualified_end(start, one) == qualified_end(start, other),
+{
+    assert(qualified_name_reads(tokens, start, other));
+}
+
+/// A name with no `::` after its first part is that part alone.
+proof fn name_alone(tokens: Seq<Token>, start: int, name: QualifiedName)
+    requires
+        qualified_name_reads(tokens, start, name),
+        kind_in(tokens, start + 1) != TokenKind::DoubleColon,
+    ensures
+        name.rest@.len() == 0,
+{
+    if name.rest@.len() > 0 {
+        assert(later_part_reads(tokens, start, name.rest@, 0));
+    }
+}
+
+/// Types read from one name: the names they start with end at one token, and where both have a qualified name, those
+/// are the same parts of the file.
+proof fn name_ends_alike(tokens: Seq<Token>, start: int, end1: int, kind1: TypeKind, end2: int, kind2: TypeKind)
+    requires
+        named_type_reads(tokens, start, end1, kind1),
+        named_type_reads(tokens, start, end2, kind2),
+    ensures
+        name_end(start, kind1) == name_end(start, kind2),
+        match (name_in(kind1), name_in(kind2)) {
+            (Some(one), Some(other)) => same_qualified_name(one, other),
+            _ => true,
+        },
+{
+    match (name_in(kind1), name_in(kind2)) {
+        (Some(one), Some(other)) => names_alike(tokens, start, one, other),
+        (Some(one), None) => name_alone(tokens, start, one),
+        (None, Some(other)) => name_alone(tokens, start, other),
+        (None, None) => {},
+    }
+}
+
+/// Types read from one name with a `(` after it: each is the name alone, wrongly applied, and they end at one `)`.
+proof fn named_wrongly_applied_alike(tokens: Seq<Token>, start: int, end1: int, one: Type, end2: int, other: Type)
+    requires
+        one.span == span_over(tokens, start, end1),
+        other.span == span_over(tokens, start, end2),
+        named_type_reads(tokens, start, end1, one.kind),
+        named_type_reads(tokens, start, end2, other.kind),
+        name_end(start, one.kind) == name_end(start, other.kind),
+        kind_in(tokens, name_end(start, one.kind)) == TokenKind::LeftParen,
+        match (name_in(one.kind), name_in(other.kind)) {
+            (Some(a), Some(b)) => same_qualified_name(a, b),
+            _ => true,
+        },
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 6int, 0int,
+{
+    match (one.kind, other.kind) {
+        (TypeKind::Named(a), TypeKind::Named(b)) => {
+            let args1 = choose|arguments: Seq<Type>| 0 < #[trigger] arguments.len()
+                && types_listed(tokens, qualified_end(start, a), end1 - 1, arguments, false);
+            let args2 = choose|arguments: Seq<Type>| 0 < #[trigger] arguments.len()
+                && types_listed(tokens, qualified_end(start, b), end2 - 1, arguments, false);
+            assert(types_listed(tokens, qualified_end(start, a), end1 - 1, args1, true));
+            assert(types_listed(tokens, qualified_end(start, a), end2 - 1, args2, true));
+            list_alike(tokens, qualified_end(start, a), end1 - 1, args1, end2 - 1, args2);
+        },
+        _ => {},
+    }
+}
+
+/// Types read from one name with a `[` after it: `Set[T]`, `List[T]`, or `T[...]` for the rest, alike.
+proof fn named_applied_alike(tokens: Seq<Token>, start: int, end1: int, one: Type, end2: int, other: Type)
+    requires
+        one.span == span_over(tokens, start, end1),
+        other.span == span_over(tokens, start, end2),
+        named_type_reads(tokens, start, end1, one.kind),
+        named_type_reads(tokens, start, end2, other.kind),
+        name_end(start, one.kind) == name_end(start, other.kind),
+        kind_in(tokens, name_end(start, one.kind)) == TokenKind::LeftBracket,
+        match (name_in(one.kind), name_in(other.kind)) {
+            (Some(a), Some(b)) => same_qualified_name(a, b),
+            _ => true,
+        },
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 6int, 0int,
+{
+    let open = name_end(start, one.kind);
+    match (one.kind, other.kind) {
+        (TypeKind::Set(a), TypeKind::Set(b)) => {
+            type_takes_a_token(tokens, TypeBinding::Any, start + 2, end1 - 1, *a);
+            one_type(tokens, TypeBinding::Any, start + 2, end1 - 1, *a, end2 - 1, *b);
+        },
+        (TypeKind::List(a), TypeKind::List(b)) => {
+            type_takes_a_token(tokens, TypeBinding::Any, start + 2, end1 - 1, *a);
+            one_type(tokens, TypeBinding::Any, start + 2, end1 - 1, *a, end2 - 1, *b);
+        },
+        (TypeKind::Application { constructor: _, arguments: a }, TypeKind::Application { constructor: _, arguments: b }) => {
+            assert(types_listed(tokens, open, end1 - 1, a@, true));
+            assert(types_listed(tokens, open, end2 - 1, b@, true));
+            list_alike(tokens, open, end1 - 1, a@, end2 - 1, b@);
+        },
+        (TypeKind::Set(a), TypeKind::Application { constructor: _, arguments: b }) => {
+            let items = one_listed(tokens, start + 1, end1 - 1, *a);
+            assert(types_listed(tokens, open, end2 - 1, b@, true));
+            list_alike(tokens, start + 1, end1 - 1, items, end2 - 1, b@);
+        },
+        (TypeKind::List(a), TypeKind::Application { constructor: _, arguments: b }) => {
+            let items = one_listed(tokens, start + 1, end1 - 1, *a);
+            assert(types_listed(tokens, open, end2 - 1, b@, true));
+            list_alike(tokens, start + 1, end1 - 1, items, end2 - 1, b@);
+        },
+        (TypeKind::Application { constructor: _, arguments: a }, TypeKind::Set(b)) => {
+            let items = one_listed(tokens, start + 1, end2 - 1, *b);
+            assert(types_listed(tokens, open, end1 - 1, a@, true));
+            list_alike(tokens, start + 1, end1 - 1, a@, end2 - 1, items);
+        },
+        (TypeKind::Application { constructor: _, arguments: a }, TypeKind::List(b)) => {
+            let items = one_listed(tokens, start + 1, end2 - 1, *b);
+            assert(types_listed(tokens, open, end1 - 1, a@, true));
+            list_alike(tokens, start + 1, end1 - 1, a@, end2 - 1, items);
+        },
+        _ => {},
+    }
+}
+
+/// A type read from a name reads one way.
+proof fn named_alike(tokens: Seq<Token>, start: int, end1: int, one: Type, end2: int, other: Type)
+    requires
+        one.span == span_over(tokens, start, end1),
+        other.span == span_over(tokens, start, end2),
+        named_type_reads(tokens, start, end1, one.kind),
+        named_type_reads(tokens, start, end2, other.kind),
+    ensures
+        end1 == end2,
+        same_type(one, other),
+    decreases tokens.len() - start, 7int, 0int,
+{
+    name_ends_alike(tokens, start, end1, one.kind, end2, other.kind);
+    let after = name_end(start, one.kind);
+    if kind_in(tokens, after) == TokenKind::LeftParen {
+        named_wrongly_applied_alike(tokens, start, end1, one, end2, other);
+    } else if kind_in(tokens, after) == TokenKind::LeftBracket {
+        named_applied_alike(tokens, start, end1, one, end2, other);
+    } else {
+        match (name_in(one.kind), name_in(other.kind)) {
+            (Some(_), Some(_)) => {},
+            (Some(a), None) => name_alone(tokens, start, a),
+            (None, Some(b)) => name_alone(tokens, start, b),
+            (None, None) => {},
+        }
+    }
+}
+
+/// No reading of a type asked for `floor` from `start` ends elsewhere than `end` or is another tree than `read`, but
+/// for the text of its names.
+spec fn no_other_type(tokens: Seq<Token>, floor: TypeBinding, start: int, end: int, read: Type) -> bool {
+    forall|other_end: int, other: Type| #[trigger] type_reads(tokens, floor, start, other_end, other)
+        ==> other_end == end && same_type(read, other)
+}
+
+/// So a type read is the only reading.
+proof fn read_one_way(tokens: Seq<Token>, floor: TypeBinding, start: int, end: int, read: Type)
+    requires
+        type_reads(tokens, floor, start, end, read),
+    ensures
+        no_other_type(tokens, floor, start, end, read),
+{
+    assert forall|other_end: int, other: Type| #[trigger] type_reads(tokens, floor, start, other_end, other)
+        implies other_end == end && same_type(read, other) by {
+        one_type(tokens, floor, start, end, read, other_end, other);
+    }
+}
+
+/// Whatever reads an item, where nothing is promised of it.
+spec fn any_reading<T>() -> spec_fn(Seq<Token>, int, int, T) -> bool {
+    |tokens: Seq<Token>, start: int, end: int, read: T| true
+}
+
+/// Items with commas between them from `start` to `end`, each read as `reads` says: `item (',' item)*`.
+spec fn comma_list<T>(reads: spec_fn(Seq<Token>, int, int, T) -> bool, tokens: Seq<Token>, start: int, end: int, items: Seq<T>) -> bool
+    decreases items.len(),
+{
+    if items.len() == 0 {
+        false
+    } else if items.len() == 1 {
+        reads(tokens, start, end, items[0])
+    } else {
+        exists|comma: int| #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && comma_list(reads, tokens, start, comma, items.drop_last()) && reads(tokens, comma + 1, end, items.last())
+    }
+}
+
+/// What `items_until` reads up to the bracket at `close`: items with commas between them, and with `trailing` perhaps
+/// a comma after the last.
+spec fn listed_up_to<T>(reads: spec_fn(Seq<Token>, int, int, T) -> bool, tokens: Seq<Token>, start: int, close: int, items: Seq<T>, trailing: bool) -> bool {
+    ||| comma_list(reads, tokens, start, close, items)
+    ||| trailing && kind_in(tokens, close - 1) == TokenKind::Comma && comma_list(reads, tokens, start, close - 1, items)
+}
+
+/// A type read is at least one token.
+proof fn type_takes_a_token(tokens: Seq<Token>, floor: TypeBinding, start: int, end: int, read: Type)
+    requires
+        type_reads(tokens, floor, start, end, read),
+    ensures
+        0 <= start < end <= tokens.len(),
+        read.span == span_over(tokens, start, end),
+{
+    assert(type_chain_reads(tokens, floor, start, end, read));
+    if primary_type_reads(tokens, start, end, read) {
+    }
+}
+
+/// Types read as `items_until` reads them are types with commas between them, well bracketed.
+proof fn types_from_items(reads: spec_fn(Seq<Token>, int, int, Type) -> bool, tokens: Seq<Token>, start: int, end: int, items: Seq<Type>)
+    requires
+        forall|from: int, to: int, one: Type| #[trigger] reads(tokens, from, to, one) ==> type_read(tokens, TypeBinding::Any, from, to, one),
+        comma_list(reads, tokens, start, end, items),
+        end <= tokens.len(),
+    ensures
+        types_between(tokens, start, end, items),
+        well_bracketed(kinds_of(tokens), start, end),
+    decreases items.len(),
+{
+    if items.len() == 1 {
+        assert(reads(tokens, start, end, items[0]));
+        type_takes_a_token(tokens, TypeBinding::Any, start, end, items[0]);
+    } else {
+        let comma = choose|comma: int| #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && comma_list(reads, tokens, start, comma, items.drop_last()) && reads(tokens, comma + 1, end, items.last());
+        assert(reads(tokens, comma + 1, end, items.last()));
+        type_takes_a_token(tokens, TypeBinding::Any, comma + 1, end, items.last());
+        types_from_items(reads, tokens, start, comma, items.drop_last());
+        assert(start < comma);
+        let kinds = kinds_of(tokens);
+        assert(kinds[comma] == TokenKind::Comma);
+        no_bracket(kinds, comma);
+        joined(kinds, start, comma, comma + 1);
+        joined(kinds, start, comma + 1, end);
+        assert(kind_in(tokens, comma) == TokenKind::Comma);
+    }
+}
+
+/// One type, a comma, and types after it, are types with commas between them.
+proof fn types_after_first(tokens: Seq<Token>, start: int, comma: int, end: int, first: Type, rest: Seq<Type>)
+    requires
+        type_reads(tokens, TypeBinding::Any, start, comma, first),
+        kind_in(tokens, comma) == TokenKind::Comma,
+        types_between(tokens, comma + 1, end, rest),
+    ensures
+        types_between(tokens, start, end, seq![first] + rest),
+    decreases rest.len(),
+{
+    type_takes_a_token(tokens, TypeBinding::Any, start, comma, first);
+    let all = seq![first] + rest;
+    if rest.len() == 1 {
+        type_takes_a_token(tokens, TypeBinding::Any, comma + 1, end, rest[0]);
+        assert(all.drop_last() =~= seq![first]);
+        assert(all.last() == rest[0]);
+        assert(types_between(tokens, start, comma, all.drop_last()));
+    } else {
+        let later = choose|later: int| comma + 1 < later < end && #[trigger] kind_in(tokens, later) == TokenKind::Comma
+            && types_between(tokens, comma + 1, later, rest.drop_last())
+            && type_reads(tokens, TypeBinding::Any, later + 1, end, rest.last());
+        types_after_first(tokens, start, comma, later, first, rest.drop_last());
+        assert(all.drop_last() =~= seq![first] + rest.drop_last());
+        assert(all.last() == rest.last());
+        assert(kind_in(tokens, later) == TokenKind::Comma);
+    }
+}
+
+/// A qualified name's tokens are no brackets, and end in the file.
+proof fn qualified_name_well_bracketed(tokens: Seq<Token>, start: int, name: QualifiedName)
+    requires
+        qualified_name_reads(tokens, start, name),
+    ensures
+        well_bracketed(kinds_of(tokens), start, qualified_end(start, name)),
+        qualified_end(start, name) <= tokens.len(),
+{
+    parts_well_bracketed(tokens, start, name.first, name.rest@, name.rest@.len() as int);
+}
+
+proof fn parts_well_bracketed(tokens: Seq<Token>, start: int, first: Name, rest: Seq<Name>, count: int)
+    requires
+        parts_read(tokens, start, first, rest),
+        0 <= count <= rest.len(),
+    ensures
+        well_bracketed(kinds_of(tokens), start, start + 2 * count + 1),
+        start + 2 * count + 1 <= tokens.len(),
+    decreases count,
+{
+    let kinds = kinds_of(tokens);
+    if count == 0 {
+        assert(identifier_reads(tokens, start, first));
+        assert(kinds[start] == tokens[start].kind);
+        no_bracket(kinds, start);
+    } else {
+        parts_well_bracketed(tokens, start, first, rest, count - 1);
+        assert(later_part_reads(tokens, start, rest, count - 1));
+        let colon = start + 2 * (count - 1) + 1;
+        assert(identifier_reads(tokens, colon + 1, rest[count - 1]));
+        assert(kinds[colon] == tokens[colon].kind);
+        assert(kinds[colon + 1] == tokens[colon + 1].kind);
+        no_bracket(kinds, colon);
+        no_bracket(kinds, colon + 1);
+        joined(kinds, start, colon, colon + 1);
+        joined(kinds, start, colon + 1, colon + 2);
+    }
+}
+
+/// Where a `(` is not read as an operator's arguments: no `=>` comes after the bracket that closes it.
+spec fn no_fat_arrow_after_close(tokens: Seq<Token>, open: int) -> bool {
+    match tokens[open].group.close {
+        Some(close) => kind_in(tokens, close as int + 1) != TokenKind::FatArrow,
+        None => true,
+    }
+}
+
+/// So no `=>` comes after a `)` that closes it past a well-bracketed stretch.
+proof fn no_fat_arrow_after(tokens: Seq<Token>, open: int, close: int)
+    requires
+        brackets_close(tokens),
+        no_fat_arrow_after_close(tokens, open),
+        0 <= open < close < tokens.len(),
+        tokens.len() <= usize::MAX,
+        kind_in(tokens, open) == TokenKind::LeftParen,
+        kind_in(tokens, close) == TokenKind::RightParen,
+        well_bracketed(kinds_of(tokens), open + 1, close),
+    ensures
+        kind_in(tokens, close + 1) != TokenKind::FatArrow,
+{
+    assert(well_bracketed(kinds_of(tokens), open + 1, close));
+    assert(tokens[open].group.close == Some(close as usize));
+}
+
+/// `int`, `str` or `bool`.
+proof fn one_token_type(tokens: Seq<Token>, from: int, kind: TypeKind)
+    requires
+        0 <= from < tokens.len(),
+        kind_in(tokens, from) == TokenKind::IntType && kind is Int || kind_in(tokens, from) == TokenKind::StrType && kind is Str
+            || kind_in(tokens, from) == TokenKind::BoolType && kind is Bool,
+    ensures
+        primary_type_kind_reads(tokens, from, from + 1, kind),
+        well_bracketed(kinds_of(tokens), from, from + 1),
+{
+    assert(kinds_of(tokens)[from] == tokens[from].kind);
+    no_bracket(kinds_of(tokens), from);
+}
+
+/// `'(' (type (',' type)*)? ','? ')'` as an operator type's arguments.
+proof fn operator_arguments_close(tokens: Seq<Token>, from: int, close: int, arguments: Seq<Type>)
+    requires
+        0 <= from,
+        close < tokens.len(),
+        arguments.len() == 0 && close == from + 1 && kind_in(tokens, from + 1) == TokenKind::RightParen
+            || arguments.len() == 0 && close == from + 2 && kind_in(tokens, from + 1) == TokenKind::Comma
+            || arguments.len() > 0 && types_listed(tokens, from, close, arguments, true)
+                && well_bracketed(kinds_of(tokens), from + 1, close),
+    ensures
+        operator_arguments_read(tokens, from, close, arguments),
+        well_bracketed(kinds_of(tokens), from + 1, close),
+{
+    let kinds = kinds_of(tokens);
+    if arguments.len() == 0 {
+        if close == from + 1 {
+            nothing_bracketed(kinds, from + 1);
+        } else {
+            assert(kinds[from + 1] == TokenKind::Comma);
+            no_bracket(kinds, from + 1);
+        }
+    }
+}
+
+/// `'(' arguments ')' '=>' type`.
+proof fn operator_type(tokens: Seq<Token>, from: int, close: int, end: int, kind: TypeKind)
+    requires
+        0 <= from < close,
+        kind_in(tokens, from) == TokenKind::LeftParen,
+        kind_in(tokens, close) == TokenKind::RightParen,
+        kind_in(tokens, close + 1) == TokenKind::FatArrow,
+        well_bracketed(kinds_of(tokens), from + 1, close),
+        kind matches TypeKind::Operator { arguments, result } && operator_arguments_read(tokens, from, close, arguments@)
+            && type_read(tokens, TypeBinding::Any, close + 2, end, *result),
+    ensures
+        primary_type_kind_reads(tokens, from, end, kind),
+        well_bracketed(kinds_of(tokens), from, end),
+        end <= tokens.len(),
+{
+    let kinds = kinds_of(tokens);
+    match kind {
+        TypeKind::Operator { arguments: _, result } => {
+            type_takes_a_token(tokens, TypeBinding::Any, close + 2, end, *result);
+        },
+        _ => {},
+    }
+    assert(kind_in(tokens, close) == TokenKind::RightParen);
+    assert(parenthesized_type_reads(tokens, from, end, kind));
+    assert(kinds[from] == TokenKind::LeftParen);
+    assert(kinds[close] == TokenKind::RightParen);
+    assert(kinds[close + 1] == TokenKind::FatArrow);
+    wrapped(kinds, from, close);
+    no_bracket(kinds, close + 1);
+    joined(kinds, from, close + 1, close + 2);
+    joined(kinds, from, close + 2, end);
+}
+
+/// `()`, where no `=>` comes after it.
+proof fn unit_type(tokens: Seq<Token>, from: int)
+    requires
+        0 <= from,
+        from + 1 < tokens.len(),
+        kind_in(tokens, from) == TokenKind::LeftParen,
+        kind_in(tokens, from + 1) == TokenKind::RightParen,
+        brackets_close(tokens),
+        no_fat_arrow_after_close(tokens, from),
+        tokens.len() <= usize::MAX,
+    ensures
+        primary_type_kind_reads(tokens, from, from + 2, TypeKind::Unit),
+        well_bracketed(kinds_of(tokens), from, from + 2),
+{
+    let kinds = kinds_of(tokens);
+    nothing_bracketed(kinds, from + 1);
+    no_fat_arrow_after(tokens, from, from + 1);
+    assert(parenthesized_type_reads(tokens, from, from + 2, TypeKind::Unit));
+    assert(kinds[from] == TokenKind::LeftParen);
+    assert(kinds[from + 1] == TokenKind::RightParen);
+    wrapped(kinds, from, from + 1);
+}
+
+/// `'(' type ')'`, where no `=>` comes after it, which is that type.
+proof fn type_in_parentheses(tokens: Seq<Token>, from: int, middle: int, first: Type)
+    requires
+        0 <= from,
+        kind_in(tokens, from) == TokenKind::LeftParen,
+        type_read(tokens, TypeBinding::Any, from + 1, middle, first),
+        kind_in(tokens, middle) == TokenKind::RightParen,
+        brackets_close(tokens),
+        no_fat_arrow_after_close(tokens, from),
+        tokens.len() <= usize::MAX,
+    ensures
+        primary_type_kind_reads(tokens, from, middle + 1, first.kind),
+        well_bracketed(kinds_of(tokens), from, middle + 1),
+        middle + 1 <= tokens.len(),
+{
+    let kinds = kinds_of(tokens);
+    type_takes_a_token(tokens, TypeBinding::Any, from + 1, middle, first);
+    no_fat_arrow_after(tokens, from, middle);
+    assert(Type { kind: first.kind, span: span_over(tokens, from + 1, middle) } == first);
+    assert(parenthesized_type_reads(tokens, from, middle + 1, first.kind));
+    assert(kinds[from] == TokenKind::LeftParen);
+    assert(kinds[middle] == TokenKind::RightParen);
+    wrapped(kinds, from, middle);
+}
+
+/// `'(' type ',' type (',' type)* ','? ')'`, where no `=>` comes after it.
+proof fn tuple_type(tokens: Seq<Token>, from: int, middle: int, close: int, first: Type, later: Seq<Type>, kind: TypeKind)
+    requires
+        0 <= from,
+        kind_in(tokens, from) == TokenKind::LeftParen,
+        type_read(tokens, TypeBinding::Any, from + 1, middle, first),
+        kind_in(tokens, middle) == TokenKind::Comma,
+        types_listed(tokens, middle, close, later, true),
+        well_bracketed(kinds_of(tokens), middle + 1, close),
+        kind_in(tokens, close) == TokenKind::RightParen,
+        brackets_close(tokens),
+        no_fat_arrow_after_close(tokens, from),
+        tokens.len() <= usize::MAX,
+        kind matches TypeKind::Tuple(items) && items@ == seq![first] + later,
+    ensures
+        primary_type_kind_reads(tokens, from, close + 1, kind),
+        well_bracketed(kinds_of(tokens), from, close + 1),
+        close + 1 <= tokens.len(),
+{
+    let kinds = kinds_of(tokens);
+    let items = match kind {
+        TypeKind::Tuple(items) => items@,
+        _ => seq![],
+    };
+    type_takes_a_token(tokens, TypeBinding::Any, from + 1, middle, first);
+    assert(kinds[middle] == TokenKind::Comma);
+    no_bracket(kinds, middle);
+    joined(kinds, from + 1, middle, middle + 1);
+    joined(kinds, from + 1, middle + 1, close);
+    if types_between(tokens, middle + 1, close, later) {
+        types_after_first(tokens, from + 1, middle, close, first, later);
+    } else {
+        types_after_first(tokens, from + 1, middle, close - 1, first, later);
+    }
+    assert(types_listed(tokens, from, close, items, true));
+    no_fat_arrow_after(tokens, from, close);
+    assert(parenthesized_type_reads(tokens, from, close + 1, kind));
+    assert(kinds[from] == TokenKind::LeftParen);
+    assert(kinds[close] == TokenKind::RightParen);
+    wrapped(kinds, from, close);
+}
+
+/// `rowLabel ':' type`.
+proof fn field_read(tokens: Seq<Token>, at: int, colon: int, end: int, name: QualifiedName, field: RowField)
+    requires
+        the_qualified_name(tokens, at, name),
+        name.first == field.label,
+        colon == qualified_end(at, name),
+        kind_in(tokens, colon) == TokenKind::Colon,
+        type_read(tokens, TypeBinding::Any, colon + 1, end, field.field_type),
+    ensures
+        field_reads(tokens, at, end, field),
+        well_bracketed(kinds_of(tokens), at, end),
+        at < end <= tokens.len(),
+{
+    let kinds = kinds_of(tokens);
+    qualified_name_well_bracketed(tokens, at, name);
+    type_takes_a_token(tokens, TypeBinding::Any, colon + 1, end, field.field_type);
+    assert(the_qualified_name(tokens, at, name));
+    assert(kinds[colon] == TokenKind::Colon);
+    no_bracket(kinds, colon);
+    joined(kinds, at, colon, colon + 1);
+    joined(kinds, at, colon + 1, end);
+}
+
+/// One more field after those before it, past a comma if there were any.
+proof fn fields_grow(tokens: Seq<Token>, from: int, at: int, end: int, before: Seq<RowField>, fields: Seq<RowField>)
+    requires
+        0 <= from,
+        fields.len() == before.len() + 1,
+        fields.drop_last() == before,
+        field_reads(tokens, at, end, fields.last()),
+        well_bracketed(kinds_of(tokens), at, end),
+        before.len() == 0 && at == from + 1 || before.len() > 0 && kind_in(tokens, at - 1) == TokenKind::Comma
+            && fields_between(tokens, from + 1, at - 1, before) && well_bracketed(kinds_of(tokens), from + 1, at - 1),
+        at < end <= tokens.len(),
+    ensures
+        fields_between(tokens, from + 1, end, fields),
+        well_bracketed(kinds_of(tokens), from + 1, end),
+{
+    let kinds = kinds_of(tokens);
+    if before.len() == 0 {
+        assert(fields[0] == fields.last());
+    } else {
+        assert(kinds[at - 1] == TokenKind::Comma);
+        no_bracket(kinds, at - 1);
+        joined(kinds, from + 1, at - 1, at);
+        joined(kinds, from + 1, at, end);
+        assert(kind_in(tokens, at - 1) == TokenKind::Comma);
+    }
+}
+
+/// A row with fields, ending in nothing, a comma, or `'|' identifier`, up to the `}` at `close`.
+proof fn row_with_fields(tokens: Seq<Token>, from: int, after: int, close: int, fields: Seq<RowField>, rest: Option<Name>)
+    requires
+        0 <= from,
+        fields.len() > 0,
+        fields_between(tokens, from + 1, after, fields),
+        well_bracketed(kinds_of(tokens), from + 1, after),
+        kind_in(tokens, close) == TokenKind::RightBrace,
+        rest is None && close == after
+            || rest is None && close == after + 1 && kind_in(tokens, after) == TokenKind::Comma
+            || close == after + 2 && kind_in(tokens, after) == TokenKind::Pipe
+                && (rest matches Some(variable) && identifier_reads(tokens, after + 1, variable)),
+    ensures
+        row_reads(tokens, from, close, fields, rest),
+        well_bracketed(kinds_of(tokens), from + 1, close),
+{
+    let kinds = kinds_of(tokens);
+    if close == after + 1 {
+        assert(kinds[after] == TokenKind::Comma);
+        no_bracket(kinds, after);
+        joined(kinds, from + 1, after, after + 1);
+    } else if close == after + 2 {
+        assert(kinds[after] == TokenKind::Pipe);
+        assert(kinds[after + 1] == tokens[after + 1].kind);
+        no_bracket(kinds, after);
+        no_bracket(kinds, after + 1);
+        joined(kinds, from + 1, after, after + 1);
+        joined(kinds, from + 1, after + 1, after + 2);
+    }
+}
+
+/// `{}` or `{ | r }`.
+proof fn row_without_fields(tokens: Seq<Token>, from: int, close: int, fields: Seq<RowField>, rest: Option<Name>)
+    requires
+        0 <= from,
+        fields.len() == 0,
+        kind_in(tokens, close) == TokenKind::RightBrace,
+        rest is None && close == from + 1
+            || close == from + 3 && kind_in(tokens, from + 1) == TokenKind::Pipe
+                && (rest matches Some(variable) && identifier_reads(tokens, from + 2, variable)),
+    ensures
+        row_reads(tokens, from, close, fields, rest),
+        well_bracketed(kinds_of(tokens), from + 1, close),
+{
+    let kinds = kinds_of(tokens);
+    if close == from + 1 {
+        nothing_bracketed(kinds, from + 1);
+    } else {
+        assert(kinds[from + 1] == TokenKind::Pipe);
+        assert(kinds[from + 2] == tokens[from + 2].kind);
+        no_bracket(kinds, from + 1);
+        no_bracket(kinds, from + 2);
+        joined(kinds, from + 1, from + 2, from + 3);
+    }
+}
+
+/// `'{' row? '}'`.
+proof fn record_type(tokens: Seq<Token>, from: int, close: int, kind: TypeKind)
+    requires
+        0 <= from < close,
+        kind_in(tokens, from) == TokenKind::LeftBrace,
+        kind_in(tokens, close) == TokenKind::RightBrace,
+        kind matches TypeKind::Record(row) && row_reads(tokens, from, close, row.fields@, row.rest),
+        well_bracketed(kinds_of(tokens), from + 1, close),
+    ensures
+        primary_type_kind_reads(tokens, from, close + 1, kind),
+        well_bracketed(kinds_of(tokens), from, close + 1),
+        close + 1 <= tokens.len(),
+{
+    let kinds = kinds_of(tokens);
+    assert(record_type_reads(tokens, from, close + 1, kind));
+    assert(kinds[from] == TokenKind::LeftBrace);
+    assert(kinds[close] == TokenKind::RightBrace);
+    wrapped(kinds, from, close);
+}
+
+/// A type variable, or a qualified name alone, where nothing that would go on from it comes next.
+proof fn named_alone(tokens: Seq<Token>, from: int, name: QualifiedName, kind: TypeKind)
+    requires
+        the_qualified_name(tokens, from, name),
+        !goes_on_from_type_name(kind_in(tokens, qualified_end(from, name))),
+        kind == if kind_in(tokens, from) == TokenKind::LowerName && name.rest@.len() == 0 {
+            TypeKind::Variable(name.first)
+        } else {
+            TypeKind::Named(name)
+        },
+    ensures
+        primary_type_kind_reads(tokens, from, qualified_end(from, name), kind),
+        well_bracketed(kinds_of(tokens), from, qualified_end(from, name)),
+        qualified_end(from, name) <= tokens.len(),
+{
+    qualified_name_well_bracketed(tokens, from, name);
+    assert(identifier_reads(tokens, from, name.first));
+    assert(named_type_reads(tokens, from, qualified_end(from, name), kind));
+}
+
+/// `T(...)`, read and complained of as `T` alone.
+proof fn wrongly_applied(tokens: Seq<Token>, from: int, name: QualifiedName, close: int, arguments: Seq<Type>)
+    requires
+        the_qualified_name(tokens, from, name),
+        kind_in(tokens, qualified_end(from, name)) == TokenKind::LeftParen,
+        types_listed(tokens, qualified_end(from, name), close, arguments, false),
+        arguments.len() > 0,
+        well_bracketed(kinds_of(tokens), qualified_end(from, name) + 1, close),
+        kind_in(tokens, close) == TokenKind::RightParen,
+    ensures
+        primary_type_kind_reads(tokens, from, close + 1, TypeKind::Named(name)),
+        well_bracketed(kinds_of(tokens), from, close + 1),
+        close + 1 <= tokens.len(),
+{
+    let kinds = kinds_of(tokens);
+    let open = qualified_end(from, name);
+    qualified_name_well_bracketed(tokens, from, name);
+    assert(identifier_reads(tokens, from, name.first));
+    assert(types_listed(tokens, open, close, arguments, false));
+    assert(0 < arguments.len());
+    assert(named_type_reads(tokens, from, close + 1, TypeKind::Named(name)));
+    assert(kinds[open] == TokenKind::LeftParen);
+    assert(kinds[close] == TokenKind::RightParen);
+    wrapped(kinds, open, close);
+    joined(kinds, from, open, close + 1);
+}
+
+/// `Set[T]`, `List[T]`, or `T[...]` for the rest.
+proof fn applied(tokens: Seq<Token>, from: int, name: QualifiedName, close: int, arguments: Seq<Type>, kind: TypeKind)
+    requires
+        the_qualified_name(tokens, from, name),
+        kind_in(tokens, qualified_end(from, name)) == TokenKind::LeftBracket,
+        types_listed(tokens, qualified_end(from, name), close, arguments, false),
+        well_bracketed(kinds_of(tokens), qualified_end(from, name) + 1, close),
+        kind_in(tokens, close) == TokenKind::RightBracket,
+        arguments.len() == 1 && name.rest@.len() == 0 && kind_in(tokens, from) == TokenKind::SetWord
+            && kind == TypeKind::Set(Box::new(arguments[0]))
+            || arguments.len() == 1 && name.rest@.len() == 0 && kind_in(tokens, from) == TokenKind::ListWord
+                && kind == TypeKind::List(Box::new(arguments[0]))
+            || !(arguments.len() == 1 && name.rest@.len() == 0 && (kind_in(tokens, from) == TokenKind::SetWord
+                || kind_in(tokens, from) == TokenKind::ListWord))
+                && (kind matches TypeKind::Application { constructor, arguments: listed } && constructor == name
+                    && listed@ == arguments),
+    ensures
+        primary_type_kind_reads(tokens, from, close + 1, kind),
+        well_bracketed(kinds_of(tokens), from, close + 1),
+        close + 1 <= tokens.len(),
+{
+    let kinds = kinds_of(tokens);
+    let open = qualified_end(from, name);
+    qualified_name_well_bracketed(tokens, from, name);
+    assert(identifier_reads(tokens, from, name.first));
+    if arguments.len() == 1 && name.rest@.len() == 0 && (kind_in(tokens, from) == TokenKind::SetWord
+        || kind_in(tokens, from) == TokenKind::ListWord) {
+        assert(types_between(tokens, open + 1, close, arguments));
+        assert(type_reads(tokens, TypeBinding::Any, from + 2, close, arguments[0]));
+    }
+    assert(named_type_reads(tokens, from, close + 1, kind));
+    assert(kinds[open] == TokenKind::LeftBracket);
+    assert(kinds[close] == TokenKind::RightBracket);
+    wrapped(kinds, open, close);
+    joined(kinds, from, open, close + 1);
+}
+
+/// A reading before any link starts a chain.
+proof fn primary_starts_chain(tokens: Seq<Token>, floor: TypeBinding, from: int, end: int, read: Type)
+    requires
+        0 <= from < end <= tokens.len(),
+        read.span == span_over(tokens, from, end),
+        primary_type_kind_reads(tokens, from, end, read.kind),
+    ensures
+        type_chain_reads(tokens, floor, from, end, read),
+{
+    assert(primary_type_reads(tokens, from, end, read));
+}
+
+/// A chain goes on by a link to the type after it.
+proof fn linked(tokens: Seq<Token>, floor: TypeBinding, from: int, link: int, end: int, before: Type, right: Type, holds: TypeBinding, read: Type)
+    requires
+        type_chain_reads(tokens, floor, from, link, before),
+        well_bracketed(kinds_of(tokens), from, link),
+        from < link,
+        holds == TypeBinding::Function && kind_in(tokens, link) == TokenKind::Arrow
+            || holds == TypeBinding::Operator && kind_in(tokens, link) == TokenKind::FatArrow,
+        type_tightness(holds) >= type_tightness(floor),
+        type_read(tokens, holds, link + 1, end, right),
+        read.span == span_over(tokens, from, end),
+        match read.kind {
+            TypeKind::Function { argument, result } => holds == TypeBinding::Function && *argument == before && *result == right,
+            TypeKind::Operator { arguments, result } => holds == TypeBinding::Operator && arguments@.len() == 1
+                && arguments@[0] == before && *result == right,
+            _ => false,
+        },
+    ensures
+        type_chain_reads(tokens, floor, from, end, read),
+        well_bracketed(kinds_of(tokens), from, end),
+        end <= tokens.len(),
+{
+    let kinds = kinds_of(tokens);
+    type_takes_a_token(tokens, holds, link + 1, end, right);
+    assert(kind_in(tokens, link) == TokenKind::Arrow || kind_in(tokens, link) == TokenKind::FatArrow);
+    assert(type_chain_reads(tokens, floor, from, end, read));
+    assert(kinds[link] == tokens[link].kind);
+    no_bracket(kinds, link);
+    joined(kinds, from, link, link + 1);
+    joined(kinds, from, link + 1, end);
+}
+
+/// The same between brackets, with perhaps a comma after the last.
+proof fn types_listed_from_items(reads: spec_fn(Seq<Token>, int, int, Type) -> bool, tokens: Seq<Token>, open: int, close: int, items: Seq<Type>, trailing: bool)
+    requires
+        forall|from: int, to: int, one: Type| #[trigger] reads(tokens, from, to, one) ==> type_read(tokens, TypeBinding::Any, from, to, one),
+        listed_up_to(reads, tokens, open + 1, close, items, trailing),
+        0 <= open,
+        close < tokens.len(),
+    ensures
+        types_listed(tokens, open, close, items, trailing),
+        well_bracketed(kinds_of(tokens), open + 1, close),
+        items.len() > 0,
+{
+    let kinds = kinds_of(tokens);
+    if comma_list(reads, tokens, open + 1, close, items) {
+        types_from_items(reads, tokens, open + 1, close, items);
+    } else {
+        types_from_items(reads, tokens, open + 1, close - 1, items);
+        assert(kinds[close - 1] == TokenKind::Comma);
+        no_bracket(kinds, close - 1);
+        joined(kinds, open + 1, close - 1, close);
+    }
+}
+@*/
+
 /// What `t._n` names by the name at these bytes of the file: `_1` to `_99`, with no leading zero. Bytes outside the
 /// file are no name, and name no item.
 fn tuple_item(bytes: &[u8], start: usize, end: usize) -> Option<u32> /*@ named item @*/
@@ -457,7 +2492,7 @@ fn qualifier_of(kind: TokenKind) -> Option<Qualifier> /*@ named found @*/
 }
 
 fn is_name(kind: TokenKind) -> bool /*@ named is_one @*/
-/*@ ensures is_one ==> kind != TokenKind::End, @*/
+/*@ ensures is_one ==> kind != TokenKind::End, is_one == name_kind(kind), @*/
 {
     matches!(
         kind,
@@ -471,7 +2506,7 @@ fn is_name(kind: TokenKind) -> bool /*@ named is_one @*/
 }
 
 fn is_reserved(kind: TokenKind) -> bool /*@ named is_one @*/
-/*@ ensures is_one ==> kind != TokenKind::End, @*/
+/*@ ensures is_one ==> kind != TokenKind::End, is_one == reserved_kind(kind), @*/
 {
     matches!(
         kind,
@@ -622,11 +2657,12 @@ struct Parser<'text, S> {
 
 /*@
 impl<'text, S> Parser<'text, S> {
-    /// The tokens end with the one that says the file has ended.
+    /// The tokens end with the one that says the file has ended, and each opening bracket knows the one that closes it.
     spec fn well(self) -> bool {
         &&& ends_with_its_end(self.tokens@)
         &&& self.tokens@.len() <= usize::MAX
         &&& self.furthest_is_kept()
+        &&& brackets_close(self.tokens@)
     }
 
     /// The furthest dead end kept is the furthest of those come to.
@@ -754,6 +2790,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             self.well(),
         ensures
             token.kind == self.kind_of(index as int),
+            index < self.tokens@.len() ==> token == self.tokens@[index as int],
     @*/ {
         match self.tokens.get(index) {
             Some(token) => *token,
@@ -775,7 +2812,13 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
     }
 
     fn token(&self) -> Token /*@ named token @*/
-    /*@ requires self.well(), ensures token.kind == self.here(), @*/ {
+    /*@
+        requires
+            self.well(),
+        ensures
+            token.kind == self.here(),
+            self.position < self.tokens@.len() ==> token == self.tokens@[self.position as int],
+    @*/ {
         self.token_at(self.position)
     }
 
@@ -784,8 +2827,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         self.token().kind
     }
 
-    fn next_kind(&self) -> TokenKind
-/*@ requires self.well(), @*/ {
+    fn next_kind(&self) -> TokenKind /*@ named kind @*/
+/*@ requires self.well(), ensures kind == self.kind_of(self.position + 1), @*/ {
         self.kind_at(after(self.position))
     }
 
@@ -796,6 +2839,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         ensures
             keeps_on(*old(self), *final(self)),
             old(self).position < old(self).tokens@.len() ==> moved_past(*old(self), *final(self)),
+            old(self).position < old(self).tokens@.len() ==> final(self).position == old(self).position + 1,
     @*/
     {
         self.position = after(self.position);
@@ -810,6 +2854,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             keeps_on(*old(self), *final(self)),
             found == (old(self).here() == kind),
             found && kind != TokenKind::End ==> moved_past(*old(self), *final(self)),
+            found && kind != TokenKind::End ==> final(self).position == old(self).position + 1,
             !found ==> final(self).position == old(self).position,
      @*/ {
         let found = self.kind() == kind;
@@ -826,6 +2871,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         ensures
             keeps_on(*old(self), *final(self)),
             token is Ok && kind != TokenKind::End ==> moved_past(*old(self), *final(self)),
+            token is Ok ==> old(self).here() == kind,
+            token is Ok && kind != TokenKind::End ==> final(self).position == old(self).position + 1,
      @*/ {
         let token = self.token();
         if token.kind != kind {
@@ -850,7 +2897,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
 
     /// What Quint complains of once it has read a form, at this token. The reading goes on.
     fn fault(&mut self, token: usize, kind: ParseErrorKind)
-    /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/
+    /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), final(self).position == old(self).position, @*/
     {
         self.faults.push(self.fail_at(token, kind));
     }
@@ -888,8 +2935,19 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
 
     /// Quint's grammar lets a call, a list and an operator type's arguments hold only a comma: `f(,)`.
     /// Does this close the brackets, with or without that comma?
-    fn accept_empty(&mut self, close: TokenKind) -> bool
-/*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
+    fn accept_empty(&mut self, close: TokenKind) -> bool /*@ named closed @*/
+/*@
+        requires
+            old(self).well(),
+        ensures
+            keeps_on(*old(self), *final(self)),
+            close != TokenKind::End && close != TokenKind::Comma && closed ==> {
+                ||| old(self).here() == close && final(self).position == old(self).position + 1
+                ||| old(self).here() == TokenKind::Comma && old(self).kind_of(old(self).position + 1) == close
+                    && final(self).position == old(self).position + 2
+            },
+            close != TokenKind::End && close != TokenKind::Comma && !closed ==> final(self).position == old(self).position,
+    @*/ {
         if self.kind() == TokenKind::Comma && self.next_kind() == close {
             self.advance();
         }
@@ -906,8 +2964,14 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
     }
 
     /// From this offset to the end of the last token read.
-    fn span_from(&self, start: usize) -> Span
-/*@ requires self.well(), @*/ {
+    fn span_from(&self, start: usize) -> Span /*@ named span @*/
+/*@
+        requires
+            self.well(),
+        ensures
+            span.start == start,
+            0 < self.position <= self.tokens@.len() ==> span.end == self.tokens@[self.position - 1].end,
+    @*/ {
         let end = match self.position.checked_sub(1) {
             Some(last) => self.token_at(last).end,
             None => start,
@@ -920,7 +2984,13 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
     /// Which of a token's readings to take, the first until a dead end says otherwise. An expression asks
     /// again each time it hands the token to the one around it.
     fn reading(&mut self, at: usize, last: usize) -> usize
-/*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
+/*@
+        requires
+            old(self).well(),
+        ensures
+            keeps_on(*old(self), *final(self)),
+            final(self).position == old(self).position,
+    @*/ {
         let asked_here = match self.decisions.last() {
             Some(decision) => decision.at == at,
             None => false,
@@ -1120,15 +3190,23 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         close: TokenKind,
         trailing: bool,
         mut item: I,
-    ) -> Result<Vec<T>, Refusal>
+        /*@ Ghost(reads): Ghost<spec_fn(Seq<Token>, int, int, T) -> bool>, @*/
+    ) -> Result<Vec<T>, Refusal> /*@ named read @*/
 /*@
         requires
             old(self).well(),
             forall|parser: &mut Self| (*parser).well() ==> item.requires((parser,)),
             forall|parser: &mut Self, out: Result<T, Refusal>|
                 item.ensures((parser,), out) ==> keeps_on(*parser, *final(parser)),
+            forall|parser: &mut Self, out: Result<T, Refusal>| item.ensures((parser,), out) ==> (out matches Ok(one)
+                ==> reads((*parser).tokens@, (*parser).position as int, (*final(parser)).position as int, one)),
         ensures
             keeps_on(*old(self), *final(self)),
+            close != TokenKind::End && close != TokenKind::Comma ==> (read matches Ok(items) ==> {
+                &&& final(self).position > 0
+                &&& kind_in(old(self).tokens@, final(self).position - 1) == close
+                &&& listed_up_to(reads, old(self).tokens@, old(self).position as int, final(self).position - 1, items@, trailing)
+            }),
     @*/ {
         let mut items = Vec::new();
         loop
@@ -1138,11 +3216,37 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 forall|parser: &mut Self| (*parser).well() ==> item.requires((parser,)),
                 forall|parser: &mut Self, out: Result<T, Refusal>|
                     item.ensures((parser,), out) ==> keeps_on(*parser, *final(parser)),
+                forall|parser: &mut Self, out: Result<T, Refusal>| item.ensures((parser,), out) ==> (out matches Ok(one)
+                    ==> reads((*parser).tokens@, (*parser).position as int, (*final(parser)).position as int, one)),
+                items@.len() == 0 ==> self.position == old(self).position,
+                close != TokenKind::End && close != TokenKind::Comma && items@.len() > 0 ==> {
+                    &&& self.position > 0
+                    &&& kind_in(old(self).tokens@, self.position - 1) == TokenKind::Comma
+                    &&& comma_list(reads, old(self).tokens@, old(self).position as int, self.position - 1, items@)
+                },
             decreases
                 self.left(),
         @*/
         {
+            /*@ let ghost before = items@; @*/
+            /*@ let ghost at = self.position as int; @*/
             items.push(item(self)?);
+            /*@
+            proof {
+                let (tokens, start) = (old(self).tokens@, old(self).position as int);
+                if close != TokenKind::End && close != TokenKind::Comma {
+                    assert(reads(tokens, at, self.position as int, items@.last()));
+                    if before.len() > 0 {
+                        assert(items@.drop_last() =~= before);
+                        assert(kind_in(tokens, at - 1) == TokenKind::Comma);
+                        assert(comma_list(reads, tokens, start, at - 1, items@.drop_last()));
+                    } else {
+                        assert(items@[0] == items@.last());
+                    }
+                    assert(comma_list(reads, tokens, start, self.position as int, items@));
+                }
+            }
+            @*/
             if self.accept(close) {
                 return Ok(items);
             }
@@ -1155,7 +3259,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
 
     // ---- names ----
 
-    fn name_of(&self, token: Token) -> Name<'text> {
+    fn name_of(&self, token: Token) -> Name<'text> /*@ named name @*/
+    /*@ ensures name.span == span_of(token), @*/ {
         Name {
             text: self.text_of(token),
             span: Span {
@@ -1165,8 +3270,16 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
     }
 
-    fn identifier(&mut self) -> Result<Name<'text>, Refusal>
-/*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
+    /// `identifier`: one name, or a reserved word read as one and complained of.
+    fn identifier(&mut self) -> Result<Name<'text>, Refusal> /*@ named read @*/
+    /*@
+        requires
+            old(self).well(),
+        ensures
+            keeps_on(*old(self), *final(self)),
+            read matches Ok(name) ==> identifier_reads(old(self).tokens@, old(self).position as int, name)
+                && final(self).position == old(self).position + 1,
+    @*/ {
         let token = self.token();
         if is_reserved(token.kind) {
             self.fault(self.position, ParseErrorKind::ReservedName(token.kind));
@@ -1177,36 +3290,84 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(self.name_of(token))
     }
 
-    fn qualified_name(&mut self) -> Result<QualifiedName<'text>, Refusal>
-/*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
+    /// `qualId`: a name with any `::` qualifiers, as far as they go.
+    fn qualified_name(&mut self) -> Result<QualifiedName<'text>, Refusal> /*@ named read @*/
+    /*@
+        requires
+            old(self).well(),
+        ensures
+            keeps_on(*old(self), *final(self)),
+            read matches Ok(name) ==> the_qualified_name(old(self).tokens@, old(self).position as int, name)
+                && final(self).position == qualified_end(old(self).position as int, name)
+                && final(self).here() != TokenKind::DoubleColon,
+    @*/ {
         let first = self.identifier()?;
         let mut rest = Vec::new();
         loop
         /*@
             invariant
                 keeps_on(*old(self), *self),
+                parts_read(old(self).tokens@, old(self).position as int, first, rest@),
+                self.position == old(self).position + 2 * rest@.len() + 1,
             ensures
                 keeps_on(*old(self), *self),
+                parts_read(old(self).tokens@, old(self).position as int, first, rest@),
+                self.position == old(self).position + 2 * rest@.len() + 1,
+                self.here() != TokenKind::DoubleColon,
             decreases
                 self.left(),
         @*/
         {
+            /*@ let ghost colon = self.position as int; @*/
             if !self.accept(TokenKind::DoubleColon) {
                 break;
             }
+            /*@ let ghost before = rest@; @*/
+            /*@ assert(kind_in(old(self).tokens@, colon) == TokenKind::DoubleColon); @*/
             rest.push(self.identifier()?);
+            /*@
+            proof {
+                let start = old(self).position as int;
+                assert(colon == start + 2 * before.len() + 1);
+                assert forall|part: int| 0 <= part < rest@.len() implies #[trigger] later_part_reads(old(self).tokens@, start, rest@, part) by {
+                    if part < before.len() {
+                        assert(rest@[part] == before[part]);
+                        assert(later_part_reads(old(self).tokens@, start, before, part));
+                    }
+                }
+            }
+            @*/
         }
-        Ok(QualifiedName { first, rest })
+        let name = QualifiedName { first, rest };
+        /*@
+        proof {
+            let (tokens, start) = (old(self).tokens@, old(self).position as int);
+            assert(kind_in(tokens, qualified_end(start, name)) != TokenKind::DoubleColon);
+            assert forall|other: QualifiedName| #[trigger] qualified_name_reads(tokens, start, other)
+                && kind_in(tokens, qualified_end(start, other)) != TokenKind::DoubleColon implies same_qualified_name(name, other) by {
+                one_qualified_name(tokens, start, name, other);
+            }
+        }
+        @*/
+        Ok(name)
     }
 
     /// A name that can't take a qualifier: a field, a variant label.
-    fn plain_name(&mut self) -> Result<Name<'text>, Refusal>
-/*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
+    fn plain_name(&mut self) -> Result<Name<'text>, Refusal> /*@ named read @*/
+    /*@
+        requires
+            old(self).well(),
+        ensures
+            keeps_on(*old(self), *final(self)),
+            read matches Ok(label) ==> exists|name: QualifiedName| #[trigger] the_qualified_name(old(self).tokens@, old(self).position as int, name)
+                && name.first == label && final(self).position == qualified_end(old(self).position as int, name),
+    @*/ {
         let first = self.position;
         let name = self.qualified_name()?;
         if name.as_plain().is_none() {
             self.fault(first, ParseErrorKind::QualifiedWherePlain);
         }
+        /*@ proof { assert(the_qualified_name(old(self).tokens@, old(self).position as int, name)); } @*/
         Ok(name.first)
     }
 
@@ -1542,6 +3703,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     let value = parser.expression(Binding::Any, Follow::BRACKETS, below.child())?;
                     Ok(Override { name, value })
                 },
+                /*@ Ghost(any_reading()), @*/
             )?;
             let mut alias = None;
             if self.accept(TokenKind::Dot) {
@@ -1630,6 +3792,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     let token = parser.require(TokenKind::LowerName)?;
                     Ok(parser.name_of(token))
                 },
+                /*@ Ghost(any_reading()), @*/
             )?;
         }
         self.require(TokenKind::Equal)?;
@@ -1690,16 +3853,22 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
 
     /// One type. A chain of `->` and `=>` spends a level per link, so the tree stays shallow. `tail` says
     /// the type ends the signature of a definition that owes a body, so the body could open right after it.
-    fn type_expression(&mut self, floor: TypeBinding, tail: bool, depth: DepthLeft) -> Result<Type<'text>, Refusal>
+    fn type_expression(&mut self, floor: TypeBinding, tail: bool, depth: DepthLeft) -> Result<Type<'text>, Refusal> /*@ named read @*/
 /*@
         requires
             old(self).well(),
         ensures
             keeps_on(*old(self), *final(self)),
+            !tail ==> (read matches Ok(one) ==> type_read(old(self).tokens@, floor, old(self).position as int, final(self).position as int, one)),
+            !tail ==> (read matches Ok(one) ==> no_other_type(old(self).tokens@, floor, old(self).position as int, final(self).position as int, one)),
         decreases
             depth.levels(), 0nat,
     @*/ {
         /*@ let ghost levels = depth.levels(); @*/
+        /*@ let ghost tokens = self.tokens@; @*/
+        /*@ let ghost from = self.position as int; @*/
+        /*@ let ghost types = |tokens: Seq<Token>, start: int, end: int, one: Type<'text>| type_read(tokens, TypeBinding::Any, start, end, one); @*/
+        /*@ proof { assert(brackets_close(tokens)); assert(tokens.len() <= usize::MAX); } @*/
         let below = match depth.deeper() {
             Ok(below) => below,
             Err(reached) => return Err(self.too_deep(reached)),
@@ -1709,42 +3878,83 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         let token = self.token();
         let kind = if token.kind == TokenKind::IntType {
             self.advance();
+            /*@ proof { one_token_type(tokens, from, TypeKind::Int); } @*/
             TypeKind::Int
         } else if token.kind == TokenKind::StrType {
             self.advance();
+            /*@ proof { one_token_type(tokens, from, TypeKind::Str); } @*/
             TypeKind::Str
         } else if token.kind == TokenKind::BoolType {
             self.advance();
+            /*@ proof { one_token_type(tokens, from, TypeKind::Bool); } @*/
             TypeKind::Bool
         } else if token.kind == TokenKind::LeftParen {
             let names_operator = match token.group.close {
                 Some(close) => self.kind_at(after(close)) == TokenKind::FatArrow,
                 None => false,
             };
+            /*@ proof { if !names_operator { assert(no_fat_arrow_after_close(tokens, from)); } } @*/
             self.advance();
             let any_type = |parser: &mut Self| -> Result<Type<'text>, Refusal> /*@ named out @*/
-            /*@ requires old(parser).well(), ensures keeps_on(*old(parser), *final(parser)), @*/
+            /*@
+                requires
+                    old(parser).well(),
+                ensures
+                    keeps_on(*old(parser), *final(parser)),
+                    out matches Ok(one) ==> type_read(old(parser).tokens@, TypeBinding::Any, old(parser).position as int,
+                        final(parser).position as int, one),
+            @*/
             {
                 parser.type_expression(TypeBinding::Any, false, below.child())
             };
             if names_operator {
                 let mut arguments = Vec::new();
                 if !self.accept_empty(TokenKind::RightParen) {
-                    arguments = self.items_until(TokenKind::RightParen, true, any_type)?;
+                    arguments = self.items_until(TokenKind::RightParen, true, any_type /*@ , Ghost(types) @*/)?;
+                    /*@ proof { types_listed_from_items(types, tokens, from, self.position - 1, arguments@, true); } @*/
                 }
+                /*@ let ghost close = self.position - 1; @*/
+                /*@
+                proof {
+                    assert(kind_in(tokens, close) == TokenKind::RightParen);
+                    operator_arguments_close(tokens, from, close, arguments@);
+                }
+                @*/
                 self.require(TokenKind::FatArrow)?;
                 let result = Box::new(self.type_expression(TypeBinding::Any, tail, below.child())?);
+                /*@
+                proof {
+                    if !tail {
+                        assert(kind_in(tokens, close + 1) == TokenKind::FatArrow);
+                        operator_type(tokens, from, close, self.position as int, TypeKind::Operator { arguments, result });
+                    }
+                }
+                @*/
                 TypeKind::Operator { arguments, result }
             } else if self.accept(TokenKind::RightParen) {
+                /*@ proof { assert(kind_in(tokens, from + 1) == TokenKind::RightParen); unit_type(tokens, from); } @*/
                 TypeKind::Unit
             } else {
                 let first = self.type_expression(TypeBinding::Any, false, below.child())?;
+                /*@ let ghost middle = self.position as int; @*/
                 if self.accept(TokenKind::RightParen) {
+                    /*@ proof { assert(kind_in(tokens, middle) == TokenKind::RightParen); type_in_parentheses(tokens, from, middle, first); } @*/
                     first.kind
                 } else {
                     self.require(TokenKind::Comma)?;
-                    let mut items = self.items_until(TokenKind::RightParen, true, any_type)?;
+                    /*@ proof { assert(kind_in(tokens, middle) == TokenKind::Comma); } @*/
+                    let mut items =
+                        self.items_until(TokenKind::RightParen, true, any_type /*@ , Ghost(types) @*/)?;
+                    /*@ let ghost close = self.position - 1; @*/
+                    /*@ let ghost later = items@; @*/
+                    /*@ proof { types_listed_from_items(types, tokens, middle, close, later, true); } @*/
                     items.insert(0, first);
+                    /*@
+                    proof {
+                        assert(items@ =~= seq![first] + later);
+                        tuple_type(tokens, from, middle, close, first, later, TypeKind::Tuple(items));
+                    }
+                    @*/
                     TypeKind::Tuple(items)
                 }
             }
@@ -1755,50 +3965,143 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             if self.accept(TokenKind::Pipe) {
                 rest = Some(self.row_variable()?);
                 self.require(TokenKind::RightBrace)?;
+                /*@
+                proof {
+                    assert(kind_in(tokens, from + 1) == TokenKind::Pipe);
+                    assert(kind_in(tokens, from + 3) == TokenKind::RightBrace);
+                    row_without_fields(tokens, from, from + 3, fields@, rest);
+                }
+                @*/
             } else if !self.accept(TokenKind::RightBrace) {
                 loop
                 /*@
+                    invariant_except_break
+                        rest is None,
+                        fields@.len() == 0 ==> self.position == from + 1,
+                        fields@.len() > 0 ==> {
+                            &&& kind_in(tokens, self.position - 1) == TokenKind::Comma
+                            &&& fields_between(tokens, from + 1, self.position - 1, fields@)
+                            &&& well_bracketed(kinds_of(tokens), from + 1, self.position - 1)
+                        },
                     invariant
                         keeps_on(*old(self), *self),
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
+                        tokens == self.tokens@,
+                        0 <= from,
                     ensures
                         keeps_on(*old(self), *self),
+                        tokens == self.tokens@,
+                        self.position > from + 1,
+                        kind_in(tokens, self.position - 1) == TokenKind::RightBrace,
+                        row_reads(tokens, from, self.position - 1, fields@, rest),
+                        well_bracketed(kinds_of(tokens), from + 1, self.position - 1),
                     decreases
                         self.left(),
                 @*/
                 {
+                    /*@ let ghost at = self.position as int; @*/
+                    /*@ let ghost before = fields@; @*/
                     let label = self.plain_name()?;
+                    /*@ let ghost colon = self.position as int; @*/
                     self.require(TokenKind::Colon)?;
+                    /*@ proof { assert(kind_in(tokens, colon) == TokenKind::Colon); } @*/
                     let field_type = self.type_expression(TypeBinding::Any, false, below.child())?;
+                    /*@ let ghost after_field = self.position as int; @*/
                     fields.push(RowField { label, field_type });
+                    /*@
+                    proof {
+                        let name = choose|name: QualifiedName| #[trigger] the_qualified_name(tokens, at, name)
+                            && name.first == label && colon == qualified_end(at, name);
+                        field_read(tokens, at, colon, after_field, name, fields@.last());
+                        assert(fields@.drop_last() =~= before);
+                        assert(fields@.len() == before.len() + 1);
+                        assert(field_reads(tokens, at, after_field, fields@.last()));
+                        assert(at < after_field <= tokens.len());
+                        if before.len() == 0 {
+                            assert(at == from + 1);
+                        } else {
+                            assert(kind_in(tokens, at - 1) == TokenKind::Comma);
+                            assert(fields_between(tokens, from + 1, at - 1, before));
+                            assert(well_bracketed(kinds_of(tokens), from + 1, at - 1));
+                        }
+                        fields_grow(tokens, from, at, after_field, before, fields@);
+                    }
+                    @*/
                     if self.accept(TokenKind::Pipe) {
                         rest = Some(self.row_variable()?);
                         self.require(TokenKind::RightBrace)?;
+                        /*@
+                        proof {
+                            assert(kind_in(tokens, after_field) == TokenKind::Pipe);
+                            assert(kind_in(tokens, after_field + 2) == TokenKind::RightBrace);
+                            row_with_fields(tokens, from, after_field, after_field + 2, fields@, rest);
+                        }
+                        @*/
                         break;
                     }
                     if self.accept(TokenKind::RightBrace) {
+                        /*@
+                        proof {
+                            assert(kind_in(tokens, after_field) == TokenKind::RightBrace);
+                            row_with_fields(tokens, from, after_field, after_field, fields@, rest);
+                        }
+                        @*/
                         break;
                     }
                     self.require(TokenKind::Comma)?;
+                    /*@ proof { assert(kind_in(tokens, after_field) == TokenKind::Comma); } @*/
                     if self.accept(TokenKind::RightBrace) {
+                        /*@
+                        proof {
+                            assert(kind_in(tokens, after_field + 1) == TokenKind::RightBrace);
+                            row_with_fields(tokens, from, after_field, after_field + 1, fields@, rest);
+                        }
+                        @*/
                         break;
                     }
                 }
             }
+            /*@
+            proof {
+                if fields@.len() == 0 && rest is None {
+                    assert(kind_in(tokens, from + 1) == TokenKind::RightBrace);
+                    row_without_fields(tokens, from, from + 1, fields@, rest);
+                }
+                record_type(tokens, from, self.position - 1, TypeKind::Record(Row { fields, rest }));
+            }
+            @*/
             TypeKind::Record(Row { fields, rest })
         } else if is_name(token.kind) || is_reserved(token.kind) {
             let name = self.qualified_name()?;
             let open = self.position;
             let any_type = |parser: &mut Self| -> Result<Type<'text>, Refusal> /*@ named out @*/
-            /*@ requires old(parser).well(), ensures keeps_on(*old(parser), *final(parser)), @*/
+            /*@
+                requires
+                    old(parser).well(),
+                ensures
+                    keeps_on(*old(parser), *final(parser)),
+                    out matches Ok(one) ==> type_read(old(parser).tokens@, TypeBinding::Any, old(parser).position as int,
+                        final(parser).position as int, one),
+            @*/
             {
                 parser.type_expression(TypeBinding::Any, false, below.child())
             };
             if self.kind() == TokenKind::LeftParen && self.takes_arguments(open, false, tail) {
                 self.fault(self.position, ParseErrorKind::ParenthesesOnTypeApplication);
                 self.advance();
-                self.items_until(TokenKind::RightParen, false, any_type)?;
+                let _arguments =
+                    self.items_until(TokenKind::RightParen, false, any_type /*@ , Ghost(types) @*/)?;
+                /*@
+                proof {
+                    if !tail {
+                        let close = self.position - 1;
+                        assert(kind_in(tokens, open as int) == TokenKind::LeftParen);
+                        types_listed_from_items(types, tokens, open as int, close, _arguments@, false);
+                        wrongly_applied(tokens, from, name, close, _arguments@);
+                    }
+                }
+                @*/
                 TypeKind::Named(name)
             } else if self.kind() == TokenKind::LeftBracket {
                 let is_collection =
@@ -1806,7 +4109,20 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 let holds_one = is_collection && self.token().group.commas == 0;
                 if self.takes_arguments(open, holds_one, tail) {
                     self.advance();
-                    let mut arguments = self.items_until(TokenKind::RightBracket, false, any_type)?;
+                    let mut arguments = self.items_until(
+                        TokenKind::RightBracket,
+                        false,
+                        any_type,
+                        /*@ Ghost(types), @*/
+                    )?;
+                    /*@ let ghost close = self.position - 1; @*/
+                    /*@ let ghost read_arguments = arguments@; @*/
+                    /*@
+                    proof {
+                        assert(kind_in(tokens, open as int) == TokenKind::LeftBracket);
+                        types_listed_from_items(types, tokens, open as int, close, read_arguments, false);
+                    }
+                    @*/
                     let is_map = match name.as_plain() {
                         Some(plain) => plain.text == "Map",
                         None => false,
@@ -1820,6 +4136,26 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     } else {
                         None
                     };
+                    /*@
+                    proof {
+                        if !tail {
+                            match element {
+                                Some(ref one) => {
+                                    assert(read_arguments[0] == *one);
+                                    if token.kind == TokenKind::SetWord {
+                                        applied(tokens, from, name, close, read_arguments, TypeKind::Set(Box::new(*one)));
+                                    } else {
+                                        applied(tokens, from, name, close, read_arguments, TypeKind::List(Box::new(*one)));
+                                    }
+                                },
+                                None => {
+                                    applied(tokens, from, name, close, read_arguments,
+                                        TypeKind::Application { constructor: name, arguments });
+                                },
+                            }
+                        }
+                    }
+                    @*/
                     match element {
                         Some(element) if token.kind == TokenKind::SetWord => TypeKind::Set(Box::new(element)),
                         Some(element) => TypeKind::List(Box::new(element)),
@@ -1832,6 +4168,17 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     self.name_as_type(token.kind, name, first_token)
                 }
             } else {
+                /*@
+                proof {
+                    if !tail {
+                        named_alone(tokens, from, name, if token.kind == TokenKind::LowerName && name.rest@.len() == 0 {
+                            TypeKind::Variable(name.first)
+                        } else {
+                            TypeKind::Named(name)
+                        });
+                    }
+                }
+                @*/
                 self.name_as_type(token.kind, name, first_token)
             }
         } else {
@@ -1841,6 +4188,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             kind,
             span: self.span_from(start),
         };
+        /*@ proof { if !tail { primary_starts_chain(tokens, floor, from, self.position as int, left); } } @*/
         let mut spine = below;
         loop
         /*@
@@ -1848,12 +4196,23 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 keeps_on(*old(self), *self),
                 spine.levels() < levels,
                 levels == depth.levels(),
+                tokens == self.tokens@,
+                self.position > from,
+                start == tokens[from].start,
+                !tail ==> type_chain_reads(tokens, floor, from, self.position as int, left),
+                !tail ==> well_bracketed(kinds_of(tokens), from, self.position as int),
             ensures
                 keeps_on(*old(self), *self),
+                tokens == self.tokens@,
+                !tail ==> type_chain_reads(tokens, floor, from, self.position as int, left),
+                !tail ==> well_bracketed(kinds_of(tokens), from, self.position as int),
+                !type_goes_on_at(tokens, floor, self.position as int),
             decreases
                 spine.levels(),
         @*/
         {
+            /*@ let ghost link = self.position as int; @*/
+            /*@ let ghost before = left; @*/
             let is_function = self.kind() == TokenKind::Arrow;
             if !is_function && self.kind() != TokenKind::FatArrow {
                 break;
@@ -1868,6 +4227,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             }
             self.advance();
             let right = Box::new(self.type_expression(holds, tail, spine.child())?);
+            /*@ let ghost end = self.position as int; @*/
+            /*@ proof { if !tail { type_takes_a_token(tokens, holds, link + 1, end, *right); } } @*/
             let kind = if is_function {
                 TypeKind::Function {
                     argument: Box::new(left),
@@ -1883,25 +4244,49 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 kind,
                 span: self.span_from(start),
             };
+            /*@
+            proof {
+                if !tail {
+                    assert(kind_in(tokens, link) == if is_function { TokenKind::Arrow } else { TokenKind::FatArrow });
+                    linked(tokens, floor, from, link, end, before, *right, holds, left);
+                }
+            }
+            @*/
             spine = match spine.child().deeper() {
                 Ok(below) => below,
                 Err(reached) => return Err(self.too_deep(reached)),
             };
         }
+        /*@ proof { if !tail { read_one_way(tokens, floor, from, self.position as int, left); } } @*/
         Ok(left)
     }
 
     /// Do the brackets after a type's name hold its arguments? Where a body is owed they could open it instead.
     /// Quint's grammar lists `Set[a]` and `List[a]` before the name alone, and the name alone before `T[a]`, so
     /// `val x = val y: T [a] [b]` has the body `[a][b]`.
-    fn takes_arguments(&mut self, open: usize, arguments_first: bool, tail: bool) -> bool
-/*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
+    fn takes_arguments(&mut self, open: usize, arguments_first: bool, tail: bool) -> bool /*@ named takes @*/
+/*@
+        requires
+            old(self).well(),
+        ensures
+            keeps_on(*old(self), *final(self)),
+            !tail ==> takes,
+            final(self).position == old(self).position,
+    @*/ {
         !tail || (self.reading(open, 1) == 0) == arguments_first
     }
 
     /// A name read as a type, whose first part is this token.
-    fn name_as_type(&mut self, written: TokenKind, name: QualifiedName<'text>, token: usize) -> TypeKind<'text>
-/*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
+    fn name_as_type(&mut self, written: TokenKind, name: QualifiedName<'text>, token: usize) -> TypeKind<'text> /*@ named kind @*/
+/*@
+        requires
+            old(self).well(),
+        ensures
+            keeps_on(*old(self), *final(self)),
+            final(self).position == old(self).position,
+            written == TokenKind::LowerName && name.rest@.len() == 0 ==> kind == TypeKind::Variable(name.first),
+            !(written == TokenKind::LowerName && name.rest@.len() == 0) ==> kind == TypeKind::Named(name),
+    @*/ {
         let variable = if written == TokenKind::LowerName {
             name.as_plain().copied()
         } else {
@@ -1916,8 +4301,15 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
     }
 
-    fn row_variable(&mut self) -> Result<Name<'text>, Refusal>
-/*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
+    fn row_variable(&mut self) -> Result<Name<'text>, Refusal> /*@ named read @*/
+/*@
+        requires
+            old(self).well(),
+        ensures
+            keeps_on(*old(self), *final(self)),
+            read matches Ok(variable) ==> identifier_reads(old(self).tokens@, old(self).position as int, variable)
+                && final(self).position == old(self).position + 1,
+    @*/ {
         let token = self.position;
         let variable = self.identifier()?;
         self.type_variables.push((variable, token));
@@ -2010,6 +4402,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 {
                     parser.plain_name()
                 },
+                /*@ Ghost(any_reading()), @*/
             )?;
             return Ok(Pattern::Record(names));
         }
@@ -2038,6 +4431,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             {
                 parser.binder()
             },
+            /*@ Ghost(any_reading()), @*/
         )
     }
 
@@ -2130,6 +4524,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 let annotation = parser.type_expression(TypeBinding::Any, false, below.child())?;
                 Ok(AnnotatedParameter { binder, annotation })
             },
+            /*@ Ghost(any_reading()), @*/
         )?;
         self.require(TokenKind::Colon)?;
         let result = self.type_expression(TypeBinding::Any, owes_body, below.child())?;
@@ -2383,6 +4778,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             {
                 parser.expression(Binding::Any, Follow::BRACKETS, below.child())
             },
+            /*@ Ghost(any_reading()), @*/
         )
     }
 
@@ -2529,7 +4925,12 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         {
             parser.expression(Binding::Any, Follow::BRACKETS, below.child())
         };
-        let items = self.items_until(TokenKind::RightBrace, true, any_expression)?;
+        let items = self.items_until(
+            TokenKind::RightBrace,
+            true,
+            any_expression,
+            /*@ Ghost(any_reading()), @*/
+        )?;
         Ok(if word == TokenKind::All {
             ExprKind::All(items)
         } else if word == TokenKind::Any {
@@ -2674,7 +5075,12 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             return Ok(first.kind);
         }
         self.require(TokenKind::Comma)?;
-        let mut items = self.items_until(TokenKind::RightParen, true, any_expression)?;
+        let mut items = self.items_until(
+            TokenKind::RightParen,
+            true,
+            any_expression,
+            /*@ Ghost(any_reading()), @*/
+        )?;
         items.insert(0, first);
         Ok(ExprKind::Tuple(items))
     }
@@ -2757,7 +5163,12 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         if self.accept_empty(TokenKind::RightBracket) {
             return Ok(ExprKind::List(Vec::new()));
         }
-        match self.items_until(TokenKind::RightBracket, true, any_expression) {
+        match self.items_until(
+            TokenKind::RightBracket,
+            true,
+            any_expression,
+            /*@ Ghost(any_reading()), @*/
+        ) {
             Ok(items) => Ok(ExprKind::List(items)),
             Err(why) => Err(why),
         }
@@ -2830,7 +5241,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         let arguments = if self.accept_empty(TokenKind::RightParen) {
             Vec::new()
         } else {
-            self.items_until(TokenKind::RightParen, true, item)?
+            self.items_until(TokenKind::RightParen, true, item /*@ , Ghost(any_reading()) @*/)?
         };
         Ok(ExprKind::Call { operator, arguments })
     }
