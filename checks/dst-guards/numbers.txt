@@ -1082,8 +1082,6 @@ scenarios/read/real-app-inputs/an_input_option_takes_what_it_holds.rs WORK 8 | b
 scenarios/read/real-app-inputs/any_id_names_one_actor.rs THE_LONGEST 1024 | base
 scenarios/read/real-app-inputs/any_id_names_one_actor.rs WORK 3 | base
 scenarios/read/real-app-inputs/world.rs ATTEMPTS 4 | base
-scenarios/read/real-app-inputs/world.rs DEPLOY_WAITS 240 | new: stream D's restoration row 85 puts back the wait for S-EVOLVE-03's deploy answer that f974af4d7 removed, at its old count
-scenarios/read/real-app-inputs/world.rs DEPLOY_WAIT_MS 1_000 | new: stream D's restoration row 85, the wait between asks after the deploy's answer, as before f974af4d7
 scenarios/read/real-app-inputs/world.rs LEASE_PASSED_MS 25_000 | base
 scenarios/read/real-app-inputs/world.rs MOST_OUT 4 | base
 scenarios/read/real-app-inputs/world.rs MOST_ROUNDS 256 | base

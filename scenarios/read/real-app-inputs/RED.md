@@ -334,13 +334,13 @@ scenario=a_body_past_its_cap_is_heard_refused seed=3 commit=8c13c1d58c09021d72f9
 (replies matched by a request's bytes alone, DST-FINDINGS 157's kind) removed; a request a script makes alone (`http`),
 `of_control`, `commits`, `log_of` and the first start ask one ask at a time through the node's door by
 crates/temper-scenarios/src/client.rs, and a turn's `wait_ms` and `http_until_told`'s wait run under the seed's schedule
-(`client::wait`). `deploys_the_later_version` waits for the deploy's answer again (stream D's restoration row 85; row
-B3-15 names docs/NOT-WIRED.md:58, by which that answer may never come on a cluster). What `under_faults` leaves is
+(`client::wait`). `deploys_the_later_version` is main's, as far as the deploy's commit: stream D's restoration row 85,
+which would wait for the deploy's answer, went back to D (inventory row B3-17, the lead's (b), about 9:12 am, 11 Nov),
+since its 240 waits of 1 s are the world's number, not the bundle route's. What `under_faults` leaves is
 main's racing loop (`round`/`run_out`), the world's own client still (inventory row B-23). Seeds 0-19 once at this
 commit (run pre-rai-b0a215f57, ws-9, 13:50-13:52 UTC, 11 Nov): 397 of 440 red, by cause below (rows of
 run/unit-notes/dst-pathologies.md), main's new a_spawn_makes_only_its_own_records_child among them (17, every one a
-setup request or a log's read under the faults). No seed reached the restored deploy wait. No assertion of a script
-changed. The red this move shows: a planted door that answers an actor with files as one with none (scratch, never
+setup request or a log's read under the faults). No assertion of a script changed. The red this move shows: a planted door that answers an actor with files as one with none (scratch, never
 committed) fails every seed 0-2 here with "a tenant, under the platform's credential should have gone through, and got
 401 {"code":"unknown_issuer"}" (66 of 66, run plant-rai-5d6fba1be at 5d6fba1be, this world with only this section's
 lines after it, ws-9, 14:04-14:05 UTC, 11 Nov; of the seeds the lines below name, 294 more fail the same way and seeds 5

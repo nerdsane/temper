@@ -55,10 +55,6 @@ const MOST_OUT: usize = 4;
 const MOST_TURNS_WAITING: usize = 100;
 /// How many transitions a run's last part takes under its faults.
 const STEPS_UNDER_FAULTS: usize = 3_000;
-/// How many times a script asks after a deploy's answer, and how long it waits between, as before f974af4d7 (D's
-/// restoration row 85): S-EVOLVE-03's deploy is answered once its barrier across the nodes is.
-const DEPLOY_WAITS: usize = 240;
-const DEPLOY_WAIT_MS: u64 = 1_000;
 /// What every refusal of a credential's own worth says, which a good credential never hears.
 const VERDICTS_ON_A_CREDENTIAL: [&str; 4] = ["bad_signature", "expired", "revoked", "unknown_issuer"];
 
@@ -1038,12 +1034,12 @@ impl<N: MakesMachine> World<N> {
         Ok(())
     }
 
-    /// The later version, deployed through the app's control actor as far as its answer (S-EVOLVE-03), which comes once
-    /// its barrier across this run's nodes has: the script asks after it, the seed's schedule running between, faults and
-    /// all. A route refuses a new version until the evolution check lands, so this asks the actor as the route would. The
-    /// verdict is what admission's tools wrote of it, made beforehand and read as a store holds it. Only an owner may
-    /// deploy (S-POLICY-09), so it asks as the app's owner, the one its control actor's grants name: the person who made
-    /// it.
+    /// The later version, deployed through the app's control actor as far as its commit. A route refuses a new version
+    /// until the evolution check lands, so this asks the actor as the route would. Its answer needs a barrier across this
+    /// run's nodes, which waits on `cluster-and-barrier`, so a script goes on from here by starting every node again, and
+    /// each start reads the pointer. The verdict is what admission's tools wrote of it, made beforehand and read as a store
+    /// holds it. Only an owner may deploy (S-POLICY-09), so it asks as the app's owner, the one its control actor's grants
+    /// name: the person who made it.
     pub fn deploys_the_later_version(&mut self, actors: &str) -> Result<(), Stop> {
         let control = format!("{actors}{CONTROL_ACTOR}");
         let ControlReply::Grants { grants, .. } = self.of_control(&control, &ControlRequest::Grants)? else {
@@ -1083,18 +1079,10 @@ impl<N: MakesMachine> World<N> {
             principal: person.clone(),
             key: "deploy-the-later-version".to_owned(),
         };
-        let position = match self.of_control(&control, &deploy)? {
-            ControlReply::Committed { position } => position,
-            other => return Err(format!("a deploy of an admitted version answered {other:?}").into()),
-        };
-        for _ in 0..DEPLOY_WAITS {
-            match self.of_control(&control, &ControlRequest::AnswerOf { deploy: position })? {
-                ControlReply::Answered { .. } => return Ok(()),
-                ControlReply::Waiting { .. } => client::wait(&mut self.sim, &mut self.shell, DEPLOY_WAIT_MS)?,
-                other => return Err(format!("a deploy's answer was asked for: {other:?}").into()),
-            }
+        match self.of_control(&control, &deploy)? {
+            ControlReply::Committed { .. } => Ok(()),
+            other => Err(format!("a deploy of an admitted version answered {other:?}").into()),
         }
-        Err("the deploy of the later version was never answered".into())
     }
 
     fn of_control(&mut self, control: &str, request: &ControlRequest) -> Result<ControlReply, Stop> {
