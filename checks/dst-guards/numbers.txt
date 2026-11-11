@@ -80,12 +80,14 @@ crates/temper-sim/src/sustained.rs OUTLASTS_KEEPALIVE 2 | base
 crates/temper-sim/src/watch.rs watch_send.faults BTreeMap::new() | base
 scenarios/auth/agent-kind/credentials.rs LOOKS 5 | base
 scenarios/auth/agent-kind/credentials.rs QUEUED 32 | base
+scenarios/auth/agent-kind/world.rs APP 51 | new: the id of the app a run's nodes hold, by which a node names its actors (inventory E-W67); no bound, a name
 scenarios/auth/agent-kind/world.rs DOWN_MS [500,10_000] | base
 scenarios/auth/agent-kind/world.rs DRAWN_ARMINGS 6 | base
 scenarios/auth/agent-kind/world.rs MINUTE_MS 60_000 | base
 scenarios/auth/agent-kind/world.rs PAST_ANY_LEASE_MS 25_000 | base
 scenarios/auth/agent-kind/world.rs SETTLING_RUNS 5 | base
 scenarios/auth/agent-kind/world.rs STEPS_UNDER_FAULTS 2_500 | base
+scenarios/auth/agent-kind/world.rs TENANT 5 | new: the id of that app's tenant (inventory E-W67); no bound, a name
 scenarios/auth/agent-kind/world.rs WATCHED_MS 8*MINUTE_MS | base
 scenarios/auth/agent-kind/world.rs run.faults faults_here() | base
 scenarios/auth/agent-kind/world.rs run.steps STEPS_UNDER_FAULTS | base
