@@ -766,8 +766,8 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** `work/dstp-a1-sim-core` fa07480f3 (decision 183, A1's landing 1), once that landing took out the simulator's `Step::Pin` and `Step::Unpin`, which carried a seam's `keep_loaded` to the engine as no real node does.
 - **Found by:** (b) DST, with no fault needed: the measure runs with faults off, its far side answering 503 for a few turns, and the actor whose effect waits to be asked again unloads at its idle period.
 - **Wrong:** `temper-serve`'s seam does nothing with `NodeSeam::keep_loaded`, since temperd's `Node` offers no pin, so a node unloads an actor while its outside work is pending. `models/kernel/kernel-protocol.md`'s OPEN-2 says a node unloads an actor only when it has nothing pending but its armings (S-CLUSTER-06, S-WORK-03). `docs/NOT-WIRED.md`'s `NodeSeam::keep_loaded` row already listed serve's seam as doing nothing, so the gap was known as not wired; it failed no check until the simulator's stand-in came out.
-- **Where:** our code, by temperd's: `temperd_runtime::node::Node` has no call that keeps an actor loaded, and temperd is not v2's to change (decision 169). The ask is in `run/for-arun.md`.
-- **Fixed:** not yet. `checks/83-start-read-idle` stays red on main with this finding named (`run/reds.md`), the lead's ruling under decision 183.
+- **Where:** our code, by temperd's: `temperd_runtime::node::Node` had no call that keeps an actor loaded. Decision 169 said temperd was not v2's to change; decision 188 lets v2 add the call as a patch of its own, offered to Arun in `run/for-arun.md`.
+- **Fixed:** this push, by a patch of v2's own in its pinned runtime (decision 188): `temperd_runtime::node::Node::keep_loaded` sends the engine's own `Input::Pin` or `Input::Unpin`, `temper-serve`'s `NodeSeam::keep_loaded` calls it, and the simulator's seam hands what its node's work said to the engine as the harness's `Step::Pin` and `Step::Unpin`, the same input. `checks/83-start-read-idle` at seeds 11 and 12 was red on the commit before.
 
 ## 169. A node that came back took no connection until its start had ended
 
@@ -797,6 +797,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Fixed:** this push. A granted move is under its move's key, and a move asked of its set is what the move it carries asks.
 
 # Part 2: bugs in the DST harness itself
+
+## 178. The assertion library saw a reply under its caller's name for the actor and its release under the simulator's, so a reply a current holder let go broke a_reply_comes_only_from_a_current_holder
+
+- **Scenario:** `a_storm_holds_every_invariant` (the suite's storm, decision 189) at 522869136 (`work/dstp-B-suite-tenants`, stream B's storm of two or three tenants), red at seeds 2, 4, 5 and 7 of 0 to 7 (ws-8): "a_reply_comes_only_from_a_current_holder is broken: a caller of t00000000000000000000000000000001-a00000000000000000000000000000001-Counter-r0 got a reply to "…start…", which no check let go from a current holder" (seed 2, transition 877). Every one is a counter of tenant 1's app 1, on a `start` its caller heard `Applied { position: 0 }`.
+- **Found at:** 522869136, by the suite's storm, seed 2; traced by the triage of the suite's first red (triage-t1), 11 November, with a scratch print (never pushed): the start ran on node 1 under epoch 1, its outcome waited behind ticket 1 with the start's body, and node 1's ownership check let ticket 1 go on a read that found node 1 the owner (`Released`, `found_own` true). Then the caller's `Answered` came. Stream B read the cause first, from the code.
+- **Found by:** (a) DST, the suite's storm, seed 2.
+- **Wrong:** the harness, not the node: the holder was the current one, and the library said it was not. The simulator hosts one tenant and app of its own, `RUN_APP` (t…01-a…01-), and tells what a holder does (`Started`, `Finished`, `Released`, `Restored`) under the actor's name with that scope taken off (`scenario_name`). A caller's `Answered` keeps the name the caller gave, and the storm names tenant 1's app 1's actors in full, as the kernel writes them. The library keys what a check let go by actor and request, so the release went under `Counter-r0` and the reply under `t…01-a…01-Counter-r0`, and the two never met. `a_restore_holds_every_answered_write` read its answered writes under the same caller's name, so for those actors it held a restore to none of them: a false red in one property and a pass for nothing in the other.
+- **Where:** the simulator, `crates/temper-sim/src/assertions/simulator.rs` (`show_event`, `Event::Answered`).
+- **Fixed:** in the push that adds this entry. A reply is seen under the name the holder's events give the actor, `scenario_name(runtime_name(..))`, whichever way its caller wrote it. The same storm with this change on top of 522869136 (scratch, never pushed), seeds 0 to 7 on ws-8: none red, where 2, 4, 5 and 7 were.
 
 ## 175. The simulator's pass drew the seed's faults on every tick, and off the seam brought no node back and ended no stall
 
