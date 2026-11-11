@@ -852,7 +852,7 @@ This record starts from what was written down by 9 November, so some details are
 ## 180. The runtime's timers core sent a second scanner write while one was out, when an election read was answered past its deadline
 
 - **Scenario:** start-path's `first_start_records_the_platform_issuer_once` seed 102. On main 1b1dc1a13 it fails with "transition 867: node 1 broke a core rule: 2 scanner writes at once", trace 899c745fba3c6f5b, the same trace as at f2592f90d. temperd's harness checks each core's rules after every step (`validate_cores`).
-- **Found at:** f2592f90d, where stream A1 saw it. The scenario is frozen under decision 189, but the rule it broke is the runtime's own.
+- **Found at:** f2592f90d, where stream A1 saw it. The scenario is frozen under decision 189, but the rule it broke is the runtime's own. It is the bug `run/for-arun.md` holds as its bug 8. v2's patch 946240320 (8 November) fixed it by skipping that election round, and decision 169 dropped that patch with no scenario or seed on record; this is the first run on record that shows it.
 - **Found by:** (a) DST, with the fault it needed: node 1's stalls, whose timers the simulator wakes late after each resume. Traced with scratch prints (4f7a1a6d2 and the commit after it, never pushed) on node 1, boot 6:
   - its election read went out at mono 3058, deadline 5058;
   - the node stalled at 44931 ms on the cluster's clock and again at 76961 ms, and each time it resumed its timers woke 77 and then 58 transitions late;
