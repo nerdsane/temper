@@ -28,8 +28,8 @@ use temper_sim::{Failure, NodeView, Options, Schedule, Sim};
 use super::judge::{Asked, Ends, FromList, Judge, ask, shuffled};
 use super::ledger::alice;
 use super::twins::{
-    AGENT_OF_ALICE, ALICE, NOBODY, ROOT, SERVICE, a_move, caller, caller_key, field, name, opening, record_type,
-    request_of, statement,
+    AGENT_OF_ALICE, ALICE, NOBODY, ROOT, SERVICE, a_move, actor_of, caller, caller_key, field, name, opening,
+    record_type, request_of, statement,
 };
 use crate::Ending;
 use crate::workload::ending;
@@ -479,7 +479,7 @@ impl MakesMachine for DialApp {
 
 fn asked_on(record: &str, action: &str, who: &Principal, input: Vec<(String, Value)>, ends: Ends) -> Asked {
     Asked {
-        actor: record.to_owned(),
+        actor: actor_of((DIAL, record)),
         request: request_of(record, action, who, input),
         ends,
     }

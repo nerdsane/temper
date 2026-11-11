@@ -40,7 +40,8 @@ if [ "$(ulimit -n)" -le $((2 * at_once + 256)) ]; then
     exit 2
 fi
 
-port=$((20000 + RANDOM % 20000))
+# Below the ephemeral range, and free (tools/first-run/free-ports.py).
+port=$(python3 -I tools/first-run/free-ports.py) || { echo "listener: no port here is free, so this can't run"; exit 2; }
 "$built/listens" ":$port" &
 listener=$!
 # The sockets this process has listening, by the address each is bound to, as the kernel's own tables say them.

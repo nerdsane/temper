@@ -24,7 +24,7 @@ use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule,
 
 use super::judge::{Asked, Ends, run_moves, shuffled};
 use super::ledger::alice;
-use super::twins::{a_move, caller_key, field, name, opening, record_type, request_of, statement};
+use super::twins::{a_move, actor_of, caller_key, field, name, opening, record_type, request_of, statement};
 use crate::Ending;
 use crate::workload::folded;
 
@@ -162,6 +162,11 @@ fn asked_move(record: &str, action: &str, how_many: usize, key: u64) -> Vec<u8> 
     asked.to_bytes().expect("a move here has a form")
 }
 
+/// The actor a scale lives in, by the name the door gives it.
+fn at_the_door(record: &str) -> String {
+    actor_of((SCALE, record))
+}
+
 fn read_of(record: &str) -> Vec<u8> {
     let asked = ReadRequest {
         record: name(SCALE),
@@ -193,7 +198,7 @@ impl Weighing {
     fn ask(&mut self, record: &str, action: &str, how_many: usize, ends: Ends) -> Vec<u8> {
         self.keys += 1;
         let body = asked_move(record, action, how_many, self.keys);
-        self.must.insert((record.to_owned(), body.clone()), ends);
+        self.must.insert((at_the_door(record), body.clone()), ends);
         body
     }
 
@@ -226,13 +231,13 @@ impl Scenario for Weighing {
         if rng.choose(4) == 0 {
             let record = if rng.choose(2) == 0 { SMALL } else { BIG };
             return Some(Request {
-                actor: record.to_owned(),
+                actor: at_the_door(record),
                 body: read_of(record),
             });
         }
         let (record, action, how_many, ends) = MOVES[rng.choose(MOVES.len())];
         Some(Request {
-            actor: record.to_owned(),
+            actor: at_the_door(record),
             body: self.ask(record, action, how_many, ends),
         })
     }
@@ -244,7 +249,7 @@ impl Scenario for Weighing {
         self.answered.insert(body.clone());
         // The seed can aim a request at another actor, whose answer says nothing of this one's weight.
         if let Ok(asked) = ReadRequest::from_bytes(body) {
-            return if asked.id.as_str() == actor {
+            return if at_the_door(asked.id.as_str()) == *actor {
                 Self::judge_read(&asked, event)
             } else {
                 Ok(())
@@ -299,17 +304,17 @@ fn opened(record: &str, key: u64) -> Vec<u8> {
 fn script(sim: &mut Sim<ScaleApp>, weighing: &mut Weighing) -> Result<(), Failure> {
     for (at, record) in [SMALL, BIG].into_iter().enumerate() {
         let body = opened(record, u64::try_from(at).unwrap_or(0));
-        weighing.must.insert((record.to_owned(), body.clone()), Ends::Applied);
-        answered(sim, weighing, record, &body)?;
+        weighing.must.insert((at_the_door(record), body.clone()), Ends::Applied);
+        answered(sim, weighing, &at_the_door(record), &body)?;
     }
     let fill = weighing.ask(BIG, FILL, MANY, Ends::Applied);
-    answered(sim, weighing, BIG, &fill)?;
+    answered(sim, weighing, &at_the_door(BIG), &fill)?;
     for (record, action, how_many, ends) in MOVES {
         let body = weighing.ask(record, action, how_many, ends);
-        answered(sim, weighing, record, &body)?;
+        answered(sim, weighing, &at_the_door(record), &body)?;
     }
     for record in [SMALL, BIG] {
-        answered(sim, weighing, record, &read_of(record))?;
+        answered(sim, weighing, &at_the_door(record), &read_of(record))?;
     }
     sim.run(weighing)
 }
@@ -332,12 +337,12 @@ fn on_the_small_budget(seed: u64) -> Ending {
 fn past_the_ceiling(seed: u64) -> Ending {
     let mut rng = Schedule::stream(seed, "a_request_is_weighed_before_it_is_read");
     let asked = |action: &str, how_many, ends| Asked {
-        actor: SMALL.to_owned(),
+        actor: at_the_door(SMALL),
         request: request_of(SMALL, action, &alice(), items(how_many)),
         ends,
     };
     let opens = [Asked {
-        actor: SMALL.to_owned(),
+        actor: at_the_door(SMALL),
         request: request_of(SMALL, OPEN, &alice(), vec![(LOAD.to_owned(), Value::List(vec![]))]),
         ends: Ends::Applied,
     }];
