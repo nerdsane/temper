@@ -180,7 +180,17 @@ impl Run {
                 request.action.word()
             ));
         }
-        let again = self.deliver(2, log, request)?;
+        // Again from another node: one that takes work now, so the one client's first try goes by it. With none, the
+        // client sends by whichever does, as it would for any caller.
+        let world = self.sim.world();
+        let other = world
+            .nodes()
+            .iter()
+            .filter(|node| node.id() != 1 && node.admitting() && !node.stalled())
+            .map(NodeView::id)
+            .min()
+            .unwrap_or(2);
+        let again = self.deliver(other, log, request)?;
         if again != first {
             return self.fail(format!(
                 "{} on {log} was delivered twice: its first delivery answered {first:?}, its second {again:?}",
