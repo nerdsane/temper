@@ -3,6 +3,7 @@
 use crate::Entry;
 
 mod a_message_reaches_the_name_the_door_gives_its_receiver;
+mod a_message_to_an_id_two_types_share_reaches_its_own_type;
 mod an_intent_that_cannot_run_yet_is_not_lost;
 mod every_follow_on_ends_once_under_faults;
 mod failed_receiver_is_never_a_refusal;
@@ -20,6 +21,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_message_reaches_the_name_the_door_gives_its_receiver",
         run: a_message_reaches_the_name_the_door_gives_its_receiver::run,
+    },
+    Entry {
+        name: "a_message_to_an_id_two_types_share_reaches_its_own_type",
+        run: a_message_to_an_id_two_types_share_reaches_its_own_type::run,
     },
     Entry {
         name: "refusal_behind_a_success_is_journaled",

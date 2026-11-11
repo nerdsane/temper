@@ -7,7 +7,7 @@
 //! lowers. `IR_VERSION` versions it, so it can't change outside a bundle's hash (S-IR-03).
 
 /// The file, as Quint reads it.
-pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 6 of it, the IR encoding's version (S-IR-03).
+pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 7 of it, the IR encoding's version (S-IR-03).
 //
 // An app is one file, importing this with `import temper.* from "./temper"` and nothing else but the modules of that file
 // (S-IR-01). It holds one module per record type, each declaring `record`, and last one module for the app's declarations and
@@ -24,6 +24,10 @@ pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 6
 //                                                        which then gives every field
 //   pure def <move>_guard(t: Row, i: In, c: Ctx): bool   a chain of require(condition, sentence), or `true`
 //   pure def <move>_apply(t: Row, i: In, c: Ctx): Move[Row, Do, Msg, Ask]  { next: ..., follow: [ ... ] }
+//                                                        `follow` may be `if (c) [ ... ] else [ ... ]`, where `c` reads only
+//                                                        the status the move leaves, by == and != against the record's
+//                                                        statuses, with and, or and not: `t.status` when the move leaves
+//                                                        it as it is, or else a `val` the move's `next` gives its status
 //                                                        A first move takes (i: In, c: Ctx). A record that owns children takes
 //                                                        the generated `v: View` in place of `t`, with `v.id`, `v.self` and
 //                                                        one `v.<child module>_rows` per child type.
@@ -226,10 +230,15 @@ module temper {
   type GrantChange = { holder: User, what: Grantable, scope: Opt[str], expiry: Opt[Time], budget: Opt[int], paths: Paths }
 
   /// `a` is this record's move values, `m` the values naming another record's or app's actions, `q` what it asks.
+  /// A make names a root record type by its wire name, the new record's id as text from the sender's fields, input or
+  /// time, and that type's initial action as `msg`. Made if missing, a record that is there already is left as it is,
+  /// and the sender goes on by its applied path. One id may name a record of each type. A message if any goes only
+  /// while `to` holds an id, read on the records before the move, to the record it names; with none it goes nowhere.
   type Follow[a, m, q] =
     | Intent(a)
     | IntentOnChild({ child: Id, msg: m })
     | SendToRecord({ to: Id, msg: m, paths: Paths })
+    | SendToRecordIfAny({ to: Opt[Id], msg: m, paths: Paths })
     | SendToApp({ alias: str, msg: m, foreign_id: Opt[ForeignId], paths: Paths })
     | ArmTimer({ timer: str, input: a })
     | CancelTimer(str)
@@ -237,6 +246,8 @@ module temper {
     | RunModule({ mod: str, input: q, paths: Paths })
     | GiveGrant(GrantChange)
     | TakeGrant(GrantChange)
+    | Make({ record: str, id: str, msg: m, paths: Paths })
+    | MakeIfMissing({ record: str, id: str, msg: m, paths: Paths })
 
   type Move[r, a, m, q] = { next: r, follow: List[Follow[a, m, q]] }
 
