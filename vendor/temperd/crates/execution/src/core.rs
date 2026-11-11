@@ -647,6 +647,13 @@ impl Execution {
     pub fn work_owner(&self, work: u64) -> Option<&str> {
         self.owners.get(&work).map(String::as_str)
     }
+    /// The pace made room for an overdue timer it turned away, after the last look at the timers, so one is owed now.
+    #[must_use]
+    pub fn owes_a_look(&self, now: Now) -> bool {
+        self.paces
+            .next_look_ms()
+            .is_some_and(|at| at <= now.mono_ms)
+    }
     /// The delay until the next timer.
     #[must_use]
     pub fn next_wakeup_ms(&self, now: Now) -> Option<u64> {
