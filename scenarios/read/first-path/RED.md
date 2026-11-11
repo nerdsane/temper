@@ -141,7 +141,7 @@ at a9601e2ce, this world with only this text after it, ws-9, 13:59-14:00 UTC, 11
 8c72881f6 on the world's own client, whose asks went past the door. No assertion changed. At 1cfbc83fd, main db7ac5173
 merged (stream D's r6 changed `a_route_says_what_a_refusal_says` and `history_route_walks_a_records_pages`; its own
 section is below), seeds 0-19 once (run pre-fp-1cfbc83fd, ws-9, 14:07-14:10 UTC, 11 Nov) gave the same 284 lines, each
-of the same scenario, seed and assertion; this section's lines of those two scenarios name 1cfbc83fd, its others 4e6b2f4f9.
+of the same scenario, seed and assertion; this section's lines of those two scenarios name 1cfbc83fd, its others 4e6b2f4f9 but for main's own three (a_failed_commit_says_what_failed seeds 6, 7 and 15), which name main 8c72881f6.
 
 The world's setup and the script under default faults (row B3-9; stream F traced a red of this kind, typed-status's
 seed 5, F-10: a full disk, then a partition from the bucket that nothing could answer through; not production's): a script's request answered 503 "unavailable" or "unknown" (a tenant, a binding, an
