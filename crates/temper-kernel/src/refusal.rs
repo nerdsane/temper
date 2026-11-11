@@ -834,6 +834,7 @@ const fn tells_of_the_record(reason: &RefusedFor) -> bool {
             | RefusedFor::Guard { .. }
             | RefusedFor::NoSuchChild { .. }
             | RefusedFor::ChildExists { .. }
+            | RefusedFor::ChildOfAnother { .. }
             | RefusedFor::RuleBroken { .. }
             | RefusedFor::RuleUnreadable { .. }
             | RefusedFor::EffectCannotApply { .. }
@@ -951,6 +952,8 @@ pub(crate) fn of_move(
         RefusedFor::NoSuchChild { record } | RefusedFor::ChildExists { record } => {
             by_a_declaration(effect(record), WouldLetThrough::AnotherState)
         }
+        // No state of this record lets a child under another record's id be made here: only another request would.
+        RefusedFor::ChildOfAnother { record } => by_a_declaration(effect(record), WouldLetThrough::Nothing),
         RefusedFor::EffectCannotApply { effect: named } => {
             by_a_declaration(effect(named), WouldLetThrough::AnotherState)
         }
