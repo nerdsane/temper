@@ -236,6 +236,46 @@ pub fn a_move(
     })
 }
 
+/// A move's route at an app's front, as the API serves it: `POST /apps/<app>/tdata/<Set>('<id>')/App.<action>`, the app
+/// by the id the API named it by.
+#[must_use]
+pub fn move_path(app: &str, set: &str, id: &str, action: &str) -> String {
+    format!("/apps/{app}/tdata/{set}('{id}')/App.{action}")
+}
+
+/// A move's input as its request's JSON body holds it, each field by its name: a whole number as a number, a text or a
+/// record's id as a string, a flag as itself. `None` for a value a body cannot hold.
+#[must_use]
+pub fn json_of(input: &[(String, Value)]) -> Option<String> {
+    let mut fields = Vec::new();
+    for (name, value) in input {
+        let written = match value {
+            Value::Int(n) => n.to_decimal(),
+            Value::Bool(flag) => flag.to_string(),
+            Value::Text(text) => quoted(text.as_str()),
+            Value::Id { id, .. } => quoted(id.as_str()),
+            _ => return None,
+        };
+        fields.push(format!("{}:{written}", quoted(name)));
+    }
+    Some(format!("{{{}}}", fields.join(",")))
+}
+
+/// A JSON string of this text.
+fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// A record's id, of this type, as a move's input names one: `None` if the type is no name.
 #[must_use]
 pub fn id(set: &str, record: &str) -> Option<Value> {

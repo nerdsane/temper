@@ -756,6 +756,16 @@ AFTER_QUIET = {"err", "failed", "passed", "trace_hash", "Some"}
 # Words the suite may not write at all, whatever shape it is put in: each names a way to reach code past the rules here
 # (another crate name, a second name for a file, code pulled in, macros, code that runs unasked).
 SUITE_REFUSED_WORDS = {"extern", "cfg_attr", "macro_use", "macro_rules", "include", "Drop"}
+# The suite's one way past production's shell: front.rs, where the shell meets its node and asks through that node's
+# door (`ShellsNode`). Every caller's request goes in at a node's front, so no other suite file asks the kernel itself
+# (the lead, 11 November, after claims-land's finding that a move sent straight to the door skipped the shell's claims).
+SUITE_FRONT = f"{SUITE}/front.rs"
+# mbt.rs replays the model's own kernel steps and sends no caller's request, so it may send to the cluster; it fails on
+# any step answered as only the shell carries on from (NeedsClaims and the like), naming it (the lead, 11 November).
+SUITE_PAST_THE_SHELL = {SUITE_FRONT, SUITE_MBT}
+# The one client's asks, and the simulator's own sends, each of which reaches the kernel without its shell.
+PAST_THE_SHELL_CALLS = {"ask", "ask_to", "ask_once", "send_now"}
+PAST_THE_SHELL_METHODS = {"call", "send"}
 # Words quiet.rs may not write: it holds functions, and no type of its own or method that another file could call.
 QUIET_REFUSED_WORDS = {"impl", "trait"}
 # The entry's whole tail from its quiet call on, token for token: the call, and the run's end made in place.
@@ -862,6 +872,21 @@ def suite_rules(tree, counts):
                 end = owner[-1][4] if owner else len(toks) - 1
                 if [t for _, t, _ in toks[at : end + 1]] != tail:
                     broken.append(f"{path}: the entry's tail from its quiet call is not the one shape it may take (ENTRY_TAIL)")
+        if path not in SUITE_PAST_THE_SHELL:
+            for i in range(len(toks) - 1):
+                kind, t, _ = toks[i]
+                # A call of the one client's ask by its path (`client::ask_to(..)`), or of any function of that name
+                # brought in by a `use` (`ask_to(..)`), and a method `.call(..)` or `.send(..)`, as the simulator has.
+                named_call = (kind == "id" and t in PAST_THE_SHELL_CALLS and toks[i + 1][1] in ("(", "::", ",", "}")
+                              and i > 1 and toks[i - 1][1] == "::" and toks[i - 2][1] == "client")
+                imported = (kind == "id" and t in PAST_THE_SHELL_CALLS - {"ask"} and toks[i + 1][1] in (",", "}", ";")
+                            and any(toks[k][1] == "use" for k in range(max(0, i - 24), i)))
+                method = (kind == "id" and t in PAST_THE_SHELL_METHODS and i > 0 and toks[i - 1][1] == "."
+                          and toks[i + 1][1] == "(")
+                if named_call or imported or method:
+                    broken.append(f"{path} asks the kernel past production's shell ({t}), which only "
+                                  f"{', '.join(sorted(SUITE_PAST_THE_SHELL))} may, at token {i}: a caller's request goes in at a "
+                                  "node's front (front.rs)")
         for i in range(len(toks) - 2):
             t = toks[i][1]
             if t == "super" and toks[i + 1][1] == "::" and toks[i + 2][1] == "super":
