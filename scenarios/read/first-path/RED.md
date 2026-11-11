@@ -135,8 +135,10 @@ by crates/temper-scenarios/src/client.rs. `at_once` and what `under_faults` leav
 ws-4, 06:18-06:20 UTC, 11 Nov): 284 of 300 red, by cause below (rows of run/unit-notes/dst-pathologies.md); the lines
 below are of this commit's world (run pre-fp-4e6b2f4f9, ws-9). The red this move shows: a planted door that answers an
 actor with files as one with none (scratch, never committed) fails every seed 0-2 here with "a tenant, under the
-platform's credential should have gone through, and got 401 {"code":"unknown_issuer"}", and passes at main 8c72881f6
-on the world's own client, whose asks went past the door. No assertion changed.
+platform's credential should have gone through, and got 401 {"code":"unknown_issuer"}" (45 of 45, run plant-fp-a9601e2ce
+at a9601e2ce, this world with only this text after it, ws-9, 13:59-14:00 UTC, 11 Nov; of the seeds the lines below name,
+210 more fail the same way and seeds 5 and 14 fail on the first start, before any door, as unplanted), and passes at main
+8c72881f6 on the world's own client, whose asks went past the door. No assertion changed.
 
 The world's setup and the script under default faults (row B3-9; stream F traced a red of this kind, typed-status's
 seed 5, F-10: a full disk, then a partition from the bucket that nothing could answer through; not production's): a script's request answered 503 "unavailable" or "unknown" (a tenant, a binding, an
