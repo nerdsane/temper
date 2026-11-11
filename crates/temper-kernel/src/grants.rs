@@ -3,7 +3,8 @@
 //!
 //! An app whose policy reads no grant has nothing to hold. For any other, one life of a node keeps one [`HeldGrants`], and
 //! its program runs one [`FollowedGrants`] off any handler (section 0's way for a node-local task to ask), which asks the
-//! control actor's holder what its log says and adopts the answer, from when a machine on it first needs that. Nothing
+//! control actor's holder what its log says and adopts the answer: at its start, on a commit of that actor it confirms,
+//! and before a caller's request, once its time to ask has come (DST findings 181). Nothing
 //! here matters past that life: a new one holds nothing, and until it has heard an answer it decides nothing of that app,
 //! which is no refusal: its caller asks again.
 //!
@@ -112,12 +113,20 @@ impl FollowedGrants {
 
     /// What to ask that control actor now, if a machine here has needed its answer and it is time to.
     pub fn next_ask(&self, now_ms: u64) -> Option<Vec<u8>> {
-        if now_ms < self.next_ask_ms.load(Ordering::Relaxed) || !self.held.needed() {
+        if !self.held.needed() || !self.due(now_ms) {
             return None;
+        }
+        self.ask()
+    }
+
+    /// Whether this following's time to ask has come; if it has, the next one counts from now.
+    fn due(&self, now_ms: u64) -> bool {
+        if now_ms < self.next_ask_ms.load(Ordering::Relaxed) {
+            return false;
         }
         self.next_ask_ms
             .store(now_ms.saturating_add(GRANTS_ASK_AGAIN.value().0), Ordering::Relaxed);
-        self.ask()
+        true
     }
 
     /// What to ask that control actor, whatever the time, for a program that has heard its log has moved.
@@ -134,12 +143,14 @@ impl FollowedGrants {
     /// What to ask that control actor before this node decides a caller's request, if anything. A node that has
     /// confirmed a commit of it asks every time, since what it decides must be under its own latest commit, and the
     /// caller who heard that commit answered asks only after it was confirmed (S-POLICY-04, DST findings 179). Any other
-    /// node asks when [`FollowedGrants::next_ask`] says.
+    /// node asks once `GRANTS_ASK_AGAIN` has passed since this following last asked, whether or not a machine here has
+    /// needed the grants (S-POLICY-04's window, decision 178; DST findings 181). The node that decides the request may be
+    /// another, its actor's holder, and an ask with no answer leaves the older grants in place for that long again.
     pub fn before_a_request(&self, now_ms: u64) -> Option<Vec<u8>> {
-        if self.confirmed_here.load(Ordering::Acquire) {
+        if self.confirmed_here.load(Ordering::Acquire) || self.due(now_ms) {
             return self.ask();
         }
-        self.next_ask(now_ms)
+        None
     }
 
     /// What came of an ask. What is no older than what it holds is what it decides under from here on, and an ask that
