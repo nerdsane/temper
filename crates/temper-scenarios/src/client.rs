@@ -129,6 +129,7 @@ pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: 
     let heard_by = asking_until.saturating_add(ASK_HEAR_ITS_END_MS);
     let mut hearing = Hearing {
         checks,
+        actor: ask.actor,
         awaited: ask.body,
         ended: None,
     };
@@ -244,6 +245,9 @@ fn next_node(world: &World<'_>, tried: Option<u64>) -> Option<u64> {
 /// A world's own checks, which hear everything as ever, and the end of the one ask a client awaits.
 struct Hearing<'a, S> {
     checks: &'a mut S,
+    /// The actor asked and what it was asked: an end is this ask's only if both are, since another actor, or a node's
+    /// own ask, can be sent the same bytes (DST-FINDINGS 157).
+    actor: &'a str,
     awaited: &'a [u8],
     ended: Option<Event>,
 }
@@ -254,7 +258,8 @@ impl<S: Scenario> Scenario for Hearing<'_, S> {
     }
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         self.checks.heard(event, world)?;
-        if let Event::Answered { body, .. } | Event::NotAnswered { body, .. } = event
+        if let Event::Answered { actor, body, .. } | Event::NotAnswered { actor, body, .. } = event
+            && actor.as_str() == self.actor
             && body.as_slice() == self.awaited
         {
             self.ended = Some(event.clone());
