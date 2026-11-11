@@ -759,6 +759,8 @@ SUITE_REFUSED_WORDS = {"extern", "cfg_attr", "macro_use", "macro_rules", "includ
 # Where a suite run's options may come from: the simulator's defaults, a run as a node is configured, or a storm seed's
 # drawn faults (decision 191 (a)), each a constructor whose body `numbers` pins (RUN_DEFAULTS, and `weight` names).
 SUITE_OPTIONS_FROM = {"default", "as_a_node_runs", "weighted_for_a_storm"}
+# The storm seed's drawn faults are the storm's alone: only storm.rs names that constructor, by any path.
+STORM_DRAW, SUITE_STORM = "weighted_for_a_storm", f"{SUITE}/storm.rs"
 # Words quiet.rs may not write: it holds functions, and no type of its own or method that another file could call.
 QUIET_REFUSED_WORDS = {"impl", "trait"}
 # The entry's whole tail from its quiet call on, token for token: the call, and the run's end made in place.
@@ -814,6 +816,8 @@ def suite_rules(tree, counts):
                             and i + 1 < len(toks) and toks[i + 1][1] == "(")
             if t == "Step" and kind == "id" and i > 0 and (toks[i - 1][1] in ("as", "mod", "struct", "enum", "trait", "type", "fn", "union", "const", "static")):
                 broken.append(f"{path} takes the name Step, which is the harness's, at token {i}")
+            if t == STORM_DRAW and kind == "id" and path != SUITE_STORM:
+                broken.append(f"{path} names {STORM_DRAW}, the storm's own draw of a seed's faults, which only {SUITE_STORM} may, at token {i}")
             # A run's options come only from the constructors whose bodies are pinned, under the one name `Options`.
             if t == "Options" and kind == "id":
                 if i + 2 < len(toks) and toks[i + 1][1] == "::" and toks[i + 2][1] not in SUITE_OPTIONS_FROM:
