@@ -11,15 +11,12 @@ use super::kit::{
 };
 use crate::Ending;
 use crate::sample::request;
-use temper_sim::{Failure, Options, Sim, Step, WIDEST_SKEW_MS};
+use temper_sim::{Failure, Options, Sim, Step};
 
 const LOST_NODE: u64 = 1;
 /// `Stale` follows an actor by this start to its name, and its numbers are above any the load uses.
 const ACTOR: &str = "held-placed";
 const NODES: [u64; 3] = [1, 2, 3];
-/// How long the lost node's record can run from its last renewal: a clock that creeps ahead is up to four
-/// thirds of a lease ahead when it renews, on top of the lease, and a skew can be on either clock.
-const RECORD_PASSED_MS: u64 = 2 * LEASE_PASSED_MS + 2 * WIDEST_SKEW_MS;
 
 fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Stale) -> Result<Result<(), String>, Failure> {
     for node in NODES {
@@ -72,7 +69,7 @@ fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Stale) -> 
         sim.apply(Step::Crash(LOST_NODE), checks)?;
     }
     let others: Vec<u64> = NODES.into_iter().filter(|node| *node != LOST_NODE).collect();
-    sim.pass(RECORD_PASSED_MS, &others, checks)?;
+    sim.pass(LEASE_PASSED_MS, &others, checks)?;
     for node in others.iter().copied().filter(|node| is_up(&sim.world(), *node)) {
         let members = sim.membership(node);
         if members.contains(&LOST_NODE) {

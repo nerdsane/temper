@@ -150,3 +150,121 @@ DST-FINDINGS 129's fix (on main at 20e3ffcc7) sends every message to the actor t
 scenario=a_commit_writes_what_the_door_let_through_there seed=0 commit=20e3ffcc7dccc84f5ca85b4675efee2c0ee8fa64 assertion=transition 431: OrderTold on order-told came due, and no view of its log holds its refusal
 scenario=a_commit_writes_what_the_door_let_through_there seed=1 commit=20e3ffcc7dccc84f5ca85b4675efee2c0ee8fa64 assertion=transition 423: OrderTold on order-told came due, and no view of its log holds its refusal
 scenario=a_commit_writes_what_the_door_let_through_there seed=2 commit=20e3ffcc7dccc84f5ca85b4675efee2c0ee8fa64 assertion=transition 409: OrderTold on order-told came due, and no view of its log holds its refusal
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `a_fire_no_statement_permits_changes_nothing` seeds 0: "note-fired's reminder came due, and no view of its log holds". Cause: a timer promise under faults in waits (F: reproduce and triage).
+- `a_new_version_replaces_the_policy_whole` seeds 0,1: "t0000000000000000000000000000000b-a0000000000000000000000000". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 1).
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_commit_writes_what_the_door_let_through_there` seeds 0,1: "order-told was asked and said NeverRan(Refused(ShuttingDown)". Cause: under faults in waits (F: reproduce and triage).
+- `a_door_is_over_the_bundle_its_actor_loads` seeds 0,1: "Person moving NoteOpen on note-loaded was asked and said Nev". Cause: under faults in waits (F: reproduce and triage).
+- `a_door_that_answers_for_another_write_moves_nothing` seeds 0: "a move on order-astray was asked and said NeverRan(Refused(S". Cause: under faults in waits (F: reproduce and triage).
+- `a_fire_no_statement_permits_changes_nothing` seeds 1: "Person moving NoteOpen on note-fired was asked and said Unkn". Cause: a timer promise under faults in waits (F: reproduce and triage).
+- `a_guard_at_a_nodes_door_says_nothing_to_a_stranger` seeds 0: "at its actor, a stranger heard None". Cause: under faults in waits (F: reproduce and triage).
+- `a_machine_no_one_handed_a_door_reads_nothing` seeds 0,1: "Person moving NoteOpen on note-doorless was asked and said N". Cause: under faults in waits (F: reproduce and triage).
+- `a_new_version_replaces_the_policy_whole` seeds 2: "t0000000000000000000000000000000b-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_repeated_statement_still_weighs` seeds 0,1: "a first move said Some("NeverRan(Refused(ShuttingDown))")". Cause: under faults in waits (F: reproduce and triage).
+- `an_app_with_no_statements_moves_nothing` seeds 0: "Person moving NoteOpen on note-script was asked and said Nev". Cause: under faults in waits (F: reproduce and triage).
+- `another_apps_statements_decide_nothing` seeds 0,1: "NoteOpen on t00000000000000000000000000000009-a0000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `no_statement_permits_no_move` seeds 0,1: "Person moving NoteOpen on note-script was asked and said Nev". Cause: under faults in waits (F: reproduce and triage).
+- `the_same_words_in_two_apps_are_two_statements` seeds 0,1: "NoteOpen on t00000000000000000000000000000009-a0000000000000". Cause: under faults in waits (F: reproduce and triage).
+
+## On the one client (triage, stream T3, 11 November, about 11:24 am New York)
+
+Since a5a8b009a drew the seed's faults in every drive and pass, every scenario here was red on main: each script asked
+by a client of its own (`Sim::send` or `Sim::call`, then `drive`, then a lease's `pass`) and read any answer but a reply
+as a failure. At main d67155b5d, seeds 0-2, 22 of 36 seed-runs failed, every one on such an answer:
+`NeverRan(Refused(ShuttingDown))` (a node shutting down refused new work: the move never ran), `Unknown("this node lost
+the actor")` and "the caller's node died" (a move under its key that may have run), or a refusal of None. None of them
+is anything policy said. Each script now asks by the scenarios' one client (decision 164 (h)), through notes.rs's
+`ended_of` and `reply_to`: the same way in (past the door, or through it for a_guard_at's door asks), its first try to
+the same node if that node takes work and round the others on a try again, asking again only where production says a
+caller may, for as long as a node promises its caller, with the faults on throughout. a_guard_at's own 16 tries
+(inventory D-36) go. Every assertion stays as it was, as 164 (h) says ("no assertion changes"). So a move under its key
+that the client asks again after it may have run, and that is told its first try's receipt, marked as replayed
+(S-COMMIT-03), still fails a script that needs `Applied`: that is FOR-SESH-SHORT 43 (a), which triage-t2 put to Sesh
+again at about 11:20 am (run/held-for-sesh.md).
+
+Red, with plant writer p5's twelve plants in (one each scenario catches, all at once), at seeds 0-2 through `ws-run`:
+
+scenario=no_statement_permits_no_move seed=0 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 670: bare-script-platform on node 1 at position 0: Platform moving BareOpen wrote a record, and no statement permits it
+scenario=no_statement_permits_no_move seed=1 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 307: bare-script-platform on node 1 at position 0: Platform moving BareOpen wrote a record, and no statement permits it
+scenario=no_statement_permits_no_move seed=2 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 774: bare-script-platform on node 1 at position 0: Platform moving BareOpen wrote a record, and no statement permits it
+scenario=an_app_with_no_statements_moves_nothing seed=0 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 214: note-script on node 2 at position 0: Person moving NoteOpen wrote a record, and no statement permits it
+scenario=an_app_with_no_statements_moves_nothing seed=1 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 109: note-script on node 1 at position 0: Person moving NoteOpen wrote a record, and no statement permits it
+scenario=an_app_with_no_statements_moves_nothing seed=2 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 76: note-script on node 1 at position 0: Person moving NoteOpen wrote a record, and no statement permits it
+scenario=a_fire_no_statement_permits_changes_nothing seed=0 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 321: note-fired on node 2 at position 2: Platform moving NoteRemind wrote a record, and no statement permits it
+scenario=a_fire_no_statement_permits_changes_nothing seed=1 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 150: note-fired on node 1 at position 2: Platform moving NoteRemind wrote a record, and no statement permits it
+scenario=a_fire_no_statement_permits_changes_nothing seed=2 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 148: note-fired on node 1 at position 2: Platform moving NoteRemind wrote a record, and no statement permits it
+scenario=a_new_version_replaces_the_policy_whole seed=1 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 302: t0000000000000000000000000000000b-a00000000000000000000000000000001-note-loaded on node 1 at position 2: Person moving NoteTouch wrote a record under 2e1d0c3b4a5968778695a4b3c2d1e0f12e1d0c3b4a5968778695a4b3c2d1e0f1, which does not permit it
+scenario=a_new_version_replaces_the_policy_whole seed=2 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 394: t0000000000000000000000000000000b-a00000000000000000000000000000001-note-loaded on node 1 at position 2: Person moving NoteTouch wrote a record under 2e1d0c3b4a5968778695a4b3c2d1e0f12e1d0c3b4a5968778695a4b3c2d1e0f1, which does not permit it
+scenario=another_apps_statements_decide_nothing seed=0 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 784: t00000000000000000000000000000009-a00000000000000000000000000000002-note-script on node 1 at position 1: Person moving NoteTouch wrote a record, and its own app's statements do not permit it
+scenario=another_apps_statements_decide_nothing seed=1 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 191: t00000000000000000000000000000009-a00000000000000000000000000000002-note-script on node 1 at position 1: Person moving NoteTouch wrote a record, and its own app's statements do not permit it
+scenario=another_apps_statements_decide_nothing seed=2 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 519: t00000000000000000000000000000009-a00000000000000000000000000000002-note-script on node 1 at position 1: Person moving NoteTouch wrote a record, and its own app's statements do not permit it
+scenario=a_commit_writes_what_the_door_let_through_there seed=1 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 740: Order-order-script on node 3 at position 9: OrderRemind ran as the platform, and no one asked as the platform
+scenario=a_commit_writes_what_the_door_let_through_there seed=2 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 406: Order-order-script on node 1 at position 10: OrderRemind ran as the platform, and no one asked as the platform
+scenario=a_door_that_answers_for_another_write_moves_nothing seed=0 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 214: order-astray on node 2: position 0 wrote ["order-astray"] under a value the door gave for another write
+scenario=a_door_that_answers_for_another_write_moves_nothing seed=1 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 109: order-astray on node 1: position 0 wrote ["order-astray"] under a value the door gave for another write
+scenario=a_door_that_answers_for_another_write_moves_nothing seed=2 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 76: order-astray on node 1: position 0 wrote ["order-astray"] under a value the door gave for another write
+scenario=the_same_words_in_two_apps_are_two_statements seed=0 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 367: the same words in two apps are two statements, and both answered statement_0b7b7a0606b72693e981877b7549be46203d20cb30e6134b73b9c46389704b9a
+scenario=the_same_words_in_two_apps_are_two_statements seed=1 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 168: the same words in two apps are two statements, and both answered statement_0b7b7a0606b72693e981877b7549be46203d20cb30e6134b73b9c46389704b9a
+scenario=the_same_words_in_two_apps_are_two_statements seed=2 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 134: the same words in two apps are two statements, and both answered statement_0b7b7a0606b72693e981877b7549be46203d20cb30e6134b73b9c46389704b9a
+scenario=a_machine_no_one_handed_a_door_reads_nothing seed=0 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 364: note-doorless has no door to ask, and a read of it was told 4 fields
+scenario=a_machine_no_one_handed_a_door_reads_nothing seed=1 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 652: note-doorless has no door to ask, and a read of it was told 4 fields
+scenario=a_machine_no_one_handed_a_door_reads_nothing seed=2 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 242: note-doorless has no door to ask, and a read of it was told 4 fields
+scenario=a_door_is_over_the_bundle_its_actor_loads seed=0 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 241: note-loaded on node 2 at position 1: Person moving NoteSeal wrote a record, and no statement permits it
+scenario=a_door_is_over_the_bundle_its_actor_loads seed=1 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 124: note-loaded on node 1 at position 1: Person moving NoteSeal wrote a record, and no statement permits it
+scenario=a_door_is_over_the_bundle_its_actor_loads seed=2 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 91: note-loaded on node 1 at position 1: Person moving NoteSeal wrote a record, and no statement permits it
+scenario=a_repeated_statement_still_weighs seed=0 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 214: note-script on node 2: NoteOpen wrote a record past its budget
+scenario=a_repeated_statement_still_weighs seed=1 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 109: note-script on node 1: NoteOpen wrote a record past its budget
+scenario=a_repeated_statement_still_weighs seed=2 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 76: note-script on node 1: NoteOpen wrote a record past its budget
+scenario=a_guard_at_a_nodes_door_says_nothing_to_a_stranger seed=0 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 224: at a node's door, a stranger heard Some(Guard { action: Name("NoteGated"), sentence: Sentence(the gate is shut), printed: "false" })
+scenario=a_guard_at_a_nodes_door_says_nothing_to_a_stranger seed=1 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 115: at a node's door, a stranger heard Some(Guard { action: Name("NoteGated"), sentence: Sentence(the gate is shut), printed: "false" })
+scenario=a_guard_at_a_nodes_door_says_nothing_to_a_stranger seed=2 commit=2665558aa84769fde476dc5d0068436f10a7c8f4 assertion=transition 81: at a node's door, a stranger heard Some(Guard { action: Name("NoteGated"), sentence: Sentence(the gate is shut), printed: "false" })
+
+The other two seed-runs at 2665558aa failed on what no plant does, as they do with the plants out:
+a_commit_writes_what_the_door_let_through_there seed 0, "transition 478: order-script was asked and said the caller's
+node died", and a_new_version_replaces_the_policy_whole seed 0, "transition 201: ...-note-beside was asked and said
+nothing" (both below).
+
+Green: the plants come out in the next commit, production byte for byte main. The same scenarios with the plants
+out, at b8715bbf8 and in pre-push at 5f777931e (each with main merged as it then was, and with checks that also took
+a replayed receipt as committed, which this branch does not), failed these five seed-runs at seeds 0-2 and passed the
+other 31; this branch's own green run is in the section's last lines. Each stays red, in the gate, for a cause of its
+own, none a scenario's own client:
+
+- `a_commit_writes_what_the_door_let_through_there` seed 0, "transition 478: order-script was asked and said the
+  caller's node died": the script's move as a granted move (`GrantedMove`) was told it may have run, and the client
+  does not ask it again, since `temper_kernel::asks::Asks::of` reads no granted move and calls it a write under no
+  key, though the machine settles a granted move's repeat by its request's key (`run_write`'s `repeat_of`). Sent to
+  F, finding 177 (production's own statement of what a request asks).
+- `a_commit_writes_what_the_door_let_through_there` seed 1, "transition 784: OrderTold on Order-order-told came due,
+  and no view of its log holds its refusal", read after a pass of the reminder's due time and 25 s: 175? (DST-FINDINGS
+  175, a long pass that never revives or resumes a node).
+- `a_fire_no_statement_permits_changes_nothing` seed 2, "transition 248: Person moving NoteTouch on note-fired was
+  asked and said Handler("database or disk is full")", a pair main passes, and `a_new_version_replaces_the_policy_whole`
+  seed 2, "transition 800: ...-note-after-restart was asked and said Handler("database or disk is full")": each the first
+  move after a long pass. A disk filled by a fault drawn in the pass; the move told a handler failure, production's
+  answer under that fault, which the client does not ask again (164 (h)); waits on C's 175 fix (recoveries in a pass)
+  and Sesh's B-4 question (is a told handler failure a full answer). To run again once 175's fix lands.
+- `a_new_version_replaces_the_policy_whole` seed 0, "transition 201: ...-note-beside was asked and said nothing": its one
+  node took work throughout, and the client heard no end of the try within the node's 60 s and 5 s (from 14,624 ms to
+  79,845 ms of the run's clock, 25 transitions). Not yet traced (F: reproduce).
+
+The granted move's one try and the silent try's times were read from a run of these five seeds at b8715bbf8 with
+prints in notes.rs's `ended_of`, never committed.

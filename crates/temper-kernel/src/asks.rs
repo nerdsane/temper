@@ -6,7 +6,8 @@
 use alloc::format;
 
 use crate::asked::AskedMove;
-use crate::commit::{Conditional, MoveRequest};
+use crate::claims::GrantedMove;
+use crate::commit::{AskedOfASet, Conditional, KernelMove, MoveRequest};
 use crate::control::ControlRequest;
 use crate::facts::CallerKey;
 use crate::history::HistoryRequest;
@@ -19,7 +20,8 @@ pub enum Asks {
     /// Nothing changed: a read of a record, a page of its history, an ask about a move, or what a control actor or a
     /// platform log says only reads.
     Nothing,
-    /// A write under a caller's key the kernel takes, so a repeat of it is answered by its first receipt.
+    /// A write under a caller's key the kernel takes, or a node-local task's kernel move under its cause's key, so a
+    /// repeat of it is answered by its first receipt.
     UnderItsKey,
     /// A write under no key the kernel takes, or of a form no caller's key settles: a control actor's end of an
     /// admission or ask for a decision, and anything else.
@@ -49,6 +51,15 @@ impl Asks {
         if let Ok(asked) = Conditional::from_bytes(body) {
             return keyed(&asked.request.key);
         }
+        // A move with the claims it was granted is run as the move's write (`MoveMachine::handle`'s `run_write`), and a
+        // move asked of its record's set as the move it carries, so each is under the key that move names (DST findings
+        // 177).
+        if let Ok(asked) = GrantedMove::from_bytes(body) {
+            return keyed(&asked.request.key);
+        }
+        if let Ok(asked) = AskedOfASet::from_bytes(body) {
+            return Self::of(&asked.asked);
+        }
         // A control actor's and a platform log's own dispatch read what follows: which of their requests only read,
         // and under which key a write goes.
         if let Ok(asked) = ControlRequest::from_bytes(body) {
@@ -62,6 +73,11 @@ impl Asks {
                 return Self::Nothing;
             }
             return keyed(&format!("{}", asked.key));
+        }
+        // A kernel move is kept under its cause's key, which the actor's log answers a repeat of the same cause by
+        // (`run_kernel_move`, `kernel_move_key`), and a conversion's repeat finds its log converted already.
+        if KernelMove::from_bytes(body).is_ok() {
+            return Self::UnderItsKey;
         }
         Self::UnderNoKey
     }

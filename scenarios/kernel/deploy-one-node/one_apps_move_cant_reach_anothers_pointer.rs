@@ -9,7 +9,7 @@
 //! same holds once the second app deploys, after a restart, and under the seed's faults and workload.
 use super::deploying::{
     APP, FIRST, NODE, OTHER_APP, PAST_ANY_LEASE_MS, Rule, Run, SECOND, THIRD, control_body, held, move_body,
-    on_one_node, order, other_order, scripted_with,
+    on_one_node, order, order_named, other_order, scope_of, scripted_with,
 };
 use crate::Ending;
 use temper_kernel::commit::CommitRecord;
@@ -46,12 +46,12 @@ impl OwnPointerOnly {
         if actor.starts_with(&elsewhere("")) {
             return Some(vec![FIRST]);
         }
-        if actor.starts_with(&other_order("")) {
+        if actor.starts_with(&scope_of(OTHER_APP)) {
             let mut named = vec![FIRST];
             named.extend(self.second_named.iter().copied());
             return Some(named);
         }
-        actor.starts_with(&order("")).then(|| vec![FIRST, SECOND])
+        actor.starts_with(&scope_of(APP)).then(|| vec![FIRST, SECOND])
     }
 }
 
@@ -80,7 +80,7 @@ impl Rule for OwnPointerOnly {
         let actor = match rng.choose(3) {
             0 => order(of),
             1 => other_order(of),
-            _ => elsewhere(of),
+            _ => elsewhere(&order_named(of)),
         };
         let action = if rng.choose(2) == 0 { "Open" } else { "Touch" };
         let body = move_body(action, &actor, &format!("work-{}", self.keys));
@@ -107,7 +107,7 @@ fn each_its_own(run: &mut Run<OwnPointerOnly>, heads: [(&str, &str); 3]) -> Resu
         if named != head {
             return run.fail(format!("{control}'s pointer names {named}, and it must name {head}"));
         }
-        run.runs_under(&format!("{prefix}a"), head)?;
+        run.runs_under(&format!("{prefix}{}", order_named("a")), head)?;
     }
     let board = run
         .sim
@@ -137,9 +137,9 @@ fn each_its_own(run: &mut Run<OwnPointerOnly>, heads: [(&str, &str); 3]) -> Resu
 }
 
 fn script(run: &mut Run<OwnPointerOnly>) -> Result<(), Failure> {
-    let (first, second, other) = (order(""), other_order(""), elsewhere(""));
+    let (first, second, other) = (scope_of(APP), scope_of(OTHER_APP), elsewhere(""));
     for prefix in [&first, &second, &other] {
-        run.commits("Open", &format!("{prefix}a"))?;
+        run.commits("Open", &format!("{prefix}{}", order_named("a")))?;
     }
     each_its_own(run, [(&first, FIRST), (&second, FIRST), (&other, FIRST)])?;
     run.deployed(APP, SECOND, FIRST)?;

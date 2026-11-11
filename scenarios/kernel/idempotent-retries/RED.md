@@ -88,3 +88,37 @@ scenario=a_platform_key_with_another_body_is_a_conflict seed=1 commit=22db727b93
 scenario=a_platform_key_with_another_body_is_a_conflict seed=2 commit=22db727b93ce41434395cc7dedbbd0f9e6f917c8 assertion=Ann's z two under k-z, the key of her z one should have been 409 key_conflict, and got 200 {"app":"ede208a4adf2cf6fe88350b08f783444","position":3,"chain_head":"746616d539007ae008f476bdfc7d76fd680fae2cc0c55489cfef3d8f3c4b59a8"}
 scenario=a_platform_key_with_another_body_is_a_conflict seed=3 commit=22db727b93ce41434395cc7dedbbd0f9e6f917c8 assertion=Ann's z two under k-z, the key of her z one should have been 409 key_conflict, and got 200 {"app":"83586b9b85ea89ccd64dbdf74efaf703","position":3,"chain_head":"bdeec8c77b52b6ef405b56ea8c897658e8e37c1ca81d2b5fbf945a855b6cb413"}
 scenario=a_platform_key_from_another_caller_is_a_conflict seed=3 commit=22db727b93ce41434395cc7dedbbd0f9e6f917c8 assertion=node 1's copy of teaca29d548843eae4646f3be4859ff31-platform made 11 apps, and its keys allow at most 5
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `a_caller_cannot_take_a_kernel_key` seeds 0: "reached was asked from node 2 and said NeverRan(Refused(Shut". Cause: under faults in waits (F: reproduce and triage).
+- `follow_ons_keep_keys_of_their_own` seeds 0: "the end of a chain of fires never showed in the log of ticki". Cause: a timer promise under faults in waits (F: reproduce and triage).
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_caller_cannot_take_a_kernel_key` seeds 1: "reached was asked from node 1 and said NeverRan(Refused(Shut". Cause: under faults in waits (F: reproduce and triage).
+- `a_kernel_move_keeps_a_digest_of_its_cause` seeds 0: "booked was asked from node 1 and said NeverRan(NoConnection)". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).
+- `a_key_and_a_trace_stop_at_their_types` seeds 0,3: "typed was asked from node 1 and said NeverRan(NoConnection)". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 3).
+- `a_key_belongs_to_the_actor_it_reaches` seeds 0,1,2: "here was asked from node 1 and said NeverRan(NoConnection)". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 0,1); under faults in waits (F: reproduce and triage) (seeds 2).
+- `a_platform_key_from_another_caller_is_a_conflict` seeds 0: "Ann's repeat of w one under k-w, after Cara's should have go". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_platform_key_with_another_body_is_a_conflict` seeds 0: "Ann's repeat of z one under k-z should have gone through, an". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_repeat_comes_before_if_match_and_a_pin` seeds 0: "moved-on was asked from node 1 and said NeverRan(Refused(Shu". Cause: under faults in waits (F: reproduce and triage).
+- `a_repeat_gets_its_first_receipt` seeds 0,2: "repeated was asked from node 1 and said NeverRan(NoConnectio". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 0); a timer promise under faults in waits (F: reproduce and triage) (seeds 2).
+- `a_write_without_a_key_is_refused` seeds 0: "unkeyed was asked from node 1 and said NeverRan(NoConnection". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).
+- `follow_ons_keep_keys_of_their_own` seeds 1,2: "sender-two was asked from node 1 and said NeverRan(NoConnect". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 1); under faults in waits (F: reproduce and triage) (seeds 2).
+- `keys_stay_out_of_record_state` seeds 0,1: "kept was asked from node 1 and said NeverRan(NoConnection)". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).
+- `past_the_window_a_repeat_is_new` seeds 0,2: "busy-0 was asked from node 1 and said NeverRan(NoConnection)". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 2).
+- `same_key_another_write_is_a_typed_conflict` seeds 0: "contested was asked from node 1 and said NeverRan(NoConnecti". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).

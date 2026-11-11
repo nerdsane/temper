@@ -371,7 +371,8 @@ pub const REQUEST_HEAD: Limit<Bytes> = Limit::new(
     Reason::Attack("headers sent long so that reading them holds a node's memory"),
 );
 
-/// How long a listener gives a whole request to arrive, from its first byte on (S-DOOR-06).
+/// How long a listener gives a whole request to arrive, from its first byte on (S-DOOR-06). A whole request whose node
+/// is not yet ready waits for it no longer than this either, and is then told it never ran (S-CLUSTER-03).
 pub const REQUEST_READ_WITHIN: Limit<Milliseconds> = Limit::new(
     "the time a listener waits for a whole request",
     Milliseconds(30_000),

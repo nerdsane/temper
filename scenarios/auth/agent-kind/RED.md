@@ -117,3 +117,64 @@ scenario=the_cap_and_the_forbid_through_the_real_door seed=16 commit=642dfcc3377
 scenario=the_cap_and_the_forbid_through_the_real_door seed=17 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1270: the-note was asked from node 3, and said nothing
 scenario=the_cap_and_the_forbid_through_the_real_door seed=18 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1844: the-note was asked from node 1, and said nothing
 scenario=the_cap_and_the_forbid_through_the_real_door seed=19 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1691: the-note was asked from node 3, and said Unknown("the connection broke")
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `a_guard_reads_an_agents_kind` seeds 0: "the-note was asked from node 2 with no fault on, and said Ne". Cause: under faults in waits (F: reproduce and triage).
+- `the_cap_and_the_forbid_through_the_real_door` seeds 3: "the-note was asked from node 3 with no fault on, and said Ne". Cause: under faults in waits (F: reproduce and triage).
+
+## On the node's one real machine (inventory E-W67, stream F, decision 187)
+
+At the commit below the moves go to `ServedMachine`, the app held as a node holds it (`Options.apps`), with each note at the name a node's door gives its actor. Before, they went to `Policed`, a bare `MoveMachine` from temper-policy's `machine_for`, and to `a_guard_reads_an_agents_kind`'s `MachineFrom<Guarded>`. Run on workspace 4 at seeds 0 to 3, at the commit below and at main c952d892d, the four fail the same seeds by the same kinds of words: an ask of the note that ends unanswered or before `open` has committed (the two kinds this file's section "On the one client" names), and `create_tenant` or a verification unanswered in caller-identity's world, which this move leaves as it was. They differ in the actor's name, and at some seeds in the transition, the node asked and what it heard. Both sets of lines are below, the commit's first and then main's. A plant on the node's door-making, `CedarDoors::door_of` dropping the app's forbids, was run as a scratch patch that was never pushed, on `the_cap_and_the_forbid_through_the_real_door` alone at seeds 0 to 19. At main it went unseen: none of the 20 failed on it, and each failed by one of main's own kinds of words (main without the plant was run at seeds 0 to 3 only). At the commit below, 15 of 20 seeds failed on it with "committed a move no caller may make: (…, "forbids_a_kind" | "capped_by_forbid" | "forbids_on_a_condition", …)".
+
+scenario=a_guard_reads_an_agents_kind seed=0 commit=728a3de7762e546a36777e7c7289cd67eee6f075 assertion=transition 4491: t00000000000000000000000000000005-a00000000000000000000000000000033-Note-the-note was asked from node 2, and said Unknown("this node stopped")
+scenario=a_guard_reads_an_agents_kind seed=1 commit=728a3de7762e546a36777e7c7289cd67eee6f075 assertion=transition 215: Principal { kind: Person, id: OpaqueId(ann, 3), acting_for: None, agent_kind: None } moving capped on t00000000000000000000000000000005-a00000000000000000000000000000033-Note-the-note must end as Guarded, and it answered Refused { reason: NoSuchRecord }
+scenario=a_guard_reads_an_agents_kind seed=2 commit=728a3de7762e546a36777e7c7289cd67eee6f075 assertion=transition 3656: t00000000000000000000000000000005-a00000000000000000000000000000033-Note-the-note was asked from node 3, and said nothing
+scenario=a_guard_reads_an_agents_kind seed=3 commit=728a3de7762e546a36777e7c7289cd67eee6f075 assertion=transition 1668: t00000000000000000000000000000005-a00000000000000000000000000000033-Note-the-note was asked from node 2, and said Unknown("this node stopped")
+scenario=the_cap_and_the_forbid_through_the_real_door seed=0 commit=728a3de7762e546a36777e7c7289cd67eee6f075 assertion=transition 140: Principal { kind: AgentForPerson, id: OpaqueId(agent-service, 13), acting_for: Some(OpaqueId(ann, 3)), agent_kind: Some(Name("service")) } moving told_its_kind on t00000000000000000000000000000005-a00000000000000000000000000000033-Note-the-note must end as Applied, and it answered Refused { reason: NoSuchRecord }
+scenario=the_cap_and_the_forbid_through_the_real_door seed=1 commit=728a3de7762e546a36777e7c7289cd67eee6f075 assertion=transition 1260: t00000000000000000000000000000005-a00000000000000000000000000000033-Note-the-note was asked from node 1, and said Unknown("this node lost the actor")
+scenario=the_cap_and_the_forbid_through_the_real_door seed=2 commit=728a3de7762e546a36777e7c7289cd67eee6f075 assertion=transition 2396: t00000000000000000000000000000005-a00000000000000000000000000000033-Note-the-note was asked from node 1, and said nothing
+scenario=the_cap_and_the_forbid_through_the_real_door seed=3 commit=728a3de7762e546a36777e7c7289cd67eee6f075 assertion=transition 3362: t00000000000000000000000000000005-a00000000000000000000000000000033-Note-the-note was asked from node 2, and said the caller's node died
+scenario=a_kind_on_the_list_is_read_and_no_other seed=0 commit=728a3de7762e546a36777e7c7289cd67eee6f075 assertion=create_tenant on cluster-platform was never answered
+scenario=a_kind_on_the_list_is_read_and_no_other seed=1 commit=728a3de7762e546a36777e7c7289cd67eee6f075 assertion=create_tenant on cluster-platform was never answered
+scenario=a_kind_on_the_list_is_read_and_no_other seed=2 commit=728a3de7762e546a36777e7c7289cd67eee6f075 assertion=t00000000000000000000000000000005-a00000000000000000000000000000033-Note-the-note never answered a program claiming " helper", near a listed kind
+scenario=a_kind_on_the_list_is_read_and_no_other seed=3 commit=728a3de7762e546a36777e7c7289cd67eee6f075 assertion=ann, in person should have verified, and got Unavailable
+scenario=a_forged_claim_changes_nothing seed=0 commit=728a3de7762e546a36777e7c7289cd67eee6f075 assertion=create_tenant on cluster-platform was never answered
+scenario=a_forged_claim_changes_nothing seed=1 commit=728a3de7762e546a36777e7c7289cd67eee6f075 assertion=create_tenant on cluster-platform was never answered
+scenario=a_forged_claim_changes_nothing seed=2 commit=728a3de7762e546a36777e7c7289cd67eee6f075 assertion=a program with a kind in a header should have verified, and got Unavailable
+scenario=a_forged_claim_changes_nothing seed=3 commit=728a3de7762e546a36777e7c7289cd67eee6f075 assertion=a program with a kind in a header should have verified, and got Unavailable
+
+scenario=a_guard_reads_an_agents_kind seed=0 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=transition 4083: the-note was asked from node 1, and said nothing
+scenario=a_guard_reads_an_agents_kind seed=1 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=transition 215: Principal { kind: Person, id: OpaqueId(ann, 3), acting_for: None, agent_kind: None } moving capped on the-note must end as Guarded, and it answered Refused { reason: NoSuchRecord }
+scenario=a_guard_reads_an_agents_kind seed=2 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=transition 3109: the-note was asked from node 3, and said NeverRan(NoConnection)
+scenario=a_guard_reads_an_agents_kind seed=3 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=transition 1668: the-note was asked from node 2, and said Unknown("this node stopped")
+scenario=the_cap_and_the_forbid_through_the_real_door seed=0 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=transition 140: Principal { kind: AgentForPerson, id: OpaqueId(agent-service, 13), acting_for: Some(OpaqueId(ann, 3)), agent_kind: Some(Name("service")) } moving told_its_kind on the-note must end as Applied, and it answered Refused { reason: NoSuchRecord }
+scenario=the_cap_and_the_forbid_through_the_real_door seed=1 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=transition 1006: the-note was asked from node 1, and said Unknown("the connection broke")
+scenario=the_cap_and_the_forbid_through_the_real_door seed=2 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=transition 2396: the-note was asked from node 1, and said nothing
+scenario=the_cap_and_the_forbid_through_the_real_door seed=3 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=transition 3928: the-note was asked from node 1, and said Unknown("the connection broke")
+scenario=a_kind_on_the_list_is_read_and_no_other seed=0 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=create_tenant on cluster-platform was never answered
+scenario=a_kind_on_the_list_is_read_and_no_other seed=1 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=create_tenant on cluster-platform was never answered
+scenario=a_kind_on_the_list_is_read_and_no_other seed=2 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=the-note never answered a program claiming " helper", near a listed kind
+scenario=a_kind_on_the_list_is_read_and_no_other seed=3 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=ann, in person should have verified, and got Unavailable
+scenario=a_forged_claim_changes_nothing seed=0 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=create_tenant on cluster-platform was never answered
+scenario=a_forged_claim_changes_nothing seed=1 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=create_tenant on cluster-platform was never answered
+scenario=a_forged_claim_changes_nothing seed=2 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=a program with a kind in a header should have verified, and got Unavailable
+scenario=a_forged_claim_changes_nothing seed=3 commit=c952d892d24bc4600377a5f803e16e6735e3fb60 assertion=a program with a kind in a header should have verified, and got Unavailable
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_forged_claim_changes_nothing` seeds 0,1,2,3: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage) (seeds 0,1); one ask under faults, none again under its key (B: the one client) (seeds 2,3).
+- `a_kind_on_the_list_is_read_and_no_other` seeds 0,1,2,3: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage) (seeds 0,1); a claim release or binding under faults in waits (F: reproduce and triage) (seeds 2); one ask under faults, none again under its key (B: the one client) (seeds 3).

@@ -36,7 +36,9 @@ line can be written in for a new copy or phase, and a line no longer found fails
 gone; delete its row" (for a pin, "a pinned number is gone"), until the change that removed its thing removes it too.
 A row of `fault-free.txt` that names a SPEC ID and says why is a phase that draws no faults on purpose. A pin of `numbers.txt` marked `base` must hold how the number was written at `BASE`; anything else takes
 `decision <n>`, and a number new to its file `decision <n>` or `new: <why>`. A file that `BASE` did not have needs no
-pins (a new scenario's numbers change nothing), but a pin it has must hold.
+pins (a new scenario's numbers change nothing), but a pin it has must hold; except the rebuilt suite, `scenarios/suite/`
+(decision 189), each of whose numbers takes a pin from its first commit, `new: <the production limit it comes from, or
+the storm draw it is>`, so that no number of its own gets in unseen.
 
 What only a rule-11 review can refuse: raising an owed row's count back up to what `BASE` had, moving `BASE` (which
 takes whatever landed before it as owed), adding a seam, a sample folder or an other dependency, and a `decision <n>`
@@ -55,6 +57,7 @@ import sys
 BASE = "40cbc331a11cd53460844e61c0e319c8bb45f86d"
 HERE = "checks/dst-guards"
 SIM = "crates/temper-sim/src"
+SUITE = "scenarios/suite"
 SCENARIO_CODE = ("scenarios", "crates/temper-scenarios/src")
 NOT_PRODUCTION = {"temper-sim", "temper-scenarios"}
 VENDOR = "vendor/temperd/crates"
@@ -75,6 +78,7 @@ SEAMS = {
     "temper_io::listen::Listener": "the listener's socket, which production's take_connections reads connections from",
     "temper_io::listen::Connection": "one caller's connection to the listener",
     "temper_io::listen::Turns": "how the listener's work takes its turns, which the run's scheduler gives it",
+    "temper_host::program::ProgramSeam": "a node's program's I/O and threads as it starts: its clock, listings, asks, waits, and its long-running parts begun",
 }
 # The files of temper-sim that may implement the kernel's traits: the assertion library's doctored machines, each
 # breaking one property so that the library shows it can fail (the determinism linter's SAMPLE_FOLDERS name it too).
@@ -729,7 +733,9 @@ def run_numbers(root):
         where = " ".join(key)
         pin = pins.get(key)
         if pin is None:
-            if key[0] not in files_then:
+            # A file new since BASE needs no pins, but the rebuilt suite (decision 189) does from its first commit:
+            # every number there comes from production or is a storm draw, and its pin says which.
+            if key[0] not in files_then and not key[0].startswith(SUITE + "/"):
                 continue
             print(f"a number with no pin in {HERE}/numbers.txt: {where} {value}")
             broken = 1

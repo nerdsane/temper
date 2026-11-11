@@ -218,3 +218,51 @@ scenario=a_quint_shop_runs_under_faults seed=2 commit=2090f0203fce891495ac18e35e
 scenario=a_verifier_no_kernel_ships_is_refused seed=0 commit=2090f0203fce891495ac18e35ecca56afa47034f assertion=a route whose verifier is no_such_verifier was refused as UnknownName
 scenario=a_verifier_no_kernel_ships_is_refused seed=1 commit=2090f0203fce891495ac18e35ecca56afa47034f assertion=a route whose verifier is no_such_verifier was refused as UnknownName
 scenario=a_verifier_no_kernel_ships_is_refused seed=2 commit=2090f0203fce891495ac18e35ecca56afa47034f assertion=a route whose verifier is no_such_verifier was refused as UnknownName
+
+Restored (decision 183, stream D, from the loosenings found in main's history): `a_stopped_rule_refuses_every_move` counts a scripted move committed only if it answered Applied, or Replayed once it had asked again under its key, and a first asking told Replayed fails (row 88's assertion half; its retries are stream B's to replace). At the commit below, with plant writer p4's S-VERIFY-06--a-rule-across-moves-reads-after-as-before in (scratchpad/plants/p4/patches/), it fails as below, through the stream D queue on ws10; the commit after this one takes the plant out.
+
+scenario=a_stopped_rule_refuses_every_move seed=0 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 1030: edge-tally on node 1, at 64: take_back at 64 leaves the rule count_never_falls broken
+scenario=a_stopped_rule_refuses_every_move seed=1 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 1030: edge-tally on node 1, at 64: take_back at 64 leaves the rule count_never_falls broken
+scenario=a_stopped_rule_refuses_every_move seed=2 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 1032: edge-tally on node 1, at 64: take_back at 64 leaves the rule count_never_falls broken
+scenario=a_stopped_rule_refuses_every_move seed=305 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 1030: edge-tally on node 1, at 64: take_back at 64 leaves the rule count_never_falls broken
+
+History row 88 (a_stopped_rule_refuses_every_move: one ask, Replayed not taken for committed) did not land with this batch: main rewrote that file (lang-names) after its red, so it stays at main's text and the restoration is to be made again on it, red first.
+
+## DST findings 173: two senders of two types under one id mint one follow-on key (stream F)
+
+`a_message_from_each_of_two_types_one_id_is_taken_twice` ran through `temper-v2 dst` on workspace 3 at the commit below, which is main 0ba8c4d16 with the scenario and its app (`texts/messengers.qnt`) added, seeds 0 to 3, each twice. Each failed on its own assertion: the runner and the courier sharing the id `x` each sent `Desk-d1` a message from its first move, under one caller key at one place in their logs, and the desk took only the runner's. The kernel keys a commit's follow-ons by the sender's record id alone, so the two messages had one key, and the desk took the courier's as the runner's repeat.
+
+scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=0 commit=7d054bdc52370dadf408247e787904fc871a2302 assertion=transition 1400: a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]
+scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=1 commit=7d054bdc52370dadf408247e787904fc871a2302 assertion=transition 1392: a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]
+scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=2 commit=7d054bdc52370dadf408247e787904fc871a2302 assertion=transition 1144: a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]
+scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=3 commit=7d054bdc52370dadf408247e787904fc871a2302 assertion=transition 1392: a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]
+
+The same scenario, now judging the desk after the seed's run with its faults (it had a pass of its own with no faults, which `checks/60-no-phase-without-faults` named), at the commit below, where the kernel's follow-on keys are main's again: seeds 0 to 3, each twice, on workspace 3, each the same failure.
+
+scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=0 commit=ccb5825ccf1468fc295108fab4a9809e1f3714e4 assertion=transition 31877: a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]
+scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=1 commit=ccb5825ccf1468fc295108fab4a9809e1f3714e4 assertion=transition 33498: a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]
+scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=2 commit=ccb5825ccf1468fc295108fab4a9809e1f3714e4 assertion=transition 31767: a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]
+scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=3 commit=ccb5825ccf1468fc295108fab4a9809e1f3714e4 assertion=transition 30454: a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]
+
+The same scenario, now reading the desk's history and each sender as a caller reads them, through the shared client (`client::ask`) with the seed's faults still on and no phase without them, at the commit below, where the kernel's follow-on keys are main's again: seeds 0 to 3, each twice, on workspace 4. Seeds 0, 2 and 3 failed on the desk's takes, as before. Seed 1 failed otherwise: the desk's history went to the client four times, each for as long as a node promises its caller, and was never served; the last it was told is `Unavailable { code: Runtime }`. With the kernel's fix (35b26df46) seeds 0 to 19 pass, each twice, seed 1 among them.
+
+scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=0 commit=6fc0ad59a9f696ebd2bc8f9d100ce17ee241187f assertion=transition 33722: a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]
+scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=1 commit=6fc0ad59a9f696ebd2bc8f9d100ce17ee241187f assertion=transition 40558: Desk-d1's history went to the client 4 times under the seed's faults, and the last it was told is Some(Unavailable { code: Runtime, reflects: Reflects { actor: "Desk-d1", position: None } })
+scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=2 commit=6fc0ad59a9f696ebd2bc8f9d100ce17ee241187f assertion=transition 31864: a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]
+scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=3 commit=6fc0ad59a9f696ebd2bc8f9d100ce17ee241187f assertion=transition 31532: a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_message_from_each_of_two_types_one_id_is_taken_twice` seeds 2: "Desk-d1's history went to the client 4 times under the seed'". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).
+- `a_quint_app_does_what_its_text_says` seeds 0: "guards was asked and said the caller's node died". Cause: under faults in waits (F: reproduce and triage).
+- `a_quint_follow_on_goes_by_the_status_its_move_left` seeds 0: "Pager-q was asked and said the caller's node died". Cause: under faults in waits (F: reproduce and triage).
+- `a_quint_make_if_missing_on_a_record_there_changes_nothing` seeds 0,1: "Tour-c was asked and said the caller's node died". Cause: under faults in waits (F: reproduce and triage) (seeds 0); a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 1).
+- `a_quint_message_if_any_goes_to_the_desk_its_field_names` seeds 0: "Ticket-t-alone was asked and said the caller's node died". Cause: under faults in waits (F: reproduce and triage).
+- `a_quint_timer_fires_on_its_own` seeds 0: "two attempts were due and 1 fired". Cause: a timer promise under faults in waits (F: reproduce and triage).
+- `a_stopped_rule_refuses_every_move` seeds 0,305: "Tally-edge-tally was asked 8 times and said NeverRan(NoConne". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).

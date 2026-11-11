@@ -2,11 +2,13 @@
 //! running the one machine, and a shell that moves the bytes the production API asks it to and nothing else. Only
 //! callers and issuers are outside the production code, as they are outside v2.
 //!
-//! An exchange is one HTTP request from arrival to answer. A script's exchanges run with no fault but the holder deaths
-//! the seed draws, and its last part runs under the seed's faults. What must hold of every row is held on every
-//! transition: a record's values are of the types its record declares, a record sits in the actor of its own set, and
-//! a commit's principal has a kind only if a binding lists it.
+//! An exchange is one HTTP request from arrival to answer. A script's requests run one at a time, each actor their turns
+//! name asked through a node's door by the scenarios' one client, which waits under the seed's faults as a real caller
+//! does, the holder deaths the seed draws besides; and its last part runs under the seed's faults. What must hold of
+//! every row is held on every transition: a record's values are of the types its record declares, a record sits in the
+//! actor of its own set, and a commit's principal has a kind only if a binding lists it.
 use crate::Ending;
+use crate::client::{self, Ask, Asks, Way};
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -22,7 +24,6 @@ use temper_ir::kinds::policy::Grantable;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, POLICY_WORK, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
-use temper_ir::verdict_record::THIS_RELEASE;
 use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveTable, Serving};
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
@@ -548,8 +549,6 @@ pub struct Shell {
     out: Vec<Exchange>,
     work: VecDeque<Work>,
     unread: BTreeSet<(u64, String)>,
-    /// Replies to what a script asked an actor itself.
-    raw: BTreeMap<Vec<u8>, Vec<u8>>,
     /// What a transition's event found broken, for the next hook that can say so.
     broken: Option<String>,
     /// What no row of any log and no answer may ever hold.
@@ -577,7 +576,6 @@ impl Shell {
             out: Vec::new(),
             work: VecDeque::new(),
             unread: BTreeSet::new(),
-            raw: BTreeMap::new(),
             broken: None,
             never_kept: Vec::new(),
             kinds_listed: Vec::new(),
@@ -833,7 +831,6 @@ impl Scenario for Shell {
         let now_ms = world.elapsed_ms();
         match event {
             Event::Answered { actor, body, reply, .. } => {
-                self.raw.insert(body.clone(), reply.clone());
                 self.reply_came(actor, body, Some(reply), now_ms)?;
             }
             Event::NotAnswered { actor, body, .. } => {
@@ -908,9 +905,11 @@ impl<N: MakesMachine> World<N> {
             principal: the_platform(),
             verified_under: None,
         };
-        let reply = world.ask_now(CLUSTER_LOG, &recorded.to_bytes()?)?;
-        let reply = reply.ok_or("the cluster's first start got no answer from the cluster's platform log")?;
-        match PlatformReply::from_bytes(&reply)? {
+        let ended = world.ask(CLUSTER_LOG, &recorded.to_bytes()?)?;
+        let Some((_, CallEnded::Replied(reply))) = ended.as_ref().and_then(Event::call_ended) else {
+            return Err("the cluster's first start got no answer from the cluster's platform log".into());
+        };
+        match PlatformReply::from_bytes(reply)? {
             PlatformReply::Applied { .. } => Ok(world),
             other => Err(format!("the cluster's first start did not record its platform issuer: {other:?}").into()),
         }
@@ -969,24 +968,38 @@ impl<N: MakesMachine> World<N> {
             .hold(&bundle_hash(bundle.as_bytes()), loaded(bundle), None);
     }
 
-    /// Asks one actor one thing, sent again as it was if time has to pass, and `None` if nothing ever answered.
-    fn ask_now(&mut self, actor: &str, body: &[u8]) -> Result<Option<Vec<u8>>, Stop> {
-        self.shell.raw.remove(body);
-        for _ in 0..ATTEMPTS {
-            let up = self.up();
-            if let Some(from) = up.get(self.turns.choose(up.len().max(1))).copied() {
-                self.sim.send(from, actor, body, &mut self.shell)?;
-            }
-            self.sim.drive(&mut self.shell, |_| true, |_| false)?;
-            if let Some(reply) = self.shell.raw.remove(body) {
-                return Ok(Some(reply));
-            }
-            self.sim.pass(LEASE_PASSED_MS, &up, &mut self.shell)?;
-            if let Some(reply) = self.shell.raw.remove(body) {
-                return Ok(Some(reply));
-            }
+    /// One ask of an actor, through a node's door as a node's shell asks it, by the scenarios' one client (decision
+    /// 164 (h)), and how its last try ended, if anything was heard of it.
+    fn ask(&mut self, actor: &str, body: &[u8]) -> Result<Option<Event>, Stop> {
+        let ask = Ask {
+            way: Way::Door,
+            is: Asks::of(body),
+            actor,
+            body,
+        };
+        Ok(client::ask(&mut self.sim, &mut self.shell, ask)?.ended)
+    }
+
+    /// This exchange's next ask, after the wait its turn names, by the one client, its actor's holder dying first as the
+    /// seed likes; then the API hears how it ended, as a node's shell tells it, at the time it ended: nothing heard may
+    /// have run. While it is asked, the exchange is no ask of the workload's to send or to hear.
+    fn ask_next(&mut self, index: usize) -> Result<(), Stop> {
+        let wait_ms = self.shell.wait_of(index);
+        let At::Asking { asking, out: false } = mem::replace(&mut self.shell.out[index].at, At::Abandoned) else {
+            return Err("an exchange was asked on with no ask of its own ready".into());
+        };
+        client::wait(&mut self.sim, &mut self.shell, wait_ms)?;
+        if self.turns.choose(REPLACED_ONE_IN) == 0 {
+            self.holder_dies(&asking.actor)?;
         }
-        Ok(None)
+        let ended = self.ask(&asking.actor, &asking.body)?;
+        let ended = ended
+            .as_ref()
+            .and_then(Event::call_ended)
+            .map_or(CallEnded::MayHaveRun, |(_, ended)| ended);
+        let now_ms = self.now_ms();
+        let turn = self.shell.api.heard(asking, ended, now_ms);
+        self.shell.settle(index, turn, now_ms).map_err(Stop::Said)
     }
 
     /// The node that holds this actor, whose copy of its log is the longest.
@@ -1023,8 +1036,8 @@ impl<N: MakesMachine> World<N> {
     /// The later version, deployed through the app's control actor as far as its commit. A route refuses a new version
     /// until the evolution check lands, so this asks the actor as the route would. Its answer needs a barrier across this
     /// run's nodes, which waits on `cluster-and-barrier`, so a script goes on from here by starting every node again, and
-    /// each start reads the pointer. The verdict is what admission's tools wrote of it, made beforehand and read as a store
-    /// holds it. Only an owner may deploy (S-POLICY-09), so it asks as the app's owner, the one its control actor's grants
+    /// each start reads the pointer. The verdict is what the gate makes of the later version's bytes, as admission writes
+    /// it. Only an owner may deploy (S-POLICY-09), so it asks as the app's owner, the one its control actor's grants
     /// name: the person who made it.
     pub fn deploys_the_later_version(&mut self, actors: &str) -> Result<(), Stop> {
         let control = format!("{actors}{CONTROL_ACTOR}");
@@ -1035,7 +1048,6 @@ impl<N: MakesMachine> World<N> {
             return Err("the app's control actor names no owner".into());
         };
         let person = Principal::verified(CallerKind::Person, owner.holder.clone(), Some(owner.holder));
-        let versions = THIS_RELEASE;
         let propose = ControlRequest::Propose {
             bundle: later_hash(),
             parent: bundle_hash(earlier_bundle().as_bytes()),
@@ -1045,12 +1057,11 @@ impl<N: MakesMachine> World<N> {
         let ControlReply::Proposed { position: proposal } = self.of_control(&control, &propose)? else {
             return Err("a proposal of the later version was not journaled".into());
         };
-        let bundle = later_hash();
-        let verdict = format!(
-            "temper-verdict\nbundle {bundle}\nkernel {}\nverifier {}\nproof-checker {}\nreviewer {}\nbudget {}\n\
-         tool z3 4.13.0 0000000000000000000000000000000000000000000000000000000000000000\ntrusted-base rustc\nnot-yet-proven the-step\nend\n",
-            versions.kernel, versions.verifier, versions.proof_checker, versions.reviewer, versions.calibration
-        );
+        // What the gate makes of the later version's own bytes, as admission records it (inventory E-W39), with no solver
+        // or module tool named, which a version with no rule or module needs none of.
+        let verdict = verdict_on(written(LATER_SPEC).as_bytes(), Vec::new())
+            .text()
+            .map_err(|why| format!("the later version's verdict has no text: {why:?}"))?;
         let end = ControlRequest::EndAdmission { proposal, verdict };
         if !matches!(
             self.of_control(&control, &end)?,
@@ -1075,10 +1086,11 @@ impl<N: MakesMachine> World<N> {
         let body = request
             .to_bytes()
             .map_err(|why| format!("a control request has no form: {why:?}"))?;
-        let Some(reply) = self.ask_now(control, &body)? else {
+        let ended = self.ask(control, &body)?;
+        let Some((_, CallEnded::Replied(reply))) = ended.as_ref().and_then(Event::call_ended) else {
             return Err(format!("{request:?} got no answer").into());
         };
-        Ok(ControlReply::from_bytes(&reply).map_err(|why| format!("a control reply does not read: {why:?}"))?)
+        Ok(ControlReply::from_bytes(reply).map_err(|why| format!("a control reply does not read: {why:?}"))?)
     }
 
     /// Every node goes down and comes back, so every actor's next start is a new one.
@@ -1140,9 +1152,21 @@ impl<N: MakesMachine> World<N> {
     pub fn http(&mut self, request: &ApiRequest) -> Result<ApiAnswer, Stop> {
         let now_ms = self.now_ms();
         let index = self.shell.open(request, Expect::Anything, now_ms).map_err(Stop::Said)?;
-        self.run_out(&[index])?;
-        let answer = self.shell.answered(index).cloned();
-        Ok(answer.ok_or("an exchange ended with no answer")?)
+        self.answer_of(index)
+    }
+
+    /// Runs this exchange to its answer, one ask at a time.
+    fn answer_of(&mut self, index: usize) -> Result<ApiAnswer, Stop> {
+        for _ in 0..MOST_ROUNDS {
+            if let Some(answer) = self.shell.answered(index) {
+                return Ok(answer.clone());
+            }
+            if !self.shell.is_going(index) {
+                return Err("an exchange ended with no answer".into());
+            }
+            self.ask_next(index)?;
+        }
+        Err("a request asked more than any takes".into())
     }
 
     /// One request again and again, as a caller whose answer never came would, until it hears something but an outage.
@@ -1152,8 +1176,7 @@ impl<N: MakesMachine> World<N> {
             if answer.status != 503 {
                 return Ok(answer);
             }
-            let up = self.up();
-            self.sim.pass(LEASE_PASSED_MS, &up, &mut self.shell)?;
+            client::wait(&mut self.sim, &mut self.shell, LEASE_PASSED_MS)?;
             answer = self.http(request)?;
         }
         Ok(answer)
@@ -1172,9 +1195,20 @@ impl<N: MakesMachine> World<N> {
         Ok(touch.to_bytes()?)
     }
 
+    /// A read of this actor by the one client, which must reach its handler before any node can be said to hold what it
+    /// was asked of: one that never ran, may have run or was never heard of is said as it ended.
+    fn read_reaches(&mut self, actor: &str, body: &[u8]) -> Result<(), Stop> {
+        let ended = self.ask(actor, body)?;
+        match ended.as_ref().and_then(Event::call_ended) {
+            Some((_, CallEnded::Replied(_) | CallEnded::HandlerFailed)) => Ok(()),
+            Some((_, how)) => Err(format!("a read of {actor} reached no handler: it ended {how:?}").into()),
+            None => Err(format!("a read of {actor} was never heard of").into()),
+        }
+    }
+
     /// The commits of a platform log, as its holder has them.
     pub fn commits(&mut self, log: &str) -> Result<Vec<CommitRecord>, Stop> {
-        self.ask_now(log, &Self::platform_touch()?)?;
+        self.read_reaches(log, &Self::platform_touch()?)?;
         let Some(holder) = self.holder(log)? else {
             return Err(format!("{log} answered and no node holds it").into());
         };
@@ -1203,7 +1237,7 @@ impl<N: MakesMachine> World<N> {
             id: opaque("touch"),
             principal: the_platform(),
         };
-        self.ask_now(actor, &touch.to_bytes()?)?;
+        self.read_reaches(actor, &touch.to_bytes()?)?;
         let Some(holder) = self.holder(actor)? else {
             return Ok(vec![]);
         };

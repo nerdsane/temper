@@ -6,7 +6,7 @@
 //! its files are not this one's. So a read of an actor with no files, beside one whose name only begins the same, is
 //! answered absent with no claim, activation or snapshot, and a move that is not a first move is refused so, however
 //! much its neighbour holds. The same with the seed's faults going on around the door.
-use super::starting::{Heard, IDLE_MS, Orders, Run, move_of, on_the_seam, read_of, scripted};
+use super::starting::{Heard, IDLE_MS, Orders, Run, an_order, move_of, orders_on_the_seam, read_of, scripted};
 use crate::Ending;
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_sim::{Failure, Options, Request};
@@ -50,11 +50,11 @@ fn read_is_absent(run: &mut Script, actor: &str, asked: &str) -> Result<(), Fail
 }
 
 fn script(run: &mut Script) -> Result<(), Failure> {
-    let actor = "alone";
+    let actor = &an_order("alone");
     beside_a_neighbour_with_files(run, actor)?;
     read_is_absent(run, actor, "a read")?;
 
-    let moved = "alone-moved";
+    let moved = &an_order("alone-moved");
     beside_a_neighbour_with_files(run, moved)?;
     let ended = run.through_the_door(moved, &move_of("Note", moved, "note-alone"))?;
     run.left_no_trace(moved, "a move that isn't a first move")?;
@@ -69,10 +69,10 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     // The same with the seed's faults going on around the door, and the neighbours at work under them. Each neighbour
     // has its files before the faults' stretches begin, as `real` has in `a_read_of_nothing_claims_nothing`.
     for at in 0..ROUNDS {
-        beside_a_neighbour_with_files(run, &format!("alone-{at}"))?;
+        beside_a_neighbour_with_files(run, &an_order(&format!("alone-{at}")))?;
     }
     for at in 0..ROUNDS {
-        let actor = format!("alone-{at}");
+        let actor = an_order(&format!("alone-{at}"));
         run.heard.sends(Request {
             actor: neighbour_of(&actor),
             body: move_of("Note", &neighbour_of(&actor), &format!("work-{at}")),
@@ -82,7 +82,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     }
     run.sim.quiet(&mut run.heard)?;
     for at in 0..ROUNDS {
-        run.left_no_trace(&format!("alone-{at}"), "a read under faults")?;
+        run.left_no_trace(&an_order(&format!("alone-{at}")), "a read under faults")?;
     }
     Ok(())
 }
@@ -91,7 +91,7 @@ pub fn run(seed: u64) -> Ending {
     let options = Options {
         idle_ms: IDLE_MS,
         steps: STEPS_A_ROUND,
-        ..on_the_seam()
+        ..orders_on_the_seam()
     };
     scripted::<Orders>(seed, options, Heard::holding_ready_to_its_word(), script)
 }

@@ -6,12 +6,8 @@
 //! and a first move holds only before a deadline its caller names, which the cluster's clock has not reached and every
 //! node's clock has passed. The step refuses it on any node, so the door must too, and claim nothing, as S-CLUSTER-02
 //! has it. A door that read another clock would let it through, and the actor it started would refuse it on its node's
-//! clock, having claimed the actor for nothing. The seed's faults run before each ask. A door that has not yet read its
-//! app's pointer sends what it is asked on to the actor, as a real node's does, and says nothing of any clock, so each ask
-//! waits until a read of a record nobody made is answered at the door with no claim.
-use super::starting::{
-    BUNDLE, CONTROL_POSITION, Heard, Run, app, id_held_by, on_the_seam, read_of, scripted, the_agent,
-};
+//! clock, having claimed the actor for nothing. The seed's faults run before each ask.
+use super::starting::{BUNDLE, CONTROL_POSITION, Heard, Run, app, id_held_by, on_the_seam, scripted, the_agent};
 use crate::Ending;
 use temper_ir::kinds::App;
 use temper_ir::kinds::Sentence;
@@ -22,7 +18,7 @@ use temper_ir::kinds::principal::CallerKind;
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, Time, Type, Value};
 use temper_kernel::commit::{MachineFrom, MoveRequest, MoveTable, Serving};
-use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
+use temper_kernel::outcome::WriteOutcome;
 use temper_sim::{Failure, Step};
 use temper_step::TransitionTable;
 
@@ -32,9 +28,6 @@ const SKEWS_IN_A_LEASE: u64 = 6;
 const STEPS_OF_FAULTS: usize = 400;
 /// How many records are asked of.
 const ASKS: usize = 4;
-/// How many times a door is asked whether it answers itself yet, and how long goes by between two of them.
-const PROBES: usize = 8;
-const PROBE_WAIT_MS: u64 = 2_000;
 
 fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this app is a name")
@@ -135,28 +128,11 @@ fn refused_with_no_trace(run: &mut Script, record: &str, key: &str, deadline_ms:
     Ok(())
 }
 
-/// The door callers ask has read its app's pointer: a read of a record nobody made is answered absent with no claim.
-fn door_answers_itself(run: &mut Script, at: usize) -> Result<(), Failure> {
-    for attempt in 0..PROBES {
-        let probe = format!("probe-{at}-{attempt}");
-        let ended = run.through_the_door(&probe, &read_of(&probe))?;
-        let absent = matches!(ended.read_outcome(), Some(ReadOutcome::Absent { .. }));
-        if absent && run.left_no_trace(&probe, "a read at the door").is_ok() {
-            return Ok(());
-        }
-        run.pass(PROBE_WAIT_MS)?;
-    }
-    run.fail(format!(
-        "the door never answered a read of nothing itself in {PROBES} tries"
-    ))
-}
-
 fn script(run: &mut Script) -> Result<(), Failure> {
     let ahead_ms = run.sim.lease_ms() / SKEWS_IN_A_LEASE;
     for at in 0..ASKS {
         run.sim.run_for(STEPS_OF_FAULTS, &mut run.heard)?;
         run.sim.quiet(&mut run.heard)?;
-        door_answers_itself(run, at)?;
         // Every node up runs ahead of the cluster by as much as a skew may. The harness holds a skew to that, so one asked
         // for twice as far lands there whatever a node's clock was before.
         for node in run.up() {

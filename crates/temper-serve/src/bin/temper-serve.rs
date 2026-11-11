@@ -25,9 +25,10 @@ use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
+use temper_host::program::{ProgramSeam, asks_on_a_commit, node_program};
 use temper_host::start::{AtTheLog, StartWork, Starting};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
-use temper_io::listen::{Reading, take_requests};
+use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
@@ -47,11 +48,11 @@ use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{
     CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, changes_in_commit, commit_ask,
 };
-use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
+use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartReport};
-use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
+use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
     Asked, Confirmed, Latest, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, file_under, run_here,
 };
@@ -487,38 +488,23 @@ fn bundles_of(
     Ok((bundles, followed, outside_work))
 }
 
-/// The app an actor's name is of, as the one door reads a name, so a module call reaches only its own app's modules.
-fn app_of(actor: &str) -> Option<ScopeHandle<AppScope>> {
-    match mint_running(actor) {
-        Ok(RunningScope::Actor(held)) => Some(held.app()),
-        Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
-    }
-}
-
 /// Asks a control actor what its log holds of its app's grants, and adopts the answer.
 fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, one: &FollowedGrants, body: &[u8]) {
     one.heard(ended_of(&node.ask(one.control(), body)).reply());
 }
 
-/// A node decides under what each app's control actor's log holds (S-POLICY-03, S-POLICY-04), so it hears it before it
-/// takes a request, and again each time that log confirms a commit, which on one node is every commit it has. What a
-/// request finds still unread is the shell's to ask, as `Shell::answer` does.
-fn follow_grants(
+/// A node decides under what each app's control actor's log holds (S-POLICY-03, S-POLICY-04), so its program hears it
+/// before it answers a request (`temper_host::program`), and this hears it again each time that log confirms a commit,
+/// which on one node is every commit it has. What a request finds still unread is the shell's to ask, as
+/// `Shell::answer` does.
+fn hear_grants(
     node: &Node<Hosted<PlatformMachine>>,
-    followed: &[FollowedGrants],
     (told, learned): (Vec<FollowedGrants>, Option<LearnedGrants>),
 ) -> impl FnMut(&Confirmed) + Send + 'static {
-    for one in followed {
-        if let Some(body) = one.ask() {
-            adopt_grants(node, one, &body);
-        }
-    }
     let on_this_node = node.clone();
     move |commit: &Confirmed| {
-        for one in told.iter().filter(|one| one.control() == commit.actor) {
-            if let Some(body) = one.ask() {
-                adopt_grants(&on_this_node, one, &body);
-            }
+        for (one, body) in asks_on_a_commit(&told, &commit.actor) {
+            adopt_grants(&on_this_node, one, &body);
         }
         // An app this node finds as it runs: what its control actor commits is what it decides under, from the first.
         let started_with = told.iter().any(|one| one.control() == commit.actor);
@@ -527,10 +513,8 @@ fn follow_grants(
             .filter(|_| !started_with && is_a_control_actor(&commit.actor))
         {
             learned.of_control(&commit.actor);
-            for one in learned.followed().iter().filter(|one| one.control() == commit.actor) {
-                if let Some(body) = one.ask() {
-                    adopt_grants(&on_this_node, one, &body);
-                }
+            for (one, body) in asks_on_a_commit(&learned.followed(), &commit.actor) {
+                adopt_grants(&on_this_node, one, &body);
             }
         }
     }
@@ -839,43 +823,109 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>) -> Result<(), WillNot
     .map_err(node_failed("keeping its pointers"))
 }
 
-/// A cluster's first start: what the node asks its log when it boots, which records the issuer the operator named if
-/// none is recorded (S-CLUSTER-02), each ask through the log's door, as `temper_host::start` says.
-fn first_start(shell: &Shell, config: &OperatorConfig) {
-    let mut starting = Starting::booted_on(config);
-    let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
-    loop {
-        let at_ms = now_ms();
-        match starting.next(at_ms) {
-            None | Some(StartWork::Done) => break,
-            Some(StartWork::Wait(ms)) => Node::<Hosted<PlatformMachine>>::wait_ms(ms),
-            Some(StartWork::List) => {
-                let reply = match starting.listed(mint_running(CLUSTER_LOG), shell.node.has_files(CLUSTER_LOG), at_ms) {
-                    Some(AtTheLog::Ask(ask)) => reply_of(shell.node.ask(CLUSTER_LOG, &ask)),
-                    Some(AtTheLog::Told(reply)) => Some(reply),
-                    Some(AtTheLog::ListingFailed) => {
-                        say(&format!("serve: a listing of {CLUSTER_LOG} failed"));
-                        None
-                    }
-                    Some(AtTheLog::Unreadable(why)) => {
-                        say(&format!(
-                            "serve: the cluster's log could not read what a start asked: {why:?}"
-                        ));
-                        None
-                    }
-                    None => None,
-                };
-                starting.heard(reply.as_deref(), now_ms());
+/// What this node's outside work begins with, once its program's start has ended.
+struct OutsideBegins {
+    apps: Vec<AppHeld>,
+    clock: DeadlineClock,
+    jitter: KeyBytes,
+    trusted: Authorities,
+    /// What it follows of each app's grants from then on: those it was started with, and those it finds as it runs.
+    told: Vec<FollowedGrants>,
+    learned: Option<LearnedGrants>,
+}
+
+/// What one of this host's calls came to, handed to the node's program as done, since each call holds its thread until
+/// it is: a future that is ready at its first look.
+struct Done<T>(Option<T>);
+
+impl<T: Unpin> core::future::Future for Done<T> {
+    type Output = T;
+
+    fn poll(mut self: core::pin::Pin<&mut Self>, _: &mut core::task::Context<'_>) -> core::task::Poll<T> {
+        self.0.take().map_or(core::task::Poll::Pending, core::task::Poll::Ready)
+    }
+}
+
+/// What this node's program meets of its node as it starts (`temper_host::program`): this host's I/O, each call holding
+/// its thread as the node's own calls do, and its long-running parts begun on threads of their own.
+struct ServeSeam(Node<Hosted<PlatformMachine>>);
+
+impl ProgramSeam for ServeSeam {
+    type Parts = OutsideBegins;
+    type Failed = WillNotServe;
+    // Each of this host's calls holds its thread until it is done, so what is under way is already done.
+    type Listing<'a> = Done<Option<bool>>;
+    type Asking<'a> = Done<Option<Vec<u8>>>;
+    type Waiting<'a> = Done<()>;
+    type Starting<'a> = Done<Vec<StartReport>>;
+    fn now_ms(&self) -> u64 {
+        Node::<Hosted<PlatformMachine>>::now_ms()
+    }
+    fn cluster_log(&self) -> Result<RunningScope, InputError> {
+        mint_running(CLUSTER_LOG)
+    }
+    fn wait(&self, ms: u64) -> Self::Waiting<'_> {
+        Node::<Hosted<PlatformMachine>>::wait_ms(ms);
+        Done(Some(()))
+    }
+    fn has_files<'a>(&'a self, actor: &'a str) -> Self::Listing<'a> {
+        Done(Some(self.0.has_files(actor)))
+    }
+    fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Self::Asking<'a> {
+        Done(Some(reply_of(self.0.ask(actor, &body))))
+    }
+    fn say(&self, said: &str) {
+        say(&format!("serve: {said}"));
+    }
+    /// Its first start, on this thread to its end, as each of this host's calls holds its thread until done: what it
+    /// asks the cluster's log when it boots, which records the issuer the operator named if none is recorded
+    /// (S-CLUSTER-02), each ask through the log's door, as `temper_host::start` says. This loop is serve's own again, as
+    /// it was before 169 (A): the simulator's seam runs `temper_host::program::asks_of_the_cluster_log`, which this
+    /// restates, until a first start that 43-no-issuer can read through a seam is found (inventory A1-7).
+    fn first_start<'a>(&'a self, config: &'a OperatorConfig) -> Self::Starting<'a> {
+        let mut starting = Starting::booted_on(config);
+        let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
+        loop {
+            let at_ms = now_ms();
+            match starting.next(at_ms) {
+                None | Some(StartWork::Done) => break,
+                Some(StartWork::Wait(ms)) => Node::<Hosted<PlatformMachine>>::wait_ms(ms),
+                Some(StartWork::List) => {
+                    let reply = match starting.listed(mint_running(CLUSTER_LOG), self.0.has_files(CLUSTER_LOG), at_ms) {
+                        Some(AtTheLog::Ask(ask)) => reply_of(self.0.ask(CLUSTER_LOG, &ask)),
+                        Some(AtTheLog::Told(reply)) => Some(reply),
+                        Some(AtTheLog::ListingFailed) => {
+                            say(&format!("serve: a listing of {CLUSTER_LOG} failed"));
+                            None
+                        }
+                        Some(AtTheLog::Unreadable(why)) => {
+                            say(&format!(
+                                "serve: the cluster's log could not read what a start asked: {why:?}"
+                            ));
+                            None
+                        }
+                        None => None,
+                    };
+                    starting.heard(reply.as_deref(), now_ms());
+                }
             }
         }
+        Done(Some(starting.starts().reports()))
     }
-    for report in starting.starts().reports() {
-        match report {
-            StartReport::PlatformIssuerDiffers { stored, configured } => say(&format!(
-                "serve: the log's platform issuer is {}, and it stands over the configured {}",
-                stored.issuer, configured.issuer
-            )),
-        }
+    fn keep_the_pointers(&self) -> Result<(), WillNotServe> {
+        keep_the_pointers(&self.0)
+    }
+    fn run_off_handlers(&self, begins: OutsideBegins) -> Result<(), WillNotServe> {
+        let OutsideBegins {
+            apps,
+            clock,
+            jitter,
+            trusted,
+            told,
+            learned,
+        } = begins;
+        let hear_grants = hear_grants(&self.0, (told, learned));
+        outside::start(&self.0, apps, clock, (jitter, &trusted), hear_grants)
     }
 }
 
@@ -924,7 +974,6 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         given,
     )
     .map_err(node_failed("starting the node"))?;
-    keep_the_pointers(&node)?;
     let boot = Node::<Hosted<PlatformMachine>>::now_ms();
     // The authorities every https call of this node trusts, read once (decision 143, item 12).
     let trusted = match &settings.egress_authorities {
@@ -947,25 +996,14 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         boot,
         requests: AtomicU64::new(0),
     };
-    first_start(
-        &shell,
-        &OperatorConfig {
-            platform_issuer: Some(issuer),
-        },
-    );
+    // What the program below reads of the node and of each app's following, its own handles on the same, so the shell
+    // goes to the listener now.
+    let node = shell.node.clone();
+    let following: Vec<FollowedGrants> = shell.followed.iter().map(FollowedGrants::again).collect();
     let told = shell.followed.iter().map(FollowedGrants::again).collect();
-    let hear_grants = follow_grants(&shell.node, &shell.followed, (told, learned));
-    // What each effect's jitter draws from: this boot, under what only this operator's root key says.
-    let jitter = sha256(&[seed.as_slice(), boot.to_be_bytes().as_slice()].concat()).0;
-    outside::start(
-        &shell.node,
-        outside_work,
-        app_of,
-        host.deadline_clock(),
-        (jitter, &trusted),
-        hear_grants,
-    )?;
-    say(&format!("serve: listening on {}", settings.listen));
+    // The node takes connections from now, and answers each request once its program below has ended its start
+    // (S-CLUSTER-03): one that comes before then waits for its answer, held under the listener's cap, and is told it
+    // never ran if that start has not ended by the time a whole request is given (DST-FINDINGS 169).
     let reading = |held: &[u8]| match frame(held) {
         Framing::More => Reading::More,
         Framing::Whole(request) => Reading::Whole(request),
@@ -976,7 +1014,40 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         say(&format!("serve: {} {} {}", request.method, request.path, answer.status));
         framed(&answer)
     };
-    take_requests(&settings.listen, temper_api::http::busy(), reading, answering).map_err(WillNotServe::Listener)
+    let ready = Ready::not_yet();
+    let said = (temper_api::http::busy(), temper_api::http::not_ready());
+    let listening =
+        listen_from_now(&settings.listen, said, reading, answering, ready.clone()).map_err(WillNotServe::Listener)?;
+    say(&format!("serve: listening on {}", settings.listen));
+    // What each effect's jitter draws from: this boot, under what only this operator's root key says.
+    let jitter = sha256(&[seed.as_slice(), boot.to_be_bytes().as_slice()].concat()).0;
+    let seam = ServeSeam(node);
+    let parts = OutsideBegins {
+        apps: outside_work,
+        clock: host.deadline_clock(),
+        jitter,
+        trusted,
+        told,
+        learned,
+    };
+    let config = OperatorConfig {
+        platform_issuer: Some(issuer),
+    };
+    // The node's program as it starts, the one the simulator runs on each of its nodes: its pointers, its first start,
+    // its apps' grants, then its outside work and its hearing of commits.
+    let program = node_program(seam, config, following, parts);
+    let (reports, began) = run_here(Box::pin(program));
+    for report in reports {
+        match report {
+            StartReport::PlatformIssuerDiffers { stored, configured } => say(&format!(
+                "serve: the log's platform issuer is {}, and it stands over the configured {}",
+                stored.issuer, configured.issuer
+            )),
+        }
+    }
+    began?;
+    ready.open();
+    listening.until_it_stops().map_err(WillNotServe::Listener)
 }
 
 fn main() -> ExitCode {
@@ -1019,11 +1090,11 @@ mod outside {
     use temper_ir::kinds::door::Door;
     use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
     use temper_ir::values::{Name, Value};
-    use temper_kernel::module_call::{FailedCall, ModuleEnded};
+    use temper_kernel::module_call::ModuleEnded;
     use temper_kernel::platform::PlatformMachine;
-    use temper_kernel::scope::{AppScope, ScopeHandle, ScopedMap};
+    use temper_kernel::scope::{AppScope, ScopeHandle, ScopedMap, mint_running};
     use temper_kernel::seal::KeyBytes;
-    use temper_wasm::{AppModules, DeadlineClock};
+    use temper_wasm::{AppModules, DeadlineClock, run_in_its_app};
     use temperd_runtime::node::{Asked, Confirmed, Node, on_a_thread, run_here};
 
     use super::{WillNotServe, node_failed};
@@ -1118,21 +1189,16 @@ mod outside {
         }
     }
 
-    /// Every app's modules on this node, each reached only through its app's handle, and what says which app an actor's
-    /// name is of, from the one door that reads a name.
+    /// Every app's modules on this node, each reached only through its app's handle.
     #[derive(Clone)]
     struct ModulesHere {
         held: Arc<ScopedMap<AppModules>>,
-        app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
     }
 
     impl ModulesHere {
         /// A call of a module of this actor's own app, or of none, which fails as a call that could not be made.
         fn run(&self, actor: &str, module: &Name, input: &Value) -> (ModuleEnded, Count) {
-            match (self.app_of)(actor).and_then(|app| self.held.get(&app)) {
-                Some(modules) => modules.run(module, input),
-                None => (ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0)),
-            }
+            run_in_its_app(&self.held, mint_running(actor), module, input)
         }
     }
 
@@ -1144,14 +1210,12 @@ mod outside {
         pub modules: AppModules,
     }
 
-    /// Starts this node's outside work: each app here, what says which app an actor is of, the clock its module calls'
-    /// deadlines count, a seed of jitter with the authorities its https calls trust, and what else hears of each commit,
+    /// Starts this node's outside work: each app here, the clock its module calls' deadlines count, a seed of jitter with the authorities its https calls trust, and what else hears of each commit,
     /// since a node tells one reader. An app that
     /// declares no destination and no module can ask nothing, so its commits cost nothing here.
     pub fn start(
         node: &ThisNode,
         apps: Vec<AppHeld>,
-        app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
         clock: DeadlineClock,
         (seed, trusted): (KeyBytes, &Authorities),
         mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
@@ -1166,10 +1230,7 @@ mod outside {
         for app in apps {
             held.insert(&app.app, app.modules);
         }
-        let modules = ModulesHere {
-            held: Arc::new(held),
-            app_of,
-        };
+        let modules = ModulesHere { held: Arc::new(held) };
         let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
             let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted.clone()));
             (prefix, seam)

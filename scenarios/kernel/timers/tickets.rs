@@ -19,13 +19,14 @@ use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
+use temper_ir::limits::WAKE_SCAN_EVERY;
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::commit::{
     CommitCause, CommitRecord, KernelCause, MachineFrom, MoveReply, MoveRequest, MoveTable, Serving,
 };
 use temper_kernel::log::LOG_PREFIX;
-use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, World};
+use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 use temper_step::{Planned, TransitionTable};
 
 use crate::Ending;
@@ -40,9 +41,9 @@ const PAST_ANY_DEADLINE_MS: i128 = 253_402_300_800_000;
 pub const IDLE_MS: u64 = 5_000;
 /// Past the longest lease a seed can draw.
 pub const PAST_ANY_LEASE_MS: u64 = 25_000;
-/// Long past any due time here, through many scans and their backoff, with nothing asking.
-pub const WATCHED_MS: u64 = 20 * MINUTE_MS;
-pub const MINUTE_MS: u64 = 60_000;
+/// Long past any due time here, through many scans and their backoff, with nothing asking: twenty of the elected
+/// scanner's periods (`WAKE_SCAN_EVERY`, which a run's nodes scan by).
+pub const WATCHED_MS: u64 = 20 * WAKE_SCAN_EVERY.value().0;
 pub const NODES: [u64; 3] = [1, 2, 3];
 /// How many times a scenario asks to see a log, once the faults have ended.
 const LOOKS: usize = 5;
@@ -110,7 +111,8 @@ fn timer(called: &str, after: Expr, fires: &str) -> Timer {
     }
 }
 
-/// How long `beyond` waits: longer than the host will take while the ticket is doomed, and a minute once it is mended.
+/// How long `beyond` waits: longer than the host will take while the ticket is doomed, and, as this app declares it, a
+/// minute once it is mended.
 fn until_beyond() -> Expr {
     let its_status = Expr::Field {
         of: Box::new(Expr::This),
@@ -124,7 +126,7 @@ fn until_beyond() -> Expr {
             Box::new(status("Doomed")),
         )),
         then: Box::new(millis(PAST_ANY_DEADLINE_MS)),
-        otherwise: Box::new(millis(i128::from(MINUTE_MS))),
+        otherwise: Box::new(millis(60_000)),
     }
 }
 
@@ -666,25 +668,10 @@ pub fn settle(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Resul
     ))
 }
 
-/// Time passes with nothing asking and no more faults, with nodes kept running as a supervisor would: a stopped
-/// node stays stopped through a mere passing of time, and the promise holds while at least one node runs.
+/// Time passes on every node with nothing asking and no more faults. A node that stops in it stays stopped, and the
+/// promise holds while at least one node runs.
 pub fn watch(sim: &mut Sim<Tickets>, checks: &mut Watching, ms: u64) -> Result<(), Failure> {
-    let mut left = ms;
-    while left > 0 {
-        let by = left.min(MINUTE_MS);
-        left -= by;
-        sim.pass(by, &NODES, checks)?;
-        sim.quiet(checks)?;
-    }
-    Ok(())
-}
-
-/// The seed's faults, but for a full disk. A due timer on a full disk fails its run and then its retry's own write,
-/// spends no retry and runs again at once, with no time passing, so that a drive through it never ends. That is
-/// news for whoever owns the pinned runtime.
-pub fn faults_here() -> Vec<FaultKind> {
-    let on = Options::default().faults.into_iter();
-    on.filter(|kind| *kind != FaultKind::DiskFull).collect()
+    sim.pass(ms, &NODES, checks)
 }
 
 /// What a run came to, the failure in it if there was one.

@@ -7,8 +7,7 @@
 //! an ask is held to the same tenant and the same kinds of caller as any other request. Under the seed's faults an ask
 //! keeps hearing its one decision.
 use super::world::{
-    Claims, Expect, Issuer, Marks, NOTE_SET, Stop, Work, World, goes, notes_bundle, number, ran, refused,
-    refused_with_a_reason,
+    Claims, Expect, Issuer, Marks, NOTE_SET, Stop, Work, World, goes, notes_bundle, number, ran, refused, said,
 };
 use crate::Ending;
 use temper_api::ApiAnswer;
@@ -138,9 +137,15 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
         let request = world.post(&asks, Some(&ann), malformed);
         refused(&world.http(&request)?, "malformed_body", malformed)?;
     }
-    for (credential, who) in [(&bea, "another tenant's person"), (&platform, "the platform")] {
+    for (credential, code, who) in [
+        (&bea, "no_such", "another tenant's person"),
+        (&platform, "not_allowed", "the platform"),
+    ] {
         let request = world.post(&asks, Some(credential), ask);
-        refused_with_a_reason(&world.http(&request)?, &format!("an ask from {who}"))?;
+        refused(&world.http(&request)?, code, &format!("an ask from {who}"))?;
+    }
+    if said(&world.http(&first)?, "decision").is_some() {
+        return Err("a decision's id is a number".into());
     }
 
     let mut work = Vec::new();
