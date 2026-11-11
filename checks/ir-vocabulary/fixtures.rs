@@ -5698,16 +5698,52 @@ fn answers_write_one_form(broken: &mut Vec<String>) {
             broken.push(format!("{form:?} under a key of {ty:?} must be refused as no form of it, and reads as {read:?}"));
         }
     }
-    // A value's form is the table's, but for the options a record's keys hold.
+    // A value's form is the table's, but for the options a record's keys hold: an option no key holds, as an item of a
+    // list or a set, a map's key or value, a variant's payload or an option's own value, keeps the sum's form, an option
+    // of text's Some("None") included, both ways.
+    let opt_text = optional(Type::Text);
+    let within = Type::Sum([(name("Within"), Some(opt_int.clone()))].into());
     let written = [
-        (some(int(4)), some_json(json_number(4))),
-        (Value::List(vec![field_a(none.clone())]), Json::Array(vec![object(Vec::new())])),
-        (field_a(some(int(3))), object(vec![("a", json_number(3))])),
+        (opt_int.clone(), some(int(4)), some_json(json_number(4))),
+        (inner.clone(), field_a(some(int(3))), object(vec![("a", json_number(3))])),
+        (
+            Type::List(Box::new(inner.clone())),
+            Value::List(vec![field_a(none.clone())]),
+            Json::Array(vec![object(Vec::new())]),
+        ),
+        (
+            Type::List(Box::new(opt_text.clone())),
+            Value::List(vec![some(words("None")), none.clone()]),
+            Json::Array(vec![some_json(text("None")), text("None")]),
+        ),
+        (
+            Type::Set(Box::new(opt_int.clone())),
+            Value::Set([some(int(1))].into()),
+            Json::Array(vec![some_json(json_number(1))]),
+        ),
+        (
+            Type::Map(Box::new(opt_int.clone()), Box::new(opt_text.clone())),
+            Value::Map([(some(int(1)), none.clone())].into()),
+            Json::Array(vec![Json::Array(vec![some_json(json_number(1)), text("None")])]),
+        ),
+        (
+            within,
+            Value::Sum {
+                variant: name("Within"),
+                payload: Some(Box::new(some(int(2)))),
+            },
+            object(vec![("Within", some_json(json_number(2)))]),
+        ),
+        (optional(opt_text.clone()), some(some(words("None"))), some_json(some_json(text("None")))),
     ];
-    for (value, form) in written {
+    for (ty, value, form) in written {
         match to_json(&value, depth()) {
             Ok(said) if said == form => {}
             said => broken.push(format!("{value:?} must write {form:?}, and writes {said:?}")),
+        }
+        match from_json(&form, &ty, depth()) {
+            Ok(said) if said == value => {}
+            said => broken.push(format!("{form:?} must read as {value:?} of {ty:?}, and reads as {said:?}")),
         }
     }
 }
