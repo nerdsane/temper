@@ -44,6 +44,7 @@ use temper_host::Given;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
+use temper_host::modules::{FoundBundles, ModulesStore};
 use temper_host::node_task;
 use temper_host::pointers::{
     BoardApp, NodeFacts, NodeWork, OpenWork, PointerTurns, Standing, barrier_key, waiting_key,
@@ -1599,6 +1600,14 @@ pub struct Sim<M: MakesMachine> {
     grants_commits: Vec<(u64, String)>,
     /// What each node runs of each app's modules, as a verdict named them.
     modules: Arc<node_work::HeldModules>,
+    /// What each life of each node has found in the run's store as it ran, which its outside work finds an app's work by
+    /// (`temper_host::modules::FoundBundles`, DST findings 184). A boot starts its node's over.
+    found: BTreeMap<u64, FoundBundles>,
+    /// The engine an app a node found in the run's store has its modules loaded by, in a run with a store and an outside.
+    found_host: Option<Arc<ModuleHost>>,
+    /// How the run's store reads what admission wrote of each bundle's modules, as a scenario names it
+    /// ([`Sim::reading_modules_in`]).
+    modules_store: Option<ModulesStore>,
     /// What each life of each node keeps of how its actors' starts ended. A boot starts its node's over.
     starts: BTreeMap<u64, NodeStarts>,
     /// Each node's program as it starts, as `temper-serve` runs it (`temper_host::program`), for the life of it named.
@@ -1828,6 +1837,9 @@ impl<M: MakesMachine> Sim<M> {
             grants_commits: vec![],
             grant_replies: vec![],
             modules: Arc::default(),
+            found: BTreeMap::new(),
+            found_host: None,
+            modules_store: None,
             kinds_on: vec![],
         };
         sim.kinds_on.clone_from(&sim.options.faults);
@@ -1885,6 +1897,10 @@ impl<M: MakesMachine> Sim<M> {
         }
         sim.outside_apps = sim.apps_with_outside_work(&modules);
         sim.modules = Arc::new(node_work::HeldModules(modules));
+        if sim.options.store.is_some() && sim.options.outside.is_some() {
+            let host = ModuleHost::new().map_err(|refused| sim.failure(format!("no module engine: {refused:?}")))?;
+            sim.found_host = Some(Arc::new(host));
+        }
         let mut held = Given::from(held);
         if let Some(store) = sim.options.store.clone() {
             held = held.finding_others_in(store);
@@ -4245,10 +4261,15 @@ impl<M: MakesMachine> Sim<M> {
             }
             for (node, actor, epoch) in std::mem::take(&mut self.confirmed_heard) {
                 if self.cluster.booted(node) {
+                    let finding = match (self.found.get(&node), &self.options.store, &self.modules_store, &self.found_host) {
+                        (Some(found), Some(store), Some(modules), Some(host)) => Some((found, (store, modules), host)),
+                        _ => None,
+                    };
                     let reach = node_work::Reach {
                         world: &outside.world,
                         apps: &self.outside_apps,
                         modules: &self.modules,
+                        finding,
                     };
                     self.outside_work.heard((node, self.seed), &reach, &actor, epoch);
                 }
@@ -4559,8 +4580,11 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
         let mut held = Given::from(held);
+        self.found.remove(&node);
         if let Some(store) = self.options.store.clone() {
-            held = held.finding_others_in(store);
+            let found = FoundBundles::default();
+            held = held.finding_others_in(store).keeping_what_it_finds_in(found.clone());
+            self.found.insert(node, found);
             if let Some(follower) = grants.follower() {
                 held = held.following_grants_by(follower);
             }

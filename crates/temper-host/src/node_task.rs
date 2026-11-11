@@ -22,6 +22,10 @@ use temper_ir::values::{Name, Value};
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
 use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorReply, DoorRequest, ModuleEnded, RunStopped};
+use temper_kernel::scope::{AppScope, ScopeHandle};
+
+use crate::BundleStore;
+use crate::modules::{FoundApp, FoundBundles, ModulesStore, found_app};
 
 /// An ask that found no answer. What it did is not known, so nothing reads it as having happened or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +63,15 @@ pub trait NodeSeam: Send + Sync {
     /// (S-MODULE-04, S-MODULE-05, S-MODULE-09). A call can take as long as its deadline, so a node whose handlers it would hold
     /// up runs it on a thread of its own. A calling module's run makes its door calls through `door` (S-MODULE-11).
     fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value, door: RunsDoor) -> Running<'a>;
+    /// A seam of this node for an app it found in its store as it ran, over that app's doors and its modules as the
+    /// verdict named them, loaded by the engine that runs them; or `None` if what it found of a module is not what the
+    /// verdict named, so that app has no work here (C-15).
+    fn load_app(&self, found: &FoundApp) -> Option<Self>
+    where
+        Self: Sized;
+    /// The app this actor is of, as the node's one door reads the name the runtime holds it under (`mint_running`, which
+    /// only the door's callers make), or `None` for a name of no app's actor.
+    fn app_of(&self, actor: &str) -> Option<ScopeHandle<AppScope>>;
 }
 
 /// One step of one record's effect under way. A step that loses its way ends, and the next look finds where that
@@ -190,6 +203,38 @@ struct AppsWork<S> {
 /// its turn.
 pub struct OutsideWork<S> {
     apps: Vec<AppsWork<S>>,
+    finding: Option<Finding<S>>,
+}
+
+/// How a node's outside work finds an app it was not started with (DST findings 184): what this life has found in its
+/// store, where that store is, a seam of this node to load each app's own from, and the bundle of each app it has tried,
+/// by its key prefix, so it tries each bundle of an app once a life.
+struct Finding<S> {
+    found: FoundBundles,
+    store: (BundleStore, ModulesStore),
+    seam: S,
+    tried: BTreeMap<String, String>,
+}
+
+impl<S: NodeSeam + Clone + 'static> Finding<S> {
+    /// The work of the app this actor is of, if this life found that app in its store under a bundle it has not tried
+    /// yet, and that bundle has outside work this node can load.
+    fn work_of(&mut self, actor: &str) -> Option<AppsWork<S>> {
+        let app = self.seam.app_of(actor)?;
+        let bundle = self.found.bundle_of(&app)?;
+        let prefix = app.app_key_prefix();
+        if self.tried.get(&prefix) == Some(&bundle) {
+            return None;
+        }
+        self.tried.insert(prefix, bundle.clone());
+        let found = found_app((&self.store.0, &self.store.1), &app, &bundle)?;
+        let seam = self.seam.load_app(&found)?;
+        Some(AppsWork {
+            control: format!("{}{CONTROL_ACTOR}", found.prefix),
+            work: NodeWork::new(seam),
+            prefix: found.prefix,
+        })
+    }
 }
 
 /// Whether an app that declares these doors, and has modules or none, has outside work on a node: a destination to call
@@ -211,12 +256,32 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
                 prefix,
             })
             .collect();
-        Self { apps }
+        Self { apps, finding: None }
+    }
+
+    /// From here on an app this node was not started with has work here too, once this life has found it in this store
+    /// and a commit of one of its actors is confirmed here, if it has outside work: each app's work over a seam that
+    /// `seam` loads for it ([`NodeSeam::load_app`]).
+    #[must_use]
+    pub fn finding_others_by(mut self, found: FoundBundles, store: (BundleStore, ModulesStore), seam: S) -> Self {
+        self.finding = Some(Finding {
+            found,
+            store,
+            seam,
+            tried: BTreeMap::new(),
+        });
+        self
     }
 
     /// This node holds this actor, by the name the runtime holds it under, under this epoch, and a commit of it is
-    /// confirmed. Its app's work hears it, if its app has any and it is not that app's control actor.
+    /// confirmed. Its app's work hears it, if its app has any and it is not that app's control actor. An app this node
+    /// found as it ran gets its work here first, if it has any.
     pub fn heard(&mut self, actor: &str, epoch: u64) {
+        if !self.apps.iter().any(|app| actor.starts_with(&app.prefix))
+            && let Some(work) = self.finding.as_mut().and_then(|finding| finding.work_of(actor))
+        {
+            self.apps.push(work);
+        }
         let its_app = self.apps.iter_mut().find(|app| actor.starts_with(&app.prefix));
         if let Some(app) = its_app.filter(|app| actor != app.control) {
             app.work.heard(actor, epoch);
