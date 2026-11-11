@@ -131,7 +131,9 @@ scenario=a_key_past_its_limit_is_refused_as_past_it seed=3 commit=2e6214d32ce70f
 (replies matched by a request's bytes alone, DST-FINDINGS 157's kind) removed; a request a script makes alone, `commits`,
 the first start and what `under_faults` leaves out ask one ask at a time through the node's door by
 crates/temper-scenarios/src/client.rs. Seeds 0-19 once (run fp-821328772, ws-4, 06:18-06:20 UTC, 11 Nov): 284 of 300
-red, by cause below (rows of run/unit-notes/dst-pathologies.md). No assertion changed.
+red, by cause below (rows of run/unit-notes/dst-pathologies.md). At da1dd18cd, where what `under_faults` leaves still out
+hears its own end within its time (`client::hear_ends`), seeds 0-19 twice (run fp-da1dd18cd, ws-4, 06:50-06:53 UTC), the
+same 284 seeds fail with the same traces, and no trace differs between the two. No assertion changed.
 
 The world's setup and the script under default faults (row B3-9; stream F traced a red of this kind, typed-status's
 seed 5, F-10: a full disk, then a partition from the bucket that nothing could answer through; not production's): a script's request answered 503 "unavailable" or "unknown" (a tenant, a binding, an
@@ -404,7 +406,7 @@ scenario=a_key_past_its_limit_is_refused_as_past_it seed=18 commit=82132877206ad
 scenario=a_key_past_its_limit_is_refused_as_past_it seed=19 commit=82132877206aded78004cad4419be34045fe9524 assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
 
 The world's own fault does not hold (row B3-10): `outage_begins` crashes every node and `disks_fill` fills every disk,
-and the schedule the one client waits under brings the nodes back and frees the disks within its 65 s. So a request "in
+and the schedule the one client waits under brings the nodes back and frees the disks while it waits. So a request "in
 an outage" is answered by a cluster that is up (a good credential's goes through, and its "never_" body is kept in a
 row; an unknown or forged one is told what it is), and a move "on a full disk" commits. Production answers each rightly
 for the cluster it met.
