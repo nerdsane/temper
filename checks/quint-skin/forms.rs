@@ -20,7 +20,7 @@ use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, MoveReply, MoveRequest, MoveWatch, RefusedFor, Serving, WrittenRecord,
 };
 use temper_kernel::claims::actor_at_the_door;
-use temper_kernel::dedup::minted_id;
+use temper_kernel::dedup::{follow_on_key, minted_id};
 use temper_kernel::effects::WAKE_TIMER;
 use temper_kernel::log::log_key;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
@@ -550,10 +550,13 @@ impl MoveWatch for BothReadings {
 /// `the_commit_stores_the_made_type` and `a_given_id_in_the_minted_form_is_refused`). A desk's first move makes a note
 /// under its own id and two under ids it leaves to the kernel, called and as a method: the loader holds the two as no id,
 /// the step plans them by the type they make, and the desk's commit, decided by the real machine under the real door,
-/// stores them so, with a key each. Its wake-up sends each to the id that make's stored key mints, of the type its
-/// commit stored, the two apart and apart from the own id's, and a second holder reading the same log sends them to the
-/// same ids. A caller's first move under an id of the minted form is refused as an id no record can have, and one
-/// under a plain id is not.
+/// stores them so, with a key each, which is the follow-on key of the desk's actor by its type and id, the caller's key,
+/// the position and the step, worked out here apart from the commit. Its wake-up sends each to the id that make's stored
+/// key mints, of the type its commit stored, the two apart and apart from the own id's, and a second holder reading the
+/// same log, under a bundle that calls the note a card, sends them to the same notes. A shelf under the desk's id, asked
+/// under the same key at the same position, mints apart from the desk. A caller's first move under an id of the minted
+/// form is refused as an id no record can have, and one under a plain id, or under an id that starts as the minted form
+/// does and isn't one, is not.
 fn the_minted_id(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
     let read = fs::read_to_string(dir.join("forms/minted.qnt")).map_err(|why| why.to_string());
     let written = read.and_then(|text| generate_marked_part(&text).map_err(|why| format!("{why:?}")));
@@ -593,7 +596,15 @@ fn the_minted_id(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut
             "minted_id: open_desk plans its makes as {planned:?}, and by hand they are {by_hand:?}: the two left to the kernel by the type they make"
         ));
     }
-    match the_minted_ids_delivered(&table) {
+    let read_again = fs::read_to_string(dir.join("forms/minted.qnt")).map_err(|why| why.to_string());
+    let renamed = read_again.map(|text| text.replace("\"Note\"", "\"Card\""));
+    let renamed = renamed.and_then(|text| generate_marked_part(&text).map_err(|why| format!("{why:?}")));
+    let renamed = renamed.and_then(|text| load(&[file("minted.qnt", &text)], &CEILINGS).map_err(|why| format!("{why:?}")));
+    let another = match renamed {
+        Ok(admitted) => TransitionTable::new(admitted.ir),
+        Err(why) => return broken.push(format!("minted_id: forms/minted.qnt with its note called a card does not load: {why}")),
+    };
+    match the_minted_ids_delivered(&table, &another) {
         Ok(()) => {
             answered.insert("minted_id");
         }
@@ -601,8 +612,9 @@ fn the_minted_id(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut
     }
 }
 
-/// The desk's commit through the real machine, its wake-up's copies, another holder's, and a caller's first moves.
-fn the_minted_ids_delivered(table: &TransitionTable) -> Result<(), String> {
+/// The desk's commit through the real machine, its wake-up's copies, another holder's under another bundle, a shelf's
+/// commit under the same id and key, and a caller's first moves.
+fn the_minted_ids_delivered(table: &TransitionTable, another: &TransitionTable) -> Result<(), String> {
     let serving = Serving {
         bundle: "minted".to_string(),
         control_position: 0,
@@ -613,7 +625,7 @@ fn the_minted_ids_delivered(table: &TransitionTable) -> Result<(), String> {
         record: OpaqueId::new(record.to_string()),
         input,
         principal: principal.clone(),
-        key: format!("{action} {record}"),
+        key: format!("the caller's key for {record}"),
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
     };
@@ -628,6 +640,17 @@ fn the_minted_ids_delivered(table: &TransitionTable) -> Result<(), String> {
     let stored: Vec<bool> = commit.follow_ons.iter().map(|one| matches!(one, Planned::MakeMinted { .. })).collect();
     if stored != [false, true, true] || commit.follow_on_keys.len() != stored.len() {
         return Err(format!("the desk's commit holds {:?} under {} keys", commit.follow_ons, commit.follow_on_keys.len()));
+    }
+    let desk_d1 = OpaqueId::new("d-1".to_string());
+    let caller_key = CommitKey::Caller("the caller's key for d-1".to_string());
+    let keyed: Vec<CommitKey> = (0_u64..3)
+        .map(|step| follow_on_key(&actor_at_the_door(table.app(), &name("Desk"), &desk_d1), &caller_key, 0, step))
+        .collect();
+    if commit.follow_on_keys != keyed {
+        return Err(format!(
+            "the desk's commit stores the keys {:?}; by hand they are its actor's, by its type and id, the caller's key, position 0 and each step: {keyed:?}",
+            commit.follow_on_keys
+        ));
     }
     let minted: Vec<OpaqueId> = commit.follow_on_keys[1..]
         .iter()
@@ -654,11 +677,25 @@ fn the_minted_ids_delivered(table: &TransitionTable) -> Result<(), String> {
         rows: desks.rows.clone(),
         sent: Vec::new(),
     };
-    let mut next_holder = under_the_door(table.clone(), serving.clone());
+    let mut next_holder = under_the_door(another.clone(), serving.clone());
     next_holder.on_timer(&wake_up, &mut restored).map_err(|why| why.0)?;
     let again: Vec<String> = restored.sent.iter().map(|(to, _)| to.clone()).collect();
     if again != to {
-        return Err(format!("a second holder of the desk's log sent to {again:?}, and the first to {to:?}"));
+        return Err(format!(
+            "a second holder of the desk's log, under a bundle that calls the note a card, sent to {again:?}, and the first to {to:?}"
+        ));
+    }
+    let mut shelves = Rows::default();
+    let mut shelf = under_the_door(table.clone(), serving.clone());
+    let stocked = shelf.handle(&request("stock", "d-1", Vec::new()).to_bytes().map_err(|why| why.0)?, &mut shelves);
+    let stocked = MoveReply::from_bytes(&stocked.map_err(|why| why.0)?).map_err(|why| why.0)?;
+    let shelved = shelves.commit_at(0).map_err(|why| why.0)?;
+    let shelf_minted = shelved.follow_on_keys.first().map(minted_id).transpose().map_err(|why| format!("{why:?}"))?;
+    if !matches!(stocked, MoveReply::Applied { .. }) || shelf_minted.is_none() || shelf_minted.as_ref() == Some(&minted[0]) {
+        return Err(format!(
+            "the shelf d-1's first move, under the desk's key at the desk's position, answered {stocked:?} and minted {shelf_minted:?}, and the desk minted {:?}: one id of two types must mint apart",
+            minted[0]
+        ));
     }
     let line = vec![("line".to_string(), Value::Int(Int::from_i128(1)))];
     let mut notes = Rows::default();
@@ -666,12 +703,15 @@ fn the_minted_ids_delivered(table: &TransitionTable) -> Result<(), String> {
     let forged = format!("~{}", "ab".repeat(minted[0].as_str().len().saturating_sub(1) / 2));
     let asked = request("write", &forged, line.clone()).to_bytes().map_err(|why| why.0)?;
     let refused = MoveReply::from_bytes(&note.handle(&asked, &mut notes).map_err(|why| why.0)?).map_err(|why| why.0)?;
-    let asked = request("write", "n-plain", line).to_bytes().map_err(|why| why.0)?;
+    let asked = request("write", "n-plain", line.clone()).to_bytes().map_err(|why| why.0)?;
     let taken = MoveReply::from_bytes(&note.handle(&asked, &mut notes).map_err(|why| why.0)?).map_err(|why| why.0)?;
-    match (&refused, &taken) {
-        (MoveReply::Refused { reason: RefusedFor::InvalidId }, MoveReply::Applied { .. }) => Ok(()),
+    let mut tildes = Rows::default();
+    let asked = request("write", "~ab", line).to_bytes().map_err(|why| why.0)?;
+    let short = MoveReply::from_bytes(&note.handle(&asked, &mut tildes).map_err(|why| why.0)?).map_err(|why| why.0)?;
+    match (&refused, &taken, &short) {
+        (MoveReply::Refused { reason: RefusedFor::InvalidId }, MoveReply::Applied { .. }, MoveReply::Applied { .. }) => Ok(()),
         _ => Err(format!(
-            "a caller's first move under {forged}, of the minted form, answered {refused:?}, and one under a plain id {taken:?}; by hand the first is refused as an invalid id and the second applied"
+            "a caller's first move under {forged}, of the minted form, answered {refused:?}, one under a plain id {taken:?}, and one under ~ab, which is not of that form, {short:?}; by hand the first is refused as an invalid id and the others applied"
         )),
     }
 }

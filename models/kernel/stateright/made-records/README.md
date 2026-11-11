@@ -24,7 +24,7 @@ The rules are the author's own. No plant agent has tried this model.
 ## What it answers
 
 - A make lands once however its copies and answers fare, and its sender hears what its receiver decided, only because the receiver answers a key it holds from its log. Without that, the sender of the first ticket can hear "refused" for the ticket it made.
-- A make under a minted id makes one record, however its copies fare and whoever else sends or asks: never refused, never told its record is there (`a_minted_make_is_never_turned_back`), never two records (`each_make_makes_at_most_one_record`), and of the type its commit names. Two makes of one commit make two records. Without each of the three minting rules one of these fails.
+- A make under a minted id makes one record, however its copies fare and whoever else sends or asks: never refused for a record there, never told its record is there (`a_minted_make_is_never_turned_back`), never two records (`each_make_makes_at_most_one_record`), and of the type its commit names. Two makes of one commit make two records. Without each of the three minting rules one of these fails.
 - A plain make and a make if missing onto a record that is there write the same, nothing, and differ only in the path their sender goes on by. The default that "already exists" takes the applied path is one rule, `a_record_there_takes_the_applied_path_if_missing`, so the other reading is that rule taken out.
 
 ## What it leaves out

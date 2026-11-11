@@ -1890,15 +1890,17 @@ impl AppOnTheStep {
                 if_missing,
                 ..
             } => {
-                let (receiver, to_id) = match follow_on {
-                    Planned::MakeMinted { record: made, .. } => (made, unnamed_id(state, made)),
-                    Planned::Make {
-                        to: Value::Id { id, .. }, ..
-                    } => (self.record_of(target).unwrap_or(&actor.record), id.clone()),
-                    _ => (
-                        self.record_of(target).unwrap_or(&actor.record),
-                        OpaqueId::new(format!("{follow_on:?}")),
-                    ),
+                let made_by_target = self.record_of(target).unwrap_or(&actor.record);
+                let (receiver, to_id) = if let Planned::MakeMinted { record: made, .. } = follow_on {
+                    (made, unnamed_id(state, made))
+                } else if let Planned::Make {
+                    to: Value::Id { id, .. },
+                    ..
+                } = follow_on
+                {
+                    (made_by_target, id.clone())
+                } else {
+                    (made_by_target, OpaqueId::new(format!("{follow_on:?}")))
                 };
                 let lane = Lane {
                     from: actor.clone(),

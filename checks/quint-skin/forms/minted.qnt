@@ -1,6 +1,7 @@
 // What `checks/49-quint-forms` works out of a make's id, through the real loader, the real step and the kernel's own
 // delivery: the maker's own id, and an id it leaves to the kernel by `minted_id`, called and as a method, which the step
-// plans by the type it makes and the sender's commit mints from that make's stored key (decisions 174 and 191 (p)).
+// plans by the type it makes and the sender's commit mints from that make's stored key (decisions 174 and 191 (p)). A
+// shelf under a desk's id makes a note under a minted id too, which its type keeps apart from the desk's.
 module note_record {
   import temper.* from "./temper"
 
@@ -38,8 +39,27 @@ module desk_record {
   }
 }
 
+module shelf_record {
+  import temper.* from "./temper"
+  import note_record as note_record
+
+  type ShelfId = Id
+  type ShelfStatus = | Stocked
+  type Row = { status: ShelfStatus }
+  type Msg = DoWrite({ line: int })
+  type Ask = NoAsks
+  pure val record: RecordDecl = { name: "Shelf", status: "status" }
+  pure val moves: List[MoveDecl[ShelfStatus]] = [{ name: "stock", from: FirstMove }]
+  pure def stock_guard(i: NoInput, c: Ctx): bool = true
+  pure def stock_apply(i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
+    next: { status: Stocked },
+    follow: [Make({ record: "Note", id: minted_id(c), msg: DoWrite({ line: 4 }), paths: no_paths })],
+  }
+}
+
 module app {
   import temper.* from "./temper"
   import note_record as note_record
   import desk_record as desk_record
+  import shelf_record as shelf_record
 }

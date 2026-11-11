@@ -265,7 +265,11 @@ pub fn is_minted_form(id: &OpaqueId) -> bool {
     let mut written = id.as_str().chars();
     let marked = written.next() == Some(MINTED_MARK);
     let rest: Vec<char> = written.collect();
-    marked && rest.len() == digest_text && rest.iter().all(|one| one.is_ascii_hexdigit() && !one.is_ascii_uppercase())
+    marked
+        && rest.len() == digest_text
+        && rest
+            .iter()
+            .all(|one| one.is_ascii_hexdigit() && !one.is_ascii_uppercase())
 }
 
 /// The key of the commit that journals how the message under this key ended: a fixed-size digest of that key, so one

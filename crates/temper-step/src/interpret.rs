@@ -1683,11 +1683,14 @@ pub open spec fn plans<T>(declared: FollowOn, planned: Planned<T>) -> bool {
         },
         (FollowOn::ModuleCall { module, .. }, Planned::ModuleCall { module: named, .. }) => module@ == named@,
         (FollowOn::Grant(change), Planned::Grant { gives, .. }) => change.gives == gives,
-        (FollowOn::Make { action, if_missing, .. }, Planned::Make { action: named, if_missing: made_if_missing, .. }) => {
-            action@ == named@ && if_missing == made_if_missing
+        (FollowOn::Make { id, action, if_missing, .. }, Planned::Make { action: named, if_missing: made_if_missing, .. }) => {
+            id is Some && action@ == named@ && if_missing == made_if_missing
         },
-        (FollowOn::Make { action, if_missing, .. }, Planned::MakeMinted { action: named, if_missing: made_if_missing, .. }) => {
-            action@ == named@ && if_missing == made_if_missing
+        (
+            FollowOn::Make { record, id, action, if_missing, .. },
+            Planned::MakeMinted { record: made, action: named, if_missing: made_if_missing, .. },
+        ) => {
+            id is None && record@ == made@ && action@ == named@ && if_missing == made_if_missing
         },
         _ => false,
     }
