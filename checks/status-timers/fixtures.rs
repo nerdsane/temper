@@ -1,0 +1,399 @@
+//! `checks/49-status-timers` (S-WORK-01, decision 191 (p) item 4): a timer declared on a status, through the real
+//! generator, the one loader, the real step and the real machine, on a real app, through the seam. What this program
+//! stands in for is what a shell does: the rows behind a transaction, what its timers heard, and the deliveries it
+//! makes of what they heard.
+//!
+//! The script builds this file against the real crates and runs it. Exit 1 is a broken rule, and anything else that
+//! stops it exits 2.
+
+#[path = "../one-door/under_the_door.rs"]
+mod under_the_door;
+
+use std::collections::BTreeMap;
+use std::process::ExitCode;
+
+use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader_checks::Ceilings;
+use temper_ir::kinds::App;
+use temper_ir::kinds::principal::{CallerKind, Principal};
+use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
+use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
+use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, Serving};
+use temper_kernel::log::LOG_PREFIX;
+use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
+use temper_step::{Planned, TransitionTable};
+use under_the_door::under_the_door;
+
+const WAITS: &str = include_str!("waits.qnt");
+const TIMER: &str = "lapsing";
+const FIRES: &str = "lapse";
+const WAIT_MS: u64 = 30_000;
+const STARTS_AT_MS: u64 = 10_000;
+
+/// What a check here could not do, which is no finding.
+struct Stopped(String);
+
+impl From<MachineError> for Stopped {
+    fn from(why: MachineError) -> Self {
+        Self(format!("the real machine could not go on: {why:?}"))
+    }
+}
+
+/// What the machine asked of the seam's timers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Heard {
+    Set { name: String, deadline_ms: u64, payload: Vec<u8> },
+    Cancel { name: String },
+}
+
+/// One actor's rows behind the transaction, and what its timers heard in this run.
+#[derive(Clone, Default)]
+struct Seam {
+    rows: BTreeMap<Vec<u8>, Vec<u8>>,
+    now_ms: u64,
+    heard: Vec<Heard>,
+}
+
+impl Txn for Seam {
+    fn now(&self) -> u64 {
+        self.now_ms
+    }
+    fn epoch(&self) -> u64 {
+        1
+    }
+    fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
+        Ok(self.rows.get(key).cloned())
+    }
+    fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError> {
+        self.rows.insert(key.to_vec(), value.to_vec());
+        Ok(())
+    }
+    fn delete(&mut self, key: &[u8]) -> Result<(), MachineError> {
+        self.rows.remove(key);
+        Ok(())
+    }
+    fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
+        let under = self.rows.iter().filter(|(key, _)| key.starts_with(prefix) && key.as_slice() >= start);
+        Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
+    }
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
+    fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], _retries: u32) -> Result<(), MachineError> {
+        self.heard.push(Heard::Set {
+            name: name.to_string(),
+            deadline_ms,
+            payload: payload.to_vec(),
+        });
+        Ok(())
+    }
+    fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError> {
+        self.heard.push(Heard::Cancel { name: name.to_string() });
+        Ok(())
+    }
+}
+
+/// One record's actor: the real machine serving the app, and the seam it runs on.
+struct Actor {
+    machine: MoveMachine,
+    seam: Seam,
+    record: String,
+    moves: usize,
+}
+
+/// What one run of the machine left: the commits it wrote, and what the seam's timers heard.
+struct Ran {
+    reply: Option<MoveReply>,
+    commits: Vec<CommitRecord>,
+    heard: Vec<Heard>,
+}
+
+fn name(text: &str) -> Result<Name, Stopped> {
+    Name::parse(text).map_err(|why| Stopped(format!("{text} is no name: {why:?}")))
+}
+
+fn person() -> Principal {
+    Principal::verified(CallerKind::Person, OpaqueId::new("person".to_string()), Some(OpaqueId::new("person".to_string())))
+}
+
+fn time_of(ms: u64) -> Time {
+    Time(Int::from_i128(i128::from(ms)))
+}
+
+/// The fixture through the real generator and the one loader, as an author's file is admitted.
+fn loaded(text: &str) -> Result<App, String> {
+    let written = generate_marked_part(text).map_err(|why| format!("the generator refused it: {why:?}"))?;
+    let files = [BundleFile {
+        path: "waits.qnt".to_string(),
+        text: written,
+    }];
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    load(&files, &ceilings)
+        .map(|admitted| admitted.ir)
+        .map_err(|why| format!("{why:?}"))
+}
+
+impl Actor {
+    fn of(app: &App, record: &str) -> Self {
+        let serving = Serving {
+            bundle: "a fixture's bundle".to_string(),
+            control_position: 0,
+        };
+        Self {
+            machine: under_the_door(TransitionTable::new(app.clone()), serving),
+            seam: Seam {
+                now_ms: STARTS_AT_MS,
+                ..Seam::default()
+            },
+            record: record.to_string(),
+            moves: 0,
+        }
+    }
+
+    /// What this run wrote to the log, read as commits.
+    fn commits_since(&self, before: &BTreeMap<Vec<u8>, Vec<u8>>) -> Result<Vec<CommitRecord>, Stopped> {
+        let mut commits = Vec::new();
+        for (key, row) in &self.seam.rows {
+            if before.contains_key(key) {
+                continue;
+            }
+            if !key.starts_with(LOG_PREFIX) {
+                return Err(Stopped(format!("a run left a row beside the log: {key:?}")));
+            }
+            commits.push(CommitRecord::from_row(row)?);
+        }
+        Ok(commits)
+    }
+
+    /// One request of this move on the record, a second later.
+    fn ask(&mut self, called: &str) -> Result<Ran, Stopped> {
+        self.seam.heard.clear();
+        self.seam.now_ms += 1_000;
+        self.moves += 1;
+        let before = self.seam.rows.clone();
+        let request = MoveRequest {
+            action: name(called)?,
+            record: OpaqueId::new(self.record.clone()),
+            input: Vec::new(),
+            principal: person(),
+            key: format!("{}-{}", self.record, self.moves),
+            trace_context: Vec::new(),
+            platform_positions: Vec::new(),
+        };
+        let reply = MoveReply::from_bytes(&self.machine.handle(&request.to_bytes()?, &mut self.seam)?)?;
+        Ok(Ran {
+            reply: Some(reply),
+            commits: self.commits_since(&before)?,
+            heard: self.seam.heard.clone(),
+        })
+    }
+
+    /// A delivery of what a seam's timer heard set, at its deadline or this much later, as the runtime makes one.
+    fn deliver(&mut self, set: &Heard, late_ms: u64) -> Result<Ran, Stopped> {
+        let Heard::Set {
+            name,
+            deadline_ms,
+            payload,
+        } = set
+        else {
+            return Err(Stopped(format!("{set:?} is no setting to deliver")));
+        };
+        self.seam.heard.clear();
+        self.seam.now_ms = self.seam.now_ms.max(deadline_ms.saturating_add(late_ms));
+        let before = self.seam.rows.clone();
+        let due = DueTimer {
+            name: name.clone(),
+            deadline_ms: *deadline_ms,
+            attempt: 0,
+            payload: payload.clone(),
+        };
+        self.machine.on_timer(&due, &mut self.seam)?;
+        Ok(Ran {
+            reply: None,
+            commits: self.commits_since(&before)?,
+            heard: self.seam.heard.clone(),
+        })
+    }
+}
+
+/// The one commit a run that applied left, or what broke.
+fn the_commit<'a>(said: &str, ran: &'a Ran, broken: &mut Vec<String>) -> Option<&'a CommitRecord> {
+    match ran.commits.as_slice() {
+        [one] if one.refused.is_none() => Some(one),
+        other => {
+            broken.push(format!("{said} left {other:?} and answered {:?}, not one applied commit", ran.reply));
+            None
+        }
+    }
+}
+
+/// What a commit holds of the timer: each arming with its time and input, and each cancel.
+fn of_the_timer(commit: &CommitRecord) -> Vec<String> {
+    commit
+        .follow_ons
+        .iter()
+        .filter_map(|one| match one {
+            Planned::ArmTimer { timer, at, input } if timer.as_str() == TIMER => Some(format!("arm at {at:?} with {input:?}")),
+            Planned::CancelTimer { timer } if timer.as_str() == TIMER => Some("cancel".to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A move into the status arms the timer in its own commit, `WAIT_MS` from the commit's time, with nothing for the fire
+/// to take, and the seam hears that setting, whose fire is the declared move on this record, as who made the move.
+fn arms_on_entry(said: &str, ran: &Ran, record: &str, broken: &mut Vec<String>) -> Option<Heard> {
+    let commit = the_commit(said, ran, broken)?;
+    let due = seam_ms(&commit.commit_time).saturating_add(WAIT_MS);
+    let wanted = vec![format!("arm at {:?} with {:?}", Value::Time(time_of(due)), BTreeMap::<Name, Value>::new())];
+    if of_the_timer(commit) != wanted {
+        broken.push(format!(
+            "{said} moved a wait into Waiting, and its commit holds {:?} of the timer on Waiting, not one arming due {due}",
+            of_the_timer(commit)
+        ));
+        return None;
+    }
+    let set = ran.heard.iter().find(|one| matches!(one, Heard::Set { .. })).cloned();
+    match &set {
+        Some(Heard::Set { deadline_ms, payload, .. }) if *deadline_ms == due => match MoveRequest::from_bytes(payload) {
+            Ok(fire) if fire.action.as_str() == FIRES && fire.record.as_str() == record && fire.input.is_empty() => {
+                if fire.principal != person() {
+                    broken.push(format!("{said}: the fire would run as {:?}, not as who made the move", fire.principal));
+                }
+            }
+            other => broken.push(format!("{said}: the seam's setting carries {other:?}, not the fire of {FIRES} on {record}")),
+        },
+        other => broken.push(format!("{said}: the seam heard {other:?}, not the arming its commit holds")),
+    }
+    set
+}
+
+fn seam_ms(time: &Time) -> u64 {
+    time.0.magnitude().iter().fold(0, |total, byte| (total << 8) | u64::from(*byte))
+}
+
+/// A move that leaves its record where it was, in the status or out of it, holds nothing of the timer, and the seam
+/// hears nothing of it.
+fn leaves_it_alone(said: &str, ran: &Ran, broken: &mut Vec<String>) {
+    let Some(commit) = the_commit(said, ran, broken) else {
+        return;
+    };
+    if !of_the_timer(commit).is_empty() || !ran.heard.is_empty() {
+        broken.push(format!(
+            "{said} kept its record where it was, and its commit holds {:?} of the timer and the seam heard {:?}",
+            of_the_timer(commit),
+            ran.heard
+        ));
+    }
+}
+
+/// A move out of the status cancels the timer in its own commit, and the seam hears the cancel.
+fn cancels_on_leaving(said: &str, ran: &Ran, broken: &mut Vec<String>) {
+    let Some(commit) = the_commit(said, ran, broken) else {
+        return;
+    };
+    let cancelled = ran.heard.iter().any(|one| matches!(one, Heard::Cancel { .. }));
+    if of_the_timer(commit) != vec!["cancel".to_string()] || !cancelled {
+        broken.push(format!(
+            "{said} took a wait out of Waiting, and its commit holds {:?} of the timer and the seam heard {:?}",
+            of_the_timer(commit),
+            ran.heard
+        ));
+    }
+}
+
+/// Whether a run applied the timer's fire: a commit of the declared move that the kernel did not refuse.
+fn fired(ran: &Ran) -> bool {
+    ran.commits
+        .iter()
+        .any(|commit| commit.action.as_str() == FIRES && commit.refused.is_none())
+}
+
+fn check(broken: &mut Vec<String>) -> Result<(), Stopped> {
+    let app = loaded(WAITS).map_err(|why| Stopped(format!("the one loader refused the fixture: {why}")))?;
+
+    // A wait that stays waiting lapses once, its timer's due time untouched by a poke.
+    let mut stays = Actor::of(&app, "w1");
+    let opened = stays.ask("open")?;
+    let armed = arms_on_entry("open", &opened, "w1", broken);
+    leaves_it_alone("a poke while waiting", &stays.ask("poke")?, broken);
+    leaves_it_alone("a second poke while waiting", &stays.ask("poke")?, broken);
+    match &armed {
+        Some(set) => {
+            let lapsed = stays.deliver(set, 0)?;
+            if !fired(&lapsed) {
+                broken.push(format!("the timer's fire after {WAIT_MS} ms in Waiting left {:?}", lapsed.commits));
+            }
+            let again = stays.deliver(set, 5_000)?;
+            if fired(&again) || !again.commits.is_empty() {
+                broken.push(format!("a second delivery of one arming left {:?}: a fire applies once", again.commits));
+            }
+        }
+        None => broken.push("a wait that stayed waiting had no arming to deliver, so it never lapsed".to_string()),
+    }
+
+    // A wait that leaves before its time never lapses, even when the runtime delivers the old setting late.
+    let mut leaves = Actor::of(&app, "w2");
+    let opened = leaves.ask("open")?;
+    let first = arms_on_entry("open", &opened, "w2", broken);
+    cancels_on_leaving("a settle", &leaves.ask("settle")?, broken);
+    if let Some(set) = &first {
+        let late = leaves.deliver(set, 1_000)?;
+        if fired(&late) {
+            broken.push("a wait settled before its time lapsed when its first setting came late".to_string());
+        }
+    }
+    // Back into the status, the timer starts again from the move that re-enters it, and fires once from there.
+    let reopened = leaves.ask("reopen")?;
+    match arms_on_entry("reopen", &reopened, "w2", broken) {
+        Some(set) => {
+            if !fired(&leaves.deliver(&set, 0)?) {
+                broken.push("a reopened wait did not lapse once it had waited again".to_string());
+            }
+        }
+        None => broken.push("a reopened wait had no arming to deliver".to_string()),
+    }
+    refused_forms(broken);
+    Ok(())
+}
+
+/// The forms the loader refuses: a follow-on that arms or cancels a timer on a status, which only the step does, and a
+/// timer on a status that fires a move that can't start there.
+fn refused_forms(broken: &mut Vec<String>) {
+    let cancels = WAITS.replace(
+        "{ next: { ...t, status: Settled }, follow: [] }",
+        "{ next: { ...t, status: Settled }, follow: [CancelTimer(\"lapsing\")] }",
+    );
+    let elsewhere = WAITS.replace("fires: \"lapse\" }", "fires: \"reopen\" }");
+    for (said, text, refusal) in [
+        ("a settle that cancels the timer itself", cancels, "ArmsATimerOnAStatus"),
+        ("a timer on Waiting that fires reopen, which starts in Settled", elsewhere, "FiresFromAnotherStatus"),
+    ] {
+        if text == WAITS {
+            broken.push(format!("{said}: the fixture's text no longer holds what this changes"));
+            continue;
+        }
+        match loaded(&text) {
+            Err(why) if why.contains(refusal) => {}
+            Err(why) => broken.push(format!("{said} was refused, but as {why}, not {refusal}")),
+            Ok(_) => broken.push(format!("{said} was admitted")),
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let mut broken = Vec::new();
+    if let Err(Stopped(why)) = check(&mut broken) {
+        eprintln!("status-timers: {why}");
+        return ExitCode::from(2);
+    }
+    for line in &broken {
+        println!("status-timers: {line}");
+    }
+    if broken.is_empty() {
+        println!("status-timers: ok");
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}

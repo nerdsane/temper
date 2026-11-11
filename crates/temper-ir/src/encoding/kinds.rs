@@ -2394,18 +2394,21 @@ impl Canonical for TimerWhen {
     //@     match *self {
     //@         TimerWhen::Wait { after } => seq![0u8] + fields1(after),
     //@         TimerWhen::Cron { schedule, zone } => seq![1u8] + fields2(schedule, zone),
+    //@         TimerWhen::WhileIn { status, after } => seq![2u8] + fields2(status, after),
     //@     }
     //@ }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && match *self {
     //@         TimerWhen::Wait { after } => levels > 0 && after.is_value((levels - 1) as nat),
     //@         TimerWhen::Cron { schedule, zone } => levels > 1 && schedule.is_value((levels - 2) as nat) && zone.is_value((levels - 2) as nat),
+    //@         TimerWhen::WhileIn { status, after } => levels > 1 && status.is_value((levels - 2) as nat) && after.is_value((levels - 2) as nat),
     //@     }
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
     //@         (TimerWhen::Wait { after }, TimerWhen::Wait { after: after_b }) => after.same_as(&after_b),
     //@         (TimerWhen::Cron { schedule, zone }, TimerWhen::Cron { schedule: schedule_b, zone: zone_b }) => schedule.same_as(&schedule_b) && zone.same_as(&zone_b),
+    //@         (TimerWhen::WhileIn { status, after }, TimerWhen::WhileIn { status: status_b, after: after_b }) => status.same_as(&status_b) && after.same_as(&after_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2421,6 +2424,10 @@ impl Canonical for TimerWhen {
             TimerWhen::Cron { schedule, zone } => {
                 out.push(b'\x01');
                 write2(schedule, zone, out, below.child())?;
+            }
+            TimerWhen::WhileIn { status, after } => {
+                out.push(b'\x02');
+                write2(status, after, out, below.child())?;
             }
         }
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
@@ -2452,6 +2459,17 @@ impl Canonical for TimerWhen {
                     TimerWhen::Cron {
                         schedule: got_schedule,
                         zone: got_zone,
+                    },
+                    next,
+                ))
+            }
+            b'\x02' => {
+                let ((got_status, got_after), next) = read2::<Name, Expr>(input, n0, below.child())?;
+                //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((
+                    TimerWhen::WhileIn {
+                        status: got_status,
+                        after: got_after,
                     },
                     next,
                 ))

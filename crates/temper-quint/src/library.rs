@@ -34,6 +34,9 @@ pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 8
 //   pure val marks: List[Mark]                           what its fields and moves carry beyond their types
 //   pure val initial: { ... }                            literal values for a record that has none yet
 //   pure val timers: List[TimerDecl]                     the one timer kind; `WaitFromRecord` reads <timer>_wait(t: Row): Millis
+//   pure val status_timers: List[StatusTimer[Status]]    the same kind declared on a status, which no `follow` names: the
+//                                                        step arms it in the commit that moves a record into `while_in`
+//                                                        and cancels it in the one that moves it out
 //   pure val wire_names: List[WireName]                  a wire name where Quint or this library refuses the Quint name
 //   val <rule>: bool = rule(condition, sentence)         or rule_proved, leads_to, leads_to_by, over the generated tables,
 //                                                        or policy_rule, in the policy's own terms
@@ -296,6 +299,9 @@ module temper {
 
   type TimerWhen = WaitFor(Millis) | WaitFromRecord | CronAt({ schedule: str, zone: str })
   type TimerDecl = { name: str, fires: str, when: TimerWhen }
+  /// While a record is in `while_in`, `after` from the commit that moved it there, its move `fires` runs, with no input.
+  /// A move from that status back to itself leaves the timer as it is (S-WORK-01).
+  type StatusTimer[s] = { name: str, while_in: s, after: Millis, fires: str }
 
   // ---- Declarations of the app module
 

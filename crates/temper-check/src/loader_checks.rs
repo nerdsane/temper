@@ -190,6 +190,17 @@ pub enum Problem {
     /// A condition on what a value holds stands before no message to the record that variant's payload names, read by
     /// a match on that same value with that one arm, so no message if any is its own (S-IR-04, decision 146).
     HoldsBeforeNoMessage,
+    /// A timer is declared on a status of this child type, whose records share their parent's actor and its timers, and
+    /// whose status a parent's move may change (S-WORK-01).
+    StatusTimerOnAChild(Name),
+    /// A timer on a status fires this move, which can't start in that status, so its fire would always be refused.
+    FiresFromAnotherStatus(Name),
+    /// A follow-on arms or cancels this timer, which is declared on a status, so only the step arms and cancels it
+    /// (S-WORK-01, decision 191 (p) item 4).
+    ArmsATimerOnAStatus(Name),
+    /// A converter writes this, the status of a record type with a timer on a status: a conversion leaves nothing for
+    /// later, so a record it moved into or out of that status would keep the wrong timers (S-EVOLVE-03, S-WORK-01).
+    ConvertsATimedStatus(Name),
     /// A declaration nests past the limit.
     Limit(LimitReached),
 }
@@ -1328,6 +1339,12 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
                 return refuse(kind, &action.name, Problem::Undeclared(timer.clone()));
             };
             refuse_if(
+                is_on_a_status(app, timer),
+                kind,
+                &action.name,
+                Problem::ArmsATimerOnAStatus(timer.clone()),
+            )?;
+            refuse_if(
                 !app.same_group(&action.record, &declared.record),
                 kind,
                 &action.name,
@@ -1337,6 +1354,12 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
         }
         FollowOn::CancelTimer { timer } => {
             must_declare(app.timer(timer).is_some(), kind, &action.name, timer)?;
+            refuse_if(
+                is_on_a_status(app, timer),
+                kind,
+                &action.name,
+                Problem::ArmsATimerOnAStatus(timer.clone()),
+            )?;
         }
         FollowOn::OutsideCall { destination, paths, .. } => {
             check_destination_named(app, Kind::Action, &action.name, destination)?;
@@ -1621,7 +1644,65 @@ fn check_timer(app: &App, timer: &Timer) -> Result<(), LoaderRefusal> {
         }
         .check(after),
         TimerWhen::Cron { .. } => Ok(()),
+        TimerWhen::WhileIn { status, after } => {
+            check_status_timer(app, timer, fires, status)?;
+            Site {
+                this: Some(&timer.record),
+                tables: Tables::GroupOf(&timer.record),
+                context: true,
+                ..Site::new(app, kind, &timer.name)
+            }
+            .check(after)
+        }
     }
+}
+
+/// A timer on a status is one of a root record type's own statuses, and fires a move of that type that may start there
+/// and is given nothing, since the step that arms it has nothing to give (S-WORK-01).
+fn check_status_timer(app: &App, timer: &Timer, fires: &Action, status: &Name) -> Result<(), LoaderRefusal> {
+    let kind = Kind::Timer;
+    let Some(record) = app.record(&timer.record) else {
+        return refuse(kind, &timer.name, Problem::Undeclared(timer.record.clone()));
+    };
+    refuse_if(
+        record.parent.is_some(),
+        kind,
+        &timer.name,
+        Problem::StatusTimerOnAChild(timer.record.clone()),
+    )?;
+    let declared = record.statuses().is_some_and(|statuses| statuses.contains_key(status));
+    must_declare(declared, kind, &timer.name, status)?;
+    refuse_if(
+        fires.record != timer.record,
+        kind,
+        &timer.name,
+        Problem::ActionOfAnotherRecord(fires.name.clone()),
+    )?;
+    let starts_there = match &fires.sources {
+        Sources::Statuses(from) | Sources::Opening(from) => from.contains(status),
+        Sources::Absent => false,
+    };
+    refuse_if(
+        !starts_there,
+        kind,
+        &timer.name,
+        Problem::FiresFromAnotherStatus(fires.name.clone()),
+    )?;
+    for key in &fires.input.keys {
+        refuse_if(
+            matches!(key.source, InputSource::Caller) && key.ty.left_out_value().is_none(),
+            kind,
+            &timer.name,
+            Problem::FollowOnLeavesKeyOut(key.name.clone()),
+        )?;
+    }
+    Ok(())
+}
+
+/// Whether this timer is declared on a status, so that only the step arms and cancels it.
+fn is_on_a_status(app: &App, timer: &Name) -> bool {
+    app.timer(timer)
+        .is_some_and(|declared| matches!(declared.when, TimerWhen::WhileIn { .. }))
 }
 
 // ---- Message to another app ----
@@ -1956,8 +2037,17 @@ fn check_converter(app: &App, converter: &Converter) -> Result<(), LoaderRefusal
         reads_old_version: true,
         ..Site::new(app, kind, &converter.record)
     };
+    let timed = app.timers.iter().any(|timer| {
+        timer.record == converter.record && matches!(timer.when, TimerWhen::WhileIn { .. })
+    });
     for (field, value) in &converter.fields {
         must_declare(record.field(field).is_some(), kind, &converter.record, field)?;
+        refuse_if(
+            timed && *field == record.status,
+            kind,
+            &converter.record,
+            Problem::ConvertsATimedStatus(field.clone()),
+        )?;
         site.check(value)?;
     }
     Ok(())

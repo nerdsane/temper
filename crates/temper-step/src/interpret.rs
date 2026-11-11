@@ -1527,13 +1527,13 @@ fn cron_next<S: ValueSide>(side: &mut S, timer: &Timer, after: &S::Term) -> Step
         final(side).answers() == old(side).answers(),
         made matches Ok(value) ==> match timer.when {
             TimerWhen::Cron { schedule, zone } => old(side).answers()(Asked::CronNext(schedule@, zone@, *after)) == Some(value),
-            TimerWhen::Wait { .. } => false,
+            TimerWhen::Wait { .. } | TimerWhen::WhileIn { .. } => false,
         },
 @*/
 {
     match &timer.when {
         TimerWhen::Cron { schedule, zone } => side.cron_next(schedule, zone, after),
-        TimerWhen::Wait { .. } => Err(StepError::NotDeclared(timer.name.clone())),
+        TimerWhen::Wait { .. } | TimerWhen::WhileIn { .. } => Err(StepError::NotDeclared(timer.name.clone())),
     }
 }
 
@@ -2101,7 +2101,8 @@ spec fn effects_left<S: ValueSide>(
     }
 }
 
-/// When a timer armed by this move comes due, from the commit's time: its wait is read on what the move leaves.
+/// When a timer armed by this move comes due, from the commit's time: its wait, a status's included, is read on what
+/// the move leaves.
 pub closed spec fn timer_due_means<S: ValueSide>(
     answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
     app: App,
@@ -2113,33 +2114,48 @@ pub closed spec fn timer_due_means<S: ValueSide>(
 ) -> Option<S::Term> {
     match answers(Asked::Now) {
         Some(now) => match timer.when {
-            TimerWhen::Wait { after } => {
-                let own = if timer.record@ == action.record@ {
-                    match table_in(next, action.record) {
-                        Some(table) => match answers(Asked::Get(table, id)) {
-                            Some(own) => Some(Some(own)),
-                            None => None,
-                        },
-                        None => None,
-                    }
-                } else {
-                    Some(None)
-                };
-                match own {
-                    Some(own) => {
-                        let frame = match own {
-                            Some(row) => reading_own(frame_over(&app, &next), &row, &id),
-                            None => frame_over(&app, &next),
-                        };
-                        match means::<S>(answers, after, frame, levels) {
-                            Some(after) => answers(Asked::TimePlus(now, after)),
-                            None => None,
-                        }
-                    },
-                    None => None,
-                }
-            },
+            TimerWhen::Wait { after } => wait_due_means::<S>(answers, app, action, timer, id, next, levels, now, after),
+            TimerWhen::WhileIn { after, .. } => wait_due_means::<S>(answers, app, action, timer, id, next, levels, now, after),
             TimerWhen::Cron { schedule, zone } => answers(Asked::CronNext(schedule@, zone@, now)),
+        },
+        None => None,
+    }
+}
+
+/// When a wait armed by this move comes due: this long from the commit's time, read on what the move leaves, its own
+/// record included when the timer is of the move's own type.
+pub closed spec fn wait_due_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    action: Action,
+    timer: Timer,
+    id: S::Term,
+    next: Tables<S::Term>,
+    levels: nat,
+    now: S::Term,
+    after: Expr,
+) -> Option<S::Term> {
+    let own = if timer.record@ == action.record@ {
+        match table_in(next, action.record) {
+            Some(table) => match answers(Asked::Get(table, id)) {
+                Some(own) => Some(Some(own)),
+                None => None,
+            },
+            None => None,
+        }
+    } else {
+        Some(None)
+    };
+    match own {
+        Some(own) => {
+            let frame = match own {
+                Some(row) => reading_own(frame_over(&app, &next), &row, &id),
+                None => frame_over(&app, &next),
+            };
+            match means::<S>(answers, after, frame, levels) {
+                Some(after) => answers(Asked::TimePlus(now, after)),
+                None => None,
+            }
         },
         None => None,
     }
@@ -3422,7 +3438,8 @@ fn timer_due<S: ValueSide>(
 {
     let now = side.now()?;
     match &timer.when {
-        TimerWhen::Wait { after } => {
+        // A status's wait is read as a delay's, on what the move that enters the status leaves.
+        TimerWhen::Wait { after } | TimerWhen::WhileIn { after, .. } => {
             let own = if timer.record.same(&action.record) {
                 Some(side.get(table_of(next, &action.record)?, id)?)
             } else {
