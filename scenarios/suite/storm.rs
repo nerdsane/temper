@@ -100,11 +100,11 @@ impl Swarm {
                     },
                 }
             })
-            .collect();
+            .collect::<Vec<Tenant>>();
         let kinds = KINDS
             .iter()
             .map(|(kind, weight)| (*kind, weight.saturating_mul(SCALES[draw.choose(SCALES.len())])))
-            .collect::<Vec<Tenant>>();
+            .collect();
         if let Some(first) = tenants.first_mut()
             && draw.choose(RUN_SCOPE_ONE_IN) == 0
         {
