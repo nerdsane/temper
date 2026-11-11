@@ -14,8 +14,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
 
-use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, Serving, WrittenRecord};
+use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, MoveWatch, Serving, WrittenRecord};
 use temper_kernel::effects::WAKE_TIMER;
 use temper_kernel::log::log_key;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
@@ -23,6 +24,7 @@ use under_the_door::under_the_door;
 
 use temper_check::loader::{BundleFile, LoadRefusal, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
+use temper_check::one_meaning::{Disagreement, compare_message_move, compare_move};
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::RuleForm;
@@ -437,13 +439,18 @@ fn the_sender(table: &TransitionTable, notes: &ActorRecords, answered: &mut BTre
 /// What the entry's commit left when its first move came as a make through the kernel's own path, each machine the real
 /// one under the real door: a note's commit, as its log holds it, wrote note n7 and left the make of entry n1; the note's
 /// wake-up sends the make's copy; the entry's machine receives it. The sender is of another type than its receiver, so
-/// a kernel that named the receiver's type, or the receiver, as the sender is seen here.
+/// a kernel that named the receiver's type, or the receiver, as the sender is seen here. S-VERIFY-05's watch hears the
+/// entry's machine, as the simulator's does, so a watch that can't read a move a message caused as it was decided is seen
+/// here too.
 fn the_sender_delivered(table: &TransitionTable) -> Result<Vec<Planned<Value>>, String> {
     let serving = Serving {
         bundle: "sender".to_string(),
         control_position: 0,
     };
-    let (mut entry, mut note) = (under_the_door(table.clone(), serving.clone()), under_the_door(table.clone(), serving.clone()));
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let watch = BothReadings { as_written: table.clone(), heard: Arc::clone(&heard) };
+    let entry = under_the_door(table.clone(), serving.clone()).heard_by(Box::new(watch));
+    let (mut entry, mut note) = (entry, under_the_door(table.clone(), serving.clone()));
     let principal = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
     let made = Planned::Make {
         action: name("log"),
@@ -498,10 +505,37 @@ fn the_sender_delivered(table: &TransitionTable) -> Result<Vec<Planned<Value>>, 
     let mut entries = Rows::default();
     entry.handle(copy, &mut entries).map_err(|why| why.0)?;
     let logged = entries.commit_at(0).map_err(|why| why.0)?;
+    let compared = heard.lock().map_err(|_| "the watch's tally was poisoned".to_string())?.clone();
+    if compared.is_empty() || compared.iter().any(Result::is_err) {
+        return Err(format!(
+            "S-VERIFY-05's watch on the entry's machine compared the step over solver terms with the step over values on \
+             the move the message caused, and heard {compared:?}: each must agree"
+        ));
+    }
     match logged.refused {
         None if logged.cause == CommitCause::Move(Cause::Message) => Ok(logged.follow_ons),
         None => Err(format!("the entry's commit came of {:?}", logged.cause)),
         Some(reason) => Err(format!("the entry's move was refused: {reason:?}")),
+    }
+}
+
+/// S-VERIFY-05's invariant on a machine, as the simulator's is: each move its one step decides is read again as the
+/// spec is written, over solver terms, and held to what the step over values did.
+#[derive(Debug)]
+struct BothReadings {
+    as_written: TransitionTable,
+    heard: Arc<Mutex<Vec<Result<(), Disagreement>>>>,
+}
+
+impl MoveWatch for BothReadings {
+    fn decided(&mut self, before: &ActorRecords, (one, sender): (&Move, Option<&Value>), outcome: &StepOutcome) {
+        let compared = match sender {
+            Some(sender) => compare_message_move(&self.as_written, before, (one, sender), outcome),
+            None => compare_move(&self.as_written, before, one, outcome),
+        };
+        if let Ok(mut heard) = self.heard.lock() {
+            heard.push(compared);
+        }
     }
 }
 
