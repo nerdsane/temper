@@ -19,6 +19,7 @@ use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
+use temper_ir::limits::WAKE_SCAN_EVERY;
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::commit::{
@@ -40,9 +41,9 @@ const PAST_ANY_DEADLINE_MS: i128 = 253_402_300_800_000;
 pub const IDLE_MS: u64 = 5_000;
 /// Past the longest lease a seed can draw.
 pub const PAST_ANY_LEASE_MS: u64 = 25_000;
-/// Long past any due time here, through many scans and their backoff, with nothing asking.
-pub const WATCHED_MS: u64 = 20 * MINUTE_MS;
-pub const MINUTE_MS: u64 = 60_000;
+/// Long past any due time here, through many scans and their backoff, with nothing asking: twenty of the elected
+/// scanner's periods (`WAKE_SCAN_EVERY`, which a run's nodes scan by).
+pub const WATCHED_MS: u64 = 20 * WAKE_SCAN_EVERY.value().0;
 pub const NODES: [u64; 3] = [1, 2, 3];
 /// How many times a scenario asks to see a log, once the faults have ended.
 const LOOKS: usize = 5;
@@ -110,7 +111,8 @@ fn timer(called: &str, after: Expr, fires: &str) -> Timer {
     }
 }
 
-/// How long `beyond` waits: longer than the host will take while the ticket is doomed, and a minute once it is mended.
+/// How long `beyond` waits: longer than the host will take while the ticket is doomed, and, as this app declares it, a
+/// minute once it is mended.
 fn until_beyond() -> Expr {
     let its_status = Expr::Field {
         of: Box::new(Expr::This),
@@ -124,7 +126,7 @@ fn until_beyond() -> Expr {
             Box::new(status("Doomed")),
         )),
         then: Box::new(millis(PAST_ANY_DEADLINE_MS)),
-        otherwise: Box::new(millis(i128::from(MINUTE_MS))),
+        otherwise: Box::new(millis(60_000)),
     }
 }
 

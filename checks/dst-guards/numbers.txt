@@ -824,13 +824,12 @@ scenarios/kernel/timers/lost_nodes_timers_fire_with_nothing_asking.rs LOST 1 | b
 scenarios/kernel/timers/tickets.rs EXPIRY_MS 30_000 | base
 scenarios/kernel/timers/tickets.rs IDLE_MS 5_000 | base
 scenarios/kernel/timers/tickets.rs LOOKS 5 | base
-scenarios/kernel/timers/tickets.rs MINUTE_MS 60_000 | base
 scenarios/kernel/timers/tickets.rs NODES [1,2,3] | base
 scenarios/kernel/timers/tickets.rs PAST_ANY_DEADLINE_MS 253_402_300_800_000 | base
 scenarios/kernel/timers/tickets.rs PAST_ANY_LEASE_MS 25_000 | base
 scenarios/kernel/timers/tickets.rs REMINDER_MS 12_000 | base
 scenarios/kernel/timers/tickets.rs SETTLING_RUNS 5 | base
-scenarios/kernel/timers/tickets.rs WATCHED_MS 20*MINUTE_MS | base
+scenarios/kernel/timers/tickets.rs WATCHED_MS 20*WAKE_SCAN_EVERY.value().0 | decision 187; twenty of the scanner's periods, which is what 20*MINUTE_MS meant, read from production
 scenarios/kernel/timers/timer_fires_on_an_unloaded_actor.rs TICKETS sha256:def71e025daed2b5 | base
 scenarios/kernel/timers/timer_fires_on_an_unloaded_actor.rs run.faults vec![] | base
 scenarios/kernel/timers/timer_out_of_retries_ends_in_a_journaled_give_up.rs JOURNALED_WITHIN_MINUTES 15 | decision 183; history row restored by stream D (r3): the give-up journaled within its stated time
@@ -856,7 +855,7 @@ scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs RECEIPTS 160 | base
 scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs ROUNDS 48 | base
 scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs SLOTS 8 | base
 scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs STEPS 24_000 | base
-scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs WATCHED_MS 20*MINUTE_MS | base
+scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs WATCHED_MS 20*WAKE_SCAN_EVERY.value().0 | decision 187; twenty of the scanner's periods, which is what 20*MINUTE_MS meant, read from production
 scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs WORK_BETWEEN_FAULTS 7 | base
 scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs load.steps STEPS | base
 scenarios/kernel/typed-status/a_status_stays_typed_under_faults.rs WORKLOAD 40 | base
