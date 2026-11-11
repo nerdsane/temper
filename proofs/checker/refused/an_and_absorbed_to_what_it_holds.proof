@@ -1,7 +1,0 @@
-; `absorb`: an `and` holding `false` is `false`, and not one of its other items.
-(proves @this)
-(assume @either (or p q))
-(step @e absorb () ((= (and false (or p q)) (or p q))))
-(step @s symm (@e) ())
-(step @left eq_resolve (@either @s) ())
-(step @gone and_elim (@left) (0))

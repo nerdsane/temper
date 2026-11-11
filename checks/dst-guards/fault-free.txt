@@ -20,7 +20,6 @@ scenarios/auth/caller-identity/world.rs faults_over drive 1 | owed | on main at 
 scenarios/auth/caller-identity/world.rs faults_over quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/auth/caller-identity/world.rs holder_dies drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/auth/caller-identity/world.rs holder_dies pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/door/declared-destinations/world.rs commit quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/host/conformance/all_or_nothing.rs scripted drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/host/conformance/all_or_nothing.rs scripted pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/host/conformance/answered_writes_are_in_every_later_restore.rs last_look drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
@@ -368,8 +367,6 @@ scenarios/kernel/timers/timer_fires_on_an_unloaded_actor.rs script pass 2 | owed
 scenarios/kernel/typed-status/a_failure_stays_typed_in_its_actor_or_app.rs every_node_down_while drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/typed-status/a_failure_stays_typed_in_its_actor_or_app.rs every_node_down_while pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/typed-status/a_status_stays_typed_under_faults.rs script quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/kernel/typed-status/world.rs ask_now drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/kernel/typed-status/world.rs ask_now pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/typed-status/world.rs loads drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/typed-status/world.rs time_passes pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/unique-key-claims/a_claim_is_released_only_once_its_move_cannot_commit.rs script pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep

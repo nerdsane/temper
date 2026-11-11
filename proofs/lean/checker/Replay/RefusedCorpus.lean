@@ -546,6 +546,35 @@ example : firstRefused signature [] facts {} commands = some 2 := by
 
 end AChainThatDoesNotJoin
 
+namespace ADistinctGivenEqualItems
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app (.symbol "b") [])
+def t4 : Term := (.app (.symbol "a") [])
+def t5 : Term := (.app .eq [t3, t4])
+def t6 : Term := (.app .distinct [t4, t3])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .suppose t5,
+  .step .cong [0] [t6] none]
+
+/-- Rust: refused at command 2, ArgumentsDoNotFit. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 1 := by
+  decide +kernel
+
+end ADistinctGivenEqualItems
+
 namespace AScopeProcessWithNothingToProcess
 
 def signature : Signature where
@@ -1254,7 +1283,7 @@ example : firstRefused signature [] facts {} commands = some 0 := by
 
 end AnAndNormalisedToWhatItDoesNotHold
 
-namespace AnAndAbsorbedWithNoFalseInIt
+namespace AnAndHoldingNoFalseNormalisedToFalse
 
 def signature : Signature where
   sorts := []
@@ -1271,17 +1300,19 @@ def t4 : Term := (.app .eq [t3, .false_])
 def facts : List Term := [t2]
 def commands : List Command := [
   .assume t2,
-  .step .andIntro [0, 0] [] none,
-  .step .absorb [] [t4] none,
-  .step .eqResolve [1, 2] [] (some .false_)]
+  .step .cnfAndNeg [] [t3] none,
+  .step .resolution [1, 0] [.false_, t2] none,
+  .step .resolution [2, 0] [.false_, t2] (some t3),
+  .step .aciNorm [] [t4] none,
+  .step .eqResolve [3, 4] [] (some .false_)]
 
-/-- Rust: refused at command 3, SideConditionFails. -/
+/-- Rust: refused at command 5, SideConditionFails. -/
 example : accepts signature [] facts commands = false := by decide +kernel
 
-example : firstRefused signature [] facts {} commands = some 2 := by
+example : firstRefused signature [] facts {} commands = some 4 := by
   decide +kernel
 
-end AnAndAbsorbedWithNoFalseInIt
+end AnAndHoldingNoFalseNormalisedToFalse
 
 namespace AnOrNormalisedToAnAndItDoesNotHold
 
@@ -1374,7 +1405,7 @@ example : firstRefused signature [] facts {} commands = some 2 := by
 
 end AThirdRelationFromOneDeniedTwice
 
-namespace AnOrAbsorbedToFalse
+namespace AnOrNormalisedToFalse
 
 def signature : Signature where
   sorts := []
@@ -1390,7 +1421,7 @@ def t3 : Term := (.app .eq [t2, .false_])
 def facts : List Term := [t2]
 def commands : List Command := [
   .assume t2,
-  .step .absorb [] [t3] none,
+  .step .aciNorm [] [t3] none,
   .step .eqResolve [0, 1] [] (some .false_)]
 
 /-- Rust: refused at command 2, SideConditionFails. -/
@@ -1399,9 +1430,9 @@ example : accepts signature [] facts commands = false := by decide +kernel
 example : firstRefused signature [] facts {} commands = some 1 := by
   decide +kernel
 
-end AnOrAbsorbedToFalse
+end AnOrNormalisedToFalse
 
-namespace AnAndAbsorbedToWhatItHolds
+namespace AnAndHoldingFalseNormalisedToAnotherItem
 
 def signature : Signature where
   sorts := []
@@ -1418,10 +1449,9 @@ def t4 : Term := (.app .eq [t3, t2])
 def facts : List Term := [t2]
 def commands : List Command := [
   .assume t2,
-  .step .absorb [] [t4] none,
+  .step .aciNorm [] [t4] none,
   .step .symm [1] [] none,
-  .step .eqResolve [0, 2] [] none,
-  .step .andElim [3] [(.int (0))] none]
+  .step .eqResolve [0, 2] [] none]
 
 /-- Rust: refused at command 2, SideConditionFails. -/
 example : accepts signature [] facts commands = false := by decide +kernel
@@ -1429,36 +1459,9 @@ example : accepts signature [] facts commands = false := by decide +kernel
 example : firstRefused signature [] facts {} commands = some 1 := by
   decide +kernel
 
-end AnAndAbsorbedToWhatItHolds
+end AnAndHoldingFalseNormalisedToAnotherItem
 
-namespace AChainTakingFromALiteralThatIsNoList
-
-def signature : Signature where
-  sorts := []
-  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
-  datatypes := []
-
-def unreadable : Term := .app .list []
-
-def t0 : Term := (.app (.symbol "p") [])
-def t1 : Term := (.app (.symbol "q") [])
-def t2 : Term := (.app .or [t0, t1])
-def t3 : Term := (.app .not [t0])
-def facts : List Term := [t2]
-def commands : List Command := [
-  .suppose t1,
-  .suppose t3,
-  .step .chainResolution [0, 1] [(.list [.true_]), (.list [t0])] none]
-
-/-- Rust: refused at command 3, PremisesDoNotFit. -/
-example : accepts signature [] facts commands = false := by decide +kernel
-
-example : firstRefused signature [] facts {} commands = some 2 := by
-  decide +kernel
-
-end AChainTakingFromALiteralThatIsNoList
-
-namespace AChainOfNoPivots
+namespace AResolutionOfOneClause
 
 def signature : Signature where
   sorts := []
@@ -1473,17 +1476,17 @@ def t2 : Term := (.app .or [t0, t1])
 def facts : List Term := [t2]
 def commands : List Command := [
   .suppose t2,
-  .step .chainResolution [0] [(.list []), (.list [])] none]
+  .step .resolution [0] [.true_, t0] none]
 
-/-- Rust: refused at command 2, ArgumentsDoNotFit. -/
+/-- Rust: refused at command 2, PremisesDoNotFit. -/
 example : accepts signature [] facts commands = false := by decide +kernel
 
 example : firstRefused signature [] facts {} commands = some 1 := by
   decide +kernel
 
-end AChainOfNoPivots
+end AResolutionOfOneClause
 
-namespace AChainWithAPivotTooFew
+namespace AnAndItemAfterWhatIsNoAnd
 
 def signature : Signature where
   sorts := []
@@ -1495,24 +1498,45 @@ def unreadable : Term := .app .list []
 def t0 : Term := (.app (.symbol "p") [])
 def t1 : Term := (.app (.symbol "q") [])
 def t2 : Term := (.app .or [t0, t1])
-def t3 : Term := (.app .not [t0])
-def t4 : Term := (.app .not [t1])
+def t3 : Term := (.app .or [t0])
 def facts : List Term := [t2]
 def commands : List Command := [
-  .suppose t2,
-  .suppose t3,
-  .suppose t4,
-  .step .chainResolution [0, 1, 2] [(.list [.true_]), (.list [t0])] none]
+  .step .cnfAndPos [] [t3, t1, .true_] none]
 
-/-- Rust: refused at command 4, ArgumentsDoNotFit. -/
+/-- Rust: refused at command 1, ArgumentsDoNotFit. -/
 example : accepts signature [] facts commands = false := by decide +kernel
 
-example : firstRefused signature [] facts {} commands = some 3 := by
+example : firstRefused signature [] facts {} commands = some 0 := by
   decide +kernel
 
-end AChainWithAPivotTooFew
+end AnAndItemAfterWhatIsNoAnd
 
-namespace AChainReadWithTheOtherPolarity
+namespace AnOrItemAfterWhatIsNoOr
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app .and [t1])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .step .cnfOrNeg [] [.false_, t0, t3] none]
+
+/-- Rust: refused at command 1, ArgumentsDoNotFit. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 0 := by
+  decide +kernel
+
+end AnOrItemAfterWhatIsNoOr
+
+namespace AResolutionReadWithTheOtherPolarity
 
 def signature : Signature where
   sorts := []
@@ -1534,7 +1558,7 @@ def facts : List Term := [t2]
 def commands : List Command := [
   .suppose t2,
   .suppose t7,
-  .step .chainResolution [0, 1] [(.list [.false_]), (.list [t0])] (some t8)]
+  .step .resolution [0, 1] [.false_, t0] (some t8)]
 
 /-- Rust: refused at command 3, ConclusionDiffers. -/
 example : accepts signature [] facts commands = false := by decide +kernel
@@ -1542,9 +1566,9 @@ example : accepts signature [] facts commands = false := by decide +kernel
 example : firstRefused signature [] facts {} commands = some 2 := by
   decide +kernel
 
-end AChainReadWithTheOtherPolarity
+end AResolutionReadWithTheOtherPolarity
 
-namespace AChainStatingLessThanItLeaves
+namespace AResolutionStatingLessThanItLeaves
 
 def signature : Signature where
   sorts := []
@@ -1565,7 +1589,7 @@ def facts : List Term := [t2]
 def commands : List Command := [
   .suppose t2,
   .suppose t7,
-  .step .chainResolution [0, 1] [(.list [.true_]), (.list [t0])] (some t1)]
+  .step .resolution [0, 1] [.true_, t0] (some t1)]
 
 /-- Rust: refused at command 3, ConclusionDiffers. -/
 example : accepts signature [] facts commands = false := by decide +kernel
@@ -1573,7 +1597,7 @@ example : accepts signature [] facts commands = false := by decide +kernel
 example : firstRefused signature [] facts {} commands = some 2 := by
   decide +kernel
 
-end AChainStatingLessThanItLeaves
+end AResolutionStatingLessThanItLeaves
 
 namespace AnOrCalledTrueWithNoNegationInIt
 

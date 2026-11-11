@@ -7,10 +7,12 @@
 //! and that commits, and the actor's log must hold it, cause and all. Nothing here stands in for any of it:
 //! the only fakes are the simulator's own, at the I/O boundary.
 //!
-//! A seed's faults can keep a move from being answered, and how long an actor can stay away is not what
-//! S-DOOR-08 promises, so a move that goes unanswered ends only that move's part. Every run must get at
-//! least one refusal into a log, so a next move that never works fails on every seed.
+//! A move goes to its actor as the scenarios' one client asks (decision 164 (h)), with the seed's faults going on
+//! while it waits. A seed's faults can keep a move from being answered, and how long an actor can stay away is not
+//! what S-DOOR-08 promises, so a move that goes unanswered ends only that move's part. Every run must get at least one
+//! refusal into a log, so a next move that never works fails on every seed.
 use crate::Ending;
+use crate::client::{self, Ask, Asks, Way};
 use crate::workload::folded;
 use core::net::{IpAddr, Ipv4Addr};
 use std::collections::BTreeSet;
@@ -32,7 +34,7 @@ use temper_kernel::commit::{
 };
 use temper_kernel::log::LOG_PREFIX;
 use temper_sim::outside::{Heard, Outside};
-use temper_sim::{Event, Failure, Options, Request, Scenario, Schedule, Sim, World};
+use temper_sim::{Event, Failure, Options, Scenario, Schedule, Sim, World};
 use temper_step::TransitionTable;
 
 pub const API_HOST: &str = "api.declared.example";
@@ -75,11 +77,6 @@ const ASKED: &str = "Asked";
 const REFUSED: &str = "Refused";
 const ASK: &str = "ask";
 const CALL_REFUSED: &str = "call_refused";
-/// How long one wait for a move's answer goes before it asks again.
-const STEPS_PER_WAIT: usize = 300;
-/// How many waits a move gets. Half of them go by under the faults, and if the run has not yet got a
-/// refusal into a log, the faults then end, so that every run gets to test what it is for.
-const WAITS: usize = 12;
 /// How many times a refusal's next move is sent again, to read a log that had no holder to read it from
 /// when the move was answered: a holder can stop or hand its actor on right after it answers.
 const READS: usize = 4;
@@ -256,13 +253,12 @@ pub fn paths() -> OutcomePaths {
     }
 }
 
-/// The checks that run on every transition, and how a scenario's next move reaches the schedule.
+/// The checks that run on every transition, and the log a move's holder had when it was answered.
 pub struct Checks {
     outside: Outside,
     allowed: BTreeSet<IpAddr>,
-    asking: Option<Request>,
+    /// The move a scenario is asking, whose answer's log is read.
     waiting_for: Option<Vec<u8>>,
-    answer: Option<Vec<u8>>,
     /// The actor's log as its holder had it when the move was answered.
     answered_log: Vec<Row>,
 }
@@ -287,13 +283,9 @@ impl Checks {
     }
 }
 impl Scenario for Checks {
-    fn next_request(&mut self, _rng: &mut Schedule) -> Option<Request> {
-        self.asking.take()
-    }
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         match event {
-            Event::Answered { actor, body, reply, .. } if self.waiting_for.as_ref() == Some(body) => {
-                self.answer = Some(reply.clone());
+            Event::Answered { actor, body, .. } if self.waiting_for.as_ref() == Some(body) => {
                 self.answered_log.clear();
                 for node in world.nodes() {
                     if node.ready(actor)
@@ -304,12 +296,6 @@ impl Scenario for Checks {
                     }
                 }
             }
-            Event::NotAnswered { actor, body, .. } if self.waiting_for.as_ref() == Some(body) => {
-                self.asking = Some(Request {
-                    actor: actor.clone(),
-                    body: body.clone(),
-                });
-            }
             _ => {}
         }
         Ok(())
@@ -318,9 +304,6 @@ impl Scenario for Checks {
         // The far sides keep the run's time, as the outside work's world does, so a step that waits waits on it.
         self.outside.tell_time(world.elapsed_ms());
         self.nothing_else_was_reached()
-    }
-    fn done(&self, _world: &World<'_>) -> bool {
-        self.answer.is_some()
     }
 }
 
@@ -456,16 +439,10 @@ impl Run {
         let mut checks = Checks {
             outside: outside.clone(),
             allowed: [API_ADDRESS, SECURE_ADDRESS, BARE_ADDRESS].into(),
-            asking: None,
             waiting_for: None,
-            answer: None,
             answered_log: vec![],
         };
-        let options = Options {
-            steps: STEPS_PER_WAIT,
-            ..Options::default()
-        };
-        let sim = match Sim::<Calls>::start(seed, options, &mut checks) {
+        let sim = match Sim::<Calls>::start(seed, Options::default(), &mut checks) {
             Ok(sim) => sim,
             Err(failure) => panic!("seed {seed} did not boot: {}", failure.message),
         };
@@ -487,31 +464,26 @@ impl Run {
         self.checks.allowed.insert(address);
     }
 
-    /// One move on its record's actor, under the seed's schedule, sent again until it is answered, if it
-    /// is.
+    /// One move on its record's actor, as the scenarios' one client asks it, the seed's faults going on: its answer,
+    /// if it is answered.
     fn commit(&mut self, actor: &str, request: &MoveRequest) -> Going<Option<MoveReply>> {
         let body = request.to_bytes().map_err(|why| Stop::Said(why.0))?;
         self.checks.waiting_for = Some(body.clone());
-        self.checks.answer = None;
-        for wait in 0..WAITS {
-            if wait == WAITS / 2 && self.in_a_log == 0 {
-                self.sim.quiet(&mut self.checks)?;
-            }
-            self.checks.asking.get_or_insert_with(|| Request {
-                actor: actor.to_owned(),
-                body: body.clone(),
-            });
-            self.sim.run(&mut self.checks)?;
-            if let Some(reply) = self.checks.answer.take() {
-                self.checks.asking = None;
-                self.checks.waiting_for = None;
-                let reply = MoveReply::from_bytes(&reply).map_err(|why| Stop::Said(why.0))?;
-                return Ok(Some(reply));
-            }
-        }
-        self.checks.asking = None;
+        let ask = Ask {
+            way: Way::Shell,
+            is: Asks::of(&body),
+            actor,
+            body: &body,
+        };
+        let asked = client::ask(&mut self.sim, &mut self.checks, ask);
         self.checks.waiting_for = None;
-        Ok(None)
+        match asked?.ended {
+            Some(Event::Answered { reply, .. }) => {
+                let reply = MoveReply::from_bytes(&reply).map_err(|why| Stop::Said(why.0))?;
+                Ok(Some(reply))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// A move that asks for a call makes a record of it, if it is answered.

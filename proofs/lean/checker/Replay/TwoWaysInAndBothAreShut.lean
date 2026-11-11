@@ -21,6 +21,10 @@ def t3 : Term := (.app .eq [t1, t2])
 def t4 : Term := (.app .or [t0, t3])
 def t5 : Term := (.app .not [t0])
 def t6 : Term := (.app .not [t3])
+def t7 : Term := (.app .not [t4])
+def t8 : Term := (.app .or [t4, t7])
+def t9 : Term := (.app .or [t7, t0, t3])
+def t10 : Term := (.app .eq [t8, t9])
 def facts : List Term := [t4, t5, t6]
 def commands : List Command := [
   .read t3,
@@ -28,9 +32,11 @@ def commands : List Command := [
   .assume t4,
   .assume t5,
   .assume t6,
-  .step .cnfOrPos [] [t4] none,
-  .step .chainResolution [5, 3, 4] [(.list [.true_, .true_]), (.list [t0, t3])] none,
-  .step .contra [2, 6] [] (some .false_)]
+  .step .split [] [t4] none,
+  .step .aciNorm [] [t10] none,
+  .step .eqResolve [5, 6] [] none,
+  .step .chainMResolution [7, 3, 4] [t7, (.list [.true_, .true_]), (.list [t0, t3])] none,
+  .step .contra [2, 8] [] (some .false_)]
 
 /-- Both checkers accept this proof. -/
 theorem accepted : accepts signature [] facts commands = true := by
