@@ -199,9 +199,6 @@ impl FollowsGrants for LearnedGrants {
     }
 }
 
-/// A row of an actor's database, its key and its value.
-pub type Row = (Vec<u8>, Vec<u8>);
-
 /// The name a scenario knows a runtime's actor by.
 fn scenario_name(actor: &str) -> String {
     actor.strip_prefix(RUN_APP).unwrap_or(actor).replace(APP_MARK, "/")
@@ -3039,7 +3036,7 @@ impl<M: MakesMachine> Sim<M> {
     ///
     /// # Errors
     /// What the replay says of files it can't rebuild or an image it can't read.
-    pub fn rebuilt_rows(&self, actor: &str) -> Result<Option<Vec<Row>>, String> {
+    pub fn rebuilt_rows(&self, actor: &str) -> Rows {
         let prefix = Self::bucket_prefix(actor);
         temperd_dst::replay::restorable_rows(prefix.trim_end_matches('/'), self.cluster.stored_objects(&prefix))
     }
