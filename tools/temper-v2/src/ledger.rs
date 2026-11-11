@@ -524,6 +524,8 @@ pub fn check_cmd() -> Result<bool> {
     broken.extend(broken_suite);
     let (plant_cases, broken_plants) = plant::judged_cases();
     broken.extend(broken_plants);
+    let (invariant_cases, broken_invariants) = dst::invariant_cases();
+    broken.extend(broken_invariants);
 
     for line in &broken {
         println!("ledger-check: {line}");
@@ -531,7 +533,8 @@ pub fn check_cmd() -> Result<bool> {
     if broken.is_empty() {
         println!(
             "ledger-check: ok ({} IDs, {} covers lines, {} cases of the rules of red, {sample_cases} of a sample, \
-             {suite_cases} of the suite's invariants, {plant_cases} of the plant runner's)",
+             {suite_cases} of the suite's invariants, {plant_cases} of the plant runner's, {invariant_cases} of dst's \
+             list of invariants)",
             ids.len(),
             decls.len(),
             red_cases.ran
