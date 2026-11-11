@@ -124,20 +124,25 @@ The counts are those before: F1's ghost adds no state. `races`: 20 races, each a
 
 Plant round 3's thirteen plants, rerun by its own harness: each caught where it was, and its two misses now caught: `approver-called-about-an-ask-on-its-way` by `each_approver_answer_answers_the_ask_it_was_sent` (7) at both TAILS_LOST=1 sizes, and `a-read-serves-the-nodes-own-copy` by `a_node_holding_its_lease_can_catch_up` (2) at `lost-tail`, `adoption` and `lease`. `the-barrier-asks-only-the-first-node` still holds at `lost-tail`, which has one node. This model's own 25 plants (`plants.py`, `a-lost-change-stays-in-the-doors-view` re-anchored past F1's ghost): each as the table above records, `the-approver-is-never-called` still not caught, rightly. Round 3's two readings that fail with no plant, F3 and F4, still fail here: the model allows both until Sesh decides the held change.
 
-## The agent acting for an owner (Sesh, decision 164 (d), 10 November)
+## The agent acting for an owner (Sesh, decision 164 (d), 10 and 11 November)
 
-The door, as `../grants`'s, gives the agent acting for the first owner that owner's powers while they own the app (`Who::holds_the_grants_of`); `each_change_of_owners_was_a_current_owners` and `no_one_gave_what_they_may_not_give` count its move as the owner's (`by_an_owner`); G-3 to G-5's `an_owners_move` is `by_an_owner` or the first owner's timer, as it was. Run on workspace-temper-v2-7 through `ws-run`, 10 November 2026, at `ea8fc5af0`, and the plants at `d1bebf68f` (the same model source). Every search ran to its end.
+The door, as `../grants`'s, gives the agent acting for the first owner that owner's powers while they own the app (`Who::holds_the_grants_of`); `each_change_of_owners_was_a_current_owners` and `no_one_gave_what_they_may_not_give` count its move as the owner's (`by_an_owner`); G-3 to G-5's `an_owners_move` is `by_an_owner` or the first owner's timer, as it was. Run on workspace-temper-v2-7 through `ws-run` on 11 November 2026, 02:52 to 03:09 UTC, at `48d407349` (this change merged with main's F1 and F2), four threads; the plants by their own harnesses. Every search ran to its end.
 
 | Arguments | States | Properties | Witnesses not reached |
 |---|---:|---|---|
-| `--size=default` | 68,399 | 20 hold | the four of before |
-| `--size=two-versions` | 94,755 | 20 hold | the same four |
-| `--size=lost-tail` | 200 | 20 hold | as before |
-| `--size=adoption` | 1,622 | 20 hold | as before |
-| `--size=lease` | 15,944 | 20 hold | as before |
-| `--size=long` (plants harness) | 2,373,925 | 20 hold | the four of `default` |
-| `--size=lease --set ENTRIES=3 --set LEASES_LOST=2 --set TAILS_LOST=1` (plants harness) | 1,747,198 | 20 hold | the five of `lease` |
+| `--size=default` | 68,399 | 22 hold | the four node witnesses, as before |
+| `--size=two-versions` | 94,755 | 22 hold | the same four |
+| `--size=lost-tail` | 200 | 22 hold | the same seven as before |
+| `--size=adoption` | 1,622 | 22 hold | the same seven |
+| `--size=lease` | 15,944 | 22 hold | the five door witnesses, as before |
+| `--size=long` | 2,373,925 | 22 hold | the four node witnesses |
+| `--size=default --set TAILS_LOST=1` | 136,798 | 22 hold | the four node witnesses |
+| `--size=two-versions --set TAILS_LOST=1` | 189,510 | 22 hold | the four node witnesses |
 
-`races`: 20, 0 not as required. `checks/models-of-the-rest/results.txt` pins the two new counts of the door's sizes, every word as it was. `plants.py`: every plant caught as the table above has it, by the same properties at the same lengths, and `the-approver-is-never-called` not caught, as before; only the state counts of the door's sizes moved.
+The door's sizes reach about twice the states (31,637, 43,445, 847,704, 63,274 and 86,890 before), since the agent now has moves; every property's and witness's word is as it was, and the node sizes are unchanged, as only the first owner moves there. `races`: 20, 0 not as required. `checks/models-of-the-rest/results.txt` pins the two new counts of the door's sizes, every word checked against this run's.
 
-`plants-round-3.py` (`../plant-round-3/plants.py grants-held`, two at a time): every plant as `RESULTS-round-3.md` has it, but one. `an-agent-for-an-owner-adds-an-owner` is not caught now (68,399 states, every property holds): its edit gives the agent for a live owner the owner's power to add an owner, which is what the door does since decision 164 (d), so it changes nothing. That was the round's question for Sesh, answered. F1 to F4 stand as the round found them: `approver-called-about-an-ask-on-its-way` not caught (121,590 and 165,861 states before, now 281,532 and 388,471), `a-read-serves-the-nodes-own-copy` not caught, `reading-no-ask-about-the-owners-goes-to-the-approver` failing with no plant (3), and `reading-an-erased-person-makes-no-move` holding at `default` and failing at `long` (8).
+`plants.py`: every plant caught as before, by the same properties at the same lengths, `the-approver-is-never-called` not caught, rightly, and `the-approver-is-never-called-unguarded` caught by `each_approver_answer_answers_the_ask_it_was_sent` (4) beside `each_approver_answer_follows_its_call` (4). `control-long` 2,373,925 states and `control-lease-bounds-lifted` 1,747,198.
+
+`plants-round-3.py`: each plant where the section above has it, with one change. `an-agent-for-an-owner-adds-an-owner` is not caught now (68,399 states, the control's): its edit gives the agent for a live owner the power to add an owner, which is what the door does since decision 164 (d), so it changes nothing; that was the round's question for Sesh, answered. The two readings that add F1's ghost, `reading-the-approvers-answer-commits-to-what-it-was-sent` and its `-with-the-early-call`, no longer apply: the model holds that ghost now, so their text is not there, at main's `065bd1af4` as here.
+
+`plants-round-4.py`: each as `RESULTS-round-4.md` has it, but `an-agent-for-an-erased-owner-keeps-the-owners-powers`, whose edit is re-anchored on the door's line as decision 164 (d) writes it, the same defect (the agent also acts while its owner's row stands erased). It is caught by `each_change_of_owners_was_a_current_owners` (4) and more at `default` and `two-versions`, where before it was caught in 2: an agent's change of the owners was a failure on its own then, and now it takes the erasure first.
