@@ -12,6 +12,11 @@ use temper_kernel::served::ServedMachine;
 use temper_sim::{Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
 
 use super::apps::{self, Place};
+use super::caller::{Claims, Issuer};
+use super::front::{self, Front};
+use temper_ir::kinds::principal::Principal;
+use temper_ir::values::{OpaqueId, Value};
+use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformRequest, field};
 use super::invariant::{self, Heard, Invariant, Observed};
 use crate::Ending;
 use crate::client::{self, Ask, Asked, Asks, To, Way};
@@ -166,6 +171,12 @@ pub struct Run {
     pub sim: Sim<ServedMachine>,
     pub judge: Judge,
     pub swarm: Swarm,
+    /// The HTTP front each node's program runs.
+    pub front: Front,
+    /// The platform's issuer, as the cluster's first start records it.
+    pub platform: Issuer,
+    /// Each tenant the platform made through the front, by the id and the log its answer named.
+    pub made: Vec<(String, String)>,
     draw: Schedule,
     asked: u64,
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
@@ -198,14 +209,64 @@ impl Run {
         };
         let sim = Sim::<ServedMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
-        Ok(Self {
+        let mut run = Self {
             sim,
             judge,
-            swarm,
+            front: Front::of(seed),
+            platform: Issuer::drawn(seed, "https://operator.example/", 1),
+            made: vec![],
             draw: Schedule::stream(seed, "suite storm steps"),
             asked: 0,
             written: vec![],
-        })
+            swarm,
+        };
+        run.found().map_err(|failure| Ending::failed(failure.trace, failure.message))?;
+        Ok(run)
+    }
+
+    /// The run's clock.
+    #[must_use]
+    pub fn now_ms(&self) -> u64 {
+        self.sim.world().elapsed_ms()
+    }
+
+    /// The cluster's first start records the platform's issuer on the cluster's log, as the platform, and the platform
+    /// makes each of the storm's tenants through the front, under the seed's faults. What a fault keeps from being made
+    /// is not made, and the storm goes on with what was.
+    fn found(&mut self) -> Result<(), Failure> {
+        self.asked = self.asked.saturating_add(1);
+        let recorded = PlatformRequest {
+            key: self.asked,
+            action: PlatformAction::RecordPlatformIssuer,
+            input: vec![
+                (field::ISSUER.to_owned(), Value::Text(self.platform.name.as_str().into())),
+                (field::KEYS.to_owned(), self.platform.keys_value()),
+            ],
+            principal: Principal::verified(CallerKind::Platform, OpaqueId::new("platform".to_owned()), None),
+            verified_under: None,
+        };
+        let Ok(body) = recorded.to_bytes() else {
+            return Ok(());
+        };
+        let asked = Request {
+            actor: CLUSTER_LOG.to_owned(),
+            body,
+        };
+        self.ask(To::Any, &asked)?;
+        for _ in 0..self.swarm.tenants.len() {
+            self.asked = self.asked.saturating_add(1);
+            let credential = self.platform.signed(&Claims::of("platform", "operator", self.now_ms()));
+            let request = front::post("/tenants", &format!("storm-{}", self.asked), Some(&credential), "{}");
+            let answer = front::http(self, &request)?;
+            if let (true, Some(id), Some(log)) = (
+                front::goes_through(&answer),
+                front::said(&answer, "tenant"),
+                front::said(&answer, "log"),
+            ) {
+                self.made.push((id, log));
+            }
+        }
+        Ok(())
     }
 
     /// A caller's request, by the one client, its first try at this node's door, kept with how its last try ended.

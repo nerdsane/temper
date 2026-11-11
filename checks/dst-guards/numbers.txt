@@ -1159,6 +1159,7 @@ scenarios/sim/trace_check/rare_steps_are_judged.rs IDLE_MS 1_000 | base
 scenarios/sim/trace_check/rare_steps_are_judged.rs LEASE_SPENT_MS 25_000 | base
 scenarios/sim/trace_check/rare_steps_are_judged.rs RENEWED_MS 7_000 | base
 scenarios/sim/trace_check/rare_steps_are_judged.rs run.faults vec![] | base
+scenarios/suite/caller.rs CREDENTIAL_LIFE_S 3_600 | new: an issuer's own choice, outside v2 (decision 189): how long a credential it signs is good for, an hour, as scenarios/read/real-app-inputs's issuer had it
 scenarios/suite/storm.rs KINDS [(Kind::Request,2_000),(Kind::Schedule,8_000)] | new: storm draw (decision 189): how often a storm draws each kind of step, out of 10,000, before its seed scales the mix, as temperd's swarm.rs weighs its kinds
 scenarios/suite/storm.rs NODES [3,4,5] | new: storm draw (decision 189): a seed's cluster has 3 to 5 nodes, as run/unit-notes/new-dst-design.md says
 scenarios/suite/storm.rs ONE_IN 4 | new: storm draw (decision 189): one caller in this many is of a kind the apps' policies refuse, and one relay in this many names another tenant's desk
