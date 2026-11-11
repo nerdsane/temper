@@ -53,6 +53,10 @@ What a refused caller reads, on the routes (S-POLICY-06). At the commit below a 
 scenario=a_route_says_what_a_refusal_says seed=1 commit=35a9a2182798cfc4b90adffb58a5ee7268d64f3b assertion=a move from a status its action does not start from should say "refused_by": and says {"code":"wrong_status"}
 scenario=history_route_walks_a_records_pages seed=0 commit=0fbc72c5a9bbe8ce094ab56a005a85fab2126bee assertion=a history of a record no move made should have been refused as no_such_record, and got 503 {"code":"not_served_yet","names":"a record's history"}
 
+Main's code as it stood, finding 117, through the production API: an agent no statement names asks about a move on a closed note and hears `wrong_status`. `docs/DST-STRENGTH.md`, "The door round". Through `ws-run`, on seed 1.
+
+scenario=a_caller_no_statement_permits_reaches_nothing seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=an ask about amend on closed-one from an agent no statement names heard {"caller":"8457c15a4cb033693026816a29468b0e0fdbc06cc9ae10ca1fdd0613ebd9db36","answers":[{"set":"Note","id":"closed-one","action":"amend","allowed":false,"position":1,"refusal":{"code":"wrong_status"}}]}
+
 Sesh, decision 99: policy decides first. `a_caller_the_policy_refuses_hears_only_that` came after the code it holds, so its red is at the commit below, with the machine's asking of the policy taken out for that one commit and restored byte for byte at the next, as the lead asked (decision 106).
 
 scenario=a_caller_the_policy_refuses_hears_only_that seed=0 commit=e85902ed31ddf72930cf43b1796766db64ef378b assertion=with no permit, a read answered no_such_record: {"code":"no_such_record"}
@@ -65,6 +69,14 @@ scenario=a_path_names_the_record_it_moves seed=1 commit=d12ffc164c6d475281dfc4dd
 Again beside main as it stood before this landed, since the Rust these scenarios share moved under the reds above: at a commit that takes the behaviour out. The commit after next puts it back.
 
 scenario=a_path_names_the_record_it_moves seed=1 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=a path naming a set no app declares made a second note n1, at Some("teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Elsewhere-n1") beside Some("teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Note-n1"): {"actor":"teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Elsewhere-n1","position":0,"chain_head":"","bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","mark":"recorded"}
+
+The same at the commit below, with main merged in, through `ws-run`, on seed 1.
+
+scenario=a_caller_no_statement_permits_reaches_nothing seed=1 commit=f771d37c5a705c84d040b287e8e217bbd2b61ad8 assertion=an ask about amend on closed-one from an agent no statement names heard {"caller":"8457c15a4cb033693026816a29468b0e0fdbc06cc9ae10ca1fdd0613ebd9db36","answers":[{"set":"Note","id":"closed-one","action":"amend","allowed":false,"position":1,"refusal":{"code":"wrong_status"}}]}
+
+The same at the commit below, with policy first merged in and its own ask taken out as its red took it out, through `ws-run`, on seed 1.
+
+scenario=a_caller_no_statement_permits_reaches_nothing seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=an ask about amend on closed-one from an agent no statement names heard {"caller":"8457c15a4cb033693026816a29468b0e0fdbc06cc9ae10ca1fdd0613ebd9db36","answers":[{"set":"Note","id":"closed-one","action":"amend","allowed":false,"position":1,"refusal":{"code":"wrong_status"}}]}
 
 What is no id (S-IR-05), found used as a user (`docs/used-as-a-user/user-first-time.md`, finding 58): the route kept an id as text, and an id it couldn't parse reached the kernel as no bytes, which read as an outage.
 
@@ -99,3 +111,16 @@ Again once its comment named its finding by its title, since finding numbers mov
 scenario=a_failed_commit_says_what_failed seed=0 commit=1c4b05f695a32c0e7adbd2b8ac753b0c830eaf51 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
 scenario=a_failed_commit_says_what_failed seed=1 commit=1c4b05f695a32c0e7adbd2b8ac753b0c830eaf51 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
 scenario=a_failed_commit_says_what_failed seed=2 commit=1c4b05f695a32c0e7adbd2b8ac753b0c830eaf51 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
+
+Main changed `world.rs` (an ask that came to nothing tells the API how it ended), so the lines above stop counting. At the commit below, the door branch merged with main and the round's wrong changes put back, `a_caller_no_statement_permits_reaches_nothing` fails again, through `ws-run`, on seed 1.
+
+scenario=a_caller_no_statement_permits_reaches_nothing seed=1 commit=dbb9d50439c4ef24903ce925957fce929ae0bbd8 assertion=an ask about amend on closed-one from an agent no statement names heard {"caller":"8457c15a4cb033693026816a29468b0e0fdbc06cc9ae10ca1fdd0613ebd9db36","answers":[{"set":"Note","id":"closed-one","action":"amend","allowed":false,"position":1,"refusal":{"code":"wrong_status"}}]}
+
+## Red of a key past its limit
+
+`a_key_past_its_limit_is_refused_as_past_it`, for DST-FINDINGS 80, which agents found using a real `temper-serve` (`docs/used-as-a-user/user-breaker.md`). It ran through `temper-v2 dst` on workspace-temper-v2-8 at the commit below, main at 91a2ceeb6 with this scenario and no product code changed, and failed on its own assertion on seeds 0 to 3. It was red the same way at cf137a3ec on `work/realuse-red`.
+
+scenario=a_key_past_its_limit_is_refused_as_past_it seed=0 commit=2e6214d32ce70f2a84a787264d6ea238e9aeb098 assertion=a key one byte past its limit came with a key, and was refused as having none: 400 {"code":"no_idempotency_key"}
+scenario=a_key_past_its_limit_is_refused_as_past_it seed=1 commit=2e6214d32ce70f2a84a787264d6ea238e9aeb098 assertion=a key one byte past its limit came with a key, and was refused as having none: 400 {"code":"no_idempotency_key"}
+scenario=a_key_past_its_limit_is_refused_as_past_it seed=2 commit=2e6214d32ce70f2a84a787264d6ea238e9aeb098 assertion=a key one byte past its limit came with a key, and was refused as having none: 400 {"code":"no_idempotency_key"}
+scenario=a_key_past_its_limit_is_refused_as_past_it seed=3 commit=2e6214d32ce70f2a84a787264d6ea238e9aeb098 assertion=a key one byte past its limit came with a key, and was refused as having none: 400 {"code":"no_idempotency_key"}

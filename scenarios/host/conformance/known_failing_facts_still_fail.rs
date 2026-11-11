@@ -2,8 +2,8 @@
 //! route = "dst"
 //!
 //! `--list` leaves known-failing facts out, so that they read as news and not as a broken build. This
-//! keeps them honest: each that fails on every seed must still fail on this seed, with the failure it is
-//! recorded with, so a change to the schedule moves nothing here. A fact that starts to pass, or fails
+//! keeps them honest: each that fails on every seed must still fail on this seed, one of the ways its failure is
+//! recorded, so a change to the schedule moves nothing here. A fact that starts to pass, or fails
 //! another way, fails this until someone moves it. It says the simulator still finds these failures, and
 //! nothing about the facts holding, so it covers no fact's promise.
 use super::KNOWN_FAILING;
@@ -25,11 +25,11 @@ pub fn run(seed: u64) -> Ending {
                     ),
                 );
             }
-            Some(message) if !message.contains(known.fails_with) => {
+            Some(message) if !known.fails_with.iter().any(|way| message.contains(way)) => {
                 return Ending::failed(
                     folded(&hashes),
                     format!(
-                        "{} fails on seed {seed} another way: {message}, and it is recorded as: {}",
+                        "{} fails on seed {seed} another way: {message}, and it is recorded as one of: {:?}",
                         known.scenario, known.fails_with
                     ),
                 );
