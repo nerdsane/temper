@@ -71,6 +71,8 @@ mod sample;
 mod sim_foundation;
 #[path = "../../../scenarios/sim/trace_check/mod.rs"]
 mod sim_trace_check;
+#[path = "../../../scenarios/suite/mod.rs"]
+mod suite;
 #[path = "../../../scenarios/tenant/platform-logs-and-apps/mod.rs"]
 mod tenant_platform_logs_and_apps;
 mod trace_check;
@@ -135,6 +137,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_start_path::SCENARIOS)
         .chain(auth_agent_kind::SCENARIOS)
         .chain(kernel_quint_apps::SCENARIOS)
+        .chain(suite::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {
