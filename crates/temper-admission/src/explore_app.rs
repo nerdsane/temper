@@ -1235,7 +1235,7 @@ fn caller_keys(input: &InputSchema) -> impl Iterator<Item = (&Name, &Type)> {
 }
 
 /// The search's reading of the app, worked out once.
-fn facts_of(app: &App, principal: &Principal, one_value: &BTreeSet<(Name, Name)>, widened: bool) -> AppFacts<Pick> {
+fn facts_of(app: &App, principal: &Principal, one_value: &BTreeSet<(Name, Name, Name)>, widened: bool) -> AppFacts<Pick> {
     let compared = if widened {
         Compared::widened(app)
     } else {
@@ -1254,7 +1254,7 @@ fn facts_of(app: &App, principal: &Principal, one_value: &BTreeSet<(Name, Name)>
                     // An id picks a record, so it keeps every value an id may take.
                     kind @ InputKind::Id { .. } => kind,
                     kind @ (InputKind::Unbounded { .. } | InputKind::Wide { .. }) => {
-                        if one_value.contains(&(action.name.clone(), key.clone())) {
+                        if one_value.contains(&(action.record.clone(), action.name.clone(), key.clone())) {
                             let value = some_value(ty, principal, DepthLeft::of(RECURSION)).ok().flatten();
                             InputKind::Wide {
                                 small_set: value.map(Pick::Value).into_iter().collect(),
@@ -1428,7 +1428,7 @@ impl AppOnTheStep {
     }
 
     /// The app as the vacuity search drives it: each input nothing reads but to copy it where nothing reads it
-    /// ([`inputs_nothing_reads`], by its action's name and its own) takes one value, so the search spends its budget on
+    /// ([`inputs_nothing_reads`], by its action's record type and name and its own) takes one value, so the search spends its budget on
     /// what can enable a move (Sesh, decision 153 (2)). The rules' searches try every value. The search works the set out
     /// here, from the app, so its tables are made from nothing but the app (decision 113).
     ///
@@ -1441,7 +1441,7 @@ impl AppOnTheStep {
         Self::built(app, &one_value, true)
     }
 
-    fn built(app: App, one_value: &BTreeSet<(Name, Name)>, widened: bool) -> Self {
+    fn built(app: App, one_value: &BTreeSet<(Name, Name, Name)>, widened: bool) -> Self {
         let principal = Principal::verified(CallerKind::Person, OpaqueId::new(SEARCH_PRINCIPAL.to_string()), None);
         let facts = facts_of(&app, &principal, one_value, widened);
         Self {
