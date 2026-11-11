@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod door;
+pub mod grants;
 pub mod node;
 pub mod scope;
 

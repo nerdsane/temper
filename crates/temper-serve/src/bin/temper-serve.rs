@@ -25,10 +25,11 @@ use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
+use temper_host::grants::{GrantsAsk, NodeGrants};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
-use temper_host::program::{ProgramSeam, asks_before_a_request, asks_on_a_commit, node_program};
+use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{AtTheLog, StartWork, Starting};
-use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
+use temper_host::{BundleStore, Given, Hosted};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
@@ -41,7 +42,6 @@ use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load, verdicts_among};
 use temper_kernel::commit::{MoveReply, Serving};
 use temper_kernel::control::CONTROL_ACTOR;
-use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
 use temper_kernel::keys::{KeyTable, RootKey};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
@@ -53,7 +53,7 @@ use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartReport};
 use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
-    Asked, Confirmed, Latest, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, file_under, run_here,
+    Asked, Confirmed, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, file_under, run_here,
 };
 use temperd_s3::PlainSettings;
 
@@ -349,85 +349,15 @@ impl FindsBundles for AdmissionStores {
     }
 }
 
-/// What this life of the node has adopted of one app's grants, which its machines read (S-POLICY-04).
-#[derive(Clone, Debug, Default)]
-struct GrantsHere {
-    adopted: Latest<AdoptedGrants>,
-    needed: Latest<bool>,
-}
-
-impl HeldGrants for GrantsHere {
-    fn again(&self) -> Box<dyn HeldGrants> {
-        Box::new(self.clone())
-    }
-    fn adopted(&self) -> Option<AdoptedGrants> {
-        self.adopted.read()
-    }
-    fn adopt(&self, grants: AdoptedGrants) {
-        self.adopted.write(grants);
-    }
-    fn need(&self) {
-        self.needed.write(true);
-    }
-    fn needed(&self) -> bool {
-        self.needed.read().unwrap_or(false)
-    }
-}
-
-/// What this life of the node follows of the grants of each app it finds as it runs, by its control actor's name: an
-/// app's control actor that has committed anything has a place here, which a machine of that app decides under.
-#[derive(Clone, Debug, Default)]
-struct LearnedGrants(Latest<Vec<(String, GrantsHere)>>);
-
-impl LearnedGrants {
-    /// What this life keeps of the grants of the app of this control actor, from now on if it kept nothing yet.
-    fn of_control(&self, control: &str) -> GrantsHere {
-        self.0.change(|all| {
-            let all = all.get_or_insert_with(Vec::new);
-            if let Some((_, here)) = all.iter().find(|(name, _)| name == control) {
-                return here.clone();
-            }
-            let here = GrantsHere::default();
-            all.push((control.to_owned(), here.clone()));
-            here
-        })
-    }
-
-    /// Each app this follows, as a following of its control actor.
-    fn followed(&self) -> Vec<FollowedGrants> {
-        let all = self.0.read().unwrap_or_default();
-        all.into_iter()
-            .map(|(control, here)| FollowedGrants::of(control, Box::new(here)))
-            .collect()
-    }
-
-    /// Those whose control actor this life has not yet heard from.
-    fn unheard(&self) -> Vec<FollowedGrants> {
-        let all = self.0.read().unwrap_or_default();
-        let unheard = all.into_iter().filter(|(_, here)| here.adopted().is_none());
-        unheard
-            .map(|(control, here)| FollowedGrants::of(control, Box::new(here)))
-            .collect()
-    }
-}
-
-impl FollowsGrants for LearnedGrants {
-    fn of_app(&self, app: &ScopeHandle<AppScope>) -> Option<Box<dyn HeldGrants>> {
-        let control = format!("{}{CONTROL_ACTOR}", app.app_key_prefix());
-        Some(Box::new(self.of_control(&control)))
-    }
-}
-
 /// The bundles this node starts with. An app is named by the operator's command line, and no request or record picks
 /// its scope: what the runtime would call its control actor is what the one door mints from.
 fn bundles_of(
     apps: &[NamedApp],
     overdue_fires: &[StatedFires],
     api: &mut Api,
-    host: &ModuleHost,
-) -> Result<(NodeBundles, Vec<FollowedGrants>, Vec<AppHeld>), WillNotServe> {
+    (host, grants): (&ModuleHost, &NodeGrants),
+) -> Result<(NodeBundles, Vec<AppHeld>), WillNotServe> {
     let mut bundles = NodeBundles::default();
-    let mut followed = Vec::new();
     let mut outside_work = Vec::new();
     for app in apps {
         let RunningScope::Actor(control) = mint_running(&format!("{}{CONTROL_ACTOR}", app.prefix))
@@ -446,15 +376,7 @@ fn bundles_of(
             bundle: app.bundle.clone(),
             control_position: 0,
         };
-        let mut held = HeldBundle::of_stored(&stored, serving.clone());
-        if held.reads_grants() {
-            let here = GrantsHere::default();
-            followed.push(FollowedGrants::of(
-                format!("{}{CONTROL_ACTOR}", app.prefix),
-                here.again(),
-            ));
-            held = held.deciding_under(Box::new(here));
-        }
+        let held = grants.hold(&control.app(), HeldBundle::of_stored(&stored, serving.clone()));
         bundles.hold(&control.app(), held);
         // Its generated API comes from the same bytes through the same decoder. Bytes that don't read fail the app's
         // actors alone, by the line above, and describe nothing.
@@ -484,44 +406,29 @@ fn bundles_of(
             app.prefix, app.bundle
         ));
     }
-    Ok((bundles, followed, outside_work))
+    Ok((bundles, outside_work))
 }
 
 /// Asks a control actor what its log holds of its app's grants, and adopts the answer.
-fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, one: &FollowedGrants, body: &[u8]) {
-    one.heard(ended_of(&node.ask(one.control(), body)).reply());
+fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants, ask: &GrantsAsk) {
+    grants.heard(ask, ended_of(&node.ask(&ask.control, &ask.body)).reply());
 }
 
 /// A node decides under what each app's control actor's log holds (S-POLICY-03, S-POLICY-04), so its program hears it
 /// before it answers a request (`temper_host::program`), and this hears it again each time that log confirms a commit,
-/// which on one node is every commit it has. What a request finds still unread is the shell's to ask, as
-/// `Shell::answer` does.
-fn hear_grants(
-    node: &Node<Hosted<PlatformMachine>>,
-    (told, learned): (Vec<FollowedGrants>, Option<LearnedGrants>),
-) -> impl FnMut(&Confirmed) + Send + 'static {
+/// which on one node is every commit it has; an app this node finds as it runs has its place from its control actor's
+/// first commit here. What a request finds still unread is the shell's to ask, as `Shell::answer` does. What to ask, and
+/// when, is the one following the simulator runs too (`temper_host::grants::NodeGrants`).
+fn hear_grants(node: &Node<Hosted<PlatformMachine>>, grants: NodeGrants) -> impl FnMut(&Confirmed) + Send + 'static {
     let on_this_node = node.clone();
     move |commit: &Confirmed| {
-        for (one, body) in asks_on_a_commit(&told, &commit.actor) {
-            adopt_grants(&on_this_node, one, &body);
-        }
-        // An app this node finds as it runs: what its control actor commits is what it decides under, from the first.
-        let started_with = told.iter().any(|one| one.control() == commit.actor);
-        if let Some(learned) = learned
-            .as_ref()
-            .filter(|_| !started_with && is_a_control_actor(&commit.actor))
-        {
-            learned.of_control(&commit.actor);
-            for (one, body) in asks_on_a_commit(&learned.followed(), &commit.actor) {
-                adopt_grants(&on_this_node, one, &body);
-            }
+        let Ok(running) = mint_running(&commit.actor) else {
+            return;
+        };
+        for ask in grants.on_commit(&running) {
+            adopt_grants(&on_this_node, &grants, &ask);
         }
     }
-}
-
-/// Is this the name of an app's control actor?
-fn is_a_control_actor(actor: &str) -> bool {
-    matches!(mint_running(actor), Ok(RunningScope::Actor(held)) if held.scope().actor().as_str() == CONTROL_ACTOR)
 }
 
 /// The node, the API and what its answers are made with: everything a connection needs.
@@ -532,10 +439,8 @@ struct Shell {
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
     vault: Option<Arc<Vault<RootKey, ShellDraws>>>,
-    /// What this node holds of each app's grants that a machine may be waiting on.
-    followed: Vec<FollowedGrants>,
-    /// What it follows of the grants of each app it found as it ran.
-    learned: Option<LearnedGrants>,
+    /// What this life of the node follows of its apps' grants, which a machine may be waiting on.
+    grants: NodeGrants,
     /// What makes each request's nonce its own: a digest of the root key's file, this node, this boot, and how many came
     /// before it. Every node of a cluster seals under the same root key, so a nonce that left out which node made it would
     /// repeat on two nodes that booted in the same millisecond.
@@ -589,10 +494,9 @@ impl Shell {
 
     /// What this request comes to, after any ask of a control actor a machine here has needed an answer to.
     fn answer(&self, request: &ApiRequest) -> ApiAnswer {
-        let unheard: Vec<FollowedGrants> = self.learned.iter().flat_map(LearnedGrants::unheard).collect();
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
-        for (one, body) in asks_before_a_request(&self.followed, &unheard, now_ms) {
-            adopt_grants(&self.node, one, &body);
+        for ask in self.grants.before_a_request(now_ms) {
+            adopt_grants(&self.node, &self.grants, &ask);
         }
         shell::answer(&self.api, self, request)
     }
@@ -792,8 +696,7 @@ struct OutsideBegins {
     jitter: KeyBytes,
     trusted: Authorities,
     /// What it follows of each app's grants from then on: those it was started with, and those it finds as it runs.
-    told: Vec<FollowedGrants>,
-    learned: Option<LearnedGrants>,
+    grants: NodeGrants,
 }
 
 /// What one of this host's calls came to, handed to the node's program as done, since each call holds its thread until
@@ -883,10 +786,9 @@ impl ProgramSeam for ServeSeam {
             clock,
             jitter,
             trusted,
-            told,
-            learned,
+            grants,
         } = begins;
-        let hear_grants = hear_grants(&self.0, (told, learned));
+        let hear_grants = hear_grants(&self.0, grants);
         outside::start(&self.0, apps, clock, (jitter, &trusted), hear_grants)
     }
 }
@@ -909,18 +811,21 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     };
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
     let host = ModuleHost::new().map_err(|_| WillNotServe::ModuleHost)?;
-    let (bundles, followed, outside_work) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api, &host)?;
+    let grants = if settings.stores.is_some() {
+        NodeGrants::finding_others()
+    } else {
+        NodeGrants::new()
+    };
+    let (bundles, outside_work) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api, (&host, &grants))?;
     let mut given = Given::from(bundles);
-    let mut learned = None;
     if let Some(stores) = &settings.stores {
-        let following = LearnedGrants::default();
-        given = given
-            .finding_others_in(BundleStore {
-                at: stores.clone(),
-                read: stored_in,
-            })
-            .following_grants_by(Box::new(following.clone()));
-        learned = Some(following);
+        given = given.finding_others_in(BundleStore {
+            at: stores.clone(),
+            read: stored_in,
+        });
+        if let Some(follower) = grants.follower() {
+            given = given.following_grants_by(follower);
+        }
         api.find_others_in(Box::new(AdmissionStores(stores.clone())));
     }
     let node = Node::start(
@@ -951,8 +856,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         apps: settings.apps,
         stores: settings.stores,
         vault,
-        followed,
-        learned: learned.clone(),
+        grants: grants.clone(),
         seed,
         node_number,
         boot,
@@ -961,8 +865,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     // What the program below reads of the node and of each app's following, its own handles on the same, so the shell
     // goes to the listener now.
     let node = shell.node.clone();
-    let following: Vec<FollowedGrants> = shell.followed.iter().map(FollowedGrants::again).collect();
-    let told = shell.followed.iter().map(FollowedGrants::again).collect();
+    let following = grants.started();
     // The node takes connections from now, and answers each request once its program below has ended its start
     // (S-CLUSTER-03): one that comes before then waits for its answer, held under the listener's cap, and is told it
     // never ran if that start has not ended by the time a whole request is given (DST-FINDINGS 169).
@@ -989,8 +892,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         clock: host.deadline_clock(),
         jitter,
         trusted,
-        told,
-        learned,
+        grants,
     };
     let config = OperatorConfig {
         platform_issuer: Some(issuer),

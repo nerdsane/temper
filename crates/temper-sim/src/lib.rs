@@ -40,15 +40,15 @@ use protocol::{EpochRecord, Protocol, ProtocolStep, ReadId};
 use recording::Recording;
 use runs::Runs;
 pub use temper_host::BundleStore;
+use temper_host::Given;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
+use temper_host::grants::{GrantsAsk, NodeGrants};
 use temper_host::node_task;
 use temper_host::pointers::{
     BoardApp, NodeFacts, NodeWork, OpenWork, PointerTurns, Standing, barrier_key, waiting_key,
 };
-use temper_host::program;
 use temper_host::store_said;
-use temper_host::{FollowsGrants, Given};
 use temper_io::listen::{Held, Ready};
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::kinds::App;
@@ -56,7 +56,6 @@ use temper_ir::kinds::door::Door;
 use temper_ir::limits::{DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::control::position_on_board;
-use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
 use temper_kernel::history::{HistoryOutcome, history_outcome};
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal, read_outcome, write_outcome};
 use temper_kernel::overdue::StatedOverdue;
@@ -147,55 +146,6 @@ fn runtime_name(actor: &str) -> String {
         actor.to_owned()
     } else {
         format!("{RUN_APP}{}", actor.replace('/', APP_MARK))
-    }
-}
-
-/// What one life of a node has adopted of one app's grants.
-#[derive(Clone, Debug, Default)]
-struct GrantsHere {
-    adopted: Arc<Mutex<Option<AdoptedGrants>>>,
-    needed: Arc<AtomicBool>,
-}
-
-impl HeldGrants for GrantsHere {
-    fn again(&self) -> Box<dyn HeldGrants> {
-        Box::new(self.clone())
-    }
-    fn adopted(&self) -> Option<AdoptedGrants> {
-        self.adopted.lock().unwrap_or_else(PoisonError::into_inner).clone()
-    }
-    fn adopt(&self, grants: AdoptedGrants) {
-        *self.adopted.lock().unwrap_or_else(PoisonError::into_inner) = Some(grants);
-    }
-    fn need(&self) {
-        self.needed.store(true, Ordering::Relaxed);
-    }
-    fn needed(&self) -> bool {
-        self.needed.load(Ordering::Relaxed)
-    }
-}
-
-/// What one life of a node follows of the grants of each app it finds in its store as it runs, by its control actor's
-/// name. A machine of that app asks for its place here when it follows the pointer, and the grants turn fills it.
-#[derive(Clone, Debug, Default)]
-struct LearnedGrants(Arc<Mutex<Vec<(GrantsHere, FollowedGrants)>>>);
-
-impl LearnedGrants {
-    fn held(&self) -> std::sync::MutexGuard<'_, Vec<(GrantsHere, FollowedGrants)>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-impl FollowsGrants for LearnedGrants {
-    fn of_app(&self, app: &ScopeHandle<AppScope>) -> Option<Box<dyn HeldGrants>> {
-        let control = format!("{}{CONTROL_ACTOR}", app.app_key_prefix());
-        let mut all = self.held();
-        if let Some((here, _)) = all.iter().find(|(_, one)| one.control() == control) {
-            return Some(here.again());
-        }
-        let here = GrantsHere::default();
-        all.push((here.clone(), FollowedGrants::of(control, here.again())));
-        Some(Box::new(here))
     }
 }
 
@@ -1613,16 +1563,15 @@ pub struct Sim<M: MakesMachine> {
     /// What every node serves, each by the name of an actor of its app, for each life that follows some of their grants.
     /// The one app a run may host has no tenant's log to have made it and so no owner, and nothing to follow.
     served: Vec<(String, HeldBundle)>,
-    /// What each life of each node follows of its apps' grants. A boot starts its node's over.
-    followed: BTreeMap<u64, Vec<FollowedGrants>>,
-    /// What each life of each node follows of the grants of the apps it found in its store as it ran.
-    learned: BTreeMap<u64, LearnedGrants>,
-    /// The asks of a control actor out now, by call: the node, its life, and which it asked.
-    grant_calls: BTreeMap<u64, (u64, u64, String)>,
+    /// What each life of each node follows of its apps' grants, the following a real node's program runs
+    /// (`temper_host::grants::NodeGrants`). A boot starts its node's over.
+    grants: BTreeMap<u64, NodeGrants>,
+    /// The asks of a control actor out now, by call: the node, its life, and the ask.
+    grant_calls: BTreeMap<u64, (u64, u64, GrantsAsk)>,
     /// What came of those asks, for that life's next turn.
-    grant_replies: Vec<(u64, String, Option<Vec<u8>>)>,
+    grant_replies: Vec<(u64, GrantsAsk, Option<Vec<u8>>)>,
     /// The commits each node has heard are confirmed since its grants' following last looked, by actor: one of a control
-    /// actor it follows is asked of again (`temper_host::program::asks_on_a_commit`), as serve's `hear_grants` asks.
+    /// actor it follows is asked of again (`temper_host::grants::NodeGrants::on_commit`), as serve's `hear_grants` asks.
     grants_commits: Vec<(u64, String)>,
     /// What each node runs of each app's modules, as a verdict named them.
     modules: Arc<node_work::HeldModules>,
@@ -1850,8 +1799,7 @@ impl<M: MakesMachine> Sim<M> {
             when_a_row_moves: vec![],
             between_a_turn: Schedule::stream(seed, "between-a-turn-and-its-work"),
             served: vec![],
-            followed: BTreeMap::new(),
-            learned: BTreeMap::new(),
+            grants: BTreeMap::new(),
             grant_calls: BTreeMap::new(),
             grants_commits: vec![],
             grant_replies: vec![],
@@ -2247,34 +2195,25 @@ impl<M: MakesMachine> Sim<M> {
         self.take(step, scenario)
     }
 
-    /// What a node's shell asks before it answers a request, as serve's does (`temper_host::program::asks_before_a_request`,
+    /// What a node's shell asks before it answers a request, as serve's does (`temper_host::grants::NodeGrants::before_a_request`,
     /// S-POLICY-04): each ask a node's own, a step under the seed's faults, its reply adopted as any grants reply is, and
     /// the request waits for their ends, the seed's schedule going on meanwhile. Says whether the node's life lasted
     /// through it: one that ended took the request and its connection with it.
     fn asks_before_a_request(&mut self, node: u64, scenario: &mut impl Scenario) -> Result<bool, Failure> {
         let life = self.cluster.boots(node);
         let now_ms = self.wall_on(node);
-        let asks: Vec<(String, Vec<u8>)> = {
-            let started_with = self.followed.get(&node).into_iter().flatten();
-            let learned = self.learned.get(&node).map(LearnedGrants::held);
-            let unheard = learned
-                .iter()
-                .flat_map(|all| all.iter())
-                .filter(|(here, _)| here.adopted().is_none())
-                .map(|(_, one)| one);
-            program::asks_before_a_request(started_with, unheard, now_ms)
-                .into_iter()
-                .map(|(one, body)| (one.control().to_owned(), body))
-                .collect()
-        };
+        let asks = self
+            .grants
+            .get(&node)
+            .map(|grants| grants.before_a_request(now_ms))
+            .unwrap_or_default();
         let mut out = vec![];
-        for (control, body) in asks {
+        for ask in asks {
             self.next_call += 1;
             let call = self.next_call;
-            self.grant_calls
-                .insert(call, (node, self.cluster.boots(node), control.clone()));
+            let step = self.node_ask(node, call, (ask.control.clone(), ask.body.clone()));
+            self.grant_calls.insert(call, (node, self.cluster.boots(node), ask));
             out.push(call);
-            let step = self.node_ask(node, call, (runtime_name(&control), body));
             self.take(step, scenario)?;
         }
         for _ in 0..DRIVE_STEPS {
@@ -4489,8 +4428,7 @@ impl<M: MakesMachine> Sim<M> {
     fn program_of_this_life(&mut self, node: u64) {
         let boots = self.cluster.boots(node);
         if self.programs.get(&node).is_none_or(|program| program.boots != boots) {
-            let followed = self.followed.get(&node).into_iter().flatten();
-            let followed = followed.map(FollowedGrants::again).collect();
+            let followed = self.grants.get(&node).map(NodeGrants::started).unwrap_or_default();
             let config = self.booted_on.get(&node).unwrap_or(&self.options.operator).clone();
             let program = node_work::ProgramOfALife::begins(boots, config, followed);
             self.programs.insert(node, program);
@@ -4556,35 +4494,31 @@ impl<M: MakesMachine> Sim<M> {
         {
             held.hold(&actor.app(), bundle.clone());
         }
-        let mut followed = vec![];
+        let grants = if self.options.store.is_some() {
+            NodeGrants::finding_others()
+        } else {
+            NodeGrants::new()
+        };
         for (named, bundle) in &self.served {
             let Ok(RunningScope::Actor(actor)) = mint_running(named) else {
                 continue;
             };
             let app = actor.app();
-            let mut bundle = bundle.clone();
-            if bundle.reads_grants() {
-                let here = GrantsHere::default();
-                let control = format!("{}{CONTROL_ACTOR}", app.app_key_prefix());
-                followed.push(FollowedGrants::of(control, here.again()));
-                bundle = bundle.deciding_under(Box::new(here));
-            }
-            held.hold(&app, bundle);
+            held.hold(&app, grants.hold(&app, bundle.clone()));
         }
         for (named, stored, serving) in &self.options.stored_apps {
             if let Ok(RunningScope::Actor(actor)) = mint_running(named) {
                 held.hold_stored(&actor.app(), stored, serving.clone());
             }
         }
-        self.followed.insert(node, followed);
         let mut held = Given::from(held);
         if let Some(store) = self.options.store.clone() {
-            let learned = LearnedGrants::default();
-            held = held
-                .finding_others_in(store)
-                .following_grants_by(Box::new(learned.clone()));
-            self.learned.insert(node, learned);
+            held = held.finding_others_in(store);
+            if let Some(follower) = grants.follower() {
+                held = held.following_grants_by(follower);
+            }
         }
+        self.grants.insert(node, grants);
         self.cluster.start_node_with(node, Arc::new(held));
     }
     /// This node's own wall clock, skewed as its machine's is, which what a real node runs reads as `Node::now_ms`: its
@@ -4595,71 +4529,36 @@ impl<M: MakesMachine> Sim<M> {
             .map_or_else(|| self.cluster.elapsed_ms(), |now| now.wall_ms)
     }
 
-    /// Each node's turn at following its apps' grants, by the same steps as a caller's.
+    /// Each node's turn at following its apps' grants, as a real node's program does (`temper_host::grants::NodeGrants`):
+    /// what came of each ask; what each commit of a control actor it confirms asks again, as serve's `hear_grants` asks;
+    /// each by the same steps as a caller's. Nothing asks on a clock alone (S-WORK-04, decision 177): what a caller asks
+    /// is asked before at the shell (`asks_before_a_request`).
     fn a_grants_turn_on_each_node(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
-        if self.followed.is_empty() && self.learned.is_empty() {
+        if self.grants.is_empty() {
             self.grants_commits.clear();
             return Ok(());
         }
-        for (node, control, reply) in std::mem::take(&mut self.grant_replies) {
-            let followed = self.followed.get(&node).into_iter().flatten();
-            for one in followed.filter(|one| one.control() == control) {
-                one.heard(reply.as_deref());
-            }
-            if let Some(learned) = self.learned.get(&node) {
-                for (_, one) in learned.held().iter().filter(|(_, one)| one.control() == control) {
-                    one.heard(reply.as_deref());
-                }
+        for (node, ask, reply) in std::mem::take(&mut self.grant_replies) {
+            if let Some(grants) = self.grants.get(&node) {
+                grants.heard(&ask, reply.as_deref());
             }
         }
-        // What each node heard of a control actor's commit, asked of again as serve's hear_grants asks, the same code.
-        let mut on_a_commit: Vec<(u64, String, Vec<u8>)> = vec![];
+        let mut asks: Vec<(u64, GrantsAsk)> = vec![];
         for (node, actor) in std::mem::take(&mut self.grants_commits) {
-            let followed = self.followed.get(&node).into_iter().flatten();
-            for (one, body) in program::asks_on_a_commit(followed, &actor) {
-                on_a_commit.push((node, one.control().to_owned(), body));
-            }
-            if let Some(learned) = self.learned.get(&node) {
-                let held = learned.held();
-                for (one, body) in program::asks_on_a_commit(held.iter().map(|(_, one)| one), &actor) {
-                    on_a_commit.push((node, one.control().to_owned(), body));
-                }
-            }
+            let (Some(grants), Ok(running)) = (self.grants.get(&node), mint_running(&actor)) else {
+                continue;
+            };
+            asks.extend(grants.on_commit(&running).into_iter().map(|ask| (node, ask)));
         }
-        for (node, control, body) in on_a_commit {
+        for (node, ask) in asks {
             if !self.cluster.booted(node) {
                 continue;
             }
             self.next_call += 1;
+            let step = self.node_ask(node, self.next_call, (ask.control.clone(), ask.body.clone()));
             self.grant_calls
-                .insert(self.next_call, (node, self.cluster.boots(node), control.clone()));
-            let step = self.node_ask(node, self.next_call, (runtime_name(&control), body));
+                .insert(self.next_call, (node, self.cluster.boots(node), ask));
             self.take(step, scenario)?;
-        }
-        for node in self.admitting() {
-            if self.cluster.paused(node) {
-                continue;
-            }
-            let now_ms = self.wall_on(node);
-            let followed = self.followed.get(&node).into_iter().flatten();
-            let mut due: Vec<(String, Vec<u8>)> = followed
-                .filter_map(|one| Some((one.control().to_owned(), one.next_ask(now_ms)?)))
-                .collect();
-            if let Some(learned) = self.learned.get(&node) {
-                let asked = learned.held();
-                due.extend(
-                    asked
-                        .iter()
-                        .filter_map(|(_, one)| Some((one.control().to_owned(), one.next_ask(now_ms)?))),
-                );
-            }
-            for (control, body) in due {
-                self.next_call += 1;
-                self.grant_calls
-                    .insert(self.next_call, (node, self.cluster.boots(node), control.clone()));
-                let step = self.node_ask(node, self.next_call, (runtime_name(&control), body));
-                self.take(step, scenario)?;
-            }
         }
         Ok(())
     }
@@ -4756,9 +4655,9 @@ impl<M: MakesMachine> Sim<M> {
         }
         self.outside_work
             .answered(call, reply.as_deref().ok_or(node_task::AskFailed));
-        if let Some((on, life, control)) = self.grant_calls.remove(&call) {
+        if let Some((on, life, ask)) = self.grant_calls.remove(&call) {
             if life == self.cluster.boots(on) {
-                self.grant_replies.push((on, control, reply));
+                self.grant_replies.push((on, ask, reply));
             }
             return true;
         }
