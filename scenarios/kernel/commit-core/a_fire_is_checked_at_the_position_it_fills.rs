@@ -10,14 +10,20 @@
 //!
 //! The script has a fire read a field the last row changed, and a fire refused only by the status the last row
 //! left, and has the next holder decide on what it inherits.
-use super::fires::{Firing, Heard, Hearing, app, commits, script_then_faults, stopped, until_fires};
-use super::orders::{LogRule, LogView, PAST_ANY_LEASE_MS, Watching, Workload, request_of, under_faults};
+//!
+//! The script and the workload ask each order as a node's door asks it, by its type and id, and each log is read under
+//! the name the door gives its actor. So a log's moves are on the record whose type and id the door named it for.
+use super::fires::{Firing, Heard, Hearing, app, ask, script_then_faults, stopped, until_fires};
+use super::orders::{
+    LogRule, LogView, PAST_ANY_LEASE_MS, SHIPMENT, Watching, Workload, body_of, move_of, name, under_faults,
+};
 use crate::Ending;
 use std::collections::BTreeMap;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::schema::ServerValues;
 use temper_ir::values::{OpaqueId, Value};
-use temper_kernel::commit::{CommitRecord, RefusedFor, WrittenRecord};
+use temper_kernel::claims::name_at_the_door;
+use temper_kernel::commit::{CommitRecord, MoveReply, MoveRequest, RefusedFor, WrittenRecord};
 use temper_sim::{Event, Failure, Request, Schedule, Sim, Step};
 use temper_step::{ActorRecords, Move, Moved, StepOutcome, TransitionTable, step};
 
@@ -27,6 +33,57 @@ const ORDERS: [&str; 3] = ["j0", "j1", "j2"];
 const ACTIONS: [&str; 7] = ["Wait", "Hold", "Release", "Touch", "Reopen", "FinishLapse", "Remind"];
 /// How long before a fire the script moves the order again, so what the fire copies is that move's.
 const BEFORE_IT_FIRES_MS: u64 = 500;
+
+/// The actor a node's door names for the record of this type and id, `<Set>-<id>`: the one it asks, and the one every
+/// message to that record reaches.
+fn at_the_door(record: &str, id: &str) -> String {
+    name_at_the_door(&name(record), id)
+}
+
+/// An order's request as a node's door asks it, of the actor the door names for that order.
+fn asked_at_the_door(request: &MoveRequest) -> Request {
+    Request {
+        actor: at_the_door("Order", request.record.as_str()),
+        body: body_of(request),
+    }
+}
+
+/// The record each actor this run asks or tells is the door's name for: every order the script and the workload move,
+/// and the shipment a fire tells.
+fn records_at_the_door() -> BTreeMap<String, OpaqueId> {
+    let orders = [ORDER, INHERITED].into_iter().chain(ORDERS).map(|id| ("Order", id));
+    let every = orders.chain([("Shipment", SHIPMENT)]);
+    every
+        .map(|(record, id)| (at_the_door(record, id), OpaqueId::new(id.to_owned())))
+        .collect()
+}
+
+/// This move of a script on this order commits, asked on this node of the actor the door names for it, and its
+/// position comes back.
+fn commits_at_the_door(
+    sim: &mut Sim<Firing>,
+    checks: &mut Checks,
+    seed: u64,
+    node: u64,
+    (action, order, key): (&str, &str, &str),
+) -> Result<u64, Failure> {
+    let actor = at_the_door("Order", order);
+    let reply = ask(
+        sim,
+        checks,
+        seed,
+        (node, &actor),
+        &body_of(&move_of(action, order, key)),
+    )?;
+    match MoveReply::from_bytes(&reply) {
+        Ok(MoveReply::Applied { position }) => Ok(position),
+        other => Err(stopped(
+            sim,
+            seed,
+            format!("{action} on {actor} did not commit: it answered {other:?}"),
+        )),
+    }
+}
 
 /// What a move left, as a commit would hold it.
 fn what_it_wrote(moved: &Moved) -> Vec<WrittenRecord> {
@@ -51,6 +108,8 @@ struct FireCheckedAtItsPosition {
     heard: Heard,
     /// The fires judged, by actor and position, each true if it happened.
     judged: BTreeMap<(String, u64), bool>,
+    /// The record each actor here is named for at the door.
+    records: BTreeMap<String, OpaqueId>,
 }
 
 impl FireCheckedAtItsPosition {
@@ -60,6 +119,7 @@ impl FireCheckedAtItsPosition {
             work: Workload::default(),
             heard: Heard::default(),
             judged: BTreeMap::new(),
+            records: records_at_the_door(),
         }
     }
 
@@ -77,9 +137,12 @@ impl FireCheckedAtItsPosition {
             .input
             .check_request(&[], &server)
             .map_err(|why| format!("its input is refused at the position it fills: {why:?}"))?;
+        let Some(record) = self.records.get(actor) else {
+            return Err(format!("no record this run asks or tells is named {actor} at the door"));
+        };
         let one = Move {
             action: commit.action.clone(),
-            record: OpaqueId::new(actor.to_owned()),
+            record: record.clone(),
             input,
             now: commit.commit_time.clone(),
             principal: commit.principal.clone(),
@@ -160,7 +223,7 @@ impl LogRule for FireCheckedAtItsPosition {
         Ok(())
     }
     fn next(&mut self, rng: &mut Schedule) -> Option<Request> {
-        Some(request_of(&self.work.draw(rng, &ACTIONS, &ORDERS)))
+        Some(asked_at_the_door(&self.work.draw(rng, &ACTIONS, &ORDERS)))
     }
 }
 
@@ -168,19 +231,19 @@ type Checks = Watching<FireCheckedAtItsPosition>;
 
 fn script(sim: &mut Sim<Firing>, checks: &mut Checks, seed: u64) -> Result<(), Failure> {
     // The fire copies a field the row just before it changed.
-    commits(sim, checks, seed, 1, ("Wait", ORDER, "held-1"))?;
+    commits_at_the_door(sim, checks, seed, 1, ("Wait", ORDER, "held-1"))?;
     sim.pass(BEFORE_IT_FIRES_MS, &[1, 2, 3], checks)?;
-    commits(sim, checks, seed, 1, ("Touch", ORDER, "held-2"))?;
+    commits_at_the_door(sim, checks, seed, 1, ("Touch", ORDER, "held-2"))?;
     until_fires(sim, checks, seed, &[1, 2, 3], 1)?;
 
     // Only the row just before it refuses the next fire: the row before that still lets it through.
-    commits(sim, checks, seed, 1, ("Reopen", ORDER, "held-3"))?;
+    commits_at_the_door(sim, checks, seed, 1, ("Reopen", ORDER, "held-3"))?;
     until_fires(sim, checks, seed, &[1, 2, 3], 2)?;
 
     // The next holder fires what the last one armed, on what it inherited.
-    commits(sim, checks, seed, 1, ("Wait", INHERITED, "inherited-1"))?;
+    commits_at_the_door(sim, checks, seed, 1, ("Wait", INHERITED, "inherited-1"))?;
     sim.pass(BEFORE_IT_FIRES_MS, &[1, 2, 3], checks)?;
-    commits(sim, checks, seed, 1, ("Touch", INHERITED, "inherited-2"))?;
+    commits_at_the_door(sim, checks, seed, 1, ("Touch", INHERITED, "inherited-2"))?;
     until_fires(sim, checks, seed, &[1, 2, 3], 3)?;
     sim.apply(Step::Crash(1), checks)?;
     sim.pass(PAST_ANY_LEASE_MS, &[2, 3], checks)?;

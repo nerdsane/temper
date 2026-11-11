@@ -86,6 +86,11 @@ pub struct State {
     pub lost_otherwise: bool,
     /// Ghost: a move inside its deadline, whose actor holds no commit under its key, did not commit.
     pub refused_for_another_actors_key: bool,
+    /// Ghost (UR3-1): when the last sweep that ran ran, set here in `next_state`, apart from `last_sweep`, which the sweep's own
+    /// step keeps and its guard reads.
+    pub swept_at: Option<u8>,
+    /// Ghost (UR3-1): a sweep ran less than a window after the one before it.
+    pub two_sweeps_in_a_window: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -438,6 +443,8 @@ impl Model for Upload {
             swept_committed: false,
             lost_otherwise: false,
             refused_for_another_actors_key: false,
+            swept_at: None,
+            two_sweeps_in_a_window: false,
         }]
     }
 
@@ -479,6 +486,11 @@ impl Model for Upload {
 
     fn next_state(&self, s: &State, step: Step) -> Option<State> {
         let mut next = self.step(s, step)?;
+        // When each sweep ran, read off the clock here and not off the sweep's bookkeeping (UR3-1).
+        if step == Step::Sweep {
+            next.two_sweeps_in_a_window |= s.swept_at.is_some_and(|at| s.now < at + self.size.window);
+            next.swept_at = Some(s.now);
+        }
         // Which step took the last copy of bytes a commit names, if one did.
         for commit in &s.log {
             if Upload::has_bytes(s, commit.record, commit.hash) && !Upload::has_bytes(&next, commit.record, commit.hash) {
