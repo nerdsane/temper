@@ -995,9 +995,9 @@ mod outside {
     use temper_egress::client::Client;
     use temper_egress::door::{EgressDoor, Outcome};
     use temper_egress::effects::{DoorCall, DoorCalling};
+    use temper_egress::vault::VaultFailed;
     use temper_host::Hosted;
     use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
-    use temper_egress::vault::VaultFailed;
     use temper_host::node_task::{AskFailed, Asking, Keying, NodeSeam, OutsideWork, Running, Waiting, asks_outside};
     use temper_ir::hash::sha256;
     use temper_ir::kinds::door::Door;
@@ -1053,7 +1053,11 @@ mod outside {
         }
 
         /// The seam an app this node finds in its store as it runs is loaded from: no doors, and no modules yet.
-        fn finding(node: ThisNode, modules: ModulesHere, (seed, trusted, vault): (KeyBytes, Authorities, NodeVault)) -> Self {
+        fn finding(
+            node: ThisNode,
+            modules: ModulesHere,
+            (seed, trusted, vault): (KeyBytes, Authorities, NodeVault),
+        ) -> Self {
             Self::of(node, &[], modules, (seed, trusted, vault))
         }
 
@@ -1244,7 +1248,12 @@ mod outside {
             found: found.clone(),
         };
         let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
-            let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted.clone(), vault.clone()));
+            let seam = OnThisHost::of(
+                node.clone(),
+                &doors,
+                modules.clone(),
+                (seed, trusted.clone(), vault.clone()),
+            );
             (prefix, seam)
         }));
         // An app this node finds in its store as it runs has its outside work here too, by the node's program's rule

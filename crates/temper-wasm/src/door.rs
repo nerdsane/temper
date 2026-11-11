@@ -8,7 +8,7 @@
 //   variant door-destination { <each destination its contract declares, in order> }
 //   variant door-method { get, head, post, put, patch, delete }
 //   record door-request { destination: door-destination, method: door-method, path: string,
-//                         headers: list<tuple<string, string>>, body: string }
+//                         headers: list<tuple<string, string>>, body: string, key: option<string> }
 //   record door-answer { status: u64, body: string }
 //   variant door-reply { answered(door-answer), failed(u64), refused, unknown }
 //   import door-call: func(request: door-request) -> door-reply;
@@ -17,7 +17,7 @@ use temper_ir::kinds::module::ModuleForm;
 use temper_ir::values::Name;
 use temper_kernel::module_call::{DoorMethod, DoorReply, DoorRequest};
 use wasmtime::Engine;
-use wasmtime::component::types::{ComponentFunc, ComponentItem, List, Record, Tuple, Type, Variant};
+use wasmtime::component::types::{ComponentFunc, ComponentItem, List, OptionType, Record, Tuple, Type, Variant};
 use wasmtime::component::{Component, Val};
 
 use crate::imports::DOOR_CALL;
@@ -28,6 +28,8 @@ const METHOD: &str = "method";
 const PATH: &str = "path";
 const HEADERS: &str = "headers";
 const BODY: &str = "body";
+/// The key a call goes with, by its handle, or none (decision 173).
+const KEY: &str = "key";
 const STATUS: &str = "status";
 const ANSWERED: &str = "answered";
 const FAILED: &str = "failed";
@@ -48,6 +50,7 @@ enum Part<'a> {
     Record(&'a Record),
     Tuple(&'a Tuple),
     Variant(&'a Variant),
+    Optional(&'a OptionType),
     NotOfTheForm,
 }
 
@@ -59,6 +62,7 @@ fn part_of(ty: &Type) -> Part<'_> {
         Type::Record(record) => Part::Record(record),
         Type::Tuple(tuple) => Part::Tuple(tuple),
         Type::Variant(variant) => Part::Variant(variant),
+        Type::Option(optional) => Part::Optional(optional),
         Type::Bool
         | Type::S8
         | Type::U8
@@ -71,7 +75,6 @@ fn part_of(ty: &Type) -> Part<'_> {
         | Type::Float64
         | Type::Char
         | Type::Enum(_)
-        | Type::Option(_)
         | Type::Result(_)
         | Type::Flags(_)
         | Type::Own(_)
@@ -129,15 +132,23 @@ fn is_string_pairs(ty: &Type) -> bool {
     both && types.next().is_none()
 }
 
+fn is_optional_text(ty: &Type) -> bool {
+    let Part::Optional(optional) = part_of(ty) else {
+        return false;
+    };
+    is_text(&optional.ty())
+}
+
 fn is_request(ty: &Type, destinations: &[String]) -> bool {
     let methods: Vec<String> = DoorMethod::ALL.into_iter().map(method_label).collect();
     is_record(
         ty,
-        &[DESTINATION, METHOD, PATH, HEADERS, BODY],
+        &[DESTINATION, METHOD, PATH, HEADERS, BODY, KEY],
         |name, field| match name {
             DESTINATION => is_named_cases(field, destinations),
             METHOD => is_named_cases(field, &methods),
             HEADERS => is_string_pairs(field),
+            KEY => is_optional_text(field),
             _ => is_text(field),
         },
     )
@@ -199,6 +210,17 @@ pub fn is_of_the_door_form(engine: &Engine, form: &ModuleForm, component: &Compo
         })
 }
 
+/// The key handle an option of text names: `Some(None)` for none, and `None` for text that is no handle's name.
+fn handle_of(value: &Val) -> Option<Option<Name>> {
+    let Val::Option(held) = value else {
+        return None;
+    };
+    match held {
+        None => Some(None),
+        Some(held) => Name::parse(&text_of(held)?).ok().map(Some),
+    }
+}
+
 fn text_of(value: &Val) -> Option<String> {
     let Val::String(text) = value else {
         return None;
@@ -206,8 +228,9 @@ fn text_of(value: &Val) -> Option<String> {
     Some(text.clone())
 }
 
-/// The request a module made, as the kernel takes it, its destination named by the contract's own name. What the form
-/// checked at load makes this always read, and a value it does not read is no request.
+/// The request a module made, as the kernel takes it, its destination named by the contract's own name, and its key by
+/// the handle it names, if it names one. What the form checked at load makes this always read but for a key's text that
+/// is no handle's name, and a value it does not read is no request, which is refused with nothing sent.
 pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
     let Val::Record(fields) = value else {
         return None;
@@ -240,7 +263,7 @@ pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
         path: text_of(field(PATH)?)?,
         headers,
         body: text_of(field(BODY)?)?,
-        key: None,
+        key: handle_of(field(KEY)?)?,
     })
 }
 
