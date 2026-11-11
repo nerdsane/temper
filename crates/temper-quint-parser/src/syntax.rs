@@ -368,7 +368,7 @@ pub struct OperatorDefinition<'text> {
 }
 
 /// `val`, `def`, `pure val`, `pure def`, `action`, `run`, `temporal` or `nondet`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, /*@ Structural, @*/ Eq)]
 pub enum Qualifier {
     Val,
     Def,
