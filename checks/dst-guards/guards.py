@@ -755,6 +755,9 @@ AFTER_QUIET = {"err", "failed", "passed", "trace_hash", "Some"}
 # Words the suite may not write at all, whatever shape it is put in: each names a way to reach code past the rules here
 # (another crate name, a second name for a file, code pulled in, macros, code that runs unasked).
 SUITE_REFUSED_WORDS = {"extern", "cfg_attr", "macro_use", "macro_rules", "include", "Drop"}
+# Where a suite run's options may come from: the simulator's defaults, a run as a node is configured, or a storm seed's
+# drawn faults (decision 191 (a)), each a constructor whose body `numbers` pins (RUN_DEFAULTS, and `weight` names).
+SUITE_OPTIONS_FROM = {"default", "as_a_node_runs", "weighted_for_a_storm"}
 # Words quiet.rs may not write: it holds functions, and no type of its own or method that another file could call.
 QUIET_REFUSED_WORDS = {"impl", "trait"}
 # The entry's whole tail from its quiet call on, token for token: the call, and the run's end made in place.
@@ -810,6 +813,14 @@ def suite_rules(tree, counts):
                             and i + 1 < len(toks) and toks[i + 1][1] == "(")
             if t == "Step" and kind == "id" and i > 0 and (toks[i - 1][1] in ("as", "mod", "struct", "enum", "trait", "type", "fn", "union", "const", "static")):
                 broken.append(f"{path} takes the name Step, which is the harness's, at token {i}")
+            # A run's options come only from the constructors whose bodies are pinned, under the one name `Options`.
+            if t == "Options" and kind == "id":
+                if i + 2 < len(toks) and toks[i + 1][1] == "::" and toks[i + 2][1] not in SUITE_OPTIONS_FROM:
+                    broken.append(f"{path} makes a run's options by Options::{toks[i + 2][1]}, not one of {sorted(SUITE_OPTIONS_FROM)}, at token {i}")
+                if i + 1 < len(toks) and toks[i + 1][1] == "as":
+                    broken.append(f"{path} gives Options a second name, at token {i}")
+                if i > 0 and toks[i - 1][1] == "=" and any(toks[k][1] == "type" for k in range(max(0, i - 6), i)):
+                    broken.append(f"{path} gives Options a second name by a type alias, at token {i}")
             # A raw identifier is the name it spells (`r#Drop` is `Drop`), and would pass every rule here that reads names:
             # the suite writes none.
             if kind == "id" and t.startswith("r#"):
