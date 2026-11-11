@@ -24,6 +24,7 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::limits::POLICY_WORK;
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
+use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{CommitRecord, DoorOfNothing, MoveReply, MoveRequest, RefusedFor, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::policy::{DecidedBy, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest};
@@ -53,6 +54,13 @@ const ORDERS: [&str; 3] = ["order-0", "order-1", "order-2"];
 
 pub fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this app is a name")
+}
+
+/// The actor a node's door names for this order, as it names every actor and as a message to it is sent: by its type and
+/// id (S-WORK-05, DST-FINDINGS 129). The script and the workload ask an order there, so its moves and the messages it
+/// hears land in one actor.
+pub fn at_the_door(order: &str) -> String {
+    name_at_the_door(&name(ORDER), order)
 }
 
 fn field(called: &str, ty: Type) -> Field {
@@ -486,7 +494,7 @@ impl Scenario for Heard {
             _ => move_body(("OrderArm", order, kind), &[], &key),
         };
         Some(Request {
-            actor: order.to_owned(),
+            actor: at_the_door(order),
             body: body.ok()?,
         })
     }
