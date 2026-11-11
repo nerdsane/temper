@@ -155,3 +155,10 @@ Again on main as it stood when this was ready to land, since `running.rs` and `t
 scenario=a_personal_value_leaves_only_by_a_declared_door seed=0 commit=9e9a5beb50892e0ae6904a311c18312fb8ac0ca8 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
 scenario=a_personal_value_leaves_only_by_a_declared_door seed=1 commit=9e9a5beb50892e0ae6904a311c18312fb8ac0ca8 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
 scenario=a_personal_value_leaves_only_by_a_declared_door seed=2 commit=9e9a5beb50892e0ae6904a311c18312fb8ac0ca8 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
+
+Restored (decision 183, stream D, from the loosenings found in main's history): `a_stopped_rule_refuses_every_move` counts a scripted move committed only if it answered Applied, or Replayed once it had asked again under its key, and a first asking told Replayed fails (row 88's assertion half; its retries are stream B's to replace). At the commit below, with plant writer p4's S-VERIFY-06--a-rule-across-moves-reads-after-as-before in (scratchpad/plants/p4/patches/), it fails as below, through the stream D queue on ws10; the commit after this one takes the plant out.
+
+scenario=a_stopped_rule_refuses_every_move seed=0 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 1030: edge-tally on node 1, at 64: take_back at 64 leaves the rule count_never_falls broken
+scenario=a_stopped_rule_refuses_every_move seed=1 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 1030: edge-tally on node 1, at 64: take_back at 64 leaves the rule count_never_falls broken
+scenario=a_stopped_rule_refuses_every_move seed=2 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 1032: edge-tally on node 1, at 64: take_back at 64 leaves the rule count_never_falls broken
+scenario=a_stopped_rule_refuses_every_move seed=305 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 1030: edge-tally on node 1, at 64: take_back at 64 leaves the rule count_never_falls broken

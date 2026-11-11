@@ -26,3 +26,15 @@ scenario=a_head_in_an_answer_is_the_logs seed=0 commit=fdeb9747fe303298b95750387
 scenario=a_head_in_an_answer_is_the_logs seed=1 commit=fdeb9747fe303298b95750387729f672255a247c assertion=transition 225: node 2: one's log came to BrokenAt(0)
 scenario=a_head_in_an_answer_is_the_logs seed=2 commit=fdeb9747fe303298b95750387729f672255a247c assertion=transition 243: node 3: two's log came to BrokenAt(0)
 scenario=a_head_in_an_answer_is_the_logs seed=3 commit=fdeb9747fe303298b95750387729f672255a247c assertion=transition 410: node 3: two's log came to BrokenAt(0)
+
+Restored (decision 183, stream D, from the loosenings found in main's history): `chained.rs` runs 2,400 steps with every fault kind at its usual weight and a draw on every transition (row 38), one run of them and then the floors (row 40), and holds every node's view of a log, a former holder's too, to every head a caller was told (row 87), so both scenarios here changed. At the commit below, with plant writer p1's S-LOG-07--a-head-leaves-out-the-head-before-it and S-LOG-07--a-repeat-names-no-head in (scratchpad/plants/p1/patches/), both fail as below, through the stream D queue on ws10; the commit after this one takes the plants out. With them out, `the_chain_stays_whole_across_restarts` fails at seeds 3, 5, 7 and 19 of 0-19 and `a_head_in_an_answer_is_the_logs` at 3, 4, 5, 7, 15, 16, 18 and 19, so both are held, not landed green.
+
+scenario=the_chain_stays_whole_across_restarts seed=0 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 1051: node 3: two's log came to HeadDiffersAt(1)
+scenario=the_chain_stays_whole_across_restarts seed=1 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 263: the receipt of two at position 0 names no head
+scenario=the_chain_stays_whole_across_restarts seed=2 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 969: node 3: two's log came to BrokenAt(1)
+scenario=the_chain_stays_whole_across_restarts seed=3 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 281: the receipt of three at position 0 names no head
+scenario=the_chain_stays_whole_across_restarts seed=36 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 310: the receipt of two at position 0 names no head
+scenario=a_head_in_an_answer_is_the_logs seed=0 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 1051: node 3: two's log came to HeadDiffersAt(1)
+scenario=a_head_in_an_answer_is_the_logs seed=1 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 263: the receipt of two at position 0 names no head
+scenario=a_head_in_an_answer_is_the_logs seed=2 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 969: node 3: two's log came to BrokenAt(1)
+scenario=a_head_in_an_answer_is_the_logs seed=3 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 281: the receipt of three at position 0 names no head
