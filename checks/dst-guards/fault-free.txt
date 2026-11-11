@@ -315,7 +315,6 @@ scenarios/kernel/start-path/a_bad_row_fails_its_own_start.rs script drive 3 | ow
 scenarios/kernel/start-path/a_bad_row_fails_its_own_start.rs script pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/start-path/a_configured_value_that_differs_is_reported_not_applied.rs boots_on pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/start-path/a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there.rs script quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/kernel/start-path/a_door_judges_by_its_nodes_own_clock.rs door_answers_itself pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/start-path/a_door_judges_by_its_nodes_own_clock.rs script quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/start-path/a_door_lists_its_own_actors_files_alone.rs script quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/start-path/a_drawn_fault_reaches_a_doors_listing.rs run kinds-picked 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
