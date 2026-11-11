@@ -102,8 +102,7 @@ impl Authority {
 /// ownership, and none by its own id, so no agent borrows a grant whose holder shares its id (Sesh, decision 134: "I think
 /// it gets the person's roles."). A policy still tells the two apart by kind, so it can reserve a move for a person
 /// (S-AUTH-08), and a move keeps the agent as its principal and the person as who it acts for. Anyone else holds its own.
-/// The app's control actor reads an owner by this too, so an agent for an owner does what that owner does (decision 164).
-pub(crate) fn holds_the_grants_of(who: &Principal) -> Option<&OpaqueId> {
+fn holds_the_grants_of(who: &Principal) -> Option<&OpaqueId> {
     match who.kind() {
         CallerKind::AgentForPerson => who.person(),
         CallerKind::Person | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => Some(who.id()),
