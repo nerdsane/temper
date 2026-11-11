@@ -3,7 +3,7 @@
 //! and it reads no record. The namespace is the app's id, and an action a request could never reach, which no statement
 //! permits to one, is not described.
 
-use temper_ir::json::{Json, field_keeping_text};
+use temper_ir::json::{Json, field_keeping_text, held_by_option};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::policy::{Decision, Policy, What, Who};
@@ -255,32 +255,10 @@ fn schema_of(ty: &Type, depth: DepthLeft) -> Option<Json> {
     })
 }
 
-/// What a key holding a value of this type says in JSON Schema (S-IR-06): of an option, what it holds, since its `None` is
-/// the key left out and so never required; of any other type, its schema.
+/// What a key holding a value of this type says in JSON Schema (S-IR-06): of an option, what it holds, never required.
 fn keyed_schema(ty: &Type, depth: DepthLeft) -> Option<Json> {
     let below = depth.deeper().ok()?;
-    let held = match ty {
-        Type::Sum(variants) if ty.left_out_value().is_some() => variants
-            .iter()
-            .find(|(name, _)| name.as_str() == "Some")
-            .and_then(|(_, held)| held.as_ref()),
-        Type::Sum(_)
-        | Type::Bool
-        | Type::Int
-        | Type::Text
-        | Type::Time
-        | Type::Milliseconds
-        | Type::Blob
-        | Type::Record(_)
-        | Type::List(_)
-        | Type::Set(_)
-        | Type::Map(..)
-        | Type::Id(_)
-        | Type::ForeignId(_)
-        | Type::User
-        | Type::Principal => None,
-    };
-    schema_of(held.unwrap_or(ty), below.child())
+    schema_of(held_by_option(ty).unwrap_or(ty), below.child())
 }
 
 /// A field that keeps a text form, in the form it keeps (`temper_ir::json`): its number's digits.

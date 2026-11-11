@@ -23,7 +23,7 @@ use temper_check::obligation::aggregate_form;
 use temper_ir::errors::{InputError, LimitReached};
 use temper_ir::json::{
     Json, JsonRefusal, as_its_type, field_from_json, field_to_json, fields_to_json, from_json, key_as_its_type, key_from_json,
-    to_json, to_json_as,
+    to_json,
 };
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::converter::Converter;
@@ -5698,16 +5698,16 @@ fn answers_write_one_form(broken: &mut Vec<String>) {
             broken.push(format!("{form:?} under a key of {ty:?} must be refused as no form of it, and reads as {read:?}"));
         }
     }
-    // With its type, a value's form is the table's but for the options keys hold.
-    let typed = [
-        (opt_int.clone(), some(int(4)), some_json(json_number(4))),
-        (Type::List(Box::new(inner.clone())), Value::List(vec![field_a(none.clone())]), Json::Array(vec![object(Vec::new())])),
-        (inner.clone(), field_a(some(int(3))), object(vec![("a", json_number(3))])),
+    // A value's form is the table's, but for the options a record's keys hold.
+    let written = [
+        (some(int(4)), some_json(json_number(4))),
+        (Value::List(vec![field_a(none.clone())]), Json::Array(vec![object(Vec::new())])),
+        (field_a(some(int(3))), object(vec![("a", json_number(3))])),
     ];
-    for (ty, value, form) in typed {
-        match to_json_as(&value, &ty, depth()) {
+    for (value, form) in written {
+        match to_json(&value, depth()) {
             Ok(said) if said == form => {}
-            said => broken.push(format!("{value:?} of {ty:?} must write {form:?}, and writes {said:?}")),
+            said => broken.push(format!("{value:?} must write {form:?}, and writes {said:?}")),
         }
     }
 }

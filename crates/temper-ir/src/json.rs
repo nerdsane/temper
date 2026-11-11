@@ -8,7 +8,7 @@
 //! | `Time` | a number, milliseconds since the Unix epoch |
 //! | `Milliseconds` | a number, never below zero |
 //! | `Blob` | `{"hash": "<lower-case hex>", "size": <number>}`, out only |
-//! | `Record` | an object with exactly its fields, each optional one held as a key holds an option |
+//! | `Record` | an object with exactly its fields, an optional one as a key holds an option |
 //! | `List` | an array, in order |
 //! | `Set` | an array in the values' order, with no value twice |
 //! | `Map` | an array of `[key, value]` pairs in the keys' order, with no key twice |
@@ -21,16 +21,13 @@
 //!
 //! So a value comes back from its form as the same value, given its type, and nothing else reads as it.
 //! No type's form is `null` on the way in: a left-out optional input key means `None` (S-IR-06), which
-//! `InputSchema::check_request` says, a left-out optional field of a record does too, and an object's keys are its
-//! own to close. A blob's hash and size and a principal are what only the kernel gives (S-IR-06), so they leave and
-//! never enter.
+//! `InputSchema::check_request` says, and an object's keys are its own to close. A blob's hash and size
+//! and a principal are what only the kernel gives (S-IR-06), so they leave and never enter.
 //!
-//! An optional value has one form, both ways (S-IR-06, decision 191 (q)). Where a key holds it, an input key or a
-//! record's field at any depth, its `Some` is the form of what it holds and its `None` is the key left out, so
-//! `{"Some": v}` and `"None"` are no form of it there, unless what it holds reads them as itself: an option of text takes
-//! the string `"None"` as that text. Where no key holds it (an item of a list or a set, a map's key or value, a variant's
-//! payload, or an option's own value) nothing can be left out, so it keeps the sum's form, its one form there. Writing
-//! that form needs the value's type, so [`to_json_as`] writes it and [`to_json`], which has no type, writes the sum's.
+//! An optional value has one form both ways (S-IR-06, decision 191 (q)). Where a key holds it, an input key or a
+//! record's field at any depth, its `Some` is what it holds and its `None` the key left out, so `{"Some": v}` and
+//! `"None"` there are only what the held type reads them as. Where no key holds it (an item, a map's key or value, a
+//! payload, an option's own value) nothing can be left out, so it keeps the sum's form.
 //!
 //! A field that must keep a text form declares it (`DoorMark::KeepsTextForm`), and then its number is a
 //! string of decimal digits, both ways. [`json_from_text`] is the one reader of JSON's own text, which takes the
@@ -126,7 +123,9 @@ pub fn to_json(value: &Value, depth: DepthLeft) -> Result<Json, LimitReached> {
         Value::Record(fields) => {
             let mut made = Vec::new();
             for (name, held) in fields {
-                made.push((name.as_str().to_string(), to_json(held, below.child())?));
+                if let Some(held) = under_a_key(held) {
+                    made.push((name.as_str().to_string(), to_json(held, below.child())?));
+                }
             }
             Json::Object(made)
         }
@@ -161,197 +160,18 @@ pub fn to_json(value: &Value, depth: DepthLeft) -> Result<Json, LimitReached> {
     })
 }
 
-/// The `Some` of the library's optional type and what it holds, if this is that type.
-fn held_by_option(ty: &Type) -> Option<(&Name, &Type)> {
-    ty.left_out_value()?;
-    let variants = match ty {
-        Type::Sum(variants) => variants,
-        Type::Bool
-        | Type::Int
-        | Type::Text
-        | Type::Time
-        | Type::Milliseconds
-        | Type::Blob
-        | Type::Record(_)
-        | Type::List(_)
-        | Type::Set(_)
-        | Type::Map(..)
-        | Type::Id(_)
-        | Type::ForeignId(_)
-        | Type::User
-        | Type::Principal => return None,
-    };
-    let (some, held) = variants.iter().find(|(name, _)| name.as_str() == "Some")?;
-    Some((some, held.as_ref()?))
-}
-
-/// The fields a value holds, if it is a record.
-fn fields_of(value: &Value) -> Option<&SortedMap<Name, Value>> {
-    match value {
-        Value::Record(fields) => Some(fields),
-        Value::Bool(_)
-        | Value::Int(_)
-        | Value::Text(_)
-        | Value::Time(_)
-        | Value::Milliseconds(_)
-        | Value::Blob(_)
-        | Value::List(_)
-        | Value::Set(_)
-        | Value::Map(_)
-        | Value::Sum { .. }
-        | Value::Id { .. }
-        | Value::ForeignId { .. }
-        | Value::User(_)
-        | Value::Principal(_) => None,
-    }
-}
-
-/// The entries a value holds, if it is a map.
-fn entries_of(value: &Value) -> Option<&SortedMap<Value, Value>> {
-    match value {
-        Value::Map(entries) => Some(entries),
-        Value::Bool(_)
-        | Value::Int(_)
-        | Value::Text(_)
-        | Value::Time(_)
-        | Value::Milliseconds(_)
-        | Value::Blob(_)
-        | Value::Record(_)
-        | Value::List(_)
-        | Value::Set(_)
-        | Value::Sum { .. }
-        | Value::Id { .. }
-        | Value::ForeignId { .. }
-        | Value::User(_)
-        | Value::Principal(_) => None,
-    }
-}
-
-/// What a key holding this value of this type writes (S-IR-06): nothing for an option's `None`, and for its `Some` what
-/// it holds, of the type it holds. Any other value is itself, of its own type.
-fn under_a_key<'a>(value: &'a Value, ty: &'a Type) -> Option<(&'a Value, &'a Type)> {
-    let Some((_, held)) = held_by_option(ty) else {
-        return Some((value, ty));
-    };
-    match value {
-        Value::Sum { variant, payload } => match payload {
-            None if variant.as_str() == "None" => None,
-            Some(inner) if variant.as_str() == "Some" => Some((inner, held)),
-            None | Some(_) => Some((value, ty)),
-        },
-        Value::Bool(_)
-        | Value::Int(_)
-        | Value::Text(_)
-        | Value::Time(_)
-        | Value::Milliseconds(_)
-        | Value::Blob(_)
-        | Value::Record(_)
-        | Value::List(_)
-        | Value::Set(_)
-        | Value::Map(_)
-        | Value::Id { .. }
-        | Value::ForeignId { .. }
-        | Value::User(_)
-        | Value::Principal(_) => Some((value, ty)),
-    }
-}
-
-/// A value's JSON form, given its type: the table's, with each record's optional field, at any depth, as a key holds an
-/// option (S-IR-06). What is not of its type, which no checked value is, is written by the table alone.
-pub fn to_json_as(value: &Value, ty: &Type, depth: DepthLeft) -> Result<Json, LimitReached> {
-    let below = depth.deeper()?;
-    Ok(match ty {
-        Type::Record(types) => {
-            let Some(fields) = fields_of(value) else {
-                return to_json(value, below.child());
-            };
-            let mut made = Vec::new();
-            for (name, held) in fields {
-                let Some(field_type) = types.get(name) else {
-                    return to_json(value, below.child());
-                };
-                if let Some((inner, inner_type)) = under_a_key(held, field_type) {
-                    made.push((name.as_str().to_string(), to_json_as(inner, inner_type, below.child())?));
-                }
-            }
-            Json::Object(made)
+/// What a key holding this value writes (S-IR-06): nothing for the library option's `None`, what it holds for its
+/// `Some`, and any other value itself. The loader keeps both names to that option alone (`NO_APP_DECLARES`).
+fn under_a_key(value: &Value) -> Option<&Value> {
+    if let Value::Sum { variant, payload } = value {
+        if variant.as_str() == "None" && payload.is_none() {
+            return None;
         }
-        Type::List(item) | Type::Set(item) => {
-            let items: Vec<&Value> = match value {
-                Value::List(items) => items.iter().collect(),
-                Value::Set(items) => items.iter().collect(),
-                Value::Bool(_)
-                | Value::Int(_)
-                | Value::Text(_)
-                | Value::Time(_)
-                | Value::Milliseconds(_)
-                | Value::Blob(_)
-                | Value::Record(_)
-                | Value::Map(_)
-                | Value::Sum { .. }
-                | Value::Id { .. }
-                | Value::ForeignId { .. }
-                | Value::User(_)
-                | Value::Principal(_) => return to_json(value, below.child()),
-            };
-            let mut made = Vec::new();
-            for one in items {
-                made.push(to_json_as(one, item, below.child())?);
-            }
-            Json::Array(made)
+        if let (true, Some(held)) = (variant.as_str() == "Some", payload) {
+            return Some(held);
         }
-        Type::Map(key_type, value_type) => {
-            let Some(entries) = entries_of(value) else {
-                return to_json(value, below.child());
-            };
-            let mut made = Vec::new();
-            for (key, held) in entries {
-                let pair = vec![
-                    to_json_as(key, key_type, below.child())?,
-                    to_json_as(held, value_type, below.child())?,
-                ];
-                made.push(Json::Array(pair));
-            }
-            Json::Array(made)
-        }
-        Type::Sum(variants) => match value {
-            Value::Sum {
-                variant,
-                payload: Some(held),
-            } => match variants.get(variant) {
-                Some(Some(payload_type)) => Json::Object(vec![(
-                    variant.as_str().to_string(),
-                    to_json_as(held, payload_type, below.child())?,
-                )]),
-                Some(None) | None => to_json(value, below.child())?,
-            },
-            Value::Bool(_)
-            | Value::Int(_)
-            | Value::Text(_)
-            | Value::Time(_)
-            | Value::Milliseconds(_)
-            | Value::Blob(_)
-            | Value::Record(_)
-            | Value::List(_)
-            | Value::Set(_)
-            | Value::Map(_)
-            | Value::Sum { .. }
-            | Value::Id { .. }
-            | Value::ForeignId { .. }
-            | Value::User(_)
-            | Value::Principal(_) => to_json(value, below.child())?,
-        },
-        Type::Bool
-        | Type::Int
-        | Type::Text
-        | Type::Time
-        | Type::Milliseconds
-        | Type::Blob
-        | Type::Id(_)
-        | Type::ForeignId(_)
-        | Type::User
-        | Type::Principal => to_json(value, below.child())?,
-    })
+    }
+    Some(value)
 }
 
 fn items_of(json: &Json) -> Result<&[Json], JsonRefusal> {
@@ -407,13 +227,9 @@ fn record_from(fields: &SortedMap<Name, Type>, json: &Json, depth: DepthLeft) ->
         }
     }
     for (name, field_type) in fields.iter() {
-        if made.contains_key(name) {
-            continue;
+        if !made.contains_key(name) {
+            made.insert(name.clone(), field_type.left_out_value().ok_or_else(|| JsonRefusal::MissingKey(name.clone()))?);
         }
-        let Some(none) = field_type.left_out_value() else {
-            return Err(JsonRefusal::MissingKey(name.clone()));
-        };
-        made.insert(name.clone(), none);
     }
     Ok(Value::Record(SortedMap::of_within(made, &below)))
 }
@@ -506,23 +322,29 @@ pub fn from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value
     })
 }
 
-/// The value a key's JSON form is, given the key's type (S-IR-06): of an option, what it holds, as `Some`, and of any
-/// other type, its form by the table. A key left out is for its reader to say, `None` of an option.
+/// What the library's optional type holds, if this is that type.
+pub fn held_by_option(ty: &Type) -> Option<&Type> {
+    ty.left_out_value()?;
+    let mut held = None;
+    if let Type::Sum(variants) = ty {
+        held = variants.iter().find_map(|(name, payload)| payload.as_ref().filter(|_| name.as_str() == "Some"));
+    }
+    held
+}
+
+/// The value a key's JSON form is, given its type (S-IR-06): of the library's option, what it holds, read as the
+/// table's `{"Some": <it>}`.
 pub fn key_from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value, JsonRefusal> {
     let below = depth.deeper().map_err(JsonRefusal::Limit)?;
-    let Some((some, held)) = held_by_option(expected) else {
-        return from_json(json, expected, below.child());
-    };
-    Ok(Value::Sum {
-        variant: some.clone(),
-        payload: Some(alloc::boxed::Box::new(from_json(json, held, below.child())?)),
-    })
+    match held_by_option(expected) {
+        Some(_) => from_json(&Json::Object(vec![("Some".to_string(), json.clone())]), expected, below.child()),
+        None => from_json(json, expected, below.child()),
+    }
 }
 
 /// What a request's value is once its key's type reads it (S-READ-03), for a route that holds no table and hands on
-/// each JSON form as it came: a text as a status, an id or a person, and of an optional key what it holds, as `Some`, by
-/// [`key_from_json`] (S-IR-06). A value already of its type, as one the kernel holds, stays as it is. A value that is no
-/// form of this type comes back as it was, for the action's schema to refuse, naming the key, as it does any other.
+/// each JSON form as it came: by [`key_from_json`], and a value already of its type, as one the kernel holds, as it is.
+/// A value that is no form of this type comes back as it was, for the action's schema to refuse, naming the key.
 pub fn as_its_type(value: Value, expected: &Type) -> Value {
     if value.conforms_to(expected, DepthLeft::of(RECURSION)) == Ok(true) {
         return value;
@@ -554,10 +376,8 @@ pub fn key_as_its_type(app: &App, action: &Action, key: &InputKey, value: Value)
     read.unwrap_or(value)
 }
 
-/// A record's fields as an answer writes them (S-IR-06, S-READ-03): each by [`field_to_json`], so an optional field is
-/// what it holds or no key at all, and a read gives each field the form a move takes. A field the IR serving it does not
-/// declare, or any field when no IR is held, is written by the table alone. The record spends one level of the limit,
-/// as its value would.
+/// A record's fields as an answer writes them (S-IR-06, S-READ-03): by [`field_to_json`] where the IR serving it
+/// declares them, else by the table, so an optional field is what it holds, or no key for `None`.
 pub fn fields_to_json(app: Option<&App>, record: &Name, fields: &BTreeMap<Name, Value>) -> Result<Json, LimitReached> {
     let declared = app.and_then(|app| Some((app, app.record(record)?)));
     let mut made = Vec::new();
@@ -565,19 +385,17 @@ pub fn fields_to_json(app: Option<&App>, record: &Name, fields: &BTreeMap<Name, 
         let field = declared.and_then(|(app, held)| Some((app, held.fields.iter().find(|field| &field.name == name)?)));
         let form = match field {
             Some((app, field)) => field_to_json(app, record, field, value)?,
-            None => Some(to_json(value, DepthLeft::of(RECURSION))?),
+            None => under_a_key(value).map(|held| to_json(held, DepthLeft::of(RECURSION))).transpose()?,
         };
-        if let Some(form) = form {
-            made.push((name.as_str().to_string(), form));
-        }
+        made.extend(form.map(|form| (name.as_str().to_string(), form)));
     }
     Ok(Json::Object(made))
 }
 
-/// A field's JSON form where a key holds it: the table's, an optional field as what it holds and its `None` as no key
-/// (`None` here), or for a field that keeps a text form, its number's digits.
+/// A field's JSON form where a key holds it, or `None` for an option's `None`: the table's, or for a field that keeps
+/// a text form, its number's digits.
 pub fn field_to_json(app: &App, record: &Name, field: &Field, value: &Value) -> Result<Option<Json>, LimitReached> {
-    let Some((value, ty)) = under_a_key(value, &field.ty) else {
+    let Some(value) = under_a_key(value) else {
         return Ok(None);
     };
     if app.keeps_text_form(record, &field.name) {
@@ -599,7 +417,7 @@ pub fn field_to_json(app: &App, record: &Name, field: &Field, value: &Value) -> 
             | Value::Principal(_) => {}
         }
     }
-    to_json_as(value, ty, DepthLeft::of(RECURSION)).map(Some)
+    to_json(value, DepthLeft::of(RECURSION)).map(Some)
 }
 
 /// The value of a field a JSON form is, by [`field_to_json`]'s rule, or why it is none.
