@@ -74,8 +74,6 @@ use temperd_dst::replay::parse_file_key;
 use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
 pub use temperd_dst::{IoId, Schedule, Step};
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
-/// How a node's messaging sends for a caller, the waits between its goes among it, as the pinned runtime has it.
-pub use temperd_messaging::Config as MessagingConfig;
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind as AnswerKind;
 use temperd_messaging::{NeverRan, SendError};

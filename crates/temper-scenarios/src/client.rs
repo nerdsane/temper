@@ -30,7 +30,7 @@ use temper_kernel::control::ControlRequest;
 use temper_kernel::history::HistoryRequest;
 use temper_kernel::outcome::{CallEnded, ReadRequest};
 use temper_kernel::platform::PlatformRequest;
-use temper_sim::{Event, Failure, MessagingConfig, NodeView, Request, Scenario, Schedule, Sim, World};
+use temper_sim::{Event, Failure, NodeView, Request, Scenario, Schedule, Sim, World};
 
 /// How long a node goes on asking for its caller, its goes again included, so a taken-over actor's lease can run out
 /// first: temperd's `Node::ask` (`vendor/temperd/crates/runtime/src/node.rs`, `ASK_WITHIN_MS`), the promise a node
@@ -39,6 +39,11 @@ pub const ASK_WITHIN_MS: u64 = 60_000;
 /// How long past that the caller of an ask waits to hear how it ended (the same file's `HEAR_ITS_END_MS`). A client
 /// that has heard nothing by then has heard that its ask may have run.
 pub const HEAR_ITS_END_MS: u64 = 5_000;
+/// How long a node's messaging waits before it sends again what could not go (temperd's messaging `Config::default`,
+/// `first_delay_ms`, in `vendor/temperd/crates/messaging/src/lib.rs`): a client waits so long after its first try.
+const FIRST_DELAY_MS: u64 = 100;
+/// The longest that wait grows to, doubling each time (the same `Config`'s `most_delay_ms`).
+const MOST_DELAY_MS: u64 = 2_000;
 
 /// How a request goes in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,8 +135,7 @@ pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: 
         ended: None,
     };
     let mut asked = Asked { ended: None };
-    let goes = MessagingConfig::default();
-    let mut delay_ms = goes.first_delay_ms;
+    let mut delay_ms = FIRST_DELAY_MS;
     let mut tried = None;
     loop {
         run_until(sim, &mut hearing, asking_until, |world, _| {
@@ -157,7 +161,7 @@ pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: 
                 return Ok(asked);
             }
             let again_ms = now_ms.saturating_add(delay_ms).min(asking_until);
-            delay_ms = delay_ms.saturating_mul(2).min(goes.most_delay_ms);
+            delay_ms = delay_ms.saturating_mul(2).min(MOST_DELAY_MS);
             run_until(sim, &mut hearing, again_ms, |_, hearing| hearing.ended.is_some())?;
             if let Some(late) = hearing.ended.take() {
                 this_try = Some(late);
