@@ -3,6 +3,11 @@
 //! caller's request through the one client (crates/temper-scenarios/src/client.rs) at a node's real door, or a step of
 //! the seed's own schedule, which draws the faults of the simulator's fault model by its weights. Every invariant
 //! (`invariant::every`) is checked after every transition of the run, whatever took it.
+#![expect(
+    dead_code,
+    reason = "the storm's calls for the suite's files that come next (run/unit-notes/new-dst-design.md): quiet.rs, schedules.rs"
+)]
+use temper_ir::kinds::App;
 use temper_kernel::served::ServedMachine;
 use temper_sim::{Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
 
@@ -69,7 +74,7 @@ impl Swarm {
             if at < *weight {
                 return *kind;
             }
-            at -= weight;
+            at = at.saturating_sub(*weight);
         }
         Kind::Schedule
     }
@@ -79,19 +84,23 @@ impl Swarm {
 /// every invariant, by what an observer could see.
 pub struct Judge {
     invariants: Vec<Box<dyn Invariant>>,
-    /// Each ask the one client made, and how its last try ended.
+    /// Each ask the one client has finished, and how its last try ended.
     pub heard: Vec<Heard>,
+    /// The ask the one client is making now, if any.
+    pub asking: Option<Heard>,
     /// Each actor a caller has asked of.
     pub actors: Vec<String>,
+    /// Each app the storm loaded, by the hash of the bundle it is served under.
+    pub apps: Vec<(String, App)>,
 }
 
 impl Scenario for Judge {
     fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
-        let seen = Observed::of(world, &self.heard, &self.actors);
+        let seen = Observed::of(world, (&self.heard, self.asking.as_ref()), &self.actors, &self.apps);
         for invariant in &self.invariants {
             invariant
                 .check(&seen)
-                .map_err(|broken| format!("{} broke: {}", broken.invariant, broken.what))?;
+                .map_err(|broken| format!("{} ({}) broke: {}", broken.invariant, invariant.covers().join(", "), broken.what))?;
         }
         Ok(())
     }
@@ -111,6 +120,7 @@ impl Run {
     pub fn start(seed: u64) -> Result<Self, Ending> {
         let swarm = Swarm::of(seed);
         let counter = apps::counter().map_err(|why| Ending::failed(String::new(), why))?;
+        let served = (counter.hash.clone(), counter.app.clone());
         let options = Options {
             nodes: swarm.nodes.clone(),
             bundle: Some(counter.bundle),
@@ -119,7 +129,9 @@ impl Run {
         let mut judge = Judge {
             invariants: invariant::every(),
             heard: vec![],
+            asking: None,
             actors: vec![],
+            apps: vec![served],
         };
         let sim = Sim::<ServedMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
@@ -144,15 +156,20 @@ impl Run {
             actor: &request.actor,
             body: &request.body,
         };
-        let asked = client::ask_to(&mut self.sim, &mut self.judge, to, ask)?;
-        self.judge.heard.push(Heard {
+        self.judge.asking = Some(Heard {
             actor: request.actor.clone(),
             body: request.body.clone(),
             is,
             to,
-            ended: asked.ended.clone(),
+            ended: None,
         });
-        Ok(asked)
+        let asked = client::ask_to(&mut self.sim, &mut self.judge, to, ask);
+        let mut heard = self.judge.asking.take();
+        if let (Some(heard), Ok(asked)) = (heard.as_mut(), asked.as_ref()) {
+            heard.ended.clone_from(&asked.ended);
+        }
+        self.judge.heard.extend(heard);
+        asked
     }
 
     /// One step a schedule names.
@@ -174,7 +191,7 @@ impl Run {
 
     /// A keyed write this actor's app takes, under a key of its own: its own rules may refuse it, which is an answer.
     pub fn a_write(&mut self, actor: &str) -> Option<Request> {
-        self.asked += 1;
+        self.asked = self.asked.saturating_add(1);
         let key = format!("storm-{}", self.asked);
         apps::counter_move(actor, "bump", vec![("amount".to_owned(), apps::int(1))], &key).ok()
     }
@@ -207,7 +224,7 @@ impl Run {
 
     /// A caller's next request: a move of one of the storm's records, under a key of its own.
     fn a_request(&mut self) -> Option<Request> {
-        self.asked += 1;
+        self.asked = self.asked.saturating_add(1);
         let record = format!("counter-{}", self.draw.choose(self.swarm.records.max(1)));
         let key = format!("storm-{}", self.asked);
         let (action, input) = match self.draw.choose(3) {

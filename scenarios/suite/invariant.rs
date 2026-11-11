@@ -1,6 +1,11 @@
 //! What the suite judges a run by. An invariant is checked after every step of a run, and reads only what a real
 //! observer could see: the answers the one client heard, the bucket's files, and each node's log as it serves it. Never
 //! the simulator's private state. Each names the SPEC promises it holds (`covers`), for run/unit-notes/suite-coverage.md.
+#![expect(
+    dead_code,
+    reason = "what an observer sees, for the suite's invariants that come next (run/unit-notes/new-dst-design.md)"
+)]
+use temper_ir::kinds::App;
 use temper_kernel::commit::CommitRecord;
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use crate::client::{Asks, To};
@@ -70,13 +75,26 @@ pub const fn answered(ended: Option<&Event>) -> bool {
 pub struct Observed<'a> {
     world: &'a World<'a>,
     heard: &'a [Heard],
+    asking: Option<&'a Heard>,
     actors: &'a [String],
+    apps: &'a [(String, App)],
 }
 
 impl<'a> Observed<'a> {
     #[must_use]
-    pub const fn of(world: &'a World<'a>, heard: &'a [Heard], actors: &'a [String]) -> Self {
-        Self { world, heard, actors }
+    pub const fn of(
+        world: &'a World<'a>,
+        (heard, asking): (&'a [Heard], Option<&'a Heard>),
+        actors: &'a [String],
+        apps: &'a [(String, App)],
+    ) -> Self {
+        Self {
+            world,
+            heard,
+            asking,
+            actors,
+            apps,
+        }
     }
 
     /// The run's clock.
@@ -97,10 +115,23 @@ impl<'a> Observed<'a> {
         self.actors
     }
 
-    /// Each ask the one client made, and how its last try ended.
+    /// Each ask the one client has finished, and how its last try ended.
     #[must_use]
     pub const fn heard(&self) -> &[Heard] {
         self.heard
+    }
+
+    /// Every request the one client has sent, in order, the one it is asking now last, with nothing heard of it yet:
+    /// what an observer of the client sees, answered or not.
+    #[must_use]
+    pub fn sent(&self) -> Vec<&Heard> {
+        self.heard.iter().chain(self.asking).collect()
+    }
+
+    /// The app a bundle of this hash is, as the storm loaded it.
+    #[must_use]
+    pub fn app_of(&self, bundle: &str) -> Option<&App> {
+        self.apps.iter().find(|(hash, _)| hash == bundle).map(|(_, app)| app)
     }
 
     /// The change files the bucket holds for this actor.

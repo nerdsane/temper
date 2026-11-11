@@ -18,6 +18,8 @@ const COUNTER: &str = include_str!("../../checks/admission-binary/app.qnt");
 pub struct Loaded {
     pub app: App,
     pub bundle: HeldBundle,
+    /// The hash of the bundle it is served under.
+    pub hash: String,
 }
 
 /// The counter, through the real generator and the one loader.
@@ -31,14 +33,15 @@ pub fn counter() -> Result<Loaded, String> {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
     let admitted = load(&files, &ceilings).map_err(|why| format!("the one loader refused the counter: {why:?}"))?;
-    let hash = sha256(COUNTER.as_bytes());
+    let hash: String = sha256(COUNTER.as_bytes()).0.iter().map(|byte| format!("{byte:02x}")).collect();
     let serving = Serving {
-        bundle: hash.0.iter().map(|byte| format!("{byte:02x}")).collect(),
+        bundle: hash.clone(),
         control_position: 0,
     };
     Ok(Loaded {
         bundle: HeldBundle::of(admitted.ir.clone(), serving),
         app: admitted.ir,
+        hash,
     })
 }
 
