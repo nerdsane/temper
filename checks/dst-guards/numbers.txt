@@ -798,7 +798,6 @@ scenarios/kernel/timers/a_delivery_fires_only_a_live_due_arming.rs STEPS_PER_ROU
 scenarios/kernel/timers/a_delivery_fires_only_a_live_due_arming.rs run.faults faults_here().into_iter().filter(once).collect() | base
 scenarios/kernel/timers/a_delivery_fires_only_a_live_due_arming.rs run.steps STEPS_PER_ROUND | base
 scenarios/kernel/timers/a_give_up_is_one_commit_of_its_arming.rs DUE_IN_MS 2_000 | base
-scenarios/kernel/timers/a_give_up_is_one_commit_of_its_arming.rs MINUTE_MS 60_000 | base
 scenarios/kernel/timers/a_give_up_is_one_commit_of_its_arming.rs MOST_MINUTES 60 | base
 scenarios/kernel/timers/a_give_up_is_one_commit_of_its_arming.rs PAST_ANY_DEADLINE_MS 253_402_300_800_000 | base
 scenarios/kernel/timers/a_give_up_is_one_commit_of_its_arming.rs run.faults sha256:f3ddb80704c95024 | base
