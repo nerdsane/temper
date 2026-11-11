@@ -112,3 +112,11 @@ The world's own caller (Sesh, decision 164 (h); FOR-SESH-SHORT 46). `ask_under` 
 The move below takes only the world's asks onto the one client. Its own waits stay on `Sim::pass`, and so do their rows in checks/dst-guards/fault-free.txt. Stepping them under the seed's schedule is held for Sesh, on its review (held-for-sesh.md, 11 Nov, about 4:54 am: `land/dstp-B1-outside-effects` @ 954c725e6).
 
 With the move (the commit before this one), every scenario here ran at seeds 0 to 19 twice at 595f778d7, on ws-7 through `ws-run` (land3-6f4e94e74), and all 340 runs passed, the same both times.
+
+## Its red: a plant only the moved world catches
+
+A caller's write fails its handler every other time it reaches a commit: a spurious failure of a valid write. It is an ad hoc plant in the kernel's `append_commit`, crates/temper-kernel/src/commit.rs: a counter of caller requests, and `Err(MachineError("a planted handler failure"))` on every odd one. Main's caller sent a write again on any end but an answer, so it hid the failure. The one client gives a write's handler failure back, as decision 164 (h) has it ("every other answer passed back unchanged"). Run at seeds 0 to 19 once, on ws-7 through `ws-run` (p5-oe-mn):
+
+- at main e0069c0fb, with the world's own caller: all 480 runs of this folder's and module-node's scenarios passed, so the old caller did not catch it;
+- on the moved world at 595f778d7: 180 of its 340 runs failed, in 9 of its 17 scenarios, each with the write that failed its handler named, for example effect_key_is_stored_and_kept_on_every_attempt seed 0: pay_keyed on p2 was never answered.
+
