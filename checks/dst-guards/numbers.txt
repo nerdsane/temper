@@ -571,16 +571,15 @@ scenarios/kernel/messages-between-actors/every_follow_on_ends_once_under_faults.
 scenarios/kernel/messages-between-actors/every_follow_on_ends_once_under_faults.rs STEPS 3_000 | base
 scenarios/kernel/messages-between-actors/every_follow_on_ends_once_under_faults.rs run.faults faults_here() | base
 scenarios/kernel/messages-between-actors/every_follow_on_ends_once_under_faults.rs run.steps STEPS | base
-scenarios/kernel/messages-between-actors/message_no_receiver_answers_ends_unknown.rs WATCHED_AFTER_MS 60*MINUTE_MS | base
+scenarios/kernel/messages-between-actors/message_no_receiver_answers_ends_unknown.rs WATCHED_AFTER_MS 3_600_000 | decision 187; an hour, which is what 60*MINUTE_MS meant, now that parcels.rs holds no copy of the timers' minute
 scenarios/kernel/messages-between-actors/messages_land_in_their_senders_log_order.rs MOVES 40 | base
 scenarios/kernel/messages-between-actors/messages_land_in_their_senders_log_order.rs PAST_THE_LAST_DEADLINE_MS 253_402_300_800_000 | base
 scenarios/kernel/messages-between-actors/messages_land_in_their_senders_log_order.rs STEPS 3_000 | base
 scenarios/kernel/messages-between-actors/messages_land_in_their_senders_log_order.rs run.faults faults_here() | base
 scenarios/kernel/messages-between-actors/messages_land_in_their_senders_log_order.rs run.steps STEPS | base
 scenarios/kernel/messages-between-actors/parcels.rs IDLE_MS 5_000 | base
-scenarios/kernel/messages-between-actors/parcels.rs JUMP_MS 60*MINUTE_MS | base
+scenarios/kernel/messages-between-actors/parcels.rs JUMP_MS 3_600_000 | decision 187; an hour, which is what 60*MINUTE_MS meant, now that this file holds no copy of the timers' minute
 scenarios/kernel/messages-between-actors/parcels.rs LOOKS 5 | base
-scenarios/kernel/messages-between-actors/parcels.rs MINUTE_MS 60_000 | base
 scenarios/kernel/messages-between-actors/parcels.rs NODES [1,2,3] | base
 scenarios/kernel/messages-between-actors/parcels.rs PAST_ANY_LEASE_MS 25_000 | base
 scenarios/kernel/messages-between-actors/parcels.rs PAST_THE_LAST_DEADLINE_MS 253_402_300_800_000 | base
@@ -588,7 +587,7 @@ scenarios/kernel/messages-between-actors/parcels.rs REMINDER_MS 30_000 | base
 scenarios/kernel/messages-between-actors/parcels.rs SETTLING_RUNS 5 | base
 scenarios/kernel/messages-between-actors/parcels.rs SOON_MS 5*60_000 | base
 scenarios/kernel/messages-between-actors/parcels.rs SPREAD 12 | base
-scenarios/kernel/messages-between-actors/parcels.rs WATCHED_MS 20*MINUTE_MS | base
+scenarios/kernel/messages-between-actors/parcels.rs WATCHED_MS 20*WAKE_SCAN_EVERY.value().0 | decision 187; twenty of the scanner's periods, which is what 20*MINUTE_MS meant, read from production
 scenarios/kernel/messages-between-actors/parcels.rs no_faults.faults vec![] | base
 scenarios/kernel/messages-between-actors/refusal_behind_a_success_is_journaled.rs CLOSED_LOG 2 | base
 scenarios/kernel/messages-between-actors/retried_request_repeats_no_follow_on.rs HOLDER 2 | base

@@ -3,7 +3,6 @@ const crates/temper-sim/src/lib.rs ASK_HEAR_ITS_END_MS = 5000 copies vendor/temp
 const crates/temper-sim/src/lib.rs ASK_WITHIN_MS = 60000 copies vendor/temperd/crates/runtime/src/node.rs ASK_WITHIN_MS
 const scenarios/auth/agent-kind/world.rs MINUTE_MS = 60000 copies vendor/temperd/crates/timers/src/names.rs MINUTE_MS
 const scenarios/host/conformance/wake_scripted.rs MINUTE_MS = 60000 copies vendor/temperd/crates/timers/src/names.rs MINUTE_MS
-const scenarios/kernel/messages-between-actors/parcels.rs MINUTE_MS = 60000 copies vendor/temperd/crates/timers/src/names.rs MINUTE_MS
 const scenarios/kernel/outside-effects/world.rs ONE_MINUTE_MS = 60000 copies vendor/temperd/crates/timers/src/names.rs MINUTE_MS
 const scenarios/read/real-app-inputs/a_long_id_is_kept_as_a_short_one.rs NAME_MAX = 255 copies vendor/temperd/crates/storage/src/local.rs NAME_MAX
 impl crates/temper-sim/src/lib.rs temper_host::FollowsGrants for LearnedGrants
