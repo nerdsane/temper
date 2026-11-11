@@ -24,7 +24,7 @@ use temper_sim::{Options, Schedule};
 
 use super::judge::{Asked, Ends, run_moves, shuffled};
 use super::ledger::alice;
-use super::twins::{a_move, caller_key, field, name, opening, record_type, request_of, statement};
+use super::twins::{a_move, actor_of, caller_key, field, name, opening, record_type, request_of, statement};
 use crate::Ending;
 
 const GAUGE: &str = "Gauge";
@@ -279,7 +279,7 @@ impl MakesMachine for GaugeApp {
 
 fn asked(action: &str, value: i128, ends: Ends) -> Asked {
     Asked {
-        actor: RECORD.to_owned(),
+        actor: actor_of((GAUGE, RECORD)),
         request: request_of(RECORD, action, &alice(), vec![(INPUT.to_owned(), number(value))]),
         ends,
     }
@@ -288,7 +288,7 @@ fn asked(action: &str, value: i128, ends: Ends) -> Asked {
 pub fn run(seed: u64) -> Ending {
     let mut rng = Schedule::stream(seed, "a_condition_with_no_form_is_never_dropped");
     let opens = [Asked {
-        actor: RECORD.to_owned(),
+        actor: actor_of((GAUGE, RECORD)),
         request: request_of(RECORD, OPEN, &alice(), vec![(LEVEL.to_owned(), number(1))]),
         ends: Ends::Applied,
     }];
