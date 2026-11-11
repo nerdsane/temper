@@ -795,11 +795,10 @@ Sesh's "6 yes" (decision 191 (q)) replaces decision 103's default: an optional v
 - a_move_reads_what_its_app_declares: "None" and {"Some": v} read under optional keys, and a nested "slot":"None".
 - a_wrong_value_moves_nothing: a nested option left out, or bare, refused as WrongType.
 
-Each turns red on its body's nested "slot":"None", which the one form refuses. These lines come from run/pre-push.sh on ws-8 at a9a84be5a on work/wire-cleanup. Each pair was red here and not on main, or red on main another way, cut by pre-push at 200 characters:
+Each turns red on its body's nested "slot":"None", which the one form refuses. Red at work/wire-cleanup a9a84be5a on ws-8 by run/pre-push.sh, each pair red there and not on main (or on main another way), in pre-push's words, cut at 200 characters:
 
-scenario=a_move_reads_what_its_app_declares seed=1 commit=a9a84be5afa8c8c53485ab070c583854f38ff0ad assertion=a write that leaves its options out should have gone through, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"place\", reason: WrongType }",...
-scenario=a_wrong_value_moves_nothing seed=1 commit=a9a84be5afa8c8c53485ab070c583854f38ff0ad assertion=a write with every key of its type should have gone through, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"place\", reason: WrongType }",...
-scenario=an_input_option_takes_what_it_holds seed=0 commit=a9a84be5afa8c8c53485ab070c583854f38ff0ad assertion=an option given as what it holds should have gone through, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"place\", reason: WrongType }",...
-scenario=an_input_option_takes_what_it_holds seed=1 commit=a9a84be5afa8c8c53485ab070c583854f38ff0ad assertion=an option given as what it holds should have gone through, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"place\", reason: WrongType }",...
+- `an_input_option_takes_what_it_holds` seeds 0,1: "an option given as what it holds should have gone through, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"place\", reason: WrongType }"". Seed 2 is red on main the same way.
+- `a_move_reads_what_its_app_declares` seed 1: "a write that leaves its options out should have gone through, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"place\", reason: WrongType }"". Seeds 0,2 are red on main the same way.
+- `a_wrong_value_moves_nothing` seed 1: "a write with every key of its type should have gone through, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"place\", reason: WrongType }"". Seeds 0,2 are red on main the same way.
 
 Owner: none to fix (frozen). D deletes them once the suite covers S-IR-06. checks/49-ir-vocabulary holds the one form in their place (its rows from c884870ac).
