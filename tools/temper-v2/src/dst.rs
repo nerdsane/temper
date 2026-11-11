@@ -6,6 +6,8 @@
 //! The binary comes from the crate `temper-scenarios`, which must link `temper-sim`. It runs with no
 //! environment, in an empty directory:
 //! - `--list` prints one scenario name per line;
+//! - `--invariants` prints one line for each of the suite storm's invariants: its name, a space, and the IDs its
+//!   `covers()` names, separated by commas;
 //! - `--run <name> --seed <n>` prints exactly one line `trace <hash>` and exits 0 when the scenario
 //!   holds;
 //! - a failed assertion exits 1 with that line and ends stderr with `<name> seed <n>: <what failed>`,
@@ -23,7 +25,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
-use crate::ledger::{Tree, decls, red_seeds};
+use crate::ledger::{Decl, Tree, decls, red_seeds};
 use crate::source::is_plain_name;
 use crate::{
     IN_PLANT, Result, STOP_AT_RED, cargo, git, now, plant, repo_root, run_in_box, state_dir, structure, tree_is_commit,
@@ -197,11 +199,11 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     run_in_box()?;
 
     let root = repo_root()?;
-    let declared: Vec<String> = decls(&root, &Tree::Work)
+    let scenario_decls: Vec<_> = decls(&root, &Tree::Work)
         .into_iter()
         .filter(|decl| decl.route == "dst" && decl.file.starts_with("scenarios/"))
-        .map(|decl| decl.check)
         .collect();
+    let declared: Vec<String> = scenario_decls.iter().map(|decl| decl.check.clone()).collect();
     let (members, target_dir) = structure::members(&root)?;
     if !members.iter().any(|m| m.name == BINARY) {
         if target == "all" && declared.is_empty() {
@@ -234,6 +236,12 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
         }
         for name in listed.iter().filter(|name| !declared.contains(name)) {
             println!("dst: {BINARY} lists {name}, but no file under scenarios/ declares a covers line for it");
+            ok = false;
+        }
+        // What the ledger reads of a suite invariant, its covers line, is what the storm judges it by, its `covers()`.
+        let judged = invariants(&binary, &nowhere.0)?;
+        for why in invariants_disagree(&scenario_decls, &judged) {
+            println!("dst: {why}");
             ok = false;
         }
         match shard {
@@ -435,6 +443,69 @@ fn scenario_command(binary: &Path, cwd: &Path) -> Command {
     let mut command = Command::new(binary);
     command.env_clear().current_dir(cwd).stdin(Stdio::null());
     command
+}
+
+/// Each of the storm's invariants, by its name, with the IDs its `covers()` names, as `--invariants` prints them.
+fn invariants(binary: &Path, cwd: &Path) -> Result<Vec<(String, Vec<String>)>> {
+    let out = scenario_command(binary, cwd)
+        .arg("--invariants")
+        .output()
+        .map_err(|e| format!("{}: {e}", binary.display()))?;
+    if !out.status.success() {
+        return Err(format!("{BINARY} --invariants failed"));
+    }
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let mut found = vec![];
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let (name, ids) = line.split_once(' ').unwrap_or((line, ""));
+        if !is_plain_name(name) {
+            return Err(format!(
+                "{BINARY} --invariants names {name:?}, which is not one plain word"
+            ));
+        }
+        let ids = ids
+            .split(',')
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string);
+        found.push((name.to_string(), ids.collect()));
+    }
+    Ok(found)
+}
+
+/// Where a suite invariant's covers lines and its `covers()` part: each invariant's lines name the IDs its code does,
+/// and a line names only an invariant the storm has, one registered in the suite's own list, which a new file alone
+/// can't add.
+fn invariants_disagree(decls: &[Decl], judged: &[(String, Vec<String>)]) -> Vec<String> {
+    let mut disagree = vec![];
+    for (name, ids) in judged {
+        let mut lines: Vec<String> = decls
+            .iter()
+            .filter(|decl| decl.invariant.as_deref() == Some(name.as_str()))
+            .flat_map(|decl| decl.ids.iter().cloned())
+            .collect();
+        lines.sort();
+        lines.dedup();
+        let mut code = ids.clone();
+        code.sort();
+        code.dedup();
+        if lines != code {
+            disagree.push(format!(
+                "the invariant {name}'s covers() names {code:?}, and its covers lines {lines:?}"
+            ));
+        }
+    }
+    for decl in decls {
+        let Some(invariant) = &decl.invariant else { continue };
+        if !judged.iter().any(|(name, _)| name == invariant) {
+            disagree.push(format!(
+                "{}: its covers line names the invariant {invariant}, which the storm does not have (`--invariants`), \
+                 so no `covers()` holds its IDs",
+                decl.file
+            ));
+        }
+    }
+    disagree
 }
 
 fn list(binary: &Path, cwd: &Path) -> Result<Vec<String>> {
