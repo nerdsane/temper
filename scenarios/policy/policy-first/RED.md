@@ -91,10 +91,11 @@ scenario=a_stranger_hears_one_answer_to_a_move seed=19 commit=82acd7bec1d6ad0157
 A same-key re-ask answered with the first receipt. A keyed move is asked again under its key, as 164 (h) says, and hears
 `Replayed { position }`, S-COMMIT-03's first receipt ("receipts marked recorded or replayed"), where `applies` takes only
 `Applied`. Each `applies` asks under a key of its own, so `Replayed` says an earlier try of the same body committed. A
-line shows only the last answer, not how that earlier try ended: if it ended "may have run", or nothing was heard of it,
-the re-ask is 164 (h)'s; if it was told "never ran", a move that had committed was told it never ran, which S-COMMIT-02
-forbids and would be production's. Which, for each line, is not yet shown (rule-11 review of 9da09d40b, concern 1; the
-diagnostic that prints each try's end is owed, held-for-sesh.md's 10:50 pm row):
+line shows only the last answer. Had that earlier try been told "never ran", a move that had committed would have been
+told it never ran, which S-COMMIT-02 forbids. A diagnostic run of these 13 seeds printing each try's end (a scratch
+commit on the client, never landed; land-pf-aeb90268e's first part, ws-9, 04:06 UTC, 11 Nov) shows no try of the asked
+actor told "never ran" in any of them: in each, the try just before `Replayed` ended "may have run" (`the caller's node
+died`, or `Unknown("this node stopped")`), so each re-ask is 164 (h)'s and each answer S-COMMIT-03's:
 
 scenario=a_forbid_of_nothing_lets_nothing_through seed=19 commit=82acd7bec1d6ad015714f9a5b30b0e563e2ff655 assertion=transition 419: bob moving File on filed-830 must apply, and it answered Some(Replayed { position: 0 })
 scenario=a_permit_hears_every_refusal seed=4 commit=82acd7bec1d6ad015714f9a5b30b0e563e2ff655 assertion=transition 304: carol moving FileLarge on own-230 must apply, and it answered Some(Replayed { position: 0 })
