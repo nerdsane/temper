@@ -18,10 +18,9 @@ use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::claims::name_at_the_door;
-use temper_kernel::commit::{MoveRequest, Serving};
+use temper_kernel::commit::MoveRequest;
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::scope::{AppScope, ScopeHandle};
-use temper_kernel::served::HeldBundle;
 use temper_sim::Request;
 
 /// The counter's text, as its author's file has it, its marked part left for the generator.
@@ -33,10 +32,9 @@ const RELAY: &str = include_str!("relay.qnt");
 /// What the real admission program journals on the relay's bundle.
 const RELAY_VERDICT: &str = include_str!("relay.verdict");
 
-/// An app a storm can load, as the one loader made it and as a node holds it, with what admission journals on it.
+/// An app a storm can install, as the one loader made it, with what admission journals on it.
 pub struct Loaded {
     pub app: App,
-    pub bundle: HeldBundle,
     /// The hash of the bundle it is served under, as production hashes a bundle's bytes.
     pub hash: String,
     /// The bundle's bytes as its author proposes them: its text, its marked part written.
@@ -55,7 +53,7 @@ pub fn relay() -> Result<Loaded, String> {
     loaded("relay.qnt", RELAY, RELAY_VERDICT)
 }
 
-/// An app's text, through the real generator and the one loader, held as a node holds it before any deploy, with the
+/// An app's text, through the real generator and the one loader, with the
 /// verdict admission journals on it. A verdict on another bundle, one that does not admit it, or one whose IR is not the
 /// one loader's on its text (which the storm's invariants judge by) is refused here, so a fixture changed without
 /// admission run again on it stops the storm before it starts.
@@ -89,12 +87,7 @@ fn loaded(path: &str, text: &str, verdict: &str) -> Result<Loaded, String> {
              invariants judge by"
         ));
     }
-    let serving = Serving {
-        bundle: hash.clone(),
-        control_position: 0,
-    };
     Ok(Loaded {
-        bundle: HeldBundle::of(admitted.ir.clone(), serving),
         app: admitted.ir,
         hash,
         written: files[0].text.clone(),

@@ -24,8 +24,8 @@ use super::front::{self, Front};
 use super::invariant::{self, Heard, Invariant, Observed};
 use crate::Ending;
 use crate::client::{self, Asked, Asks, To};
-use temper_kernel::commit::MoveRequest;
 use temper_ir::kinds::principal::CallerKind;
+use temper_kernel::commit::MoveRequest;
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig};
 
 /// How many nodes a seed's cluster has, each as likely: a storm draw.
