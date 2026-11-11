@@ -51,6 +51,15 @@ pub enum Way {
     Shell,
 }
 
+/// Which node a client sends to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum To {
+    /// The first node the world lists that takes work.
+    Any,
+    /// This node if it takes work, or else the first that does.
+    Prefer(u64),
+}
+
 /// One ask, as its client sends it.
 #[derive(Clone, Copy, Debug)]
 pub struct Ask<'a> {
@@ -69,8 +78,19 @@ pub struct Asked {
 }
 
 /// Asks, and asks again only as this module says a real client may, for as long as a node promises its caller, and
-/// says how its last try ended. Everything that happens meanwhile is heard by `checks`, as it would have been.
+/// says how its last try ended. Everything that happens meanwhile is heard by `checks`, as it would have been. Its
+/// first try goes to the first node the world lists that takes work.
 pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: Ask<'_>) -> Result<Asked, Failure> {
+    ask_to(sim, checks, To::Any, ask)
+}
+
+/// As [`ask`], its first try to the node `to` names if that node takes work.
+pub fn ask_to<M: MakesMachine, S: Scenario>(
+    sim: &mut Sim<M>,
+    checks: &mut S,
+    to: To,
+    ask: Ask<'_>,
+) -> Result<Asked, Failure> {
     let asking_until = sim.world().elapsed_ms().saturating_add(ASK_WITHIN_MS);
     let heard_by = asking_until.saturating_add(ASK_HEAR_ITS_END_MS);
     let mut hearing = Hearing {
@@ -84,11 +104,11 @@ pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: 
     let mut tried = None;
     loop {
         run_until(sim, &mut hearing, asking_until, |world, _| {
-            next_node(world, tried).is_some()
+            next_node(world, to, tried).is_some()
         })?;
         // Past a node's ask time a client sends nothing more.
         let in_time = sim.world().elapsed_ms() < asking_until;
-        let Some(node) = next_node(&sim.world(), tried).filter(|_| in_time) else {
+        let Some(node) = next_node(&sim.world(), to, tried).filter(|_| in_time) else {
             break;
         };
         tried = Some(node);
@@ -125,6 +145,17 @@ pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: 
         }
     }
     Ok(asked)
+}
+
+/// One try of exactly this node, sent now, and nothing waited for: what comes of it comes under what runs next, as a
+/// script that means to see it says.
+pub fn send_now<M: MakesMachine>(
+    sim: &mut Sim<M>,
+    checks: &mut impl Scenario,
+    node: u64,
+    ask: Ask<'_>,
+) -> Result<(), Failure> {
+    send(sim, checks, node, &ask)
 }
 
 /// The seed's schedule runs, one transition at a time, until `done` holds, the run's clock reaches `until_ms`, or the
@@ -172,9 +203,9 @@ fn may_ask_again(is: Asks, ended: Option<&Event>) -> bool {
     }
 }
 
-/// The node a try goes to: for a first try, the first node the world lists that takes work, and after one, the next
-/// node round that does.
-fn next_node(world: &World<'_>, tried: Option<u64>) -> Option<u64> {
+/// The node a try goes to: for a first try, the one `to` names if it takes work, or else the first node the world lists
+/// that does; after one, the next node round that does.
+fn next_node(world: &World<'_>, to: To, tried: Option<u64>) -> Option<u64> {
     let nodes = world.nodes();
     let taking = || {
         nodes
@@ -182,9 +213,10 @@ fn next_node(world: &World<'_>, tried: Option<u64>) -> Option<u64> {
             .filter(|node| node.admitting() && !node.stalled())
             .map(NodeView::id)
     };
-    match tried {
-        None => taking().next(),
-        Some(tried) => taking().filter(|node| *node > tried).min().or_else(|| taking().min()),
+    match (tried, to) {
+        (None, To::Prefer(node)) => taking().find(|one| *one == node).or_else(|| taking().next()),
+        (None, To::Any) => taking().next(),
+        (Some(tried), _) => taking().filter(|node| *node > tried).min().or_else(|| taking().min()),
     }
 }
 
