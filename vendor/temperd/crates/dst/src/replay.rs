@@ -688,6 +688,13 @@ fn read_new_image(mut image: Vec<u8>) -> Result<(ActorState, u64)> {
         .map_err(text)?;
     Ok((state, seq as u64))
 }
+/// Every row of an image's `_temperd_kv`, key and value, in key order, read through SQLite on no disk at all, as
+/// [`read_image`] reads them: what an independent reader of the bucket finds an actor holds. None when it has no
+/// `_temperd_kv` (v2's own patch, decision 188).
+pub fn read_rows(image: Vec<u8>) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+    drop(image);
+    Ok(Vec::new())
+}
 /// What these files of one epoch rebuild to. `None` when there is no TXID 1.
 pub fn rebuild_state(files: &BTreeMap<u64, Vec<u8>>) -> Result<Option<ActorState>> {
     rebuild_image(files)?.map(read_image).transpose()
@@ -716,5 +723,44 @@ mod tests {
         assert_eq!(parse_file_key("actors/a/owner.json"), None);
         assert_eq!(parse_file_key("leases/1.json"), None);
         assert_eq!(parse_file_key("actors/a/e7/x"), None);
+    }
+
+    /// An image with rows, as SQLite writes one, and one with no `_temperd_kv` at all.
+    fn image_with(rows: &[(&[u8], &[u8])]) -> Vec<u8> {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE _temperd_kv (key BLOB PRIMARY KEY, value BLOB NOT NULL)")
+            .unwrap();
+        for (key, value) in rows {
+            c.execute(
+                "INSERT INTO _temperd_kv (key, value) VALUES (?1, ?2)",
+                (key, value),
+            )
+            .unwrap();
+        }
+        c.serialize(MAIN_DB).unwrap().to_vec()
+    }
+
+    #[test]
+    fn read_rows_gives_back_each_row_an_image_holds_in_key_order() {
+        let image = image_with(&[
+            (b"log/2", b"two"),
+            (b"blob/7", b"seven"),
+            (b"log/1", b"one"),
+        ]);
+        assert_eq!(
+            read_rows(image).unwrap(),
+            vec![
+                (b"blob/7".to_vec(), b"seven".to_vec()),
+                (b"log/1".to_vec(), b"one".to_vec()),
+                (b"log/2".to_vec(), b"two".to_vec()),
+            ]
+        );
+        let none = Connection::open_in_memory().unwrap();
+        none.execute_batch("CREATE TABLE other (x INTEGER)")
+            .unwrap();
+        assert_eq!(
+            read_rows(none.serialize(MAIN_DB).unwrap().to_vec()).unwrap(),
+            vec![]
+        );
     }
 }
