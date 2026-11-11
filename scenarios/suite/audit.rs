@@ -1,4 +1,5 @@
-//! An independent observer of what the bucket holds and what the client heard (decision 189).
+//! An observer of what the bucket holds and what the client heard (decision 189), the bucket read by a reader other
+//! than production's.
 //!
 //! As temperd's own audit (`vendor/temperd/crates/dst/src/audit.rs`) reads the bucket with its own reader,
 //! `replay.rs`, and so agrees with storage only when storage is right, this audit takes each actor's rows as
@@ -14,8 +15,10 @@
 //!   reflects one the rebuilt log holds. The storm sends only keyed moves today, so this judges nothing yet; it counts
 //!   what it judges.
 //!
-//! Each answer goes to the rule its request's form asks for, as the kernel reads the form (`Heard::is`, from
-//! `Asks::of`): a read's to the read rule, a write's to the write rules. It holds each answer at one look after the
+//! Each answer goes to the rule its request's form asks for, as the kernel reads the form (`Heard::is`, which the storm
+//! sets from `Asks::of(&request.body)`, storm.rs's `Run::ask`): a read's to the read rule, a write's to the write rules.
+//! A request whose bytes name a caller's key and that the kernel reads as asking nothing fails the audit, so a misread
+//! form can't take a write past the write rules. It holds each answer at one look after the
 //! storm, not at the moment it was heard, so a receipt given before its upload landed passes if the upload landed by
 //! the look. So it holds S-LOG-02 only in part, that a confirmed commit is in storage; "confirmed before receipt" is not
 //! held here. Whether a confirmed commit stays as it was over later faults is not held here either: that needs a
@@ -137,6 +140,14 @@ impl Audit {
                 continue;
             }
             let (actor, body) = (one.actor.as_str(), one.body.as_slice());
+            if one.is == Asks::Nothing
+                && let Some(key) = key_of(body)
+            {
+                return Err(format!(
+                    "{actor}: a request under the key {key} is read by the kernel as asking nothing, so no write rule \
+                     would judge it"
+                ));
+            }
             let Some(event @ (Event::Answered { .. } | Event::NotAnswered { .. })) = one.ended.as_ref() else {
                 judged.unjudged = judged.unjudged.saturating_add(1);
                 self.judged.insert(at);
