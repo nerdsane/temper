@@ -2022,6 +2022,10 @@ impl MoveMachine {
         let Some(under) = &self.door else {
             return Ok(one);
         };
+        // A record that is there is decided at the end of its step, on what the step wrote of it.
+        if log.stored(&declared.record, &one.record).is_some() {
+            return Ok(one);
+        }
         let said = self.policy_says_first(
             under,
             (declared, &one, log),
