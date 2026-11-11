@@ -1,6 +1,6 @@
 # Results of the module-review-held model
 
-Run on workspace `temper-v2-4`, 10 November 2026, at commit `869359a25`, whose `src/` is this folder's: each size with 4 threads, `races` and every plant on one thread, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. The rows for `checks/79-models-of-the-rest` that would pin the default size's and `new-verifier-refuses`'s words and state counts, and the race count, wait on Sesh's words on branch `work/models-held-a-review-pins`, so no gate runs this model until they land.
+Run on workspace `temper-v2-4`, 10 November 2026, at commit `869359a25`, whose `src/` is this folder's: each size with 4 threads, `races` and every plant on one thread, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins the default size's and `new-verifier-refuses`'s words and state counts, and the race count.
 
 ## Searches
 
@@ -67,8 +67,17 @@ The three new catches, each a shortest run:
 - `ends-unknown-while-its-holder-runs`: propose, begin, journal the start unknown under the holder that began it. A bundle with nothing wrong is refused.
 - `readmission-keeps-the-old-verdict-new-verifier-refuses`: bundle 0 proposed, both modules asked and passed, admitted under verifier 0, a new verifier, and the re-admission keeps the first verdict: admitted, though the new verifier's steps refuse it.
 
-`readmission-keeps-the-old-verdict` at `default` is explained, and is right to hold there: at `default` both verifiers' steps pass bundle 0 and refuse bundle 1, so a re-admission's verdict under the new verifier is the first verdict, and keeping it changes nothing. The same plant at `new-verifier-refuses`, the row above it, is caught, and the held rows for `checks/79-models-of-the-rest` run that size, so once they land the gate catches it.
+`readmission-keeps-the-old-verdict` at `default` is explained, and is right to hold there: at `default` both verifiers' steps pass bundle 0 and refuse bundle 1, so a re-admission's verdict under the new verifier is the first verdict, and keeping it changes nothing. The same plant at `new-verifier-refuses`, the row above it, is caught, and `checks/79-models-of-the-rest` runs that size, so the gate catches it.
 
 ## Not run
 
 `races` at any size but each rule's own; any plant at `new-verifier-refuses` but the two above; plants aimed at what this model adds, by an agent that didn't write it (the round's were written for `../module-review`); a reviewer that comes back; and anything against code, since nothing on `main` runs module review.
+
+## Plant round 3 (an independent round)
+
+Six plants by an agent that wrote none of this model (`plants-round-3.py`, `RESULTS-round-3.md`; two more were the author's in effect), at every size above, on workspace-temper-v2-5. Two caught. Four findings, each with a proposed property that holds on this model at every size and fails on its plant:
+
+- **MR-R3-1.** A silence asked again until the reviewer answers holds a proposal for good once the reviewer has gone, and the model is never at rest, so `at_rest_every_proposal_has_ended` can't see it (S-VERIFY-08, S-VERIFY-01). Proposed: `a_fully_heard_admission_can_end`, read through `next_state` (6 steps on the plant).
+- **MR-R3-2.** A later holder can journal unknown a proposal it never began, refusing it with no admission run; R-3's property reads only a start (S-VERIFY-01). Proposed: `a_proposal_ends_unknown_only_from_a_start` (3 steps).
+- **MR-R3-3.** `an_admission_ends_under_the_holder_that_began_it` reads the run's own word for its holder, so a run that takes the new holder's epoch at a crash ends under it unseen (S-VERIFY-01, S-WORK-07). Proposed: the same property, also read from the journaled start (6 steps).
+- **MR-R3-4.** Nothing reads which reviewer version an answer is stored under; one stored under the version configured when it was heard passes (S-VERIFY-08, decision 157's reading). Proposed: `each_answer_is_stored_under_the_version_it_was_asked_of` (5 steps).

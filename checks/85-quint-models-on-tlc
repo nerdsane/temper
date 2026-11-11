@@ -15,6 +15,13 @@
 # loopback of its own, and must come out as what is checked in. Where they aren't, this says so and goes on with the hashes.
 # `checks/85-quint-models-on-tlc --compile` writes the modules and compiled.txt from the text, where the compiler runs.
 #
+# Beside them, models/kernel/quint-held holds the same two models with what the second plant round found they don't read (its
+# README: a time on every delivery, two timers live at once, and C-11's fencing bug past epoch 3 as a rule of its own). After its
+# own rows pass, this runs that folder's own runner, its check.py, on checks/quint-models/held-results.txt (held-larger.txt with
+# --larger), in the same form, and fails as that fails. C-11's bound check is two of those rows: the fence at the reply taken out
+# for a holder at epoch 3 or later finds nothing at the default size, whose epoch stops at 3, and breaks
+# an_answered_commit_survives_every_later_restore at STEALS=2, which reaches epoch 4.
+#
 # Decision 116 keeps the per-commit gate light: a check whose inputs a commit didn't change keeps its last answer. So, as
 # checks/77 does, a pass is kept under the hash of what it read: this file, results.txt, the Quint text and the modules under
 # tla/, the TLC on PATH and the jar it runs, and whether a compiler was here to compare with. A commit that changes none of those
@@ -26,7 +33,7 @@
 # covers = ["C-11"]
 # route = "proven"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["models/kernel/quint", "checks/quint-models", "version:python3", "outside:/home/user/opt/tlaplus-1.8.0", "outside:/home/user/opt/bin/tlc", "outside:/usr/local/sdkman/candidates/java/current"]
+# reads = ["models/kernel/quint", "models/kernel/quint-held", "checks/quint-models", "version:python3", "outside:/home/user/opt/tlaplus-1.8.0", "outside:/home/user/opt/bin/tlc", "outside:/usr/local/sdkman/candidates/java/current"]
 
 import concurrent.futures
 import hashlib
@@ -49,6 +56,9 @@ COMPILED_DIR = QUINT_DIR / "tla"
 COMPILED = COMPILED_DIR / "compiled.txt"
 RESULTS = Path("checks/quint-models/results.txt")
 LARGER = Path("checks/quint-models/larger.txt")
+# The held models beside them, run by their own runner on these rows.
+HELD_DIR = Path("models/kernel/quint-held")
+HELD = {RESULTS: Path("checks/quint-models/held-results.txt"), LARGER: Path("checks/quint-models/held-larger.txt")}
 # The TLC these were measured with, by the first line it prints: tla2tools.jar in ~/opt/tlaplus-1.8.0 on the workspaces.
 TLC_VERSION = "TLC2 Version 2026.10.26.231022 (rev: fad899c)"
 # The Quint and Apalache the modules were compiled with. Another version may print another module, so it compiles nothing here.
@@ -305,6 +315,7 @@ def what_it_read(compiles):
     wrapper = tlc.read_bytes()
     jars = [Path(os.path.expandvars(jar)) for jar in re.findall(r"[^\s\"']+\.jar", wrapper.decode(errors="replace"))]
     read = [Path(__file__), RESULTS, tlc, *jars, *sorted(QUINT_DIR.glob("*.qnt")), *sorted(COMPILED_DIR.iterdir())]
+    read += [HELD[RESULTS], HELD_DIR / "check.py", *sorted(HELD_DIR.glob("*.qnt")), *sorted((HELD_DIR / "tla").iterdir())]
     for path in read:
         digest.update(str(path).encode() + b"\0")
         digest.update(path.read_bytes() if path.is_file() else b"missing")
@@ -405,6 +416,11 @@ def main():
                 else f"no compile here, since {why}: the text's hashes are what {COMPILED} names")
     say(f"{len(rows)} runs as {results} says; {compiled}; {time.monotonic() - started:.0f} s of wall clock,"
         f" {used.ru_utime + used.ru_stime:.0f} s of CPU, {tlc_cpu:.0f} s of it TLC's, largest process {used.ru_maxrss // 1024} MB")
+    # The held models, by their own runner, which compiles them again where a compiler is, but for the larger sizes.
+    held = subprocess.run([sys.executable, "-I", str(HELD_DIR / "check.py"), "--rows", str(HELD[results].resolve())],
+                          env=dict(os.environ, QUINT_HELD_COMPILE="0" if results == LARGER else "1"))
+    if held.returncode != 0:
+        stop(held.returncode if held.returncode in (1, 2) else 2, f"{HELD_DIR}'s rows in {HELD[results]} are not as it says")
     if kept is not None:
         kept.touch()
 
