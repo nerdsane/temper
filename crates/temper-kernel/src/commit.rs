@@ -1963,6 +1963,14 @@ impl MoveMachine {
         self
     }
 
+    /// This watch hears every move this machine's one step decides, as [`MoveTable::watch`] gives one: S-VERIFY-05's
+    /// invariant, in the simulator or a check. A serving node gives none.
+    #[must_use]
+    pub fn heard_by(mut self, watch: Box<dyn MoveWatch>) -> Self {
+        self.watch = Some(watch);
+        self
+    }
+
     /// Does the read door let this move's principal read what its guard reads of the other records of this actor? It
     /// asks before the guard runs, so a false guard can't say anything of a record this caller may not read
     /// (S-READ-01).
