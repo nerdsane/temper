@@ -1,7 +1,8 @@
 // `own_id` and `sender`, read where a move may read them (S-IR-02, S-WORK-05, decisions 164 (s) and 191 (j)): the move's
 // own id as a made record's id, and the record whose message a move takes, which the kernel hands it. `checks/49-quint-forms`
 // runs these moves through the real loader and the real step: a note's first move makes its entry under the note's own id,
-// and a later one makes a second entry under an id made from it; the entry, made by that message, answers the record that
+// typed, as an id of the note's own type the make names its entry by, and a later one makes it again if missing under
+// the same id, which finds it there (decision 191 (p)); the entry, made by that message, answers the record that
 // sent it, by its sender and not by anything the note wrote into its input; and the note, told so by a message, keeps who
 // told it. Quint only stands in for both.
 module entry_record {
@@ -45,12 +46,12 @@ module note_record {
   pure def add_guard(i: NoInput, c: Ctx): bool = true
   pure def add_apply(i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: { status: Current, heard: "" },
-    follow: [Make({ record: "Entry", id: format("{}", [as_text(own_id(c))]), msg: DoLog({ note: "first" }), paths: no_paths })],
+    follow: [Make({ record: "Entry", id: own_id(c), msg: DoLog({ note: "first" }), paths: no_paths })],
   }
   pure def restate_guard(t: Row, i: NoInput, c: Ctx): bool = true
   pure def restate_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: { ...t, status: Restated },
-    follow: [MakeIfMissing({ record: "Entry", id: format("{}-again", [as_text(own_id(c))]), msg: DoLog({ note: "again" }), paths: no_paths })],
+    follow: [MakeIfMissing({ record: "Entry", id: own_id(c), msg: DoLog({ note: "again" }), paths: no_paths })],
   }
   pure def noted_guard(t: Row, i: NotedIn, c: Ctx): bool = require(by_message(c), "A note hears from its entry by a message.")
   pure def noted_apply(t: Row, i: NotedIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
