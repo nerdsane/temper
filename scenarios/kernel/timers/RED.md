@@ -193,3 +193,19 @@ run/unit-notes/dst-pathologies.md):
 
 - `a_delivery_fires_only_a_live_due_arming` seeds 0: "quiet-ticket was due 2 fires of Reminded, and they never cam". Cause: a timer promise under faults in waits (F: reproduce and triage).
 - `a_give_up_is_one_commit_of_its_arming` seeds 0,1,2: "node 1 has no log of doomed to read". Cause: under faults in waits (F: reproduce and triage).
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_409_on_a_timers_entry_loses_no_timer` seeds 0: "c1 was asked from node 1 and said NeverRan(Refused(ShuttingD". Cause: under faults in waits (F: reproduce and triage).
+- `a_delivery_fires_only_a_live_due_arming` seeds 1: "quiet-ticket was due 1 fires of Reminded, and they never cam". Cause: a timer promise under faults in waits (F: reproduce and triage).
+- `armings_end_under_every_fault` seeds 0,1,2: "w1 was asked from node 1 and said NeverRan(Refused(ShuttingD". Cause: under faults in waits (F: reproduce and triage).
+- `log_with_a_live_arming_has_its_timer` seeds 0,1: "n2 was asked from node 1 and said the caller's node died". Cause: under faults in waits (F: reproduce and triage).
+- `lost_nodes_timers_fire_with_nothing_asking` seeds 0,1,184: "l1 was asked from node 1 and said NeverRan(Refused(ShuttingD". Cause: under faults in waits (F: reproduce and triage).
+- `timer_out_of_retries_ends_in_a_journaled_give_up` seeds 0: "doomed was asked from node 1 and said NeverRan(Refused(Shutt". Cause: under faults in waits (F: reproduce and triage).
+- `timers_fire_after_every_node_restarts` seeds 0,1,2,838: "r1 was asked from node 1 and said NeverRan(Refused(ShuttingD". Cause: under faults in waits (F: reproduce and triage) (seeds 0,838); a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 1,2).

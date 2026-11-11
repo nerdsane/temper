@@ -127,3 +127,14 @@ Inventory row E-W59, history rows 24 and 26: red at the commit below with `resen
 scenario=retries_end_inside_every_window seed=0 commit=86fa3594b9ef56dd1ddf1335ddef77bf70cf10e9 assertion=13 attempts went out past the stated bound of 259200000 ms
 scenario=retries_end_inside_every_window seed=1 commit=86fa3594b9ef56dd1ddf1335ddef77bf70cf10e9 assertion=13 attempts went out past the stated bound of 259200000 ms
 scenario=retries_end_inside_every_window seed=2 commit=86fa3594b9ef56dd1ddf1335ddef77bf70cf10e9 assertion=12 attempts went out past the stated bound of 259200000 ms
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_stuck_call_delays_only_its_own_record` seeds 3: "after 60000 ms: o1 never answered". Cause: under faults in waits (F: reproduce and triage).
+- `an_answer_no_statement_permits_writes_nothing` seeds 0,2: "an agent may pay, and it answered None and Some("NeverRan(Re". Cause: under faults in waits (F: reproduce and triage).

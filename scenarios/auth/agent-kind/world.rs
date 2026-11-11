@@ -5,17 +5,18 @@
 //! the seed draws them again under faults.
 use std::collections::{BTreeMap, BTreeSet};
 
+use temper_check::gate::bundle_hash;
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
-use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, POLICY_WORK};
+use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::MakesMachine;
-use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor};
+use temper_kernel::claims::name_at_the_door;
+use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor, Serving};
 use temper_kernel::log::LOG_PREFIX;
-use temper_kernel::policy::Authority;
-use temper_policy::machine_for;
+use temper_kernel::served::{HeldBundle, ServedMachine};
 use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World};
 
 use crate::Ending;
@@ -255,15 +256,31 @@ pub fn policed_app() -> Result<App, String> {
     loaded(POLICED)
 }
 
-/// The machine of `POLICED` under its door, as a host makes one.
-#[derive(Debug)]
-pub struct Policed;
-impl MakesMachine for Policed {
-    type Machine = MoveMachine;
-    fn machine() -> MoveMachine {
-        let served = policed_app().expect("a scenario reads the app before any machine is made");
-        machine_for(served, Authority::default(), POLICY_WORK.value())
-    }
+/// The tenant and the app a run's nodes serve, by which a real node names an app's actors.
+const TENANT: u128 = 5;
+const APP: u128 = 51;
+/// The record every app here keeps.
+const NOTE: &str = "Note";
+
+/// The name a node's door gives the actor of this note.
+pub fn actor_of(note: &str) -> String {
+    format!("t{TENANT:032x}-a{APP:032x}-{}", name_at_the_door(&name(NOTE), note))
+}
+
+/// These options, with the app this spec is held as a node holds it: the one loader's IR of the spec as the generator
+/// writes it, under its bundle's hash, from the control actor's first position, as serve starts an app. Its nodes run
+/// the one real machine, `ServedMachine`, under the door that app's policy makes, as a host makes it (inventory E-W67).
+pub fn serving(spec: &str, options: Options) -> Result<Options, String> {
+    let app = loaded(spec)?;
+    let bundle = generate_marked_part(spec).map_err(|why| format!("the app has no marked part: {why:?}"))?;
+    let serving = Serving {
+        bundle: bundle_hash(bundle.as_bytes()),
+        control_position: 0,
+    };
+    Ok(Options {
+        apps: vec![(format!("t{TENANT:032x}-a{APP:032x}-any"), HeldBundle::of(app, serving))],
+        ..options
+    })
 }
 
 fn ceilings() -> Ceilings {
@@ -362,6 +379,9 @@ impl Ends {
 #[derive(Clone, Debug)]
 pub struct Asked {
     pub action: String,
+    /// The note's id, which the move names.
+    pub id: String,
+    /// The name a node's door gives that note's actor.
     pub actor: String,
     pub principal: Principal,
     pub input: Vec<(String, Value)>,
@@ -369,10 +389,11 @@ pub struct Asked {
 }
 
 impl Asked {
-    pub fn new(action: &str, actor: &str, principal: &Principal, ends: Ends) -> Self {
+    pub fn new(action: &str, id: &str, principal: &Principal, ends: Ends) -> Self {
         Self {
             action: action.to_owned(),
-            actor: actor.to_owned(),
+            id: id.to_owned(),
+            actor: actor_of(id),
             principal: principal.clone(),
             input: vec![],
             ends,
@@ -396,7 +417,7 @@ impl Asked {
     fn request(&self, key: &str) -> MoveRequest {
         MoveRequest {
             action: name(&self.action),
-            record: opaque(&self.actor),
+            record: opaque(&self.id),
             input: self.input.clone(),
             principal: self.principal.clone(),
             key: key.to_owned(),
@@ -457,7 +478,7 @@ impl Judge {
 
     /// The arming of this fire, on an actor of its own: a first move that always applies.
     fn register_armed(&mut self, armed: &Armed) -> Result<Vec<u8>, String> {
-        let arming = Asked::new(ARM, &armed.fired.actor, &armed.fired.principal, Ends::Applied);
+        let arming = Asked::new(ARM, &armed.fired.id, &armed.fired.principal, Ends::Applied);
         self.fires.insert(armed.fired.actor.clone(), armed.fired.clone());
         self.register(&arming)
     }
@@ -529,14 +550,15 @@ impl Scenario for Judge {
         let drawn = self.work.get(index)?.clone();
         let (actor, body) = if drawn.action == CAPPED && rng.choose(4) == 0 && self.drawn_armings < DRAWN_ARMINGS {
             self.drawn_armings += 1;
-            let actor = format!("drawn-{}", self.drawn_armings);
+            let id = format!("drawn-{}", self.drawn_armings);
             let armed = Armed {
                 fired: Asked {
-                    actor: actor.clone(),
+                    actor: actor_of(&id),
+                    id,
                     ..drawn
                 },
             };
-            (actor, self.register_armed(&armed).ok()?)
+            (armed.fired.actor.clone(), self.register_armed(&armed).ok()?)
         } else {
             (drawn.actor.clone(), self.register(&drawn).ok()?)
         };
@@ -724,15 +746,19 @@ fn faults_here() -> Vec<FaultKind> {
     on.filter(|kind| *kind != FaultKind::DiskFull).collect()
 }
 
-/// One seed of a scenario, on this machine.
-pub fn run<M: MakesMachine>(seed: u64, plan: &Plan) -> Ending {
+/// One seed of a scenario, on nodes that serve the app of this spec.
+pub fn run(seed: u64, plan: &Plan, spec: &str) -> Ending {
     let options = Options {
         steps: STEPS_UNDER_FAULTS,
         faults: faults_here(),
         ..Options::default()
     };
+    let options = match serving(spec, options) {
+        Ok(options) => options,
+        Err(why) => return Ending::failed(String::new(), why),
+    };
     let mut judge = Judge::drawing(plan.moves.clone());
-    let mut sim = match Sim::<M>::start(seed, options, &mut judge) {
+    let mut sim = match Sim::<ServedMachine>::start(seed, options, &mut judge) {
         Ok(sim) => sim,
         Err(failure) => return Ending::failed(failure.trace, failure.message),
     };

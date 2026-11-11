@@ -15,7 +15,7 @@
 use temper_ir::kinds::principal::Principal;
 
 use super::world::{
-    AGENT_KIND, Armed, Asked, CAPPED, Decides, Ends, HELPER, OPEN, PLATFORM_TOKEN, Plan, Policed, REVIEWER, SERVICE,
+    AGENT_KIND, Armed, Asked, CAPPED, Decides, Ends, HELPER, OPEN, PLATFORM_TOKEN, POLICED, Plan, REVIEWER, SERVICE,
     TOLD_ITS_KIND, agent, an_app, bare_agent, no_one, person, policed_app, run as run_seed, the_platform,
 };
 use crate::Ending;
@@ -61,5 +61,5 @@ pub fn run(seed: u64) -> Ending {
     if let Err(why) = policed_app() {
         return Ending::failed(String::new(), why);
     }
-    run_seed::<Policed>(seed, &the_plan())
+    run_seed(seed, &the_plan(), POLICED)
 }

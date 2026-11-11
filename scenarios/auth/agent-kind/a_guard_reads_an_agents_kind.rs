@@ -11,8 +11,6 @@
 //! is what a follow-on acts as (S-AUTH-07).
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::Principal;
-use temper_kernel::commit::{MachineFrom, MoveTable, Serving};
-use temper_step::TransitionTable;
 
 use super::world::{
     Armed, Asked, CAPPED, Ends, GUARDED, HELPER, OPEN, PERSON_OR_HELPER, Plan, REVIEWER, SERVICE, agent, an_app,
@@ -25,21 +23,6 @@ const NOTE_ID: &str = "the-note";
 /// `GUARDED`, as the one loader reads it, again each time: the same text is the same app.
 fn app() -> Result<App, String> {
     loaded(GUARDED)
-}
-
-#[derive(Debug)]
-struct Guarded;
-impl MoveTable for Guarded {
-    fn table() -> TransitionTable {
-        let served = app().expect("run reads the app before any machine is made");
-        TransitionTable::new(served)
-    }
-    fn serving() -> Serving {
-        Serving {
-            bundle: "guarded".to_owned(),
-            control_position: 0,
-        }
-    }
 }
 
 /// Who a move's guard must let through, and who it must not.
@@ -79,5 +62,5 @@ pub fn run(seed: u64) -> Ending {
     if let Err(why) = app() {
         return Ending::failed(String::new(), why);
     }
-    run_seed::<MachineFrom<Guarded>>(seed, &the_plan())
+    run_seed(seed, &the_plan(), GUARDED)
 }
