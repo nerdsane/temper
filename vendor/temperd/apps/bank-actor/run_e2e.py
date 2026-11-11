@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""Run the `#[actor]` bank end to end: three node processes against one LocalStack bucket.
+"""Run the `#[actor]` bank end to end: three node processes against one LocalStack bucket, or against one Postgres.
 
     python3 apps/bank-actor/run_e2e.py [--sabotage double-credit|no-timer|wipe-bucket] [--transfers N] [--port N]
-        [--call-timeout-ms N]
+        [--call-timeout-ms N] [--store s3|postgres] [--postgres-url URL] [--postgres-commit local|on|off]
+
+`--store s3` is the default, and a run on it is the run this script always made. `--store postgres` runs the same nodes with
+`--store postgres` and the same checks against a Postgres 16 whose `objects` table plays the bucket's part. The URL is
+`--postgres-url`, else `TEMPERD_POSTGRES_URL`, else this script starts a container of its own on 127.0.0.1 and removes it.
+It reads and empties the table with `psql`, which must be on the PATH. `wipe-bucket` on Postgres empties the whole `objects`
+table, leases included, where on S3 it keeps the leases.
 
 This is `apps/bank/run_e2e.py`'s scenario, numbers and checks. It differs in three ways, and README.md says why: a call has a
 timeout and a worker that hears none moves on to other work, probes read accounts during the lease gap, and what `System` does
@@ -50,6 +56,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 IMAGE = "registry.ddbuild.io/images/mirror/localstack/localstack:4.2.0"
 BUCKET = "bank"
+POSTGRES_IMAGE = "registry.ddbuild.io/images/mirror/postgres:16"
 FIRST_NODES = [1, 2, 3]
 VICTIM = 2
 NEW_NODES = [11, 12, 13]
@@ -87,10 +94,14 @@ def say(text):
 
 
 class Started:
-    def __init__(self, port, out):
+    def __init__(self, port, out, store="s3", postgres_url=None, postgres_commit="local"):
         self.port = port
         self.out = out
-        self.container = f"temperd-e2e-bank-actor-{os.getpid()}"
+        self.store = store
+        self.postgres_url = postgres_url
+        self.postgres_commit = postgres_commit
+        self.container = (f"temperd-e2e-bank-actor-{os.getpid()}" if store == "s3"
+                          else f"pg-h-e2e-bank-actor-{os.getpid()}")
         self.has_container = False
         self.scratch = Path(tempfile.mkdtemp(prefix="bank-actor-", dir=out))
         self.procs = {}
@@ -98,6 +109,8 @@ class Started:
         self.endpoint = f"http://127.0.0.1:{port}"
 
     def container_up(self):
+        if self.store == "postgres":
+            return self.postgres_up()
         subprocess.run(["docker", "run", "-d", "--name", self.container, "--label", "temperd-e2e-bank-actor=1",
                         "-p", f"127.0.0.1:{self.port}:4566", "-e", "SERVICES=s3", "-e", "EAGER_SERVICE_LOADING=1",
                         IMAGE], check=True, stdout=subprocess.DEVNULL)
@@ -115,6 +128,40 @@ class Started:
             sys.exit("LocalStack did not come up")
         urllib.request.urlopen(urllib.request.Request(f"{self.endpoint}/{BUCKET}", method="PUT"), timeout=10)
 
+    def postgres_up(self):
+        """The Postgres to use: the one named by a URL, else a container of this script's own."""
+        if self.postgres_url is None:
+            subprocess.run(["docker", "run", "-d", "--name", self.container, "--label", "pg-h-e2e-bank-actor=1",
+                            "-p", "127.0.0.1::5432", "-e", "POSTGRES_PASSWORD=temperd", POSTGRES_IMAGE],
+                           check=True, stdout=subprocess.DEVNULL)
+            self.has_container = True
+            mapped = subprocess.run(["docker", "port", self.container, "5432/tcp"], check=True, capture_output=True,
+                                    text=True).stdout.split()[0]
+            self.postgres_url = f"postgres://postgres:temperd@127.0.0.1:{mapped.rsplit(':', 1)[1]}/postgres"
+        deadline = time.time() + 120
+        while time.time() < deadline:
+            if subprocess.run(["psql", self.postgres_url, "-Atc", "SELECT 1"], capture_output=True).returncode == 0:
+                return
+            time.sleep(1)
+        sys.exit("Postgres did not come up")
+
+    def psql(self, sql, **variables):
+        """One statement's output, one row to a line. Values travel as psql variables, so a key is never spliced in."""
+        args = ["psql", self.postgres_url, "-v", "ON_ERROR_STOP=1", "-At", "-f", "-"]
+        for name, value in variables.items():
+            args += ["-v", f"{name}={value}"]
+        done = subprocess.run(args, input=sql, capture_output=True, text=True, timeout=60)
+        if done.returncode:
+            raise OSError(f"psql failed: {done.stderr.strip()}")
+        return done.stdout
+
+    def store_args(self):
+        """The flags that point a node at the store. S3's are what they have always been."""
+        if self.store == "postgres":
+            return ["--store", "postgres", "--postgres-url", self.postgres_url,
+                    "--postgres-commit", self.postgres_commit]
+        return ["--bucket", BUCKET, "--s3-endpoint", self.endpoint]
+
     def start_node(self, exe, node, sabotage):
         root = self.scratch / f"root-{node}"
         root.mkdir()
@@ -127,9 +174,8 @@ class Started:
         log = self.out / f"node-{node}.log"
         with open(log, "w") as stream:
             self.procs[node] = subprocess.Popen(
-                [exe, "node", "--node", str(node), "--root", str(root), "--bucket", BUCKET,
-                 "--s3-endpoint", self.endpoint, "--tls-dir", str(self.scratch / "tls"), "--sabotage", sabotage,
-                 *FAST_SCAN],
+                [exe, "node", "--node", str(node), "--root", str(root), *self.store_args(),
+                 "--tls-dir", str(self.scratch / "tls"), "--sabotage", sabotage, *FAST_SCAN],
                 env=env, stdout=stream, stderr=subprocess.STDOUT, preexec_fn=child_limits)
         deadline = time.time() + 60
         while time.time() < deadline:
@@ -146,9 +192,14 @@ class Started:
         deadline = time.time() + 60
         while time.time() < deadline:
             try:
+                if self.store == "postgres":
+                    if self.psql("SELECT 1 FROM objects WHERE key = :'k'", k=f"nodes/{node}.json").strip():
+                        return
+                    time.sleep(0.2)
+                    continue
                 urllib.request.urlopen(f"{self.endpoint}/{BUCKET}/nodes/{node}.json", timeout=5).read()
                 return
-            except urllib.error.URLError:
+            except (urllib.error.URLError, OSError, subprocess.TimeoutExpired):
                 time.sleep(0.2)
         sys.exit(f"node {node} took no lease")
 
@@ -162,15 +213,22 @@ class Started:
         shutil.rmtree(self.scratch / f"root-{node}")
 
     def get_object(self, key):
+        if self.store == "postgres":
+            return self.psql("SELECT convert_from(bytes, 'UTF8') FROM objects WHERE key = :'k'", k=key).rstrip("\n").encode()
         with urllib.request.urlopen(f"{self.endpoint}/{BUCKET}/{key}", timeout=5) as r:
             return r.read()
 
     def delete_object(self, key):
+        if self.store == "postgres":
+            self.psql("DELETE FROM objects WHERE key = :'k'", k=key)
+            return
         quoted = urllib.request.quote(key)
         urllib.request.urlopen(urllib.request.Request(f"{self.endpoint}/{BUCKET}/{quoted}", method="DELETE"), timeout=10)
 
     def objects(self):
-        """Every key in the bucket."""
+        """Every key in the bucket, or in the `objects` table."""
+        if self.store == "postgres":
+            return [k for k in self.psql("SELECT key FROM objects ORDER BY key").split("\n") if k]
         keys, token = [], None
         while True:
             url = f"{self.endpoint}/{BUCKET}?list-type=2"
@@ -697,10 +755,15 @@ def run(args, started, exe, out):
         f"The bucket holds {len(objects)} objects, {sum(1 for k in objects if k.startswith('wake/'))} under wake/.")
     if args.sabotage == "wipe-bucket":
         # The control for "from the bucket alone": with its rows gone, the same read-back must fail.
-        kept = [k for k in objects if not k.startswith("nodes/")]
-        for key in kept:
-            started.delete_object(key)
-        say(f"       SABOTAGE: deleted {len(kept)} objects from the bucket, all but the leases")
+        # `run_machines.py` drives this function with no `--store`, and runs on S3.
+        if getattr(args, "store", "s3") == "postgres":
+            started.psql("DELETE FROM objects")
+            say(f"       SABOTAGE: emptied the objects table, {len(objects)} rows, leases included")
+        else:
+            kept = [k for k in objects if not k.startswith("nodes/")]
+            for key in kept:
+                started.delete_object(key)
+            say(f"       SABOTAGE: deleted {len(kept)} objects from the bucket, all but the leases")
     # No node runs until these timers are past due.
     down_s = max(0.0, due_by + 1 - time.time())
     fired_before_stop = {int(f["id"]) for f in fired_events(out)} & set(restart_ids)
@@ -915,6 +978,11 @@ def main():
     global VICTIM
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--sabotage", default="none", choices=["none", "double-credit", "no-timer", "wipe-bucket"])
+    parser.add_argument("--store", default="s3", choices=["s3", "postgres"], help="what the nodes keep their state in")
+    parser.add_argument("--postgres-url", help="with --store postgres: the database. Else TEMPERD_POSTGRES_URL, else a container "
+                                               "of this script's own")
+    parser.add_argument("--postgres-commit", default="local", choices=["local", "on", "off"],
+                        help="with --store postgres: synchronous_commit on each connection a node opens")
     parser.add_argument("--accounts", type=int, default=100)
     parser.add_argument("--transfers", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=1)
@@ -935,12 +1003,14 @@ def main():
     if built.returncode:
         sys.exit(f"the bank did not build:\n{built.stderr}")
     exe = str(target / "release" / "bank-actor")
-    out = Path(args.out) if args.out else target / "e2e-runs" / f"{time.strftime('%Y%m%d-%H%M%S')}-{args.sabotage}"
+    label = args.sabotage if args.store == "s3" else f"postgres-{args.sabotage}"
+    out = Path(args.out) if args.out else target / "e2e-runs" / f"{time.strftime('%Y%m%d-%H%M%S')}-{label}"
     out.mkdir(parents=True, exist_ok=True)
-    say(f"bank-actor end to end, sabotage {args.sabotage}, {args.accounts} accounts, {args.transfers} transfers, seed {args.seed}, "
+    say(f"bank-actor end to end, store {args.store}, sabotage {args.sabotage}, {args.accounts} accounts, {args.transfers} transfers, seed {args.seed}, "
         f"call timeout {args.call_timeout_ms} ms, built in {time.time() - began:.1f} s. Logs: {out}")
 
-    started = Started(args.port, out)
+    url = args.postgres_url or os.environ.get("TEMPERD_POSTGRES_URL") if args.store == "postgres" else None
+    started = Started(args.port, out, args.store, url, args.postgres_commit)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("terminated"))
     verdicts = None
     try:
@@ -949,10 +1019,11 @@ def main():
                         "--nodes", ",".join(map(str, FIRST_NODES + NEW_NODES))], check=True)
         verdicts = run(args, started, exe, out)
     finally:
+        had_container = started.has_container
         started.remove()
     passed = verdicts.all_passed()
     failed = [name for name, ok in verdicts.lines if not ok]
-    say(f"Removed container {started.container}, the nodes and their disks. Whole run {time.time() - began:.1f} s.")
+    say(f"Removed {'container ' + started.container if had_container else 'no container (a Postgres of your own)'}, the nodes and their disks. Whole run {time.time() - began:.1f} s.")
     if args.sabotage != "none":
         say(f"VERDICT: {'PASS, so this sabotage went unnoticed' if passed else 'FAIL, as a sabotaged run should'} "
             f"(sabotage {args.sabotage}; red: {failed})")

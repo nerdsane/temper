@@ -9,10 +9,9 @@
 //! Nothing moves here on a caller's word: each change takes a [`Journaled`], which only a commit that names it gives
 //! (S-LOG-04), and that commit holds the key's name and never the value.
 
-use temper_io::shared::Shared;
 use temper_ir::errors::InputError;
 use temper_ir::limits::{REPLY_THROUGH_THE_DOOR, VAULT_STORE_STEP};
-use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep, VaultKey};
+use temper_kernel::keys::{KeyTable, KeyTableError, KeyWrapper, ObjectStep, VaultKey};
 use temper_kernel::outside::{Journaled, OutsideChange};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes, open};
 
@@ -41,9 +40,14 @@ pub enum VaultFailed {
     Store(ClientError),
 }
 
+/// The shell's randomness, as a vault draws its keys and nonces from it (section 0): a fresh number each time.
+pub trait Draws: Send + Sync {
+    fn draw(&self) -> u64;
+}
+
 /// A vault over the operator's store, as one node's shell holds it. It keeps nothing but what it was made with, so
 /// any node with the cluster's root key reads what any other sealed.
-pub struct Vault<W: KeyWrapper> {
+pub struct Vault<W: KeyWrapper, D: Draws> {
     client: Client,
     /// Where the store is, as the operator wrote it with no slash at its end, through the one parse.
     store: String,
@@ -51,17 +55,12 @@ pub struct Vault<W: KeyWrapper> {
     under: String,
     table: KeyTable<W>,
     /// The shell's randomness, for the keys and nonces it draws (section 0).
-    draw: Shared<Box<dyn FnMut() -> u64 + Send>>,
+    draw: D,
 }
 
-impl<W: KeyWrapper> Vault<W> {
+impl<W: KeyWrapper, D: Draws> Vault<W, D> {
     /// The vault on the store at this endpoint, under this cluster's key table.
-    pub fn new(
-        client: Client,
-        store: &str,
-        table: KeyTable<W>,
-        draw: Box<dyn FnMut() -> u64 + Send>,
-    ) -> Result<Self, ParseRefused> {
+    pub fn new(client: Client, store: &str, table: KeyTable<W>, draw: D) -> Result<Self, ParseRefused> {
         let store = store.trim_end_matches('/').to_owned();
         let under = Target::parse(&store)?.path_and_query().trim_end_matches('/').to_owned();
         Ok(Self {
@@ -69,7 +68,7 @@ impl<W: KeyWrapper> Vault<W> {
             store,
             under,
             table,
-            draw: Shared::new(draw),
+            draw,
         })
     }
 
@@ -126,7 +125,7 @@ impl<W: KeyWrapper> Vault<W> {
             return Err(VaultFailed::NotWhatWasJournaled);
         };
         let version = sealed.position();
-        let data_key = self.data_key(&key.data_key()).await?;
+        let data_key = self.data_key(key).await?;
         let target = self.target(&vault_object(key, version))?;
         let request = Request {
             method: Method::Put,
@@ -150,7 +149,7 @@ impl<W: KeyWrapper> Vault<W> {
         let Some(object) = self.get(&vault_object(key, version)).await? else {
             return Err(VaultFailed::NoSuchValue);
         };
-        let data_key = self.data_key(&key.data_key()).await?;
+        let data_key = self.data_key(key).await?;
         let (nonce, sealed) = object
             .split_first_chunk::<{ size_of::<NonceBytes>() }>()
             .ok_or(VaultFailed::DoesNotOpen)?;
@@ -158,12 +157,12 @@ impl<W: KeyWrapper> Vault<W> {
         Ok(unsealed(key.name().clone(), plain))
     }
 
-    /// The key this id names, as what the store holds of it opens under this cluster's wrapper. A key that is gone
-    /// opens nothing.
-    async fn data_key(&self, key: &KeyId) -> Result<KeyMaterial, VaultFailed> {
-        let object = self.get(&self.table.object_of(key)).await?;
+    /// The data key this vault key's value is sealed under, its app's, as what the store holds of it opens under this
+    /// cluster's wrapper. A key that is gone opens nothing.
+    async fn data_key(&self, key: &VaultKey) -> Result<KeyMaterial, VaultFailed> {
+        let object = self.get(&self.table.object_of_sealing(key)).await?;
         let object = object.ok_or(VaultFailed::DoesNotOpen)?;
-        self.table.open(key, &object).map_err(from_table)
+        self.table.open_sealing(key, &object).map_err(from_table)
     }
 
     /// This object on the store, through the one parse.
@@ -218,14 +217,12 @@ impl<W: KeyWrapper> Vault<W> {
 
     /// Fills these bytes from the shell's randomness.
     fn drawn_into(&self, bytes: &mut [u8]) {
-        self.draw.with(|draw| {
-            for part in bytes.chunks_mut(size_of::<u64>()) {
-                let drawn = draw().to_be_bytes();
-                for (to, from) in part.iter_mut().zip(drawn) {
-                    *to = from;
-                }
+        for part in bytes.chunks_mut(size_of::<u64>()) {
+            let drawn = self.draw.draw().to_be_bytes();
+            for (to, from) in part.iter_mut().zip(drawn) {
+                *to = from;
             }
-        });
+        }
     }
 
     fn drawn_key(&self) -> KeyBytes {

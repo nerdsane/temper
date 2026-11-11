@@ -470,10 +470,10 @@ fn hex_digit_of(nibble: u8) -> u8 /*@ named digit @*/
     ensures digit == hex_digit(nibble),
 @*/
 {
-    if nibble < 10 {
+    if nibble <= b'9' - b'0' {
         b'0'.wrapping_add(nibble)
     } else {
-        b'a'.wrapping_add(nibble.wrapping_sub(10))
+        b'a'.wrapping_add(nibble).wrapping_sub(b'9' - b'0' + 1)
     }
 }
 
@@ -550,23 +550,14 @@ pub(crate) fn is_actor_of(me: &str, app: &App, record: &Name, id: &OpaqueId) -> 
     me == root.as_str() || me == name_at_the_door(set, root.as_str())
 }
 
-/// The bare name a send from an actor of this name reaches this record's actor by. An actor the door named sends to what
-/// the door would ask, and a registry actor is the kernel's, under its one name. What its log wrote first may be a child, so
-/// its own id's parts are read back to whichever of them the door named it by.
-pub(crate) fn name_to_send_to(me: &str, own_id: &str, app: &App, record: &Name, id: &OpaqueId) -> String {
-    let named_by = |own: &str| app.records.iter().any(|one| me == name_at_the_door(&one.name, own));
-    let mut own = Some(OpaqueId::new(String::from(own_id)));
-    let mut at_the_door = false;
-    while let Some(here) = own {
-        at_the_door = at_the_door || named_by(here.as_str());
-        own = here.parent_of_child();
+/// The bare name a send reaches this record's actor by: what the door names for its type and id, as a node is asked,
+/// whoever sends it, so two types sharing an id stay two records, each in an actor of its own (decision 146, DST-FINDINGS
+/// 129). A registry actor is the kernel's, under its one name.
+pub(crate) fn name_to_send_to(app: &App, record: &Name, id: &OpaqueId) -> String {
+    if names_a_registry(app, id) {
+        return String::from(actor_of_record(app, record, id).as_str());
     }
-    let (set, root) = root_of(app, record, id);
-    if at_the_door && !names_a_registry(app, id) {
-        name_at_the_door(set, root.as_str())
-    } else {
-        String::from(root.as_str())
-    }
+    actor_at_the_door(app, record, id)
 }
 
 /// What a conflict asks a value's holder actor first: which record of which actor holds this slot now. The holder actor

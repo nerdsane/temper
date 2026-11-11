@@ -25,6 +25,7 @@ use crate::encoding::{Canonical, read_byte, read_bytes, utf8, write_bytes};
 use crate::errors::{InputError, LimitReached};
 use crate::ids::{id_text, name_text};
 //@ use crate::ids::{is_id_text, is_name_text, starts_a_name};
+/*~ use crate::ids::is_id_text; ~*/
 use crate::kinds::principal::Principal;
 use crate::limits::{Bytes, Count, DECIMAL_DIGITS, DepthLeft};
 use crate::sorted::{SortedMap, SortedSet};
@@ -287,13 +288,27 @@ fn name_string(bytes: &[u8]) -> String
 pub struct OpaqueId(Text, usize);
 
 /// A list of bytes with none in it yet.
-fn no_bytes() -> Vec<u8>
+fn no_bytes() -> Vec<u8> /*~ named none ~*/
 //@ ensures result@ == Seq::<u8>::empty(),
+/*~ ensures none@ == Seq::<u8>::empty(), ~*/
 {
     Vec::new()
 }
 
 /*~ } ~*/
+
+/*~ verus! { ~*/
+
+/*~
+impl View for OpaqueId {
+    type V = Seq<u8>;
+
+    /// Its text's bytes, as the core's proof reads an id (S-IR-05).
+    closed spec fn view(&self) -> Seq<u8> {
+        self.0@
+    }
+}
+~*/
 
 /// Where the last child part of an id's text stands: the `.` between a parent's id and a child's own part (S-COMMIT-04),
 /// read from the right, so a root's id may hold one and an own part may not. An id with none says its length, where no
@@ -303,6 +318,11 @@ fn last_child_part(text: &[u8]) -> usize {
     while at > 0
     //@ invariant at <= text@.len(),
     //@ decreases at,
+    /*~
+        invariant
+            at <= text@.len(),
+        decreases at,
+    ~*/
     {
         at = at.saturating_sub(1);
         if matches!(text.get(at), Some(b'.')) {
@@ -316,11 +336,15 @@ impl OpaqueId {
     //@ pub closed spec fn view(&self) -> Seq<u8> { self.0@ }
 
     /// What `parse` reads, and the theorem says what it takes: exactly the text of an id, as it came.
-    pub fn parse_bytes(text: &[u8]) -> Result<Self, InputError>
+    pub fn parse_bytes(text: &[u8]) -> Result<Self, InputError> /*~ named parsed ~*/
 //@ ensures
     //@     result is Ok <==> is_id_text(text@),
     //@     result matches Ok(id) ==> id@ == text@,
-    {
+    /*~
+        ensures
+            parsed is Ok <==> is_id_text(text@),
+            parsed matches Ok(id) ==> id@ == text@,
+    ~*/ {
         if !id_text(text) {
             return Err(InputError::Malformed { reading: "an id" });
         }
@@ -331,19 +355,30 @@ impl OpaqueId {
         //@     done <= text@.len(),
         //@     built@ == text@.take(done as int),
         //@ decreases text@.len() - done,
+        /*~
+            invariant
+                done <= text@.len(),
+                built@ == text@.take(done as int),
+            decreases text@.len() - done,
+        ~*/
         {
             if let Some(byte) = text.get(done) {
                 built.push(*byte);
             }
             //@ assert(built@ =~= text@.take(done + 1));
+            /*~ proof { assert(built@ =~= text@.take(done + 1)); } ~*/
             done = done.saturating_add(1);
         }
         //@ assert(built@ =~= text@);
+        /*~ proof { assert(built@ =~= text@); } ~*/
         let found = Self(Text { utf8: Arc::new(built) }, last_child_part(text));
         //@ assert(found@ == text@);
+        /*~ proof { assert(found@ == text@); } ~*/
         Ok(found)
     }
 }
+
+/*~ } ~*/
 
 impl Canonical for OpaqueId {
     //@ open spec fn encoded(&self) -> Seq<u8> { counted(self@) }
@@ -539,6 +574,18 @@ impl Text {
     }
 }
 
+/*~ verus! { ~*/
+
+impl Text {
+    /// Its bytes, the UTF-8 `as_str` reads, with no second check: for what writes them out as they are.
+    pub fn as_bytes(&self) -> &[u8] /*~ named bytes ~*/
+    /*~ ensures bytes@ == self@, ~*/ {
+        self.utf8.as_slice()
+    }
+}
+
+/*~ } ~*/
+
 impl Deref for Text {
     type Target = str;
 
@@ -633,6 +680,11 @@ impl OpaqueId {
     /// Its text. `checks/48-typed-ids` refuses a string operation called on it in kernel code.
     pub fn as_str(&self) -> &str {
         self.0.as_str()
+    }
+
+    /// Its text's bytes, as `as_str` has them, for what writes an id out as it is.
+    pub fn as_bytes(&self) -> &[u8] {
+        self.0.as_bytes()
     }
 
     /// The one way in from text: not empty, within `crate::limits::RECORD_ID`, and with no control character.

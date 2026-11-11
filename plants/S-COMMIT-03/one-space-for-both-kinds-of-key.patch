@@ -2,19 +2,19 @@ check: a_caller_cannot_take_a_kernel_key
 why: S-COMMIT-03: a caller's key and the kernel's share one space in the dedup index, so a request under the text of a follow-on's digest takes its key, and that follow-on is answered from the request's entry and never applies. Every kernel key lands in that space, an effect journal commit's among them.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index 7092545a2..c6bd479cf 100644
+index e3dd1149c..117325794 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -1502,7 +1502,7 @@ impl LogSoFar {
-                 log.wrote
-                     .insert((written.record.clone(), written.id.clone()), commit.position);
-             }
--            log.seen.insert(commit.key.clone(), DedupEntry::of(&commit)?);
-+            log.seen.insert(one_space(&commit.key), DedupEntry::of(&commit)?);
-             let time = seam_ms(&commit.commit_time).unwrap_or(0);
-             log.effects.fold(&commit, time);
-             log.calls.fold(&commit, time);
-@@ -1595,7 +1595,7 @@ impl LogSoFar {
+@@ -1538,7 +1538,7 @@ impl LogSoFar {
+             self.wrote
+                 .insert((written.record.clone(), written.id.clone()), commit.position);
+         }
+-        self.seen.insert(commit.key.clone(), DedupEntry::of(commit)?);
++        self.seen.insert(one_space(&commit.key), DedupEntry::of(commit)?);
+         let time = seam_ms(&commit.commit_time).unwrap_or(0);
+         self.effects.fold(commit, time);
+         self.calls.fold(commit, time);
+@@ -1624,7 +1624,7 @@ impl LogSoFar {
  
      /// The entry of this key that still answers a move at this time, if one does.
      fn answering(&self, key: &CommitKey, now: &Time) -> Result<Option<&DedupEntry>, MachineError> {
@@ -23,7 +23,7 @@ index 7092545a2..c6bd479cf 100644
              return Ok(None);
          };
          Ok(entry.answers_at(now)?.then_some(entry))
-@@ -1806,6 +1806,14 @@ impl CommitRecord {
+@@ -1835,6 +1835,14 @@ impl CommitRecord {
  
  /*@ } @*/
  
@@ -38,7 +38,7 @@ index 7092545a2..c6bd479cf 100644
  /// How many times the host tries a fire again before it gives up on it, as the seam counts them.
  fn fire_retries() -> u32 {
      u32::try_from(TIMER_DELIVERY_RETRIES.value().0).unwrap_or(u32::MAX)
-@@ -3826,6 +3834,10 @@ impl ActorMachine for MoveMachine {
+@@ -3923,6 +3931,10 @@ impl ActorMachine for MoveMachine {
                  .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
              return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
          }

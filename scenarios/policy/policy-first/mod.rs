@@ -11,12 +11,17 @@ mod a_stranger_hears_one_answer_to_a_move;
 mod a_stranger_hears_one_answer_to_a_read;
 mod a_used_key_tells_a_stranger_nothing;
 mod an_agent_holds_its_persons_grants;
+mod an_owners_agent_does_all_an_owner_does;
 mod world;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "an_agent_holds_its_persons_grants",
         run: an_agent_holds_its_persons_grants::run,
+    },
+    Entry {
+        name: "an_owners_agent_does_all_an_owner_does",
+        run: an_owners_agent_does_all_an_owner_does::run,
     },
     Entry {
         name: "a_stranger_hears_one_answer_to_a_move",

@@ -24,6 +24,8 @@ const FIRST_START: &str = "a cluster's first start";
 /// The id of the platform principal a node asks as.
 const PLATFORM: &str = "platform";
 
+/*@ data { @*/
+
 /// What the read an actor's start path put through the read door answered. Any of these shows the door works,
 /// so the read needs no permit, and no other ending marks the actor ready (S-CLUSTER-03).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +34,8 @@ pub enum ReadAnswer {
     Absent,
     Refused,
 }
+
+/*@ } @*/
 
 impl ReadAnswer {
     /// How an instance says this, to whoever runs its node.
@@ -54,6 +58,8 @@ impl ReadAnswer {
     }
 }
 
+/*@ data { @*/
+
 /// What an actor's start read through its transaction, which is everything its machine can read: B-06's bytes read and
 /// records decoded, on the way to being served (S-CLUSTER-06). The runtime's restore of the actor's database is its own
 /// and shown apart.
@@ -62,6 +68,8 @@ pub struct StartRead {
     pub rows: u64,
     pub bytes: u64,
 }
+
+/*@ } @*/
 
 impl StartRead {
     /// One row more, or one that was not there, of this many bytes.
@@ -92,6 +100,8 @@ fn ready_said(said: &[u8]) -> Option<(ReadAnswer, StartRead)> {
     ))
 }
 
+/*@ data { @*/
+
 /// Why a start failed (S-TENANT-05). It fails only the actor it names, or the app if that actor is its control actor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartFailure {
@@ -106,6 +116,8 @@ pub enum StartFailure {
     /// Its recovery failed some other way.
     RecoveryFailed,
 }
+
+/*@ } @*/
 
 /// What the runtime says a failure of an actor's store comes to, in a type of its own, as a host hands it on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,6 +206,8 @@ impl StartFailure {
     }
 }
 
+/*@ data { @*/
+
 /// How an actor's start stands on a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartStatus {
@@ -215,6 +229,8 @@ pub enum AppStatus {
     Ready,
     Failed { why: StartFailure },
 }
+
+/*@ } @*/
 
 /// The platform issuer an operator names: its name, and its key set in the form a platform log takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -238,6 +254,8 @@ pub enum StartReport {
     },
 }
 
+/*@ data { @*/
+
 /// How an actor's latest start on a node ended, as that node keeps it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartEnded {
@@ -252,6 +270,8 @@ pub enum StartEnded {
     },
 }
 
+/*@ } @*/
+
 impl StartEnded {
     /// The epoch this start ran under.
     pub const fn epoch(&self) -> u64 {
@@ -260,6 +280,8 @@ impl StartEnded {
         }
     }
 }
+
+/*@ data { @*/
 
 /// How a node holds an actor right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -274,10 +296,22 @@ pub enum Holding {
     OnItsWay,
 }
 
+/*@ } @*/
+
+/*@ verus! { @*/
+
 /// How an actor's start stands on a node: how the latest one ended, read against how the node holds it now. A start
 /// that has finished stands while nothing has taken its place, so an idle actor that unloaded is still ready. A later
 /// start stands as starting until it ends, so no holder reads as ready on an earlier one's word.
-pub const fn status_of(ended: Option<StartEnded>, holding: Holding) -> StartStatus {
+pub const fn status_of(ended: Option<StartEnded>, holding: Holding) -> StartStatus /*@ named stands @*/
+/*@
+    ensures
+        stands matches StartStatus::Ready { read } ==> (ended matches Some(StartEnded::Ready { epoch, read: said, .. })
+            && said == read && (holding is NotHeld || holding == (Holding::Serving { epoch }))),
+        stands matches StartStatus::Failed { why } ==> (ended matches Some(StartEnded::Failed { why: said, .. })
+            && said == why && !(holding is InItsHook)),
+@*/
+{
     match (ended, holding) {
         (Some(StartEnded::Ready { read, .. }), Holding::NotHeld) => StartStatus::Ready { read },
         (Some(StartEnded::Ready { epoch, read, .. }), Holding::Serving { epoch: serves }) if epoch == serves => {
@@ -290,25 +324,91 @@ pub const fn status_of(ended: Option<StartEnded>, holding: Holding) -> StartStat
     }
 }
 
+/*@
+/// What a node's word on an actor says of its app, if its start has ended: ready or failed, and why.
+pub open spec fn says(status: StartStatus) -> Option<AppStatus> {
+    match status {
+        StartStatus::Starting => None,
+        StartStatus::Ready { .. } => Some(AppStatus::Ready),
+        StartStatus::Failed { why } => Some(AppStatus::Failed { why }),
+    }
+}
+
+/// Whether a start under this epoch came no earlier than one under that, a node that names none being earliest.
+pub open spec fn no_earlier(epoch: Option<u64>, than: Option<u64>) -> bool {
+    match (epoch, than) {
+        (_, None) => true,
+        (None, Some(_)) => false,
+        (Some(one), Some(other)) => one >= other,
+    }
+}
+@*/
+
+/// Whether a start under this epoch came no earlier than one under that, as `Option`'s order has it.
+const fn is_no_earlier(epoch: Option<u64>, than: Option<u64>) -> bool /*@ named is @*/
+/*@ ensures is == no_earlier(epoch, than), @*/
+{
+    match (epoch, than) {
+        (_, None) => true,
+        (None, Some(_)) => false,
+        (Some(one), Some(other)) => one >= other,
+    }
+}
+
+/// How an app stands, from each node's word on its control actor and the epoch of the start it speaks of: as the latest
+/// start that has ended came out (S-CLUSTER-03, S-TENANT-05). Starting only while no node's start has ended; otherwise
+/// what the ended start under the latest epoch says, the last of those that name one epoch.
+fn latest_word(words: &[(StartStatus, Option<u64>)]) -> AppStatus /*@ named stands @*/
+/*@
+    ensures
+        (stands is Starting) == (forall|at: int| 0 <= at < words@.len() ==> says(#[trigger] words@[at].0) is None),
+        !(stands is Starting) ==> exists|at: int| 0 <= at < words@.len() && says(#[trigger] words@[at].0) == Some(stands)
+            && forall|other: int| 0 <= other < words@.len() && says(#[trigger] words@[other].0) is Some
+                ==> no_earlier(words@[at].1, words@[other].1),
+@*/
+{
+    let mut latest = None;
+    let mut stands = AppStatus::Starting;
+    /*@ let ghost mut chosen: int = -1; @*/
+    for at in 0..words.len()
+    /*@
+        invariant
+            (chosen == -1) == (forall|before: int| 0 <= before < at ==> says(#[trigger] words@[before].0) is None),
+            chosen == -1 ==> stands is Starting && latest is None,
+            chosen != -1 ==> 0 <= chosen < at && says(words@[chosen].0) == Some(stands) && words@[chosen].1 == latest,
+            chosen != -1 ==> forall|before: int| 0 <= before < at && says(#[trigger] words@[before].0) is Some
+                ==> no_earlier(latest, words@[before].1),
+    @*/
+    {
+        let Some((status, epoch)) = words.get(at) else {
+            return stands;
+        };
+        let said = match status {
+            StartStatus::Ready { .. } => Some(AppStatus::Ready),
+            StartStatus::Failed { why } => Some(AppStatus::Failed { why: *why }),
+            StartStatus::Starting => None,
+        };
+        match said {
+            Some(said) if is_no_earlier(*epoch, latest) => {
+                latest = *epoch;
+                stands = said;
+                /*@ proof { chosen = at as int; } @*/
+            }
+            Some(_) | None => {}
+        }
+    }
+    stands
+}
+
+/*@ } @*/
+
 /// How an app stands, given how its control actor stands on each node and the epoch of the start that node speaks of:
 /// as the latest start that has ended came out (S-CLUSTER-03, S-TENANT-05). A node that stalled, or has heard nothing,
 /// still says what it last knew, so a later start's end stands over its word, whichever way that went. A start still
 /// going takes nothing back.
 pub fn app_status_of(control_on_each_node: impl IntoIterator<Item = (StartStatus, Option<u64>)>) -> AppStatus {
-    let mut latest = None;
-    let mut stands = AppStatus::Starting;
-    for (status, epoch) in control_on_each_node {
-        let says = match status {
-            StartStatus::Ready { .. } => AppStatus::Ready,
-            StartStatus::Failed { why } => AppStatus::Failed { why },
-            StartStatus::Starting => continue,
-        };
-        if epoch >= latest {
-            latest = epoch;
-            stands = says;
-        }
-    }
-    stands
+    let words: Vec<(StartStatus, Option<u64>)> = control_on_each_node.into_iter().collect();
+    latest_word(&words)
 }
 
 /// What one life of a node keeps of its starts and says of its configuration. It dies with the process, so none of
@@ -495,6 +595,7 @@ impl FirstStart {
                 None
             }
             (
+                // Another node's first start recorded one under this key, and with what it was configured with.
                 Some(
                     PlatformReply::Applied { .. }
                     | PlatformReply::Refused {

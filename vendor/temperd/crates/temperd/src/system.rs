@@ -27,10 +27,9 @@ use temperd_messaging::retry::send_with_budget;
 use temperd_messaging::router::Input;
 use temperd_messaging::{CALLER_LIMIT, NeverRan, SendError};
 use temperd_ownership::boot::{Next, Raise};
-use temperd_ownership::store::Response;
+use temperd_ownership::store::{ObjectStore, Response};
 use temperd_ownership::{Process, REQUEST_MS, RETRY_MS};
 use temperd_runtime::{Event, MessagingOptions, Options, Runtime, Threads, net, spawn};
-use temperd_s3::Bucket;
 use tokio::sync::{oneshot, watch};
 
 /// Why a node did not start.
@@ -189,7 +188,7 @@ pub struct Builder {
     table: Option<Table>,
     deps: Deps,
     node: Option<u64>,
-    bucket: Option<Bucket>,
+    bucket: Option<Arc<dyn ObjectStore>>,
     messaging: Option<MessagingOptions>,
     data_dir: Option<PathBuf>,
     message_limit: Option<usize>,
@@ -242,10 +241,11 @@ impl Builder {
         self.node = Some(node);
         self
     }
-    /// The bucket that holds all durable state.
+    /// The store that holds all durable state: an S3 [`Bucket`](crate::Bucket), or any other [`ObjectStore`], an
+    /// `Arc<dyn ObjectStore>` among them.
     #[must_use]
-    pub fn bucket(mut self, bucket: Bucket) -> Self {
-        self.bucket = Some(bucket);
+    pub fn bucket<S: ObjectStore + 'static>(mut self, store: S) -> Self {
+        self.bucket = Some(Arc::new(store));
         self
     }
     /// This node's port and certificates. Its lease gives the port's address to other nodes.
@@ -485,15 +485,15 @@ impl Builder {
 
 /// Raise this node's counter in the bucket, on a thread of its own, because a caller may be on a runtime already. Its runtime
 /// is gone before this returns, so the bucket's client holds no connection to a runtime nothing polls.
-fn raise_boot(bucket: &Bucket, node: u64) -> Result<u64, StartError> {
+fn raise_boot(bucket: &Arc<dyn ObjectStore>, node: u64) -> Result<u64, StartError> {
     let (answer, answered) = mpsc::channel();
-    let bucket = bucket.clone();
+    let bucket = Arc::clone(bucket);
     spawn::thread(format!("temperd-boot-{node}"), move || {
         let raised = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| StartError::Io(e.to_string()))
-            .and_then(|runtime| runtime.block_on(raise(&bucket, node)));
+            .and_then(|runtime| runtime.block_on(raise(bucket.as_ref(), node)));
         let _ = answer.send(raised);
     })
     .map_err(|e| StartError::Io(e.to_string()))?;
@@ -503,7 +503,7 @@ fn raise_boot(bucket: &Bucket, node: u64) -> Result<u64, StartError> {
 }
 
 /// Carry out what `Raise` asks. Its requests have the limit a node's own requests have, and it waits as they do before a retry.
-async fn raise(bucket: &Bucket, node: u64) -> Result<u64, StartError> {
+async fn raise(bucket: &dyn ObjectStore, node: u64) -> Result<u64, StartError> {
     let limit = Duration::from_millis(REQUEST_MS);
     let mut raise = Raise::new(node);
     let mut operation = raise.read();

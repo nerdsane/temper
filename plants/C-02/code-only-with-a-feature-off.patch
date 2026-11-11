@@ -3,7 +3,7 @@ why: every feature is on under the linter, so this function is out there and in 
 The map in it decides by hash order, unread.
 
 diff --git a/crates/temper-sim/Cargo.toml b/crates/temper-sim/Cargo.toml
-index 47c52aaf9..57db7b80d 100644
+index ad5591c0a..6753383a8 100644
 --- a/crates/temper-sim/Cargo.toml
 +++ b/crates/temper-sim/Cargo.toml
 @@ -10,6 +10,9 @@ publish.workspace = true
@@ -14,10 +14,10 @@ index 47c52aaf9..57db7b80d 100644
 +audit = []
 +
  [dependencies]
- temper-egress = { path = "../temper-egress" }
- temper-io = { path = "../temper-io" }
+ # The simulated world's TLS (decision 143, item 12): rustls's own server on the far side, certificates made from the
+ # seed, and P-256's exchange with a secret the seed draws.
 diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
-index 8b075a55d..faf4f6c01 100644
+index b0ab3589e..4b9f1dadd 100644
 --- a/crates/temper-sim/src/lib.rs
 +++ b/crates/temper-sim/src/lib.rs
 @@ -13,6 +13,11 @@

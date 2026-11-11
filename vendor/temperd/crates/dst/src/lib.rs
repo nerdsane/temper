@@ -34,7 +34,7 @@ pub mod timers_observations;
 pub mod timers_scenarios;
 
 pub use audit::{Audit, Call, Ended};
-pub use bucket::{MemoryBucket, sha256_base64};
+pub use bucket::{MemoryBucket, PAGE_KEYS, sha256_base64};
 pub use checks::{ProbeBits, all_probes, messaging_probes, timer_probes};
 pub use conditions::Bitten;
 pub use disk::local_disk;
@@ -245,7 +245,7 @@ pub enum Step {
     TearDiskWork(u64, u64),
     /// This node's disk has no room at all, for so long on the run's clock if it says.
     NoRoom(u64, Option<u64>),
-    /// This node's disk has room again.
+    /// This node's disk has room again, whatever filled it, as `FillDisk` with `None` gives it.
     FreeDisk(u64),
     /// This node keeps this actor loaded, however long it is idle, until it lets it go.
     Pin(u64, String),
@@ -277,7 +277,8 @@ pub enum Step {
     ClockAhead(u64, u64),
     /// The node dies and its disk goes with it. A node booted after this starts with an empty disk.
     LoseNode(u64),
-    /// From now on this node's disk has this much room left, or with `None` all it wants.
+    /// From now on this node's disk has this much room left, or with `None` it has room again, whatever
+    /// filled it, as `FreeDisk` gives it.
     FillDisk(u64, Option<u64>),
     /// One byte of this node's disk changes where it lies, chosen by this seed.
     CorruptDisk(u64, u64),
@@ -561,6 +562,8 @@ struct Flight {
     sent_wall: u64,
     /// What a slow store charges for this trip.
     store_price: u64,
+    /// The run's clock before which this is not yet sent: a door's listing that asks a failed page again waits first.
+    not_before: u64,
 }
 
 /// Fields drop in order: connections close before their disks go, and the run ends last.
@@ -1105,7 +1108,8 @@ impl<A: SimActor> Cluster<A> {
                     self.deliverable(id).then_some(Step::Deliver(id))
                 } else {
                     let mine = matches!(id, IoId::Storage(r) if Some(r.process) == restoring);
-                    (restoring.is_none() || mine).then_some(Step::Apply(id))
+                    ((restoring.is_none() || mine) && self.wall >= f.not_before)
+                        .then_some(Step::Apply(id))
                 }
             })
             .collect();
@@ -1127,7 +1131,7 @@ impl<A: SimActor> Cluster<A> {
     pub fn loss_steps(&self) -> Vec<Step> {
         self.io
             .iter()
-            .filter(|(id, _)| self.deliverable(**id))
+            .filter(|(id, f)| self.deliverable(**id) && self.wall >= f.not_before)
             .map(|(&id, f)| {
                 if f.result.is_some() {
                     Step::Lose(id)
@@ -1208,6 +1212,13 @@ impl<A: SimActor> Cluster<A> {
     /// What this node's listing of an actor's files found, once it has ended: `None` inside if it failed. Told once.
     pub fn listing_ended(&mut self, id: IoId) -> Option<Option<bool>> {
         self.listings_ended.remove(&id)
+    }
+    /// This request is out and may reach the bucket now: it has been sent, its wait is over, and nothing has answered it.
+    #[must_use]
+    pub fn unanswered(&self, id: IoId) -> bool {
+        self.io
+            .get(&id)
+            .is_some_and(|f| f.result.is_none() && self.wall >= f.not_before)
     }
     /// Every object the bucket holds for this actor, under its own folder: an actor whose name starts with this
     /// one's is another actor.
@@ -1812,9 +1823,17 @@ impl<A: SimActor> Cluster<A> {
             }
             Step::FillDisk(n, room) => {
                 self.coverage.insert("a disk filled or got its room back");
-                let room = room.map(|room| usize::try_from(room).unwrap_or(usize::MAX));
-                self.disks.get(&n).ok_or("node never booted")?.fill(room);
-                Ok(())
+                match room {
+                    Some(room) => {
+                        let room = usize::try_from(room).unwrap_or(usize::MAX);
+                        self.disks
+                            .get(&n)
+                            .ok_or("node never booted")?
+                            .fill(Some(room));
+                        Ok(())
+                    }
+                    None => self.free_disk(n),
+                }
             }
             Step::SlowStore(seed) => {
                 self.make_store_slow(seed);
@@ -2115,7 +2134,7 @@ impl<A: SimActor> Cluster<A> {
                 });
         let response = if contended {
             self.entries_contended += 1;
-            Response::to_a_refused_write(409).ok_or("a 409 refuses no write")?
+            Response::Contended
         } else {
             self.bucket.execute(&f.op)
         };
@@ -2307,6 +2326,7 @@ impl<A: SimActor> Cluster<A> {
                             sent_at,
                             sent_wall: self.wall,
                             store_price,
+                            not_before: 0,
                         },
                     );
                 }
@@ -2684,6 +2704,17 @@ impl<A: SimActor> Cluster<A> {
                         let next = listing.next_ask();
                         self.listings.insert(id, listing);
                         self.process(process.node, vec![Output::Send(id, next)])
+                    }
+                    // The node waits this long and asks the same page again, as a real node's door does.
+                    Listed::AskAgainAfter(ms) => {
+                        let next = listing.next_ask();
+                        self.listings.insert(id, listing);
+                        self.process(process.node, vec![Output::Send(id, next)])?;
+                        let not_before = self.wall.saturating_add(ms);
+                        if let Some(flight) = self.io.get_mut(&id) {
+                            flight.not_before = not_before;
+                        }
+                        Ok(())
                     }
                     Listed::Ended(has_files) => {
                         self.listings_ended.insert(id, has_files);

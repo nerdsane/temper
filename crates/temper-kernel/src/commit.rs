@@ -77,6 +77,7 @@ use temper_step::authorized::{
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
 use crate::asked::{AskedAnswer, AskedMove};
+use crate::asks::is_a_callers_key;
 use crate::chain::{CommitRange, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
@@ -1505,39 +1506,45 @@ impl LogSoFar {
         let mut log = Self::default();
         for (_, row) in commit_rows(txn)? {
             let commit = CommitRecord::from_row(&row)?;
-            log.next_position = commit
-                .position
-                .checked_add(1)
-                .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
-            log.follow_work(&commit)?;
-            log.claims.fold(&commit.claims);
-            let changes = timer_changes(&commit.follow_ons)
-                .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
-            log.spend_arming(commit.fired.as_ref());
-            log.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
-            for written in &commit.written {
-                log.records = log
-                    .records
-                    .with_stored(&written.record, &written.id, under_this_bundle(app, written));
-                log.converts.remove(&(written.record.clone(), written.id.clone()));
-                for (at, converter) in app.converters.iter().enumerate() {
-                    if converter.record == written.record
-                        && converter.from_version.as_slice() == commit.bundle.as_bytes()
-                    {
-                        log.converts.insert((written.record.clone(), written.id.clone()), at);
-                    }
-                }
-                log.wrote
-                    .insert((written.record.clone(), written.id.clone()), commit.position);
-            }
-            log.seen.insert(commit.key.clone(), DedupEntry::of(&commit)?);
-            let time = seam_ms(&commit.commit_time).unwrap_or(0);
-            log.effects.fold(&commit, time);
-            log.calls.fold(&commit, time);
-            log.last_time = Some(commit.commit_time);
+            log.fold_commit(app, &commit)?;
         }
         log.wake_due = log.next_outside_wake(app);
         Ok(log)
+    }
+
+    /// What the next commit of the log leaves of the log so far. This is the one fold: a read of every row and a read
+    /// of the log's end each fold their commits through it, so what a commit stored means one thing to a move and to a
+    /// read (S-LOG-01, S-COMMIT-05). An error stops the fold.
+    fn fold_commit(&mut self, app: &App, commit: &CommitRecord) -> Result<(), MachineError> {
+        self.next_position = commit
+            .position
+            .checked_add(1)
+            .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
+        self.follow_work(commit)?;
+        self.claims.fold(&commit.claims);
+        let changes = timer_changes(&commit.follow_ons)
+            .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
+        self.spend_arming(commit.fired.as_ref());
+        self.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
+        for written in &commit.written {
+            let fields = under_this_bundle(app, written);
+            let records = core::mem::take(&mut self.records);
+            self.records = records.with_stored(&written.record, &written.id, fields);
+            self.converts.remove(&(written.record.clone(), written.id.clone()));
+            for (at, converter) in app.converters.iter().enumerate() {
+                if converter.record == written.record && converter.from_version.as_slice() == commit.bundle.as_bytes() {
+                    self.converts.insert((written.record.clone(), written.id.clone()), at);
+                }
+            }
+            self.wrote
+                .insert((written.record.clone(), written.id.clone()), commit.position);
+        }
+        self.seen.insert(commit.key.clone(), DedupEntry::of(commit)?);
+        let time = seam_ms(&commit.commit_time).unwrap_or(0);
+        self.effects.fold(commit, time);
+        self.calls.fold(commit, time);
+        self.last_time = Some(commit.commit_time.clone());
+        Ok(())
     }
 
     /// When the actor wakes behind what is pending off any handler, whichever of its effects and module calls wants it first.
@@ -1548,30 +1555,25 @@ impl LogSoFar {
         }
     }
 
-    /// What these commits, the end of the log, say of one record, if any of them wrote it: its last value and where
-    /// the log ends, which is all a read takes. A read is told nothing of a record they don't hold, since only a fold
-    /// of every row can say it is absent (S-COMMIT-02).
+    /// What these commits, the end of the log, say of one record, if any of them wrote it: the one fold of them, whose
+    /// record and end of the log are all a read takes. Past those it holds only what these commits say, so it answers
+    /// a read and decides no move. A read is told nothing of a record they don't hold, since only a fold of every row
+    /// can say it is absent (S-COMMIT-02).
     fn of_one_record(
         app: &App,
         tail: &[CommitRecord],
         record: &Name,
         id: &OpaqueId,
     ) -> Result<Option<Self>, MachineError> {
-        let mut log = Self::default();
-        let mut holds_it = false;
-        for commit in tail {
-            log.next_position = commit
-                .position
-                .checked_add(1)
-                .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
-            let of_it = |written: &&WrittenRecord| written.record == *record && written.id == *id;
-            for written in commit.written.iter().filter(of_it) {
-                log.records = log.records.with_stored(record, id, under_this_bundle(app, written));
-                holds_it = true;
-            }
-            log.last_time = Some(commit.commit_time.clone());
+        let mut written = tail.iter().flat_map(|commit| &commit.written);
+        if !written.any(|one| one.record == *record && one.id == *id) {
+            return Ok(None);
         }
-        Ok(holds_it.then_some(log))
+        let mut log = Self::default();
+        for commit in tail {
+            log.fold_commit(app, commit)?;
+        }
+        Ok(Some(log))
     }
 
     /// A fire spends its timer's arming before anything its move arms, which may be that timer again. Comes
@@ -2095,6 +2097,25 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
     }
 }
 
+/// The app's policy as it is asked of a record that isn't there ([`PolicyDoor::of_nothing`]). It is a door, so it is held
+/// here, where a machine holds its door (decision 99).
+#[derive(Clone, Copy, Debug)]
+pub struct DoorOfNothing<'a>(&'a dyn PolicyDoor);
+
+impl<'a> DoorOfNothing<'a> {
+    /// This door, as the one that answers for a record that isn't there.
+    #[must_use]
+    pub const fn new(door: &'a dyn PolicyDoor) -> Self {
+        Self(door)
+    }
+
+    /// The door that answers for a record that isn't there.
+    #[must_use]
+    pub const fn door(self) -> &'a dyn PolicyDoor {
+        self.0
+    }
+}
+
 /// What the app's policy says of this move before any of it runs, asked with `ask`, whose answer `goes_on` says is a
 /// permit: of a record that stands at these fields, or of nothing. A statement reads the record as it stands (S-AUTH-05),
 /// so this can be asked first, and one that reads a record that isn't there holds nothing ([`PolicyDoor::of_nothing`]). A
@@ -2117,7 +2138,7 @@ pub fn asked_first<R>(
         );
     }
     let of_nothing = PolicyRequest::before_its_step(one, declared, None, authority);
-    let said = ask(door.of_nothing(), &of_nothing);
+    let said = ask(door.of_nothing().door(), &of_nothing);
     if matches!(declared.sources, Sources::Statuses(_)) || goes_on(&said) {
         return said;
     }
@@ -2519,7 +2540,7 @@ impl MoveMachine {
             let told = decided_on.filter(|_| may_hear(&reason));
             Ok((MoveReply::Refused { reason }, told))
         };
-        if CallerKey::parse(&request.key).is_none() {
+        if !is_a_callers_key(&request.key) {
             let told = match self.refused_first(request, &now, &log) {
                 Some(first) => decided_on.filter(|_| first.says_how_far_its_log_is() && may_hear(&first)),
                 None => decided_on,
@@ -3280,7 +3301,10 @@ impl MoveMachine {
         });
         let mut answer = reply.to_bytes(told.as_ref())?;
         if reply.says_where_it_reads() {
-            let head = log.last_position().map(|last| head_at(last, txn)).transpose()?;
+            let head = match log.last_position() {
+                Some(last) => Some(head_at(last, txn)?),
+                None => None,
+            };
             put_bytes(&head.flatten().unwrap_or_default(), &mut answer)?;
         }
         Ok(answer)
@@ -3306,7 +3330,9 @@ impl MoveMachine {
             now: &now,
         };
         let declared = self.table.app().record(&asked.record);
-        let keys = declared.map_or(&[][..], |record| record.alternate_ids.as_slice());
+        let keys = declared
+            .map(|record| record.alternate_ids.as_slice())
+            .unwrap_or_default();
         let Some(stored) = log.stored(&asked.record, &asked.id) else {
             return Ok(WhoHolds::answer_to_bytes(None)?);
         };
@@ -3620,8 +3646,8 @@ impl MoveMachine {
 
 /// What a move's caller hears: its reply, and if the move is in the log, the chain head at its position (S-LOG-07).
 fn naming_its_head(reply: &MoveReply, mut answer: Vec<u8>, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-    if let MoveReply::Applied { position } | MoveReply::Replayed { position } = reply {
-        put_bytes(&head_at(*position, txn)?.unwrap_or_default(), &mut answer)?;
+    if let &(MoveReply::Applied { position } | MoveReply::Replayed { position }) = reply {
+        put_bytes(&head_at(position, txn)?.unwrap_or_default(), &mut answer)?;
     }
     Ok(answer)
 }

@@ -7,10 +7,13 @@
 //! say otherwise, and the holder crashes before the timer is due. On the new holder the fire commits as the
 //! agent, for the person, with the stored argument, under a cause of its own that names the commit that armed
 //! it. `Expired` is guarded so that only a timer's fire can run it, so a cause copied from its parent is refused.
+//! The run then goes on under the seed's faults, where every fire in any log is held to the same.
 use super::shipping::name_of;
-use super::truth::{Caller, Run, a_person, number_of, read, scripted, the_agent, until_it_fires, write, write_as};
+use super::truth::{
+    Run, Truth, a_person, number_of, read, script_then_faults, the_agent, until_it_fires, write, write_as,
+};
 use crate::Ending;
-use temper_sim::{Failure, Options, Step};
+use temper_sim::{Failure, Step};
 
 const ORDER: &str = "armed";
 const OPENED: i128 = 1;
@@ -19,7 +22,7 @@ const MOVED_ON: i128 = 3;
 /// Past the longest lease a seed can draw, and so past the timer's due time.
 const LEASE_PASSED_MS: u64 = 25_000;
 
-fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
+fn script(run: &mut Run<Truth>) -> Result<(), Failure> {
     run.committed(1, ORDER, &write("Open", ORDER, OPENED))?;
     let armed = run.committed(1, ORDER, &write("Arm", ORDER, ARMED))?;
     let moved_on = write_as(
@@ -71,9 +74,5 @@ fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    let options = Options {
-        faults: vec![],
-        ..Options::default()
-    };
-    scripted(seed, options, Caller::default(), script)
+    script_then_faults(seed, script)
 }

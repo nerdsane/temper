@@ -7,7 +7,8 @@
 //! seed's partitions, each of which takes the bucket from some node, come while the nodes work, and each time a node
 //! is cut off its own door is asked of actors that have no files, then what the seed picks. What it hears is a typed
 //! failure, or nothing until its listing can end. Once the cuts have healed the same door says those actors are absent
-//! and has claimed none of them, so a door that fails everything is no door either.
+//! and has claimed none of them, so a door that fails everything is no door either. A call asked of a node lost for
+//! good is taken by another node's door, as `Sim::call` says, and that door's answer is judged by its own node's cut.
 use super::starting::{Heard, NODES, Orders, Run, move_of, on_the_seam, read_of, scripted};
 use crate::Ending;
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
@@ -36,10 +37,10 @@ fn a_node_cut_off(run: &mut Script) -> Result<Option<u64>, Failure> {
     Ok(None)
 }
 
-/// This node, cut off from the bucket, says nothing of whether this actor has files.
+/// The door that takes a call asked of this node, if cut off from the bucket, says nothing of this actor's files.
 fn says_nothing_of_it(run: &mut Script, from: u64, actor: &str, body: &[u8]) -> Result<(), Failure> {
-    let told = run.door_of(from, actor, body)?;
-    if !run.sim.cut_off_from_the_bucket().contains(&from) {
+    let (took, told) = run.whose_door_of(from, actor, body)?;
+    if !run.sim.cut_off_from_the_bucket().contains(&took) {
         return Ok(());
     }
     let read = told.as_ref().and_then(|ended| ended.read_outcome());
@@ -47,12 +48,12 @@ fn says_nothing_of_it(run: &mut Script, from: u64, actor: &str, body: &[u8]) -> 
     if *body == read_of(actor) {
         if matches!(read, Some(ReadOutcome::Absent { .. })) {
             return run.fail(format!(
-                "node {from} is cut off from the bucket, so no listing of {actor} can have ended, and its door told a read {read:?}"
+                "node {took} is cut off from the bucket, so no listing of {actor} can have ended, and its door told a read {read:?}"
             ));
         }
     } else if matches!(moved, Some(WriteOutcome::Refused { .. })) {
         return run.fail(format!(
-            "node {from} is cut off from the bucket, so no listing of {actor} can have ended, and its door told a move {moved:?}"
+            "node {took} is cut off from the bucket, so no listing of {actor} can have ended, and its door told a move {moved:?}"
         ));
     }
     Ok(())

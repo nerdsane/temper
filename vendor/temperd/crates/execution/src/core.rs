@@ -647,6 +647,13 @@ impl Execution {
     pub fn work_owner(&self, work: u64) -> Option<&str> {
         self.owners.get(&work).map(String::as_str)
     }
+    /// The pace made room for an overdue timer it turned away, after the last look at the timers, so one is owed now.
+    #[must_use]
+    pub fn owes_a_look(&self, now: Now) -> bool {
+        self.paces
+            .next_look_ms()
+            .is_some_and(|at| at <= now.mono_ms)
+    }
     /// The delay until the next timer.
     #[must_use]
     pub fn next_wakeup_ms(&self, now: Now) -> Option<u64> {
@@ -1619,13 +1626,8 @@ impl Execution {
                 self.finish_part(now_ms, work, Part::Disk);
                 self.build(now_ms, &activation);
             }
-            // A library run holds no instance, so nothing needs rebuilding. A retry that could not
-            // commit leaves its timer overdue, and the next run of it waits for the next look at the
-            // timers: what stopped the commit, a full disk say, takes time to clear.
-            RunKind::Library(run) => {
-                if matches!(run, LibraryRun::Retry(_)) {
-                    s.timer_due = false;
-                }
+            // A library run holds no instance, so nothing needs rebuilding.
+            RunKind::Library(_) => {
                 self.finish_part(now_ms, work, Part::Disk);
                 self.try_start(now_ms, &actor);
             }

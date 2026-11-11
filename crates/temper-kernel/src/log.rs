@@ -274,6 +274,15 @@ pub(crate) fn commit_rows(txn: &mut impl Txn) -> Result<Vec<Row>, MachineError> 
     txn.list(LOG_PREFIX, b"", usize::MAX)
 }
 
+/// The commit row at this position of this actor's log, if the log holds it. It reads the log from that position, as the
+/// log's other reads do, so what it reads is what the log writes (S-EVOLVE-14), and it takes the row only if it is that
+/// position's.
+pub(crate) fn commit_row_at(position: u64, txn: &mut impl Txn) -> Result<Option<Vec<u8>>, MachineError> {
+    let at = log_key(position);
+    let first = txn.list(LOG_PREFIX, &at, 1)?.into_iter().next();
+    Ok(first.and_then(|(key, row)| (key == at).then_some(row)))
+}
+
 /// The commit rows of this actor's log from this position to its end, in position order.
 pub(crate) fn commit_rows_from(position: u64, txn: &mut impl Txn) -> Result<Vec<Row>, MachineError> {
     txn.list(LOG_PREFIX, &log_key(position), usize::MAX)
@@ -599,6 +608,19 @@ pub(crate) fn write_follow_on(follow_on: &Planned<Value>, out: &mut Vec<u8>) -> 
             write_value(to, out)?;
             put_bytes(slot, out)?;
         }
+        Planned::Make {
+            action,
+            to,
+            input,
+            paths: outcomes,
+            if_missing,
+        } => {
+            out.extend([b'k', u8::from(*if_missing)]);
+            write(action, out)?;
+            write_value(to, out)?;
+            fields(input, out)?;
+            paths(outcomes, out)?;
+        }
     }
     Ok(())
 }
@@ -677,6 +699,13 @@ pub(crate) fn read_follow_on(reader: &mut Reader<'_>) -> Result<Planned<Value>, 
         b'u' => Planned::GiveUp {
             to: read_value(reader)?,
             slot: reader.bytes()?,
+        },
+        b'k' => Planned::Make {
+            if_missing: reader.present()?,
+            action: reader.name()?,
+            to: read_value(reader)?,
+            input: fields(reader)?,
+            paths: paths(reader)?,
         },
         _ => return Err(malformed("a follow-on's kind")),
     })

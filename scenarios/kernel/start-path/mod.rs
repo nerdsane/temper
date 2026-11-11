@@ -4,6 +4,7 @@ use crate::Entry;
 
 mod a_bad_row_fails_its_own_start;
 mod a_configured_value_that_differs_is_reported_not_applied;
+mod a_door_asks_a_dropped_listing_again;
 mod a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there;
 mod a_door_judges_by_its_nodes_own_clock;
 mod a_door_lists_its_own_actors_files_alone;
@@ -14,6 +15,7 @@ mod a_read_of_no_control_actor_claims_nothing;
 mod a_read_of_no_platform_log_claims_nothing;
 mod a_read_of_nothing_claims_nothing;
 mod a_request_before_ready_waits_for_its_answer;
+mod a_start_reads_through_its_door;
 mod a_start_that_panics_stays_in_its_app;
 mod a_stored_bundle_that_reads_serves_beside_one_that_does_not;
 mod a_stored_file_that_does_not_read_ends_its_start;
@@ -25,6 +27,10 @@ mod starting;
 mod the_door_answers_under_the_apps_own_bundle;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_start_reads_through_its_door",
+        run: a_start_reads_through_its_door::run,
+    },
     Entry {
         name: "a_stored_file_that_does_not_read_ends_its_start",
         run: a_stored_file_that_does_not_read_ends_its_start::run,
@@ -52,6 +58,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_drawn_fault_reaches_a_doors_listing",
         run: a_drawn_fault_reaches_a_doors_listing::run,
+    },
+    Entry {
+        name: "a_door_asks_a_dropped_listing_again",
+        run: a_door_asks_a_dropped_listing_again::run,
     },
     Entry {
         name: "a_door_lists_its_own_actors_files_alone",
