@@ -52,6 +52,15 @@ pub struct State {
     pub a_load_left_what_may_go: bool,
     /// Ghost: a load took an entry out of the log.
     pub a_load_compacted: bool,
+    /// Ghost (CR3-1): the log's length when the snapshot being written began, which is what it folds, kept apart from what the
+    /// write will name.
+    pub snapshot_folding: Option<u8>,
+    /// Ghost (CR3-1): how far the stored snapshot's fold went.
+    pub snapshot_holds_to: u8,
+    /// Ghost (CR3-1): the log's length when the copy being written began, which is what it copies.
+    pub columnar_copying: Option<u8>,
+    /// Ghost (CR3-1): how far the sealed copy's contents go.
+    pub columnar_holds_to: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -269,6 +278,7 @@ impl Compaction {
                     return None;
                 }
                 next.snapshot_writing = Some(s.truth.len() as u8);
+                next.snapshot_folding = Some(s.truth.len() as u8);
                 if !self.has("what_is_durable_is_what_a_crash_leaves") {
                     next.snapshot_to = s.truth.len() as u8;
                 }
@@ -278,6 +288,8 @@ impl Compaction {
                 next.snapshot_writing = None;
                 next.snapshot_to = to;
                 next.snapshot_stored_to = to;
+                next.snapshot_holds_to = s.snapshot_folding.unwrap_or(s.snapshot_holds_to);
+                next.snapshot_folding = None;
                 next.snapshot_keys = (0..to).map(|i| (s.truth[i as usize].key, i)).collect();
             }
             Step::BeginColumnar => {
@@ -285,6 +297,7 @@ impl Compaction {
                     return None;
                 }
                 next.columnar_writing = Some(s.truth.len() as u8);
+                next.columnar_copying = Some(s.truth.len() as u8);
                 if !self.has("what_is_sealed_is_what_a_crash_leaves") {
                     next.columnar_to = s.truth.len() as u8;
                 }
@@ -294,6 +307,8 @@ impl Compaction {
                 next.columnar_writing = None;
                 next.columnar_to = to;
                 next.columnar_sealed_to = to;
+                next.columnar_holds_to = s.columnar_copying.unwrap_or(s.columnar_holds_to);
+                next.columnar_copying = None;
             }
             // What a wake-up does: it comes once the oldest entry has passed the window, compacts what it can, and sets the next.
             Step::CompactOnAWakeUp => {
@@ -327,6 +342,8 @@ impl Compaction {
                 next.crashes += 1;
                 next.snapshot_writing = None;
                 next.columnar_writing = None;
+                next.snapshot_folding = None;
+                next.columnar_copying = None;
                 if !self.has("what_is_durable_is_what_a_crash_leaves") {
                     next.snapshot_to = s.snapshot_stored_to;
                 }
@@ -371,6 +388,10 @@ impl Model for Compaction {
             taken_as_new: false,
             a_load_left_what_may_go: false,
             a_load_compacted: false,
+            snapshot_folding: None,
+            snapshot_holds_to: 0,
+            columnar_copying: None,
+            columnar_holds_to: 0,
         }]
     }
 

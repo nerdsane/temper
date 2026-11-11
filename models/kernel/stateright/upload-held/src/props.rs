@@ -26,6 +26,35 @@ fn at_most_one_sweep_a_window(_: &Upload, s: &State) -> bool {
     !s.swept_early
 }
 
+/// Plant round 4, S-READ-08 ("asks each old object's actor ... and keeps the object if one does or if the actor doesn't
+/// answer") and S-TENANT-05 (a failure "never stops, blocks or delays serving any other actor"), read through `next_state`:
+/// while a sweep is due and not paused, it can run, and it takes each object past its window whose actor answers and whose
+/// actor's log names nothing of it. `unnamed_bytes_do_not_stay_for_good` reads only at rest, which a failed actor never is, and
+/// not just after a sweep, so a sweep that stops at the first actor that doesn't answer, leaving other actors' old bytes for a
+/// later window, passes it and fails this. What the actor's log names is read here, not from the sweep's own rule.
+fn a_sweep_takes_each_old_object_its_actor_lets_go(m: &Upload, s: &State) -> bool {
+    let due = s.last_sweep.is_none_or(|last| s.now >= last + m.size.window);
+    if !due || m.pauses(s) {
+        return true;
+    }
+    let named_by_its_actor = |one: &Unnamed| s.log.iter().any(|commit| commit.record == one.record && commit.hash == one.hash);
+    let lets_go: Vec<&Unnamed> = s
+        .unnamed
+        .iter()
+        .filter(|one| s.now >= one.uploaded + m.size.window && !s.failed[one.record as usize] && !named_by_its_actor(one))
+        .collect();
+    lets_go.is_empty()
+        || <Upload as stateright::Model>::next_state(m, s, Step::Sweep)
+            .is_some_and(|after| lets_go.iter().all(|one| !after.unnamed.contains(*one)))
+}
+
+/// UR3-1 (plant round 3), S-READ-08: the sweep runs "at most once per window", read off a ghost of when each sweep ran, set in
+/// `next_state` from the clock. `at_most_one_sweep_a_window` reads `swept_early`, which the sweep's step sets from the same
+/// `last_sweep` its guard reads, so a sweep that keeps that time wrong (its cutoff, say) passes it and fails this.
+fn no_two_sweeps_in_one_window(_: &Upload, s: &State) -> bool {
+    !s.two_sweeps_in_a_window
+}
+
 fn bytes_no_commit_names_are_never_read(_: &Upload, s: &State) -> bool {
     !s.gave_unnamed_bytes
 }
@@ -80,6 +109,8 @@ pub fn all() -> Vec<Property<Upload>> {
         Property::always("named_bytes_stay_readable", named_bytes_stay_readable),
         Property::always("what_stands_under_a_name_has_a_commit", what_stands_under_a_name_has_a_commit),
         Property::always("at_most_one_sweep_a_window", at_most_one_sweep_a_window),
+        Property::always("no_two_sweeps_in_one_window", no_two_sweeps_in_one_window),
+        Property::always("a_sweep_takes_each_old_object_its_actor_lets_go", a_sweep_takes_each_old_object_its_actor_lets_go),
         Property::always("bytes_no_commit_names_are_never_read", bytes_no_commit_names_are_never_read),
         Property::always("a_committed_upload_can_be_read", a_committed_upload_can_be_read),
         Property::always("one_key_names_one_thing", one_key_names_one_thing),

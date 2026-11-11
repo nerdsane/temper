@@ -6,6 +6,7 @@ A failure counts here when a scenario fails on code that already exists. A red b
 
 - **Scenario:** with the seed on record. Seeds move when a schedule changes.
 - **Found at:** the earliest commit on record. "First listed" means the commit that first wrote it in `scenarios/host/conformance/KNOWN-FAILING.md`.
+- **Found by** (Part 1, 10 November, read from each entry as written, not rerun): (a) DST, with the fault it needed, drawn from the seed or scripted as a fault step; (b) DST, with no fault needed; (c) the model checker; (d) real use or a real-socket test, which DST only reproduced, if at all; (e) reading, an audit or a check that is not DST, with any scenario written after.
 - **Where:** our code, the pinned runtime (`vendor/temperd`), or the simulator (`crates/temper-sim`, and the harness and simulated disk under `vendor/temperd/crates/dst` and `simdisk`).
 - **Fixed:** the commit, or "open". A fix on a branch is named as one, because it is not on main until it lands.
 
@@ -19,6 +20,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `timer_runs_with_no_faults_at_all` seed 0, `timer_fires_on_an_unloaded_actor` seed 0, `timer_is_delivered_while_set`.
 - **Found at:** 5adc6e27, first listed. 14aa0dec has the plainest case, with no fault.
+- **Found by:** (b) DST, with no fault needed: it failed with no fault at all.
 - **Wrong:** a wake went back to the scanner's node and was refused, so a timer ran only if the scanner's node held the actor. This happened with no fault at all.
 - **Where:** the pinned runtime.
 - **Fixed:** 5df16549.
@@ -27,6 +29,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `timer_give_up_is_recorded`, every seed from 0 to 199. `timer_out_of_retries_ends_in_a_journaled_give_up` seed 0.
 - **Found at:** fd857a42, first listed.
+- **Found by:** (b) DST, with no fault needed: a handler that fails until its retries are spent, on every seed.
 - **Wrong:** the timer's row was deleted and nothing else was written, so neither the actor nor anyone else could read that it gave up.
 - **Where:** the pinned runtime.
 - **Fixed:** 5df16549.
@@ -35,6 +38,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `barrier_can_tell_a_node_can_no_longer_reply` seed 0, every seed tried.
 - **Found at:** 3d5a9abc, first listed.
+- **Found by:** (a) DST, with the fault it needed: a stall past the lease, scripted by the conformance kit on one schedule, not drawn from the seed.
 - **Wrong:** a node whose lease has run out can still answer if it runs a message before it next looks at its timers, and no signal says when that window has passed.
 - **Where:** the pinned runtime.
 - **Fixed:** open.
@@ -43,6 +47,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `lost_ownership_is_signalled` seed 0, every seed tried.
 - **Found at:** 5adc6e27, first listed.
+- **Found by:** (a) DST, with the fault it needed: a holder replaced while idle, scripted by the conformance kit, not drawn from the seed.
 - **Wrong:** the runtime tells whoever runs a node only of handed-off actors, stops and failed replies. A holder with a run in hand hears through that run's reply, and an idle one hears nothing.
 - **Where:** the pinned runtime.
 - **Fixed:** open.
@@ -51,6 +56,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `start_hook_can_store_its_first_snapshot` seed 0, every seed tried.
 - **Found at:** 5adc6e27, first listed.
+- **Found by:** (b) DST, with no fault needed: a hook the runtime lacks, on every seed.
 - **Wrong:** the only hook is activation, and its context refuses writes and can't reach ownership or another actor.
 - **Where:** the pinned runtime.
 - **Fixed:** open.
@@ -59,6 +65,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `corrupted_disk_keeps_answered_writes` seed 35 at first, now seed 0 and every seed tried.
 - **Found at:** 5adc6e27.
+- **Found by:** (a) DST, with the fault it needed: a changed byte on a node's disk.
 - **Wrong:** the next snapshot carries the bad byte to the bucket, which then holds what its owner never committed. Before the audit compared every row, a later restore lacked a write that was answered. A byte changed in the log file has no scenario of its own: the capture runs again and again with no time passing, so a reply waiting on it never leaves.
 - **Seen again:** `a_fire_is_decided_under_every_fault` with this fault on, 4 of 160 seeds (seed 2 first), each ending "a drive was still going after 20000 steps". On seed 2 each step was node 2's capture of `fire-forbidden` at txid 11, run again under a new job with no time passing. With every other fault on and a full disk among them, 120 of 120 seeds passed, and a full disk landed on 33 of 40 counted. So that scenario takes a full disk in and says in its name that it leaves this out.
 - **Seed 115:** this same failure. A timer branch pinned it there when seed 35 stopped showing the old message, and a merge replaced that with a pin on every seed.
@@ -69,6 +76,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_fire_is_one_append_of_the_whole_move` seed 0, five seeds of five.
 - **Found at:** 7cc9daae.
+- **Found by:** (b) DST, with no fault needed: five seeds of five, a kernel key.
 - **Wrong:** a fire kept the key `Caller("")`, which a caller could send and every fire shared. Its arming was never consumed, so the fire's commit and every later one still named that timer as next due.
 - **Where:** our code, `crates/temper-kernel`.
 - **Fixed:** c93b3625.
@@ -77,6 +85,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `wake_to_a_stopped_owner` seed 0, on the timer branch.
 - **Found at:** f2d01c76, by an audit. The scenario's red is at 75794736.
+- **Found by:** (e) reading, an audit or a check that is not DST: an audit found it; the scenario was written red after.
 - **Wrong:** a stopped owner with its process up answered every wake before Execution looked at it. The scanner kept its route, so every later scan went to the same node and the timer never ran.
 - **Where:** the pinned runtime, in our own patch to it.
 - **Fixed:** e8a84f44.
@@ -85,6 +94,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `wake_past_a_peers_limit_goes_on_the_next_scan` seed 2, on the timer branch, after a soak of 5,000 storm seeds.
 - **Found at:** 979dc5cb.
+- **Found by:** (b) DST, with no fault needed: a soak's wake storm with a poison actor and one slot; no fault is named.
 - **Wrong:** a wake that never left still took a backoff. With one slot and a poison actor first in key order, the timer behind it never ran.
 - **Where:** the pinned runtime, in our own patch to it.
 - **Fixed:** 11000f90.
@@ -93,6 +103,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `wake_burst_leaves_a_caller_room` seed 0, on the timer branch.
 - **Found at:** f2d01c76, by an audit. The scenario's red is at 75794736.
+- **Found by:** (e) reading, an audit or a check that is not DST: an audit found it, with the limit scaled down to 4; the scenario was written red after.
 - **Wrong:** wakes shared a peer's waiting limit with callers, so a backlog of wakes left a caller hearing `TooManyWaiting`. Seen only with the limit scaled down to 4, against a default of 10,000.
 - **Where:** the pinned runtime, in our own patch to it.
 - **Fixed:** 8c85b255.
@@ -101,6 +112,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_commit_holds_each_follow_on_as_declared` seed 131, at f12e7d63 on branch `dev/dst-strength-seed-131`, under the seed's faults with a duplicated frame among them. Its first failure on main is `a_copied_frame_changes_no_answer`, every seed tried, at fd656559. The scenario on main leaves duplicated frames out because of this and of finding 19, and `truth.rs`, which holds what callers are told, has always left them out.
 - **Found at:** f12e7d63.
+- **Found by:** (a) DST, with the fault it needed: a duplicated frame.
 - **Wrong:** a request's first delivery runs on a log with no such record and is refused `NoSuchRecord`, which writes nothing. Its second delivery runs after a move has made the record, and commits at position 1. The first run's reply goes out, and the caller hears refused while a log holds its move. So a write is told refused with its move committed, which S-COMMIT-02 says never happens. Nothing dedups a refused request: S-COMMIT-03's index holds only what committed. The same goes for a frame the runtime refuses: the runtime says it never ran, the caller hears failed, and its copy can still run.
 - **Shown:** the event trace of that seed: `Note/work-32` refused at transition 832 to 847, its duplicate committing `commit/...01` at 864, and `answered call32 Note/work-32 Ok(Refused { reason: NoSuchRecord })` at 880. The same trace has `Open/work-28` told `NeverRan(Refused(Fenced))` at 669, and the same body committing `commit/...00` at 850, with its send already ended, so that run can only be a copy's.
 - **Not shown:** whether a real network can deliver a frame twice to the machine. The simulator's `MessageDuplicated` fault does, as a proxy that retries would.
@@ -111,6 +123,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `answers_hold_under_heavy_load` seed 176 at 9ddc2246 on `scratch/heavy-try`, `FinishLine/c6-25`, with no duplicated frame needed. `each_attempt_answers_for_itself` holds what stays true of it, on every seed.
 - **Found at:** 9ddc2246, for a client out of patience. d58fcf1e, for a first attempt that comes last.
+- **Found by:** (a) DST, with the fault it needed: a second attempt that overlaps its first, under the heavy scenarios' faults; the code does what the model says.
 - **Wrong:** a refusal stores nothing, so it says nothing of another attempt under its key. A client sends a second attempt with its first still out: the first is refused, the record is made, and the second commits. Or a caller told unknown asks again, and its retry passes the first attempt on the way and is refused: the record is made, and the first attempt arrives and commits. These are two sends, each run once, so finding 20's fix does not reach them. Read across a caller's attempts, S-COMMIT-02's "nothing of its move was committed" and its "a repeat settles a remaining unknown" don't hold here. A refusal that stores nothing, which section 0 and the model's `Request` require, and those can't both hold.
 - **Shown:** both shapes, in that scenario's two scripts, seeds 0 to 199. In a scratch count at b80d8db3, a caller heard a commit on a key it had heard refused 493 times, in 184 of 200 seeds of `answers_hold_under_heavy_load`, all with finding 20's fix in, so none of them from a copy. That count includes the asks made once more when the faults end, so it doesn't say how many overlapped. No refusal was decided on a log holding its key's commit: `Promises` in `crates/temper-scenarios/src/heavy.rs` fails a run for that, and every seed passed.
 - **How often while the faults are on:** counted at 7dc108d5 up to the moment the faults end, before any ask is made once more, so every one of these overlapped: in 54 of 431 runs of the two heavy scenarios, 60 keys told refused then committed in some log, and 37 of those keys were then told a receipt.
@@ -122,6 +135,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_fire_is_checked_at_the_position_it_fills` seed 0, then `a_kernel_commit_holds_its_time_due_and_bundle` seed 0.
 - **Found at:** fad2c9b5, on the way to main, and then ff398ef2.
+- **Found by:** (b) DST, with no fault needed: seed 0, a bookkeeping commit.
 - **Wrong:** a message whose sender declares no path for how it ended was journaled under the message's cause and the kernel's action, which no app declares, so a commit under a move's cause named no move. Made a bookkeeping commit, it then named its cause twice, in `caused_by` as well as its kernel cause.
 - **Where:** our code, `crates/temper-kernel/src/commit/delivery.rs`.
 - **Fixed:** 625316a3, as a bookkeeping commit about the move that sent the message, with the message's place in its `message_outcome`.
@@ -130,6 +144,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `effect_key_is_stored_and_kept_on_every_attempt` seed 0, with 12 others of `every_asked_effect_reaches_the_door`'s unit and every scenario here, on the way to main.
 - **Found at:** 45f65740, a merge of main's outside effects into delivery that was never pushed.
+- **Found by:** (b) DST, with no fault needed: seed 0, a merge's row order.
 - **Wrong:** `CommitRecord::to_row` wrote the effects and then the outcome, and `from_row` read the outcome first, so a row with either read as "Malformed { reading: \"a byte\" }" and the log stopped there.
 - **Where:** our code, `crates/temper-kernel/src/commit.rs`.
 - **Fixed:** a167780b, reading them in the order they are written.
@@ -138,6 +153,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_quint_rule_compares_rows_by_their_fields` seed 1. First seen in 6 of 280 runs of private ports through the same path, on 3 apps, whose ids are in `work/`.
 - **Found at:** 581e7bcf for the public scenario. What first said so was `scenarios/kernel/quint-apps/watching.rs`, comparing a refusal with the one step.
+- **Found by:** (b) DST, with no fault needed: a rule over two rows once the clock moved.
 - **Wrong:** a step rule such as `a.status == Retired implies a == { ...b, status: Retired }` is true to Quint, whose rows hold only what `Row` declares. A row in the kernel also holds `created` and `updated`, and the move sets `updated`, so the equality read false as soon as a commit's time differed from the last, and the move was refused as `RuleBroken`. A grep finds such a rule in 12 of the private ports, so a real app could never make those moves.
 - **Where:** our code, `temper-quint`'s lowering of `==` and `!=`.
 - **Fixed:** the commit after the one that lists this. `==` and `!=` on a record-shaped value compare the fields its type declares, and a comparison of anything else is unchanged.
@@ -145,6 +161,7 @@ This record starts from what was written down by 9 November, so some details are
 ## 25. A commit a full disk refuses is tried again at once, for as long as the disk stays full
 
 - **Scenario:** `every_asked_effect_reaches_the_door` seeds 34, 147 and 229, in this unit's first runs of it.
+- **Found by:** (a) DST, with the fault it needed: a full disk.
 - **Where:** the pinned runtime, `Execution`'s commit failure and `Timers`' reconcile. A due timer's run whose commit fails with "database or disk is full" rolls back and runs again with no wait, and so does the library run that moves its wake entry, each with its own PUT and DELETE of that entry in the bucket. On a real node that is a loop of bucket writes until the disk has room, and in a run a drive with no time passing never ends ("a drive was still going after 20000 steps").
 - **Fixed:** open in the runtime. The simulator's tick now holds a bounded number of steps while a disk is full, so time does pass and the disk's term ends (finding 26).
 
@@ -152,6 +169,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_read_of_nothing_claims_nothing` seed 1, seed 2.
 - **Found at:** 0c633f6c, on a checkout not on main, with the door on every machine.
+- **Found by:** (b) DST, with no fault needed: every first move through the door.
 - **Wrong:** a machine with no door refuses every move, as it must, and `at_the_door` makes one to decide a request on an actor with no files. So a first move the step let through came back `PolicyEngine` from the door, and no first move through a node's door could make an actor.
 - **Where:** our code.
 - **Fixed:** b17fdc54, on this unit's checkout until it lands: what the step lets through goes to the actor, whose machine a host has handed its door.
@@ -160,6 +178,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `acting_for_is_the_person_behind_the_move` seeds 1, 2 and 3, each on its own assertion. An audit of the policy engine found the same bug by a scratch scenario.
 - **Found at:** 44f5abb5, in the second round of wrong changes in `docs/DST-STRENGTH.md`.
+- **Found by:** (b) DST, with no fault needed: a scenario of the strength round, each seed on its own assertion.
 - **Wrong:** `crates/temper-kernel/src/policy.rs` read the commit's stored `acting_for`, and the real door stores none for a person calling for themselves. So Cedar read a verified person as the typed value meaning no person, while a guard and the library's `acting_for` read them as themselves. A forbid naming that person stopped no one, which lets them past policy, and a permit naming a record's owner refused its owner.
 - **Shown:** on seed 1, `NotBanned by <the banned person's id> is in its log at 1, and nothing that policy lets through asked it`. On seed 3, `<the owner's id> moving Mine on c0 must end as Applied, and it answered Refused { reason: PolicyRefused }`.
 - **Not shown:** this reaches no node yet, since `ServedMachine` runs no policy door until `work/authorized-door` lands.
@@ -171,6 +190,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_condition_decides_what_it_says` seeds 1 and 2. An audit of the policy engine found the same bug by a scratch scenario.
 - **Found at:** bcd9c2d2, in the second round of wrong changes in `docs/DST-STRENGTH.md`.
+- **Found by:** (b) DST, with no fault needed: a scenario of the strength round.
 - **Wrong:** `crates/temper-step/src/interpret/cedar_form.rs` gave a time between two times Cedar's subtraction. The step and the library read the count between them whichever comes first, so `between(this.created, now)` was the time since in a guard and that time below zero in a statement. A permit on it never held. A forbid on it never fired, which lets a caller past policy.
 - **Shown:** on seed 1, `alice moving SinceMade on d0 must end as Applied, and it answered Refused { reason: PolicyRefused }`. The audit's scratch scenario showed the forbid: a move it should have stopped in its log.
 - **Why nothing caught it:** `checks/49-policy-typed`'s one case of it compares two equal times, so the answer is zero either way.
@@ -181,6 +201,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `each_value_stays_with_one_record_under_faults`, seeds 782, 799, 813, 839 and 848, among 14 of 1000.
 - **Found at:** 3f671143.
+- **Found by:** (a) DST, with the fault it needed: the Takeover fault's re-aiming, the harness's own (finding 15), which a real caller's routing would not do.
 - **Wrong:** a claim that reached a record's actor took the slot in that record's log, so a value's hold sat where its registry could not see it. A granted move had the same way in, against S-COMMIT-04's "committed in the actor its id names". That one was read from the code, and no run was seen failing on it. The Takeover fault's re-aiming (finding 15) is what sent them there, and a real caller's routing would not.
 - **Where:** our code: `MoveMachine::handle`.
 - **Fixed:** 80be6785, where each runs only on the actor it names.
@@ -189,6 +210,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `each_value_stays_with_one_record_under_faults` with its reads retried across nodes, as written in that unit's issue to its scenario writer, seeds 94 and 119 of 300.
 - **Found at:** bca5a991, on a scratch copy of the scenario.
+- **Found by:** (a) DST, with the fault it needed: a node lost for good; where it lies is not settled.
 - **Wrong:** with one node lost for good, some actors answer every read with `NeverRan(BudgetUsed)` or `NeverRan(Refused(ShuttingDown))` for over 3,000 simulated seconds, through repeated `Sim::quiet`, with no new claim of the actor, while other actors on the same nodes answer. It may be a node stuck shutting down with work outstanding, which `Cluster::stopped` does not count, so nothing revives it. That is not confirmed.
 - **Where:** not settled: the pinned runtime or the simulator.
 - **Fixed:** open.
@@ -197,6 +219,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_copy_outlasts_the_boots_a_node_remembers`, every seed tried, at 46c4f525.
 - **Found at:** 46c4f525, by an audit of d58fcf1e, which brought it in.
+- **Found by:** (e) reading, an audit or a check that is not DST: an audit of d58fcf1e found it; its scenario, written after, needs duplicated frames and restarts.
 - **Wrong:** d58fcf1e kept the frames of a sending node's four newest boots and dropped any older one whole, so a copy of a frame of a dropped boot found nothing and ran as a frame never read. A caller's move is refused, its node restarts four more times with a copy still on its way, the record is made, and the copy commits the move its caller was told was refused, which is finding 20 again. "Newest" went by a boot's number, and the runtime asks only that a boot's number be fresh. So a live boot with the lowest number lost what it had read on every frame: with a harness whose boots count down, the copy of a frame of the newest boot ran too, every seed tried.
 - **Not shown:** that a real network can do this. It takes a frame that outlives four restarts of its sender, on top of finding 20's question of whether a frame can arrive twice at all.
 - **Where:** the pinned runtime, `crates/messaging` under `vendor/temperd`.
@@ -206,6 +229,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_key_on_the_control_actor_answers_only_its_move` seed 1.
 - **Found at:** bfe90200, in the second round of wrong changes in `docs/DST-STRENGTH.md`.
+- **Found by:** (b) DST, with no fault needed: a scenario of the strength round.
 - **Wrong:** an app's control actor answered a key by the first commit that held it, whatever that commit was. So a deploy under a proposal's key answered `Committed` at the proposal's position, with no pointer moved, and so did a deploy under another caller's key or of another proposal. A proposal under a deploy's key answered `Proposed` at the deploy's position.
 - **Shown:** `a deploy under a proposal's key must be a conflict of its key, and answered Committed { position: 0 }`.
 - **Not shown:** the first route digests a caller's key with what it is the key of, so through it a proposal's key can't reach a deploy. Another caller's key can, by reading: that digest holds no caller. This was not run through the route.
@@ -216,6 +240,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `boot_with_a_corrupt_record_and_a_malformed_bundle` seeds 1 and 2, when `MachineFrom` began making the machine a node runs.
 - **Found at:** 7c0d9693, on `work/first-path`, before it reached main.
+- **Found by:** (b) DST, with no fault needed: a malformed bundle, which is input, not a fault.
 - **Wrong:** a control actor's start read its log and nothing else, so an app whose bundle can't be loaded stood as `Ready`, and what stands for its status said nothing of it.
 - **Where:** our code, `ServedMachine::recovered`.
 - **Fixed:** 5ee99345. The control actor's start loads what its node holds of the bundle first, so the failure stays that app's and shows as its status.
@@ -224,6 +249,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_read_of_nothing_claims_nothing` seed 0, `ready_means_recovered` seed 1, `a_full_store_reports_failed_and_delays_no_one` seed 0, `a_start_that_panics_stays_in_its_app` seed 0.
 - **Found at:** d6cd195c.
+- **Found by:** (a) DST, with the fault it needed: a disk that failed or filled.
 - **Wrong:** `NodeStarts::store_failed` called anything that was not out of room `CorruptRecord`, so a healthy actor on a disk that failed reported its record corrupt. By the same rule `StartFailure::of_hook` called every error it did not know a panic, a cancelled hook and a store's error among them. That second part was read in the code and not seen failing on its own.
 - **Where:** our code, with what it read from the pinned runtime.
 - **Fixed:** this push. The runtime now says of a stored file that does not read, and of a hook that panicked. Only the first is `CorruptRecord` and only the second `Panicked`. Anything else is `StoreCannotWrite` or `RecoveryFailed`, which say nothing of what the actor holds.
@@ -232,6 +258,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `the_door_answers_under_the_apps_own_bundle` seed 0, `a_read_of_no_platform_log_claims_nothing` seed 0.
 - **Found at:** d6cd195c.
+- **Found by:** (b) DST, with no fault needed: a read of an actor with no files.
 - **Wrong:** `at_the_door` asked `M::machine()` with no scope and no bundle. A `ServedMachine` then had nothing to say and a `PlatformMachine` said nothing of a log's request, so a read of an actor with no files claimed it and stored a first snapshot, against S-CLUSTER-02's default, on every machine a node runs. On a host with two apps it could also have answered from the wrong app's table.
 - **Where:** our code.
 - **Fixed:** this push. The door tells the machine its scope and its app's bundle as a start does, and a platform log answers for itself.
@@ -240,6 +267,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_value_is_claimed_under_the_name_the_door_gives_its_actor` seed 1, and `a_message_reaches_the_name_the_door_gives_its_receiver` seed 1.
 - **Found at:** 18bdfa73, after a probe of a stricter check on every move showed a Quint app's first move answering 503 for a name it did not expect.
+- **Found by:** (b) DST, with no fault needed: a probe of a stricter check on every move.
 - **Wrong:** the door names a record's actor `<Set>-<id>`, and the machine took an actor's name for its record's id. So behind the door, a granted move failed its check of which actor it was for, and every move that gives a value of a unique key ended unknown. A conflict read the holder by its actor's name, found nothing, and named no one. A value given up was never released, since the release named the sender by its record's id and the hold named it by its actor's. A message went to its receiver's id, on an actor the door never reads, so what it moved or made was out of every caller's reach, and its answer came back to a third name, so the sender journaled it unknown. No scenario ran any of this: the scenarios of claims and messages each name an actor by its record's id.
 - **Where:** our code: `MoveMachine::handle`, `MoveMachine::claims_needed`, `Pending::copy_from`, and `ClaimedMove::heard`.
 - **Fixed:** in the commit before this entry. `claims::name_at_the_door` is the one place that says what the door calls an actor, and the route calls it. A granted move is held to either of an actor's two names, a claim and a copy of a message go by the name the actor's start was told, a message from an actor the door named goes to what the door would ask, and a conflict reads and names the record by its id.
@@ -248,6 +276,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_path_names_the_record_it_moves` seed 1, by a real caller's path, and `a_move_names_a_record_of_its_actor` seed 1, by a raw move.
 - **Found at:** the second round of wrong changes in `docs/DST-STRENGTH.md`. Both still failed at 93e20fba, with main merged in at c8c61c76, on a branch of their own until this was fixed. There the machine held a granted move to its actor's names, and a move with no grant still wasn't.
+- **Found by:** (b) DST, with no fault needed: a scenario of the strength round.
 - **Wrong:** S-COMMIT-04 says a record commits in the actor its id names, and a path's set is part of that name. With `Note('n1')` already made, `POST /apps/<id>/tdata/Elsewhere('n1')/App.write` answers `recorded` at `...-Elsewhere-n1`, and there are two notes `n1`. The route doesn't read its set against the action's record, and the machine doesn't read a move's record against its actor.
 - **Shown:** `a path naming a set no app declares made a second note n1`, and `a move naming a record of no actor here committed`.
 - **Not shown:** what a second record does to a read of the first, or to anything that reads across a set. No scenario on main asks this. A child a move makes has an id in the step's form (`7:order-1a`), which `root_of` doesn't read back, so the hold asks the log about those. `actor_of_record` and `move_is_for_me` still take such a child for an actor of its own, so by reading, a granted move on one would stop there. No scenario runs that.
@@ -258,6 +287,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `read_route_answers_what_the_door_minted` seed 2.
 - **Found at:** 1e04dd3b, on the way to main.
+- **Found by:** (b) DST, with no fault needed: seed 2, a route with no IR.
 - **Wrong:** `temper-api` answered `$select` on a route holding no app's IR with `503 description_not_held`, which says to ask again, and asking again never changes it.
 - **Where:** our code.
 - **Fixed:** 2271a414, a typed refusal.
@@ -266,6 +296,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_route_says_what_a_refusal_says` seed 0.
 - **Found at:** the merge of main into d9427f80, which is on main.
+- **Found by:** (b) DST, with no fault needed: seed 0, a merge.
 - **Wrong:** `temper-api` answered an undeclared action with its name and without `refused_by`, `would_pass`, `how_to_ask` and `words`, since naming it went round what S-POLICY-06 hands a refused caller.
 - **Where:** our code.
 - **Fixed:** the push that brings this line: naming an action and a pinned refusal both go through `telling`, and what the policy refused is what its caller hears.
@@ -273,6 +304,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_bad_row_fails_its_own_start` seed 3.
 - **Found at:** 540802e3, the first commit where a start reads only the end of its log (S-CLUSTER-06), on the way to main.
+- **Found by:** (a) DST, with the fault it needed: a row gone bad on the disk.
 - **Wrong:** the row went bad on the disk while the page that holds it stood in the page cache of the connection a start reads through, left there by the simulator's own look at what a restore gave and, in production, by a restore's check on a short log. So a start reported ready over a row the next reader found bad. It stayed hidden while a start folded the whole log, which read past what the cache could hold.
 - **Where:** the pinned runtime (`vendor/temperd/crates/execution/src/actor.rs`, `crates/storage/src/db.rs`).
 - **Fixed:** in this push. An activation's hook lets go of what its connection has cached before its first read, so it reads the disk.
@@ -281,6 +313,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_request_is_weighed_before_it_is_read` seed 1.
 - **Found at:** 7740bb82, on a checkout not on main, with statements named by what they say.
+- **Found by:** (b) DST, with no fault needed: a bundle's repeated statements.
 - **Wrong:** two statements that say the same thing are one (S-POLICY-01's default), and the door dropped a repeat before it weighed it. So a bundle past the ceiling only by its repeats decided a move that must end as an engine error (S-AUTH-11).
 - **Where:** our code.
 - **Fixed:** 1365ff13, on this unit's checkout until it lands: Cedar holds one, and each still weighs what it would.
@@ -289,6 +322,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `no_statement_permits_no_move` seed 1, and every scenario that moves a record through `MachineFrom`.
 - **Found at:** 7740bb82, on a checkout not on main, once main's `PlatformMachine` wrapped the `MoveMachine` a host hands its door to.
+- **Found by:** (b) DST, with no fault needed: every move through MachineFrom.
 - **Wrong:** `PlatformMachine` took the trait's empty `answers_through`, so the door stopped there, and every move on a node was refused with an engine error. It refused, so nothing moved that shouldn't have, and nothing moved that should.
 - **Where:** our code.
 - **Fixed:** 1365ff13, on this unit's checkout until it lands.
@@ -297,6 +331,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_stranger_hears_one_answer_to_a_move`, `a_stranger_hears_one_answer_to_a_read`, `a_used_key_tells_a_stranger_nothing`, `a_statement_of_a_record_not_there_holds_nothing` and `a_nodes_door_asks_policy_first`, each seed 1, and the rest in `scenarios/policy/policy-first/RED.md`.
 - **Found at:** 52a72530, on main's ed6e6ea9.
+- **Found by:** (b) DST, with no fault needed: seed 1 of each policy-first scenario.
 - **Wrong:** `MoveMachine::decide` ran the step before it asked the policy. A caller with no permit heard `record_exists`, `no_such_record`, `wrong_status`, a guard with its sentence, `record_moved` and a key's conflict; a read told anyone that a record wasn't there, and how far its log had come, and so did a refused move's outcome, `POST /api/authorize` and a keyless write. A forbid that read the record named itself only where it held, to callers it stopped nothing of. A node's door held no policy door, so a first move the policy refused claimed its actor.
 - **Where:** our code.
 - **Fixed:** in the push that adds this line: policy decides first (Sesh, decision 99). The raw reply of a refused move keeps the position it was decided on, which a node's checks read, and what a caller hears (`write_outcome`) says none. Still open: a record past the policy's limit on values answers an engine error where a small one is refused, whoever asks.
@@ -305,6 +340,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_409_on_a_timers_entry_loses_no_timer` seed 0.
 - **Found at:** 070b38d2. Upstream's real S3 work named this first (its 2145081d9a), and this scenario then failed on our copy, so DST reproduced it and did not find it.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: upstream's real S3 work named it first.
 - **Wrong:** the bucket client read S3's 409 as a conflict, and the timers core reads a conflict on an entry as an earlier send having landed. The move's reply said Ok with no entry in the bucket, so once the actor left memory nothing would wake it for its timer.
 - **Where:** the pinned runtime.
 - **Fixed:** 2e49f198.
@@ -312,6 +348,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_failed_control_actor_fails_its_app` seed 0.
 - **Found at:** cd57ccf9, by an audit's probe, on every seed it ran. On record at fad711fa.
+- **Found by:** (a) DST, with the fault it needed: a holder stalled past its lease and a start that failed, in an audit's probe.
 - **Wrong:** `app_status_of` said ready if any node said ready, and `status_of` kept `(Ready, NotHeld)` and a same-epoch `Serving` with no order between nodes. So a holder that stalled past its lease still said ready after the next start, on another node, had failed: `[(2, Failed { why: CorruptRecord }), (3, Starting), (1, Ready { read: Absent })]`, and the app stood as ready. S-TENANT-05 says a failure of an app's control actor fails that app.
 - **Where:** our code, `crates/temper-kernel/src/start.rs`.
 - **Fixed:** this push. `app_status_of` goes by the latest start that has ended, by its epoch, and one still going takes nothing back. The scenario itself is left out of this push: its last step is a `Load`, which no correct machine can turn into a start when another node's record or a stale holder stands in the way, and its writer has that.
@@ -320,6 +357,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_read_of_no_control_actor_claims_nothing` seed 0.
 - **Found at:** cd57ccf9, by an audit's probe, on every seed it ran. On record at fad711fa.
+- **Found by:** (b) DST, with no fault needed: an audit's probe, seed 0.
 - **Wrong:** `ServedMachine::told_on_nothing` sent anything that read as a `ControlRequest` to the actor, so a read of the pointer through the door left owner epoch 1 and a first snapshot, against S-CLUSTER-02's default. It went by the bytes alone, so the same bytes claimed an ordinary actor with no files too.
 - **Where:** our code, `crates/temper-kernel/src/served.rs`.
 - **Fixed:** this push. A door hands a machine the scope it minted, as a start hands `recovered` its own, so an app's control actor answers on no rows what leaves nothing, and those bytes are nothing to any other actor.
@@ -328,6 +366,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_request_before_ready_waits_for_its_answer` seed 0, on `Options::as_a_node_runs`.
 - **Found at:** cd57ccf9, by an audit's probe of a read on 8 seeds with the seam off, which failed on 2. On record at fad711fa, with a read and a move for each of three orders, on all 4 seeds run.
+- **Found by:** (b) DST, with no fault needed: an audit's probe with the seam off, nothing gone wrong.
 - **Wrong:** `Node::start` leaves the seam off, so `booting` is false, and a node with no lease yet refuses with `Fenced`. A request sent as the nodes come back, with nothing gone wrong, ends `NeverRan(Refused(Fenced))`, against S-CLUSTER-03's "wait". Nothing saw it because the scenarios run with the seam on, and because `ready_means_recovered` accepts a failure for its early read.
 - **Where:** our code: what `vendor/temperd/crates/runtime/src/node.rs` starts a node on.
 - **Fixed:** this push. `Config::waits_for_its_lease`, on in `Config::of_a_node`, holds what comes in until the node has its lease, as the seam does. It leaves the seam off on a real node, where a lapsed lease ends the process, which `checks/44-serve-runs` holds, and it is one line to take back if the lead turns the seam on there.
@@ -336,6 +375,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `caller_text_stops_at_its_type` seed 1, and `a_proposal_holds_only_bundle_hashes` seed 1.
 - **Found at:** 4a47a500, on seeds 1 to 3 of each.
+- **Found by:** (b) DST, with no fault needed: seeds 1 to 3, a caller's text.
 - **Wrong:** A platform log held any text with something in it as an issuer, an audience, a readable name, a certificate or a sealed subject, so a URL holding a credential or a query went in, and it held anything beside a key's parts and an app's id in any form it read. A control actor journaled any text as a bundle or a parent, and a verdict's text as why it refused. So a secret a caller sent there reached the log as text, against S-DOOR-09 and C-03, and `checks/44-secret-type` had been loosened to let it.
 - **Where:** our code, `crates/temper-kernel/src/platform.rs` and `control.rs`.
 - **Fixed:** this push. Those logs' commits hold only a `Fact`, each part read by its own type first (`crates/temper-kernel/src/facts.rs`), and the check holds that again.
@@ -344,6 +384,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `an_ask_hears_what_its_move_would` seed 1, and `a_caller_no_statement_permits_reaches_nothing` seed 1 through the production API.
 - **Found at:** 16987a98, the door's landing, and on main since.
+- **Found by:** (b) DST, with no fault needed: seed 1, through the production API.
 - **Wrong:** `POST /api/authorize` answered what stopped the step. An agent no statement names heard `wrong_status` of a closed note and `not_allowed` of an open one, and a guard's words where one stopped it. Its own move says `not_allowed` of both, as `a_refusal_says_nothing_its_caller_may_not_read` holds, so an ask was a way round that.
 - **Where:** our code.
 - **Fixed:** fb8c055f1, policy first, which finding 56 records: the same bug, found by that unit on the same code while this round ran. This round's own fix, 7dc3cafd2, came out when main's merged in, since policy first decides before the step and an ask hears what its move would with nothing more.
@@ -352,6 +393,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_guard_at_a_nodes_door_says_nothing_to_a_stranger` seed 1, and `an_ask_at_a_nodes_door_is_its_statements_to_answer` seed 1 on the branch `work/door-ask-at`, held off main until it passes 200 seeds.
 - **Found at:** 16987a98. Finding 44's fix sent a move on to its actor and left the rest.
+- **Found by:** (b) DST, with no fault needed: seed 1, a node's door.
 - **Wrong:** `at_the_door` made a machine no one had handed a door. An ask about a first move is no `MoveReply`, so it came back an engine error: a person a statement permits, asking about an id with no files, heard `allowed: false`. A first move a guard stops was told as a declaration, so a stranger heard the guard's sentence and how it reads, which the same move at its actor doesn't say. No API scenario reached a node's door, since their shells call `sim.send`.
 - **Where:** our code.
 - **Fixed:** fb8c055f1, policy first, which hands a node's door the same policy door this round's 7dc3cafd2 did, with the same three lines. Finding 56's `a_nodes_door_asks_policy_first` is that unit's scenario of it. It costs one policy door per cold request on an actor with no files.
@@ -360,6 +402,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_machine_no_one_handed_a_door_reads_nothing` seed 1.
 - **Found at:** 16987a98.
+- **Found by:** (b) DST, with no fault needed: seed 1, a machine with no door.
 - **Wrong:** a machine with no door refuses every move, and `AuthorizedRead::mint` with no door let every field through to any caller. So a node whose machine lost its door, as finding 49's did, would have moved nothing and read everything. No scenario read through it, and nothing reached it on the paths that run today.
 - **Where:** our code.
 - **Fixed:** d5ca7360a, on policy first: no door to ask ends a read as an engine error, as it ends a move. Policy first's `read_of_nothing` already said nothing to a caller where no door can be asked; this is the read of a record that is there.
@@ -368,6 +411,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `one_request_delivered_twice_is_one_move` seeds 0, 1 and 2, with `marks_say_who_makes_an_app` and the rest of `scenarios/read/first-path` answering 503 on the same seeds.
 - **Found at:** 266147ac on the branch `work/grants-and-owners-red`, a commit that did not reach main. The seeds may have moved since.
+- **Found by:** (b) DST, with no fault needed: a request sent twice by the script, not a duplicated frame.
 - **Wrong:** a repeat of a create-app read what it made from the commit, and had been told to say where the app's actors are. Its first delivery wrote its answer by hand and left that out, so the two answers differed, and the route that tells a new app's control actor its first owner had no name to send to.
 - **Where:** our code.
 - **Fixed:** c900235f, on that branch: the first answer says it too.
@@ -376,6 +420,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_key_and_a_trace_stop_at_their_types` seed 1, and `a_control_key_stops_at_its_type` seed 1.
 - **Found at:** c2c12bb48, on seeds 1 to 3 of each.
+- **Found by:** (b) DST, with no fault needed: seeds 1 to 3, a caller's key.
 - **Wrong:** A key of any bytes within its bound went in a commit, so one with line ends or a control character did, and a control actor took any at all. A trace context was any bytes. So what a caller pasted there reached the log untyped, against S-DOOR-09 and C-03.
 - **Where:** our code, `crates/temper-kernel/src/commit.rs` and `control.rs`.
 - **Fixed:** this push. A key is a `CallerKey`, refused like a missing one when it is no key, and a trace context a `TraceContext`, a W3C traceparent, and one that is not is ignored as W3C says a receiver does: each in `crates/temper-kernel/src/facts.rs`, read at the commit line itself, and `checks/44-secret-type` holds that.
@@ -384,6 +429,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** none: this is the admission program itself, which the simulator doesn't run. Used as a user, `temper-admission --bundle docs/first-run/spec.qnt --store <dir>` with its pinned tools, `docs/used-as-a-user/user-breaker.md`.
 - **Found at:** 1aaa8c75.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: used as a user; the simulator does not run admission.
 - **Wrong:** it said `admission: will not run: the proof checker is not the one this release's key names`, of every bundle, `docs/first-run/spec.qnt` among them, so no new app could be served on main. `checks/44-serve-runs` and `tools/first-run/run.sh` stop here too. The checker moved to `small-checker-4` (074c4c924) and `small-checker-5` (7cf0dd7fb) with new rules, while `THIS_RELEASE` stayed at 3 and the table's old hash. FIRST-RUN's run at 9f228485 has neither move. `checks/44-admission-no-modes` holds the pair, but `checks/admission-binary/fixtures.rs` adds what it finds to a check already red on another line, and the gate that runs it was hours behind.
 - **Where:** our code: `PROOF_CHECKER_VERSION` in `crates/temper-ir/src/limits.rs` and `PROOF_CHECKER_TABLE` in `crates/temper-ir/src/verdict_record.rs`.
 - **Fixed:** this push: the key names `small-checker-5` and its table, and `CHECKER_RELEASES` has the new row. The next rule added to the table stops admission again until its author moves the key with it.
@@ -392,6 +438,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `what_is_no_id_is_no_outage` seed 0, through the production API. Used as a user first, `docs/used-as-a-user/user-first-time.md`: `POST /apps/<id>/tdata/Loan('')/App.lend` and `GET /apps/<id>/tdata/Loan('')` on a real `temper-serve`, 503 each, at d638a821 and again at 18c715b1.
 - **Found at:** d638a821. Also at 8fafb5b8, `docs/used-as-a-user/user-breaker.md`: `Tally('')/App.open` 503 `unavailable`, and an id of 5,000 bytes, past `RECORD_ID`'s 1,024, 503 `unavailable` in 100 ms where S-IR-05 wants a typed refusal.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: used as a user first.
 - **Wrong:** S-IR-05's default says a read on an invalid id is absent with its code before any store is asked, so it never reads as an outage, and a first move naming one is refused with a typed reason. An empty id was told to come back later. The route kept a record's id as text (`record_of` in `crates/temper-api/src/route.rs`), and the API made it an `OpaqueId` by `new`, which gives an invalid one no bytes, so the request the kernel got did not read.
 - **Where:** our code.
 - **Fixed:** this push: the route parses the id with `OpaqueId::parse`, so what is no id is an undeclared route, and no store is asked. `an_id_is_held_at_its_route`, on the local branch `work/uft-red`, also asks that a read of an id at `RECORD_ID`'s limit answers `no_such_record`, and it answers 503 in the simulator too, red at 1406620b: that waits on finding 59.
@@ -400,6 +447,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_long_id_is_kept_as_a_short_one`, seeds 0 to 3 at 8f8ea759, once the simulated disk refused a name past 255 bytes (finding 61): the id of 183 bytes, whose actor's name is 255, made its tag and kept it through its holder's death, and the id of 184 bytes was told 503 `unknown`. Found first by use, as below, so DST reproduced this and did not find it. Used as a user on a real `temper-serve`: `Loan('<id>')/App.lend` with ids of 150 and 180 bytes answered 200, and with 255 and 300 bytes no answer within curl's 120 s.
 - **Found at:** d638a821.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: used as a user first, on a real disk.
 - **Wrong:** an actor's directory under `--data` is named by its whole name, here 73 bytes before the id, and a real disk refuses a name past 255 bytes. So an id past about 182 bytes in that app could never be written, while `RECORD_ID` allows 1024. The node logged `the store gave up on <actor>: File name too long (os error 36)` 270 times for the 255-byte id and 539 for the 300-byte one, for one request each: an error that can't go away was retried as if it could, and the caller heard nothing.
 - **Where:** the pinned runtime's naming of an actor's files (`vendor/temperd`), with `RECORD_ID` in `crates/temper-ir/src/limits.rs`.
 - **Fixed:** in the push that adds this line, for the disk: `local_segment` in `vendor/temperd/crates/storage/src/local.rs` names an actor's directory by a digest of its name when its segment is past 255 bytes, and keeps every shorter one as it was. With it the scenario passes, ids of 183, 184, 255, 510 and 800 bytes, and six more near 800 under the seed's faults. For the bucket, S3 takes a key of at most 1,024 bytes, and an actor's keys held its whole segment, so an id past about 920 bytes in that app could never be stored in a real bucket. wire-reads' push first held an id in an actor's name only up to 800 bytes (`ID_IN_AN_ACTORS_NAME`) and named a longer one by its digest; under decision 135 that went, and `bucket_segment` in `vendor/temperd/crates/ownership/src/lib.rs` keeps every segment of at most 960 bytes as it was and shortens a longer one by a digest of its name, so an actor's name holds any id as decision 135 writes it and no key passes 1,024 bytes. Still open: a store that meets an error that can't go away still tries again as if it could.
@@ -408,6 +456,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** none on main. `a_start_with_no_bundle_is_tried_once_an_ask` on the branch `work/realuse-red` passed seeds 0 to 3 at cf137a3ec: each read and move through the door started the actor at most once, so DST did not reproduce this there, with a sender's budget drawn from none, 2 s and 20 s where a real node's ask has 60 s. Used as a user on a real `temper-serve` started with `--app <prefix> <hash> <a directory with no verdict>` for an app with records and a bundle.
 - **Found at:** d638a821.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: used as a user; DST did not reproduce it.
 - **Wrong:** each read or move of one record answered 503, which is right, but each logged `node: the start of <actor> failed: recovery-failed` about 500 times, so a node told of one wrong directory spends its time starting what it can't start.
 - **Where:** our code or the pinned runtime: not looked into.
 - **Fixed:** open.
@@ -415,6 +464,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** none: it is between a real node's socket and its core, which the simulator stands in for. Used as a user, `docs/used-as-a-user/user-big-app.md`, with `user-big-app/tap.py` between `temper-serve` and a real SeaweedFS bucket, logging each request and answer by time. `checks/44-serve-runs` failed on it too, from 30bd3500d on. `vendor/temperd/crates/runtime/tests/node_listing.rs` holds it now, on real threads and loopback HTTP: not DST.
 - **Found at:** 58fe5099, on `workspace-temper-v2-7` with a load of 20 to 120 on 16 threads. Also at 8fafb5b8 on `workspace-temper-v2-4`, load 80 to 110, `docs/used-as-a-user/user-breaker.md`: every start, at first, after `kill -9`, after SIGTERM and after a bucket's pause, stopped 0 to 8 times before one held, and one restart stopped on 8 tries in a row; a second node's lives stopped the same way. It came in at 30bd3500d, which brought in `Node::has_files`: 26e1ae07, before it, never failed so. It failed as often at a load of 16 to 25 on a laptop, 6 starts in 7, so it was never load.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: used as a user, over real sockets; DST does not run them.
 - **Wrong:** a node's start stopped on 1 to 4 tries in 5, with `S3 startup conditional-write probe failed: Stale("...") was told Failed("deadline elapsed")` (and `Create`, `Duplicate`, `Replace`) about 2.2 s after it began, though the tap shows the bucket answered each of the four probe writes within 10 ms; the lease read that follows `Stale` never went out. Once up, about one move in ten took 2.1 to 2.5 s where the rest took 0.1 to 0.4 s: in the one the tap caught, the node sent nothing to the bucket for 2.25 s after a 200 it had been given, then went on. 2.25 s is `REQUEST_MS` (2000) and `RETRY_MS` (250) in `vendor/temperd/crates/ownership/src/lib.rs`. So an answer that came back was not seen by the core before its deadline.
 - **Why:** `Node::has_files` ran on a current-thread runtime of its own over the node's one bucket client. `temper-serve`'s first asks list the cluster log's files while the start probes are out, and a door lists on every ask after. A connection a listing opened was driven only while a listing ran, so a node call that then took it from the shared pool had its answer arrive on a socket nobody read until its deadline. Instrumented, the probe's call was handed to its task and began, and never returned.
 - **Where:** the pinned runtime, `vendor/temperd/crates/runtime/src/node.rs`.
@@ -424,6 +474,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_fire_its_armer_may_not_make_is_no_bundle` seed 1, red at 9a32f8fef on the branch `work/finding-63`: the real gate admits an invoice app that lets an agent raise one and only a person, or only the platform, make it fall due.
 - **Found at:** 58fe5099, used as a user, `docs/used-as-a-user/user-big-app.md`.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: used as a user.
 - **Wrong:** an invoice's `raise_it` arms `terms_end`, which fires `fall_due`, and the policy let a person make `raise_it` but not `fall_due`. Admission admitted it. At its time the fire acted as its armer, as S-AUTH-07 says, and was refused: the record's position went from 0 to 1, its status stayed `Raised`, `$history` showed one move, and the node's log said nothing. S-AUTH-06 says admission proves every follow-on is permitted for whom it acts as, and rejects a bundle where one is refused, and that a refused fire gets its own denial event linked to its cause. `promises/routes.txt` has S-AUTH-06 as `proven`, from a model of what that proof must say; `docs/MODELS.md` says no check covers it, and admission has no such step. With `fall_due` permitted to a person, the timer moved it at 3000 ms exactly.
 - **Where:** our code: admission, `crates/temper-admission` and `temper_check::gate`'s steps; and the read routes, which show no refused fire.
 - **What should happen:** refused at admission. S-AUTH-06 says admission proves every follow-on that runs inside the app is permitted for the identity it acts as, "and rejects the bundle when a case is refused or undecided", and S-AUTH-07 says a fire acts as its armer and no app's follow-on ever acts as the platform. At fire time it still meets the door, and a refusal there is journaled, which the commit row does today; S-AUTH-06's own denial event, and a refused fire on a read route, aren't built.
@@ -433,6 +484,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** none: this is the admission program itself, which the simulator doesn't run. Used as a user, `docs/used-as-a-user/user-big-app.md`, and on its own in `docs/used-as-a-user/user-breaker.md`, whose fix (8fafb5b8) was the same four lines. Two branches each named their checker `small-checker-5`: 57's fix (c858e3447) at its own base, and 7cf0dd7fb with the new rows, and the merge kept one hash.
 - **Found at:** ca3fe1f43, the first main commit holding the new rows; seen at 11c17197.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: used as a user; the simulator does not run admission.
 - **Wrong:** `admission: will not run: the proof checker is not the one this release's key names`, of every bundle, in 3 to 14 s. The rows `int_geq_scaled`, `int_eq_scaled` and `ite-neg-branch` reached the table, so its hash went from `fe9f90dd...` to `363e1314...`, while `this_checker()` stayed `small-checker-5` and `PROOF_CHECKER_TABLE` stayed `fe9f90dd...`. Finding 57 again, as its last line said it would be.
 - **Where:** our code: `crates/temper-check/src/checker/table.rs`, `PROOF_CHECKER_VERSION` in `crates/temper-ir/src/limits.rs` and `PROOF_CHECKER_TABLE` in `crates/temper-ir/src/verdict_record.rs`.
 - **Fixed:** this push: the key names `small-checker-6` and the table's new hash, and `CHECKER_RELEASES` has the row. What keeps it from coming back is `checks/44-admission-no-modes`, which holds the pair, if the gate runs it before a table change lands.
@@ -441,6 +493,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_first_create_through_the_door_claims_its_value_once` seeds 0 and 1, red at b5f76e7c with `a create with nobody else asking abandoned claims of its own ... after 7 asks`. Used as a user first, `docs/used-as-a-user/user-big-app.md`.
 - **Found at:** 73ee1a47, on a real `temper-serve`. It reads as coming in with fb8c055f1.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: used as a user first.
 - **Wrong:** `POST .../Customer('asha')/App.sign_up` with a fresh email answered 503 `DispatchTransient`; the customer was not there, and a second sign-up of that email under another id answered 409 `key_held`. The same for a part's SKU: three first moves of three. On an actor with no files, the node's door asks the machine on no rows and answers what wrote nothing, and a first move on a unique key writes nothing only because it stops to name its claims. Their ids hold the epoch and position of the actor that will commit it, and the door's epoch is 0, the actor's first 1. So the task claimed the value under an id no commit could carry, the actor named another, and the registry said the value was taken by the first, until the task ran out of attempts. In the simulator, where 60 s pass for a claim to be asked about, the create committed only after abandoning its first claim.
 - **Where:** our code, `told_on_nothing` in `crates/temper-kernel/src/commit.rs`.
 - **Fixed:** c4647466: a reply that names claims goes to the actor, as any move that would write does.
@@ -449,6 +502,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_handler_between_a_turn_and_its_row_is_in_the_drain` seed 0. The board model's `open_work_is_read_after_the_row_moves` found it first, in 26 steps, as its F-1.
 - **Found at:** a4b10207.
+- **Found by:** (c) the model checker: the board model's open_work_is_read_after_the_row_moves, in 26 steps.
 - **Wrong:** `OnNode::adopt` read what was open and returned the row's `Put`, and whatever drives the node does that after the turn. A handler starting between read the old row and was in no drain, so the barrier could pass with its move still to land under the old bundle, which S-CLUSTER-01 forbids.
 - **Where:** our code, `crates/temper-host/src/pointers.rs`.
 - **Fixed:** this push. The row moves on one turn, what is open is read on the next, and no answer passes before that.
@@ -457,6 +511,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_repeat_is_read_as_it_was_sent`, seeds 0 to 3. The later version said `says` is a number, and a move of text was refused because `place` was missing, which only the earlier version asks for.
 - **Found at:** 911f78ce, once main's merge had a real deploy reach it. All three nodes had the later bundle's pointer row.
+- **Found by:** (b) DST, with no fault needed: seeds 0 to 3, once a real deploy reached it.
 - **Wrong:** a start follows the pointer before `recovered`, and `MachineFrom`'s `recovered` loads the table its host was started with (`load_bundle`). So the table went back to the earlier one while `serving` still named the later bundle.
 - **Where:** our code, `MoveMachine::serve_under` in `crates/temper-kernel/src/commit.rs`.
 - **Fixed:** dd406550. A machine that has taken another table no longer loads at its start what its host was started with.
@@ -465,6 +520,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_role_given_lets_its_first_move_through` seeds 0 and 1, written after real use found it.
 - **Found at:** real use on main b57684eea, by the ports agent's app; reproduced in the simulator at a8f6680d.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: real use found it; the scenario was written after.
 - **Wrong:** policy first (finding 56) has a node's door ask the policy before the step, and `ServedMachine::told_on_nothing` decided with `moves()`, under no grants, where `handle` decides under what the node has adopted (`moves_under_the_grants`). So a person given a role by `POST /apps/<id>/grants` was refused that role's first move on a record with no files, `403 not_allowed`, while moves on records that had files went to their actor and passed.
 - **Where:** our code, `crates/temper-kernel/src/served.rs`, since fb8c055f.
 - **Fixed:** in the push that adds this line. The door decides under the grants the node has adopted, and until it has adopted any it starts following them and sends the request to the actor, which says it hasn't heard them yet.
@@ -473,6 +529,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_receipt_names_its_head` seed 0, red at 1406620b, on the local branch `work/uft-red`: `a move's answer names no chain head: {"actor":"...-Note-n1","position":0,"chain_head":"", ...}`. Used as a user on a real `temper-serve` at 18c715b1: every `"mark":"recorded"` and `"mark":"replayed"` answer said `"chain_head":""`, while each read named a head.
 - **Found at:** 1406620b. Seen as a user too, on a real `temper-serve` at afc1f0d7 and bc358546 (`docs/used-as-a-user/wire-door.md`), and in `docs/used-as-a-user/user-big-app/runs/`.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: used as a user; the scenario's red came from that use.
 - **Wrong:** S-LOG-07 says every receipt names the chain head at the position it reflects, so an owner's tool has something to keep. A move's answer goes out through `naming_its_head` (`crates/temper-kernel/src/commit.rs`), which asks `head_at` for the commit's row, and the API's `head_text` reads none. Where the head is lost was not found.
 - **Where:** our code.
 - **Fixed:** open.
@@ -481,6 +538,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** none. Used as a user on a real `temper-serve` at 18c715b1.
 - **Found at:** 18c715b1.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: used as a user.
 - **Wrong:** `POST /apps/<id>/bundles` with a second admitted version of an app with records answered 422 `new_version_not_checked_yet`. A node then started with `--app <prefix> <that hash> <its verdicts>` served it: a `renew` the first version's guard refuses went through at position 3, and the next was refused with the second version's sentence. Each answer said `"bundle":"445b391d..."`, the first version's hash. So what a node runs is what its command line names, whatever the app's log says was deployed, and a receipt names a bundle that didn't decide it.
 - **Where:** our code: `temper-serve`'s `--app`, and what a node loads beside the app's pointer.
 
@@ -488,6 +546,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_program_id_that_is_no_text_is_no_person` seed 0, in `scenarios/read/real-app-inputs/RED.md`. Used as a user, `docs/used-as-a-user/user-team.md`.
 - **Found at:** 63b8ed80, as a user, and again at a2a55cb3 (main's 60f66b38), where the scenario went red.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: used as a user first.
 - **Wrong:** under a binding that signs people in, a credential its issuer signed whose `client_id` was `7`, `null`, a list or an object was read as the person its subject names, where S-AUTH-02 says no person is the default. On a real node it read every field of a loan only people read, and made `take_out`, which only the borrower in person may make. `text_in` in `crates/temper-kernel/src/presentation.rs` reads a claim that is no text as no claim, so `CallerDoor::found` saw no client id. Left as it was: an `agent_kind` that is no text is no kind, which `a_kind_comes_from_its_credential_alone` holds, so a forbid on that kind doesn't reach such a program, though no permit of the kind does either.
 - **Where:** our code.
 - **Fixed:** in the push that adds this line: a `client_id` that is there and is no text makes no presentation, so the caller hears `401 malformed`.
@@ -496,6 +555,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** none. Used as a user, `docs/used-as-a-user/user-team.md`.
 - **Found at:** 63b8ed80, and again at a2a55cb3.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: used as a user.
 - **Wrong:** `POST /apps/<id>/decisions` took `{"action":"nonesuch","record":"there"}`, `{"read":"Nonesuch","record":"x"}` and `{"action":"ask","record":"not-there"}`, a move its caller may already make, each `200 {"decision":<n>}`. The move route says of the same `nonesuch` "Refused by the app, which declares no nonesuch; nothing in this version would pass. No decision would change this.", so one route files what the other says no decision changes. Nothing answers a decision yet (`docs/NOT-WIRED.md`), so none of these allowed anything.
 - **Where:** our code, the decisions route in `crates/temper-api`. Not looked into further.
 - **Fixed:** open.
@@ -504,6 +564,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** a scratch scenario through the production API on real nodes, `scratch_odd_ids` seed 0 at d0945927, a commit off main above fc46a3f0 in the local worktree `dst-fix-coverage-probe`. Not on main, and no scenario on main asks this: every id the route-driven scenarios give is letters, digits, `-` and `_`.
 - **Found at:** d0945927.
+- **Found by:** (b) DST, with no fault needed: a scratch scenario through the production API.
 - **Wrong:** S-IR-05's default says a record id is opaque, and `café 日本語`, `customer:one/two` and `a'b` stay valid. A first move of `Tag('a%27b')`, `Tag('caf%C3%A9%20%E6%97%A5%E6%9C%AC%E8%AA%9E')`, `Tag('customer%3Aone%2Ftwo')` and `Tag('asha%40shop.invalid')` each answered 404 `undeclared_route`, while `Tag('plain')` answered 200. The route names a record's actor `<Set>-<id>` (`name_at_the_door`) and `ActorId::new` takes only letters, digits, `-` and `_`, so `actor_of` gives nothing and the route reads as no route. An app whose ids are emails, or hold a space, a colon or a quote, can make no record.
 - **Also shown, the same run:** an id of 1,024 bytes, `RECORD_ID`'s bound, answered 503 `unknown`, as finding 59's open part says: its actor's keys pass S3's 1,024 bytes, which the simulated bucket now refuses as S3 does.
 - **Where:** our code: `crates/temper-api/src/route.rs` (`actor_of`), `crates/temper-kernel/src/claims.rs` (`name_at_the_door`), `crates/temper-ir/src/scope.rs` (`ActorId::new`).
@@ -513,6 +574,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_caller_past_the_cap_is_told_the_node_is_busy`, seeds 0 to 3 at f7cbab3b, the first commit where the simulator runs the listener a node runs, `take_connections`, on its own connections, with real nodes behind it. Until then it was the listener's real sockets, which the simulator didn't run. DST reproduced this and did not find it. Used as a user, `docs/used-as-a-user/user-breaker.md`, `user-breaker/e_idle.py`. On real sockets, a case of `checks/44-listener` on the branch `work/realuse-red` (1,024 silent connections, then a caller with a request) was red at 5723d6ffc on its own assertion: `listener: with 1024 silent connections open, a caller with a request was answered 000:`.
 - **Found at:** 8fafb5b8, whose `temper-serve` is main's b57684ea, on `workspace-temper-v2-4`.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: used as a user, on real sockets.
 - **Wrong:** with 1,023 connections open and silent, other callers' reads answered 200. With 1,024, which is `REQUESTS_AT_ONCE`, or 1,100, every other caller's connection was closed with nothing written: `ConnectionResetError` or `RemoteDisconnected`, 4 of 4 tries at 1 s and again at 21 s. At 33 s the node had closed all 1,024, past `REQUEST_READ_WITHIN`'s 30 s, and calls answered 200 again. So one client on a bad network that leaves sockets open, or one that opens 1,024 every 30 s, keeps a node from everyone, and a caller can't tell a full node from a dead one. `take_connections` drops a connection past the cap at accept with no answer, and a connection that has sent no byte holds its place as long as one halfway through a request.
 - **Where:** our code: `take_connections` in `crates/temper-io/src/listen.rs`, with `REQUESTS_AT_ONCE` and `REQUEST_READ_WITHIN` in `crates/temper-ir/src/limits.rs`.
 - **Fixed:** in the push that adds this line, as decision 155 rules: a connection past `REQUESTS_AT_ONCE` hears `temper_api::http::busy()`, a 503 `busy` that names that limit and the reason written for it, with a `retry-after` of `REQUEST_READ_WITHIN` in seconds, and is then closed. No limit changed. Starvation itself is unchanged: silent connections still hold their places for their whole `REQUEST_READ_WITHIN`, which a shorter first-byte deadline would end, and that would be a new limit for Sesh's words.
@@ -521,6 +583,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_key_past_its_limit_is_refused_as_past_it` seeds 0 to 3, red at 2e6214d32 (`scenarios/read/first-path/RED.md`). Found first by use, so DST reproduced this and did not find it.
 - **Found at:** 11c17197 and again at 8fafb5b8, used as a user, `docs/used-as-a-user/user-breaker.md`.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: used as a user first.
 - **Wrong:** a move with an `Idempotency-Key` of 300 bytes or of 8 KB answered 400 `{"code":"no_idempotency_key"}`, the same as a move with none. The limit is 255 bytes (`IDEMPOTENCY_KEY`), and nothing in `docs/` names it. `key_of` in `crates/temper-api/src/lib.rs` gives no key for an empty one, a second header and one past the limit alike, and the route answers all three as missing, so a client that sent a key is told it sent none. Nothing was done.
 - **Where:** our code, `key_of` and its caller in `crates/temper-api/src/lib.rs`.
 - **Fixed:** in the push that adds this line. `key_of` tells a key past `IDEMPOTENCY_KEY` from none, and the route refuses it `400 {"code":"key_past_its_limit"}` with the limit as its typed refusal (`refused_by` of kind `limit`, its resource, unit, `most` 255 and why), as it refuses a body past `REQUEST_BODY`. No key, an empty one and a second header are still `no_idempotency_key`. The kernel, which a route no longer hands such a key to, still takes one for no key, and `a_write_without_a_key_is_refused`, which asks the actor with no route, holds that.
@@ -529,6 +592,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** none: the simulator runs one commit's code over its own bucket, and never starts a newer program over what an older one wrote. Used as a user, `docs/used-as-a-user/user-breaker.md`.
 - **Found at:** f417f8ad, over a SeaweedFS bucket that `temper-serve` at 8fafb5b8 had written: a cluster, two tenants, two apps, their bundles and a few hundred moves.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: used as a user, over a real bucket.
 - **Wrong:** started again with the newer program on the same bucket and disk, the node said `node: a handler of cluster-platform failed: Malformed { reading: "a byte" }` and stopped, twice; its third life wrote that line 614 times in under a minute and neither listened nor stopped, so a supervisor waiting on its exit waits for good. Admission at f417f8ad admitted both apps again under the new key `1-1-6-0-4`, so the bundles were not what failed: the cluster's platform log was. The same program on a new bucket came up first time and served. Which commit between 8fafb5b8 and f417f8ad changed what that log's commits are read as was not bisected; `crates/temper-kernel/src/platform.rs` and the IR's readers moved in that range.
 - **Where:** our code, or how a log's commits are read across commits: not looked into further. Whether a development build owes a bucket an earlier one wrote is for the lead; a node that loops on a log it can't read, with no exit, is wrong either way.
 - **Fixed:** open.
@@ -537,6 +601,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** none yet. Found by reading, in the DST audit of 9 November, because `temper-serve`'s shell runs in no scenario (that audit's finding 1). A scenario is owed with the shell library: two nodes that boot in the same simulated millisecond, red on the old derivation.
 - **Found at:** reading main 7bd8c3ea, `Shell::nonce` in `crates/temper-serve/src/main.rs`.
+- **Found by:** (e) reading, an audit or a check that is not DST: reading, in the DST audit of 9 November.
 - **Wrong:** a request's nonce was a digest of the root key's file, the boot's clock and a count, and left out which node made it. Every node of a cluster seals under the same root key, so two nodes that booted in the same millisecond drew the same nonces in the same order, and the same caller's sealed subject (`identity_ask`) sealed on each could use one nonce twice under one key, which `temper_kernel::seal` says gives both values away.
 - **Where:** our code, `crates/temper-serve/src/main.rs`.
 - **Fixed:** in the push that adds this line. The nonce is a digest of `nonce`, the root key's file, the node's number, the boot's clock and a count, so it is also never the vault's draw from the same inputs. One node's clock set back to the same millisecond can still repeat one, as `docs/NOT-WIRED.md` says.
@@ -545,6 +610,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `another_move_under_a_key_is_no_second_delivery` seed 0, at 514435c4. An audit of this unit wrote it.
 - **Found at:** 514435c4.
+- **Found by:** (b) DST, with no fault needed: seed 0 of a scenario an audit wrote.
 - **Wrong:** a retry after another move under its key ran again, since a log's fold kept the last commit under a key, and made a second app. The same key, caller and move with other input was told the first receipt and did nothing, since `handle` committed no input and so a commit's digest covered nothing: a rotation read as done while the old keys stayed. S-LOG-11 puts a platform log under the commit rules of any other actor, where either is a typed conflict.
 - **Where:** our code, `PlatformMachine::handle`.
 - **Fixed:** f0593ea2 on the branch `work/platform-logs-and-apps`. A commit's digest covers its input, a log's fold keeps the first commit under a key, its own write again is told that commit's receipt, and every other write under that key is `KeyConflict`, before anything else is looked at. A read writes nothing and stays out of it.
@@ -553,6 +619,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** at a24e6008, six quint-app scenarios on 65 seeds, each "`<actor>`: scan was refused for NoSuchRecord on the log at ..., and the step says otherwise", or repoint for the registry. They are `a_quint_move_is_what_the_step_says` seeds 22, 40, 47, 51, 63, 85, 98, 104, 113, 146, 150, 177 and 185, and `a_quint_apps_answers_survive_recovery` seeds 10, 22, 29, 40, 43, 44, 47, 51, 63, 85, 98, 100, 104, 106, 113, 146, 149, 150, 168, 177 and 185. They are also `a_quint_apps_rules_hold_on_every_commit` seeds 3, 5, 11, 16, 40, 47, 66, 80, 84, 101, 113, 129, 179 and 184, `a_quint_repeat_gets_its_first_receipt` seeds 16, 56, 72, 84, 113, 129, 139, 175, 184 and 197, `a_quint_timer_fires_on_its_own` seeds 18, 40, 56, 137, 138 and 182, and `a_quint_registry_runs_under_faults` seed 143.
 - **Found at:** the gate's `60-dst` at a24e6008, 200 seeds, which keeps no reasons. Every seed replayed at a24e6008 with the line above, and the 16 sampled at 309354f8 did the same. A bisect over main's tips from 9cb95458, where all passed, put the first failing tip at e1d1f34c, at 15:59. The tip before it, 644680db, passes on the same seeds. Within that push, e18eae67 is the first commit that fails: of 9 seeds that pass at its parent 093c0efc, 7 fail there.
+- **Found by:** (b) DST, with no fault needed: the gate's 60-dst at 200 seeds, a workload's input.
 - **Wrong:** S-COMMIT-04's hold (e18eae67, finding 46) ran in `MoveMachine::decide` before the request's input was read. That hold says a record is held by the actor its id names, or by the log that wrote it. So a move whose input its action doesn't take, at a record of another actor, was refused `NoSuchRecord`, where the one step reads the input first and refuses it `BadInput`. S-VERIFY-05 holds every refusal to what the step says. A probe at a24e6008 shows each case. One is `parcel-23` asked to scan `8:parcel-1first`, parcel-1's label, with an undeclared `no_such_key`. Another is `tooldefinition-143` asked to repoint `repository-54.no-such-child` with `points_at` a list where it takes text.
 - **Where:** our code, `crates/temper-kernel/src/commit.rs`.
 - **Fixed:** 57f27606, policy first's merge. There `policy_first` reads the input before it asks the door, and the hold comes after both, as in the step. All 65 seeds pass at f69445b1, and the 16 sampled at 57f27606 pass too. Not run: these six scenarios at 200 seeds on main's tip.
@@ -561,6 +628,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_failed_commit_says_what_failed` seed 0, every node's disk filling as a first move is about to reach its actor.
 - **Found at:** cfe28386, and again at e6b7545b once main had moved.
+- **Found by:** (a) DST, with the fault it needed: every node's disk filling.
 - **Wrong:** a first move whose commit the store refused was answered `503 {"code":"unknown"}`, which S-COMMIT-02 keeps for what the kernel can't tell, though nothing of it had committed and the runtime said so. `Api::heard` read only a reply, and `temper-serve` gave it a reply or none, so a handler that failed, and a call no handler ran, read as a reply that never came. No answer said what failed.
 - **Where:** our code: `Api::heard` and the routes behind it in `crates/temper-api/src/lib.rs`, and `reply_of` in `crates/temper-serve/src/main.rs`, now `src/bin/temper-serve.rs`.
 - **Fixed:** this push: `temper-serve`'s `ended_of` hands the API how each ask ended, and a failure is answered `503` with `"failed"` naming its code and `"words"` that code's one sentence. A reply the vault could not carry out is still unknown.
@@ -569,6 +637,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_child_is_reached_by_its_id`, `any_id_names_one_actor`, `a_conflict_names_the_child_that_holds_a_value` and `a_message_reaches_a_child_of_another_group`, seed 1 each, with `a_repeat_must_ask_what_its_first_asked`, `a_read_finds_only_the_record_it_names`, `a_commit_holds_each_follow_on_as_declared` and `a_read_is_decided_for_who_asks` once their ids said SPEC's form. Their lines are in the `RED.md` beside each.
 - **Found at:** 0dfb80024 and 740f69ba1, on the branch `work/wire-reads`.
+- **Found by:** (b) DST, with no fault needed: seed 1 of each, an id in SPEC's form.
 - **Wrong:** the step wrote a child's id as `<length>:<parent><own>`, while the door, a send and `actor_of_record` read SPEC's `<parent>.<own>` from the right, so the line an order's move made sat in its order's log under an id nothing could name. Once the step wrote SPEC's form, a read or move of `Line('o1.l1')` was still an undeclared route, and so was any root's id with a dot, since an actor's name can't hold one. A conflict over a value a child held read the holder's id from the claiming actor's name, which is its root's, so it named no one.
 - **Where:** our code: `OpaqueId::child` in `crates/temper-ir/src/values.rs`, `crates/temper-kernel/src/claims.rs`, and the routes in `crates/temper-api`.
 - **Fixed:** this push. The step writes `<parent>.<own>` and refuses a part with a dot; the door names a record's actor by its type's parents, and an id that can't stand in a name by its digest; a conflict asks the claiming actor which of its records holds the slot, under that actor's read door.
@@ -577,6 +646,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** none. `checks/49-quint-parser` built at opt-level 0, which aborted on a stack overflow among its hostile inputs. Its own deep inputs reach it: `f(` and `and(` nested 64 deep, as far as `RECURSION` lets a call nest, each needed 3 MiB on a 2 MiB thread.
 - **Found at:** f9b634f6, the temperd merge, where `ws-run` built the check at opt-level 0 (exit 134). On main's tree at db498bde, built at opt-level 0, `checks/49-quint-parser` aborts the same way (exit 134, `thread '<unknown>' has overflowed its stack`), and the same 24 deep inputs overflow there, none at opt-level 1, where the gate builds the check.
+- **Found by:** (e) reading, an audit or a check that is not DST: a check, checks/49-quint-parser, at opt-level 0.
 - **Wrong:** `RECURSION` is sized for a 2 MiB stack at up to 16 KiB a level, and a call nested in a call spends two. At opt-level 0 `primary` held every form's locals in one frame of 23,576 bytes, so each nesting of `f(...)` took about 35 KB: `expression`'s 7,224, `primary`'s, and `call_expression`, `items_until` and its closure. The parser overflowed where its limit says it refuses.
 - **Where:** our code, `crates/temper-quint-parser/src/parser.rs`.
 - **Fixed:** in the push that adds this line. Each form that holds more expressions is read by a function of its own (`block`, `if_chain`, `match_expression`, `parenthesized`, `braced`, `list`, `named`), each proved to end and keep to its depth as `primary` was. At opt-level 0 `primary`'s frame is 4,008 bytes and a nesting of `f(...)` about 17 KB, and none of the deep inputs overflows 2 MiB at opt-level 0 or 1.
@@ -585,6 +655,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_conflict_names_the_child_that_holds_a_value`, seeds 0 to 3 at fe41b492f, told `409 {"code":"key_held","key":"by_sku","by":"o1.l1",...}` by a reviewer program that may read a line's status and not its sku.
 - **Found at:** f9dc801c9 (the child-id work, `work/wire-reads`), where a conflict began asking the claiming actor who holds the value. Seen by reading the code for 49-read-door, which has been red since 7054a6f68 on `commit::run_who_holds` calling `ActorRecords::ids_of`.
+- **Found by:** (e) reading, an audit or a check that is not DST: reading the code; the scenario was written after.
 - **Wrong:** `run_who_holds` compared every stored record of the type with the value's slot before the door decided anything, then minted the whole record for the caller. A caller the door lets read a line's status but not its sku was still told which line holds a sku, and so what that line's sku is. It also found the record by scanning the actor's fold, which only `others_of_type` may do.
 - **Where:** our code: `run_who_holds` in `crates/temper-kernel/src/commit.rs`, and the claim's bookkeeping in `crates/temper-kernel/src/claims.rs`.
 - **Fixed:** this push. A claim carries the record it is for, and the registry actor keeps that record's id with the claim, the one record S-COMMIT-04 holds the value to. A conflict asks the registry actor which record holds the value now (`WhoClaimed`), then asks that record's actor about it alone. That actor compares only what `AuthorizedRead::fields()` lets the caller read. A taken answer and every scenario's text stay as they were, and 49-read-door is unchanged.
@@ -593,6 +664,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `an_app_is_described_from_what_it_serves`, every seed of 200 on main.
 - **Found at:** 22328ea60, which added `POST /apps/{app}/vault/{handle}`.
+- **Found by:** (b) DST, with no fault needed: every seed of 200.
 - **Wrong:** `route.rs` read the vault handle with `Name::parse` while it parsed the path, so a segment that can be no name made the whole path an undeclared route, answered before any credential was read. The scenario sends each route on the kernel's list with the parts it can't fill left in, and `{handle}` is one, so a listed route said it wasn't there.
 - **Where:** our code.
 - **Fixed:** 19f2a4962: the route takes the segment as it came, and a verified caller hears `no_such` of a handle that can be no name, as the platform log says of one no app declares. `checks/44-vault-runs` holds it over real HTTP, beside another tenant's person kept out. Part 2's finding 103 reads the same failure as the scenario's, since it fills no `{handle}`. The lead ruled it the route's: a route on the list answers as declared whatever its segment holds. With this the scenario passes as it is written.
@@ -601,6 +673,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_body_past_its_cap_is_heard_refused`, seeds 0 to 3 at f9330504, once the simulator's connections reset as a real stack does. Found first by `checks/44-listener`, whose case of a body past its cap heard `000` where it should have heard 413, at e7ed3043c. So DST reproduced this and did not find it.
 - **Found at:** e7ed3043c, by `checks/44-listener`.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: checks/44-listener, on real sockets, first.
 - **Wrong:** a request whose head declares a body past `REQUEST_BODY` is refused as soon as its head is read, with its caller still sending. The listener wrote the 413 and closed at once. A close with the caller's bytes unread, or with more of them on the way, resets the connection, and a caller that hadn't yet read the answer lost it. A real client would see this too, so the bug was the listener's, and not the check's. The busy line decision 155 gives a connection past `REQUESTS_AT_ONCE` was lost the same way, since it was written with the caller's request unread.
 - **Where:** our code, `take_connections` and `one_request` in `crates/temper-io/src/listen.rs`.
 - **Fixed:** 345e24e9, on `work/listen-seam` until it lands. After a refusal, the listener ends its writing, and reads and drops what keeps coming until the caller closes or the request's deadline passes, and only then closes. Past the cap, it reads without waiting what has already come before it closes. A caller still sending at that moment can still be reset, which `docs/NOT-WIRED.md` says.
@@ -609,6 +682,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_door_asks_a_dropped_listing_again` seeds 0 to 3 at 3c1ca9d6, red on main's code, and the door family at d478c24dd: in 74 of the 123 policy-first seeds of finding 113, a fault had dropped a listing's request or lost its reply, and the caller was told `NeverRan`.
 - **Found at:** d478c24dd, by the red owner's run of the door family at 80 seeds, split by cause by the DST audit (dst-fix-prod), with the lead's ruling that one transient failure of the bucket should fail no caller.
+- **Found by:** (a) DST, with the fault it needed: a dropped listing request or a lost reply.
 - **Wrong:** `temperd_storage::names::Listing` ended a listing on its first failed page, and `Node::has_files` asked each page once, so one 503 or one lost reply from the bucket failed a caller's read or move. The S3 client retries nothing, for a conditional write that landed would come back refused, and the storage core asks again for its own requests: the door's listing was the one read of the bucket a node never asked again, though a List writes nothing.
 - **Where:** the pinned runtime, `vendor/temperd/crates/storage/src/names.rs` and `vendor/temperd/crates/runtime/src/node.rs`, and the simulated bucket that runs the same listing, `vendor/temperd/crates/dst/src/lib.rs`.
 - **Fixed:** this push. A failed page is asked again up to `LISTING_ASKS` (3) times, after 100 ms and then 200 ms, the storage core's first wait: `Node::has_files` waits on its own thread, and the simulated bucket holds the ask until the run's clock passes its wait. `Sim::fail_listings` drops every ask, the asks again too.
@@ -617,6 +691,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** none yet, so no red exists. It needs two builds with different values of `MODULE_CALL_INPUT_CEILING`: one that writes the row and one that reads it back. No scenario runs two builds over one log, and no frozen row in `checks/log-frozen` holds such an ending.
 - **Found at:** f72cfaa51, by reading the code while proving how a row spells a record (proof-commit-path, C-12). DST didn't find it.
+- **Found by:** (e) reading, an audit or a check that is not DST: reading the code while proving; no scenario.
 - **Wrong:** `InputRefusedFor::OverInputLimit(reached)` is made only from `MODULE_CALL_INPUT_CEILING.within(...)`, in `gather`. `ModuleEnded::put` writes only `reached.amount`, and `ModuleEnded::read` builds the rest again by calling `within` on that amount against the reading build's own ceiling (`Limit::within` takes the resource, the limit and the reason from the ceiling). In one build that gives back what was written, so replay agrees with the first run. A log has to read forever, though, and the row doesn't hold the limit it was refused at. If a later build raises the ceiling past a stored amount, `within` passes and the reader refuses the row as "an input past its limit that is not", which stops that actor's fold on every old row of it. If a later build lowers the ceiling, the row reads back naming a limit it was never refused at. Either way the change acts as a change to the row's form with no `LOG_SCHEMA_VERSION` bump, which S-LOG-04 and decision 145 rule out.
 - **Where:** our code, `crates/temper-kernel/src/module_call.rs`: `gather` (line 433 at f72cfaa51) makes the ending, `ModuleEnded::put` (line 193) writes the amount alone, and `ModuleEnded::read` (line 216) calls `MODULE_CALL_INPUT_CEILING.within` again. Also `Limit::within` in `crates/temper-ir/src/limits.rs` (line 106).
 - **Owner:** the claims builder (`work/claims-code`), whose schema 2 bumps `LOG_SCHEMA_VERSION`.
@@ -625,6 +700,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_platform_key_with_another_body_is_a_conflict` seed 0 and `a_platform_key_from_another_caller_is_a_conflict` seed 0, over the production API to a tenant's log, red at 1afc3946 on the branch `user/idempotent-retries` (`scenarios/kernel/idempotent-retries/RED.md`). Its first user found it over real HTTP, `docs/used-as-a-user/units.md`. This was the branch's finding 86, a number main gave to another at the same time.
 - **Found at:** 1afc3946, main with only those two scenarios added.
+- **Found by:** (d) real use or a real-socket test; DST only reproduced it: its first user, over real HTTP.
 - **Wrong:** on `POST /apps`, Ann's second body under her key `k-z` made a second app, and Cara's request under Ann's key `k-w` made one too, each answered 200, not `409 key_conflict`. The API keyed a platform log by the caller's key, path and body, so another body was another key, and the log never saw a key used twice. At 1afc3946 the log also took a key found with another principal as new; finding 86's fix (f0593ea2) has since made a platform log answer anything under a used key but its first write's own repeat `KeyConflict`, which only a key the API sends unchanged can reach.
 - **Where:** our code, `job_with` in `crates/temper-api/src/lib.rs`.
 - **Fixed:** in the push that adds this line. The API keys a platform log by the caller's key alone, so another body or route under one key is the same key at the log, which compares the rest and answers `409 key_conflict`, committing nothing. A vault write's body still goes into nothing kept.
@@ -633,6 +709,7 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Scenario:** `a_first_move_on_anothers_app_records_the_mover` (S-AUTH-01), seeds 0, 1 and 2 at 3b09c5e09, which is main b8020e13c with only the scenario added: Cara, who never made an app, makes a parcel on Ann's, and the commit her move's receipt names is under an id of which her tenant's log holds no identity record. First seen by the agent-runs builder in `the_outcome_acts_for_the_asker` on the held branch `work/agent-runs-code` at 9dfe1ab63, seeds 1 and 2: Bea, who made no app, starts a run on Ann's app and the run is refused `no_person_named`.
 - **Found at:** 9dfe1ab63 (agent-runs), then 3b09c5e09 by the new scenario.
+- **Found by:** (b) DST, with no fault needed: a scenario of the agent-runs builder, then its own.
 - **Wrong:** a person's identity record, which links the opaque principal id a commit names to that person (S-AUTH-01), was made only after their first app (`heard_owner`, after `create_app`). A person who moved on an app another had made committed under an id no record in their tenant's log linked to anyone, and an agent run they started named no person. By the code, a grant of ownership to them by their subject was refused too (`heard_holder` reads `NoSuch` as `bad_grant`); the scenario stops before that on main.
 - **Where:** our code, `crates/temper-api/src/lib.rs` (`heard_app`, `heard_owner`), with the door's standing read in `crates/temper-kernel/src/caller.rs` and `crates/temper-kernel/src/platform.rs`.
 - **Fixed:** on the branch `work/caller-identity` (decision 163), held for Sesh since the scenario's registration line modifies a protected `mod.rs`. The tenant's log says, in the standing the door reads anyway, whether it holds the person's record. A person it doesn't hold has the record made the first time the door verifies them there, before anything they asked goes on: one more ask of that log, once, and none after. Two first requests at once each ask, and the log, deciding one at a time, makes one and refuses the other `already_recorded`, which the door takes as made. A new app keeps its maker's record after it, as before, so a make-app the log refuses still writes nothing (`marks_say_who_makes_an_app`), and it no longer asks when the standing said the record is held.
@@ -1091,6 +1168,27 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
 - **Fixed:** 8488b837, on main at 14b6cb57. The start and grants turns read the cluster's clock until ebd168ea1, which hands them their node's, as `Node::now_ms` is on a real node: red at 9e9fa2a67, `a_node_asks_its_grants_again_by_its_own_clock` seeds 0 to 3, a node that asked its grants again after the wait passed on the cluster's clock and before it did on its own.
 
+
+## 129. A send from an actor named by its id alone went to its receiver's id alone, a path no node takes
+
+- **Scenario:** the shared-id red, a bare-named message to an id two types share, on `work/scenarios-naming` at 62be959b2 (scenarios-naming writer). `two_quint_types_sharing_an_id_stay_two_records` (lang-146) passes without the fix, since its tour is asked as the door names it, `Tour-x`.
+- **Found at:** reading `name_to_send_to` in `crates/temper-kernel/src/claims.rs` while writing that scenario (lang-146), and building the make (lang-code). Not by a DST run.
+- **Wrong:** a sender whose actor was named by its record's id alone, as the scripts and workloads of the kernel's scenarios name actors, sent every message to its receiver's id alone. No node does that: the door names every actor `<Set>-<id>`, and a node's actors send as the door names them. So the simulator delivered on a path no node takes, and in that world two types sharing an id shared one actor, a ticket and a pass under one code written into one log.
+- **Where:** `name_to_send_to`, which `MoveMachine`'s delivery calls for every message and give-up.
+- **Fixed:** on `work/lang-names`, every send goes to `actor_at_the_door` of its receiver's type and id, and a registry actor keeps its one name. It moved the scenarios below, which asked the receiver by its id alone and waited for the message there; `work/scenarios-naming` (687cac0f8) asks each as a node is asked, with its red at 62be959b2, and lands with the fix. Each failed at seed 0 at 2fd0cacbc with the fix and the old text:
+  - `commit_holds_the_whole_move` (`scenarios/kernel/commit-core/commit_holds_the_whole_move.rs`), seed 0: transition 143: Shipment-s1 on node 1, Told at position 0: its commit wrote a record of another actor: ["Shipment s1"]
+  - `a_fire_is_checked_at_the_position_it_fills` (`scenarios/kernel/commit-core/a_fire_is_checked_at_the_position_it_fills.rs`), seed 0: transition 163: Shipment-s1 on node 1, Told at position 0: on the state at the position it fills it writes [WrittenRecord { record: Name("Shipment"), id: OpaqueId(Shipment-s1, 11), fields: {Name("created"): Time(Time(Int { negativ ...
+  - `refusal_behind_a_success_is_journaled` (`scenarios/kernel/messages-between-actors/refusal_behind_a_success_is_journaled.rs`), seed 0: transition 1668: d-closed was sent one message, and 0 commits decide it: ["Stock", "Close"]
+  - `failed_receiver_is_never_a_refusal` (`scenarios/kernel/messages-between-actors/failed_receiver_is_never_a_refusal.rs`), seed 0: transition 1319: o-waits sent d-broken a message at 1, and after 300000 ms no handler has run it: nothing tried
+  - `message_no_receiver_answers_ends_unknown` (`scenarios/kernel/messages-between-actors/message_no_receiver_answers_ends_unknown.rs`), seed 0: transition 45743: with no answer it should have ended unknown on its path, and it ended Some(Refused { reason: NoSuchRecord }) in Bounced
+  - `fan_out_is_not_cut_at_an_invented_limit` (`scenarios/kernel/messages-between-actors/fan_out_is_not_cut_at_an_invented_limit.rs`), seed 0: transition 1809: d-spread-0 was sent one message, and its log decides 0
+  - `work_outlives_the_caller_who_hung_up` (`scenarios/kernel/messages-between-actors/work_outlives_the_caller_who_hung_up.rs`), seed 0: transition 5116: a sender journaled Some(Refused { reason: NoSuchRecord }) of a message to d-ready, and d-ready's log says None under its key
+  - `retried_request_repeats_no_follow_on` (`scenarios/kernel/messages-between-actors/retried_request_repeats_no_follow_on.rs`), seed 0: transition 2920: one write retried three times sent d-ready 0 messages: ["Stock"]
+  - `stalled_reader_delays_no_follow_on` (`scenarios/kernel/messages-between-actors/stalled_reader_delays_no_follow_on.rs`), seed 0: transition 1448: a sender journaled Some(Refused { reason: NoSuchRecord }) of a message to d-ready, and d-ready's log says None under its key
+  - `every_follow_on_ends_once_under_faults` (`scenarios/kernel/messages-between-actors/every_follow_on_ends_once_under_faults.rs`), seed 0: transition 8729: f0 journaled a refusal from d-ready, which nothing here can refuse
+  - `messages_land_in_their_senders_log_order` (`scenarios/kernel/messages-between-actors/messages_land_in_their_senders_log_order.rs`), seed 0: transition 6097: k-together was freed and sent two messages, and its log holds ["Stick", "Free"]
+  - `a_stopped_rule_refuses_every_move` (`scenarios/kernel/quint-apps/a_stopped_rule_refuses_every_move.rs`), seed 0: transition 1374: a message that would break the rule came, and no commit of it says the rule refused it
+  Six more failed in that run, and fail the same on main at 55e36af99, five with the same trace, and at the tip of `work/lang-code`, which sends by type and id only a make: `a_nodes_door_asks_policy_first`, `a_read_is_decided_for_who_asks`, `a_role_given_lets_its_first_move_through`, `a_stranger_hears_one_answer_to_a_move`, `a_stranger_hears_one_answer_to_a_read` and `an_app_is_described_from_what_it_serves`, so this fix is not what moves them.
 
 ## 127. A scenario dropped what its random runs found
 

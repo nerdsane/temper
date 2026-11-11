@@ -15,7 +15,7 @@ use super::world::{
 use crate::Ending;
 use temper_ir::values::Value;
 use temper_kernel::commit::RefusedFor;
-use temper_kernel::refusal::{Asked, HowToAsk, RefusedBy, TypedRefusal, WouldPass};
+use temper_kernel::refusal::{Asked, HowToAsk, RefusedBy, TypedRefusal, WouldLetThrough};
 use temper_sim::{Failure, Schedule};
 
 /// Everything anyone might ask of a case, none of which they may make: first moves, and moves a status or a guard or a
@@ -71,7 +71,7 @@ fn what_carol_hears_is_the_policy(run: &mut Script<Desk>, case: &str) -> Result<
     let (refused, position) = run.refused(&carol, "Close", case, &[])?;
     let wanted = TypedRefusal {
         refused_by: RefusedBy::NoStatement,
-        would_pass: WouldPass::Callers {
+        would_pass: WouldLetThrough::Callers {
             who: vec![passes_on_staff()],
         },
         how_to_ask: HowToAsk::FileDecision {
