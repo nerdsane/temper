@@ -2,36 +2,40 @@
 //!
 //! As temperd's own audit (`vendor/temperd/crates/dst/src/audit.rs`) reads the bucket with its own reader,
 //! `replay.rs`, and so agrees with storage only when storage is right, this audit takes each actor's rows as
-//! the bucket's files rebuild them by that reader, never as any node's storage serves them, and holds every
-//! answer the client heard to them:
+//! the bucket's files rebuild them by that reader, never as any node's storage serves them. It runs after the storm,
+//! as temperd's audit runs after its storms, and holds every answer the client heard to the bucket as it stands then:
 //!
-//! - **A receipt names a confirmed commit (S-LOG-02).** Once the client has heard a write committed at a
-//!   position, the actor's rebuilt log holds a commit at that position under the key the write was sent
-//!   under, from then on.
-//! - **A read reflects only what is confirmed (S-LOG-02).** A read's or a page's answer that reflects a
-//!   position reflects one the rebuilt log holds when the answer is heard.
-//! - **A refused or failed write committed nothing (S-COMMIT-02).** When the client hears one, the rebuilt
-//!   log holds no applied commit under its key.
-//! - **What is confirmed stays as it was (S-LOG-02).** Each look's rebuilt log of an actor holds every commit
-//!   an earlier look held, byte for byte at its position: a confirmed commit is never lost or rewritten.
+//! - **A receipt names a confirmed commit (S-LOG-02, its durable half).** When the client heard a write committed at a
+//!   position, the actor's rebuilt log holds an applied commit at that position under the key the write was sent
+//!   under. An actor whose files rebuild to nothing fails this.
+//! - **A refused or failed write committed nothing (S-COMMIT-02).** When the client heard one, the rebuilt log holds
+//!   no applied commit under its key.
+//! - **A read reflects only what is confirmed (S-LOG-02).** A read's or a page's answer that reflects a position
+//!   reflects one the rebuilt log holds. The storm sends only keyed moves today, so this judges nothing yet; it counts
+//!   what it judges.
+//! - **What is confirmed stays as it was (S-LOG-02).** The second look's rebuilt log of an actor holds every commit
+//!   the first look held, byte for byte at its position: a confirmed commit is never lost or rewritten.
 //!
-//! What it can't judge it counts rather than passes over: an answer whose actor's files rebuild to nothing
-//! yet, and a request form that names no key. It runs after the storm, as temperd's audit runs after its storms: it looks
-//! once, the seed's schedule goes on, and it looks again, so a commit the first look saw is held to the second. A look
-//! that judges no answer fails, so a storm that heard nothing is no pass.
+//! It holds each answer at a look after the storm, not at the moment it was heard, so a receipt given before its
+//! upload landed passes if the upload landed by the look: the ordering half of S-LOG-02 ("confirmed before receipt") is
+//! the simulator's assertion library's, which judges each reply as it is let go. What it can't judge it counts and
+//! does not pass over: a write whose request names no key the kernel's forms read, and a write whose end is unknown.
+//! The first look must hold a receipt, and the second a commit the first saw, so a storm that heard nothing is no pass.
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::Row;
 use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, CommitKey, CommitRecord, Conditional, MoveRequest};
-use temper_kernel::log::LOG_PREFIX;
+use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_sim::{Event, Failure};
 
 use super::invariant::Heard;
 use super::storm::Run;
 
-/// How many steps of the seed's schedule go by between the audit's two looks.
+/// How many steps of the seed's schedule go by between the audit's two looks, its faults going on, so a commit the
+/// first look saw has crashes, takeovers and compaction run over it before the second. A bound on the audit's wait, not
+/// on what it judges.
 const BETWEEN_LOOKS: usize = 400;
 
 /// What this holds of SPEC.
@@ -41,15 +45,19 @@ const COVERS: [&str; 2] = ["S-LOG-02", "S-COMMIT-02"];
 /// files rebuild to no database yet, and an error if they don't read.
 pub type Rebuilt = temper_sim::Rows;
 
-/// How much a look judged, and how much it could not.
+/// How much a look judged, by rule, and how much it could not.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Judged {
-    /// Answers held to the bucket.
-    pub answers: u64,
-    /// Answers whose actor's files rebuild to nothing yet, or whose request names no key.
-    pub unjudged: u64,
+    /// Receipts held to a commit the bucket holds.
+    pub receipts: u64,
+    /// Refused or failed writes held to no applied commit.
+    pub refusals: u64,
+    /// Reads and pages held to a position the bucket holds.
+    pub reads: u64,
     /// Commits held to an earlier look.
     pub kept: u64,
+    /// Writes whose request names no key the kernel's forms read, or whose end is unknown.
+    pub unjudged: u64,
 }
 
 /// What the audit keeps between looks: the answers it has judged, by their place in what the client heard, and each
@@ -83,6 +91,9 @@ fn log_of(actor: &str, rows: &[Row]) -> Result<BTreeMap<u64, Vec<u8>>, String> {
     for (key, row) in rows.iter().filter(|(key, _)| key.starts_with(LOG_PREFIX)) {
         let commit = CommitRecord::from_row(row)
             .map_err(|why| format!("{actor}: the bucket's row {key:?} reads as no commit: {why:?}"))?;
+        if *key != log_key(commit.position) {
+            return Err(format!("{actor}: the bucket's row {key:?} holds the commit at {}", commit.position));
+        }
         log.insert(commit.position, row.clone());
     }
     Ok(log)
@@ -93,13 +104,14 @@ fn commit_at(log: &BTreeMap<u64, Vec<u8>>, position: u64) -> Option<CommitRecord
     CommitRecord::from_row(log.get(&position)?).ok()
 }
 
-/// Whether any commit of this log under this caller's key wrote anything.
+/// The position of a commit of this log under this caller's key that applied its move, if any did: a commit no refusal
+/// names, whatever it wrote.
 fn applied_under(log: &BTreeMap<u64, Vec<u8>>, key: &str) -> Option<u64> {
     log.values()
         .filter_map(|row| CommitRecord::from_row(row).ok())
         .find_map(|commit| {
             let under = matches!(&commit.key, CommitKey::Caller(sent) if sent == key);
-            (under && commit.refused.is_none() && !commit.written.is_empty()).then_some(commit.position)
+            (under && commit.refused.is_none()).then_some(commit.position)
         })
 }
 
@@ -121,51 +133,61 @@ impl Audit {
             now.insert(actor.to_owned(), log.clone());
             Ok(log)
         };
+        let empty = BTreeMap::new();
         for (at, one) in heard.iter().enumerate() {
+            if self.judged.contains(&at) {
+                continue;
+            }
             let (actor, body) = (one.actor.as_str(), one.body.as_slice());
             let Some(event @ (Event::Answered { .. } | Event::NotAnswered { .. })) = one.ended.as_ref() else {
                 continue;
             };
-            if !self.judged.insert(at) {
-                continue;
-            }
-            let Some(log) = log_now(actor)? else {
-                judged.unjudged = judged.unjudged.saturating_add(1);
-                continue;
-            };
-            judged.answers = judged.answers.saturating_add(1);
-            if let Some(outcome) = event.write_outcome().filter(|_| key_of(body).is_some()) {
-                let key = key_of(body).unwrap_or_default();
+            // An actor whose files rebuild to nothing holds no commit: what a receipt or a read names is not there.
+            let log = log_now(actor)?;
+            let held = log.as_ref().unwrap_or(&empty);
+            let none = |what: String| format!("{what}, and {actor}'s files in the bucket rebuild to no database");
+            if let Some(outcome) = event.write_outcome() {
+                let Some(key) = key_of(body) else {
+                    judged.unjudged = judged.unjudged.saturating_add(1);
+                    self.judged.insert(at);
+                    continue;
+                };
                 match outcome {
-                    WriteOutcome::Committed { receipt } => match commit_at(&log, receipt.position) {
-                        Some(commit) if matches!(&commit.key, CommitKey::Caller(sent) if *sent == key) => {}
-                        Some(commit) => {
-                            return Err(format!(
-                                "{actor}: the client heard {key} committed at {}, and the bucket's commit there is \
-                                 under {:?}",
-                                receipt.position, commit.key
-                            ));
+                    WriteOutcome::Committed { receipt } => {
+                        let heard = format!("{actor}: the client heard {key} committed at {}", receipt.position);
+                        match commit_at(held, receipt.position) {
+                            Some(commit)
+                                if matches!(&commit.key, CommitKey::Caller(sent) if *sent == key)
+                                    && commit.refused.is_none() => {}
+                            Some(commit) => {
+                                return Err(format!(
+                                    "{heard}, and the bucket's commit there is under {:?}, refused {:?}",
+                                    commit.key, commit.refused
+                                ));
+                            }
+                            None if log.is_none() => return Err(none(heard)),
+                            None => {
+                                return Err(format!(
+                                    "{heard}, and the bucket's log holds {} commits, to {:?}",
+                                    held.len(),
+                                    held.keys().next_back()
+                                ));
+                            }
                         }
-                        None => {
-                            return Err(format!(
-                                "{actor}: the client heard {key} committed at {}, and the bucket's log holds {} \
-                                 commits, to {:?}",
-                                receipt.position,
-                                log.len(),
-                                log.keys().next_back()
-                            ));
-                        }
-                    },
+                        judged.receipts = judged.receipts.saturating_add(1);
+                    }
                     WriteOutcome::Refused { .. } | WriteOutcome::Failed { .. } => {
-                        if let Some(at) = applied_under(&log, &key) {
+                        if let Some(applied) = applied_under(held, &key) {
                             return Err(format!(
                                 "{actor}: the client heard {key} refused or failed, and the bucket holds its move \
-                                 applied at {at}: {outcome:?}"
+                                 applied at {applied}: {outcome:?}"
                             ));
                         }
+                        judged.refusals = judged.refusals.saturating_add(1);
                     }
-                    WriteOutcome::Unknown { .. } => {}
+                    WriteOutcome::Unknown { .. } => judged.unjudged = judged.unjudged.saturating_add(1),
                 }
+                self.judged.insert(at);
                 continue;
             }
             let reflects = event
@@ -181,16 +203,21 @@ impl Audit {
                         _ => None,
                     })
                 });
-            if let Some(position) = reflects
-                && !log.contains_key(&position)
-            {
-                return Err(format!(
-                    "{actor}: the client heard an answer reflecting position {position}, and the bucket's log holds {} \
-                     commits, to {:?}",
-                    log.len(),
-                    log.keys().next_back()
-                ));
+            if let Some(position) = reflects {
+                let heard = format!("{actor}: the client heard an answer reflecting position {position}");
+                if log.is_none() {
+                    return Err(none(heard));
+                }
+                if !held.contains_key(&position) {
+                    return Err(format!(
+                        "{heard}, and the bucket's log holds {} commits, to {:?}",
+                        held.len(),
+                        held.keys().next_back()
+                    ));
+                }
+                judged.reads = judged.reads.saturating_add(1);
             }
+            self.judged.insert(at);
         }
         // What is confirmed stays: every commit an earlier look saw is still there, as it was.
         let actors: Vec<String> = self.logs.keys().cloned().collect();
@@ -218,8 +245,8 @@ impl Audit {
     }
 }
 
-/// The audit after the storm: a look, the seed's schedule for a while longer, and a second look. The first must hold an
-/// answer to the bucket, and the second a commit the first saw.
+/// The audit after the storm: a look, the seed's schedule for a while longer, and a second look. The first must hold a
+/// receipt to the bucket, and the second a commit the first saw.
 pub fn after_the_storm(run: &mut Run) -> Result<(), Failure> {
     let mut audit = Audit::default();
     let fails = |run: &Run, message: String| Failure {
@@ -232,10 +259,10 @@ pub fn after_the_storm(run: &mut Run) -> Result<(), Failure> {
     let first = audit
         .look(&run.judge.heard, |actor| sim.rebuilt_rows(actor))
         .map_err(|why| fails(run, why))?;
-    if first.answers == 0 {
+    if first.receipts == 0 {
         return Err(fails(
             run,
-            format!("its look after the storm held no answer to the bucket ({} could not be judged)", first.unjudged),
+            format!("its look after the storm held no receipt to the bucket: {first:?}"),
         ));
     }
     run.steps(BETWEEN_LOOKS)?;
