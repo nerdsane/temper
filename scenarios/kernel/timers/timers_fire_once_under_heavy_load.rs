@@ -17,9 +17,10 @@
 //!
 //! The floor is at the bottom. A run that answers too few, crashes too few nodes in recovery, or fires or gives up on
 //! too few timers, in those logs and with nothing asking, tested less than this says, and so fails.
-use super::tickets::{MINUTE_MS, Tickets, live_armings, move_of};
+use super::tickets::{Tickets, live_armings, move_of};
 use crate::Ending;
 use crate::heavy::{BUCKET_CEILING, Besides, Promises, RunShape, Shown, View, ViewRule, floor, look_besides, stopped};
+use temper_ir::limits::WAKE_SCAN_EVERY;
 use temper_kernel::commit::{MoveReply, MoveRequest, RefusedFor};
 use temper_sim::clients::{Asks, Clients, Shape};
 use temper_sim::{Failure, Options, Request, Schedule, Sim, Step};
@@ -34,7 +35,7 @@ const ASKS_AGAIN: usize = 64;
 /// How long a ticket stays loaded with nothing to do: past the gaps between asks of it, and well short of its timers.
 const IDLE_MS: u64 = 8_000;
 /// Long past any due time here, and past a host's retries of a doomed ticket, through its scans, with nothing asking.
-const WATCHED_MS: u64 = 20 * MINUTE_MS;
+const WATCHED_MS: u64 = 20 * WAKE_SCAN_EVERY.value().0;
 /// One ticket of a slot's in this many is doomed.
 const DOOMED_EVERY: u64 = 4;
 /// How many notes a doomed ticket takes before its slot leaves it to its host.
