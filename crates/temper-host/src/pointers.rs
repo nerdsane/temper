@@ -30,7 +30,7 @@ use temper_kernel::commit::{KernelCause, KernelMove};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, position_on_board};
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle};
 use temper_kernel::{MachineError, NodeRow, Row};
-use temperd_execution::facts::{self, NodeReads};
+use temperd_execution::facts::{NodeReads, Standing as Stands, held_under, open_work, standing, stored_under};
 
 use temper_ir::limits::{CONVERSION_PASS_AFTER, POINTER_ASK_AGAIN, POINTER_ASK_LASTS, POINTER_TURN_EVERY};
 
@@ -175,24 +175,24 @@ impl<R: NodeReads + ?Sized> NodeFacts for FactsOf<'_, R> {
         self.0.now_ms()
     }
     fn open_work(&self, actor: &str) -> OpenWork {
-        let open = facts::open_work(self.0, actor);
+        let open = open_work(self.0, actor);
         OpenWork {
             messages: open.messages.into_iter().collect(),
             no_caller: open.no_caller,
         }
     }
     fn held_under(&self, prefix: &str) -> Vec<String> {
-        facts::held_under(self.0, prefix)
+        held_under(self.0, prefix)
     }
     fn stored_under(&self, prefix: &str) -> Vec<String> {
-        facts::stored_under(self.0, prefix)
+        stored_under(self.0, prefix)
     }
     fn standing(&self, actor: &str) -> Standing {
-        match facts::standing(self.0, actor) {
-            facts::Standing::Clean => Standing::Clean,
-            facts::Standing::Stored => Standing::Stored,
-            facts::Standing::Claimed => Standing::Claimed,
-            facts::Standing::Older => Standing::Older,
+        match standing(self.0, actor) {
+            Stands::Clean => Standing::Clean,
+            Stands::Stored => Standing::Stored,
+            Stands::Claimed => Standing::Claimed,
+            Stands::Older => Standing::Older,
         }
     }
 }
