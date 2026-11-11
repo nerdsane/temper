@@ -133,7 +133,8 @@ the first start and what `under_faults` leaves out ask one ask at a time through
 crates/temper-scenarios/src/client.rs. Seeds 0-19 once (run fp-821328772, ws-4, 06:18-06:20 UTC, 11 Nov): 284 of 300
 red, by cause below (rows of run/unit-notes/dst-pathologies.md). No assertion changed.
 
-Under triage, stream F (row B3-9): a script's request answered 503 "unavailable" or "unknown" (a tenant, a binding, an
+The world's setup and the script under default faults (row B3-9; stream F traced a red of this kind, typed-status's
+seed 5, F-10: a full disk, then a partition from the bucket that nothing could answer through; not production's): a script's request answered 503 "unavailable" or "unknown" (a tenant, a binding, an
 app, a proposal, a first move, a good credential, a refusal asked twice and answered differently once), the cluster's
 first start unanswered, or a read of a log never heard of. The world runs three nodes under `Options::default()`'s
 faults, which every wait now meets.
