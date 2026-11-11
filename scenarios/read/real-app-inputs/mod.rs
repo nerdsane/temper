@@ -21,6 +21,7 @@ mod a_program_id_that_is_no_text_is_no_person;
 mod a_read_gives_what_a_move_takes;
 mod a_refused_page_says_why;
 mod a_repeat_is_read_as_it_was_sent;
+mod a_spawn_makes_only_its_own_records_child;
 mod a_value_is_claimed_through_the_route;
 mod a_wrong_value_moves_nothing;
 mod an_input_option_takes_what_it_holds;
@@ -113,5 +114,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "any_valid_id_reaches_its_record",
         run: any_valid_id_reaches_its_record::run,
+    },
+    Entry {
+        name: "a_spawn_makes_only_its_own_records_child",
+        run: a_spawn_makes_only_its_own_records_child::run,
     },
 ];

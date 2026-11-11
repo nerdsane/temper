@@ -25,7 +25,7 @@ use temper_kernel::commit::{
     CommitCause, CommitRecord, KernelCause, MachineFrom, MoveReply, MoveRequest, MoveTable, Serving,
 };
 use temper_kernel::log::LOG_PREFIX;
-use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, World};
+use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 use temper_step::{Planned, TransitionTable};
 
 use crate::Ending;
@@ -666,25 +666,10 @@ pub fn settle(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Resul
     ))
 }
 
-/// Time passes with nothing asking and no more faults, with nodes kept running as a supervisor would: a stopped
-/// node stays stopped through a mere passing of time, and the promise holds while at least one node runs.
+/// Time passes on every node with nothing asking and no more faults. A node that stops in it stays stopped, and the
+/// promise holds while at least one node runs.
 pub fn watch(sim: &mut Sim<Tickets>, checks: &mut Watching, ms: u64) -> Result<(), Failure> {
-    let mut left = ms;
-    while left > 0 {
-        let by = left.min(MINUTE_MS);
-        left -= by;
-        sim.pass(by, &NODES, checks)?;
-        sim.quiet(checks)?;
-    }
-    Ok(())
-}
-
-/// The seed's faults, but for a full disk. A due timer on a full disk fails its run and then its retry's own write,
-/// spends no retry and runs again at once, with no time passing, so that a drive through it never ends. That is
-/// news for whoever owns the pinned runtime.
-pub fn faults_here() -> Vec<FaultKind> {
-    let on = Options::default().faults.into_iter();
-    on.filter(|kind| *kind != FaultKind::DiskFull).collect()
+    sim.pass(ms, &NODES, checks)
 }
 
 /// What a run came to, the failure in it if there was one.

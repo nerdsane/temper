@@ -147,6 +147,8 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
         past_the_limit.as_str(),
         "$top=1&$top=2",
         "$skiptoken=two",
+        "$skiptoken=1&$skiptoken=2",
+        "$top",
     ] {
         let path = format!("{history}?{query}");
         refused_with_a_reason(
