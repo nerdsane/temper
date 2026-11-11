@@ -148,7 +148,7 @@ seed 5, F-10: a full disk, then a partition from the bucket that nothing could a
 app, a proposal, a first move, a good credential, a refusal asked twice and answered differently once), the cluster's
 first start unanswered, or a read of a log never heard of. The world runs three nodes under `Options::default()`'s
 faults, drawn in each ask of the one client, and, since stream C's waits (main 4d8f6bffc, after these lines ran), in
-`Sim::pass` too (`Sim::drive` draws none), until the run goes quiet (`Sim::quiet` clears them, so the asks after `under_faults`,
+`Sim::pass` too, and since main e172d4153 in `Sim::drive`, until the run goes quiet (`Sim::quiet` clears them, so the asks after `under_faults`,
 or after the history route's own quiet, draw none). checks/dst-guards/fault-free.txt still lists this folder's world.rs
 `holder_dies`, `time_passes`, `disks_are_freed`, `outage_ends`, `round`, `run_out` and `under_faults`' quiet end, and
 history_route_walks_a_records_pages.rs's `script quiet`, as owed.

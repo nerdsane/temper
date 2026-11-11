@@ -355,7 +355,7 @@ unanswered, a log's read that reached no handler or was never heard of, and key_
 holding the value (a_conflict_names_the_child_that_holds_a_value seeds 1 and 17, row B3-16: these may be production's,
 are with stream F, and are counted here until F says). The world runs three nodes under `Options::default()`'s faults,
 drawn in each ask of the one client and each `client::wait`, and, since stream C's waits (main 4d8f6bffc), in
-`Sim::pass` too (`Sim::drive` draws none), until the run goes quiet (`Sim::quiet` clears them, so what is asked after
+`Sim::pass` too, and since main e172d4153 in `Sim::drive`, until the run goes quiet (`Sim::quiet` clears them, so what is asked after
 `under_faults` draws none). checks/dst-guards/fault-free.txt still lists this world's `holder_dies`, `time_passes`,
 `every_node_restarts`, `round`, `run_out` and `under_faults`' quiet end as owed.
 
