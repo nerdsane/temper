@@ -688,6 +688,71 @@ fn read_new_image(mut image: Vec<u8>) -> Result<(ActorState, u64)> {
         .map_err(text)?;
     Ok((state, seq as u64))
 }
+/// Every row of an image's `_temperd_kv`, key and value, in key order, read through SQLite on no disk at all, as
+/// [`read_image`] reads them: what an independent reader of the bucket finds an actor holds. Nothing when it has no
+/// `_temperd_kv` (v2's own patch, decision 188). Each read is through a new database, as `read_new_image`'s is, so a
+/// judge that reads mid-run may move SQLite's one random generator, as the audit's and the trace check's reads do.
+pub fn read_rows(mut image: Vec<u8>) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+    let text = |e: rusqlite::Error| e.to_string();
+    if image.len() < 100 {
+        return Err("a database image is too short".into());
+    }
+    // The header marks the image as WAL mode. An in-memory database has no log.
+    image[18] = 1;
+    image[19] = 1;
+    let mut c = Connection::open_in_memory().map_err(text)?;
+    let size = image.len();
+    c.deserialize_read_exact(MAIN_DB, image.as_slice(), size, true)
+        .map_err(text)?;
+    let table: Option<String> = c
+        .query_row(
+            "SELECT name FROM sqlite_master WHERE name = '_temperd_kv'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(text)?;
+    if table.is_none() {
+        return Ok(Vec::new());
+    }
+    let mut query = c
+        .prepare("SELECT key, value FROM _temperd_kv ORDER BY key")
+        .map_err(text)?;
+    let rows = query
+        .query_map([], |r| {
+            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })
+        .map_err(text)?;
+    rows.map(|row| row.map_err(text)).collect()
+}
+/// Every row these files of one epoch rebuild to, as [`read_rows`] reads them. `None` when there is no TXID 1
+/// (v2's own patch, decision 188).
+pub fn rebuild_rows(files: &BTreeMap<u64, Vec<u8>>) -> Result<Option<Vec<(Vec<u8>, Vec<u8>)>>> {
+    rebuild_image(files)?.map(read_rows).transpose()
+}
+/// What a restore of the actor whose files sit under this prefix would hold, from these stored objects: the rows of its
+/// newest epoch with a TXID 1, as the audit chooses a restorable image (`restorable_image`). `None` when no epoch of
+/// its files has one. Objects of other actors, and of an actor whose name starts with this one's, are not its own
+/// (v2's own patch, decision 188).
+pub fn restorable_rows<'a>(
+    actor_prefix: &str,
+    objects: impl Iterator<Item = (&'a str, &'a [u8])>,
+) -> Result<Option<Vec<(Vec<u8>, Vec<u8>)>>> {
+    let mut epochs: BTreeMap<u64, BTreeMap<u64, Vec<u8>>> = BTreeMap::new();
+    for (key, bytes) in objects {
+        if let Some(file) = parse_file_key(key).filter(|file| file.actor_prefix == actor_prefix) {
+            epochs
+                .entry(file.epoch)
+                .or_default()
+                .insert(file.txid, bytes.to_vec());
+        }
+    }
+    let newest = epochs
+        .into_iter()
+        .rev()
+        .find(|(_, files)| files.contains_key(&1));
+    newest.map_or(Ok(None), |(_, files)| rebuild_rows(&files))
+}
 /// What these files of one epoch rebuild to. `None` when there is no TXID 1.
 pub fn rebuild_state(files: &BTreeMap<u64, Vec<u8>>) -> Result<Option<ActorState>> {
     rebuild_image(files)?.map(read_image).transpose()
@@ -716,5 +781,44 @@ mod tests {
         assert_eq!(parse_file_key("actors/a/owner.json"), None);
         assert_eq!(parse_file_key("leases/1.json"), None);
         assert_eq!(parse_file_key("actors/a/e7/x"), None);
+    }
+
+    /// An image with rows, as SQLite writes one, and one with no `_temperd_kv` at all.
+    fn image_with(rows: &[(&[u8], &[u8])]) -> Vec<u8> {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE _temperd_kv (key BLOB PRIMARY KEY, value BLOB NOT NULL)")
+            .unwrap();
+        for (key, value) in rows {
+            c.execute(
+                "INSERT INTO _temperd_kv (key, value) VALUES (?1, ?2)",
+                (key, value),
+            )
+            .unwrap();
+        }
+        c.serialize(MAIN_DB).unwrap().to_vec()
+    }
+
+    #[test]
+    fn read_rows_gives_back_each_row_an_image_holds_in_key_order() {
+        let image = image_with(&[
+            (b"log/2", b"two"),
+            (b"blob/7", b"seven"),
+            (b"log/1", b"one"),
+        ]);
+        assert_eq!(
+            read_rows(image).unwrap(),
+            vec![
+                (b"blob/7".to_vec(), b"seven".to_vec()),
+                (b"log/1".to_vec(), b"one".to_vec()),
+                (b"log/2".to_vec(), b"two".to_vec()),
+            ]
+        );
+        let none = Connection::open_in_memory().unwrap();
+        none.execute_batch("CREATE TABLE other (x INTEGER)")
+            .unwrap();
+        assert_eq!(
+            read_rows(none.serialize(MAIN_DB).unwrap().to_vec()).unwrap(),
+            vec![]
+        );
     }
 }

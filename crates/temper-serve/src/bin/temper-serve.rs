@@ -19,35 +19,34 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use temper_api::http::{Framing, frame, framed};
-use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, Turn};
+use temper_api::shell::{self, AskEnded, ShellsNode};
+use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles};
 use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
-use temper_host::program::{ProgramSeam, asks_on_a_commit, node_program};
+use temper_host::program::{ProgramSeam, asks_before_a_request, asks_on_a_commit, node_program};
 use temper_host::start::{AtTheLog, StartWork, Starting};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
-use temper_ir::hash::{Hash, bundle_hash, bytes_of_hex, sha256};
+use temper_ir::hash::{Hash, bytes_of_hex, sha256};
 use temper_ir::kinds::App;
 use temper_ir::limits::{Count, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load, verdicts_among};
-use temper_kernel::asks::Asks;
 use temper_kernel::commit::{MoveReply, Serving};
-use temper_kernel::control::{CONTROL_ACTOR, ControlRequest};
+use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
 use temper_kernel::keys::{KeyTable, RootKey};
 use temper_kernel::outcome::CallEnded;
+use temper_kernel::outside::Journaled;
 use temper_kernel::overdue::StatedOverdue;
-use temper_kernel::platform::{
-    CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, changes_in_commit, commit_ask,
-};
+use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine};
 use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::{HeldBundle, NodeBundles};
@@ -590,99 +589,13 @@ impl Shell {
 
     /// What this request comes to, after any ask of a control actor a machine here has needed an answer to.
     fn answer(&self, request: &ApiRequest) -> ApiAnswer {
-        for one in &self.followed {
-            if let Some(body) = one.next_ask(Node::<Hosted<PlatformMachine>>::now_ms()) {
-                adopt_grants(&self.node, one, &body);
-            }
+        let unheard: Vec<FollowedGrants> = self.learned.iter().flat_map(LearnedGrants::unheard).collect();
+        let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
+        for (one, body) in asks_before_a_request(&self.followed, &unheard, now_ms) {
+            adopt_grants(&self.node, one, &body);
         }
-        for one in self.learned.iter().flat_map(LearnedGrants::unheard) {
-            if let Some(body) = one.ask() {
-                adopt_grants(&self.node, &one, &body);
-            }
-        }
-        let mut turn = self
-            .api
-            .begin(request, Node::<Hosted<PlatformMachine>>::now_ms(), &self.nonce());
-        loop {
-            match turn {
-                Turn::Done(answer) => return answer,
-                Turn::Ask(asking) => {
-                    if asking.wait_ms > 0 {
-                        Node::<Hosted<PlatformMachine>>::wait_ms(asking.wait_ms);
-                    }
-                    let asked = self.ask(&asking.actor, &asking.body);
-                    let ended = ended_of(&asked);
-                    if is_of_a_move(&asking.body) {
-                        tell_a_moves_end(&asking.actor, ended);
-                    }
-                    let carried = ended
-                        .reply()
-                        .is_none_or(|reply| self.carried_out(&asking.actor, &asking.body, reply, &request.body));
-                    let ended = if carried { ended } else { CallEnded::MayHaveRun };
-                    turn = self.api.heard(asking, ended, Node::<Hosted<PlatformMachine>>::now_ms());
-                }
-                Turn::Admit(asked) => {
-                    let verdict = self.verdict_for(&asked);
-                    turn = self
-                        .api
-                        .admitted(asked, verdict.as_ref(), Node::<Hosted<PlatformMachine>>::now_ms());
-                }
-            }
-        }
+        shell::answer(&self.api, self, request)
     }
-
-    /// What a platform move just committed changed outside every actor, carried out before it is answered: the key
-    /// table's keys, and the value its request holds if it wrote a vault key (S-DOOR-03, S-LOG-04). What goes wrong
-    /// reads as no answer, and the same request again finds the same commit and carries it out again.
-    fn carried_out(&self, log: &str, asked: &[u8], reply: &[u8], value: &[u8]) -> bool {
-        if PlatformRequest::from_bytes(asked).is_err() {
-            return true;
-        }
-        let Ok(PlatformReply::Applied { position, .. }) = PlatformReply::from_bytes(reply) else {
-            return true;
-        };
-        let Some(vault) = &self.vault else {
-            return !may_seal(asked);
-        };
-        let Ok(ask) = commit_ask(position) else {
-            return false;
-        };
-        let Some(changes) = ended_of(&self.node.ask(log, &ask)).reply().and_then(changes_in_commit) else {
-            return false;
-        };
-        changes.into_iter().all(|change| {
-            let (vault, value) = (Arc::clone(vault), value.to_vec());
-            run_here(Box::pin(async move { vault.carry_out(&change, &value).await })).is_ok()
-        })
-    }
-
-    /// What admission, a program of its own, wrote of this bundle in this app's store: the verdict that lets it load if
-    /// there is one, and else the last. This writes none, so no record means none has run.
-    fn verdict_for(&self, asked: &Admitting) -> Option<VerdictRecord> {
-        let hash = bundle_hash(&asked.bundle);
-        let named = self.apps.iter().find(|app| app.prefix == asked.store);
-        let verdicts = match (named, &self.stores) {
-            (Some(app), _) => app.verdicts.clone(),
-            (None, Some(stores)) => verdicts_of(stores, &asked.store, &hash),
-            (None, None) => return None,
-        };
-        let records = verdicts_on(&hash, &verdicts).ok()?;
-        if records.is_empty() {
-            say(&format!(
-                "serve: no verdict lets this node load {hash}, so it serves {} nothing",
-                asked.store
-            ));
-        }
-        match decide_load(&hash, &THIS_RELEASE, &records) {
-            Load::Serve { under, .. } => records.into_iter().find(|record| record.key == under),
-            Load::Refused => records.into_iter().last(),
-        }
-    }
-}
-
-/// Whether this ask writes a vault key, whose value a node with no store has nowhere to put.
-fn may_seal(asked: &[u8]) -> bool {
-    PlatformRequest::from_bytes(asked).is_ok_and(|request| request.action == PlatformAction::WriteVaultKey)
 }
 
 /// The vault's randomness on this node: a digest of the root key's file, this node, this boot and how many came before
@@ -738,12 +651,61 @@ fn vault_of(
     Ok(Some(Arc::new(vault)))
 }
 
-/// Whether this ask is of a move's: one that may change its record, as the kernel reads what a request asks
-/// ([`Asks::of`]), and no platform log's or control actor's.
-fn is_of_a_move(body: &[u8]) -> bool {
-    Asks::of(body) != Asks::Nothing
-        && PlatformRequest::from_bytes(body).is_err()
-        && ControlRequest::from_bytes(body).is_err()
+/// This node as its shell meets it while it answers a request, the one answer loop a simulated node's runs too
+/// (`temper_api::shell`).
+impl ShellsNode for Shell {
+    fn now_ms(&self) -> u64 {
+        Node::<Hosted<PlatformMachine>>::now_ms()
+    }
+    fn wait_ms(&self, ms: u64) {
+        Node::<Hosted<PlatformMachine>>::wait_ms(ms);
+    }
+    fn nonce(&self) -> Nonce {
+        Self::nonce(self)
+    }
+    fn ask(&self, actor: &str, body: &[u8]) -> AskEnded {
+        asked_ended(Self::ask(self, actor, body))
+    }
+    fn ask_the_log(&self, log: &str, body: &[u8]) -> AskEnded {
+        asked_ended(self.node.ask(log, body))
+    }
+    fn keeps_a_vault(&self) -> bool {
+        self.vault.is_some()
+    }
+    fn carry_out(&self, change: Journaled, value: &[u8]) -> bool {
+        let Some(vault) = &self.vault else {
+            return false;
+        };
+        let (vault, value) = (Arc::clone(vault), value.to_vec());
+        run_here(Box::pin(async move { vault.carry_out(&change, &value).await })).is_ok()
+    }
+    /// What admission, a program of its own, wrote of this bundle in this app's store, under the verdicts directory the
+    /// operator named for it or else under the stores'. None is somewhere this node can't read from.
+    fn verdicts_of(&self, asked: &Admitting, hash: &str) -> Option<Vec<VerdictRecord>> {
+        let named = self.apps.iter().find(|app| app.prefix == asked.store);
+        let verdicts = match (named, &self.stores) {
+            (Some(app), _) => app.verdicts.clone(),
+            (None, Some(stores)) => verdicts_of(stores, &asked.store, hash),
+            (None, None) => return None,
+        };
+        verdicts_on(hash, &verdicts).ok()
+    }
+    fn say(&self, said: &str) {
+        say(&format!("serve: {said}"));
+    }
+    fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>) {
+        tell_a_moves_end(actor, ended);
+    }
+}
+
+/// How an ask of an actor ended, as a node's shell hears it.
+fn asked_ended(asked: Asked) -> AskEnded {
+    match asked {
+        Asked::Replied(reply) => AskEnded::Replied(reply),
+        Asked::HandlerFailed => AskEnded::HandlerFailed,
+        Asked::NeverRan => AskEnded::NeverRan,
+        Asked::MayHaveRun => AskEnded::MayHaveRun,
+    }
 }
 
 /// What a move came to, in the kernel's own terms, for whoever runs this node: only that, as its reply holds no
@@ -1178,8 +1140,10 @@ mod outside {
             }))
         }
 
-        /// This node has no way yet to keep an actor loaded, so the wake-up behind what is pending brings it back.
-        fn keep_loaded(&self, _actor: &str, _keep: bool) {}
+        /// The node keeps the actor loaded while its outside work is pending (S-CLUSTER-06), by the engine's own pin.
+        fn keep_loaded(&self, actor: &str, keep: bool) {
+            self.node.keep_loaded(actor, keep);
+        }
 
         /// A call reaches the modules of its actor's own app, or none, and fails as one that could not be made.
         fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value) -> Running<'a> {

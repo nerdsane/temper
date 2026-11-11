@@ -46,6 +46,8 @@ impl Debug for HeldModules {
 struct Desk {
     next_ticket: u64,
     asked: Vec<Ask>,
+    /// What this node's work has said to keep loaded or not, in order, by the name the runtime holds each actor under.
+    kept: Vec<(String, bool)>,
     answers: BTreeMap<u64, Result<Vec<u8>, AskFailed>>,
     now_ms: u64,
     random: Schedule,
@@ -107,9 +109,11 @@ impl NodeSeam for Seam {
         }))
     }
 
-    /// As `temper-serve`'s seam: a real node has no way yet to keep an actor loaded, so neither has a node here, and the
-    /// wake-up behind what is pending brings an unloaded actor back (docs/NOT-WIRED.md, `NodeSeam::keep_loaded`).
-    fn keep_loaded(&self, _actor: &str, _keep: bool) {}
+    /// As `temper-serve`'s seam calls `Node::keep_loaded`, which sends its engine `Input::Pin` or `Input::Unpin`: the run
+    /// takes each as the harness's step that gives the node's engine that input.
+    fn keep_loaded(&self, actor: &str, keep: bool) {
+        self.desk().kept.push((actor.to_owned(), keep));
+    }
 
     fn random(&self) -> u64 {
         let mut desk = self.desk();
@@ -196,6 +200,7 @@ impl NodesWork {
             let desk = Arc::new(Mutex::new(Desk {
                 next_ticket: 0,
                 asked: vec![],
+                kept: vec![],
                 answers: BTreeMap::new(),
                 now_ms: 0,
                 random: Schedule::stream(seed.wrapping_add(node), "effects"),
@@ -234,6 +239,13 @@ impl NodesWork {
         on.desk().now_ms = now_ms;
         on.work.turn(&mut Context::from_waker(Waker::noop()));
         std::mem::take(&mut on.desk().asked)
+    }
+
+    /// What this node's work has said to keep loaded or not since it was last asked, in order.
+    pub(crate) fn kept(&mut self, node: u64) -> Vec<(String, bool)> {
+        self.on
+            .get_mut(&node)
+            .map_or_else(Vec::new, |on| std::mem::take(&mut on.desk().kept))
     }
 
     /// This ask has become this call.

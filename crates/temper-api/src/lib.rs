@@ -32,6 +32,7 @@ pub mod kernel_routes;
 mod query;
 pub mod refusal;
 mod route;
+pub mod shell;
 mod status;
 
 use std::borrow::Cow;

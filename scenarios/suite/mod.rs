@@ -1,0 +1,24 @@
+//! The suite (decision 189, run/unit-notes/new-dst-design.md): seeded storms over production, through its seams, judged
+//! after every step by invariants that read only what an observer could see and say which SPEC promises they hold.
+use crate::{Ending, Entry};
+
+pub mod apps;
+mod inv_one_log;
+pub mod invariant;
+pub mod storm;
+
+pub const SCENARIOS: &[Entry] = &[Entry {
+    name: "a_storm_holds_every_invariant",
+    run: a_storm,
+}];
+
+/// One seed's storm, judged after every step. The suite's phases after the storm come here, in their order, so that
+/// storm.rs never names one.
+fn a_storm(seed: u64) -> Ending {
+    let mut run = match storm::Run::start(seed) {
+        Ok(run) => run,
+        Err(ending) => return ending,
+    };
+    let failure = run.storm().err();
+    run.ended(failure)
+}
