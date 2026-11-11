@@ -408,8 +408,6 @@ pub struct Heard {
     pub written_moves: BTreeSet<(String, String)>,
     /// Commits that wrote records, which says the rule read something.
     pub read_writes: u64,
-    pub reply: Option<Vec<u8>>,
-    pub not_answered: Option<String>,
 }
 
 impl Heard {
@@ -503,8 +501,6 @@ impl Scenario for Heard {
             Event::Finished { node, actor, .. } | Event::Restored { node, actor, .. } => {
                 self.unread.insert((*node, actor.clone()));
             }
-            Event::Answered { reply, .. } => self.reply = Some(reply.clone()),
-            Event::NotAnswered { error, .. } => self.not_answered = Some(error.clone()),
             _ => {}
         }
         Ok(())

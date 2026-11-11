@@ -43,8 +43,9 @@ pub struct GiveUp {
     pub attempts: u32,
 }
 
-/// Each give-up the actor's own rows hold, for the machine to read in a transaction. It commits a
-/// give-up's outcome, and deletes the row with [`give_up_key`] in that commit.
+/// Each give-up the actor's own rows hold, as the runtime wrote them, for the machine to read in a transaction. The
+/// host hands the machine a give-up through `ActorMachine::on_give_up` and takes the record away itself once the
+/// machine says it journaled it (`temper_host::Hosted::on_give_up`).
 pub fn give_ups(txn: &mut impl Txn) -> Result<Vec<GiveUp>, MachineError> {
     let rows = txn.list(temperd_execution::GAVE_UP_PREFIX, b"", usize::MAX)?;
     let records = rows.iter().filter_map(|(key, value)| GiveUpRecord::parse(key, value));
@@ -54,11 +55,6 @@ pub fn give_ups(txn: &mut impl Txn) -> Result<Vec<GiveUp>, MachineError> {
             attempts: record.attempts,
         })
         .collect())
-}
-/// The row that holds this timer's give-up.
-#[must_use]
-pub fn give_up_key(timer: &str) -> Vec<u8> {
-    [temperd_execution::GAVE_UP_PREFIX, timer.as_bytes()].concat()
 }
 
 /// Conditions the kit asks for that a run turns on and the seed's schedule then lands.
