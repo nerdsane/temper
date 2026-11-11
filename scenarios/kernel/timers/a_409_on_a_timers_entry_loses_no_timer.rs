@@ -9,7 +9,7 @@
 //! asked.
 use super::real_log::log_from_before_asking;
 use super::tickets::{
-    IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, faults_here, fired_once, moved, scripted, settle, stopped, watch,
+    IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, fired_once, moved, scripted, settle, stopped, watch,
 };
 use crate::Ending;
 use temper_sim::{Failure, Options, Sim, Step};
@@ -43,7 +43,6 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
 pub fn run(seed: u64) -> Ending {
     let options = Options {
         idle_ms: IDLE_MS,
-        faults: faults_here(),
         ..Options::default()
     };
     scripted(seed, options, Watching::default(), script)

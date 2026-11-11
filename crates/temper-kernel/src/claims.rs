@@ -1154,10 +1154,10 @@ impl ClaimsSoFar {
                         },
                     );
                 }
+                // A bound claim is settled, so it leaves the holds that wait on a ruling.
                 ClaimFact::Bound { claim } => {
-                    let held = self.slot_of.get(claim).and_then(|slot| self.holds.get_mut(slot));
-                    if let Some(hold) = held {
-                        hold.bound = true;
+                    if let Some(slot) = self.slot_of.remove(claim) {
+                        self.holds.remove(&slot);
                     }
                 }
                 ClaimFact::Released { claim } => {

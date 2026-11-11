@@ -147,7 +147,7 @@ fn heard_again(position: u64, settled: Settled, same: bool) -> MoveReply /*@ nam
 @*/
 {
     if same {
-        told(position, settled, Mark::Replayed)
+        told(position, settled, Mark::Recorded)
     } else {
         MoveReply::Refused {
             reason: RefusedFor::KeyConflict,
