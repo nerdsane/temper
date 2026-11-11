@@ -117,7 +117,11 @@ fn script(run: &mut Run<Truth>) -> Result<(), Failure> {
         &RefusedFor::NoSuchRecord,
         &reflecting(NEVER, None),
         &write("Close", NEVER, 7),
-    )
+    )?;
+    // The faults phase moves the orders a workload moved before these scenarios went on from a script, as well as
+    // the ones the script asked of.
+    run.checks.draws_on_the_orders_too();
+    Ok(())
 }
 
 pub fn run(seed: u64) -> Ending {

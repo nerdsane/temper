@@ -98,7 +98,11 @@ fn script(run: &mut Run<Truth>) -> Result<(), Failure> {
         ));
     }
     // Those timers all come due within this, so that the seed's faults find none left to fire.
-    run.pass(PAST_ANY_LEASE_MS, &[2, 3])
+    run.pass(PAST_ANY_LEASE_MS, &[2, 3])?;
+    // The faults phase moves the orders a workload moved before these scenarios went on from a script, as well as
+    // the ones the script asked of.
+    run.checks.draws_on_the_orders_too();
+    Ok(())
 }
 
 pub fn run(seed: u64) -> Ending {

@@ -40,6 +40,11 @@ const FIRE_WAITS: usize = 30;
 const FIRE_WAIT_MS: u64 = 5_000;
 /// A run under the seed's faults, after a script.
 const STEPS_UNDER_FAULTS: usize = 1_500;
+/// The most steps of the second bundle's deploy asked once the faults have ended: the three of the attempt the faults
+/// left (propose, end the admission, deploy), and three more if that admission ended unknown, which a holder of the
+/// control actor lost before the faults ended can leave once (S-VERIFY-01, S-WORK-07). Once they have ended no holder
+/// is lost, so no second admission ends unknown.
+const DEPLOY_STEPS_ONCE_THE_FAULTS_END: usize = 6;
 /// How many transitions, at most, pass before a handler's reads may go wrong again.
 const READS_GO_WRONG_WITHIN: usize = 200;
 /// How long a note must be for what reads it to go to the disk every time, past SQLite's page cache.
@@ -408,12 +413,15 @@ impl<S: Hears> Run<S> {
             match step.heard(&reply) {
                 DeployHeard::Next(next) => step = next,
                 DeployHeard::Answered => return Ok(()),
-                DeployHeard::Waiting if waits < DEPLOY_WAITS => {
+                // Asked this many times at most, a wait after each, as main's script asked.
+                DeployHeard::Waiting => {
                     waits += 1;
                     let up = self.up();
                     self.pass(DEPLOY_WAIT_MS, &up)?;
+                    if waits >= DEPLOY_WAITS {
+                        return self.fail("the deploy of the second bundle was never answered");
+                    }
                 }
-                DeployHeard::Waiting => return self.fail("the deploy of the second bundle was never answered"),
                 DeployHeard::Unknown { .. } => {
                     return self.fail("a verdict that admits the second bundle did not end its admission Admitted");
                 }
@@ -764,8 +772,6 @@ pub struct Truth {
     /// The epoch the last run of each move of the control actor ended under on a holder not replaced, by its key.
     control_epochs: BTreeMap<String, u64>,
     drawn: u64,
-    /// Stop the seed's schedule from this transition, whatever it is doing.
-    stop_at: Option<usize>,
     /// Stop the seed's schedule from this transition, at the next handler of an order to start, before it reads.
     handler_from: Option<usize>,
     /// The handlers running now, by node and order, while one is looked for.
@@ -1554,10 +1560,8 @@ impl Scenario for Truth {
         Ok(())
     }
 
-    fn done(&self, world: &World<'_>) -> bool {
-        self.answered_by.is_some()
-            || self.just_opened.is_some()
-            || self.stop_at.is_some_and(|at| world.transition() >= at)
+    fn done(&self, _world: &World<'_>) -> bool {
+        self.answered_by.is_some() || self.just_opened.is_some()
     }
 }
 
@@ -1605,7 +1609,14 @@ impl Run<Truth> {
         let Some(from) = self.up().first().copied() else {
             return self.fail("no node is up to go on with the deploy of the second bundle");
         };
+        let mut asked = 0;
         while !matches!(step, DeployStep::AnswerOf { .. }) {
+            if asked == DEPLOY_STEPS_ONCE_THE_FAULTS_END {
+                return self.fail(format!(
+                    "the deploy of the second bundle asked {asked} steps once the faults had ended and stood at {step:?}"
+                ));
+            }
+            asked += 1;
             self.checks.sends(step);
             let reply = self.of_control(from, &step.request())?;
             match step.heard(&reply) {
@@ -1624,55 +1635,71 @@ impl Run<Truth> {
         Ok(())
     }
 
-    /// The seed's schedule, its faults and its workload, for this many transitions. At moments the seed picks,
-    /// recoveries among them, reads of a holder's disk go wrong under a handler it is running (L2-001).
+    /// The seed's schedule, its faults and its workload, for this many of the schedule's own steps, as
+    /// `Sim::run_for` counts them. At moments the seed picks, recoveries among them, reads of a holder's disk go wrong
+    /// under a handler it is running (L2-001): each such window runs between two of the schedule's steps, on top of
+    /// them, and takes none of them.
     pub fn under_the_seeds_faults(&mut self, steps: usize) -> Result<(), Failure> {
         let mut picks = Schedule::stream(self.seed, "reads gone wrong");
-        let end = self.sim.world().transition() + steps;
-        loop {
-            let now = self.sim.world().transition();
-            if now >= end {
-                self.checks.stop_at = None;
-                self.checks.handler_from = None;
-                return Ok(());
+        let mut taken = 0;
+        let mut window_after = picks.choose(READS_GO_WRONG_WITHIN);
+        // Which handlers are open is followed all along, and one that opens is taken once a window is due.
+        let following = Some(usize::MAX);
+        self.checks.handler_from = following;
+        while taken < steps {
+            if taken >= window_after && self.checks.handler_from == following {
+                self.checks.handler_from = Some(self.sim.world().transition());
             }
-            self.checks.stop_at = Some(end);
-            self.checks.handler_from = Some(now + picks.choose(READS_GO_WRONG_WITHIN));
-            self.sim.run(&mut self.checks)?;
-            self.checks.handler_from = None;
             if let Some(node) = self.checks.just_opened.take() {
+                self.checks.handler_from = None;
                 let fault: fn(u64, bool) -> Step = if picks.choose(2) == 0 {
                     Step::FailReads
                 } else {
                     Step::RefuseNextRead
                 };
                 self.reads_go_wrong(node, fault)?;
+                window_after = taken.saturating_add(picks.choose(READS_GO_WRONG_WITHIN));
+                self.checks.handler_from = following;
+                continue;
             }
+            self.one_scheduled_step()?;
+            taken += 1;
         }
+        self.checks.handler_from = None;
+        Ok(())
     }
 
-    /// The seed's schedule for this many transitions, and of the moments a caller hears that a move is confirmed,
-    /// the seed picks one in `one_in` for the node that ran it to be lost with its disk, right then, whatever is
-    /// still on its way from it. Another node stays up. A lost node with nothing on the bucket shows at the next
-    /// restore, which is where each receipt and answered read is held to it.
+    /// One of the seed's scheduled steps, faults included. Every stop the rules ask for has been dealt with first, so
+    /// the step is taken.
+    fn one_scheduled_step(&mut self) -> Result<(), Failure> {
+        if self.checks.done(&self.sim.world()) {
+            return self.fail("the seed's schedule was asked to stop with nothing left to do there");
+        }
+        self.sim.run_for(1, &mut self.checks)
+    }
+
+    /// The seed's schedule for this many of its own steps, as `Sim::run_for` counts them, and of the moments a caller
+    /// hears that a move is confirmed, the seed picks one in `one_in` for the node that ran it to be lost with its
+    /// disk, right then, between two of the schedule's steps, whatever is still on its way from it. Another node stays
+    /// up. A lost node with nothing on the bucket shows at the next restore, which is where each receipt and answered
+    /// read is held to it.
     pub fn losing_holders_as_they_answer(&mut self, steps: usize, one_in: usize) -> Result<(), Failure> {
         let mut picks = Schedule::stream(self.seed, "holders lost");
-        let end = self.sim.world().transition() + steps;
         self.checks.hunting = true;
-        self.checks.stop_at = Some(end);
-        while self.sim.world().transition() < end {
-            self.sim.run(&mut self.checks)?;
-            let Some(holder) = self.checks.answered_by.take() else {
+        let mut taken = 0;
+        while taken < steps {
+            if let Some(holder) = self.checks.answered_by.take() {
+                let up = self.up();
+                if up.len() > 1 && up.contains(&holder) && picks.choose(one_in) == 0 {
+                    self.sim.apply(Step::LoseNode(holder), &mut self.checks)?;
+                }
                 continue;
-            };
-            let up = self.up();
-            if up.len() > 1 && up.contains(&holder) && picks.choose(one_in) == 0 {
-                self.sim.apply(Step::LoseNode(holder), &mut self.checks)?;
             }
+            self.one_scheduled_step()?;
+            taken += 1;
         }
         self.checks.hunting = false;
         self.checks.answered_by = None;
-        self.checks.stop_at = None;
         Ok(())
     }
 
