@@ -143,9 +143,6 @@ scenarios/door/declared-destinations/world.rs LOOPBACK IpAddr::V4(Ipv4Addr::new(
 scenarios/door/declared-destinations/world.rs OWN_API_ADDRESS IpAddr::V4(Ipv4Addr::new(8,8,4,4)) | base
 scenarios/door/declared-destinations/world.rs READS 4 | base
 scenarios/door/declared-destinations/world.rs SECURE_ADDRESS IpAddr::V4(Ipv4Addr::new(93,184,216,35)) | base
-scenarios/door/declared-destinations/world.rs STEPS_PER_WAIT 300 | base
-scenarios/door/declared-destinations/world.rs WAITS 12 | base
-scenarios/door/declared-destinations/world.rs start.steps STEPS_PER_WAIT | base
 scenarios/host/conformance/all_or_nothing.rs PAST_THE_TIMER_MS 10_000 | base
 scenarios/host/conformance/all_or_nothing.rs run.steps 8_000 | base
 scenarios/host/conformance/answered_writes_are_in_every_later_restore.rs LAST_LOOKS 3 | base
