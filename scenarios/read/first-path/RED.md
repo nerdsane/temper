@@ -138,7 +138,10 @@ actor with files as one with none (scratch, never committed) fails every seed 0-
 platform's credential should have gone through, and got 401 {"code":"unknown_issuer"}" (45 of 45, run plant-fp-a9601e2ce
 at a9601e2ce, this world with only this text after it, ws-9, 13:59-14:00 UTC, 11 Nov; of the seeds the lines below name,
 210 more fail the same way and seeds 5 and 14 fail on the first start, before any door, as unplanted), and passes at main
-8c72881f6 on the world's own client, whose asks went past the door. No assertion changed.
+8c72881f6 on the world's own client, whose asks went past the door. No assertion changed. At 1cfbc83fd, main db7ac5173
+merged (stream D's r6 changed `a_route_says_what_a_refusal_says` and `history_route_walks_a_records_pages`; its own
+section is below), seeds 0-19 once (run pre-fp-1cfbc83fd, ws-9, 14:07-14:10 UTC, 11 Nov) gave the same 284 lines, each
+of the same scenario, seed and assertion; this section's lines of those two scenarios name 1cfbc83fd, its others 4e6b2f4f9.
 
 The world's setup and the script under default faults (row B3-9; stream F traced a red of this kind, typed-status's
 seed 5, F-10: a full disk, then a partition from the bucket that nothing could answer through; not production's): a script's request answered 503 "unavailable" or "unknown" (a tenant, a binding, an
@@ -202,25 +205,25 @@ scenario=a_path_names_the_record_it_moves seed=16 commit=4e6b2f4f93e47c2d7037b63
 scenario=a_path_names_the_record_it_moves seed=17 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a first move on a note should have gone through, and got 503 {"code":"unavailable"}
 scenario=a_path_names_the_record_it_moves seed=18 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=the owner's proposal should have gone through, and got 503 {"code":"unavailable"}
 scenario=a_path_names_the_record_it_moves seed=19 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=history_route_walks_a_records_pages seed=0 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a move of the record should have gone through, and got 503 {"code":"unavailable"}
-scenario=history_route_walks_a_records_pages seed=1 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a history for another tenant's person should have been refused with a typed reason, and got 503 {"code":"unavailable"}
-scenario=history_route_walks_a_records_pages seed=2 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=history_route_walks_a_records_pages seed=3 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a move of the record should have gone through, and got 503 {"code":"unavailable"}
-scenario=history_route_walks_a_records_pages seed=4 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a history before any bundle should have been refused with a typed reason, and got 503 {"code":"unavailable"}
-scenario=history_route_walks_a_records_pages seed=5 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=history_route_walks_a_records_pages seed=6 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a history before any bundle should have been refused with a typed reason, and got 503 {"code":"unavailable"}
-scenario=history_route_walks_a_records_pages seed=7 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=the app notes should have gone through, and got 503 {"code":"unavailable"}
-scenario=history_route_walks_a_records_pages seed=8 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=history_route_walks_a_records_pages seed=10 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a history of a record no move made should have been refused as no_such_record, and got 503 {"code":"unavailable"}
-scenario=history_route_walks_a_records_pages seed=11 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=history_route_walks_a_records_pages seed=12 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=the app notes should have gone through, and got 503 {"code":"unavailable"}
-scenario=history_route_walks_a_records_pages seed=13 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=history_route_walks_a_records_pages seed=14 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=history_route_walks_a_records_pages seed=15 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=history_route_walks_a_records_pages seed=16 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=history_route_walks_a_records_pages seed=17 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a history for the platform should have been refused with a typed reason, and got 503 {"code":"unavailable"}
-scenario=history_route_walks_a_records_pages seed=18 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=history_route_walks_a_records_pages seed=19 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=the app notes should have gone through, and got 503 {"code":"unavailable"}
+scenario=history_route_walks_a_records_pages seed=0 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a move of the record should have gone through, and got 503 {"code":"unavailable"}
+scenario=history_route_walks_a_records_pages seed=1 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a history for another tenant's person should have been refused with a typed reason, and got 503 {"code":"unavailable"}
+scenario=history_route_walks_a_records_pages seed=2 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=history_route_walks_a_records_pages seed=3 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a move of the record should have gone through, and got 503 {"code":"unavailable"}
+scenario=history_route_walks_a_records_pages seed=4 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a history before any bundle should have been refused with a typed reason, and got 503 {"code":"unavailable"}
+scenario=history_route_walks_a_records_pages seed=5 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=history_route_walks_a_records_pages seed=6 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a history before any bundle should have been refused with a typed reason, and got 503 {"code":"unavailable"}
+scenario=history_route_walks_a_records_pages seed=7 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=the app notes should have gone through, and got 503 {"code":"unavailable"}
+scenario=history_route_walks_a_records_pages seed=8 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=history_route_walks_a_records_pages seed=10 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a history of a record no move made should have been refused as no_such_record, and got 503 {"code":"unavailable"}
+scenario=history_route_walks_a_records_pages seed=11 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=history_route_walks_a_records_pages seed=12 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=the app notes should have gone through, and got 503 {"code":"unavailable"}
+scenario=history_route_walks_a_records_pages seed=13 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=history_route_walks_a_records_pages seed=14 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=history_route_walks_a_records_pages seed=15 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=history_route_walks_a_records_pages seed=16 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=history_route_walks_a_records_pages seed=17 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a history for the platform should have been refused with a typed reason, and got 503 {"code":"unavailable"}
+scenario=history_route_walks_a_records_pages seed=18 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=history_route_walks_a_records_pages seed=19 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=the app notes should have gone through, and got 503 {"code":"unavailable"}
 scenario=read_route_answers_what_the_door_minted seed=0 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=the move that makes the record should have gone through, and got 503 {"code":"unavailable"}
 scenario=read_route_answers_what_the_door_minted seed=1 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a read with an option no route takes should have been refused with a typed reason, and got 503 {"code":"unavailable"}
 scenario=read_route_answers_what_the_door_minted seed=2 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
@@ -318,26 +321,26 @@ scenario=a_quint_app_answers_its_own_tenant seed=16 commit=4e6b2f4f93e47c2d7037b
 scenario=a_quint_app_answers_its_own_tenant seed=17 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=https://b.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
 scenario=a_quint_app_answers_its_own_tenant seed=18 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
 scenario=a_quint_app_answers_its_own_tenant seed=19 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=the app notes should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_route_says_what_a_refusal_says seed=0 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a first move should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_route_says_what_a_refusal_says seed=1 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a move from a status its action does not start from should have been refused as wrong_status, and got 503 {"code":"unknown"}
-scenario=a_route_says_what_a_refusal_says seed=2 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_route_says_what_a_refusal_says seed=3 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a first move should have gone through, and got 503 {"code":"unknown"}
-scenario=a_route_says_what_a_refusal_says seed=4 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=the owner's proposal should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_route_says_what_a_refusal_says seed=5 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_route_says_what_a_refusal_says seed=6 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=the owner's proposal should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_route_says_what_a_refusal_says seed=7 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=the app notes should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_route_says_what_a_refusal_says seed=8 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_route_says_what_a_refusal_says seed=9 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a first move should have gone through, and got 503 {"code":"unknown"}
-scenario=a_route_says_what_a_refusal_says seed=10 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a first move should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_route_says_what_a_refusal_says seed=11 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_route_says_what_a_refusal_says seed=12 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=the app notes should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_route_says_what_a_refusal_says seed=13 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_route_says_what_a_refusal_says seed=14 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_route_says_what_a_refusal_says seed=15 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_route_says_what_a_refusal_says seed=16 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_route_says_what_a_refusal_says seed=17 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=closing a note should have gone through, and got 503 {"code":"unknown"}
-scenario=a_route_says_what_a_refusal_says seed=18 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_route_says_what_a_refusal_says seed=19 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=the app notes should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_route_says_what_a_refusal_says seed=0 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a first move should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_route_says_what_a_refusal_says seed=1 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a move from a status its action does not start from should have been refused as wrong_status, and got 503 {"code":"unknown"}
+scenario=a_route_says_what_a_refusal_says seed=2 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_route_says_what_a_refusal_says seed=3 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a first move should have gone through, and got 503 {"code":"unknown"}
+scenario=a_route_says_what_a_refusal_says seed=4 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=the owner's proposal should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_route_says_what_a_refusal_says seed=5 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_route_says_what_a_refusal_says seed=6 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=the owner's proposal should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_route_says_what_a_refusal_says seed=7 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=the app notes should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_route_says_what_a_refusal_says seed=8 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_route_says_what_a_refusal_says seed=9 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a first move should have gone through, and got 503 {"code":"unknown"}
+scenario=a_route_says_what_a_refusal_says seed=10 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a first move should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_route_says_what_a_refusal_says seed=11 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_route_says_what_a_refusal_says seed=12 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=the app notes should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_route_says_what_a_refusal_says seed=13 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_route_says_what_a_refusal_says seed=14 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_route_says_what_a_refusal_says seed=15 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_route_says_what_a_refusal_says seed=16 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_route_says_what_a_refusal_says seed=17 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=closing a note should have gone through, and got 503 {"code":"unknown"}
+scenario=a_route_says_what_a_refusal_says seed=18 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_route_says_what_a_refusal_says seed=19 commit=1cfbc83fdf5ac9a030b8c22b71b274631d86d3e3 assertion=the app notes should have gone through, and got 503 {"code":"unavailable"}
 scenario=a_caller_no_statement_permits_reaches_nothing seed=0 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
 scenario=a_caller_no_statement_permits_reaches_nothing seed=1 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=her first note should have gone through, and got 503 {"code":"unknown"}
 scenario=a_caller_no_statement_permits_reaches_nothing seed=2 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=the owner's proposal should have gone through, and got 503 {"code":"unavailable"}
