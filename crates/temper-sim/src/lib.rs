@@ -574,7 +574,8 @@ impl Options {
     /// A seed's run of the suite's storm (decision 191 (a)): the defaults, with the faults this seed draws, as
     /// temperd's own storm draws its mix (vendor/temperd/crates/dst/src/scenarios/swarm.rs, `Swarm::draw`). Each
     /// family of faults is on in about three seeds of four, each family on its own, and an on family's weights are its
-    /// kinds' usual weights times 1, 2 or 4. A seed that drew no family on gets one, so no seed runs without faults.
+    /// kinds' usual weights times 1, 2 or 4. A seed that drew no fault family on gets one (a roll is none), so no seed
+    /// runs without faults.
     /// The kinds are `default`'s, and a family that is off has its kinds off and weighed nothing. Only the suite's
     /// storm runs this: the frozen scenarios keep `default`'s faults at their usual weights and the seed's rate.
     #[must_use]
@@ -612,8 +613,10 @@ impl Options {
             on[at] = draw.choose(4) != 0;
             times[at] = [1, 2, 4][draw.choose(3)];
         }
-        if !on.contains(&true) {
-            on[draw.choose(families)] = true;
+        // A roll (the last family) is no fault, so a seed whose fault families are all off gets one of them.
+        let fault_families = families - 1;
+        if !on[..fault_families].contains(&true) {
+            on[draw.choose(fault_families)] = true;
         }
         let kinds = Self::default().faults;
         let faults: Vec<FaultKind> = kinds.iter().copied().filter(|kind| on[family(*kind)]).collect();
