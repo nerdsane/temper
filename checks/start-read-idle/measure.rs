@@ -969,6 +969,9 @@ fn pending_keeps_it_loaded(seed: u64, broken: &mut Vec<String>) -> Done<()> {
     // once more, finds nothing and arms nothing (seeds 11 and 12 on main: two runs and three, by four minutes). Once that
     // stretch is over it has no requests and nothing due, so a second idle stretch runs it no more, loaded or not: no
     // wake of its own brings it back to read its log.
+    // The first stretch is temporary, and stands only for DST-FINDINGS 187 (the kernel leaves that wake armed when its
+    // effect ends, one cold load of the actor for nothing): once the kernel cancels it there, this stretch goes and the
+    // look holds no runs from the unload on.
     sim.pass(STRETCH_MS, &NODES, &mut heard).map_err(said)?;
     let ran = heard.runs.get(PAYMENT).copied().unwrap_or(0);
     sim.pass(STRETCH_MS, &NODES, &mut heard).map_err(said)?;
