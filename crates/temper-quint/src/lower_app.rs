@@ -3233,6 +3233,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             Some(("AppPendingWork", None)) => Ok(AppPart::PendingWork),
             Some(("AppVaultKeys", None)) => Ok(AppPart::VaultKeys),
             Some(("AppStatus", None)) => Ok(AppPart::Status),
+            Some(("AppCommits", None)) => Ok(AppPart::Commits),
             _ => self.not_literal(index, part.span, "ReadsOfApp"),
         }
     }

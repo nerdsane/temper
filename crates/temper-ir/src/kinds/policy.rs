@@ -116,6 +116,8 @@ pub enum AppPart {
     VaultKeys,
     /// What its status says (S-CLUSTER-07): the latest deploy every node holding its actors has adopted.
     Status,
+    /// A range of an actor's commits, each as stored with its previous hash (S-LOG-07).
+    Commits,
 }
 
 /// A change to an app, each a journaled move of its control actor, which the library names and no bundle declares
@@ -150,6 +152,7 @@ impl AppPart {
             Self::PendingWork => "pending_work",
             Self::VaultKeys => "vault_keys",
             Self::Status => "status",
+            Self::Commits => "commits",
         })
     }
 }

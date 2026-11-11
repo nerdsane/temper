@@ -3473,7 +3473,7 @@ impl Canonical for CalendarPart {
 }
 
 impl Tag for AppPart {
-    //@ open spec fn tag_of(self) -> u8 { match self { AppPart::Grants => 0u8, AppPart::EventStream => 1u8, AppPart::PendingWork => 2u8, AppPart::VaultKeys => 3u8, AppPart::Status => 4u8 } }
+    //@ open spec fn tag_of(self) -> u8 { match self { AppPart::Grants => 0u8, AppPart::EventStream => 1u8, AppPart::PendingWork => 2u8, AppPart::VaultKeys => 3u8, AppPart::Status => 4u8, AppPart::Commits => 5u8 } }
 
     fn tag(self) -> u8 {
         match self {
@@ -3482,6 +3482,7 @@ impl Tag for AppPart {
             Self::PendingWork => 2,
             Self::VaultKeys => 3,
             Self::Status => 4,
+            Self::Commits => 5,
         }
     }
 }
@@ -3494,6 +3495,7 @@ impl FromTag for AppPart {
             Self::PendingWork,
             Self::VaultKeys,
             Self::Status,
+            Self::Commits,
         ];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }

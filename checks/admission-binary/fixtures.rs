@@ -60,7 +60,7 @@ const LIBRARY_RELEASES: [(u64, &str); 9] = [
     (6, "2c9071b6a8c579d5dbf20ee9a407dbd38daf11014731c00601595598a11a1a9c"),
     (7, "4aadc7d8aca5558999ec5bb8e631bd08c19572ce968657099101292683aa2f03"),
     (8, "9618a1068d13111a127d24aae5e084f40009150bea024948ba008b6398ab5368"),
-    (9, "848f267e8304c649261504a6a03fa829f1f23eb1f04c3c9ad8f4fa1593c7f6ae"),
+    (9, "b7818654a539214e7ab40f1e61b5160b922a9cda32f46a10c75ee5032d70d4cb"),
 ];
 
 /// An app the one loader takes, before the real generator writes its marked part.

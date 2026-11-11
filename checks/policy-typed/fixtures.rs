@@ -52,16 +52,17 @@ const PARTNER: &str = "partner";
 const PARTNER_ID: &str = "partner-app";
 const OWNED: &str = "NoteOwned";
 /// What the library names of what the kernel keeps for an app.
-const PARTS: [AppPart; 5] = [
+const PARTS: [AppPart; 6] = [
     AppPart::Grants,
     AppPart::EventStream,
     AppPart::PendingWork,
     AppPart::VaultKeys,
     AppPart::Status,
+    AppPart::Commits,
 ];
 /// What the library names of what the kernel keeps for an app that the whole-form fixture names no statement on, each by
 /// the word a spec writes it with: a statement on each is written into its policy, as on each change.
-const WRITTEN_PARTS: [(&str, AppPart); 1] = [("AppStatus", AppPart::Status)];
+const WRITTEN_PARTS: [(&str, AppPart); 2] = [("AppStatus", AppPart::Status), ("AppCommits", AppPart::Commits)];
 /// What the library names of the changes to an app, each by the word a spec writes it with.
 const CHANGES: [(&str, AppChange); 12] = [
     ("AppPropose", AppChange::Propose),

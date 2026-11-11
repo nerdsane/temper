@@ -354,7 +354,7 @@ module temper {
     | AppOwners
   type ReadsDecl = AllFields | OnlyFields(List[str])
   /// What the kernel keeps for an app. A statement may name these, and no bundle declares them.
-  type AppPart = AppGrants | AppEventStream | AppPendingWork | AppVaultKeys | AppStatus
+  type AppPart = AppGrants | AppEventStream | AppPendingWork | AppVaultKeys | AppStatus | AppCommits
   /// A change to an app, each a journaled move of its control actor. A statement may name these, and no bundle declares them.
   type AppChange =
     | AppPropose

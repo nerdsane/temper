@@ -192,6 +192,7 @@ const fn part_id(part: AppPart) -> &'static str {
         AppPart::PendingWork => "pending_work",
         AppPart::VaultKeys => "vault_keys",
         AppPart::Status => "status",
+        AppPart::Commits => "commits",
     }
 }
 
