@@ -107,22 +107,19 @@ F3 and F4 against the code (read, not run): on `main` neither has a path, since 
 
 ## Plant round 3's findings, closed (models-round4, 10 November)
 
-F1 to F4 are in the model now (README, "From the third plant round"): F1's ghost and `each_approver_answer_answers_the_ask_it_was_sent`, F2's `a_node_holding_its_lease_can_catch_up`, F3's widened rule and `no_ask_about_the_owners_goes_to_the_approver`, F4's rule `an_erased_person_answers_nothing` and `an_erased_person_makes_no_move`. Runs on workspace-temper-v2-10 through `run/ws-run` (a run slot), at the sources of `work/models-round4` da94b5b1e:
+F1 and F2 are in the model now (README, "From the third plant round"): F1's ghost and `each_approver_answer_answers_the_ask_it_was_sent`, F2's `a_node_holding_its_lease_can_catch_up`. F3 and F4, and round 4's `an_owner_may_always_answer_a_pending_ask`, are held for Sesh on `work/models-round4-grants-held` (the rule-11 review, `run/reviews/work-models-round4-5096a6bba.md`, found F3's and F4's guards narrow what the model reads). Runs on workspace-temper-v2-10 through `run/ws-run` (a run slot), at `work/models-round4` 192b83ac2:
 
-| Size | States | Before | Properties | Witnesses not reached |
-|---|---:|---:|---|---|
-| `default` | 23,795 | 31,637 | 24 hold | the four node witnesses, as before |
-| `two-versions` | 33,586 | 43,445 | 24 hold | the same four |
-| `lost-tail` | 200 | 200 | 24 hold | the same seven as before |
-| `adoption` | 1,622 | 1,622 | 24 hold | the same seven |
-| `lease` | 15,944 | 15,944 | 24 hold | the five door witnesses, as before |
-| `long` | 580,128 | 847,704 | 24 hold | the four node witnesses |
-| `default --set TAILS_LOST=1` | 47,590 | 63,274 | 24 hold | the four node witnesses |
-| `two-versions --set TAILS_LOST=1` | 67,172 | | 24 hold | the four node witnesses |
-| `lease --set ENTRIES=3 --set LEASES_LOST=2 --set TAILS_LOST=1` (the own plants' `control-lease-bounds-lifted`) | 1,747,198 | 1,747,198 | 24 hold | as before |
+| Size | States | Properties | Witnesses not reached |
+|---|---:|---|---|
+| `default` | 31,637 | 22 hold | the four node witnesses, as before |
+| `two-versions` | 43,445 | 22 hold | the same four |
+| `lost-tail` | 200 | 22 hold | the same seven as before |
+| `adoption` | 1,622 | 22 hold | the same seven |
+| `lease` | 15,944 | 22 hold | the five door witnesses, as before |
+| `long` | 847,704 | 22 hold | the four node witnesses |
+| `default --set TAILS_LOST=1` | 63,274 | 22 hold | the four node witnesses |
+| `two-versions --set TAILS_LOST=1` | 86,890 | 22 hold | the four node witnesses |
 
-F1's ghost adds no state. The door sizes have fewer: F3 keeps the approver's call off an ownership ask and F4 keeps an erased role holder from answering, and each removes the runs that did. `races`: 21 races, each as required, `an_erased_person_answers_nothing` breaking `an_erased_person_makes_no_move` at `long` and `an_ask_about_the_owners_goes_only_to_an_owner` still breaking `each_change_of_owners_was_a_current_owners`.
+The counts are those before: F1's ghost adds no state. `races`: 20 races, each as required.
 
-Plant round 3's thirteen plants, rerun by its own harness (`anyone-answers-a-role-ask` re-anchored onto F4's person branch, the same wrong change): each caught where it was, and its two misses now caught: `approver-called-about-an-ask-on-its-way` by `each_approver_answer_answers_the_ask_it_was_sent` (7) and `no_ask_about_the_owners_goes_to_the_approver` (3) at both TAILS_LOST=1 sizes, and `a-read-serves-the-nodes-own-copy` by `a_node_holding_its_lease_can_catch_up` (2) at `lost-tail`, `adoption` and `lease`. `the-barrier-asks-only-the-first-node` still holds at `lost-tail`, which has one node. This model's own 25 plants (`plants.py`, `a-lost-change-stays-in-the-doors-view` re-anchored past F1's ghost): each as the table above records, `the-approver-is-never-called` still not caught, rightly.
-
-Plant round 4 then added one more property, `an_owner_may_always_answer_a_pending_ask` (`RESULTS-round-4.md`). With it in, at `work/models-round4` 8abca00d7, 25 properties hold at every size above with the counts above, the same witnesses are unreached, and 21 races are as required. This model's own plants and plant round 3's, rerun there, come to the same results.
+Plant round 3's thirteen plants, rerun by its own harness: each caught where it was, and its two misses now caught: `approver-called-about-an-ask-on-its-way` by `each_approver_answer_answers_the_ask_it_was_sent` (7) at both TAILS_LOST=1 sizes, and `a-read-serves-the-nodes-own-copy` by `a_node_holding_its_lease_can_catch_up` (2) at `lost-tail`, `adoption` and `lease`. `the-barrier-asks-only-the-first-node` still holds at `lost-tail`, which has one node. This model's own 25 plants (`plants.py`, `a-lost-change-stays-in-the-doors-view` re-anchored past F1's ghost): each as the table above records, `the-approver-is-never-called` still not caught, rightly. Round 3's two readings that fail with no plant, F3 and F4, still fail here: the model allows both until Sesh decides the held change.
