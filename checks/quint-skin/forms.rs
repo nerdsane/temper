@@ -12,7 +12,7 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use temper_check::loader::{BundleFile, LoadRefusal, load};
+use temper_check::loader::{BundleFile, LoadRefusal, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
@@ -24,7 +24,7 @@ use temper_quint::Reason;
 use temper_quint::closed::{FORMS, OPERATORS};
 use temper_quint::types::{Nominal, Ty, show};
 use temper_quint_parser::ParseErrorKind;
-use temper_step::{ActorRecords, Move, Refusal, StepOutcome, TransitionTable, step};
+use temper_step::{ActorRecords, Move, Planned, Refusal, StepOutcome, TransitionTable, step};
 
 const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
@@ -305,6 +305,60 @@ fn the_operators(table: &TransitionTable, broken: &mut Vec<String>) -> BTreeSet<
     the_callers_and_causes(table, &worked, &mut answered, broken);
     what_quint_stands_in_for(table, &worked, &mut answered, broken);
     answered
+}
+
+/// `own_id` and `sender`, on `forms/sender.qnt` (S-IR-02, S-WORK-05, decisions 164 (s) and 191 (j)): a note's first move
+/// makes its entry under the note's own id, and a later move makes a second entry under an id made from it. The entry's
+/// first move, which that make caused, answers the record the kernel hands it as its sender, the note, whatever the note
+/// wrote; the same move with no message behind it is refused by its guard, and with no sender handed it can't run. The
+/// note, told so by a message, keeps who told it. Each comes out of the real step as worked out by hand here.
+fn the_own_id_and_sender(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
+    let read = fs::read_to_string(dir.join("forms/sender.qnt")).map_err(|why| why.to_string());
+    let written = read.and_then(|text| generate_marked_part(&text).map_err(|why| format!("{why:?}")));
+    let loaded = written.and_then(|text| load(&[file("sender.qnt", &text)], &CEILINGS).map_err(|why| format!("{why:?}")));
+    let table = match loaded {
+        Ok(admitted) => TransitionTable::new(admitted.ir),
+        Err(why) => {
+            broken.push(format!("own_id and sender: forms/sender.qnt does not load: {why}"));
+            return;
+        }
+    };
+    let id = |record: &str, of: &str| Value::Id { record: name(record), id: OpaqueId::new(of.to_string()) };
+    let on = |action: &str, record: &str, keys: &[(&str, Value)], cause: Cause| {
+        let mut one = a_move(&table, action, keys);
+        one.record = OpaqueId::new(record.to_string());
+        one.cause = cause;
+        one
+    };
+    let made = |planned: &Planned<Value>| match planned {
+        Planned::Make { to, input, .. } => Some((to.clone(), input.get(&name("note")).cloned())),
+        _ => None,
+    };
+    let added = match step(&table, &ActorRecords::new(), &on("add", "n1", &[], Cause::Request)) {
+        StepOutcome::Applied(done) => done,
+        StepOutcome::Refused(refused) => {
+            broken.push(format!("own_id: a note's first move is refused: {:?}", refused.refusal));
+            return;
+        }
+    };
+    let restated = match step(&table, added.next_records(), &on("restate", "n1", &[], Cause::Request)) {
+        StepOutcome::Applied(done) => done,
+        StepOutcome::Refused(refused) => {
+            broken.push(format!("own_id: a note's later move is refused: {:?}", refused.refusal));
+            return;
+        }
+    };
+    let first: Vec<_> = added.follow_ons().iter().map(made).collect();
+    let again: Vec<_> = restated.follow_ons().iter().map(made).collect();
+    let by_hand = (
+        vec![Some((id("Entry", "n1"), Some(text("first"))))],
+        vec![Some((id("Entry", "n1-again"), Some(text("again"))))],
+    );
+    if (first.clone(), again.clone()) == by_hand {
+        answered.insert("own_id");
+    } else {
+        broken.push(format!("own_id: the first move planned {first:?} and the later one {again:?}, and by hand they are {by_hand:?}"));
+    }
 }
 
 /// `is_person` and its like, each true of its own kind alone, `by_request` of its own cause, and an agent's kind.
@@ -596,6 +650,7 @@ fn main() -> ExitCode {
             if settled.is_some_and(|action| format!("{action:?}").contains("CronNext { timer: Name(\"nightly\")")) {
                 answered.insert("cron_next");
             }
+            the_own_id_and_sender(dir, &mut answered, &mut broken);
             println!("quint-forms: not yet: cron_next's answer through the step, which waits on S-WORK-10's cron function");
             for operator in OPERATORS.iter().chain(FORMS.iter()).filter(|operator| !answered.contains(*operator)) {
                 broken.push(format!("the closed operator {operator} has no answer worked out by hand that holds"));
