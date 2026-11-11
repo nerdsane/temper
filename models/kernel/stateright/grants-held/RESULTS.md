@@ -1,10 +1,10 @@
 # Results of grants-held
 
-Every run below ran on workspace-temper-v2-7 through `ws-run`, on 11 November 2026 between 5:29 and 5:31 pm New York (from the commit's time and the log's, by `TZ=America/New_York`),
-at commit `3fe1a8262` on `work/owners-spec-models` (this model as committed, with only `README.md` and this file changed
+Every run below ran on workspace-temper-v2-7 through `ws-run`, on 11 November 2026 between 6:29 and 6:31 pm New York (from the log's times, by `TZ=America/New_York`),
+at commit `e0b5acc9a` on `work/owners-spec-models` (this model as committed, with only `README.md` and this file changed
 since), with an address-space cap (`ulimit -v 12000000`) on a machine other work was sharing, so the seconds are only a guide.
 Every search ran to its end; none stopped. `checks/models-of-the-rest/results.txt`'s rows for this model were taken from the
-same commit's runs at 5:34 pm, with `SM_LOG` as check 79 sets it.
+same runs, with `SM_LOG` as check 79 sets it.
 
 This is the model after decisions 191 (l), (p) and (q) took owners out (README). The results of the model before them, and of
 its plant rounds, are in this file's history at `038dc53fe` and in `RESULTS-round-3.md` and `RESULTS-round-4.md`.
@@ -16,12 +16,12 @@ Four threads each. `long` is `default` with four entries after the install.
 | Arguments | States | Generated | Depth | Seconds | Properties | Witnesses not reached |
 |---|---:|---:|---:|---:|---|---|
 | `--size=default` | 101,995 | 141,071 | 10 | 1.9 | 24 hold, 0 fail | `the_maker_deploys_the_first_bundle`, `a_member_deploys_where_the_policy_lets_anyone`, `a_caller_the_policy_permits_answers_a_widening`, `an_agent_answers_where_the_policy_lets_it`, `a_node_decides_under_a_grant_it_has_adopted`, `a_change_is_answered_with_a_node_behind_it_lost`, `a_change_is_answered`, `a_lease_comes_back` |
-| `--size=two-versions` | 132,491 | 185,600 | 10 | 2.5 | 24 hold, 0 fail | `the_maker_deploys_the_first_bundle`, `a_node_decides_under_a_grant_it_has_adopted`, `a_change_is_answered_with_a_node_behind_it_lost`, `a_change_is_answered`, `a_lease_comes_back` |
-| `--size=install` | 23,239 | 38,289 | 10 | 0.1 | 24 hold, 0 fail | `a_node_decides_under_a_grant_it_has_adopted`, `a_change_is_answered_with_a_node_behind_it_lost`, `a_change_is_answered`, `a_lease_comes_back` |
+| `--size=two-versions` | 130,095 | 182,744 | 10 | 2.3 | 24 hold, 0 fail | `the_maker_deploys_the_first_bundle`, `a_node_decides_under_a_grant_it_has_adopted`, `a_change_is_answered_with_a_node_behind_it_lost`, `a_change_is_answered`, `a_lease_comes_back` |
+| `--size=install` | 21,359 | 35,949 | 10 | 0.1 | 24 hold, 0 fail | `a_node_decides_under_a_grant_it_has_adopted`, `a_change_is_answered_with_a_node_behind_it_lost`, `a_change_is_answered`, `a_lease_comes_back` |
 | `--size=lost-tail` | 200 | 512 | 15 | 0.0 | 24 hold, 0 fail | `the_maker_deploys_the_first_bundle`, `the_role_the_app_calls_owner_passes_to_another`, `a_role_holder_is_erased`, `the_platform_gives_a_role`, `a_member_deploys_where_the_policy_lets_anyone`, `the_approver_gives_a_role`, `a_caller_the_policy_permits_answers_a_widening`, `an_agent_answers_where_the_policy_lets_it`, `the_platform_gives_owner_again_once_no_one_holds_it`, `a_change_is_answered_with_a_node_behind_it_lost`, `a_lease_comes_back` |
 | `--size=adoption` | 1,622 | 6,227 | 19 | 0.1 | 24 hold, 0 fail | `the_maker_deploys_the_first_bundle`, `the_role_the_app_calls_owner_passes_to_another`, `a_role_holder_is_erased`, `the_platform_gives_a_role`, `a_member_deploys_where_the_policy_lets_anyone`, `the_approver_gives_a_role`, `a_caller_the_policy_permits_answers_a_widening`, `an_agent_answers_where_the_policy_lets_it`, `the_platform_gives_owner_again_once_no_one_holds_it`, `a_change_is_answered_with_a_node_behind_it_lost`, `a_lease_comes_back` |
-| `--size=lease` | 15,944 | 71,607 | 23 | 0.3 | 24 hold, 0 fail | `the_maker_deploys_the_first_bundle`, `the_role_the_app_calls_owner_passes_to_another`, `a_role_holder_is_erased`, `the_platform_gives_a_role`, `a_member_deploys_where_the_policy_lets_anyone`, `the_approver_gives_a_role`, `a_caller_the_policy_permits_answers_a_widening`, `an_agent_answers_where_the_policy_lets_it`, `the_platform_gives_owner_again_once_no_one_holds_it` |
-| `--size=long` | 3,816,007 | 5,897,066 | 13 | 91.9 | 24 hold, 0 fail | `the_maker_deploys_the_first_bundle`, `a_member_deploys_where_the_policy_lets_anyone`, `a_caller_the_policy_permits_answers_a_widening`, `an_agent_answers_where_the_policy_lets_it`, `a_node_decides_under_a_grant_it_has_adopted`, `a_change_is_answered_with_a_node_behind_it_lost`, `a_change_is_answered`, `a_lease_comes_back` |
+| `--size=lease` | 15,944 | 71,607 | 26 | 0.3 | 24 hold, 0 fail | `the_maker_deploys_the_first_bundle`, `the_role_the_app_calls_owner_passes_to_another`, `a_role_holder_is_erased`, `the_platform_gives_a_role`, `a_member_deploys_where_the_policy_lets_anyone`, `the_approver_gives_a_role`, `a_caller_the_policy_permits_answers_a_widening`, `an_agent_answers_where_the_policy_lets_it`, `the_platform_gives_owner_again_once_no_one_holds_it` |
+| `--size=long` | 3,816,007 | 5,897,066 | 13 | 82.7 | 24 hold, 0 fail | `the_maker_deploys_the_first_bundle`, `a_member_deploys_where_the_policy_lets_anyone`, `a_caller_the_policy_permits_answers_a_widening`, `an_agent_answers_where_the_policy_lets_it`, `a_node_decides_under_a_grant_it_has_adopted`, `a_change_is_answered_with_a_node_behind_it_lost`, `a_change_is_answered`, `a_lease_comes_back` |
 
 Every witness is reached at some size. Each is unreached only where its size has nothing to reach: `default` and `long`
 serve one version, so no member deploys, no widening is answered and no agent answers; only `install` starts with no bundle;
@@ -37,16 +37,16 @@ the sizes with no nodes answer nothing; and the node sizes make only plain chang
 | Rule | Size | What fails | Steps | States searched |
 |---|---|---|---:|---:|
 | `the_door_asks_the_served_policy` | `default` | `each_change_was_permitted_by_the_policy_it_was_decided_under` | 2 | 667 |
-| `no_kernel_rule_keys_on_a_role_called_owner` | `two-versions` | `each_change_was_permitted_by_the_policy_it_was_decided_under` | 4 | 10,944 |
-| `an_apps_forbid_overrides_the_built_ins` | `two-versions` | `each_change_was_permitted_by_the_policy_it_was_decided_under` | 6 | 96,194 |
-| `only_a_person_or_their_agent_deploys` | `two-versions` | `only_a_person_or_their_agent_deployed` | 4 | 10,886 |
-| `the_maker_brings_the_first_bundle` | `install` | `the_first_bundle_was_its_makers` | 2 | 86 |
-| `a_grant_names_a_declared_role` | `install` | `no_grant_came_before_a_bundle_declared_it` | 2 | 127 |
+| `no_kernel_rule_keys_on_a_role_called_owner` | `two-versions` | `each_change_was_permitted_by_the_policy_it_was_decided_under` | 4 | 10,838 |
+| `a_forbid_overrides_a_permit` | `two-versions` | `each_change_was_permitted_by_the_policy_it_was_decided_under` | 6 | 94,156 |
+| `only_a_person_or_their_agent_deploys` | `two-versions` | `only_a_person_or_their_agent_deployed` | 4 | 10,776 |
+| `the_maker_brings_the_first_bundle` | `install` | `the_first_bundle_was_its_makers` | 2 | 80 |
+| `a_grant_names_a_declared_role` | `install` | `no_grant_came_before_a_bundle_declared_it` | 5 | 6,897 |
 | `no_one_answers_their_own_ask` | `default` | `no_one_answered_their_own_ask` | 4 | 22,152 |
-| `an_erased_person_makes_no_move` | `two-versions` | `no_erased_person_moved` | 4 | 27,269 |
-| `the_approver_answers_only_through_its_call` | `two-versions` | `the_approver_answered_only_through_its_call` | 6 | 98,821 |
-| `a_link_never_counts_toward_an_approval` | `two-versions` | `no_link_answered` | 6 | 98,822 |
-| `an_approval_is_bound_to_its_content` | `two-versions` | `each_approval_took_effect_on_what_it_was_shown` | 4 | 31,007 |
+| `an_erased_person_makes_no_move` | `two-versions` | `no_erased_person_moved` | 4 | 26,515 |
+| `the_approver_answers_only_through_its_call` | `two-versions` | `the_approver_answered_only_through_its_call` | 6 | 96,680 |
+| `a_link_never_counts_toward_an_approval` | `two-versions` | `no_link_answered` | 6 | 96,681 |
+| `an_approval_is_bound_to_its_content` | `two-versions` | `each_approval_took_effect_on_what_it_was_shown` | 4 | 30,168 |
 | `a_callers_approval_is_one_the_policy_permits` | `default` | `each_callers_approval_was_one_the_policy_permits` | 4 | 22,903 |
 | `nothing_the_approver_answers_reaches_it` | `default` | `no_approver_answer_reached_the_approver` | 5 | 57,590 |
 | `the_approver_answers_no_ask_of_its_own` | `default` | `the_approver_answered_no_ask_of_its_own` | 5 | 71,917 |

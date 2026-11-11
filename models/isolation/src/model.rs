@@ -406,8 +406,9 @@ impl Isolation {
             Op::Create { .. } | Op::Update { .. } | Op::Arm { .. } | Op::Send { .. } => {
                 level >= Some(Level::Writer) || !self.has(Rule::WritesNeedAGrant)
             }
-            // The library's built-in statements let the platform give and take any role, as UniKon's control plane
-            // gives the changing role at an install and again once no one holds it (S-POLICY-09).
+            // These apps' own statements let the platform give and take any role, as UniKon's control plane calls to
+            // give the changing role at an install and again once no one holds it. The library's built-ins give the
+            // platform no grant (S-POLICY-09).
             Op::Grant { .. } | Op::Revoke { .. } => who == Who::Platform || level >= Some(change_needs),
             Op::Deploy { .. } => level >= Some(change_needs),
             Op::Delete => who == Who::Platform || level >= Some(change_needs),

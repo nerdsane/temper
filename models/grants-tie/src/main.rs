@@ -654,15 +654,15 @@ fn main() -> ExitCode {
     // Walks that never got there would agree with anything. The seeds are fixed, so the walks reach the same on each run, and
     // each floor is about half of what they reached when this was written.
     let floors = [
-        (refused, 0),
-        (roles_given, 0),
-        (roles_taken, 0),
-        (owner_passed_on, 0),
-        (platform_gave, 0),
-        (refused_by_the_version, 0),
-        (lost, 0),
-        (older_heard, 0),
-        (decided_under, 0),
+        (refused, 3_500),
+        (roles_given, 6_000),
+        (roles_taken, 2_400),
+        (owner_passed_on, 1_300),
+        (platform_gave, 2_200),
+        (refused_by_the_version, 2_700),
+        (lost, 150),
+        (older_heard, 130),
+        (decided_under, 6_000),
     ];
     if floors.iter().any(|(reached, floor)| reached < floor) {
         println!("grants-tie: {said} say too little");

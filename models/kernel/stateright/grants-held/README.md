@@ -19,9 +19,10 @@ ownership grant, no last owner and no platform recording one. In their place:
   name; `Owner` is the name UniKon's apps use.
 - **Versions, each with its own statements.**
   - Content 0 is no bundle.
-  - Content 1 is as UniKon's ports say it: the role owner may make every change.
+  - Content 1 is as UniKon's ports say it: the role owner may make every change, and the platform, as UniKon's control
+    plane calls, may give and take roles.
   - Content 2 says much: the role editor may make every change, anyone may deploy, and anyone may answer an approval it
-    may make. The role owner may do nothing, and a forbid keeps the platform from taking the editor role.
+    may make. The role owner and the platform may do nothing, and a forbid keeps anyone from taking the editor role.
   - So the door is searched under a sheet that permits little and one that permits too much, and the kernel's own rules
     must hold under both.
   - `permitted` (model.rs) reads the statements, one to an arm, beside `fold`, and the door and most properties share it.
@@ -29,10 +30,13 @@ ownership grant, no last owner and no platform recording one. In their place:
     `the_door_reads_the_sheet_as_written` holds `permitted` to it at every point of the log, for every caller and change,
     reading roles and erasure from the log by `read_back` rather than `fold`. A mistake in `permitted`, such as erasure
     dropped from `Authority::holds`, fails there.
-- **The library's built-in statements** name no app role (A2). The platform may give and take any role, and an app's forbid
-  overrides that.
+- **The library's built-in statements** name no app role (A2). SPEC's (109aca8 on) permit the platform to delete an app, hold
+  it, read its status and write its vault keys, none of which is a change here, so here they permit nothing. Whether they
+  should also let the platform give and take any grant is held for Sesh (run/held-for-sesh.md). Until he says, the
+  platform gives roles only where a version's own statements let it, as content 1's do.
 - **An install, as UniKon does it.** The log starts with the maker deploying the first bundle and the platform giving the maker
-  the role owner (`INSTALL`). That is the grant route the lead recommends to Sesh (the draft's section 7). The `install` size
+  the role owner (`INSTALL`), which content 1's own statements permit. That is the grant route the lead recommends to Sesh
+  (the draft's section 7). The `install` size
   starts with no bundle instead, so the first bundle and the declared-role rule are searched.
 - **What the kernel keeps, whatever a statement says:**
   - only a person, or an agent acting for one, deploys (S-EVOLVE-01, decision 191 (k) #6);
@@ -64,9 +68,9 @@ The three node sizes reach exactly the states they did before: 200, 1,622 and 15
 
 | Before (rule or property) | Now |
 |---|---|
-| `only_an_owner_changes_the_owners`, `a_role_is_given_only_by_who_may_give_it`; `each_change_of_owners_was_a_current_owners`, `no_one_gave_what_they_may_not_give`, and G-3 to G-5's `each_deploy_was_an_owners`, `each_link_change_was_an_owners`, `each_role_taken_was_an_owners` | `the_door_asks_the_served_policy`, `an_apps_forbid_overrides_the_built_ins`; `each_change_was_permitted_by_the_policy_it_was_decided_under` |
+| `only_an_owner_changes_the_owners`, `a_role_is_given_only_by_who_may_give_it`; `each_change_of_owners_was_a_current_owners`, `no_one_gave_what_they_may_not_give`, and G-3 to G-5's `each_deploy_was_an_owners`, `each_link_change_was_an_owners`, `each_role_taken_was_an_owners` | `the_door_asks_the_served_policy`, `a_forbid_overrides_a_permit`; `each_change_was_permitted_by_the_policy_it_was_decided_under` |
 | `no_kernel_rule_keys_on_a_role_called_owner` (a role called owner gave no owner's powers) | the same name: a role called owner gives only what the version's statements give it, searched at `two-versions`, where content 2 gives it nothing |
-| `the_last_owner_is_never_taken`, `only_the_platform_records_a_new_owner_after_the_last_is_erased`, `the_platform_records_an_owner_only_then`; G-2's two properties; `a_live_app_has_an_owner_unless_its_last_was_erased` | gone with owners. The platform gives any role at any time by the built-ins (witness `the_platform_gives_a_role`) |
+| `the_last_owner_is_never_taken`, `only_the_platform_records_a_new_owner_after_the_last_is_erased`, `the_platform_records_an_owner_only_then`; G-2's two properties; `a_live_app_has_an_owner_unless_its_last_was_erased` | gone with owners. The platform gives a role where the version's statements let it, as content 1's do (witnesses `the_platform_gives_a_role`, `the_platform_gives_owner_again_once_no_one_holds_it`) |
 | `a_widening_waits_for_an_owner_or_the_approver`; `each_approval_of_a_widening_was_an_owners_or_the_approvers` | `a_callers_approval_is_one_the_policy_permits`; `each_callers_approval_was_one_the_policy_permits` |
 | `an_agent_never_approves`, `a_follow_on_never_approves`; `each_approval_was_a_persons_or_the_approvers` | gone with P1: who approves is the policy's (decision 191 (q)). `no_link_answered` and `the_approver_answered_no_ask_of_its_own` keep what of it the kernel keeps, and `no_one_answers_their_own_ask` is new |
 | `an_ask_about_the_owners_goes_only_to_an_owner` | `nothing_the_approver_answers_reaches_it`, `the_approver_answers_only_through_its_call`; `no_approver_answer_reached_the_approver`, `the_approver_answered_only_through_its_call` |
@@ -87,9 +91,11 @@ own, by an agent that didn't write it.
 
 ## How the code is tied
 
-Not yet. `models/grants-tie` walks `../grants`'s source, not this one's, against `is_owner` and `owners_in` in
-`crates/temper-kernel/src/control.rs`. When kernel-owners' step 3 lands (the control actor asks its door, owners gone), the tie
-walks the door instead. That change rides with step 3.
+`models/grants-tie` compiles this model's own source and walks it against the control actor of owners-out's step 3b, whose
+give and take ask the door of the version the pointer names (`may_change`, `crates/temper-kernel/src/control.rs`). The app
+serves content 1 from the start, as `INSTALL` has it. It holds the code to `the_door_asks_the_served_policy` and
+`a_node_keeps_the_newest_it_heard` (`checks/models-of-the-rest/walks.txt`). Its README says what it reaches and what it
+doesn't.
 
 ## Runs
 
