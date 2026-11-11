@@ -28,6 +28,7 @@ use temperd_storage::names::{Listed, Listing};
 use tokio::runtime::Handle;
 
 use crate::{Event, Failure, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
+use temperd_execution::FailureKind;
 
 /// How long one ask waits, its goes again included, and how long past that its caller waits to hear so: the budget its
 /// send goes with, defined beside that send in `temperd_messaging::retry`, so there is one of each.
@@ -133,6 +134,36 @@ pub struct Confirmed {
     pub epoch: u64,
 }
 
+/// What a failure of a start or of its store came to, as a node's program may read it: the store's own kind, and what
+/// it said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartFailed {
+    pub kind: FailedAs,
+    pub said: String,
+}
+
+/// Which kind of failure it was: a stored file that does not read as one, a disk that refused, or anything else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailedAs {
+    FileUnreadable,
+    DiskRefused,
+    Other,
+}
+
+impl StartFailed {
+    fn of(failure: &Failure) -> Self {
+        let kind = match failure.kind {
+            FailureKind::FileUnreadable => FailedAs::FileUnreadable,
+            FailureKind::DiskRefused => FailedAs::DiskRefused,
+            FailureKind::Other => FailedAs::Other,
+        };
+        Self {
+            kind,
+            said: failure.said.clone(),
+        }
+    }
+}
+
 /// How one start of an actor on this node ended, as a node's program hears it: what its activation hook said, or why
 /// there is no instance, or that the store gave up on it under that epoch.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,13 +171,23 @@ pub enum StartHeard {
     Ended {
         actor: String,
         epoch: u64,
-        ended: Result<Vec<u8>, Failure>,
+        ended: Result<Vec<u8>, StartFailed>,
     },
     StoreFailed {
         actor: String,
         epoch: u64,
-        reason: Failure,
+        reason: StartFailed,
     },
+}
+
+/// How this node holds one actor it has a place for, as its program may read it of the runtime's view: the epoch of
+/// its activation here if it has one, whether that activation serves, and whether its activation hook is running.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActorHeld {
+    pub actor: String,
+    pub epoch: Option<u64>,
+    pub serving: bool,
+    pub in_its_hook: bool,
 }
 
 impl StartHeard {
@@ -266,7 +307,7 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling, s
                 tell_start(StartHeard::StoreFailed {
                     actor,
                     epoch,
-                    reason,
+                    reason: StartFailed::of(&reason),
                 });
             }
             Event::StartEnded {
@@ -280,7 +321,7 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling, s
                 tell_start(StartHeard::Ended {
                     actor,
                     epoch,
-                    ended,
+                    ended: ended.map_err(|failure| StartFailed::of(&failure)),
                 });
             }
             Event::LeaseReady
@@ -415,6 +456,20 @@ impl<A: Actor> Node<A> {
             with_files.insert(actor.to_owned());
         }
         Some(any)
+    }
+
+    /// How this node holds each actor its runtime has a place for now, as the runtime's views say.
+    #[must_use]
+    pub fn actors_held(&self) -> Vec<ActorHeld> {
+        self.views()
+            .into_iter()
+            .map(|(actor, view)| ActorHeld {
+                actor,
+                epoch: view.epoch(),
+                serving: view.serving(),
+                in_its_hook: view.in_its_hook(),
+            })
+            .collect()
     }
 
     /// Tells `hear` how each start of an actor on this node ends from now on, on the thread that hears the runtime's

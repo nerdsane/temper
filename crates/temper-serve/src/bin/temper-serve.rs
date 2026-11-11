@@ -30,8 +30,8 @@ use temper_host::grants::{GrantsAsk, NodeGrants};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
 use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartWork, Starting};
-use temper_host::status::{placed_on, served_on_board, start_ended};
-use temper_host::{BundleStore, Given, Hosted, store_said};
+use temper_host::status::{placed, served_on_board, start_ended};
+use temper_host::{BundleStore, Given, Hosted};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
@@ -52,11 +52,12 @@ use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine};
 use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::{HeldBundle, NodeBundles};
-use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport};
+use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport, StoreSaid};
 use temper_kernel::status::{AppServed, Durability, KernelCommit, NodeReport};
 use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
-    Asked, Confirmed, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, StartHeard, file_under, run_here,
+    Asked, Confirmed, FailedAs, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, StartHeard, file_under,
+    run_here,
 };
 use temperd_s3::PlainSettings;
 
@@ -537,6 +538,15 @@ impl StatusHearing {
     }
 }
 
+/// What the kernel hears of a failure the runtime's node part names the kind of.
+const fn said_by(kind: FailedAs) -> StoreSaid {
+    match kind {
+        FailedAs::FileUnreadable => StoreSaid::FileUnreadable,
+        FailedAs::DiskRefused => StoreSaid::DiskRefused,
+        FailedAs::Other => StoreSaid::Other,
+    }
+}
+
 /// The node, the API and what its answers are made with: everything a connection needs.
 struct Shell {
     api: Api,
@@ -715,7 +725,13 @@ impl ShellsNode for Shell {
     }
     fn reports(&self) -> Option<Vec<NodeReport>> {
         let commit = self.kernel_commit.clone()?;
-        let placed = placed_on(&self.node);
+        // The runtime gives a node's program no earliest timer of an actor, so none is said (docs/NOT-WIRED.md).
+        let placed = self
+            .node
+            .actors_held()
+            .into_iter()
+            .map(|held| placed(held.actor, held.epoch, (held.serving, held.in_its_hook), None))
+            .collect();
         let actors = self.starts.lock().unwrap_or_else(PoisonError::into_inner).actor_reports(placed);
         // One node knows only itself: the node transport carries no status between nodes yet (docs/NOT-WIRED.md).
         Some(vec![NodeReport {
@@ -1025,12 +1041,12 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             StartHeard::Ended { actor, epoch, ended } => {
                 let ended = ended
                     .as_deref()
-                    .map_err(|failure| (store_said(Some(failure.kind)), failure.said.as_str()));
+                    .map_err(|failure| (said_by(failure.kind), failure.said.as_str()));
                 start_ended(&mut starts, (&actor, epoch), ended);
                 actor
             }
             StartHeard::StoreFailed { actor, epoch, reason } => {
-                starts.store_failed(&actor, epoch, store_said(Some(reason.kind)));
+                starts.store_failed(&actor, epoch, said_by(reason.kind));
                 actor
             }
         };
