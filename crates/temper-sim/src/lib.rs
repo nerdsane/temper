@@ -57,6 +57,7 @@ use temper_ir::limits::{DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::control::position_on_board;
 use temper_kernel::history::{HistoryOutcome, history_outcome};
+use temper_kernel::asks::Asks;
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal, read_outcome, write_outcome};
 use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformRequest};
@@ -838,11 +839,15 @@ impl Event {
         )
     }
 
-    /// What a caller hears of this call if it was a write (S-COMMIT-02).
+    /// What a caller hears of this call if it was a write (S-COMMIT-02), the write asking what its bytes ask (DST
+    /// findings 185: a keyed write that never ran is unknown).
     #[must_use]
     pub fn write_outcome(&self) -> Option<WriteOutcome> {
         let (actor, ended) = self.call_ended()?;
-        Some(write_outcome(actor, ended))
+        let (Self::Answered { body, .. } | Self::NotAnswered { body, .. }) = self else {
+            return None;
+        };
+        Some(write_outcome(actor, Asks::of(body), ended))
     }
     /// What a caller hears of this call if it was a read (S-COMMIT-02).
     #[must_use]

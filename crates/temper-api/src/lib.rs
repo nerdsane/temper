@@ -65,6 +65,7 @@ use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::history::{
     HistoryCursor, HistoryOutcome, HistoryPage, HistoryRequest, history_outcome, refused_page_told,
 };
+use temper_kernel::asks::Asks;
 use temper_kernel::outcome::{
     CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, chain_head_named, heard_refusal, read_outcome,
     write_outcome,
@@ -3165,7 +3166,8 @@ impl Api {
     fn heard_move(ended: CallEnded<'_>, actor: &str, served: &MoveServed) -> Turn {
         let bundle = served.bundle.as_str();
         done(under_bundle(
-            match write_outcome(actor, ended) {
+            // Every move through the API carries its caller's key (S-COMMIT-03), so one that never ran is unknown.
+            match write_outcome(actor, Asks::UnderItsKey, ended) {
                 WriteOutcome::Committed { receipt } => {
                     let replayed = ended.reply().and_then(|bytes| MoveReply::from_bytes(bytes).ok());
                     let mark = if matches!(replayed, Some(MoveReply::Replayed { .. })) {

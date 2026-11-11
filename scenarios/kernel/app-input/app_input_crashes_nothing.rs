@@ -27,6 +27,7 @@ use temper_check::loader_checks::Ceilings;
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, RECURSION};
 use temper_ir::values::Value;
 use temper_kernel::commit::{CommitKey, CommitRecord, KernelMove, MoveReply, MoveRequest};
+use temper_kernel::asks::Asks;
 use temper_kernel::outcome::{CallEnded, ReadRequest, read_outcome, write_outcome};
 use temper_kernel::platform::{PlatformReply, PlatformRequest};
 use temper_sim::{Event, Failure, NodeView, Request, Schedule, Sim};
@@ -248,7 +249,7 @@ fn every_reader_takes(bytes: &[u8]) {
     drop(MoveReply::from_bytes(bytes));
     drop(PlatformRequest::from_bytes(bytes));
     drop(PlatformReply::from_bytes(bytes));
-    write_outcome(TARGET, CallEnded::Replied(bytes));
+    write_outcome(TARGET, Asks::of(bytes), CallEnded::Replied(bytes));
     read_outcome(TARGET, CallEnded::Replied(bytes));
 }
 
