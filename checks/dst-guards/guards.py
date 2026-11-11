@@ -20,8 +20,8 @@ pinned harness and its test crates):
 why. In `scenarios/` and `crates/temper-scenarios/src` it finds each call that ends a run's faults (`quiet`,
 `faults_end`, `end_seeded_faults`), each run made with none (`faults: vec![]`, `faults: Vec::new()`, `.faults.clear()`),
 each hand-kept or filtered list of fault kinds (`faults: vec![FaultKind::..]`, `faults.retain(..)`), and each wait the
-simulator runs with no fault drawn (`drive`, `pass`, `pass_where`, `pass_at_the_stores_pace`), counted by file,
-function and kind. The simulator's own default faults are `numbers`' to hold (`fn:default`).
+simulator runs with no fault drawn (`drive`; `pass`, `pass_where` and `pass_at_the_stores_pace` draw the seed's faults
+while a run's are on, C-1/C-2, so they are no fault-free phase of their own), counted by file, function and kind. The simulator's own default faults are `numbers`' to hold (`fn:default`).
 
 `numbers` (checks/46-dst-numbers-pinned, C-04): no fault weight, bound, retry count or floor of the simulator or a
 scenario changes unless a decision row says so. In `crates/temper-sim/src`, `crates/temper-scenarios/src` and
@@ -93,7 +93,7 @@ DST_FIELDS = {"rates", "steps", "faults"}
 # The functions of the simulator's lib.rs that say what a run is when a scenario says nothing: their bodies are pinned.
 RUN_DEFAULTS = {"default", "as_a_node_runs"}
 QUIET_CALLS = {"quiet": "quiet", "faults_end": "faults-end", "end_seeded_faults": "end-seeded-faults"}
-WAIT_CALLS = {"drive": "drive", "pass": "pass", "pass_where": "pass-where", "pass_at_the_stores_pace": "pass-at-pace"}
+WAIT_CALLS = {"drive": "drive"}
 
 
 def fail(message):
