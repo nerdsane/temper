@@ -89,8 +89,11 @@ pub use watch::{
 const DELAYED_MS: u64 = 200;
 /// What an app's control actor is called, under its prefix.
 const CONTROL_ACTOR: &str = "control";
-/// How far a skew puts one wall clock from the others, either way.
-pub const WIDEST_SKEW_MS: u64 = 4_000;
+/// How far a skew puts one wall clock from the others, either way: the skew the pinned runtime's lease rule states
+/// (`temperd_ownership::STATED_SKEW_MS`), read from it, not copied. It is the tighter of the two a node runs under: v2's own
+/// `ALLOWED_CLOCK_SKEW` (30 s, S-WORK-05) is wider, and a skew past the runtime's would break its lease rule, so a
+/// deployment's clocks must keep within this one (C-09: "a clock per node skewed within the stated skew").
+pub const WIDEST_SKEW_MS: u64 = temperd_ownership::STATED_SKEW_MS;
 /// A scripted drive that takes more steps than this has wedged.
 const DRIVE_STEPS: usize = 20_000;
 /// While a disk is full, a tick of time gets this many steps. The runtime tries a commit the disk refuses again at
