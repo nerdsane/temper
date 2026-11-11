@@ -325,6 +325,8 @@ pub(crate) fn history_page(
             fields,
         });
     }
+    // A page's cursor is where it left off, which the next page goes on from.
+    let next = next.or_else(|| moves.last().map(|one| HistoryCursor { after: one.position }));
     let reach = asked.after.is_none().then_some(match oldest {
         Some((position, time)) => HistoryReach {
             since: time,

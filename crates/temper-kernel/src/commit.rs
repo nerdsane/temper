@@ -3335,10 +3335,11 @@ impl MoveMachine {
         let Some(stored) = log.stored(&asked.record, &asked.id) else {
             return Ok(WhoHolds::answer_to_bytes(None)?);
         };
-        let Minted::Read(read) = AuthorizedRead::mint(stored, &asked.principal, at, self.door.as_ref()) else {
+        let fields = stored.fields.clone();
+        let Minted::Read(_) = AuthorizedRead::mint(stored, &asked.principal, at, self.door.as_ref()) else {
             return Ok(WhoHolds::answer_to_bytes(None)?);
         };
-        let holds = keys.iter().any(|key| asked.holds_it(key, read.fields()));
+        let holds = keys.iter().any(|key| asked.holds_it(key, &fields));
         Ok(WhoHolds::answer_to_bytes(holds.then_some(&asked.id))?)
     }
 

@@ -3,8 +3,8 @@
 //!
 //! An id is opaque: `café 日本語`, `customer:one/two` and `a'b` stay valid, and so does one as long as an id may be, while an
 //! actor's name stays one segment of every key it has and its keys stay ones a bucket holds. Each is a record of its own over the production API, moved and read
-//! by what the caller wrote, and no two share an actor, one whose id reads like another's name least of all. What is no id is
-//! `what_is_no_id_is_no_outage`'s.
+//! by what the caller wrote, and no two share an actor, one whose id reads like another's name least of all. An id no
+//! record can have is absent for a read and a typed refusal for a first move.
 use super::groups::{
     GroupsWorld, get, its_actor, moved, order_with_a_line, ran, record_path, served, under_the_seeds_faults,
 };
@@ -43,6 +43,13 @@ fn script(world: &mut GroupsWorld, seed: u64) -> Result<(), Stop> {
         {
             return Err(format!("{id}'s actor is {actor}, which is no one segment of a key").into());
         }
+        if actor.len() > 200 {
+            return Err(format!(
+                "{id}'s actor's name is {} bytes, past what a file's name holds",
+                actor.len()
+            )
+            .into());
+        }
         if !actors.insert(actor.clone()) {
             return Err(format!("{id} shares the actor {actor} with another id").into());
         }
@@ -69,6 +76,15 @@ fn script(world: &mut GroupsWorld, seed: u64) -> Result<(), Stop> {
         if its_actor(&read)? != actor {
             return Err(format!("{line} reads from another actor: {}", shown(&read)).into());
         }
+    }
+
+    // An id with a control character, or empty, or past its bound, is no id: nothing is told it is there.
+    let no_ids = ["bell\u{7}".to_owned(), "n".repeat(THE_LONGEST + 1), String::new()];
+    for id in &no_ids {
+        let read = world.http_until_told(&get(&record_path(&app, "Order", id), &ann))?;
+        refused(&read, "no_such_record", "a read of what no record's id can be")?;
+        let first = moved(world, &app, ("Order", id, "open_order"), &ann, "{}")?;
+        refused(&first, "invalid_id", "a first move on what no record's id can be")?;
     }
 
     // Under the seed's faults, as ever.

@@ -5,7 +5,8 @@
 //! a caller makes one: the route's task claims the value from its registry actor and asks the record's actor to commit
 //! with the grant, and that actor reads the move's input by what its app declares both times. Two records under one
 //! value are one record and a typed conflict, what its schema refuses claims nothing, and under the seed's faults no two
-//! accounts ever hold one value.
+//! accounts ever hold one value. Once the faults are over, each sign-up asked again under its own key is told what it
+//! came to: one account holds each value, and the other hears that it is held.
 use super::world::{
     Claims, Issuer, SIGNS_PEOPLE, SampleNode, Stop, Work, World, actors_in, goes, move_path, name, none, number, ran,
     refused, refused_on_key, said, sample_bundle, shown, some, text,
@@ -102,13 +103,14 @@ fn script(world: &mut World<SampleNode>, seed: u64) -> Result<(), Stop> {
     }
 
     // What its schema refuses claims nothing, so its value is free for whoever comes next.
-    let wrong = sign_up(world, &app, "a4", &ann, r#"{"email":"three@example.com","nick":5}"#);
-    refused_on_key(
-        &world.http_until_told(&wrong)?,
-        "nick",
-        "WrongType",
-        "a bare value of another type",
-    )?;
+    for (nick, what) in [
+        (r#""bare""#, "a bare value for an option"),
+        ("5", "a bare value of another type"),
+    ] {
+        let body = format!(r#"{{"email":"three@example.com","nick":{nick}}}"#);
+        let wrong = sign_up(world, &app, "a4", &ann, &body);
+        refused_on_key(&world.http_until_told(&wrong)?, "nick", "WrongType", what)?;
+    }
     let elsewhere = world.post(
         &move_path(&app, "Elsewhere", "a4", "sign_up"),
         Some(&ann),
@@ -127,12 +129,15 @@ fn script(world: &mut World<SampleNode>, seed: u64) -> Result<(), Stop> {
 
     // Under the seed's faults, two accounts ask for each value, each twice under its own key. At most one holds it.
     let mut work = Vec::new();
+    let mut asked = Vec::new();
     for at in 0..WORK {
         let body = format!(r#"{{"email":"w{at}@example.com"}}"#);
         for who in ["left", "right"] {
-            let request = sign_up(world, &app, &format!("{who}{at}"), &ann, &body);
+            let id = format!("{who}{at}");
+            let request = sign_up(world, &app, &id, &ann, &body);
             work.push(Work::good(&request));
             work.push(Work::good(&request));
+            asked.push((at, id, request));
         }
     }
     world.under_faults(work)?;
@@ -141,6 +146,43 @@ fn script(world: &mut World<SampleNode>, seed: u64) -> Result<(), Stop> {
         let right = held_by(world, &actors, &format!("right{at}"))?;
         if left.is_some() && right.is_some() {
             return Err(format!("two accounts hold {left:?} and {right:?}").into());
+        }
+    }
+
+    // Once they are over, each sign-up is asked again under its own key until it is told: exactly one account holds
+    // each value, and the other was told it is held.
+    let mut holders: BTreeMap<u64, Vec<String>> = BTreeMap::new();
+    for (at, id, request) in &asked {
+        let value = format!("w{at}@example.com");
+        let answer = world.http_until_told(request)?;
+        let went = (200..300).contains(&answer.status);
+        if !went {
+            refused(
+                &answer,
+                "key_held",
+                &format!("{id}'s sign-up, asked again, under a value another asked for"),
+            )?;
+        }
+        let held = held_by(world, &actors, id)?;
+        if went != (held.as_deref() == Some(value.as_str())) {
+            return Err(format!(
+                "{id}'s sign-up was told {}, and its account holds {held:?}",
+                shown(&answer)
+            )
+            .into());
+        }
+        let these = holders.entry(*at).or_default();
+        if went {
+            these.push(id.clone());
+        }
+    }
+    for at in 0..WORK {
+        let these = holders.get(&at).cloned().unwrap_or_default();
+        if these.len() != 1 {
+            return Err(format!(
+                "two accounts asked for w{at}@example.com, and {these:?} hold it, where exactly one does"
+            )
+            .into());
         }
     }
     Ok(())

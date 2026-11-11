@@ -432,7 +432,7 @@ pub proof fn every_name_is_an_actor_id(set: Seq<u8>, id: Seq<u8>)
 fn is_kept(byte: u8) -> bool /*@ named kept @*/
 /*@ ensures kept == kept_byte(byte), @*/
 {
-    matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_')
+    matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.')
 }
 
 /// Whether the door names this id as it is.
@@ -1186,7 +1186,7 @@ impl ClaimsSoFar {
     /// the asking actor's own unsettled claim waits for it. A slot held any other way is taken, as of now, for the
     /// attempt that asked.
     pub(crate) fn decide(&self, asked: &ClaimRequest) -> ClaimDecision {
-        let held = self.holds.get(&asked.slot).map(|hold| {
+        let held = self.slot_of.get(&asked.claim).and_then(|slot| self.holds.get(slot)).map(|hold| {
             let seen = HoldSeen {
                 is_this_claim: hold.claim == asked.claim,
                 by_the_asker: hold.claiming == asked.claiming,
