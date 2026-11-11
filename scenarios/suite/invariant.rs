@@ -37,7 +37,10 @@ pub trait Invariant {
 /// Every invariant the suite holds a run to. Each invariant's file adds its one line here.
 #[must_use]
 pub fn every() -> Vec<Box<dyn Invariant>> {
-    vec![Box::new(super::inv_one_log::OneOrderedLog)]
+    vec![
+        Box::new(super::inv_one_log::OneOrderedLog),
+        Box::new(super::inv_door::DoorHolds::default()),
+    ]
 }
 
 /// One ask the one client made: what it asked, which node its first try went to, and how its last try ended (`None`:
