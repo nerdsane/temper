@@ -81,6 +81,24 @@ impl Issuer {
         )])
     }
 
+    /// The one key it publishes, as a request says it.
+    #[must_use]
+    pub fn key_json(&self) -> String {
+        let (x, y) = self.point();
+        format!(r#"{{"kid":"{}","crv":"P-256","x":"{x}","y":"{y}"}}"#, self.kid)
+    }
+
+    /// What binds it to a tenant for this audience, as the platform's request to `POST /tenants/<id>/issuers` says it:
+    /// it signs people in.
+    #[must_use]
+    pub fn binding(&self, audience: &str) -> String {
+        format!(
+            r#"{{"issuer":"{}","audience":"{audience}","keys":[{}],"signs_people_in":true}}"#,
+            self.name,
+            self.key_json()
+        )
+    }
+
     /// What it signs: header, then claims, then signature, under its own key.
     #[must_use]
     pub fn signed(&self, claims: &Claims) -> String {

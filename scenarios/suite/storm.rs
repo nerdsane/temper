@@ -61,6 +61,7 @@ const SCALES: [u32; 3] = [1, 2, 4];
 /// What one seed's storm turns on, from a stream of its own, so the same seed always gets the same run.
 #[derive(Clone, Debug)]
 pub struct Swarm {
+    pub seed: u64,
     pub nodes: Vec<u64>,
     pub steps: usize,
     pub records: usize,
@@ -117,6 +118,7 @@ impl Swarm {
             first.relay.tenant = RUN_SCOPE.tenant;
         }
         Self {
+            seed,
             nodes: (1..=count).collect(),
             steps,
             records,
@@ -166,6 +168,21 @@ impl Scenario for Judge {
     }
 }
 
+/// What a storm made through the front for one tenant: the tenant and its platform log as its answer named them, the
+/// issuer bound to it that signs its people in, and each app made in it, by its readable name and its id.
+#[derive(Clone, Debug)]
+pub struct Made {
+    pub tenant: String,
+    pub log: String,
+    pub issuer: Issuer,
+    pub apps: Vec<(String, String)>,
+}
+
+/// The audience a tenant's people's credentials are for.
+const AUDIENCE: &str = "records";
+/// The apps the storm makes in each tenant, by readable name.
+const APP_NAMES: [&str; 2] = ["counter", "relay"];
+
 /// One storm's run: production's nodes under the seed's faults, and the judge that watches them.
 pub struct Run {
     pub sim: Sim<PlatformMachine>,
@@ -175,8 +192,8 @@ pub struct Run {
     pub front: Front,
     /// The platform's issuer, as the cluster's first start records it.
     pub platform: Issuer,
-    /// Each tenant the platform made through the front, by the id and the log its answer named.
-    pub made: Vec<(String, String)>,
+    /// Each tenant the platform made through the front, and what was made in it.
+    pub made: Vec<Made>,
     draw: Schedule,
     asked: u64,
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
@@ -262,15 +279,59 @@ impl Run {
             let credential = self.platform.signed(&Claims::of("platform", "operator", self.now_ms()));
             let request = front::post("/tenants", &format!("storm-{}", self.asked), Some(&credential), "{}");
             let answer = front::http(self, &request)?;
-            if let (true, Some(id), Some(log)) = (
+            if let (true, Some(tenant), Some(log)) = (
                 front::goes_through(&answer),
                 front::said(&answer, "tenant"),
                 front::said(&answer, "log"),
             ) {
-                self.made.push((id, log));
+                let issuer = Issuer::drawn(self.swarm.seed, &format!("https://t{tenant}.example/site"), 1);
+                self.made.push(Made {
+                    tenant,
+                    log,
+                    issuer,
+                    apps: vec![],
+                });
+            }
+        }
+        for at in 0..self.made.len() {
+            self.make_its_apps(at)?;
+        }
+        Ok(())
+    }
+
+    /// The platform binds a tenant's issuer to it, and one of its people makes each of the storm's apps in it, through the
+    /// front, under the seed's faults. What a fault keeps from being made is not made.
+    fn make_its_apps(&mut self, at: usize) -> Result<(), Failure> {
+        let Some(made) = self.made.get(at).cloned() else {
+            return Ok(());
+        };
+        let credential = self.platform.signed(&Claims::of("platform", "operator", self.now_ms()));
+        let key = self.a_key();
+        let path = format!("/tenants/{}/issuers", made.tenant);
+        let bound = front::http(self, &front::post(&path, &key, Some(&credential), &made.issuer.binding(AUDIENCE)))?;
+        if !front::goes_through(&bound) {
+            return Ok(());
+        }
+        for readable in APP_NAMES {
+            let person = made
+                .issuer
+                .signed(&Claims::of(AUDIENCE, &format!("person-of-{}", made.tenant), self.now_ms()));
+            let key = self.a_key();
+            let body = format!(r#"{{"readable_name":"{readable}"}}"#);
+            let answer = front::http(self, &front::post("/apps", &key, Some(&person), &body))?;
+            if let (true, Some(app)) = (front::goes_through(&answer), front::said(&answer, "app"))
+                && let Some(made) = self.made.get_mut(at)
+            {
+                made.apps.push((readable.to_owned(), app));
             }
         }
         Ok(())
+    }
+
+    /// A caller's key of its own.
+    fn a_key(&mut self) -> String {
+        self.asked = self.asked.saturating_add(1);
+        format!("storm-{}", self.asked)
     }
 
     /// A caller's request, by the one client, its first try at this node's door, kept with how its last try ended.
