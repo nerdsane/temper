@@ -603,7 +603,9 @@ impl Watching {
                 let now = last
                     .clone()
                     .unwrap_or_else(|| Time(temper_ir::values::Int::from_i128(0)));
-                self.step_says(&one.actor, &one.asked, Cause::Request, &now, records).err() == Some(one.reason.clone())
+                self.step_says(&one.actor, &one.asked, Cause::Request, &now, records)
+                    .err()
+                    == Some(one.reason.clone())
             };
             if !states.iter().any(told) {
                 return Err(format!(
