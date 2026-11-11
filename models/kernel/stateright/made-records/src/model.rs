@@ -1,9 +1,13 @@
-//! Records made by messages (decision 146): a sender's commit holds makes, each naming a type, an id the sender gives and
-//! its inputs, and each goes to the actor its type and id name. A make on an absent record runs that type's first move and
-//! the record exists; a make on a record that is there is refused as a create onto an existing id is; a make if missing on
-//! a record that is there answers that it is there already and writes nothing. Copies are sent until the sender's log
-//! journals how the make ended, and they can be lost, repeated and late, and so can the answers. A holder that dies loses
-//! nothing its commit holds: its next holder sends the same makes again.
+//! Records made by messages (decision 146): a sender's commit holds makes, each naming a type, an id and its inputs, and
+//! each goes to the actor its type and id name. The id is one the sender gives, its own, or one the kernel mints at the
+//! sender's commit (decisions 174 and 191 (p)), a digest of the sending actor's full name, the commit's key, its position
+//! in that actor's log and the make's step among its follow-ons, which the commit stores with the made type. A make on an
+//! absent record runs that type's first move and the record exists; a make on a record that is there is refused as a
+//! create onto an existing id is; a make if missing on a record that is there answers that it is there already and writes
+//! nothing. Copies are sent until the sender's log journals how the make ended, and they can be lost, repeated and late,
+//! and so can the answers. A holder that dies loses nothing its commit holds: its next holder sends the same makes again.
+//! Between the commit and a delivery a new bundle may be deployed, and a caller may ask for a first move under an id in
+//! the minted form.
 
 use small::{Rule, Small};
 use stateright::{Model, Property};
@@ -15,6 +19,35 @@ pub enum Kind {
     Pass,
     Venue,
 }
+
+/// The type of a record that sends makes. Two types may hold records under one id, so the sending actor is named by both.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SenderKind {
+    Shift,
+    Desk,
+}
+
+/// One sending actor's commit: its record's full name, the key the commit holds and its position in that actor's log.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sender {
+    pub kind: SenderKind,
+    pub id: u8,
+    pub key: u8,
+    pub position: u8,
+}
+
+/// The id a make names its record by, as an actor's name holds it.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Id {
+    /// An id the sender gives, its own, which several types may share.
+    Given(u8),
+    /// An id the kernel minted: a digest of what it names, held here as the parts the digest is taken over, since a
+    /// digest only stands for them. `by` is the sending record's type, which the digest takes with its id.
+    Minted { by: Option<SenderKind>, sender: u8, key: u8, position: u8, step: u8 },
+}
+
+/// The key a caller's own first move is journaled under in a receiver's log, which is no make's.
+pub const CALLERS_KEY: u8 = u8::MAX;
 
 /// How a receiver decided a make, which its log keeps beside the make's key.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -42,19 +75,31 @@ pub enum Path {
     Lost,
 }
 
+/// How a make names its record's id.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MadeId {
+    /// The sender gives it: its own id, which several types may share.
+    Given(u8),
+    /// The kernel mints it at the sender's commit, from that commit and this make's step among its follow-ons.
+    Minted { step: u8 },
+}
+
 /// One make, as the sender's commit holds it: its key is its place among all makes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Make {
     pub kind: Kind,
-    /// The id the sender gives, which several types may share.
-    pub id: u8,
+    pub id: MadeId,
     pub if_missing: bool,
+    /// The commit that holds it, by its place in the size's senders.
+    pub sender: u8,
+    /// The type a bundle deployed after its commit would read for it, if that type changed.
+    pub deployed_kind: Kind,
 }
 
 /// One receiving actor: the record it holds, if any, as made by which make, and its log of decisions by key.
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
 pub struct Receiver {
-    /// The kind and the key of the make whose first move made the record this actor holds.
+    /// The kind and the key of the make whose first move made the record this actor holds, or the caller's key.
     pub made_by: Option<(Kind, u8)>,
     pub log: Vec<(u8, Decision)>,
 }
@@ -62,7 +107,7 @@ pub struct Receiver {
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct State {
     /// One receiver per actor, by the actor's name: a type and an id, or an id alone without the rule that names it so.
-    pub receivers: Vec<((Option<Kind>, u8), Receiver)>,
+    pub receivers: Vec<((Option<Kind>, Id), Receiver)>,
     /// Copies of each make on their way, by key, and how many each has had sent.
     pub copies: Vec<u8>,
     pub sent: Vec<u8>,
@@ -74,6 +119,10 @@ pub struct State {
     pub crashes: u8,
     /// A copy reached a receiver that had decided its make already.
     pub answered_again: bool,
+    /// A new bundle is served, deployed after the senders' commits.
+    pub deployed: bool,
+    /// A caller asked for a first move under the minted form of an id, and how it ended: refused, or made.
+    pub caller_asked: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,16 +140,24 @@ pub enum Step {
     EndUnknown(u8),
     /// The sender's holder dies: what is on the wire stays, and the next holder sends from the log.
     Crash,
+    /// A new bundle is deployed, which would read another type for a make than its commit holds.
+    Deploy,
+    /// A caller asks for a ticket's first move under the id the kernel mints for make 0, given as text in the request.
+    CallerAsks,
 }
 
 #[derive(Clone, Debug)]
 pub struct Size {
     pub name: String,
+    pub senders: Vec<Sender>,
     pub makes: Vec<Make>,
     /// How many copies of one make may be sent.
     pub copies: u8,
     pub losses: u8,
     pub crashes: u8,
+    /// Whether a bundle is deployed between the commits and a delivery, and whether a caller asks under a minted id.
+    pub deploys: bool,
+    pub callers: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -145,6 +202,27 @@ pub const RULES: &[Rule] = &[
         breaks: &["at_rest_every_make_has_ended"],
         size: "crash",
     },
+    Rule {
+        name: "a_minted_id_takes_the_senders_full_name",
+        entry: "S-WORK-05, decision 174, DST-FINDINGS 173",
+        says: "the digest a minted id is takes the sending record's type with its id, so two types' records under one id mint apart",
+        breaks: &["a_minted_make_is_never_turned_back", "each_make_makes_at_most_one_record"],
+        size: "minted",
+    },
+    Rule {
+        name: "the_commit_stores_the_made_type",
+        entry: "S-WORK-05, S-COMMIT-05",
+        says: "a make goes to the type its commit stored, not the one the bundle served at its delivery reads",
+        breaks: &["a_record_is_of_the_type_its_commit_names", "each_make_makes_at_most_one_record"],
+        size: "minted",
+    },
+    Rule {
+        name: "a_given_id_in_the_minted_form_is_refused",
+        entry: "S-COMMIT-04, S-IR-05, decision 191 (p)",
+        says: "a caller's or sender's id in the form the kernel mints is refused, so a minted id names no record but its make's",
+        breaks: &["a_minted_make_is_never_turned_back"],
+        size: "minted",
+    },
 ];
 
 impl MadeRecords {
@@ -156,11 +234,40 @@ impl MadeRecords {
         self.size.makes[key as usize]
     }
 
-    /// The actor a make reaches, by its name.
-    pub fn actor_of(&self, key: u8) -> (Option<Kind>, u8) {
+    /// The id the kernel mints for a make at its sender's commit: a digest of the sending actor, by its type and id, the
+    /// commit's key, its position and the make's step.
+    pub fn minted(&self, key: u8, step: u8) -> Id {
+        let sender = self.size.senders[self.make(key).sender as usize];
+        let by = self.has("a_minted_id_takes_the_senders_full_name").then_some(sender.kind);
+        Id::Minted { by, sender: sender.id, key: sender.key, position: sender.position, step }
+    }
+
+    /// The type a make's record is, as its commit holds it.
+    pub fn committed_kind(&self, key: u8) -> Kind {
+        self.make(key).kind
+    }
+
+    /// The type a make is delivered as: its commit's, or, without the rule that stores it, the one the bundle served
+    /// when the copy is delivered reads.
+    pub fn delivered_kind(&self, s: &State, key: u8) -> Kind {
         let make = self.make(key);
-        let kind = self.has("an_actor_is_named_by_type_and_id").then_some(make.kind);
-        (kind, make.id)
+        if s.deployed && !self.has("the_commit_stores_the_made_type") { make.deployed_kind } else { make.kind }
+    }
+
+    /// The actor a make reaches, by its name, when it is delivered in this state.
+    pub fn actor_of(&self, s: &State, key: u8) -> (Option<Kind>, Id) {
+        let make = self.make(key);
+        let kind = self.has("an_actor_is_named_by_type_and_id").then_some(self.delivered_kind(s, key));
+        let id = match make.id {
+            MadeId::Given(id) => Id::Given(id),
+            MadeId::Minted { step } => self.minted(key, step),
+        };
+        (kind, id)
+    }
+
+    /// Whether this make's id is one the kernel mints.
+    pub fn is_minted(&self, key: u8) -> bool {
+        (key as usize) < self.size.makes.len() && matches!(self.make(key).id, MadeId::Minted { .. })
     }
 
     /// The path a sender goes on by, from what it heard of this make.
@@ -186,8 +293,7 @@ impl MadeRecords {
             .all(|step| self.next_state(s, step).is_none_or(|t| t == *s))
     }
 
-    fn receiver<'a>(&self, s: &'a mut State, key: u8) -> &'a mut Receiver {
-        let name = self.actor_of(key);
+    fn receiver<'a>(&self, s: &'a mut State, name: (Option<Kind>, Id)) -> &'a mut Receiver {
         let at = s.receivers.iter().position(|(one, _)| *one == name).unwrap_or_else(|| {
             s.receivers.push((name, Receiver::default()));
             s.receivers.sort_by_key(|(one, _)| *one);
@@ -212,6 +318,8 @@ impl Model for MadeRecords {
             losses: 0,
             crashes: 0,
             answered_again: false,
+            deployed: false,
+            caller_asked: None,
         }]
     }
 
@@ -222,7 +330,7 @@ impl Model for MadeRecords {
         for (key, decision) in &s.answers {
             steps.extend([Step::Hear(*key, *decision), Step::LoseAnswer(*key, *decision)]);
         }
-        steps.push(Step::Crash);
+        steps.extend([Step::Crash, Step::Deploy, Step::CallerAsks]);
     }
 
     fn next_state(&self, s: &State, step: Step) -> Option<State> {
@@ -251,7 +359,9 @@ impl Model for MadeRecords {
                 let make = self.make(key);
                 let answers_from_log = self.has("a_receiver_answers_a_key_it_holds_from_its_log");
                 let writes_nothing = self.has("a_make_if_missing_writes_nothing_on_a_record_there");
-                let receiver = self.receiver(&mut next, key);
+                let kind = self.delivered_kind(s, key);
+                let name = self.actor_of(s, key);
+                let receiver = self.receiver(&mut next, name);
                 let kept = receiver.log.iter().find(|(held, _)| *held == key).map(|(_, decision)| *decision);
                 let again = kept.is_some() && answers_from_log;
                 let decision = match kept {
@@ -264,7 +374,7 @@ impl Model for MadeRecords {
                             (Some(_), false) => Decision::Refused,
                         };
                         if decision == Decision::Made {
-                            receiver.made_by = Some((make.kind, key));
+                            receiver.made_by = Some((kind, key));
                         }
                         receiver.log.push((key, decision));
                         decision
@@ -314,6 +424,33 @@ impl Model for MadeRecords {
                 }
                 next.crashes += 1;
             }
+            Step::Deploy => {
+                if !self.size.deploys || s.deployed {
+                    return None;
+                }
+                next.deployed = true;
+            }
+            // The caller's request names a ticket by the id make 0 is minted under, so its first move would hold that
+            // id before the make arrives, unless the door refuses an id in the minted form.
+            Step::CallerAsks => {
+                let MadeId::Minted { step } = self.make(0).id else {
+                    return None;
+                };
+                if !self.size.callers || s.caller_asked.is_some() {
+                    return None;
+                }
+                if self.has("a_given_id_in_the_minted_form_is_refused") {
+                    next.caller_asked = Some(false);
+                } else {
+                    next.caller_asked = Some(true);
+                    let kind = self.has("an_actor_is_named_by_type_and_id").then_some(Kind::Ticket);
+                    let receiver = self.receiver(&mut next, (kind, self.minted(0, step)));
+                    if receiver.made_by.is_none() {
+                        receiver.made_by = Some((Kind::Ticket, CALLERS_KEY));
+                        receiver.log.push((CALLERS_KEY, Decision::Made));
+                    }
+                }
+            }
         }
         Some(next)
     }
@@ -333,26 +470,60 @@ impl Small for MadeRecords {
     }
 
     fn at(size: &str, sets: &[(String, u32)], without: Option<&'static str>) -> Option<Self> {
-        let make = |kind, id, if_missing| Make { kind, id, if_missing };
+        let given = |kind, id, if_missing, sender| Make { kind, id: MadeId::Given(id), if_missing, sender, deployed_kind: kind };
+        let senders = vec![
+            Sender { kind: SenderKind::Shift, id: 1, key: 0, position: 0 },
+            Sender { kind: SenderKind::Desk, id: 1, key: 0, position: 0 },
+        ];
         // Two senders' makes: the first makes a ticket under id 0 and its venue if missing; the second makes a ticket onto
         // the same id, a pass under it, and the same venue if missing.
         let base = Size {
             name: size.into(),
+            senders: senders.clone(),
             makes: vec![
-                make(Kind::Ticket, 0, false),
-                make(Kind::Venue, 0, true),
-                make(Kind::Ticket, 0, false),
-                make(Kind::Pass, 0, false),
-                make(Kind::Venue, 0, true),
+                given(Kind::Ticket, 0, false, 0),
+                given(Kind::Venue, 0, true, 0),
+                given(Kind::Ticket, 0, false, 1),
+                given(Kind::Pass, 0, false, 1),
+                given(Kind::Venue, 0, true, 1),
             ],
             copies: 2,
             losses: 1,
             crashes: 0,
+            deploys: false,
+            callers: false,
+        };
+        // Makes under ids the kernel mints (decision 174): a shift's commit makes two tickets, its makes at steps 0 and 1,
+        // and a desk under the shift's id, whose commit holds the same key at the same position, makes one at step 0, as
+        // one caller's key asked of both would. A bundle deployed after the commits would read make 0 as a pass, and a
+        // caller asks for a ticket under the id make 0 is minted under.
+        let minted = |kind, step, sender, deployed_kind| Make {
+            kind,
+            id: MadeId::Minted { step },
+            if_missing: false,
+            sender,
+            deployed_kind,
+        };
+        let mints = Size {
+            name: size.into(),
+            senders,
+            makes: vec![
+                minted(Kind::Ticket, 0, 0, Kind::Pass),
+                minted(Kind::Ticket, 1, 0, Kind::Ticket),
+                minted(Kind::Ticket, 0, 1, Kind::Ticket),
+            ],
+            copies: 2,
+            losses: 1,
+            crashes: 0,
+            deploys: true,
+            callers: true,
         };
         let mut chosen = match size {
             "default" => base,
             "crash" => Size { crashes: 1, ..base },
             "losses" => Size { losses: 2, ..base },
+            "minted" => mints,
+            "minted-crash" => Size { crashes: 1, ..mints },
             _ => return None,
         };
         for (name, number) in sets {
@@ -370,12 +541,15 @@ impl Small for MadeRecords {
 
     fn describe(&self) -> String {
         format!(
-            "makes from two senders, size {} (MAKES {:?}, COPIES {}, LOSSES {}, CRASHES {}){}",
+            "makes from two senders, size {} (SENDERS {:?}, MAKES {:?}, COPIES {}, LOSSES {}, CRASHES {}, DEPLOYS {}, CALLERS {}){}",
             self.size.name,
+            self.size.senders,
             self.size.makes,
             self.size.copies,
             self.size.losses,
             self.size.crashes,
+            self.size.deploys,
+            self.size.callers,
             self.without.map_or(String::new(), |rule| format!(", without {rule}")),
         )
     }

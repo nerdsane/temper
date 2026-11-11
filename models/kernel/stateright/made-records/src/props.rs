@@ -1,4 +1,5 @@
-//! What decision 146 and S-WORK-05 promise of a make, read off the receivers' logs and the senders' journals.
+//! What decision 146, decision 174 and S-WORK-05 promise of a make, read off the receivers' logs and the senders'
+//! journals.
 
 use crate::model::*;
 use stateright::{Model, Property};
@@ -23,13 +24,12 @@ fn a_record_is_as_its_first_make_made_it(_: &MadeRecords, s: &State) -> bool {
     })
 }
 
-/// What a sender's log journals of a make, unless unknown, is what the receiver's log decided of it.
-fn a_sender_hears_what_its_receiver_decided(m: &MadeRecords, s: &State) -> bool {
+/// What a sender's log journals of a make, unless unknown, is what the receiver's log decided of it: the first receiver,
+/// in the order the actors are named, whose log holds its key, which is the one its type and id name.
+fn a_sender_hears_what_its_receiver_decided(_: &MadeRecords, s: &State) -> bool {
     s.heard.iter().enumerate().all(|(key, heard)| match heard {
         Some((Heard::Decided(decision), _)) => {
-            let name = m.actor_of(key as u8);
-            let receiver = s.receivers.iter().find(|(one, _)| *one == name).map(|(_, receiver)| receiver);
-            let first = receiver.and_then(|receiver| receiver.log.iter().find(|(held, _)| *held == key as u8));
+            let first = s.receivers.iter().find_map(|(_, receiver)| receiver.log.iter().find(|(held, _)| *held == key as u8));
             first.map(|(_, decided)| decided) == Some(decision)
         }
         _ => true,
@@ -40,7 +40,48 @@ fn a_sender_hears_what_its_receiver_decided(m: &MadeRecords, s: &State) -> bool 
 fn a_make_is_turned_back_only_by_its_own_types_record(m: &MadeRecords, s: &State) -> bool {
     s.receivers.iter().all(|(_, receiver)| {
         receiver.log.iter().all(|(key, decision)| {
-            *decision == Decision::Made || receiver.made_by.is_some_and(|(kind, _)| kind == m.make(*key).kind)
+            *decision == Decision::Made
+                || *key == CALLERS_KEY
+                || receiver.made_by.is_some_and(|(kind, _)| kind == m.make(*key).kind)
+        })
+    })
+}
+
+/// No make makes two records, in one actor or in two: each first move it runs is the only one.
+fn each_make_makes_at_most_one_record(m: &MadeRecords, s: &State) -> bool {
+    (0..m.size.makes.len() as u8).all(|key| {
+        let made = s.receivers.iter().filter(|(_, receiver)| receiver.log.contains(&(key, Decision::Made)));
+        made.count() <= 1
+    })
+}
+
+/// A make under an id the kernel mints is never refused or told its record is there: that id names no record until its
+/// own make makes it, whoever else sends or asks.
+fn a_minted_make_is_never_turned_back(m: &MadeRecords, s: &State) -> bool {
+    s.receivers.iter().all(|(_, receiver)| {
+        receiver.log.iter().all(|(key, decision)| !m.is_minted(*key) || *decision == Decision::Made)
+    })
+}
+
+/// The record a make made is of the type its commit names, whatever bundle served its delivery.
+fn a_record_is_of_the_type_its_commit_names(m: &MadeRecords, s: &State) -> bool {
+    s.receivers.iter().all(|(_, receiver)| match receiver.made_by {
+        Some((kind, key)) if key != CALLERS_KEY => kind == m.committed_kind(key),
+        _ => true,
+    })
+}
+
+/// Two makes of one commit, each made, stand in two actors.
+fn two_makes_of_one_commit_make_two(m: &MadeRecords, s: &State) -> bool {
+    let actor_of = |key: u8| {
+        s.receivers.iter().position(|(_, receiver)| receiver.log.contains(&(key, Decision::Made)))
+    };
+    let keys = 0..m.size.makes.len() as u8;
+    keys.clone().any(|one| {
+        keys.clone().any(|other| {
+            one < other
+                && m.make(one).sender == m.make(other).sender
+                && matches!((actor_of(one), actor_of(other)), (Some(a), Some(b)) if a != b)
         })
     })
 }
@@ -70,6 +111,9 @@ pub fn all() -> Vec<Property<MadeRecords>> {
         Property::always("a_make_is_turned_back_only_by_its_own_types_record", a_make_is_turned_back_only_by_its_own_types_record),
         Property::always("a_sender_goes_on_by_what_its_record_came_to", a_sender_goes_on_by_what_its_record_came_to),
         Property::always("at_rest_every_make_has_ended", at_rest_every_make_has_ended),
+        Property::always("each_make_makes_at_most_one_record", each_make_makes_at_most_one_record),
+        Property::always("a_minted_make_is_never_turned_back", a_minted_make_is_never_turned_back),
+        Property::always("a_record_is_of_the_type_its_commit_names", a_record_is_of_the_type_its_commit_names),
         Property::sometimes("a_copy_comes_after_its_make_was_decided", |_: &MadeRecords, s: &State| s.answered_again),
         Property::sometimes("a_make_if_missing_finds_its_record_there", |_: &MadeRecords, s: &State| {
             s.receivers.iter().any(|(_, receiver)| receiver.log.iter().any(|(_, decision)| *decision == Decision::There))
@@ -87,5 +131,10 @@ pub fn all() -> Vec<Property<MadeRecords>> {
         Property::sometimes("a_make_is_decided_after_its_senders_holder_died", |_: &MadeRecords, s: &State| {
             s.crashes > 0 && s.heard.iter().all(|heard| matches!(heard, Some((Heard::Decided(_), _))))
         }),
+        Property::sometimes("two_makes_of_one_commit_make_two", two_makes_of_one_commit_make_two),
+        Property::sometimes("a_minted_make_lands_after_a_deploy", |m: &MadeRecords, s: &State| {
+            s.deployed && s.receivers.iter().any(|(_, receiver)| receiver.made_by.is_some_and(|(_, key)| m.is_minted(key)))
+        }),
+        Property::sometimes("a_caller_is_refused_the_minted_form", |_: &MadeRecords, s: &State| s.caller_asked == Some(false)),
     ]
 }
