@@ -540,6 +540,20 @@ impl MoveWatch for BothReadings {
     }
 }
 
+/// `minted_id`, on `forms/minted.qnt`, through the real loader (decisions 174 and 191 (p) 8): a desk's first move makes a
+/// note under its own id and two under ids it leaves to the kernel, called and as a method.
+fn the_minted_id(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
+    let read = fs::read_to_string(dir.join("forms/minted.qnt")).map_err(|why| why.to_string());
+    let written = read.and_then(|text| generate_marked_part(&text).map_err(|why| format!("{why:?}")));
+    let loaded = written.and_then(|text| load(&[file("minted.qnt", &text)], &CEILINGS).map_err(|why| format!("{why:?}")));
+    match loaded {
+        Ok(_) => {
+            answered.insert("minted_id");
+        }
+        Err(why) => broken.push(format!("minted_id: forms/minted.qnt does not load: {why}")),
+    }
+}
+
 /// One actor's rows behind the transaction: all a machine sees of the world.
 #[derive(Default)]
 struct Rows {
@@ -886,6 +900,7 @@ fn main() -> ExitCode {
                 answered.insert("cron_next");
             }
             the_own_id_and_sender(dir, &mut answered, &mut broken);
+            the_minted_id(dir, &mut answered, &mut broken);
             println!("quint-forms: not yet: cron_next's answer through the step, which waits on S-WORK-10's cron function");
             for operator in OPERATORS.iter().chain(FORMS.iter()).filter(|operator| !answered.contains(*operator)) {
                 broken.push(format!("the closed operator {operator} has no answer worked out by hand that holds"));

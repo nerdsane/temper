@@ -1,0 +1,45 @@
+// What `checks/49-quint-forms` works out of a make's id, through the real loader, the real step and the kernel's own
+// delivery: the maker's own id, and an id it leaves to the kernel by `minted_id`, called and as a method, which the step
+// plans by the type it makes and the sender's commit mints from that make's stored key (decisions 174 and 191 (p)).
+module note_record {
+  import temper.* from "./temper"
+
+  type NoteId = Id
+  type NoteStatus = | Written
+  type Row = { status: NoteStatus, line: int }
+  type Msg = NoMsgs
+  type Ask = NoAsks
+  type WriteIn = { line: int }
+  pure val record: RecordDecl = { name: "Note", status: "status" }
+  pure val moves: List[MoveDecl[NoteStatus]] = [{ name: "write", from: FirstMove }]
+  pure def write_guard(i: WriteIn, c: Ctx): bool = true
+  pure def write_apply(i: WriteIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { status: Written, line: i.line }, follow: [] }
+}
+
+module desk_record {
+  import temper.* from "./temper"
+  import note_record as note_record
+
+  type DeskId = Id
+  type DeskStatus = | Open
+  type Row = { status: DeskStatus }
+  type Msg = DoWrite({ line: int })
+  type Ask = NoAsks
+  pure val record: RecordDecl = { name: "Desk", status: "status" }
+  pure val moves: List[MoveDecl[DeskStatus]] = [{ name: "open_desk", from: FirstMove }]
+  pure def open_desk_guard(i: NoInput, c: Ctx): bool = true
+  pure def open_desk_apply(i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
+    next: { status: Open },
+    follow: [
+      Make({ record: "Note", id: own_id(c), msg: DoWrite({ line: 1 }), paths: no_paths }),
+      Make({ record: "Note", id: minted_id(c), msg: DoWrite({ line: 2 }), paths: no_paths }),
+      MakeIfMissing({ record: "Note", id: c.minted_id(), msg: DoWrite({ line: 3 }), paths: no_paths }),
+    ],
+  }
+}
+
+module app {
+  import temper.* from "./temper"
+  import note_record as note_record
+  import desk_record as desk_record
+}
