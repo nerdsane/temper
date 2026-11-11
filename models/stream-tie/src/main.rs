@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, Sources, Target};
 use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::policy::{ActionRef, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, Statement, What, Who};
+use temper_ir::kinds::policy::{ActionRef, AppChange, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
@@ -214,6 +214,20 @@ fn app() -> App {
             decision: Decision::Permit,
             who: Who::Group(GroupRef(name(READERS))),
             what: What::Reads { record: RecordRef(name(ORDER)), fields: ReadFields::All },
+            condition: None,
+        },
+        // Who gives and takes the readers' grant is the app's policy (S-POLICY-09, decision 191 (l)): a person may, as the
+        // one person who gave it did when that took an owner.
+        Statement {
+            decision: Decision::Permit,
+            who: Who::Caller(CallerKind::Person),
+            what: What::ChangesOfApp(AppChange::GiveGrant),
+            condition: None,
+        },
+        Statement {
+            decision: Decision::Permit,
+            who: Who::Caller(CallerKind::Person),
+            what: What::ChangesOfApp(AppChange::TakeGrant),
             condition: None,
         },
     ];
