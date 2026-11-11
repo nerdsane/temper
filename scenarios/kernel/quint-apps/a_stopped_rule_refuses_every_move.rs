@@ -71,14 +71,14 @@ fn up_nodes(sim: &Sim<ServedMachine>) -> Vec<u64> {
 }
 
 /// What a caller does: it asks again under its one key, until a holder answers. A node that lost the actor while it
-/// was asked says nothing of the move, and the rule is what this looks at.
+/// was asked says nothing of the move, and the rule is what this looks at. Its answer, and whether it asked again.
 fn ask_until_answered(
     sim: &mut Sim<ServedMachine>,
     run: &mut Run,
     seed: u64,
     request: &Request,
-) -> Result<MoveReply, Failure> {
-    for _ in 0..TRIES {
+) -> Result<(MoveReply, bool), Failure> {
+    for tried in 0..TRIES {
         run.checks.reply = None;
         run.checks.not_answered = None;
         sim.send(1, &request.actor, &request.body, run)?;
@@ -89,6 +89,7 @@ fn ask_until_answered(
         }
         if let Some(reply) = run.checks.reply.take() {
             return MoveReply::from_bytes(&reply)
+                .map(|reply| (reply, tried > 0))
                 .map_err(|why| stopped(sim, seed, format!("a reply does not read: {why:?}")));
         }
     }
@@ -100,11 +101,12 @@ fn ask_until_answered(
     ))
 }
 
-/// It committed, on this asking or an earlier one under its key.
-fn moved(sim: &Sim<ServedMachine>, seed: u64, what: &str, reply: &MoveReply) -> Result<u64, Failure> {
-    match reply {
-        MoveReply::Applied { position } | MoveReply::Replayed { position } => Ok(*position),
-        other => Err(stopped(
+/// It committed on this asking, or on an earlier one under its key once it has asked again: a repeat is told the first
+/// one's receipt. A first asking told it is a repeat committed nothing of its own.
+fn moved(sim: &Sim<ServedMachine>, seed: u64, what: &str, answered: &(MoveReply, bool)) -> Result<u64, Failure> {
+    match answered {
+        (MoveReply::Applied { position }, _) | (MoveReply::Replayed { position }, true) => Ok(*position),
+        (other, _) => Err(stopped(
             sim,
             seed,
             format!("{what} did not commit: it answered {other:?}"),
@@ -133,7 +135,7 @@ fn must_be_broken(
     rule: &str,
 ) -> Result<(), Failure> {
     let request = scripted(TALLY, action, vec![], &keys.next());
-    match ask_until_answered(sim, run, seed, &request)? {
+    match ask_until_answered(sim, run, seed, &request)?.0 {
         MoveReply::Refused {
             reason: RefusedFor::RuleBroken { rule: broke, .. },
         } if broke.as_str() == rule => Ok(()),

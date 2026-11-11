@@ -812,7 +812,7 @@ fn by_policy(
         };
     }
     let by_a_grant = |one: &LetThrough| matches!(one.who, Who::Group(_) | Who::Role(_) | Who::Owners);
-    let how_to_ask = if who.iter().any(by_a_grant) && may_ask(caller) {
+    let how_to_ask = if who.iter().any(by_a_grant) {
         HowToAsk::FileDecision {
             asked,
             record: record.clone(),
@@ -940,7 +940,7 @@ pub(crate) fn of_move(
         },
         RefusedFor::RecordExists => by_a_declaration(sources(), WouldLetThrough::AnAbsentRecord),
         RefusedFor::NoSuchRecord => by_a_declaration(sources(), WouldLetThrough::ARecordThatExists),
-        RefusedFor::WrongStatus => by_a_declaration(sources(), WouldLetThrough::Statuses { statuses: statuses() }),
+        RefusedFor::WrongStatus => by_a_declaration(sources(), WouldLetThrough::AnotherState),
         RefusedFor::Guard { sentence } => {
             let links = declared.into_iter().flat_map(|one| &one.guard);
             let link = links.into_iter().find(|link| link.sentence == *sentence);

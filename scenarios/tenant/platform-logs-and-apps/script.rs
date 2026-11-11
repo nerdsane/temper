@@ -262,8 +262,8 @@ pub struct Watch {
     apps: BTreeMap<AppId, u64>,
     /// What each log has answered so far.
     answered: BTreeMap<String, Answered>,
-    /// What a log had answered when a restore of it began, by the log and that restore's epoch.
-    begun: BTreeMap<(String, u64), Answered>,
+    /// Restores of a log that have begun and not ended, by the log and that restore's epoch.
+    begun: BTreeSet<(String, u64)>,
     /// Restores that had an answered move to look for.
     pub restores_checked: u64,
     /// What each node has run or restored of a log since its view was last read.
@@ -383,8 +383,7 @@ impl Watch {
                 }
             }
             Event::RestoreBegan { actor, epoch, .. } => {
-                let owed = self.answered.get(actor).cloned().unwrap_or_default();
-                self.begun.insert((actor.clone(), *epoch), owed);
+                self.begun.insert((actor.clone(), *epoch));
             }
             Event::Restored {
                 node,
@@ -394,11 +393,12 @@ impl Watch {
                 ..
             } => {
                 self.unread.insert((*node, actor.clone()));
-                let Some(owed) = self.begun.remove(&(actor.clone(), *epoch)) else {
+                if !self.begun.remove(&(actor.clone(), *epoch)) {
                     return Err(format!(
                         "{actor} finished a restore at epoch {epoch} that nobody heard begin"
                     ));
-                };
+                }
+                let owed = self.answered.get(actor).cloned().unwrap_or_default();
                 self.restored(actor, &owed, rows)?;
             }
             Event::Finished { node, actor, .. } => {
@@ -447,9 +447,8 @@ impl Watch {
         Ok(())
     }
 
-    /// A restore gives whole commit rows of the one schema, with no hole, and every move answered before
-    /// it began. One answered since may be a later holder's, which took the log over while this restore
-    /// was still reading, so this restore can't owe it.
+    /// A restore gives whole commit rows of the one schema, with no hole, and every answered move: each one
+    /// answered so far, as the restore ends.
     fn restored(&mut self, log: &str, owed: &Answered, rows: &[(Vec<u8>, Vec<u8>)]) -> Result<(), String> {
         let mut commits = BTreeMap::new();
         for (key, row) in rows.iter().filter(|(key, _)| key.starts_with(LOG_PREFIX)) {

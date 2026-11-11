@@ -22,21 +22,21 @@ fn script(run: &mut Run) -> Going<()> {
         || "the first attempt's end was never journaled".to_owned(),
         |run| run.effect("p1").is_some_and(|fold| !fold.ended.is_empty()),
     )?;
-    let still_waiting = run
-        .effect("p1")
-        .is_some_and(|fold| fold.started.len() == fold.ended.len());
-    if still_waiting {
-        let holder = run.ledger.holder("p1");
+    let holder = run.ledger.holder("p1");
+    let timers = {
         let world = run.sim.world();
         let nodes = world.nodes();
-        let timers = nodes
+        nodes
             .iter()
             .find(|node| Some(node.id()) == holder)
-            .map(|node| node.timers("p1"));
-        let set = matches!(&timers, Some(Ok(Some(names))) if !names.is_empty());
-        holds(set, || {
-            format!("a retry waits behind a seam timer, and its holder has {timers:?}")
-        })?;
+            .map(|node| node.timers("p1"))
+    };
+    let set = matches!(&timers, Some(Ok(Some(names))) if !names.is_empty());
+    holds(set, || {
+        format!("a retry waits behind a seam timer, and its holder has {timers:?}")
+    })?;
+    let resent = run.effect("p1").is_some_and(|fold| fold.outcome.is_some());
+    if !resent {
         run.restart_every_node()?;
     }
     let fold = run.until_outcome("p1", THIRTY_ONE_DAYS_MS)?;

@@ -33,8 +33,8 @@ pub(crate) fn head_at(position: u64, txn: &mut impl Txn) -> Result<Option<Vec<u8
     let Some(row) = commit_row_at(position, txn)? else {
         return Ok(None);
     };
-    let commit = CommitRecord::from_row(&row)?;
-    Ok(Some(chain_head(&commit.previous_hash, &row)))
+    // The row holds the head before it among its bytes, so its digest chains that head already.
+    Ok(Some(chain_head(&[], &row)))
 }
 
 /// The head the commit at this position follows: nothing, at a log's first.

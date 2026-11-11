@@ -912,7 +912,7 @@ impl GeneratedCheck {
                 }
             }
             CheckOver::BeforeAndAfter { .. } => {
-                let frame = Frame::over(app, before).reading_next(&moved.next);
+                let frame = Frame::over(app, &moved.next).reading_next(&moved.next);
                 /*@ proof { assert(reads_exactly(frame, *app, *before, Some(moved.next), None)); } @*/
                 if self.holds_on(side, &frame, depth)? {
                     Ok(None)

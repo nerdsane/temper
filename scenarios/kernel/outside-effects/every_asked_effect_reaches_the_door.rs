@@ -22,7 +22,6 @@ fn script(run: &mut Run) -> Going<()> {
     run.script(QUERIED, &status_target(), vec![Turn::Answer(done_answer())]);
     run.sim.run(&mut run.ledger)?;
     run.sim.quiet(&mut run.ledger)?;
-    run.outside.end_seeded_faults();
     for destination in [KEYED, QUERIED, BARE, ONCE] {
         run.ask(&pay(destination), &format!("last_{destination}"))?;
     }

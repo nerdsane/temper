@@ -68,7 +68,7 @@ fn script(run: &mut Run) -> Going<()> {
     )?;
     run.pass(REACHES_WITHIN_MS / 2)?;
     run.lose_holder("lost")?;
-    let fold = run.until_outcome("lost", 10 * ANSWERS_AFTER_MS)?;
+    let fold = run.until_outcome("lost", ANSWERS_AFTER_MS)?;
     holds(fold.ends() == [AttemptEnd::Unknown], || {
         format!("a holder lost at most once left {:?}", fold.ends())
     })?;

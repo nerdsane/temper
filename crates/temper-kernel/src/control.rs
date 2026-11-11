@@ -1465,7 +1465,7 @@ impl<G: FindsTables> Control<'_, G> {
         let filed = pending_decisions(&self.log.commits);
         let waiting = filed
             .iter()
-            .find(|one| same_caller(one) && one.asked == *asked && one.record == *record);
+            .find(|one| same_caller(one) && one.asked == *asked);
         if let Some(waiting) = waiting {
             return Ok(ControlReply::DecisionWaits { decision: waiting.id });
         }

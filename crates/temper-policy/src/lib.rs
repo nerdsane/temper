@@ -32,7 +32,7 @@ use temper_step::TransitionTable;
 use temper_step::authorized::{Authorized, NotAuthorized, WriteRecord};
 use temper_step::interpret::cedar_form::{ACTING_FOR, CAUSE, INPUT, NOW, PERSON, RESOURCE};
 
-use statements::{Types, Weight, attributes, of_the_record, policy_of, record_of, statement_name, value_of};
+use statements::{Types, Weight, attributes, of_the_record, policy_of, record_of, value_of};
 
 /// Why the app's policy reached no decision. Each is an answer of its own, never a permit, and holds no value of
 /// the request, since a caller may hear it (C-03).
@@ -113,12 +113,13 @@ impl Compiled {
         let mut named = BTreeSet::new();
         let mut on_condition = BTreeSet::new();
         let mut reads_the_record = BTreeSet::new();
-        for statement in &app.policy.statements {
+        for (at, statement) in app.policy.statements.iter().enumerate() {
             let of_it = statement.condition.as_ref().map(of_the_record);
             if asked_of == AskedOf::Nothing && of_it.is_some_and(|of_it| of_it.reads_it && !of_it.has_no_form) {
                 continue;
             }
-            let name = statement_name(serving_in, statement);
+            // Each statement by its place in the bundle, as the app's author wrote them.
+            let name = format!("statement_{at}");
             if of_it.is_some_and(|of_it| of_it.reads_it) {
                 reads_the_record.insert(name.clone());
             }

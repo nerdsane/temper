@@ -22,20 +22,12 @@ use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::outcome::{CallEnded, ReadOutcome, ReadRequest, chain_head_named, read_outcome};
 use temper_kernel::policy::{Authority, HeldGrant};
 use temper_policy::machine_for;
-use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, World};
+use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 
 use crate::Ending;
 
 /// A seed's run: enough moves for its faults to land among them, and through a recovery of what they left.
-pub const STEPS: usize = 4_000;
-/// How many more runs of [`STEPS`] a seed's schedule goes on for, faults and all, while a run hasn't yet reached what its
-/// scenario needs of the faults. Seed 36 at f69445b1 drew sixteen faults in its first run and none that brings a holder
-/// back, so no log a caller had a head of was ever restored, and its run said nothing of a chain through a recovery.
-const MOST_MORE_RUNS: usize = 3;
-/// How many ordinary moves come between two draws for a fault, so that a log grows between them.
-const WORK_BETWEEN_FAULTS: usize = 3;
-/// In ten thousand transitions, what leaves a holder's tail lost or takes its actor from it, beside the seed's other faults.
-const LOST_TAIL_RATE: u32 = 15;
+pub const STEPS: usize = 2_400;
 /// The items of a run, each an actor of its own, so a takeover has a log of each to find.
 pub const ITEMS: [&str; 3] = ["one", "two", "three"];
 /// Who may read a range, by the app's one grant.
@@ -183,9 +175,10 @@ enum Seen {
     /// The log of the holder its owner record names, or a whole read with the faults over. All that any caller was told
     /// has to be there, since nothing was told until it was safe in the bucket.
     OfItsOwner,
-    /// A node's own copy, once another holder has taken the actor. Its tail may hold what no caller was told, which the
-    /// next holder never saw, so it is held to the chain alone.
-    OfAFormerHolder,
+    /// A node's own copy, once another holder has taken the actor. It may have stopped short of what a later holder told,
+    /// but every head a caller was told that it reaches has to be there; once a restore has just given it its rows, it may
+    /// not come up short of one either.
+    OfAFormerHolder { restored: bool },
     /// What a holder gave a caller while others were being answered: a head told since may be past its end.
     InAnAnswer,
 }
@@ -201,8 +194,10 @@ pub struct Chained {
     /// Moves sent, to send one again.
     sent: Vec<(String, Vec<u8>)>,
     next_key: u64,
-    /// Views to read again, at the next chance, and the epoch each node last held each actor under.
+    /// Views to read again, at the next chance, which of those a holder's restore has just given it, and the epoch each
+    /// node last held each actor under.
     unread: BTreeSet<(u64, String)>,
+    restored: BTreeSet<(u64, String)>,
     held_under: BTreeMap<(u64, String), u64>,
     /// What each log's last view showed at each position, by node, to see a tail replaced.
     shown: BTreeMap<(String, u64), Vec<u8>>,
@@ -248,8 +243,8 @@ impl Chained {
         heads.map(|(at, head)| (*at, head.clone())).collect()
     }
 
-    /// What a walk of a log comes to. Every entry names the head of the one before it on any view at all, and only a log
-    /// that may be held to what callers were told is held to their heads: see [`Seen`].
+    /// What a walk of a log against every head kept of it comes to, on any view at all: every entry names the head of the
+    /// one before it, and every head a caller was told is there. Which views may stop short of one: see [`Seen`].
     fn walked(&self, actor: &str, links: &[Link], seen: Seen, seen_as: &str) -> Result<(), String> {
         if let Some(first) = links.first()
             && first.position == 0
@@ -257,13 +252,11 @@ impl Chained {
         {
             return Err(format!("{seen_as}: {actor}'s first entry names a previous hash"));
         }
-        let kept = match seen {
-            Seen::OfAFormerHolder => Vec::new(),
-            Seen::OfItsOwner | Seen::InAnAnswer => self.kept_of(actor),
-        };
-        match verify(links, &kept) {
+        match verify(links, &self.kept_of(actor)) {
             Verdict::Holds => Ok(()),
-            Verdict::Shorter(_) if matches!(seen, Seen::InAnAnswer) => Ok(()),
+            Verdict::Shorter(_) if matches!(seen, Seen::InAnAnswer | Seen::OfAFormerHolder { restored: false }) => {
+                Ok(())
+            }
             verdict => Err(format!("{seen_as}: {actor}'s log came to {verdict:?}")),
         }
     }
@@ -426,6 +419,7 @@ impl Scenario for Chained {
             }
             Event::Restored { node, actor, epoch, .. } => {
                 self.unread.insert((*node, actor.clone()));
+                self.restored.insert((*node, actor.clone()));
                 self.held_under.insert((*node, actor.clone()), *epoch);
                 if self.kept.contains_key(actor) {
                     self.reached.restores_with_a_head += 1;
@@ -446,13 +440,14 @@ impl Scenario for Chained {
                     continue;
                 };
                 self.unread.remove(&here);
+                let restored = self.restored.remove(&here);
                 let seen_as = format!("node {}", node.id());
                 let links = links_of(&rows).map_err(|why| format!("{seen_as}, {actor}: {why}"))?;
                 let owner = world.owner_epoch(&actor);
                 let seen = if owner.is_some() && owner == self.held_under.get(&here).copied() {
                     Seen::OfItsOwner
                 } else {
-                    Seen::OfAFormerHolder
+                    Seen::OfAFormerHolder { restored }
                 };
                 self.walked(&actor, &links, seen, &seen_as)?;
                 self.reached.walks += 1;
@@ -470,20 +465,11 @@ impl Scenario for Chained {
     }
 }
 
-/// How a run under these rules goes: as a node runs, with the seed's faults on from its first step to its last.
+/// How a run under these rules goes: as a node runs, with the seed's faults on from its first step to its last, each kind
+/// at its usual weight and the seed's rate, with a draw on every transition.
 pub fn under_faults() -> Options {
     Options {
         steps: STEPS,
-        work_between_faults: WORK_BETWEEN_FAULTS,
-        rates: [
-            FaultKind::CrashInCommit,
-            FaultKind::CrashBetweenWrites,
-            FaultKind::TornWrite,
-            FaultKind::LostFsync,
-            FaultKind::Takeover,
-        ]
-        .map(|kind| (kind, LOST_TAIL_RATE))
-        .to_vec(),
         ..Options::as_a_node_runs()
     }
 }
@@ -563,25 +549,8 @@ impl Chained {
     }
 }
 
-/// The seed's schedule goes on, faults and all, a run's steps at a time and for at most [`MOST_MORE_RUNS`] more, until the
-/// run has reached what its scenario needs of the faults. A seed whose first run already has goes no further.
-fn on_until(sim: &mut Sim<Items>, checks: &mut Chained, enough: fn(&Reached) -> bool) -> Result<(), Failure> {
-    for _ in 0..MOST_MORE_RUNS {
-        if enough(&checks.reached) {
-            break;
-        }
-        sim.run_for(STEPS, checks)?;
-    }
-    Ok(())
-}
-
-/// A seed's run, and what a scenario holds of what it reached. `enough` is what the run has to have reached before its
-/// faults end, and `holds` what the scenario holds of all it reached.
-pub fn a_run(
-    seed: u64,
-    enough: fn(&Reached) -> bool,
-    holds: fn(&Sim<Items>, &Reached) -> Result<(), String>,
-) -> Ending {
+/// A seed's run of [`STEPS`] under its faults, and what a scenario holds of what it reached.
+pub fn a_run(seed: u64, holds: fn(&Sim<Items>, &Reached) -> Result<(), String>) -> Ending {
     let mut checks = Chained::default();
     let mut sim = match Sim::<Items>::start(seed, under_faults(), &mut checks) {
         Ok(sim) => sim,
@@ -589,7 +558,6 @@ pub fn a_run(
     };
     let went = sim
         .run(&mut checks)
-        .and_then(|()| on_until(&mut sim, &mut checks, enough))
         .and_then(|()| sim.quiet(&mut checks))
         .and_then(|()| checks.a_last_read_names_the_end(&mut sim, seed))
         .and_then(|()| checks.an_owner_walks_every_log(&mut sim, seed))

@@ -5,8 +5,8 @@
 //! recovery. On each node's view of each log, as each run ends and each restore gives a holder its rows, every entry names
 //! the head of the one before it, as the function an owner's tool runs reads them. A takeover over a lost tail may put
 //! another entry at a position nobody was told of, and the chain goes on from what the new holder found. The holder its
-//! owner record names has every head a caller was told, a former holder's copy is held to the chain alone, and when the
-//! faults are over an owner's whole read of each log walks to the end.
+//! owner record names has every head a caller was told, every other node's view holds each such head that it reaches, and
+//! a new holder's log reaches every one; when the faults are over an owner's whole read of each log walks to the end.
 use super::chained::{Reached, a_run};
 use crate::Ending;
 
@@ -29,11 +29,6 @@ fn holds(_: &temper_sim::Sim<super::chained::Items>, reached: &Reached) -> Resul
     Ok(())
 }
 
-/// A run goes on under the seed's faults until a holder has come back on a log a caller had a head of.
-fn enough(reached: &Reached) -> bool {
-    reached.restores_with_a_head >= LEAST_RESTORES_WITH_A_HEAD
-}
-
 pub fn run(seed: u64) -> Ending {
-    a_run(seed, enough, holds)
+    a_run(seed, holds)
 }

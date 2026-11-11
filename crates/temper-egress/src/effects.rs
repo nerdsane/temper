@@ -66,7 +66,7 @@ fn field<'a>(request: &'a Value, name: &str) -> Option<&'a str> {
 fn heard_of_status(status: u16, body: Vec<u8>) -> AttemptHeard {
     match status {
         429 => AttemptHeard::Transient,
-        503 => AttemptHeard::Transient,
+        502 | 503 => AttemptHeard::Transient,
         _ => match status / 100 {
             2 => AttemptHeard::Answered(body),
             5 => AttemptHeard::Unknown,

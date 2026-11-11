@@ -20,7 +20,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
 use temper_kernel::commit::{MachineFrom, MoveReply, MoveRequest, MoveTable, Serving};
 use temper_kernel::outcome::ReadRequest;
 use temper_kernel::policy::{Authority, HeldGrant, PolicyDoor};
-use temper_kernel::refusal::{RefusedBy, TypedRefusal, WouldLetThrough};
+use temper_kernel::refusal::{RefusedBy, TypedRefusal};
 use temper_policy::CedarDoor;
 use temper_sim::{Event, Failure, Options, Request, Scenario, Schedule, Sim, World};
 use temper_step::TransitionTable;
@@ -349,8 +349,7 @@ a_node_of!(ServedMoved, app_with_statements_moved());
 a_node_of!(ServedChanged, app_with_the_forbid_changed());
 
 /// Is this what a person or an agent who may do nothing on this ticket can hear of a move? What refused them is the
-/// policy, whatever state the ticket is in, unless the action itself is what's wrong. Whether a ticket is there they
-/// may hear, since a read of it says so to anyone.
+/// policy, whatever state the ticket is in, unless the action itself is what's wrong.
 fn a_stranger_may_hear(told: &TypedRefusal) -> bool {
     matches!(
         told.refused_by,
@@ -359,9 +358,6 @@ fn a_stranger_may_hear(told: &TypedRefusal) -> bool {
             | RefusedBy::Undeclared { .. }
             | RefusedBy::Input { .. }
             | RefusedBy::Request
-    ) || matches!(
-        told.would_pass,
-        WouldLetThrough::AnAbsentRecord | WouldLetThrough::ARecordThatExists
     )
 }
 

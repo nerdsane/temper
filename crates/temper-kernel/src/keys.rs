@@ -255,7 +255,7 @@ impl VaultKey {
         let name = self.name.as_str();
         match &self.user {
             None => format!("{}/app/{name}", self.app.scope),
-            Some(user) => format!("{}/user/{}/{name}", self.app.scope, hex_of_opaque(user)),
+            Some(user) => format!("{}/user/{user}/{name}", self.app.scope),
         }
     }
 
@@ -271,7 +271,8 @@ impl VaultKey {
         let parts: Vec<&str> = tail.split('/').collect();
         let (user, name) = match parts.as_slice() {
             [_, name] => (None, *name),
-            [_, user, name] => (Some(opaque_of_hex(user).ok_or(misread)?), *name),
+            // A user's id is what their tenant's door made it, and it may hold a slash.
+            [_, user @ .., name] => (Some(OpaqueId::parse(&user.join("/")).map_err(|_| misread)?), *name),
             _ => return Err(misread),
         };
         let Some(key) = Self::in_app(&app, user, Name::parse(name)?) else {
@@ -392,12 +393,12 @@ impl<W: KeyWrapper> KeyTable<W> {
             return Err(KeyTableError::NotWhatWasJournaled);
         };
         Ok(vec![
+            ObjectStep::Delete {
+                object: self.object_of(key),
+            },
             ObjectStep::Write {
                 object: format!("{}{}", self.destroyed_prefix(), key.text()),
                 bytes: Vec::new(),
-            },
-            ObjectStep::Delete {
-                object: self.object_of(key),
             },
         ])
     }
