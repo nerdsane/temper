@@ -244,6 +244,13 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
             println!("dst: {why}");
             ok = false;
         }
+        // And what `--invariants` prints is the list the suite registers, as its source has it, so a line added to the
+        // binary's printing can't name an invariant the storm never runs.
+        let read = |path: &str| fs::read_to_string(root.join(path)).unwrap_or_default();
+        for why in unregistered(&judged, &registered_invariants(read)) {
+            println!("dst: {why}");
+            ok = false;
+        }
         match shard {
             Some(shard) => in_shard(listed, shard),
             None => listed,
@@ -508,6 +515,98 @@ fn invariants_disagree(decls: &[Decl], judged: &[(String, Vec<String>)]) -> Vec<
     disagree
 }
 
+/// The storm's invariants as scenarios/suite/invariant.rs registers them, read from source: each
+/// `Box::new(super::<file>::<Type>` in `every()`, by the string its `impl Invariant for <Type>` in
+/// `scenarios/suite/<file>.rs` returns from `fn name`. An entry it can't read is named as unread, so it agrees with
+/// nothing.
+fn registered_invariants(read: impl Fn(&str) -> String) -> Vec<String> {
+    let list = read("scenarios/suite/invariant.rs");
+    let every = list.find("pub fn every()").map_or("", |at| &list[at..]);
+    let body = every.find("vec![").map_or("", |at| {
+        let rest = &every[at..];
+        &rest[..rest.find(']').unwrap_or(rest.len())]
+    });
+    let mut names = vec![];
+    for entry in body.split("Box::new(super::").skip(1) {
+        let name = entry.split_once("::").and_then(|(file, rest)| {
+            let ty: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            let source = read(&format!("scenarios/suite/{file}.rs"));
+            let implemented = source.find(&format!("impl Invariant for {ty} "))?;
+            let impl_body = &source[implemented..];
+            let named = impl_body.find("fn name(")?;
+            let after = &impl_body[named..];
+            let next_fn = after[1..].find("fn ").map_or(after.len(), |at| at + 1);
+            let literal = after[..next_fn].split('"').nth(1)?;
+            Some(literal.to_string())
+        });
+        names.push(name.unwrap_or_else(|| format!("<unread: {}>", entry.lines().next().unwrap_or_default().trim())));
+    }
+    names
+}
+
+/// The rules above on made-up sources, lists and runs: what `dst all` refuses and what it lets through.
+pub fn invariant_cases() -> (usize, Vec<String>) {
+    let list = "pub fn every() -> Vec<Box<dyn Invariant>> {\n    vec![\n        Box::new(super::inv_a::First),\n        \
+                Box::new(super::inv_b::Second::default()),\n    ]\n}\n";
+    let file_a = "impl Invariant for First {\n    fn name(&self) -> &'static str {\n        \"first\"\n    }\n}\n";
+    let file_b = "impl Invariant for Second {\n    fn name(&self) -> &'static str {\n        \"second\"\n    }\n}\n";
+    let read = |path: &str| match path {
+        "scenarios/suite/invariant.rs" => list.to_string(),
+        "scenarios/suite/inv_a.rs" => file_a.to_string(),
+        "scenarios/suite/inv_b.rs" => file_b.to_string(),
+        _ => String::new(),
+    };
+    let registered = registered_invariants(read);
+    let printed = |names: &[&str]| -> Vec<(String, Vec<String>)> {
+        names.iter().map(|name| ((*name).to_string(), vec![])).collect()
+    };
+    let mut broken = vec![];
+    if registered != ["first", "second"] {
+        broken.push(format!("the registered list reads as {registered:?}, not [\"first\", \"second\"]"));
+    }
+    let agree: [(&str, &[&str], bool); 4] = [
+        ("the binary prints the registered list", &["second", "first"], true),
+        ("the binary prints one the suite does not register", &["first", "second", "forged"], false),
+        ("the binary leaves one out", &["first"], false),
+        ("the binary prints one twice", &["first", "first", "second"], false),
+    ];
+    for (what, names, holds) in agree {
+        if unregistered(&printed(names), &registered).is_empty() != holds {
+            let verdict = if holds { "must agree, and did not" } else { "must disagree, and did not" };
+            broken.push(format!("the registered invariants: when {what}, the lists {verdict}"));
+        }
+    }
+    let run = |code: i32, stderr: &str| Output {
+        status: std::os::unix::process::ExitStatusExt::from_raw(code << 8),
+        stdout: b"trace h\n".to_vec(),
+        stderr: stderr.as_bytes().to_vec(),
+    };
+    let one = run(1, "it seed 3: transition 4: first (S-X) broke: y\n");
+    let two = run(1, "it seed 3: trace check: G-ACK is broken\nit seed 3: transition 4: first (S-X) broke: y\n");
+    let root = Path::new("/");
+    if !matches!(classify(root, "it", 3, &one), Outcome::Assertion(_)) {
+        broken.push("a seed's one failure line must read as an assertion".to_string());
+    }
+    if !matches!(classify(root, "it", 3, &two), Outcome::Crash(_)) {
+        broken.push("a seed with two failure lines must read as a crash".to_string());
+    }
+    (agree.len() + 3, broken)
+}
+
+/// Where what `--invariants` printed and what the suite registers part, by name.
+fn unregistered(judged: &[(String, Vec<String>)], registered: &[String]) -> Vec<String> {
+    let mut printed: Vec<&str> = judged.iter().map(|(name, _)| name.as_str()).collect();
+    let mut listed: Vec<&str> = registered.iter().map(String::as_str).collect();
+    printed.sort_unstable();
+    listed.sort_unstable();
+    if printed == listed {
+        return vec![];
+    }
+    vec![format!(
+        "{BINARY} --invariants prints {printed:?}, and scenarios/suite/invariant.rs registers {listed:?}"
+    )]
+}
+
 fn list(binary: &Path, cwd: &Path) -> Result<Vec<String>> {
     let out = scenario_command(binary, cwd)
         .arg("--list")
@@ -541,6 +640,12 @@ fn classify(root: &Path, scenario: &str, seed: u64, out: &Output) -> Outcome {
     let said = lines.next_back().unwrap_or_default();
     if traces > 1 {
         return Outcome::Crash(format!("{traces} trace lines, not one"));
+    }
+    // A scenario says how it failed once. A second line of that form, as a line added to the binary could print, would
+    // say what failed in other words than the scenario's.
+    let failure_lines = stderr.lines().filter(|l| l.starts_with(&format!("{scenario} seed {seed}: "))).count();
+    if failure_lines > 1 {
+        return Outcome::Crash(format!("{failure_lines} lines say how seed {seed} failed, not one"));
     }
     match out.status.code() {
         Some(0) if traces == 1 => Outcome::Pass,
