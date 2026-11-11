@@ -193,3 +193,14 @@ scenario=another_move_under_a_key_is_no_second_delivery seed=0 commit=2880f56ae3
 Every row of the table. Main has each row right, so the commit below takes one out, a tenant's log taking `read_commit`, which the old table could not say, and the commit after these lines puts it back.
 
 scenario=every_row_of_the_table_is_held seed=0 commit=e9e63ebacd723c5df233dd3016e1ebb7e02058d2 assertion=read_commit by Platform on tdc88c0cdb296e7d50b720b13e951a41c-platform: the table says it gets past it, and it answered Refused { reason: NotAllowed, read: [PlatformPosition { log: "tdc88c0cdb296e7d50b720b13e951a41c-platform", position: 2 }] }
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `another_move_under_a_key_is_no_second_delivery` seeds 0,1,2: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage).
+- `one_request_delivered_twice_is_one_move` seeds 0,1,2: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage).

@@ -317,3 +317,31 @@ run/unit-notes/dst-pathologies.md):
 - `a_kernel_commit_holds_its_time_due_and_bundle` seeds 0,2: "ledgered was asked from node 1 and said NeverRan(NoConnectio". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 2).
 - `a_rule_refuses_what_would_break_it` seeds 0: "node 1 has no log of ruled to read". Cause: under faults in waits (F: reproduce and triage).
 - `commit_time_never_goes_back` seeds 0: "clocked was asked from node 1 and said NeverRan(NoConnection". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_commit_holds_each_follow_on_as_declared` seeds 0,1,2: "followed was asked from node 1 and said NeverRan(Refused(Shu". Cause: under faults in waits (F: reproduce and triage).
+- `a_commit_stamps_each_record_it_writes_once` seeds 0,1: "stamped was asked from node 1 and said NeverRan(Refused(Shut". Cause: under faults in waits (F: reproduce and triage).
+- `a_fire_is_checked_at_the_position_it_fills` seeds 2: "Order-held was asked from node 1 and said NeverRan(NoConnect". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).
+- `a_fire_is_one_append_of_the_whole_move` seeds 1,2: "Remind did not commit: it answered None, and a caller heard". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 1); a timer promise under faults in waits (F: reproduce and triage) (seeds 2).
+- `a_fire_takes_what_its_arming_stored` seeds 1,2: "takes was asked from node 1 and said Unknown("this node lost". Cause: under faults in waits (F: reproduce and triage).
+- `a_guard_means_what_it_says` seeds 0,1,2: "with no fault drawn, only 0 of 113 were answered". Cause: under faults in waits (F: reproduce and triage).
+- `a_kernel_commit_holds_its_time_due_and_bundle` seeds 1: "node 1 has no log of ledgered to read: None". Cause: under faults in waits (F: reproduce and triage).
+- `a_long_log_is_read_whole` seeds 0,1,2: "long was asked from node 1 and said NeverRan(Refused(Shuttin". Cause: under faults in waits (F: reproduce and triage).
+- `a_move_is_refused_by_what_its_app_declares` seeds 0,1: "declared was asked from node 1 and said NeverRan(Refused(Shu". Cause: under faults in waits (F: reproduce and triage).
+- `a_row_reads_back_as_it_was_written` seeds 0,1: "kinds was asked from node 1 and said NeverRan(Refused(Shutti". Cause: under faults in waits (F: reproduce and triage).
+- `a_row_stays_once_written` seeds 0,1: "kept was asked from node 1 and said NeverRan(Refused(Shuttin". Cause: under faults in waits (F: reproduce and triage).
+- `a_rule_refuses_what_would_break_it` seeds 1: "ruled was asked from node 1 and said Unknown("this node lost". Cause: under faults in waits (F: reproduce and triage).
+- `an_action_takes_only_its_closed_input` seeds 0,1: "signed was asked from node 1 and said NeverRan(Refused(Shutt". Cause: under faults in waits (F: reproduce and triage).
+- `commit_holds_the_whole_move` seeds 0,1,2: "Order-whole was asked from node 1 and said NeverRan(Refused(". Cause: under faults in waits (F: reproduce and triage).
+- `commit_time_never_goes_back` seeds 1,2: "the holder's clock passed the last commit, 6175, and reads 9". Cause: under faults in waits (F: reproduce and triage).
+- `every_move_is_checked_at_the_position_it_fills` seeds 0,1,2: "held was asked from node 1 and said NeverRan(Refused(Shuttin". Cause: under faults in waits (F: reproduce and triage).
+- `kernel_commit_is_one_append_as_the_platform` seeds 0,1: "booked was asked from node 1 and said NeverRan(Refused(Shutt". Cause: under faults in waits (F: reproduce and triage).
+- `spawned_children_land_in_their_parents_commit` seeds 0,1: "parent was asked from node 1 and said NeverRan(Refused(Shutt". Cause: under faults in waits (F: reproduce and triage).
+- `timer_lands_in_the_commit_that_arms_it` seeds 0,1,2: "made was asked from node 1 and said NeverRan(Refused(Shuttin". Cause: under faults in waits (F: reproduce and triage).

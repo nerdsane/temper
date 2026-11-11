@@ -490,3 +490,19 @@ run/unit-notes/dst-pathologies.md):
 - `history_route_walks_a_records_pages` seeds 0: "the owner's first page should have gone through, and got 503". Cause: one ask under faults, none again under its key (B: the one client).
 - `read_route_answers_what_the_door_minted` seeds 0: "a read with an option no route takes should have been refuse". Cause: one ask under faults, none again under its key (B: the one client).
 - `the_platform_logs_run_again_once_disks_have_room` seeds 0: "a move went through with every node's disk full: 200 {"actor". Cause: under faults in waits (F: reproduce and triage).
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_key_past_its_limit_is_refused_as_past_it` seeds 1,2: "a move under a key of exactly its limit should have gone thr". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_path_names_the_record_it_moves` seeds 2: "the owner's proposal should have gone through, and got 503 {". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_token_acts_in_its_issuers_tenant_alone` seeds 1,3,9,12: "a's person naming b in a header should have been refused as". Cause: one ask under faults, none again under its key (B: the one client).
+- `history_route_walks_a_records_pages` seeds 3,7,10: "https://b.example/site's binding of records should have gone". Cause: one ask under faults, none again under its key (B: the one client).
+- `read_route_answers_what_the_door_minted` seeds 1,3,10: "the move that makes the record should have gone through, and". Cause: one ask under faults, none again under its key (B: the one client).
+- `the_platform_logs_run_again_once_disks_have_room` seeds 2,9: "the owner's proposal should have gone through, and got 503 {". Cause: one ask under faults, none again under its key (B: the one client).
+- `what_is_no_id_is_no_outage` seeds 2,3,7,13: "the owner's proposal should have gone through, and got 503 {". Cause: one ask under faults, none again under its key (B: the one client).

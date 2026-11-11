@@ -91,3 +91,21 @@ run/unit-notes/dst-pathologies.md):
 - `a_claim_is_released_only_once_its_move_cannot_commit` seeds 0,1: "the dead task's claim's release had not come 1000000 ms on,". Cause: a claim release or binding under faults in waits (F: reproduce and triage).
 - `a_move_whose_position_moved_runs_again` seeds 0,1,2: "with no fault drawn, a task could not tell how its move ende". Cause: under faults in waits (F: reproduce and triage).
 - `only_the_attempt_that_asked_takes_a_taken_answer` seeds 0,1: "the lost attempt's claim's release had not come 1000000 ms o". Cause: a claim release or binding under faults in waits (F: reproduce and triage).
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_claim_is_released_only_once_its_move_cannot_commit` seeds 2: "claimer was asked from node 1 and did not answer". Cause: a claim release or binding under faults in waits (F: reproduce and triage).
+- `a_first_create_through_the_door_claims_its_value_once` seeds 0,2: "a create of a fresh value through the door, with nobody else". Cause: under faults in waits (F: reproduce and triage).
+- `a_grant_for_one_value_is_not_taken_for_another` seeds 0,1,2: "a create gives a value of a unique key, and must name its cl". Cause: a claim release or binding under faults in waits (F: reproduce and triage) (seeds 0,1); under faults in waits (F: reproduce and triage) (seeds 2).
+- `a_value_given_up_goes_by_the_kernels_own_follow_on` seeds 0: "with no fault drawn, a task could not tell how its move ende". Cause: under faults in waits (F: reproduce and triage).
+- `a_value_given_up_is_released_after_its_move` seeds 0,2: "with no fault drawn, a task could not tell how its move ende". Cause: under faults in waits (F: reproduce and triage).
+- `a_value_is_claimed_under_the_name_the_door_gives_its_actor` seeds 0,1,2: "two creates of one value, and neither committed: [None, None". Cause: under faults in waits (F: reproduce and triage).
+- `only_an_initial_action_makes_a_record` seeds 0,1,2: "with no fault drawn, a task could not tell how its move ende". Cause: under faults in waits (F: reproduce and triage) (seeds 0,1); a claim release or binding under faults in waits (F: reproduce and triage) (seeds 2).
+- `only_the_attempt_that_asked_takes_a_taken_answer` seeds 2: "attempt 2 on a free value ended None". Cause: under faults in waits (F: reproduce and triage).
+- `two_creates_of_one_value_make_one_record` seeds 0,1,2: "two creates of one value, and neither committed: [None, None". Cause: under faults in waits (F: reproduce and triage).

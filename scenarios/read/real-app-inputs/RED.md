@@ -747,3 +747,34 @@ run/unit-notes/dst-pathologies.md):
 - `an_input_option_takes_what_it_holds` seeds 1: "aside given as ["a word"] should have been refused as bad_in". Cause: one ask under faults, none again under its key (B: the one client).
 - `any_id_names_one_actor` seeds 0,2: "a line under café 日本語 should have gone through, and got 503". Cause: one ask under faults, none again under its key (B: the one client).
 - `any_valid_id_reaches_its_record` seeds 0,3,4,6: "a read of the note under the id "a'b" once it was written sh". Cause: one ask under faults, none again under its key (B: the one client).
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_binding_lists_its_agents_kinds` seeds 1,2: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_body_past_its_cap_is_heard_refused` seeds 0,1,2,3: "the cluster's first start got no answer from the cluster's p". Cause: under faults in waits (F: reproduce and triage) (seeds 0); one ask under faults, none again under its key (B: the one client) (seeds 1,2,3).
+- `a_caller_past_the_cap_is_told_the_node_is_busy` seeds 1,2,3: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_child_is_reached_after_a_live_deploy` seeds 1,2: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_child_is_reached_by_its_id` seeds 1,2: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_conflict_names_the_child_that_holds_a_value` seeds 1,2,3: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_create_with_no_id_gets_one_by_its_key` seeds 1,2: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_kind_comes_from_its_credential_alone` seeds 1,2,3: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_long_id_is_kept_as_a_short_one` seeds 1,2,3: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_message_reaches_a_child_of_another_group` seeds 1,2: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_move_reads_what_its_app_declares` seeds 1: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_path_names_its_actions_record` seeds 1,2,3: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_program_id_that_is_no_text_is_no_person` seeds 0,1,2: "the cluster's first start got no answer from the cluster's p". Cause: under faults in waits (F: reproduce and triage) (seeds 0); one ask under faults, none again under its key (B: the one client) (seeds 1,2).
+- `a_read_gives_what_a_move_takes` seeds 1,2: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_refused_page_says_why` seeds 0,1,2: "the cluster's first start got no answer from the cluster's p". Cause: under faults in waits (F: reproduce and triage) (seeds 0); one ask under faults, none again under its key (B: the one client) (seeds 1,2).
+- `a_repeat_is_read_as_it_was_sent` seeds 2,3: "the app sample should have gone through, and got 503 {"code"". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_spawn_makes_only_its_own_records_child` seeds 1,2,3: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_value_is_claimed_through_the_route` seeds 1,3: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_wrong_value_moves_nothing` seeds 1,2: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
+- `an_input_option_takes_what_it_holds` seeds 0,2,3: "the cluster's first start got no answer from the cluster's p". Cause: under faults in waits (F: reproduce and triage) (seeds 0); one ask under faults, none again under its key (B: the one client) (seeds 2,3).
+- `any_id_names_one_actor` seeds 1: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
+- `any_valid_id_reaches_its_record` seeds 1,2,5,7: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).

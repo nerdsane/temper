@@ -126,3 +126,28 @@ run/unit-notes/dst-pathologies.md):
 - `a_pair_is_bound_in_one_tenant` seeds 0: "ann, on the other audience should have verified, and got Una". Cause: one ask under faults, none again under its key (B: the one client).
 - `only_a_managing_binding_lets_an_agent_touch_an_app` seeds 0: "ann under a pair of one app should have verified, and got Un". Cause: one ask under faults, none again under its key (B: the one client).
 - `verification_answers_three_ways` seeds 0: "a person of a deleted tenant should have been refused as Unk". Cause: one ask under faults, none again under its key (B: the one client).
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_binding_keeps_what_it_was_bound_with` seeds 0,1,2: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage) (seeds 0,1); one ask under faults, none again under its key (B: the one client) (seeds 2).
+- `a_credential_acts_only_in_its_tenant` seeds 0,1,2: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage) (seeds 0,1); one ask under faults, none again under its key (B: the one client) (seeds 2).
+- `a_credential_is_read_one_way` seeds 0,1,2: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage).
+- `a_follow_on_acts_as_its_cause_stored` seeds 0,1: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage).
+- `a_pair_is_bound_in_one_tenant` seeds 1,2: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage) (seeds 1); one ask under faults, none again under its key (B: the one client) (seeds 2).
+- `an_erased_person_comes_back_new` seeds 0,1,2: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage) (seeds 0,1); one ask under faults, none again under its key (B: the one client) (seeds 2).
+- `key_sets_are_checked_where_they_enter` seeds 0,1,2: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage) (seeds 0,1); one ask under faults, none again under its key (B: the one client) (seeds 2).
+- `kinds_come_from_the_binding_alone` seeds 0,1: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage).
+- `marks_say_what_a_binding_yields` seeds 0,1,2: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage).
+- `only_a_managing_binding_lets_an_agent_touch_an_app` seeds 1,2: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage) (seeds 1); one ask under faults, none again under its key (B: the one client) (seeds 2).
+- `platform_names_stay_out_of_tenant_reach` seeds 0,1: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage).
+- `policy_sees_the_kind` seeds 0,1: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage).
+- `principal_ids_are_opaque` seeds 0,1,2: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage) (seeds 0,1); one ask under faults, none again under its key (B: the one client) (seeds 2).
+- `the_door_holds_under_faults` seeds 0,1,2: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage) (seeds 0,1); one ask under faults, none again under its key (B: the one client) (seeds 2).
+- `two_principals_forge_nothing` seeds 0,1: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage).
+- `verification_answers_three_ways` seeds 1,2: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage).

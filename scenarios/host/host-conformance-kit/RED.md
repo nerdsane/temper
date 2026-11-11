@@ -353,3 +353,15 @@ run/unit-notes/dst-pathologies.md):
 - `kit_membership_and_placement` seeds 0,1,2: "under TornReadsAndWrites: node 2 was asked for an actor node". Cause: under faults in waits (F: reproduce and triage) (seeds 0); a floor or a window the faults in waits now keep from being met (D: more workload; C: the weight) (seeds 1,2).
 - `kit_start_hook_runs_before_an_actor_serves` seeds 1,2: "under CrashesMidAppend: the app's pointer was never set: not". Cause: a floor or a window the faults in waits now keep from being met (D: more workload; C: the weight).
 - `kit_task_hears_each_confirmed_commit` seeds 1: "under CrashesMidAppend: a write on a quiet holder was never". Cause: a floor or a window the faults in waits now keep from being met (D: more workload; C: the weight).
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `kit_lost_node_actors_are_taken_over` seeds 2: "under FaultsThroughRecovery: node 1 died and in 18262022 ms". Cause: under faults in waits (F: reproduce and triage).
+- `kit_task_hears_a_timer_runs_commit` seeds 2: "under FaultsThroughRecovery: task 1 heard commit 3 after [3]". Cause: under faults in waits (F: reproduce and triage).
+- `kit_task_hears_each_confirmed_commit` seeds 2: "under FaultsThroughRecovery: a write on a quiet holder was n". Cause: a floor or a window the faults in waits now keep from being met (D: more workload; C: the weight).

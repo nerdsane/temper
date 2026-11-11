@@ -273,3 +273,14 @@ scenario=an_owners_agent_does_all_an_owner_does seed=2 commit=920fae6a2f7a9de6e2
 scenario=an_owners_agent_does_all_an_owner_does seed=0 commit=4a6c4b15c1acf4841d70b81f3628034225ab1bac assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
 scenario=an_owners_agent_does_all_an_owner_does seed=1 commit=4a6c4b15c1acf4841d70b81f3628034225ab1bac assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
 scenario=an_owners_agent_does_all_an_owner_does seed=2 commit=4a6c4b15c1acf4841d70b81f3628034225ab1bac assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_nodes_door_asks_policy_first` seeds 7: "a first move a person may make heard Some(Committed { receip". Cause: under faults in waits (F: reproduce and triage).
+- `a_stranger_hears_one_answer_to_a_move` seeds 1: "c680 was asked and ended in Some(NotAnswered { node: 1, call". Cause: under faults in waits (F: reproduce and triage).
