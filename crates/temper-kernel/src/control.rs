@@ -50,7 +50,7 @@ use crate::log::{
     write_value,
 };
 use crate::platform::field_in;
-use crate::policy::{Authority, HeldGrant};
+use crate::policy::{Authority, HeldGrant, holds_the_grants_of};
 use crate::refusal::{Asked, may_ask};
 use crate::scope::{AppScope, RunningScope, ScopeHandle};
 use crate::served::FindsTables;
@@ -1187,27 +1187,24 @@ impl<G: FindsTables> Control<'_, G> {
         Ok(ControlReply::Committed { position })
     }
 
-    /// Is this caller a current owner? A person, and only by a grant this log holds (S-POLICY-05, S-POLICY-09).
+    /// Is this caller a current owner, as an ownership grant this log holds names one (S-POLICY-09)? A person, or an agent
+    /// acting for one, whose grants it holds as the door reads them (decision 134), so an agent for an owner does what that
+    /// owner does and an agent for anyone else nothing more (Sesh, decision 164 (d): "Everything an owner can").
     fn is_owner(&self, principal: &Principal) -> bool {
-        principal.kind() == CallerKind::Person && owners_in(&self.log.commits).contains(principal.id())
+        may_change_the_app(principal)
+            && holds_the_grants_of(principal).is_some_and(|person| owners_in(&self.log.commits).contains(person))
     }
 
-    /// Who may propose or deploy: an owner now, as an ownership grant on this log names one, or an agent for one
-    /// (S-POLICY-09, S-EVOLVE-01), and never whoever made the app if that is no longer so. A log no owner was ever
-    /// recorded on, as a node's own scenarios run it, takes any person, as before owners were.
+    /// Who may propose or deploy: an owner now, or an agent for one (S-POLICY-09, S-EVOLVE-01), and never whoever made the
+    /// app if that is no longer so. A log no owner was ever recorded on, as a node's own scenarios run it, takes any person,
+    /// as before owners were.
     fn may_change(&self, principal: &Principal) -> bool {
         let held = Held::of(&self.log.commits);
         let ever_owned = held.grants.iter().any(|one| one.gives == Grantable::Ownership) || !held.erased.is_empty();
         if !ever_owned {
             return may_change_the_app(principal);
         }
-        let person = match principal.kind() {
-            CallerKind::Person => Some(principal.id()),
-            CallerKind::AgentForPerson => principal.acting_for(),
-            CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => None,
-        };
-        let owners = owners_in(&self.log.commits);
-        person.is_some_and(|person| owners.contains(person) && !held.erased.contains(person))
+        self.is_owner(principal)
     }
 
     fn is_erased(&self, person: &OpaqueId) -> bool {
@@ -1394,7 +1391,7 @@ impl<G: FindsTables> Control<'_, G> {
             .collect())
     }
 
-    /// A current owner gives this grant (S-POLICY-03, S-POLICY-09).
+    /// A current owner, or an agent for one, gives this grant (S-POLICY-03, S-POLICY-09).
     fn give(
         &self,
         position: u64,
@@ -1420,7 +1417,7 @@ impl<G: FindsTables> Control<'_, G> {
         self.grant_move(position, &request, row, txn)
     }
 
-    /// A current owner takes this grant away, and never the last owner's (S-POLICY-09).
+    /// A current owner, or an agent for one, takes this grant away, and never the last owner's (S-POLICY-09).
     fn take(
         &self,
         position: u64,

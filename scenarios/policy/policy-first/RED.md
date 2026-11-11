@@ -68,3 +68,17 @@ scenario=a_role_given_lets_its_first_move_through seed=0 commit=2898872954138d59
 scenario=a_role_given_lets_its_first_move_through seed=1 commit=2898872954138d595358e29e0c42e2896b945163 assertion=transition 78: Zoe holds the filer role, and her File on filed-357 at the door was told Refused { reason: PolicyRefused }
 scenario=a_nodes_door_asks_policy_first seed=0 commit=2898872954138d595358e29e0c42e2896b945163 assertion=transition 25: agent-of-carol holds no permit to read, and at the door heard Some(Absent { reflects: Reflects { actor: "t00000000000000000000000000000007-a00000000000000000000000000000047-c181", position: None } })
 scenario=a_nodes_door_asks_policy_first seed=1 commit=2898872954138d595358e29e0c42e2896b945163 assertion=transition 26: agent-of-carol holds no permit to read, and at the door heard Some(Absent { reflects: Reflects { actor: "t00000000000000000000000000000007-a00000000000000000000000000000047-c480", position: None } })
+
+Sesh, decision 164 (d): "Everything an owner can". `an_owners_agent_does_all_an_owner_does` asks that an agent acting for an app's owner give and take a role and change the owners on the app's control actor, each recorded as the agent's act for that owner. At the commit below the control actor's `is_owner` takes only a person, so the agent's first grant is refused.
+
+scenario=an_owners_agent_does_all_an_owner_does seed=0 commit=920fae6a2f7a9de6e295811dfd753bf842dfd875 assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
+scenario=an_owners_agent_does_all_an_owner_does seed=1 commit=920fae6a2f7a9de6e295811dfd753bf842dfd875 assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
+scenario=an_owners_agent_does_all_an_owner_does seed=2 commit=920fae6a2f7a9de6e295811dfd753bf842dfd875 assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
+
+## an_owners_agent_does_all_an_owner_does, red again after the LetThrough names
+
+`world.rs`, which `an_owners_agent_does_all_an_owner_does` shares, moved to the LetThrough names (decision 164 (t)) after its red at 920fae6a2, so those three lines stop counting. It ran again at the commit below, where the control actor's `is_owner` and the door's `holds_the_grants_of` are main's, for that one commit; the next puts them back byte for byte.
+
+scenario=an_owners_agent_does_all_an_owner_does seed=0 commit=4a6c4b15c1acf4841d70b81f3628034225ab1bac assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
+scenario=an_owners_agent_does_all_an_owner_does seed=1 commit=4a6c4b15c1acf4841d70b81f3628034225ab1bac assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
+scenario=an_owners_agent_does_all_an_owner_does seed=2 commit=4a6c4b15c1acf4841d70b81f3628034225ab1bac assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
