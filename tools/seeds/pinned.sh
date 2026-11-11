@@ -22,6 +22,9 @@ registry="$cargo_home/registry"
 sep=$'\x1f'
 flags="--remap-path-prefix=$root=/temper-v2${sep}--remap-path-prefix=$registry=/registry${sep}--remap-path-prefix=$out=/build"
 flags="$flags${sep}-Ccodegen-units=1${sep}-Cstrip=symbols${sep}-Cdebuginfo=0"
+# It is a testing tool, so its debug assertions stay on in its release build (the lead, 11 November): admission's seed
+# runs check more for it. Production's nodes keep their own release build, which has them off.
+flags="$flags${sep}-Cdebug-assertions=on"
 kept=(HOME="$HOME" PATH="$(dirname "$rustc"):/usr/bin:/bin" CARGO_HOME="$cargo_home" RUSTUP_TOOLCHAIN="$channel")
 [ -z "${RUSTUP_HOME:-}" ] || kept+=(RUSTUP_HOME="$RUSTUP_HOME")
 [ -z "${CARGO_BUILD_JOBS:-}" ] || kept+=(CARGO_BUILD_JOBS="$CARGO_BUILD_JOBS")
