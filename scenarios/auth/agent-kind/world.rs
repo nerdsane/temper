@@ -514,7 +514,9 @@ impl Judge {
         if !asked.ends.says_of(&said) {
             return Err(format!("{}, and it answered {said:?}", asked.said()));
         }
-        if asked.action == ARM && matches!(said, MoveReply::Applied { .. }) {
+        // A resend of an arming under its key hears its first receipt, `Replayed`, when the first try committed: that
+        // arming is owed its fire as surely as one heard `Applied`.
+        if asked.action == ARM && matches!(said, MoveReply::Applied { .. } | MoveReply::Replayed { .. }) {
             self.owed.insert(actor.to_owned());
         }
         Ok(())
