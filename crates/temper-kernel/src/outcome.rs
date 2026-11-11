@@ -180,8 +180,8 @@ pub fn write_outcome(actor: &str, asks: Asks, ended: CallEnded<'_>) -> WriteOutc
 /*@
 /// What a write's caller may hear of how its call ended (S-COMMIT-02): what it read of the reply, if it had one. A caller
 /// the policy stopped, or that it could not decide for, hears nothing of how far the log has come (decision 99), though
-/// the reply keeps that for what checks a node. A write under its caller's key whose call never ran is unknown, since an
-/// earlier try under its key may have committed (DST findings 185).
+/// the reply keeps that for what checks a node. A write under its caller's key whose call never ran, or that stopped
+/// before its key was looked up, is unknown, since an earlier try under its key may have committed (DST findings 185).
 pub open spec fn write_is_told<E>(
     actor: Seq<char>,
     keyed: bool,
@@ -199,6 +199,12 @@ pub open spec fn write_is_told<E>(
             MoveReply::Refused { reason } =>
                 told matches WriteOutcome::Refused { reason: said, reflects } && said == reason
                     && reflects.actor@ == actor && reflects.position == if says_how_far(reason) { position } else { None },
+            MoveReply::BeforeItsKey { .. } => if keyed {
+                told matches WriteOutcome::Unknown { reflects } && reflects.actor@ == actor && reflects.position is None
+            } else {
+                told matches WriteOutcome::Failed { code, reflects } && code == FailureCode::Store
+                    && reflects.actor@ == actor && reflects.position is None
+            },
         },
         // A handler ran, and what it did can't be read from this.
         (CallEnded::Replied(_), _) => told matches WriteOutcome::Unknown { reflects } && reflects.actor@ == actor && reflects.position is None,
@@ -265,6 +271,15 @@ fn outcome_of_write<E>(
                     reflects: reflecting(actor, position),
                 }
             }
+            // It stopped before its key was looked up, so it says nothing of an earlier try under that key, which may
+            // have committed. Under no key, nothing else is its move (DST findings 185).
+            Some(Ok((MoveReply::BeforeItsKey { .. }, _))) if keyed => WriteOutcome::Unknown {
+                reflects: reflecting(actor, None),
+            },
+            Some(Ok((MoveReply::BeforeItsKey { .. }, _))) => WriteOutcome::Failed {
+                code: FailureCode::Store,
+                reflects: reflecting(actor, None),
+            },
             // A handler ran, and what it did can't be read from this.
             Some(Err(_)) | None => WriteOutcome::Unknown {
                 reflects: reflecting(actor, None),
