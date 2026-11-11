@@ -170,8 +170,8 @@ fn moves_in_the_log(world: &mut SpawnsWorld, actor: &str) -> Result<Vec<String>,
 fn note_in_the_log(world: &mut SpawnsWorld, actor: &str, line: &str) -> Result<Option<Value>, Stop> {
     let log = world.log_of(actor)?;
     let wrote = log.iter().flat_map(|commit| commit.written.iter());
-    let this = wrote.filter(|written| written.id.as_str() == line);
-    let last = this.last().map(|written| written.fields.get(&name("note")).cloned());
+    let mut this = wrote.filter(|written| written.id.as_str() == line);
+    let last = this.next_back().map(|written| written.fields.get(&name("note")).cloned());
     Ok(last.flatten())
 }
 
