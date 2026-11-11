@@ -4275,6 +4275,15 @@ impl<M: MakesMachine> Sim<M> {
                     let (cluster, work) = (&self.cluster, &mut self.outside_work);
                     let asks = cluster.on_its_clock(node, || work.turn(node, cluster.elapsed_ms()));
                     asked.extend(asks.into_iter().map(|ask| (node, ask)));
+                    // What the work said to keep loaded reaches the node's engine as `Node::keep_loaded` sends it there.
+                    for (actor, keep) in self.outside_work.kept(node) {
+                        let step = if keep {
+                            Step::Pin(node, actor)
+                        } else {
+                            Step::Unpin(node, actor)
+                        };
+                        self.take_alone(step, scenario)?;
+                    }
                 }
             }
             if asked.is_empty() {
