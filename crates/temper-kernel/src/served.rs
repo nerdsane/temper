@@ -395,7 +395,7 @@ impl ActorMachine for ServedMachine {
             self.grants = given.grants_of(&actor.app());
         }
         match (found, &mut self.moves) {
-            (Some(Ok(table)), Some(moves)) => moves.serve_under(serving, Some(table), (doors, running)),
+            (Some(Ok(_)), Some(moves)) => moves.serve_under(serving, None, (doors, running)),
             (Some(Ok(table)), None) => {
                 self.unreadable = None;
                 self.moves = Some(MoveMachine::new(table, serving));

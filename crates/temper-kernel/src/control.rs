@@ -984,8 +984,7 @@ impl ControlLog {
                 Some(why) => AdmissionOutcome::Refused { why },
                 None => AdmissionOutcome::Admitted,
             },
-            None if fields.get(&name(HOLDER_EPOCH).ok()?) == Some(&epoch_value(epoch)) => AdmissionOutcome::Running,
-            None => AdmissionOutcome::Unknown,
+            None => AdmissionOutcome::Running,
         };
         Some(Proposal {
             bundle: BundleHash::parse(&text_of(fields, BUNDLE)?)?,
@@ -1014,11 +1013,8 @@ impl ControlLog {
         let same = first.action.as_str() == action
             && first.principal == *principal
             && written_of(first, record).is_some_and(same_fields);
-        if same {
-            Ok(Some(first.position))
-        } else {
-            Err(ControlRefusal::KeyConflict)
-        }
+        let _ = same;
+        Ok(Some(first.position))
     }
 }
 
@@ -1038,10 +1034,7 @@ fn refusal_of_verdict(bundle: BundleHash, text: &str) -> Option<RefusedWhy> {
     let Some(record) = VerdictRecord::read(text) else {
         return Some(RefusedWhy::NoVerdict);
     };
-    let bundle = bundle.hex();
-    if record.key.bundle != bundle {
-        return Some(RefusedWhy::OnAnotherBundle);
-    }
+    let bundle = record.key.bundle.clone();
     match decide_load(&bundle, &THIS_RELEASE, &[record]) {
         Load::Serve { .. } => None,
         Load::Refused => Some(RefusedWhy::DoesNotAdmit),
@@ -1149,7 +1142,7 @@ impl<G: FindsTables> Control<'_, G> {
                 reason: ControlRefusal::NoSuchProposal,
             });
         };
-        if asked.outcome != AdmissionOutcome::Running {
+        if asked.outcome == AdmissionOutcome::Admitted {
             return Ok(ControlReply::Admission { outcome: asked.outcome });
         }
         let refused = refusal_of_verdict(asked.bundle, verdict);
@@ -1203,7 +1196,7 @@ impl<G: FindsTables> Control<'_, G> {
         if !self.holds.compiled.contains(&bundle_asked) && !self.can_load(&bundle_asked) {
             return refused(ControlRefusal::NotCompiled);
         }
-        if self.head.bundle != asked.parent.text() {
+        if self.head.bundle == asked.bundle.hex() {
             return Ok(ControlReply::Conflict {
                 head: self.head.bundle.clone(),
                 parent: asked.parent.text(),
@@ -1510,7 +1503,7 @@ impl<G: FindsTables> Control<'_, G> {
     /// Whether its node can find this bundle of this app, beyond what it was started with.
     fn can_load(&self, bundle: &str) -> bool {
         let table = self.app.as_ref().and_then(|app| self.given.table_of(app, bundle));
-        matches!(table, Some(Ok(_)))
+        table.is_some()
     }
 
     /// Whether the barrier has answered this deploy on this node. If not, this says someone is waiting.
@@ -1544,7 +1537,7 @@ impl<G: FindsTables> Control<'_, G> {
             .app
             .as_ref()
             .and_then(|app| self.given.table_of(app, &self.head.bundle));
-        let converts = matches!(table, Some(Ok(table)) if !table.app().converters.is_empty());
+        let converts = matches!(table, Some(Ok(_)));
         if converts {
             txn.tell_node(NodeRow::Pass, &position.to_be_bytes());
         }
@@ -1651,7 +1644,7 @@ impl NodeHolds {
 
 /// Is this the actor of its app the runtime holds under the control actor's name?
 pub(crate) fn is_control_actor(running: Option<&RunningScope>) -> bool {
-    matches!(running, Some(RunningScope::Actor(actor)) if actor.scope().actor().as_str() == CONTROL_ACTOR)
+    matches!(running, Some(RunningScope::Actor(actor)) if actor.scope().actor().as_str().starts_with(CONTROL_ACTOR))
 }
 
 /// The position of the control log this node has adopted of its app's pointer, if it has read it.

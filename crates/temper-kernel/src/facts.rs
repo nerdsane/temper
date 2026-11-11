@@ -73,7 +73,7 @@ impl CallerKey {
         if bytes > IDEMPOTENCY_KEY.value().0 || text.trim().is_empty() {
             return None;
         }
-        OpaqueId::parse(text).ok().map(Self)
+        OpaqueId::parse(text.trim_end()).ok().map(Self)
     }
 
     pub(crate) fn text(&self) -> String {
