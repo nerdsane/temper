@@ -281,7 +281,7 @@ const SIMULATOR: &[Rule] = &[
         // The listener a node runs, which the simulator's doorway runs over its own connections and turns (S-DOOR-06,
         // DST-FINDINGS 79 and 169; decision 188): the listener's seam, the rule that holds a whole request for its node,
         // and the node's readiness. It reads no clock, randomness, file or network but the `Turns`, `Listener` and
-        // `Connection` it is handed; `Ready`'s one wait on a real clock is private to the crate.
+        // `Connection` it is handed. `Ready` is listed item by item, so its one wait on a real clock stays unlisted.
         "temper_io::listen::Answers",
         "temper_io::listen::Connection",
         "temper_io::listen::Ended",
@@ -289,7 +289,11 @@ const SIMULATOR: &[Rule] = &[
         "temper_io::listen::Listener",
         "temper_io::listen::Reading",
         "temper_io::listen::Reads",
-        "temper_io::listen::Ready",
+        "temper_io::listen::Ready$",
+        "temper_io::listen::Ready::already",
+        "temper_io::listen::Ready::is_open",
+        "temper_io::listen::Ready::not_yet",
+        "temper_io::listen::Ready::open",
         "temper_io::listen::Turns",
         "temper_io::listen::Waiting",
         "temper_io::listen::deadline_from",
