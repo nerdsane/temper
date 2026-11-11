@@ -554,7 +554,9 @@ impl Default for Options {
             steps_between_whole_looks: 1,
             listings_fail: false,
             seam: false,
-            waits_for_its_lease: false,
+            // A node holds what comes in until it has a lease, as a node's program is configured
+            // (`temperd_execution::Config::of_a_node`), and never refuses it for want of one.
+            waits_for_its_lease: temperd_execution::Config::of_a_node().waits_for_its_lease,
             count_bucket: false,
             bucket_ceiling: 1,
             work_between_faults: 0,
