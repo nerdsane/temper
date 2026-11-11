@@ -49,6 +49,7 @@ use temper_host::pointers::{
 use temper_host::program;
 use temper_host::store_said;
 use temper_host::{FollowsGrants, Given};
+use temper_io::listen::{Held, Ready};
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::kinds::App;
 use temper_ir::kinds::door::Door;
@@ -1420,6 +1421,16 @@ struct AskOut {
     asked_at_ms: u64,
 }
 
+/// A workload's whole request a node's listener holds until that node is ready: the node and the life of it the request
+/// came to, the request, and its hold.
+#[derive(Debug)]
+struct HeldRequest {
+    node: u64,
+    life: u64,
+    request: Request,
+    held: doorway::HeldAtItsNode,
+}
+
 /// One run of one seed.
 #[derive(Debug)]
 pub struct Sim<M: MakesMachine> {
@@ -1609,6 +1620,10 @@ pub struct Sim<M: MakesMachine> {
     program_calls: BTreeMap<u64, (u64, u64, u64)>,
     /// The operator's configuration each node's latest life booted on, which its program begins with.
     booted_on: BTreeMap<u64, OperatorConfig>,
+    /// Each workload request a node's listener holds until that node is ready (`temper_io::listen::held_for_its_node`).
+    held_requests: Vec<HeldRequest>,
+    /// The node a scenario's own caller is held at now, and until when on its clock, so that time moves to then.
+    caller_held: Option<(u64, u64)>,
     /// A node's program's turn is going, so what it does brings no other.
     in_start_turn: bool,
     /// The assertion library (C-10): every property judges every transition, whatever the scenario.
@@ -1747,6 +1762,8 @@ impl<M: MakesMachine> Sim<M> {
             program_listings: BTreeMap::new(),
             program_calls: BTreeMap::new(),
             booted_on: BTreeMap::new(),
+            held_requests: vec![],
+            caller_held: None,
             in_start_turn: false,
             bucket_work: BTreeMap::new(),
             assertions: assertions::Library::ready(assertions::Simulator::default()),
@@ -2148,6 +2165,10 @@ impl<M: MakesMachine> Sim<M> {
         if !self.cluster.booted(from) {
             return self.refused(from, actor, body, scenario);
         }
+        let held = self.held_at_its_node(from, scenario)?;
+        if held != Some(Held::Goes) {
+            return self.told_while_held(from, (actor, body), held, scenario);
+        }
         let request = Request {
             actor: actor.to_owned(),
             body: body.to_vec(),
@@ -2167,6 +2188,63 @@ impl<M: MakesMachine> Sim<M> {
             self.scheduled_step(scenario)?;
         }
         Err(self.failure(format!("node {node} was still stalled after {DRIVE_STEPS} steps")))
+    }
+
+    /// A caller's whole request waits at its node's listener until that node's program has ended its start, by the rule
+    /// a node's listener holds each request by (`temper_io::listen::held_for_its_node`, S-CLUSTER-03, DST-FINDINGS 169),
+    /// on its node's clock, while the seed's schedule goes on, faults and all, as for a caller of a stalled node: how the
+    /// hold ended, or `None` if the node's life ended first and took the connection with it. A stalled node's listener
+    /// looks at nothing. A hold that outlasts the steps any drive takes has wedged the run.
+    fn held_at_its_node(&mut self, node: u64, scenario: &mut impl Scenario) -> Result<Option<Held>, Failure> {
+        let life = self.cluster.boots(node);
+        let ready = self.ready_of(node);
+        let mut held = doorway::HeldAtItsNode::from(self.cluster.mono_ms(node), ready);
+        for _ in 0..DRIVE_STEPS {
+            if !self.cluster.booted(node) || self.cluster.boots(node) != life {
+                self.caller_held = None;
+                return Ok(None);
+            }
+            if !self.cluster.paused(node)
+                && let Some(ended) = held.look(self.cluster.mono_ms(node))
+            {
+                self.caller_held = None;
+                return Ok(Some(ended));
+            }
+            self.caller_held = Some((node, held.until_ms()));
+            self.scheduled_step(scenario)?;
+        }
+        self.caller_held = None;
+        Err(self.failure(format!(
+            "a caller of node {node} was still held after {DRIVE_STEPS} steps"
+        )))
+    }
+    /// What a caller whose request its node's listener held, and did not hand on, hears: what a caller of a node that
+    /// died hears, if its node's life ended (`None`), or that it never ran, as a real listener's caller hears
+    /// `temper_api::http::not_ready` at its deadline, and may ask again.
+    fn told_while_held(
+        &mut self,
+        node: u64,
+        (actor, body): (&str, &[u8]),
+        held: Option<Held>,
+        scenario: &mut impl Scenario,
+    ) -> Result<(), Failure> {
+        let (told, may_have_run) = match held {
+            None => (SendError::Unknown("the caller's node died".to_owned()), true),
+            Some(_) => (SendError::NeverRan(NeverRan::BudgetUsed), false),
+        };
+        self.next_call += 1;
+        let event = Event::NotAnswered {
+            node,
+            call: self.next_call,
+            actor: actor.to_owned(),
+            body: body.to_vec(),
+            may_have_run,
+            error: format!("{told:?}"),
+            told,
+        };
+        self.trace.absorb(&event);
+        let said = scenario.heard(&event, &self.world());
+        said.map_err(|message| self.failure(message))
     }
 
     /// A caller of a node that is down hears what a connection refused says. Nothing ran.
@@ -2201,6 +2279,12 @@ impl<M: MakesMachine> Sim<M> {
         let lost = self.gone.contains(&from) || self.options.stay_dead.contains(&from);
         let from = up.filter(|_| lost).unwrap_or(from);
         self.until_it_runs(from, scenario)?;
+        if self.cluster.booted(from) {
+            let held = self.held_at_its_node(from, scenario)?;
+            if held != Some(Held::Goes) {
+                return self.told_while_held(from, (actor, body), held, scenario).map(|()| from);
+            }
+        }
         let name = runtime_name(actor);
         let has_files = self.door_lists(from, &name, scenario)?;
         // The door reads its node's own clock, as a real node's reads `Node::now_ms` and a handler here reads its node's.
@@ -3239,11 +3323,18 @@ impl<M: MakesMachine> Sim<M> {
             .iter()
             .filter(|(node, program)| up.contains(node) && program.boots == self.cluster.boots(**node))
             .filter_map(|(node, program)| Some(program.waits_until()?.saturating_sub(self.cluster.mono_ms(*node))));
+        // A request a node's listener holds is given up at its deadline, on that node's clock.
+        let held = self.held_requests.iter().map(|one| (one.node, one.held.until_ms()));
+        let holding = held
+            .chain(self.caller_held)
+            .filter(|(node, _)| up.contains(node))
+            .map(|(node, until)| until.saturating_sub(self.cluster.mono_ms(node)));
         wakeups
             .iter()
             .map(|(_, ms)| *ms)
             .chain(asking.filter(|ms| *ms > 0))
             .chain(starting.filter(|ms| *ms > 0))
+            .chain(holding.filter(|ms| *ms > 0))
             .min()
             .map(Step::Advance)
             .into_iter()
@@ -3251,7 +3342,8 @@ impl<M: MakesMachine> Sim<M> {
     }
     fn request_steps(&mut self, scenario: &mut impl Scenario) -> Vec<Step> {
         let from = self.admitting();
-        if from.is_empty() || (self.options.seam && self.calls.len() >= CALLS_OUT) {
+        let out = self.calls.len().saturating_add(self.held_requests.len());
+        if from.is_empty() || (self.options.seam && out >= CALLS_OUT) {
             return vec![];
         }
         let Some(request) = scenario.next_request(&mut self.work) else {
@@ -3263,7 +3355,21 @@ impl<M: MakesMachine> Sim<M> {
             _ => None,
         });
         let drawn = from[self.work.choose(from.len())];
-        vec![self.send_step(creeping.unwrap_or(drawn), self.next_call + 1, request)]
+        let node = creeping.unwrap_or(drawn);
+        // Its node's listener holds it until its node is ready (S-CLUSTER-03), and hands it on at once if it is.
+        let ready = self.ready_of(node);
+        let mut held = doorway::HeldAtItsNode::from(self.cluster.mono_ms(node), ready);
+        if held.look(self.cluster.mono_ms(node)) == Some(Held::Goes) {
+            return vec![self.send_step(node, self.next_call + 1, request)];
+        }
+        let life = self.cluster.boots(node);
+        self.held_requests.push(HeldRequest {
+            node,
+            life,
+            request,
+            held,
+        });
+        vec![]
     }
     /// A node's own ask of this actor, as a real node's `Node::ask` sends it, for its outside work, its pointers, its
     /// start or its grants.
@@ -4113,7 +4219,9 @@ impl<M: MakesMachine> Sim<M> {
             return Ok(());
         }
         self.in_start_turn = true;
-        let went = self.a_program_turn_on_each_node(scenario);
+        let went = self
+            .a_program_turn_on_each_node(scenario)
+            .and_then(|()| self.held_requests_turn(scenario));
         self.in_start_turn = false;
         went
     }
@@ -4134,13 +4242,7 @@ impl<M: MakesMachine> Sim<M> {
         // A node's program begins as its node starts, lease or none, as serve begins it once `Node::start` returns.
         for node in self.up() {
             let boots = self.cluster.boots(node);
-            if self.programs.get(&node).is_none_or(|program| program.boots != boots) {
-                let followed = self.followed.get(&node).into_iter().flatten();
-                let followed = followed.map(FollowedGrants::again).collect();
-                let config = self.booted_on.get(&node).unwrap_or(&self.options.operator).clone();
-                let program = node_work::ProgramOfALife::begins(boots, config, followed);
-                self.programs.insert(node, program);
-            }
+            self.program_of_this_life(node);
             let (wall_ms, mono_ms) = (self.wall_on(node), self.cluster.mono_ms(node));
             let Some(asked) = self
                 .programs
@@ -4168,6 +4270,54 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
         self.a_grants_turn_on_each_node(scenario)
+    }
+    /// This node's program for the life it is in, begun if it has not begun yet, as a node's program begins with its life.
+    fn program_of_this_life(&mut self, node: u64) {
+        let boots = self.cluster.boots(node);
+        if self.programs.get(&node).is_none_or(|program| program.boots != boots) {
+            let followed = self.followed.get(&node).into_iter().flatten();
+            let followed = followed.map(FollowedGrants::again).collect();
+            let config = self.booted_on.get(&node).unwrap_or(&self.options.operator).clone();
+            let program = node_work::ProgramOfALife::begins(boots, config, followed);
+            self.programs.insert(node, program);
+        }
+    }
+    /// What this node's callers are held until, for the life it is in: its program's start having ended.
+    fn ready_of(&mut self, node: u64) -> Ready {
+        self.program_of_this_life(node);
+        self.programs
+            .get(&node)
+            .map_or_else(Ready::not_yet, node_work::ProgramOfALife::ready)
+    }
+    /// Each workload request a node's listener holds, looked at again at its node's time: one whose node is now ready
+    /// goes on, as its node's listener hands it on, one whose deadline came first never ran and its caller hears so,
+    /// and one whose node's life ended went with the connection. A stalled node's listener looks at nothing.
+    fn held_requests_turn(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        for mut one in std::mem::take(&mut self.held_requests) {
+            let node = one.node;
+            let lives = self.cluster.booted(node) && self.cluster.boots(node) == one.life;
+            let ended = if lives {
+                if self.cluster.paused(node) {
+                    None
+                } else {
+                    one.held.look(self.cluster.mono_ms(node)).map(Some)
+                }
+            } else {
+                Some(None)
+            };
+            match ended {
+                None => self.held_requests.push(one),
+                Some(Some(Held::Goes)) => {
+                    let step = self.send_step(node, self.next_call + 1, one.request);
+                    self.take(step, scenario)?;
+                }
+                Some(held) => {
+                    let Request { actor, body } = one.request;
+                    self.told_while_held(node, (&actor, &body), held, scenario)?;
+                }
+            }
+        }
+        Ok(())
     }
     /// Whether this node's program has begun its outside work and its hearing of the commits it confirms, as a real
     /// node's does once its start has ended and its apps' grants have been asked.
