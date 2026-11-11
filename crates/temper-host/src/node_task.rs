@@ -148,6 +148,10 @@ impl<S: NodeSeam + Clone + 'static> NodeWork<S> {
             }
             if going.look.is_some() || !going.steps.is_empty() {
                 self.going.insert(actor, going);
+            } else {
+                // Nothing of it is under way here, a look that found no answer included, so nothing here keeps it
+                // loaded: the wake-up behind what is pending brings it back, and the next commit heard looks again.
+                self.seam.keep_loaded(&actor, false);
             }
         }
     }
