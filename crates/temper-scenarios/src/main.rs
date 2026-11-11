@@ -1,6 +1,8 @@
 //! `temper-scenarios --list`, and `temper-scenarios --run <name> --seed <n>`, which prints
 //! `trace <hash>` and exits nonzero if the scenario's assertions fail.
 //! `temper-scenarios --known-failing` lists scenarios that fail on the pinned runtime, by fact.
+//! `temper-scenarios --coverage <name> --seed <n>` runs as `--run` does, and each run says its fault coverage on
+//! stderr.
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;
@@ -178,8 +180,20 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        // As --run, and each run the scenario made also says on stderr which fault kinds did harm, which it had on and
+        // never landed, and which recovery paths the real code took (`Sim::fault_coverage`).
+        ["--coverage", name, "--seed", seed] => match seed.parse() {
+            Ok(seed) => {
+                temper_sim::say_fault_coverage();
+                run(name, seed)
+            }
+            Err(_) => {
+                eprintln!("a seed is a number: {seed}");
+                ExitCode::from(2)
+            }
+        },
         _ => {
-            eprintln!("usage: temper-scenarios --list | --known-failing | --run <name> --seed <n>");
+            eprintln!("usage: temper-scenarios --list | --known-failing | (--run | --coverage) <name> --seed <n>");
             ExitCode::from(2)
         }
     }

@@ -90,9 +90,9 @@ const DELAYED_MS: u64 = 200;
 /// What an app's control actor is called, under its prefix.
 const CONTROL_ACTOR: &str = "control";
 /// How far a skew puts one wall clock from the others, either way: the skew the pinned runtime's lease rule states
-/// (`temperd_ownership::STATED_SKEW_MS`), read from it, not copied. It is the tighter of the two a node runs under: v2's own
-/// `ALLOWED_CLOCK_SKEW` (30 s, S-WORK-05) is wider, and a skew past the runtime's would break its lease rule, so a
-/// deployment's clocks must keep within this one (C-09: "a clock per node skewed within the stated skew").
+/// (`temperd_ownership::STATED_SKEW_MS`), read from it, not copied. It is the tighter of the two a node runs under:
+/// v2's own `ALLOWED_CLOCK_SKEW` (30 s, S-WORK-05) is wider, and a skew past the runtime's would break its lease rule,
+/// so a deployment's clocks must keep within this one (C-09: "a clock per node skewed within the stated skew").
 pub const WIDEST_SKEW_MS: u64 = temperd_ownership::STATED_SKEW_MS;
 /// A scripted drive that takes more steps than this has wedged.
 const DRIVE_STEPS: usize = 20_000;
@@ -1470,6 +1470,25 @@ pub struct Sim<M: MakesMachine> {
     /// The commits each node has heard are confirmed and has yet to tell its work of.
     confirmed_heard: Vec<(u64, String, u64)>,
     taking_outside_turns: bool,
+    /// The kinds the run was started with, which a last look's [`Self::quiet`] does not clear from its coverage.
+    kinds_on: Vec<FaultKind>,
+}
+
+/// Whether each run says its fault coverage when it ends. Only the scenarios binary's `--coverage` sets it, and what
+/// it prints goes to stderr, so no trace and no other output changes.
+static SAY_COVERAGE: AtomicBool = AtomicBool::new(false);
+
+/// From now on each run prints [`Sim::fault_coverage`] on stderr as it ends.
+pub fn say_fault_coverage() {
+    SAY_COVERAGE.store(true, Ordering::Relaxed);
+}
+
+impl<M: MakesMachine> Drop for Sim<M> {
+    fn drop(&mut self) {
+        if SAY_COVERAGE.load(Ordering::Relaxed) {
+            eprintln!("{}", self.fault_coverage());
+        }
+    }
 }
 
 /// The ordinary moves, against which a fault's weight counts.
@@ -1587,7 +1606,9 @@ impl<M: MakesMachine> Sim<M> {
             grant_calls: BTreeMap::new(),
             grant_replies: vec![],
             modules: Arc::default(),
+            kinds_on: vec![],
         };
+        sim.kinds_on.clone_from(&sim.options.faults);
         sim.cluster.record_outputs();
         sim.cluster.validate_cores_every(sim.options.steps_between_whole_looks);
         // What every node is started with comes with no fault of its own: its program has it before it serves.
@@ -2320,6 +2341,34 @@ impl<M: MakesMachine> Sim<M> {
     #[must_use]
     pub fn took(&self, fits: impl Fn(&Step) -> bool) -> usize {
         self.cluster.trace.iter().filter(|step| fits(step)).count()
+    }
+    /// What this run's faults did, as one line: each kind that did harm, how often and how often to a node in its own
+    /// recovery; each kind the run had on that did none; how many landed during each window; the outside world's failed
+    /// steps; and every recovery path the real code took, by the names the runtime's cores and harness give them. A
+    /// scenario's coverage is the lines of every run it made (C-09: a seed set reports the fault kinds it reached).
+    #[must_use]
+    pub fn fault_coverage(&self) -> String {
+        let landed = self.landed();
+        let mut line = format!("coverage seed={} transitions={} fired=", self.seed, self.transitions);
+        for (kind, landings) in &landed {
+            let _ = write!(line, "{kind:?}:{}/{},", landings.times, landings.in_recovery);
+        }
+        line.push_str(" never=");
+        for kind in self.kinds_on.iter().filter(|kind| !landed.contains_key(kind)) {
+            let _ = write!(line, "{kind:?},");
+        }
+        line.push_str(" windows=");
+        for ((window, kind), count) in &self.during {
+            let _ = write!(line, "{window:?}.{kind:?}:{count},");
+        }
+        if let Some(outside) = &self.options.outside {
+            let _ = write!(line, " outside_failed={}", outside.world.faults());
+        }
+        let _ = write!(line, " recovery_paths={}:", self.cluster.coverage.len());
+        for path in &self.cluster.coverage {
+            let _ = write!(line, "{path};");
+        }
+        line
     }
     /// The real code reached this path, by the name the runtime's harness knows it by.
     #[must_use]
