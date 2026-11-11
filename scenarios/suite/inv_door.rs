@@ -1,4 +1,4 @@
-//! The door holds: nothing commits that the real door would refuse (S-POLICY-01, S-AUTH-04, S-POLICY-04).
+//! The door holds: nothing commits that the real door would refuse.
 //!
 //! After every step, each write of each commit in every node's log of an actor, as that node serves it, is asked again of
 //! the app's real door, made as a host makes it (`temper_policy::CedarDoors`), about that write at the commit's position.
@@ -13,11 +13,24 @@
 //!
 //! What it can't judge, it counts rather than passes over: a write of a commit no request of the client's caused (a
 //! timer's fire, a delivery, a message, a module's answer, the kernel's own), or whose request the client's record
-//! doesn't hold.
+//! doesn't hold. `door_holds` says how many of each a look found; nothing yet asks a floor of them at a run's end, which
+//! the storm's phases have no hook for, so a storm that judges no write is not yet caught (inventory row "inv_door
+//! refusal side" names it).
+//!
+//! It names no SPEC promise in `covers` yet. Its plant (run/logs/triage-t3/the-door-asked-as-a-person.patch: the kernel
+//! asks its door of an App's or a stranger's move as a person's) shows it failing on S-POLICY-01's default deny for a
+//! request's writes, and on nothing else: not on a commit under an old bundle's door after a deploy (it asks the door of
+//! the bundle the commit names), not on S-AUTH-04's other causes, and not on S-POLICY-04, since the storm's apps read
+//! no grant and the any-prefix rule above passes a revoked grant. What it covers is named once each is shown.
+//!
+//! Known gaps: the record as the move found it is this file's fold of the log's written rows, where production's fold
+//! also fills a declared field a row lacks with its initial value, so the two differ after a deploy that adds a field
+//! (the storm makes none); and grants are taken by `grants_in` at the commit's time, where a node adopts its control
+//! actor's answer and filters at its own clock, which differ only for a grant that expires.
 //!
 //! This asks the door itself again, so it catches a machine, a host or a kernel path that writes what its door would
 //! refuse, and not a door that answers wrongly: that is the policy scenarios' to catch.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use super::invariant::{Broken, Invariant, Observed, SpecId};
@@ -33,12 +46,9 @@ use temper_kernel::scope::{ActorScope, RunningScope, ScopeHandle, mint_running};
 use temper_policy::{CedarDoor, CedarDoors};
 use temper_step::authorized::WriteAsked;
 
-/// What this holds of SPEC.
-const COVERS: [&str; 3] = ["S-POLICY-01", "S-AUTH-04", "S-POLICY-04"];
-
-/// The SPEC IDs this invariant covers.
-pub fn covers() -> &'static [SpecId] {
-    &COVERS
+/// The SPEC IDs this invariant covers: none until a plant shows each (the doc above).
+pub const fn covers() -> &'static [SpecId] {
+    &[]
 }
 
 /// One actor's log as one node serves it, by the actor's runtime name.
@@ -64,13 +74,13 @@ pub struct Judged {
 }
 
 /// Every write of this log holds at the door, or the first that does not, said. `app_of` gives the app a commit's bundle
-/// names, with its control log; `sent` gives the request the client sent under this caller's key. A commit at a position
-/// in `judged_at` was judged on this node before, and a position, once filled, holds the same commit, so it is only read
-/// for what it wrote; each position judged now is added to it.
+/// names, with its control log; `sent` gives the request the client sent under this caller's key. A commit `judged_at`
+/// holds at its position, the same row whole, was judged on this node before, so it is only read for what it wrote; a
+/// position a node filled again with another commit is judged again. Each commit judged now is kept there.
 pub fn door_holds<'a>(
     served: Served<'_>,
     (app_of, sent): (impl Fn(&str) -> Option<Its<'a>>, impl Fn(&str) -> Option<MoveRequest>),
-    judged_at: &mut BTreeSet<u64>,
+    judged_at: &mut BTreeMap<u64, CommitRecord>,
 ) -> Result<Judged, String> {
     let RunningScope::Actor(actor) = mint_running(served.actor).map_err(|why| format!("{}: {why:?}", served.actor))?
     else {
@@ -85,7 +95,8 @@ pub fn door_holds<'a>(
     let mut judged = Judged::default();
     for commit in served.log {
         let mut judge = None;
-        if !judged_at.contains(&commit.position)
+        let seen_before = judged_at.get(&commit.position) == Some(commit);
+        if !seen_before
             && let (Some(Cause::Request), CommitKey::Caller(key), Some(its)) =
                 (commit.cause.of_move(), &commit.key, app_of(&commit.bundle))
             && let Some(request) = sent(key).filter(|request| request.action == commit.action)
@@ -96,7 +107,6 @@ pub fn door_holds<'a>(
             one.principal = commit.principal.clone();
             judge = Some((one, its));
         }
-        let seen_before = judged_at.contains(&commit.position);
         for written in &commit.written {
             let place = (written.record.clone(), written.id.clone());
             let Some((one, its)) = &judge else {
@@ -143,7 +153,7 @@ pub fn door_holds<'a>(
             judged.writes = judged.writes.saturating_add(1);
             stood.insert(place, written.fields.clone());
         }
-        judged_at.insert(commit.position);
+        judged_at.insert(commit.position, commit.clone());
     }
     Ok(judged)
 }
@@ -153,7 +163,7 @@ pub fn door_holds<'a>(
 /// door once on each node that serves it.
 #[derive(Debug, Default)]
 pub struct DoorHolds {
-    judged: Mutex<BTreeMap<(u64, String), BTreeSet<u64>>>,
+    judged: Mutex<BTreeMap<(u64, String), BTreeMap<u64, CommitRecord>>>,
 }
 
 impl Invariant for DoorHolds {
@@ -177,17 +187,25 @@ impl Invariant for DoorHolds {
             .judged
             .lock()
             .map_err(|_| broken("a check before this one panicked".to_owned()))?;
-        for actor in seen.actors() {
-            let Ok(RunningScope::Actor(handle)) = mint_running(actor) else {
+        for node in seen.nodes() {
+            // A disk a fault changed where it lay shows nothing of what a commit left.
+            if seen.disk_damaged(node) {
                 continue;
-            };
-            let control_log = control_log_of(seen, &handle).map_err(broken)?;
-            for node in seen.nodes() {
-                let Some(log) = seen.served_log(node, actor).map_err(broken)? else {
+            }
+            for actor in seen.held(node) {
+                let Ok(RunningScope::Actor(handle)) = mint_running(&actor) else {
+                    continue;
+                };
+                let control_log = control_log_of(seen, &handle).map_err(broken)?;
+                let Some(log) = seen.served_log(node, &actor).map_err(broken)? else {
                     continue;
                 };
                 let log: Vec<CommitRecord> = log.into_iter().map(|(_, commit)| commit).collect();
-                let served = Served { node, actor, log: &log };
+                let served = Served {
+                    node,
+                    actor: &actor,
+                    log: &log,
+                };
                 let app_of = |bundle: &str| {
                     seen.app_of(bundle).map(|app| Its {
                         app,
@@ -207,19 +225,18 @@ impl Invariant for DoorHolds {
 /// that log, as far as it had come.
 fn control_log_of(seen: &Observed<'_>, actor: &ScopeHandle<ActorScope>) -> Result<Vec<CommitRecord>, String> {
     let app = actor.app().app_key_prefix();
-    let control = seen.actors().iter().find(|name| {
+    let is_its_control = |name: &String| {
         matches!(mint_running(name), Ok(RunningScope::Actor(other))
             if other.app().app_key_prefix() == app && other.scope().actor().as_str() == CONTROL_ACTOR)
-    });
-    let Some(control) = control else {
-        return Ok(Vec::new());
     };
     let mut longest = Vec::new();
     for node in seen.nodes() {
-        if let Some(log) = seen.served_log(node, control)?
-            && log.len() > longest.len()
-        {
-            longest = log.into_iter().map(|(_, commit)| commit).collect();
+        for control in seen.held(node).into_iter().filter(is_its_control) {
+            if let Some(log) = seen.served_log(node, &control)?
+                && log.len() > longest.len()
+            {
+                longest = log.into_iter().map(|(_, commit)| commit).collect();
+            }
         }
     }
     Ok(longest)
