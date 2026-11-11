@@ -257,7 +257,7 @@ fn control_log_of(seen: &Observed<'_>, actor: &ScopeHandle<ActorScope>) -> Resul
 /// caller's request without it, on a clock with no skew (S-POLICY-04, decision 178). That node asks again before it
 /// decides once `GRANTS_ASK_AGAIN` has passed on its own clock since it last asked, and a node's clock may run up to the
 /// stated skew either side of true time (S-WORK-02), so its own clock can be read back by twice that over the window.
-const WINDOW_MS: u64 = GRANTS_ASK_AGAIN
+pub(super) const WINDOW_MS: u64 = GRANTS_ASK_AGAIN
     .value()
     .0
     .saturating_add(ALLOWED_CLOCK_SKEW.value().0.saturating_mul(2));
@@ -465,7 +465,8 @@ fn judge(
     let Some(record_log) = record_log(seen, refused, record_node, held_now)? else {
         return Ok(None);
     };
-    let Some(asked) = Asked::of(app, &actor, refused, &record_log, seen.wall_ms()) else {
+    let asked = (&refused.request, refused.decided_on);
+    let Some(asked) = Asked::of(app, &actor, asked, &record_log, seen.wall_ms()) else {
         return Ok(None);
     };
     let refuses = (least..=control_log.len()).any(|end| {
@@ -496,7 +497,7 @@ fn judge(
 
 /// The length of the shortest prefix of the control log that holds every change of it the client heard committed
 /// before this ask was sent, or with a window, by more than it before.
-fn heard_committed(
+pub(super) fn heard_committed(
     heard: &[Heard],
     control: &str,
     (at, sent_after, window): (usize, u64, Option<u64>),
@@ -561,14 +562,14 @@ fn record_log(
     Ok(Some(log.into_iter().filter(|commit| commit.position <= last).collect()))
 }
 
-/// A refused move, as its machine asks the door of it: its app's table, the app and scope a host makes its door of, the
+/// A decided move, as its machine asks the door of it: its app's table, the app and scope a host makes its door of, the
 /// move production builds of its request, and the records its actor's log held at the position it was decided on.
-struct Asked<'a> {
+pub(super) struct Asked<'a> {
     table: TransitionTable,
     app: &'a App,
     serving_in: ScopeHandle<AppScope>,
     declared: &'a Action,
-    one: Move,
+    pub(super) one: Move,
     records: ActorRecords,
     stands: Option<BTreeMap<Name, Value>>,
     /// The position its commit would have filled.
@@ -576,25 +577,26 @@ struct Asked<'a> {
 }
 
 impl<'a> Asked<'a> {
-    /// What the machine asks the door of this refused move, or `None` where its actor's log holds a record other than
-    /// its own, whose guard read the door is asked of too, or production makes no move of its request.
-    fn of(
+    /// What the machine asks the door of this move, decided on this last position of its actor's log, or `None` where
+    /// that log holds a record other than its own, whose guard read the door is asked of too, or production makes no
+    /// move of its request.
+    pub(super) fn of(
         app: &'a App,
         actor: &ScopeHandle<ActorScope>,
-        refused: &Refused<'_>,
+        (request, decided_on): (&MoveRequest, Option<u64>),
         log: &[CommitRecord],
         now_ms: u64,
     ) -> Option<Self> {
-        let declared = app.action(&refused.request.action)?;
+        let declared = app.action(&request.action)?;
         let now = Time(Int::from_i128(i128::from(now_ms)));
-        let one = move_of(app, &refused.request, declared, Cause::Request, &now).ok()?;
+        let one = move_of(app, request, declared, Cause::Request, &now).ok()?;
         let mut stood: BTreeMap<(Name, OpaqueId), BTreeMap<Name, Value>> = BTreeMap::new();
         for commit in log {
             for written in &commit.written {
                 stood.insert((written.record.clone(), written.id.clone()), written.fields.clone());
             }
         }
-        let own = (declared.record.clone(), refused.request.record.clone());
+        let own = (declared.record.clone(), request.record.clone());
         if stood.keys().any(|place| *place != own) {
             return None;
         }
@@ -612,14 +614,14 @@ impl<'a> Asked<'a> {
             one,
             records,
             stands,
-            position: refused.decided_on.map_or(0, |last| last.saturating_add(1)),
+            position: decided_on.map_or(0, |last| last.saturating_add(1)),
         })
     }
 
     /// Whether the machine, deciding this move under these grants, would refuse it by the policy: before its step, or
     /// where that lets it through and its step applies, at one of its writes. Both go through production's own
     /// `UnderPolicy`, made as a host makes a machine's, under these grants.
-    fn refused_under(&self, authority: Authority) -> bool {
+    pub(super) fn refused_under(&self, authority: Authority) -> bool {
         let under = UnderPolicy::of_the_host(&CedarDoors, self.app, &self.serving_in).under(authority);
         let said = asked_first(
             &self.table,
