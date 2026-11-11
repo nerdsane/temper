@@ -1,7 +1,9 @@
 //! The HTTP front of a node, as temper-serve runs production's API: production's own shell loop
 //! (`temper_api::shell::answer`) on one node, its asks through that node's door by the one client, once each, as a
-//! node's shell asks, and the verdicts it reads those admission writes of the bundle it is given. Nothing of the route
-//! or of the shell's loop is the suite's.
+//! node's shell asks. The verdict it reads of a bundle is the gate's on that bundle's bytes with no tool named, so a
+//! rule stops at no solver and a module at no builder, where admission's own program runs its tools: a bundle of the
+//! suite's that has neither is decided as admission decides it. Nothing of the route or of the shell's loop is the
+//! suite's.
 use std::cell::RefCell;
 
 use temper_api::shell::{self, AskEnded, ShellsNode};
@@ -180,10 +182,10 @@ pub fn goes_through(answer: &ApiAnswer) -> bool {
     (200..300).contains(&answer.status)
 }
 
-/// That an answer is a refusal, which no fault explains: a well-formed request refused.
+/// That an answer says its node can't answer now (503), which is how the API answers a request a fault kept from its end.
 #[must_use]
-pub fn refused(answer: &ApiAnswer) -> bool {
-    (400..500).contains(&answer.status)
+pub fn unavailable(answer: &ApiAnswer) -> bool {
+    answer.status == 503
 }
 
 /// The text an answer's JSON holds under this key.
