@@ -825,7 +825,7 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>) -> Result<(), WillNot
             say(&format!("serve: a turn at this node's pointers said {}", why.0));
             return;
         }
-        while let Some(one) = turns.next() {
+        while let Some(one) = turns.next_work() {
             match one {
                 NodeWork::Put { key, value } => node.board_put(&key, &value),
                 NodeWork::Remove { key } => node.board_remove(&key),

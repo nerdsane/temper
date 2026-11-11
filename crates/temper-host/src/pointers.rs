@@ -469,7 +469,7 @@ impl OnNode {
 /// simulator's on each of its nodes. A turn reads the board and, unless the board is empty and nothing asked has come
 /// back, what the node says of its actors ([`Pointers::turn`]). Its work then goes in order, each ask waited out before
 /// the next work and its reply kept for the next turn, and the next turn begins [`POINTER_TURN_EVERY`] after this one
-/// ends. Nothing here does I/O: whoever drives the node does each work as [`Self::next`] hands it over.
+/// ends. Nothing here does I/O: whoever drives the node does each work as [`Self::next_work`] hands it over.
 #[derive(Debug, Default)]
 pub struct PointerTurns {
     pointers: Pointers,
@@ -494,7 +494,7 @@ impl PointerTurns {
     /// The turn's next work, in its order, for whoever drives the node to do now. An ask is out until [`Self::heard`]
     /// is told how it ended, and nothing more comes until then. `None` once the turn has done its work, or while an ask
     /// is out.
-    pub fn next(&mut self) -> Option<NodeWork> {
+    pub fn next_work(&mut self) -> Option<NodeWork> {
         if self.asking.is_some() {
             return None;
         }

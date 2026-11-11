@@ -3339,7 +3339,7 @@ impl<M: MakesMachine> Sim<M> {
                 }
             }
         }
-        while let Some(one) = life.turns.next() {
+        while let Some(one) = life.turns.next_work() {
             did = true;
             match one {
                 NodeWork::Put { key, value } => self.cluster.board_put(node, &key, &value),
