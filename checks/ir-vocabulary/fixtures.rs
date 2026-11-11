@@ -34,8 +34,8 @@ use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, Many
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
-    ActionRef, AppChange, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What,
-    Who,
+    ActionRef, AppChange, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement,
+    What, Who,
 };
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{AlternateId, Field, Record, ShortLived, Stamp, Superstate, ThirdParty};

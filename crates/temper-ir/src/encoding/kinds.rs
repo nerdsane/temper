@@ -19,8 +19,8 @@ use crate::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, 
 use crate::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use crate::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use crate::kinds::policy::{
-    ActionRef, AppChange, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What,
-    Who,
+    ActionRef, AppChange, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement,
+    What, Who,
 };
 use crate::kinds::principal::{CallerKind, Cause};
 use crate::kinds::record::{AlternateId, Field, Record, ShortLived, Stamp, Superstate, ThirdParty};
