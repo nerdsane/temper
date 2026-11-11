@@ -7,6 +7,7 @@ use crate::Ending;
 use crate::client::{self, Ask, Asks, Way};
 use crate::read_first_path::{Claims, Issuer, Marks, bind_body};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::mem;
 use temper_api::{Api, ApiAnswer, ApiRequest, Asking, Turn};
 use temper_check::gate::{bundle_hash, verdict_on};
 use temper_check::loader::{BundleFile, generate_marked_part, load};
@@ -744,12 +745,16 @@ impl World {
         self.shell.work = work.into();
         self.sim.run(&mut self.shell)?;
         self.sim.quiet(&mut self.shell)?;
+        // What is left goes one at a time by the one client, out of the workload's reach: the client's waits run the
+        // schedule, which would otherwise hand the workload's next request out, and a request it took up then would
+        // still be out, and never judged, when this ends.
+        let rest = mem::take(&mut self.shell.work);
         if let Some(out) = self.shell.out.take() {
             let turn = self.heard(out.asking)?;
             let answer = self.run_out(turn)?;
             self.shell.judge(&out.holds, &answer);
         }
-        while let Some(next) = self.shell.work.pop_front() {
+        for next in rest {
             let answer = self.http(&next.request)?;
             self.shell.judge(&next.holds, &answer);
         }
