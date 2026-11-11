@@ -10,19 +10,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::Cause;
-use temper_ir::limits::POLICY_WORK;
 use temper_ir::schema::ServerValues;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, KernelCause, MoveReply, MoveRequest, RefusedFor, asked_first,
 };
 use temper_kernel::log::{LOG_PREFIX, log_key};
-use temper_kernel::policy::{Authority, PolicyAnswer, PolicyDoor, PolicyRequest};
-use temper_policy::CedarDoor;
+use temper_kernel::policy::PolicyAnswer;
+use temper_kernel::read::UnderPolicy;
+use temper_policy::CedarDoors;
+use temper_sim::conformance::app_scope_of;
 use temper_sim::{Event, NodeView, Scenario, World};
-use temper_step::authorized::{
-    Authorized, AuthorizedMove, NotAuthorized, PolicySide, WriteAsked, WriteRecord, through_the_door,
-};
+use temper_step::authorized::{AuthorizedMove, NotAuthorized, through_the_door};
 use temper_step::interpret::Tables;
 use temper_step::one_move::{rule_reads_true, step_rule_reads_true};
 use temper_step::rule_checks::CheckOver;
@@ -95,22 +94,16 @@ pub struct Seen {
     pub actions: BTreeSet<Name>,
 }
 
-/// The real door over the app's own statements, as the machine's is: what the step applies goes through it here too.
-#[derive(Debug)]
-struct TheDoor(CedarDoor);
-
-impl PolicySide for TheDoor {
-    fn authorize(&self, asked: &WriteAsked<'_>) -> Result<Authorized<WriteRecord>, NotAuthorized> {
-        self.0
-            .authorize(&PolicyRequest::for_write(asked, &Authority::default()), asked.position)
-    }
-}
-
 /// The checks of one run.
 #[derive(Debug)]
 pub struct Watching {
     table: TransitionTable,
-    door: TheDoor,
+    /// What each actor's machine decides under, by the app scope it is served in: the door its host makes for it and the
+    /// grants it holds (`UnderPolicy::of_the_host`, as `MoveMachine` takes at its start), so what the step applies goes
+    /// through the very door the machine's does.
+    doors: BTreeMap<String, UnderPolicy>,
+    /// The app, for the door of a scope not met yet.
+    app: App,
     /// The actions a refusal of which depends on the clock, and whether any rule reads it.
     clocked: BTreeSet<Name>,
     rules_read_the_clock: bool,
@@ -150,7 +143,8 @@ impl Watching {
         let clocked = clocked.map(|action| action.name.clone()).collect();
         let rules_read_the_clock = says_the_clock(format!("{:?}", app.rules));
         Self {
-            door: TheDoor(CedarDoor::new(&app, POLICY_WORK.value())),
+            doors: BTreeMap::new(),
+            app: app.clone(),
             table: TransitionTable::new(app.clone()),
             clocked,
             rules_read_the_clock,
@@ -170,6 +164,21 @@ impl Watching {
         }
     }
 
+    /// The door this actor's machine decides under, made the first time its app scope is met.
+    fn door_ready(&mut self, actor: &str) {
+        if let Some(scope) = app_scope_of(actor) {
+            let app = &self.app;
+            self.doors
+                .entry(scope.app_key_prefix())
+                .or_insert_with(|| UnderPolicy::of_the_host(&CedarDoors, app, &scope));
+        }
+    }
+
+    /// The door this actor's machine decides under, once [`Self::door_ready`] has made it.
+    fn door_of(&self, actor: &str) -> Option<&UnderPolicy> {
+        self.doors.get(&app_scope_of(actor)?.app_key_prefix())
+    }
+
     /// Every actor an answer named has been back, since `restored` was last cleared.
     pub fn all_back(&self) -> bool {
         self.answered.keys().all(|actor| self.restored.contains(actor))
@@ -179,6 +188,7 @@ impl Watching {
     /// makes of it and what the door says of what that applies.
     fn step_says(
         &self,
+        actor: &str,
         request: &MoveRequest,
         cause: Cause,
         now: &Time,
@@ -207,9 +217,12 @@ impl Watching {
             cause,
         };
         let stands = records.record(&declared.record, &one.record);
+        let door = self.door_of(actor).ok_or_else(|| RefusedFor::EngineError {
+            why: format!("{actor} is served in no app scope, so no door decides for it"),
+        })?;
         let first = asked_first(
             &self.table,
-            (&self.door.0, &Authority::default()),
+            (door.door(), door.authority()),
             (declared, &one, records, stands.as_ref()),
             |door, asked| door.decide(asked),
             |said| *said == PolicyAnswer::Permit,
@@ -220,7 +233,7 @@ impl Watching {
             PolicyAnswer::EngineError { why } => return Err(RefusedFor::EngineError { why }),
         }
         match step(&self.table, records, &one) {
-            StepOutcome::Applied(moved) => through_the_door(moved, records, &one, 0, &self.door)
+            StepOutcome::Applied(moved) => through_the_door(moved, records, &one, 0, door)
                 .map(AuthorizedMove::into_moved)
                 .map_err(|stopped| match stopped {
                     NotAuthorized::Refused => RefusedFor::PolicyRefused,
@@ -260,7 +273,12 @@ impl Watching {
     }
 
     /// This commit is what the step says of its move, on the records before it.
-    fn commit_is_what_the_step_says(&mut self, commit: &CommitRecord, fold: &Fold) -> Result<Option<OpaqueId>, String> {
+    fn commit_is_what_the_step_says(
+        &mut self,
+        actor: &str,
+        commit: &CommitRecord,
+        fold: &Fold,
+    ) -> Result<Option<OpaqueId>, String> {
         let Some((asked, cause)) = self.move_behind(commit, fold)? else {
             return Ok(None);
         };
@@ -271,7 +289,8 @@ impl Watching {
                 asked.action.as_str()
             ));
         }
-        match self.step_says(&asked, cause, &commit.commit_time, &fold.records) {
+        self.door_ready(actor);
+        match self.step_says(actor, &asked, cause, &commit.commit_time, &fold.records) {
             Err(reason) => {
                 if commit.refused.as_ref() != Some(&reason) {
                     return Err(format!(
@@ -415,7 +434,7 @@ impl Watching {
                     self.seen.records.insert((written.record.clone(), written.id.clone()));
                 }
                 self.records_seen.saw(self.table.app(), actor, &commit);
-                self.commit_is_what_the_step_says(&commit, &fold)
+                self.commit_is_what_the_step_says(actor, &commit, &fold)
                     .and_then(|_| self.rules_hold(&fold, &after, &commit))
                     .map_err(|why| format!("{actor} on node {node}, at {}: {why}", commit.position))?;
                 let state = (after.records.clone(), after.last_time.clone());
@@ -562,6 +581,7 @@ impl Watching {
     /// Each refusal whose records have been read is what the step says on them, in some history a node has shown.
     fn compare_refusals(&mut self) -> Result<(), String> {
         for one in std::mem::take(&mut self.refusals) {
+            self.door_ready(&one.actor);
             let start = (ActorRecords::new(), None);
             let states = match one.decided_on {
                 None => Some(core::slice::from_ref(&start)),
@@ -583,7 +603,9 @@ impl Watching {
                 let now = last
                     .clone()
                     .unwrap_or_else(|| Time(temper_ir::values::Int::from_i128(0)));
-                self.step_says(&one.asked, Cause::Request, &now, records).err() == Some(one.reason.clone())
+                self.step_says(&one.actor, &one.asked, Cause::Request, &now, records)
+                    .err()
+                    == Some(one.reason.clone())
             };
             if !states.iter().any(told) {
                 return Err(format!(

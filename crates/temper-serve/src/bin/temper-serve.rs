@@ -25,7 +25,8 @@ use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
-use temper_host::program::{Asking, Listing, ProgramSeam, Waiting, asks_on_a_commit, node_program};
+use temper_host::program::{ProgramSeam, asks_on_a_commit, node_program};
+use temper_host::start::{AtTheLog, StartWork, Starting};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
@@ -833,6 +834,18 @@ struct OutsideBegins {
     learned: Option<LearnedGrants>,
 }
 
+/// What one of this host's calls came to, handed to the node's program as done, since each call holds its thread until
+/// it is: a future that is ready at its first look.
+struct Done<T>(Option<T>);
+
+impl<T: Unpin> core::future::Future for Done<T> {
+    type Output = T;
+
+    fn poll(mut self: core::pin::Pin<&mut Self>, _: &mut core::task::Context<'_>) -> core::task::Poll<T> {
+        self.0.take().map_or(core::task::Poll::Pending, core::task::Poll::Ready)
+    }
+}
+
 /// What this node's program meets of its node as it starts (`temper_host::program`): this host's I/O, each call holding
 /// its thread as the node's own calls do, and its long-running parts begun on threads of their own.
 struct ServeSeam(Node<Hosted<PlatformMachine>>);
@@ -840,24 +853,64 @@ struct ServeSeam(Node<Hosted<PlatformMachine>>);
 impl ProgramSeam for ServeSeam {
     type Parts = OutsideBegins;
     type Failed = WillNotServe;
+    // Each of this host's calls holds its thread until it is done, so what is under way is already done.
+    type Listing<'a> = Done<Option<bool>>;
+    type Asking<'a> = Done<Option<Vec<u8>>>;
+    type Waiting<'a> = Done<()>;
+    type Starting<'a> = Done<Vec<StartReport>>;
     fn now_ms(&self) -> u64 {
         Node::<Hosted<PlatformMachine>>::now_ms()
     }
     fn cluster_log(&self) -> Result<RunningScope, InputError> {
         mint_running(CLUSTER_LOG)
     }
-    fn wait(&self, ms: u64) -> Waiting<'_> {
+    fn wait(&self, ms: u64) -> Self::Waiting<'_> {
         Node::<Hosted<PlatformMachine>>::wait_ms(ms);
-        Box::pin(core::future::ready(()))
+        Done(Some(()))
     }
-    fn has_files<'a>(&'a self, actor: &'a str) -> Listing<'a> {
-        Box::pin(core::future::ready(self.0.has_files(actor)))
+    fn has_files<'a>(&'a self, actor: &'a str) -> Self::Listing<'a> {
+        Done(Some(self.0.has_files(actor)))
     }
-    fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a> {
-        Box::pin(core::future::ready(reply_of(self.0.ask(actor, &body))))
+    fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Self::Asking<'a> {
+        Done(Some(reply_of(self.0.ask(actor, &body))))
     }
     fn say(&self, said: &str) {
         say(&format!("serve: {said}"));
+    }
+    /// Its first start, on this thread to its end, as each of this host's calls holds its thread until done: what it
+    /// asks the cluster's log when it boots, which records the issuer the operator named if none is recorded
+    /// (S-CLUSTER-02), each ask through the log's door, as `temper_host::start` says. This loop is serve's own again, as
+    /// it was before 169 (A): the simulator's seam runs `temper_host::program::asks_of_the_cluster_log`, which this
+    /// restates, until a first start that 43-no-issuer can read through a seam is found (inventory A1-7).
+    fn first_start<'a>(&'a self, config: &'a OperatorConfig) -> Self::Starting<'a> {
+        let mut starting = Starting::booted_on(config);
+        let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
+        loop {
+            let at_ms = now_ms();
+            match starting.next(at_ms) {
+                None | Some(StartWork::Done) => break,
+                Some(StartWork::Wait(ms)) => Node::<Hosted<PlatformMachine>>::wait_ms(ms),
+                Some(StartWork::List) => {
+                    let reply = match starting.listed(mint_running(CLUSTER_LOG), self.0.has_files(CLUSTER_LOG), at_ms) {
+                        Some(AtTheLog::Ask(ask)) => reply_of(self.0.ask(CLUSTER_LOG, &ask)),
+                        Some(AtTheLog::Told(reply)) => Some(reply),
+                        Some(AtTheLog::ListingFailed) => {
+                            say(&format!("serve: a listing of {CLUSTER_LOG} failed"));
+                            None
+                        }
+                        Some(AtTheLog::Unreadable(why)) => {
+                            say(&format!(
+                                "serve: the cluster's log could not read what a start asked: {why:?}"
+                            ));
+                            None
+                        }
+                        None => None,
+                    };
+                    starting.heard(reply.as_deref(), now_ms());
+                }
+            }
+        }
+        Done(Some(starting.starts().reports()))
     }
     fn keep_the_pointers(&self) -> Result<(), WillNotServe> {
         keep_the_pointers(&self.0)
@@ -982,7 +1035,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     };
     // The node's program as it starts, the one the simulator runs on each of its nodes: its pointers, its first start,
     // its apps' grants, then its outside work and its hearing of commits.
-    let program = async move { node_program(&seam, config, following, parts).await };
+    let program = node_program(seam, config, following, parts);
     let (reports, began) = run_here(Box::pin(program));
     for report in reports {
         match report {

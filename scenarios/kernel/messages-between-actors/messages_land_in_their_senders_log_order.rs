@@ -10,8 +10,8 @@
 //! the workload ask each record as a node's door asks it, by its type and id, and each log is read under the name the
 //! door gives its actor.
 use super::parcels::{
-    IDLE_MS, MINUTE_MS, NODES, PAST_ANY_LEASE_MS, SOON_MS, WATCHED_MS, Watching, Work, actions_of, at_the_door,
-    decisions_of, faults_here, move_of, name, outcomes_of, receiver_of,
+    IDLE_MS, NODES, PAST_ANY_LEASE_MS, SOON_MS, WATCHED_MS, Watching, Work, actions_of, at_the_door, decisions_of,
+    faults_here, move_of, name, outcomes_of, receiver_of,
 };
 use crate::Ending;
 use temper_ir::kinds::App;
@@ -21,6 +21,7 @@ use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
+use temper_ir::limits::WAKE_SCAN_EVERY;
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, OpaqueId, Type, Value};
 use temper_kernel::commit::{CommitKey, CommitRecord, MachineFrom, MoveTable, Serving};
@@ -128,7 +129,7 @@ fn until_beyond() -> Expr {
             Box::new(status("Stuck")),
         )),
         then: Box::new(millis(PAST_THE_LAST_DEADLINE_MS)),
-        otherwise: Box::new(millis(i128::from(MINUTE_MS))),
+        otherwise: Box::new(millis(60_000)),
     }
 }
 
@@ -423,7 +424,7 @@ fn script(sim: &mut Sim<Relay>, checks: &mut Watching, seed: u64) -> Result<(), 
     sim.quiet(checks)?;
     let mut left = WATCHED_MS;
     while left > 0 {
-        let by = left.min(MINUTE_MS);
+        let by = left.min(WAKE_SCAN_EVERY.value().0);
         left -= by;
         sim.pass(by, &NODES, checks)?;
         sim.quiet(checks)?;

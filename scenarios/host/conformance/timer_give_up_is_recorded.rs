@@ -1,4 +1,4 @@
-//! covers = ["S-LOG-06"]
+//! covers = ["S-LOG-06", "C-09"]
 //! route = "dst"
 //! fact = "a timer's give-up is recorded"
 //!

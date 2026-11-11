@@ -15,19 +15,45 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use temper_ir::kinds::App;
 use temper_ir::kinds::action::Require;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_step::rule_checks::Reads;
 
 use crate::commit::CommitRecord;
-use crate::policy::{Authority, DecidedBy, PolicyDoor, ReadAnswer, ReadRequest, RequestResource};
+use crate::policy::{Authority, DecidedBy, MakesDoors, PolicyDoor, ReadAnswer, ReadRequest, RequestResource};
+use crate::scope::{AppScope, ScopeHandle};
 
-/// What a machine asks its read decisions of, and the grants it reads.
+/// What a machine asks its decisions of, and the grants it reads.
 #[derive(Debug)]
-pub(crate) struct UnderPolicy {
+pub struct UnderPolicy {
     pub(crate) door: alloc::boxed::Box<dyn PolicyDoor>,
     pub(crate) authority: Authority,
+}
+
+impl UnderPolicy {
+    /// What a machine that answers through its host's doors decides under: the door its host makes for this app as it
+    /// serves it in this scope, and no grants. A machine takes this at its start, and whatever has to know what that
+    /// machine's door says asks this one.
+    pub fn of_the_host(doors: &impl MakesDoors, app: &App, serving_in: &ScopeHandle<AppScope>) -> Self {
+        Self {
+            door: alloc::boxed::Box::new(doors.door_of(app, serving_in)),
+            authority: Authority::default(),
+        }
+    }
+
+    /// The door every decision goes to.
+    #[must_use]
+    pub fn door(&self) -> &dyn PolicyDoor {
+        self.door.as_ref()
+    }
+
+    /// The grants every decision is made under.
+    #[must_use]
+    pub const fn authority(&self) -> &Authority {
+        &self.authority
+    }
 }
 
 /// One record's stored value at a named position of its actor's log, which the door may be asked about.
