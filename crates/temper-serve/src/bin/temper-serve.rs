@@ -986,7 +986,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     };
     // The node's program as it starts, the one the simulator runs on each of its nodes: its pointers, its first start,
     // its apps' grants, then its outside work and its hearing of commits.
-    let program = async move { node_program(&seam, config, following, parts).await };
+    let program = node_program(seam, config, following, parts);
     let (reports, began) = run_here(Box::pin(program));
     for report in reports {
         match report {
