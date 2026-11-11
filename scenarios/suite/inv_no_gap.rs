@@ -25,8 +25,9 @@ impl Invariant for NoGap {
                 continue;
             }
             for actor in seen.held(node) {
-                // A read its node can't make now shows nothing to judge; a row it reads that does not decode is broken.
-                let Ok(Some(rows)) = seen.served_rows(node, &actor) else {
+                // A read the storm's own disk fault failed shows nothing to judge (`Observed::log_rows`); any other
+                // failed read, and a row it reads that does not decode, is broken.
+                let Some(rows) = seen.log_rows(node, &actor).map_err(broken)? else {
                     continue;
                 };
                 for (at, (_, row)) in rows.iter().enumerate() {

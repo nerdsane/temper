@@ -13,7 +13,8 @@
 //! not cancelled or replaced since, is not read here.
 //!
 //! Each node's log of each actor it holds is read, as that node serves it (`Observed::held`), so a receiver no client
-//! asked of is judged too; a log its node can't read now is passed over, and a row that does not decode breaks the run.
+//! asked of is judged too; a read the storm's own disk fault failed shows nothing to judge (`Observed::log_rows`), and
+//! any other failed read, or a row that does not decode, breaks the run.
 //! A fire and a give-up each name the arming they spend, by the position of the commit that armed it (`caused_by`) and
 //! the timer (`fired`), and a `GiveUp` commit names it in its cause as well, so two commits of one log that name one
 //! arming are two ends of it. A message is decided in its receiver under the key its sender's commit stored for it at
@@ -77,13 +78,14 @@ const fn broken(invariant: &'static str, what: String) -> Broken {
     Broken { invariant, what }
 }
 
-/// Each node's log of each actor it holds, as that node serves it. A read its node can't make now shows nothing to judge,
-/// as `NoGap` reads one; a row it reads that does not decode is broken.
+/// Each node's log of each actor it holds, as that node serves it, read as `Observed::log_rows` reads one: a read the
+/// storm's own disk fault failed shows nothing to judge, and any other failed read, or a row that does not decode, is
+/// broken.
 fn served(seen: &Observed<'_>) -> Result<Vec<(u64, String, Vec<CommitRecord>)>, String> {
     let mut logs = vec![];
     for node in seen.nodes() {
         for actor in seen.held(node) {
-            let Ok(Some(rows)) = seen.served_rows(node, &actor) else {
+            let Some(rows) = seen.log_rows(node, &actor)? else {
                 continue;
             };
             let mut log = Vec::with_capacity(rows.len());
