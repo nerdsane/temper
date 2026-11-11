@@ -67,4 +67,3 @@ pub fn start_ended(epoch: u64, ended: Result<&[u8], (StoreSaid, &str)>) -> Start
         Err((said @ (StoreSaid::FileUnreadable | StoreSaid::DiskRefused), _)) => StartEnded::store_failed(epoch, said),
     }
 }
-

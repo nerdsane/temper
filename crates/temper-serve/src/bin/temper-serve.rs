@@ -49,7 +49,9 @@ use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine};
-use temper_kernel::scope::{ActorScope, AppScope, InputError, RunningScope, ScopeHandle, Scoped, ScopedMap, mint_running};
+use temper_kernel::scope::{
+    ActorScope, AppScope, InputError, RunningScope, ScopeHandle, Scoped, ScopedMap, mint_running,
+};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartReport, StoreSaid, status_of};
@@ -1059,7 +1061,9 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
                     .as_deref()
                     .map_err(|failure| (said_by(failure.kind), failure.said.as_str())),
             )),
-            StartHeard::StoreFailed { epoch, reason, .. } => Some(StartEnded::store_failed(*epoch, said_by(reason.kind))),
+            StartHeard::StoreFailed { epoch, reason, .. } => {
+                Some(StartEnded::store_failed(*epoch, said_by(reason.kind)))
+            }
             StartHeard::Unloaded { .. } => None,
         };
         if let (Some(scope), Some(ended)) = (actor_of(&actor), ended) {
