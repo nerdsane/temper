@@ -143,9 +143,6 @@ scenarios/door/declared-destinations/world.rs LOOPBACK IpAddr::V4(Ipv4Addr::new(
 scenarios/door/declared-destinations/world.rs OWN_API_ADDRESS IpAddr::V4(Ipv4Addr::new(8,8,4,4)) | base
 scenarios/door/declared-destinations/world.rs READS 4 | base
 scenarios/door/declared-destinations/world.rs SECURE_ADDRESS IpAddr::V4(Ipv4Addr::new(93,184,216,35)) | base
-scenarios/door/declared-destinations/world.rs STEPS_PER_WAIT 300 | base
-scenarios/door/declared-destinations/world.rs WAITS 12 | base
-scenarios/door/declared-destinations/world.rs start.steps STEPS_PER_WAIT | base
 scenarios/host/conformance/all_or_nothing.rs PAST_THE_TIMER_MS 10_000 | base
 scenarios/host/conformance/all_or_nothing.rs run.steps 8_000 | base
 scenarios/host/conformance/answered_writes_are_in_every_later_restore.rs LAST_LOOKS 3 | base
@@ -609,7 +606,6 @@ scenarios/kernel/module-node/every_call_is_a_fresh_instance_on_any_node.rs FRESH
 scenarios/kernel/module-node/under_faults_each_call_ends_once.rs FRESH 42_011 | base
 scenarios/kernel/module-node/under_faults_each_call_ends_once.rs MOVES 32 | base
 scenarios/kernel/module-node/under_faults_each_call_ends_once.rs STEPS 4_000 | base
-scenarios/kernel/module-node/world.rs ANSWERED_WITHIN_MS 60_000 | base
 scenarios/kernel/module-node/world.rs COMES_TO_ITS_OUTCOME_WITHIN_MS 60_000 | base
 scenarios/kernel/module-node/world.rs CONTROL_POSITION 1 | base
 scenarios/kernel/module-node/world.rs ONE_PAGE 65_536 | base
@@ -620,7 +616,6 @@ scenarios/kernel/module-node/world.rs STEPS_BEFORE_A_SCRIPT 2_000 | base
 scenarios/kernel/module-node/world.rs TENANT 5 | base
 scenarios/kernel/module-node/world.rs THE_APP 21 | base
 scenarios/kernel/module-node/world.rs TICK_MS 1_000 | base
-scenarios/kernel/module-node/world.rs TRIES 4 | base
 scenarios/kernel/module-node/world.rs WORK_BEFORE_A_SCRIPT 16 | base
 scenarios/kernel/module-node/world.rs WORK_ODDS 4 | base
 scenarios/kernel/outside-effects/a_nodes_ask_ends_at_its_limit.rs AFTER_MS 30_000 | base
@@ -874,7 +869,6 @@ scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs load.steps STEPS | 
 scenarios/kernel/typed-status/a_status_stays_typed_under_faults.rs WORKLOAD 40 | base
 scenarios/kernel/typed-status/a_wait_on_a_status_costs_nothing.rs A_LONG_WAIT_MS 2*60*60*1_000 | base
 scenarios/kernel/typed-status/a_wait_on_a_status_costs_nothing.rs SHORT_LIVED_S 60 | base
-scenarios/kernel/typed-status/world.rs ATTEMPTS 6 | base
 scenarios/kernel/typed-status/world.rs GOOD_FOR_S 2*24*60*60 | base
 scenarios/kernel/typed-status/world.rs IDLE_MS 5_000 | base
 scenarios/kernel/typed-status/world.rs LEASE_PASSED_MS 25_000 | base

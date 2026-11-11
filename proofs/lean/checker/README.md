@@ -15,12 +15,14 @@ theorem: each rests on no more than Lean's three standard axioms, `propext`, `Cl
 what Verus has proved so far, listed under "What Verus proves of the Rust", and past that, the comparison
 below, as far as it reaches.
 
-- **Every rule as Lean states it is sound.** Of the Rust table's 160 rows, 105 are data there and are
+- **Every rule as Lean states it is sound.** Of the Rust table's 154 rows, 105 are data there and are
   generated into `Checker/Rules/Rows.lean` as that same data, each with a theorem `<row>_valid`.
-  `Row.apply_is_sound` proves matching and building right once, for all of them. 54 are written by hand,
-  each beside a theorem `<row>_is_sound`, as ports of what `apply.rs` and `arith.rs` do: the polynomial
+  `Row.apply_is_sound` proves matching and building right once, for all of them. 48 are written by hand,
+  each beside a theorem `<row>_is_sound`: 40 as ports of what `apply.rs` and `arith.rs` do (the polynomial
   normal form with its non-linear products, `evaluate` with `xor`, `(* c d 1)`, and binders over any
-  number of variables. `lemma` is a kind of command. `every_rule_is_sound` gathers the table, and a row
+  number of variables), and 8 that are data in the Rust but whose variable spreads into a list, in
+  `Lists.lean`. `lemma` is a kind of command. cvc5's `chain_resolution`, `factoring`, `absorb`, `not_or_elim`, `not_and` and
+  `cnf_or_pos` are no rows: the translation writes each in these rows, and the checker judges what it wrote. `every_rule_is_sound` gathers the table, and a row
   with no theorem stops it compiling. That a by-hand row says what the Rust code does is proved of `lean.rs`,
   which says what this does as far as reading the two can tell: see "What Verus proves of the Rust".
 - **A proof the checker accepts means the claim holds** (`accepted_proof_means_the_claim_holds`,
@@ -67,9 +69,9 @@ below, as far as it reaches.
     reader's refusal.
   - 3 proofs citing a real lemma the Rust checker must not hold, under declarations they can't share or as
     another checker's, are refused by it. Lean's reader refuses the first kind too and doesn't model the second.
-  - 526 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
+  - 565 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
     differently, and shapes that a plant in the Rust would otherwise slip past. Each is marked and goes through
-    both. They hold no row's whole behaviour: `plants/rust.py` plants 174 bugs in the Rust, each caught by
+    both. They hold no row's whole behaviour: `plants/rust.py` plants 170 bugs in the Rust, each caught by
     a case or a stored proof, and a bug it doesn't list may still go unseen.
   - 8 whole proofs on a question with no model (`both/whole.txt`), so that a proof reaching `false` is
     seen with a scope open and cut short.
@@ -230,17 +232,10 @@ plants are the reader's, and aren't among these.
 |---|---|---|---|
 | `resolution` | `resolution` | `apply::resolution`, with `literals`, `clause_of`, `pivot_sides`, `without` | yes |
 | `chain_m_resolution` | `chainMResolution` | `apply::chain_m_resolution` | yes |
-| `chain_resolution` | `chainResolution` | `apply::chain_resolution`, with `clause_items`, `list_diff` | yes |
-| `factoring` | `factoring` | `apply::factoring` | yes |
 | `reordering` | `reordering` | `apply::reordering` | yes |
 | `and_elim` | `andElim` | `apply::and_elim`, with `nth_item` | yes |
 | `and_intro` | `andIntro` | `apply::and_intro` | yes |
-| `not_or_elim` | `notOrElim` | `apply::not_or_elim` | yes |
-| `not_and` | `notAnd` | `apply::not_and`, with `each_negated` | yes |
-| `cnf_and_pos` | `cnfAndPos` | `apply::cnf_and_pos` | yes |
-| `cnf_and_neg` | `cnfAndNeg` | `apply::cnf_and_neg` | yes |
-| `cnf_or_pos` | `cnfOrPos` | `apply::cnf_or_pos` | yes |
-| `cnf_or_neg` | `cnfOrNeg` | `apply::cnf_or_neg` | yes |
+| `cnf_and_neg` | `cnfAndNeg` | `apply::cnf_and_neg`, with `each_negated` | yes |
 | `symm` | `symm` | `apply::symm` | yes |
 | `trans` | `trans` | `apply::trans` | yes |
 | `cong` | `cong`, `congUnderQuantifier` | `apply::cong`, with `with_last_replaced` | yes |
@@ -249,7 +244,6 @@ plants are the reader's, and aren't among these.
 | `distinct-elim` | `distinctElim` | `apply::distinct_elim` | yes |
 | `distinct_values` | `distinctValues` | `apply::distinct_values`, `arith::are_distinct_values` | yes |
 | `aci_norm` | `aciNorm` | `apply::aci_norm`, with `flattened` | yes |
-| `absorb` | `absorb` | `apply::absorb`, with `flattened` | yes |
 | `instantiate` | `instantiate` | `apply::instantiate`, with `Terms::substitute` | yes |
 | `skolemize` | `skolemize` | `apply::skolemize`, with `Terms::substitute` | yes |
 | `skolem_intro` | `skolemIntro` | `apply::skolem_intro` | yes |
@@ -275,7 +269,7 @@ plants are the reader's, and aren't among these.
 | `int_tight_ub`, `int_tight_lb` | `intTightUb`, `intTightLb` | `arith::int_tighten` | yes |
 | `int_geq_scaled` | `intGeqScaled` | `arith::int_geq_scaled` | yes |
 | `int_eq_scaled` | `intEqScaled` | `arith::int_eq_scaled` | yes |
-| the six rows whose variable spreads into a list | `Checker/Rules/Lists.lean` | `schema::apply_row` | yes, as below |
+| the eight rows whose variable spreads into a list, `cnf_and_pos` and `cnf_or_neg` among them | `Checker/Rules/Lists.lean` | `schema::apply_row` | yes, as below |
 
 `arith_poly_norm` is one rule in two programs over different data: Lean's normal form is a list that folds a product
 from the right, and the Rust's is a sorted map that folds it from the left. So what `lean.rs` mirrors of it is Lean's
@@ -291,8 +285,8 @@ it promises that what it gives is what `row_apply` in `lean.rs`, which is Lean's
 text says. `shape_of`, `vars_of_row` and `kind_named` in `lean.rs` read a row's text as `lean_term` and `KINDS` do in
 `translate/rows_from_table.py`, which writes `Rows.lean`, so both start from one table: `match_shape`, `match_shapes`,
 `build_shape`, `kind_fits` and `kinds_fit` are Lean's `matchShape`, `matchShapes`, `buildShape`, `Kind.fits` and
-`Row.kindsFit`. That covers all 104 rows at once, whatever their text says. A row is 110 here with the six that hold
-a `List`: Lean writes those six out in `Lists.lean`, and `build_shape` here says what they do, so that they agree
+`Row.kindsFit`. That covers all 105 rows at once, whatever their text says. A row is 113 here with the eight that hold
+a `List`: Lean writes those eight out in `Lists.lean`, and `build_shape` here says what they do, so that they agree
 with `boolOrDeMorgan` and the rest is compared by reading each row's text. To say it, `apply_row` asks what Lean
 asks. A kind is held to its word when a variable is bound: `Array` a map, `Index` a sort that keys a map, which `Terms::keys_a_map`
 finds in the arena. And every variable a row names must be bound, and named once. No row of the table meets any of

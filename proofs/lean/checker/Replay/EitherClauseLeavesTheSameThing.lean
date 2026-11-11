@@ -30,17 +30,23 @@ def t12 : Term := (.app .ge [t10, (.int (1))])
 def t13 : Term := (.app .ge [t1, t11])
 def t14 : Term := (.app .and [t5, t12])
 def t15 : Term := (.app .and [t0, t12])
-def t16 : Term := (.app .sub [t1, t11])
-def t17 : Term := (.app .mul [(.int (-1)), t16])
-def t18 : Term := (.app .sub [t10, (.int (1))])
-def t19 : Term := (.app .mul [(.int (-1)), t18])
-def t20 : Term := (.app .eq [t17, t19])
-def t21 : Term := (.app .eq [t13, t12])
-def t22 : Term := (.app .not [t13])
-def t23 : Term := (.app .or [t15, t14])
-def t24 : Term := (.app .not [t8])
-def t25 : Term := (.app .ge [t2, t1])
-def t26 : Term := (.app .not [t25])
+def t16 : Term := (.app .or [t15, t14])
+def t17 : Term := (.app .sub [t1, t11])
+def t18 : Term := (.app .mul [(.int (-1)), t17])
+def t19 : Term := (.app .sub [t10, (.int (1))])
+def t20 : Term := (.app .mul [(.int (-1)), t19])
+def t21 : Term := (.app .eq [t18, t20])
+def t22 : Term := (.app .eq [t13, t12])
+def t23 : Term := (.app .not [t13])
+def t24 : Term := (.app .and [t5])
+def t25 : Term := (.app .and [t0])
+def t26 : Term := (.app .not [t16])
+def t27 : Term := (.app .or [t16, t26])
+def t28 : Term := (.app .or [t26, t15, t14])
+def t29 : Term := (.app .eq [t27, t28])
+def t30 : Term := (.app .not [t8])
+def t31 : Term := (.app .ge [t2, t1])
+def t32 : Term := (.app .not [t31])
 def facts : List Term := [t7, t8]
 def commands : List Command := [
   .read t3,
@@ -55,36 +61,39 @@ def commands : List Command := [
   .read t13,
   .read t14,
   .read t15,
+  .read t16,
   .assume t7,
   .assume t8,
-  .step .arithPolyNorm [] [t20] none,
-  .step .arithPolyNormRel [14] [t21] none,
-  .step .cong [15] [t22] none,
+  .step .arithPolyNorm [] [t21] none,
+  .step .arithPolyNormRel [15] [t22] none,
+  .step .cong [16] [t23] none,
   .step .arithLeqNorm [] [t1, t2] none,
-  .step .trans [17, 16] [] none,
-  .step .eqResolve [13, 18] [] none,
-  .step .cnfAndPos [] [t14, (.int (1))] none,
-  .step .resolution [20, 19] [.true_, t12] none,
-  .step .cnfAndPos [] [t15, (.int (1))] none,
-  .step .resolution [22, 19] [.true_, t12] none,
-  .step .cnfOrPos [] [t23] none,
-  .step .chainResolution [24, 23, 21] [(.list [.true_, .true_]), (.list [t15, t14])] none,
+  .step .trans [18, 17] [] none,
+  .step .eqResolve [14, 19] [] none,
+  .step .cnfAndPos [] [t24, t12, .true_] none,
+  .step .resolution [21, 20] [.true_, t12] none,
+  .step .cnfAndPos [] [t25, t12, .true_] none,
+  .step .resolution [23, 20] [.true_, t12] none,
+  .step .split [] [t16] none,
+  .step .aciNorm [] [t29] none,
+  .step .eqResolve [25, 26] [] none,
+  .step .chainMResolution [27, 24, 22] [t26, (.list [.true_, .true_]), (.list [t15, t14])] none,
   .step .boolDoubleNotElim [] [t12] none,
-  .step .cong [18] [t24] none,
-  .step .trans [27, 26] [] none,
+  .step .cong [19] [t30] none,
+  .step .trans [30, 29] [] none,
   .step .arithElimLeq [] [t1, t2] none,
-  .step .symm [29] [] none,
-  .step .cong [30] [t26] none,
+  .step .symm [32] [] none,
+  .step .cong [33] [t32] none,
   .step .arithElimGt [] [t1, t2] none,
-  .step .trans [32, 31] [] none,
-  .step .trans [33, 28] [] none,
+  .step .trans [35, 34] [] none,
+  .step .trans [36, 31] [] none,
   .step .refl [] [t5] none,
-  .step .naryCong [35, 34] [t6] none,
+  .step .naryCong [38, 37] [t6] none,
   .step .refl [] [t0] none,
-  .step .naryCong [37, 34] [t4] none,
-  .step .naryCong [38, 36] [t7] none,
-  .step .eqResolve [12, 39] [] none,
-  .step .contra [40, 25] [] (some .false_)]
+  .step .naryCong [40, 37] [t4] none,
+  .step .naryCong [41, 39] [t7] none,
+  .step .eqResolve [13, 42] [] none,
+  .step .contra [43, 28] [] (some .false_)]
 
 /-- Both checkers accept this proof. -/
 theorem accepted : accepts signature [] facts commands = true := by
