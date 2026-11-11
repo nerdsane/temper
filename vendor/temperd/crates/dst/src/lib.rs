@@ -295,6 +295,14 @@ pub enum Step {
 
 /// One row of an actor's database, as its key and its value.
 pub type Row = (Vec<u8>, Vec<u8>);
+/// How a committed read of a node's database failed, as the storage has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadFailed {
+    /// A handler's panic poisoned this database's lock, so every call on it fails until a rollback: a bug of what ran.
+    Poisoned(temperd_storage::failure::Failure),
+    /// The storage's own failure, whose kind says whether the disk refused the read.
+    Storage(temperd_storage::failure::Failure),
+}
 
 /// What a fault did to the system, recorded where it happened. A fault that changed nothing leaves
 /// none of these, whatever step asked for it.
@@ -1177,14 +1185,50 @@ impl<A: SimActor> Cluster<A> {
         actor: &str,
         prefix: &[u8],
     ) -> Result<Option<Vec<Row>>, String> {
+        let Some(slot) = self.slot_to_read(node, actor)? else {
+            return Ok(None);
+        };
+        Ok(Some(slot.call(true, |txn| txn.list(prefix))?))
+    }
+    /// As [`Self::committed_rows`], with how the read failed as the storage has it: a lock a handler's panic poisoned,
+    /// which fails every call on this database until a rollback, or else the storage's own failure, whose kind says
+    /// whether the disk refused the read. An actor that has left the node, whose files what still runs there may not
+    /// touch, holds no log here now.
+    pub fn committed_rows_or_failure(
+        &self,
+        node: u64,
+        actor: &str,
+        prefix: &[u8],
+    ) -> Result<Option<Vec<Row>>, ReadFailed> {
+        let Some(slot) = self
+            .slot_to_read(node, actor)
+            .map_err(ReadFailed::Storage)?
+        else {
+            return Ok(None);
+        };
+        if slot.is_closed() {
+            return Ok(None);
+        }
+        if let Err(failure) = slot.writer() {
+            return Err(ReadFailed::Poisoned(failure));
+        }
+        slot.call(true, |txn| txn.list(prefix))
+            .map(Some)
+            .map_err(ReadFailed::Storage)
+    }
+    /// The database of this actor on this node, if it is here and no handler has it open.
+    fn slot_to_read(
+        &self,
+        node: u64,
+        actor: &str,
+    ) -> Result<Option<Arc<temperd_storage::local::Slot>>, temperd_storage::failure::Failure> {
         let Some(h) = self.nodes.get(&node) else {
             return Ok(None);
         };
         if !h.local.has(actor) || h.local.in_handler(actor) {
             return Ok(None);
         }
-        let slot = h.local.slot(actor)?;
-        Ok(Some(slot.call(true, |txn| txn.list(prefix))?))
+        h.local.slot(actor).map(Some)
     }
     /// The timers this node's database holds, as committed, by name. `None` while a handler has it
     /// open or the database is not here.
