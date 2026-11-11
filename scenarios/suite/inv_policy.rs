@@ -108,9 +108,7 @@ struct Table {
 }
 
 /// Why the default deny decides a kind of caller no statement names.
-const NO_AGENT: &str =
-    "no statement names an agent acting for a person: each names CallerPerson, another kind of caller (S-POLICY-01's \
-     default deny)";
+const NO_AGENT: &str = "no statement names an agent acting for a person (S-POLICY-01's default deny)";
 const NO_APP: &str = "no statement names an app (S-POLICY-01's default deny)";
 const NO_PLATFORM: &str =
     "no statement names the platform, which holds no permit of its own (S-POLICY-01's default deny, S-AUTH-04)";
@@ -579,7 +577,10 @@ fn judge_heard(seen: &Observed<'_>, bundles: &[Bundle], heard: &Heard) -> Result
         return Ok(());
     };
     let Some(bundle) = bundles.iter().find(|bundle| bundle.app == *served) else {
-        return Err(format!("{}: the client asked a move of an app no table here holds", at()));
+        return Err(format!(
+            "{}: the client asked a move of an app no table here holds",
+            at()
+        ));
     };
     let table = bundle.table;
     let who = request.principal.kind();
