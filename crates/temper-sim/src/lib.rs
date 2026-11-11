@@ -3073,6 +3073,12 @@ impl<M: MakesMachine> Sim<M> {
     pub fn runtime_actor(actor: &str) -> String {
         runtime_name(actor)
     }
+    /// From here on each node's outside work reads what admission wrote of a bundle's modules in the run's store by these,
+    /// as serve's reads its `--stores` (`temper_host::modules::ModulesStore`): what a node finds there of an app it was not
+    /// started with is then that app's work on that node, by the node's program's rule (DST findings 184).
+    pub fn reading_modules_in(&mut self, modules: ModulesStore) {
+        self.modules_store = Some(modules);
+    }
     /// The world as it stands.
     #[must_use]
     pub fn world(&self) -> World<'_> {
