@@ -34,8 +34,8 @@ use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_sim::{Event, Failure};
 
 use super::invariant::Heard;
-use temper_kernel::asks::Asks;
 use super::storm::Run;
+use temper_kernel::asks::Asks;
 
 /// How many steps of the seed's schedule go by between the audit's two looks, its faults drawn as the schedule draws
 /// them: how much of the run rule D's second look holds the first look's commits through. Nothing here requires a fault
