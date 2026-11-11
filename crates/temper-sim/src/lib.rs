@@ -89,10 +89,8 @@ pub use watch::{
 const DELAYED_MS: u64 = 200;
 /// What an app's control actor is called, under its prefix.
 const CONTROL_ACTOR: &str = "control";
-/// How far a skew puts one wall clock from the others, either way: the skew the pinned runtime's barrier rule states
-/// (`temperd_ownership::STATED_SKEW_MS`), read from it, not copied. v2's own `ALLOWED_CLOCK_SKEW` (30 s, S-WORK-05) is
-/// wider; which of the two C-09's "stated skew" means is an open question, and the simulator has drawn within this one.
-pub const WIDEST_SKEW_MS: u64 = temperd_ownership::STATED_SKEW_MS;
+/// How far a skew puts one wall clock from the others, either way.
+pub const WIDEST_SKEW_MS: u64 = 4_000;
 /// A scripted drive that takes more steps than this has wedged.
 const DRIVE_STEPS: usize = 20_000;
 /// While a disk is full, a tick of time gets this many steps. The runtime tries a commit the disk refuses again at
@@ -1473,19 +1471,28 @@ pub struct Sim<M: MakesMachine> {
     kinds_on: Vec<FaultKind>,
 }
 
-/// Whether each run says its fault coverage when it ends. Only the scenarios binary's `--coverage` sets it, and what
-/// it prints goes to stderr, so no trace and no other output changes.
-static SAY_COVERAGE: AtomicBool = AtomicBool::new(false);
+/// Whether each run keeps its fault coverage when it ends. Only the scenarios binary's `--coverage` sets it, so no trace
+/// and no output of any other run changes.
+static KEEP_COVERAGE: AtomicBool = AtomicBool::new(false);
+/// The coverage of each run that has ended since the binary last took them, in the order they ended.
+static COVERAGE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// From now on each run prints [`Sim::fault_coverage`] on stderr as it ends.
-pub fn say_fault_coverage() {
-    SAY_COVERAGE.store(true, Ordering::Relaxed);
+/// From now on each run keeps [`Sim::fault_coverage`] as it ends, for [`take_fault_coverage`].
+pub fn keep_fault_coverage() {
+    KEEP_COVERAGE.store(true, Ordering::Relaxed);
+}
+
+/// The coverage lines of the runs that have ended since this was last called. The binary says them; a run reaches
+/// nothing outside itself.
+pub fn take_fault_coverage() -> Vec<String> {
+    std::mem::take(&mut *COVERAGE.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 impl<M: MakesMachine> Drop for Sim<M> {
     fn drop(&mut self) {
-        if SAY_COVERAGE.load(Ordering::Relaxed) {
-            eprintln!("{}", self.fault_coverage());
+        if KEEP_COVERAGE.load(Ordering::Relaxed) {
+            let line = self.fault_coverage();
+            COVERAGE.lock().unwrap_or_else(PoisonError::into_inner).push(line);
         }
     }
 }

@@ -184,8 +184,12 @@ fn main() -> ExitCode {
         // never landed, and which recovery paths the real code took (`Sim::fault_coverage`).
         ["--coverage", name, "--seed", seed] => match seed.parse() {
             Ok(seed) => {
-                temper_sim::say_fault_coverage();
-                run(name, seed)
+                temper_sim::keep_fault_coverage();
+                let ended = run(name, seed);
+                for line in temper_sim::take_fault_coverage() {
+                    eprintln!("{line}");
+                }
+                ended
             }
             Err(_) => {
                 eprintln!("a seed is a number: {seed}");
