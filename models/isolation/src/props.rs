@@ -18,7 +18,7 @@ const SAME_NAMED: &str = "only_a_message_reaches_a_same_named_order_in_another_a
 const DECLARED: &str = "a_message_goes_and_arrives_only_where_its_sender_declared";
 const RECEIVER: &str = "a_message_changes_its_receiver_only_as_the_receiver_allows";
 const ANSWER: &str = "an_answer_goes_only_to_its_sender";
-const GRANTS: &str = "an_apps_grants_are_only_what_its_maker_and_owners_gave";
+const GRANTS: &str = "an_apps_grants_are_only_what_its_maker_and_its_changers_gave";
 const REVOKED: &str = "a_revoked_grant_stops_at_the_next_move";
 const FOLLOW_ON: &str = "a_follow_on_acts_as_its_starter_with_what_the_starter_holds_now";
 const IDS_AND_KEYS: &str = "ids_and_unique_keys_never_collide_with_or_reveal_another_apps";
@@ -26,7 +26,6 @@ const OTHERS: &str = "deleting_an_app_writes_nothing_in_another_and_changes_only
 const GONE: &str = "a_deleted_app_is_gone_for_good";
 const TELEMETRY: &str = "a_refusal_counts_once_in_its_app_and_only_from_inside_its_tenant";
 const AS_IF_APART: &str = "every_app_matches_truth_given_its_own_calls_messages_answers_and_tenant_registry";
-const OWNER: &str = "every_live_app_keeps_an_owner";
 const DIRECT_WALL: &str = "direct_no_call_reaches_across_a_tenant_without_a_declared_message";
 const DIRECT_REVOKED: &str = "direct_a_revoked_grant_stops";
 const DIRECT_NO_GRANT: &str = "direct_a_message_gives_no_grant";
@@ -350,14 +349,14 @@ fn has_order(s: &State, app: App, id: Id) -> bool {
     s.truth.app(app).orders[at(id)].is_some()
 }
 
-/// Both apps answer their owner's read of Order 2 with their own record, as the door answers it.
+/// Both apps answer their maker's read of Order 2 with their own record, as the door answers it.
 fn each_reads_its_own_order_2(m: &Isolation, s: &State, a: App, b: App) -> bool {
     [a, b].into_iter().all(|x| {
-        let owner = Who::Person {
+        let maker = Who::Person {
             tenant: x.tenant,
-            person: x.first_owner(),
+            person: x.maker(),
         };
-        matches!(m.decide(&s.real, owner, None, x, Op::Read { id: 2 }), Answer::Value(o) if o.home == x)
+        matches!(m.decide(&s.real, maker, None, x, Op::Read { id: 2 }), Answer::Value(o) if o.home == x)
     })
 }
 
@@ -439,8 +438,8 @@ fn witnesses() -> Vec<Property<Isolation>> {
         // A caller's reach.
         P::sometimes("a_person_given_a_grant_writes_an_order", |m, s: &State| {
             any_answer(m, s, |who, _, app, op, answer| {
-                let no_owner = who.person().is_some_and(|p| !s.truth.app(app).holds(p, Level::Owner));
-                matches!(op, Op::Update { .. }) && answer == Answer::Done && no_owner
+                let no_changer = who.person().is_some_and(|p| !s.truth.app(app).holds(p, Level::Changer));
+                matches!(op, Op::Update { .. }) && answer == Answer::Done && no_changer
             })
         }),
         P::sometimes("a_reader_reads_and_cannot_write", |m, s: &State| {
@@ -455,11 +454,11 @@ fn witnesses() -> Vec<Property<Isolation>> {
                     && m.decide(&s.real, Who::Platform, None, app, Op::Delete) == Answer::Done
             })
         }),
-        P::sometimes("an_owner_gives_up_ownership_to_another_owner", |m, s: &State| {
+        P::sometimes("a_holder_of_the_changing_role_is_revoked", |m, s: &State| {
             any_answer(
                 m,
                 s,
-                |_, _, app, op, answer| matches!((op, answer), (Op::Revoke { person }, Answer::Done) if s.truth.app(app).holds(person, Level::Owner)),
+                |_, _, app, op, answer| matches!((op, answer), (Op::Revoke { person }, Answer::Done) if s.truth.app(app).holds(person, Level::Changer)),
             )
         }),
         P::sometimes(
@@ -472,10 +471,10 @@ fn witnesses() -> Vec<Property<Isolation>> {
                 })
             },
         ),
-        P::sometimes("a_person_makes_an_app_and_is_its_first_owner", |_, s: &State| {
+        P::sometimes("a_person_makes_an_app_and_holds_its_changing_role", |_, s: &State| {
             TENANTS.iter().any(|&t| {
                 let made = s.truth.app(App::new(t, 2));
-                made.status == Status::NoBundle && PEOPLE.iter().any(|&p| made.holds(p, Level::Owner))
+                made.status == Status::NoBundle && PEOPLE.iter().any(|&p| made.holds(p, Level::Changer))
             })
         }),
         P::sometimes(
@@ -625,7 +624,7 @@ fn witnesses() -> Vec<Property<Isolation>> {
                     who: Who::Person { tenant: t, person: ANN },
                     token: None,
                     tenant: t,
-                    named_owner: None,
+                    named_person: None,
                 };
                 s.truth.app(spare).status == Status::Absent
                     && (is_deleted(s, App::new(t, 0)) || is_deleted(s, App::new(t, 1)))
@@ -672,11 +671,6 @@ pub fn all() -> Vec<Property<Isolation>> {
         P::always(GONE, |_, s: &State| clean(s, GONE)),
         P::always(TELEMETRY, |_, s: &State| clean(s, TELEMETRY)),
         P::always(AS_IF_APART, |_, s: &State| clean(s, AS_IF_APART)),
-        P::always(OWNER, |m: &Isolation, s: &State| {
-            App::every().all(|x| {
-                !m.is_live(&s.real, x) || PEOPLE.iter().any(|&p| m.level_of(&s.real, x, p) == Some(Level::Owner))
-            })
-        }),
         P::always(DIRECT_WALL, no_call_crosses_a_tenant),
         P::always(DIRECT_REVOKED, revoked_grants_stop),
         P::always(DIRECT_NO_GRANT, messages_give_no_grant),
@@ -714,10 +708,9 @@ pub const RACES: &[(Rule, &str, &str)] = &[
     (Rule::ReadsNeedAGrant, "S-READ-01", REACHES),
     (Rule::WritesNeedAGrant, "S-AUTH-04", REACHES),
     (Rule::PlatformHasNoPermitOnRecords, "S-AUTH-03", REACHES),
-    (Rule::OnlyAnOwnerGrantMakesAnOwner, "S-POLICY-09", REACHES),
-    (Rule::TheLastOwnerStays, "S-POLICY-09", OWNER),
+    (Rule::NoKernelRuleKeysOnARoleCalledOwner, "S-POLICY-09", REACHES),
     (Rule::AnAppIsMadeOnlyForAPerson, "S-POLICY-09", REACHES),
-    (Rule::TheFirstOwnerIsItsMaker, "S-TENANT-09", GRANTS),
+    (Rule::TheMakerComesFromTheCredential, "S-TENANT-09", GRANTS),
     (Rule::MovesReadTheCurrentGrants, "S-POLICY-04", REVOKED),
     (Rule::AnUpdateWritesOnlyItsOwnApp, "S-TENANT-02", SAME_NAMED),
     (Rule::AnImportRevealsNothingOfAnotherTenant, "S-TENANT-07", IDS_AND_KEYS),

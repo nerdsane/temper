@@ -39,10 +39,6 @@ impl AppState {
         self.grants[person as usize].is_some_and(|g| !g.revoked && g.level >= need)
     }
 
-    fn is_the_last_owner(&self, person: Person) -> bool {
-        self.holds(person, Level::Owner) && !PEOPLE.iter().any(|&p| p != person && self.holds(p, Level::Owner))
-    }
-
     /// The door. It reads this app's state and, for a send or a deploy only, its own tenant's registry.
     fn answer(&self, me: App, registry: [Status; 3], who: Who, op: Op) -> Answer {
         use Answer::*;
@@ -53,8 +49,8 @@ impl AppState {
         let allowed = match op {
             Op::Read { .. } => holds(Level::Reader),
             Op::Create { .. } | Op::Update { .. } | Op::Arm { .. } | Op::Send { .. } => holds(Level::Writer),
-            Op::Grant { .. } | Op::Revoke { .. } | Op::Deploy { .. } => holds(Level::Owner),
-            Op::Delete => who == Who::Platform || holds(Level::Owner),
+            Op::Grant { .. } | Op::Revoke { .. } | Op::Deploy { .. } => holds(Level::Changer),
+            Op::Delete => who == Who::Platform || holds(Level::Changer),
         };
         if !allowed || (self.status == Status::NoBundle && op.needs_a_bundle()) {
             return Refused;
@@ -70,8 +66,7 @@ impl AppState {
             Op::Send { id, .. } if order(id).is_none() => NotFound,
             Op::Send { to, .. } if self.alias == Some(to) && registry[to.n as usize] == Status::Served => Done,
             Op::Send { .. } => Refused,
-            Op::Grant { person, level } if self.is_the_last_owner(person) && level != Level::Owner => Refused,
-            Op::Revoke { person } if !self.holds(person, Level::Reader) || self.is_the_last_owner(person) => Refused,
+            Op::Revoke { person } if !self.holds(person, Level::Reader) => Refused,
             Op::Deploy { target: Some(t) } if t.tenant != me.tenant || t == me => Refused,
             Op::Deploy { target: Some(t) } if registry[t.n as usize] == Status::Absent => Refused,
             Op::Grant { .. } | Op::Revoke { .. } | Op::Deploy { .. } | Op::Delete => Done,
@@ -105,11 +100,11 @@ impl Truth {
         };
         for x in App::starting() {
             let s = truth.app_mut(x);
-            let owner = x.first_owner();
+            let maker = x.maker();
             s.status = Status::Served;
             s.data_key = true;
-            s.grants[owner as usize] = Some(Grant {
-                level: Level::Owner,
+            s.grants[maker as usize] = Some(Grant {
+                level: Level::Changer,
                 revoked: false,
             });
             s.orders[0] = Some(Order::new(
@@ -117,7 +112,7 @@ impl Truth {
                 0,
                 Who::Person {
                     tenant: x.tenant,
-                    person: owner,
+                    person: maker,
                 },
             ));
             s.holders[0] = Some(1);
@@ -189,12 +184,13 @@ impl Truth {
         }
     }
 
-    /// A person makes an app with a fresh id, and is its first owner. An owner named in the input is refused.
-    pub fn create_app(&mut self, who: Who, token: Option<App>, tenant: u8, named_owner: Option<Person>) {
+    /// A person makes an app with a fresh id, and as its install holds the role that changes it (S-POLICY-09, B1). A person
+    /// named in the input is refused.
+    pub fn create_app(&mut self, who: Who, token: Option<App>, tenant: u8, named_person: Option<Person>) {
         let Who::Person { tenant: own, person } = who else {
             return;
         };
-        if own != tenant || token.is_some() || named_owner.is_some() {
+        if own != tenant || token.is_some() || named_person.is_some() {
             return;
         }
         let apps = &mut self.tenants[tenant as usize];
@@ -204,7 +200,7 @@ impl Truth {
         s.status = Status::NoBundle;
         s.data_key = true;
         s.grants[person as usize] = Some(Grant {
-            level: Level::Owner,
+            level: Level::Changer,
             revoked: false,
         });
     }
