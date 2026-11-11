@@ -125,7 +125,7 @@ scenario=a_key_past_its_limit_is_refused_as_past_it seed=1 commit=2e6214d32ce70f
 scenario=a_key_past_its_limit_is_refused_as_past_it seed=2 commit=2e6214d32ce70f2a84a787264d6ea238e9aeb098 assertion=a key one byte past its limit came with a key, and was refused as having none: 400 {"code":"no_idempotency_key"}
 scenario=a_key_past_its_limit_is_refused_as_past_it seed=3 commit=2e6214d32ce70f2a84a787264d6ea238e9aeb098 assertion=a key one byte past its limit came with a key, and was refused as having none: 400 {"code":"no_idempotency_key"}
 
-## On the one client, faults drawn in every wait
+## On the one client, faults drawn in each of its waits
 
 `work/dstp-B3-first-path` @ 4e6b2f4f9, merged with main 49c792e7c: the world's own `ask_now` and `Shell::raw` (replies
 matched by a request's bytes alone, DST-FINDINGS 157's kind) removed; a request a script makes alone (`http`,
@@ -137,7 +137,7 @@ below are of this commit's world (run pre-fp-4e6b2f4f9, ws-9). The red this move
 actor with files as one with none (scratch, never committed) fails every seed 0-2 here with "a tenant, under the
 platform's credential should have gone through, and got 401 {"code":"unknown_issuer"}" (45 of 45, run plant-fp-a9601e2ce
 at a9601e2ce, this world with only this text after it, ws-9, 13:59-14:00 UTC, 11 Nov; of the seeds the lines below name,
-210 more fail the same way and seeds 5 and 14 fail on the first start, before any door, as unplanted), and passes at main
+210 more fail the same way and seeds 5 and 14 fail on the first start, unanswered by the platform log, as unplanted), and passes at main
 8c72881f6 on the world's own client, whose asks went past the door. No assertion changed. At 1cfbc83fd, main db7ac5173
 merged (stream D's r6 changed `a_route_says_what_a_refusal_says` and `history_route_walks_a_records_pages`; its own
 section is below), seeds 0-19 once (run pre-fp-1cfbc83fd, ws-9, 14:07-14:10 UTC, 11 Nov) gave the same 284 lines, each
@@ -147,7 +147,9 @@ The world's setup and the script under default faults (row B3-9; stream F traced
 seed 5, F-10: a full disk, then a partition from the bucket that nothing could answer through; not production's): a script's request answered 503 "unavailable" or "unknown" (a tenant, a binding, an
 app, a proposal, a first move, a good credential, a refusal asked twice and answered differently once), the cluster's
 first start unanswered, or a read of a log never heard of. The world runs three nodes under `Options::default()`'s
-faults, which every wait now meets.
+faults, which each ask of the one client meets; what checks/dst-guards/fault-free.txt still lists as owed for this world
+(`holder_dies`, `time_passes`, `disks_are_freed`, `outage_ends`, the racing tail's `round` and `run_out`, and
+`under_faults`' quiet end) drives or passes with none.
 
 scenario=a_caller_the_policy_refuses_hears_only_that seed=0 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
 scenario=a_caller_the_policy_refuses_hears_only_that seed=1 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=with no permit, write as a question of a note just written answered 503 {"code":"unavailable"}, and before it answered 200 {"caller":"1b9340606b157031b8db54ce87f2cb1cd44b7cff40222742e85731f93f10327c","answers":[{"set":"Note","id":"n1","action":"write","allowed":false,"position":null,"refusal":{"code":"not_allowed"}}]}
