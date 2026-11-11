@@ -24,7 +24,7 @@ use temper_quint::Reason;
 use temper_quint::closed::{FORMS, OPERATORS};
 use temper_quint::types::{Nominal, Ty, show};
 use temper_quint_parser::ParseErrorKind;
-use temper_step::{ActorRecords, Move, Planned, Refusal, StepOutcome, TransitionTable, step};
+use temper_step::{ActorRecords, Move, Planned, Refusal, StepError, StepOutcome, TransitionTable, step, step_on_message};
 
 const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
@@ -358,6 +358,50 @@ fn the_own_id_and_sender(dir: &Path, answered: &mut BTreeSet<&'static str>, brok
         answered.insert("own_id");
     } else {
         broken.push(format!("own_id: the first move planned {first:?} and the later one {again:?}, and by hand they are {by_hand:?}"));
+    }
+    the_sender(&table, restated.next_records(), answered, broken);
+}
+
+/// `sender`, on the entry and the note of `forms/sender.qnt`, through the real step as the kernel runs a move a message
+/// caused, handed the record that sent it (decision 191 (j)).
+fn the_sender(table: &TransitionTable, notes: &ActorRecords, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
+    let id = |record: &str, of: &str| Value::Id { record: name(record), id: OpaqueId::new(of.to_string()) };
+    let on = |action: &str, record: &str, keys: &[(&str, Value)], cause: Cause| {
+        let mut one = a_move(table, action, keys);
+        one.record = OpaqueId::new(record.to_string());
+        one.cause = cause;
+        one
+    };
+    let answers = |outcome: &StepOutcome| match outcome {
+        StepOutcome::Applied(done) => Ok(done
+            .follow_ons()
+            .iter()
+            .map(|planned| match planned {
+                Planned::Message { action, to, input, .. } => Some((action.clone(), to.clone(), input.get(&name("by")).cloned())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()),
+        StepOutcome::Refused(refused) => Err(refused.refusal.clone()),
+    };
+    let log = on("log", "n1", &[("note", text("first"))], Cause::Message);
+    let logged = answers(&step_on_message(table, &ActorRecords::new(), &log, &id("Note", "n1")));
+    let unasked = answers(&step(table, &ActorRecords::new(), &on("log", "n1", &[("note", text("first"))], Cause::Request)));
+    let unsent = answers(&step(table, &ActorRecords::new(), &log));
+    let noted = on("noted", "n1", &[("by", text("its entry"))], Cause::Message);
+    let heard = match step_on_message(table, notes, &noted, &id("Entry", "n1")) {
+        StepOutcome::Applied(done) => done.next_records().record(&name("Note"), &OpaqueId::new("n1".to_string())),
+        StepOutcome::Refused(_) => None,
+    };
+    let heard = heard.and_then(|fields| fields.get(&name("heard")).cloned());
+    let by_hand = Ok(vec![Some((name("noted"), id("Note", "n1"), Some(text("its entry"))))]);
+    let guarded = matches!(&unasked, Err(Refusal::Guard { .. }));
+    let stopped = unsent == Err(Refusal::CouldNotRun(StepError::NoSender));
+    if logged == by_hand && guarded && stopped && heard == Some(text("its entry from n1")) {
+        answered.insert("sender");
+    } else {
+        broken.push(format!(
+            "sender: the entry made by a message answered {logged:?}, by a request {unasked:?}, with no sender handed {unsent:?}, and the note heard {heard:?}; by hand the first is {by_hand:?}, the second a guard's refusal, the third NoSender and the last \"its entry from n1\""
+        ));
     }
 }
 
