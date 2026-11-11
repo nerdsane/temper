@@ -319,7 +319,8 @@ fn the_operators(table: &TransitionTable, broken: &mut Vec<String>) -> BTreeSet<
 }
 
 /// `own_id` and `sender`, on `forms/sender.qnt` (S-IR-02, S-WORK-05, decisions 164 (s) and 191 (j)): a note's first move
-/// makes its entry under the note's own id, and a later move makes a second entry under an id made from it. The entry's
+/// makes its entry under the note's own id, typed (decision 191 (p)), and a later move makes it again if missing under the
+/// same id, an id of the entry's type in each, never text the step parses. The entry's
 /// first move, which that make caused, answers the record the kernel hands it as its sender, the note, whatever the note
 /// wrote; the same move with no message behind it is refused by its guard, and with no sender handed it is refused by the
 /// name of the answer it can't plan. The
@@ -364,7 +365,7 @@ fn the_own_id_and_sender(dir: &Path, answered: &mut BTreeSet<&'static str>, brok
     let again: Vec<_> = restated.follow_ons().iter().map(made).collect();
     let by_hand = (
         vec![Some((id("Entry", "n1"), Some(text("first"))))],
-        vec![Some((id("Entry", "n1-again"), Some(text("again"))))],
+        vec![Some((id("Entry", "n1"), Some(text("again"))))],
     );
     if (first.clone(), again.clone()) == by_hand {
         answered.insert("own_id");

@@ -33,7 +33,9 @@ const SAMPLES: [(&str, &[&str]); 8] = [
     ("scenarios/kernel/quint-apps/texts/parcels.qnt", &[]),
     ("scenarios/kernel/quint-apps/texts/shelves.qnt", &[]),
     ("scenarios/kernel/quint-apps/texts/pagers.qnt", &[]),
-    ("scenarios/kernel/quint-apps/texts/tours.qnt", &[]),
+    // The frozen sample's makes take ids from its fields, which a typed make refuses (decision 191 (p)), so this walks
+    // the same app with each make under the tour's own id.
+    ("checks/quint-skin/tours/tours.qnt", &[]),
     ("scenarios/kernel/quint-apps/texts/watchers.qnt", &[]),
     ("checks/admission-binary/app.qnt", &[]),
     ("checks/kernel-generic/registry/registry.qnt", &[]),
