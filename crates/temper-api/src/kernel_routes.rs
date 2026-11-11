@@ -71,7 +71,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         body: RouteBody::Json,
         options: &[],
         headers: &[],
-        outcomes: &["tenant", "not_allowed", "unavailable"],
+        outcomes: &["tenant", "key_conflict", "not_allowed", "unavailable"],
     },
     KernelRoute {
         method: POST,
@@ -84,6 +84,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         headers: &[],
         outcomes: &[
             "position",
+            "key_conflict",
             "not_allowed",
             "pair_claimed",
             "no_such",
@@ -100,7 +101,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         body: RouteBody::Json,
         options: &[],
         headers: &[],
-        outcomes: &["app", "not_allowed", "name_taken", "unavailable"],
+        outcomes: &["app", "key_conflict", "not_allowed", "name_taken", "unavailable"],
     },
     KernelRoute {
         method: POST,
@@ -168,6 +169,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         outcomes: &[
             "version",
             "stale_version",
+            "key_conflict",
             "not_allowed",
             "no_such",
             "gone",

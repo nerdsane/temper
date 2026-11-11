@@ -218,6 +218,10 @@ These scenarios' own files changed for one reason: the IR's text and maps became
 scenario=a_bad_row_fails_its_own_start seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 78: Open on t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row from node 1 was told Some(Refused { reason: NoKey, reflects: Reflects { actor: "t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row", position: None } })
 scenario=a_read_of_no_platform_log_claims_nothing seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 52: a first move on the cluster's log was told Refused { reason: NoSuch, read: [] }
 
+`docs/DST-STRENGTH.md`, "The door round": at the commit below a start's read asks no door, and a machine with no door reads what it is asked (finding 119), so a start says it found what no statement lets it read. The commit after this line puts the code back. Through `ws-run`, on seed 1.
+
+scenario=a_start_reads_through_its_door seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused
+
 ## A start's failure, by what the runtime gives by type
 
 `StartFailure` read why a store failed from the words of the runtime's message, so a hook's error that held one of those words, a word its app chose among them, read as a store with no room. At the commit below the rotted record's start ends as it must, and a hook's error that says `fully_paid` stands as `StoreCannotWrite`. This ran on a build workspace, through `ws-run`.
@@ -235,6 +239,14 @@ scenario=a_bad_row_fails_its_own_start seed=0 commit=d12ffc164c6d475281dfc4dd76a
 Again beside main as it stood before this landed, since the Rust these scenarios share moved under the reds above: at a commit that takes the behaviour out. The commit after next puts it back.
 
 scenario=a_bad_row_fails_its_own_start seed=0 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=transition 7122: t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row's row went bad before its start read it, and the nodes say [(2, Failed { why: RecoveryFailed }), (3, Starting), (1, Starting)]
+
+Main's merge changed `starting.rs`, which these share, so the lines above stop counting. The same again at the commit below, which takes out the same code, through `ws-run`, on seed 1. The commit after these lines puts the code back byte for byte.
+
+scenario=a_start_reads_through_its_door seed=1 commit=f771d37c5a705c84d040b287e8e217bbd2b61ad8 assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused
+
+Main brought policy first, which decides before the step, and changed `crates/temper-scenarios/src/heavy.rs`, which these share, so the lines above stop counting. The commit below takes out the same code as it stands on policy first, and policy first's own ask as its red took it out (e85902ed3), through `ws-run`, on seed 1. The commit after these lines puts the code back byte for byte.
+
+scenario=a_start_reads_through_its_door seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused
 
 ## Its proposal names a hash
 
@@ -332,3 +344,11 @@ scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=05ede78181413591662
 scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=05ede781814135916628b8ccd8e55afa0d4ca9ed assertion=transition 586: 160 doors listed under lost replies and no ask of theirs was lost, so no drawn fault reached a listing
 scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=05ede781814135916628b8ccd8e55afa0d4ca9ed assertion=transition 558: 160 doors listed under lost replies and no ask of theirs was lost, so no drawn fault reached a listing
 scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=05ede781814135916628b8ccd8e55afa0d4ca9ed assertion=transition 592: 160 doors listed under lost replies and no ask of theirs was lost, so no drawn fault reached a listing
+
+Main changed `starting.rs` (a caller asks a door again when its listing failed), so the lines above stop counting. At the commit below, the door branch merged with main and the round's wrong changes put back, `a_start_reads_through_its_door` fails again, through `ws-run`, on seed 1.
+
+scenario=a_start_reads_through_its_door seed=1 commit=dbb9d50439c4ef24903ce925957fce929ae0bbd8 assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused
+
+Main changed `starting.rs` again (a caller's asking again at a door, and a proposal naming a hash), so the line above stops counting. At the commit below, the door branch merged with main and the round's wrong changes put back, `a_start_reads_through_its_door` fails again, through `ws-run`, on seed 1.
+
+scenario=a_start_reads_through_its_door seed=1 commit=9ee24d2d465a8f17c28216ffce897724b3aa8045 assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused
