@@ -353,7 +353,8 @@ script's request answered 503 "unavailable" or "unknown", or heard a listener's 
 unanswered, a log's read that reached no handler, and key_held refusals that named no line holding the value
 (a_conflict_names_the_child_that_holds_a_value, row B3-16: these may be production's, are with stream F, and are
 counted here until F says). The world runs three nodes under `Options::default()`'s faults, which each ask of the one
-client and each `client::wait` meets; what checks/dst-guards/fault-free.txt still lists as owed for this world
+client and each `client::wait` meets until the run goes quiet (`Sim::quiet` clears them, so what is asked after
+`under_faults` draws none); what checks/dst-guards/fault-free.txt still lists as owed for this world
 (`holder_dies`, `time_passes`, `every_node_restarts`, the racing tail's `round` and `run_out`, and `under_faults`'
 quiet end) drives or passes with none.
 
