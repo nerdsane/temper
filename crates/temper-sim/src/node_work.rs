@@ -1,7 +1,8 @@
-//! A node's outside work in a run (S-WORK-07): the real [`NodeWork`] over the real door, with only the I/O boundary
-//! stood in for. An ask is a step the seed's schedule hears of, a wait reads the run's clock, and what a node hears of
-//! a commit is the engine's own word that it is confirmed. Each takes a turn on every transition unless its node is
-//! stalled, dies with its node, and starts again when the node boots.
+//! A node's outside work in a run (S-WORK-07): what a node's program runs off its handlers, [`OutsideWork`], app by app
+//! over each app's own door, as `temper-serve` runs it, with only the I/O boundary stood in for. An ask is a step the
+//! seed's schedule hears of, a wait reads the run's clock, and what a node hears of a commit is the engine's own word
+//! that it is confirmed. Each takes a turn on every transition unless its node is stalled, dies with its node, and starts
+//! again when the node boots.
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Debug};
@@ -11,7 +12,8 @@ use std::task::{Context, Waker};
 use temper_egress::client::Client;
 use temper_egress::door::EgressDoor;
 use temper_egress::effects::{DoorCall, DoorCalling};
-use temper_host::node_task::{AskFailed, Asking, NodeSeam, NodeWork, Running, Waiting};
+use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting};
+use temper_ir::kinds::door::Door;
 use temper_ir::limits::{Count, Milliseconds};
 use temper_ir::values::{Name, Value};
 use temper_kernel::module_call::{FailedCall, ModuleEnded};
@@ -19,7 +21,7 @@ use temper_kernel::scope::{RunningScope, ScopedMap, mint_running};
 use temper_wasm::AppModules;
 use temperd_dst::Schedule;
 
-use crate::{ModuleRun, OutsideWork};
+use crate::{ModuleRun, scenario_name};
 
 /// What each node holds of each app's modules, as a verdict named them, reached only through an app's handle.
 #[derive(Default)]
@@ -36,8 +38,6 @@ impl Debug for HeldModules {
 struct Desk {
     next_ticket: u64,
     asked: Vec<Ask>,
-    /// What this node's work has said to keep loaded or not, in order.
-    kept: Vec<(String, bool)>,
     answers: BTreeMap<u64, Result<Vec<u8>, AskFailed>>,
     now_ms: u64,
     random: Schedule,
@@ -72,9 +72,10 @@ impl NodeSeam for Seam {
             let mut desk = self.desk();
             let ticket = desk.next_ticket;
             desk.next_ticket = ticket.saturating_add(1);
+            // The work asks by the name the runtime holds an actor under, and a scenario hears of its asks by its own.
             desk.asked.push(Ask {
                 ticket,
-                actor: actor.to_owned(),
+                actor: scenario_name(actor),
                 body,
             });
             ticket
@@ -98,9 +99,9 @@ impl NodeSeam for Seam {
         }))
     }
 
-    fn keep_loaded(&self, actor: &str, keep: bool) {
-        self.desk().kept.push((actor.to_owned(), keep));
-    }
+    /// As `temper-serve`'s seam: a real node has no way yet to keep an actor loaded, so neither has a node here, and the
+    /// wake-up behind what is pending brings an unloaded actor back (docs/NOT-WIRED.md, `NodeSeam::keep_loaded`).
+    fn keep_loaded(&self, _actor: &str, _keep: bool) {}
 
     fn random(&self) -> u64 {
         let mut desk = self.desk();
@@ -126,7 +127,7 @@ impl NodeSeam for Seam {
                 });
             self.desk().runs.push(ModuleRun {
                 node: self.node,
-                actor: actor.to_owned(),
+                actor: scenario_name(actor),
                 module: module.clone(),
                 ran: !matches!(ended, ModuleEnded::Refused(_)),
             });
@@ -135,10 +136,24 @@ impl NodeSeam for Seam {
     }
 }
 
-/// One node's work, for as long as that node stays up.
+/// One node's work, for as long as that node stays up: the desk its apps' seams share, and the work itself.
 struct OnNode {
-    seam: Seam,
-    work: NodeWork<Seam>,
+    desk: Arc<Mutex<Desk>>,
+    work: OutsideWork<Seam>,
+}
+
+impl OnNode {
+    fn desk(&self) -> MutexGuard<'_, Desk> {
+        self.desk.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What a run's nodes hold of the outside: the world they reach, and each app with outside work, by its key prefix, with
+/// the doors it declares (`temper_host::node_task::asks_outside` has said it has some).
+pub(crate) struct Reach<'a> {
+    pub(crate) world: &'a crate::outside::Outside,
+    pub(crate) apps: &'a [(String, Vec<Door>)],
+    pub(crate) modules: &'a Arc<HeldModules>,
 }
 
 /// Every node's outside work in a run.
@@ -162,7 +177,7 @@ impl NodesWork {
     /// A node is gone, and its work with it.
     pub(crate) fn node_down(&mut self, node: u64) {
         if let Some(on) = self.on.get(&node) {
-            let ran = std::mem::take(&mut on.seam.desk().runs);
+            let ran = std::mem::take(&mut on.desk().runs);
             self.runs.extend(ran);
         }
         self.on.remove(&node);
@@ -171,43 +186,43 @@ impl NodesWork {
 
     /// Which module calls have run on any node, in order.
     pub(crate) fn runs(&self) -> Vec<ModuleRun> {
-        let still_up = self.on.values().flat_map(|on| on.seam.desk().runs.clone());
+        let still_up = self.on.values().flat_map(|on| on.desk().runs.clone());
         self.runs.iter().cloned().chain(still_up).collect()
     }
 
-    fn on_node(&mut self, node: u64, seed: u64, (outside, modules): (&OutsideWork, &Arc<HeldModules>)) -> &mut OnNode {
+    fn on_node(&mut self, node: u64, seed: u64, reach: &Reach<'_>) -> &mut OnNode {
         self.on.entry(node).or_insert_with(|| {
-            let client = Client::over(Box::new(outside.world.clone()));
-            let seam = Seam {
-                node,
-                modules: Arc::clone(modules),
-                desk: Arc::new(Mutex::new(Desk {
-                    next_ticket: 0,
-                    asked: vec![],
-                    kept: vec![],
-                    answers: BTreeMap::new(),
-                    now_ms: 0,
-                    random: Schedule::stream(seed.wrapping_add(node), "effects"),
-                    runs: vec![],
-                })),
-                door: Arc::new(EgressDoor::new(client, &outside.doors, &[])),
-            };
+            let desk = Arc::new(Mutex::new(Desk {
+                next_ticket: 0,
+                asked: vec![],
+                answers: BTreeMap::new(),
+                now_ms: 0,
+                random: Schedule::stream(seed.wrapping_add(node), "effects"),
+                runs: vec![],
+            }));
+            // Each app's seam reaches that app's doors alone, as a real node's does. Its calls share one door, where serve
+            // builds one for each call.
+            let seams = reach.apps.iter().map(|(prefix, doors)| {
+                let client = Client::over(Box::new(reach.world.clone()));
+                let seam = Seam {
+                    node,
+                    modules: Arc::clone(reach.modules),
+                    desk: Arc::clone(&desk),
+                    door: Arc::new(EgressDoor::new(client, doors, &[])),
+                };
+                (prefix.clone(), seam)
+            });
             OnNode {
-                work: NodeWork::new(seam.clone()),
-                seam,
+                work: OutsideWork::new(seams.collect::<Vec<_>>()),
+                desk,
             }
         })
     }
 
-    /// This node holds this actor under this epoch, and a commit of it is confirmed.
-    pub(crate) fn heard(
-        &mut self,
-        (node, seed): (u64, u64),
-        on: (&OutsideWork, &Arc<HeldModules>),
-        actor: &str,
-        epoch: u64,
-    ) {
-        self.on_node(node, seed, on).work.heard(actor, epoch);
+    /// This node holds this actor, by the name the runtime holds it under, under this epoch, and a commit of it is
+    /// confirmed.
+    pub(crate) fn heard(&mut self, (node, seed): (u64, u64), reach: &Reach<'_>, actor: &str, epoch: u64) {
+        self.on_node(node, seed, reach).work.heard(actor, epoch);
     }
 
     /// This node's turn, at this time. Comes back with what it asked.
@@ -215,16 +230,9 @@ impl NodesWork {
         let Some(on) = self.on.get_mut(&node) else {
             return vec![];
         };
-        on.seam.desk().now_ms = now_ms;
+        on.desk().now_ms = now_ms;
         on.work.turn(&mut Context::from_waker(Waker::noop()));
-        std::mem::take(&mut on.seam.desk().asked)
-    }
-
-    /// What this node's work has said to keep loaded or not, since it was last asked.
-    pub(crate) fn kept(&mut self, node: u64) -> Vec<(String, bool)> {
-        self.on
-            .get_mut(&node)
-            .map_or_else(Vec::new, |on| std::mem::take(&mut on.seam.desk().kept))
+        std::mem::take(&mut on.desk().asked)
     }
 
     /// This ask has become this call.
@@ -238,7 +246,7 @@ impl NodesWork {
             return;
         };
         if let Some(on) = self.on.get_mut(&node) {
-            on.seam.desk().answers.insert(ticket, result.map(<[u8]>::to_vec));
+            on.desk().answers.insert(ticket, result.map(<[u8]>::to_vec));
         }
     }
 }
