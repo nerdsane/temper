@@ -71,6 +71,9 @@ pub trait NodeSeam: Send + Sync {
     /// The app this actor is of, as the node's one door reads the name the runtime holds it under (`mint_running`, which
     /// only the door's callers make), or `None` for a name of no app's actor.
     fn app_of(&self, actor: &str) -> Option<ScopeHandle<AppScope>>;
+    /// The bundle of this app this life of the node found in its store, if it found one: what its own reads kept
+    /// (`crate::modules::FoundBundles`), which nothing else writes.
+    fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<String>;
 }
 
 /// One step of one record's effect under way. A step that loses its way ends, and the next look finds where that
@@ -219,7 +222,7 @@ impl<S: NodeSeam + Clone + 'static> Finding<S> {
     /// yet, and that bundle has outside work this node can load.
     fn work_of(&mut self, actor: &str) -> Option<AppsWork<S>> {
         let app = self.seam.app_of(actor)?;
-        let bundle = self.found_in.found.bundle_of(&app)?;
+        let bundle = self.seam.found_bundle(&app)?;
         let prefix = app.app_key_prefix();
         if self.tried.get(&prefix) == Some(&bundle) {
             return None;

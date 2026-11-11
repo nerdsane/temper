@@ -15,7 +15,7 @@ use std::task::{Context, Poll, Waker};
 use temper_egress::client::Client;
 use temper_egress::door::EgressDoor;
 use temper_egress::effects::{DoorCall, DoorCalling};
-use temper_host::modules::{FoundApp, FoundIn};
+use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
 use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting};
 use temper_host::program::{self, ProgramSeam};
 use temper_io::listen::Ready;
@@ -82,6 +82,8 @@ struct Seam {
     /// The world an app found as the node runs reaches its doors in, and the engine that loads its modules.
     world: crate::outside::Outside,
     host: Option<Arc<FoundEngine>>,
+    /// What this node's life found in the run's store, if the run has one.
+    found: Option<FoundBundles>,
 }
 
 impl Seam {
@@ -180,6 +182,7 @@ impl NodeSeam for Seam {
             modules: Arc::new(HeldModules(held)),
             world: self.world.clone(),
             host: Some(Arc::clone(host)),
+            found: self.found.clone(),
         })
     }
 
@@ -188,6 +191,10 @@ impl NodeSeam for Seam {
             Ok(RunningScope::Actor(running)) => Some(running.app()),
             Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
         }
+    }
+
+    fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<String> {
+        self.found.as_ref()?.bundle_of(app)
     }
 }
 
@@ -211,7 +218,7 @@ pub(crate) struct Reach<'a> {
     pub(crate) modules: &'a Arc<HeldModules>,
     /// What this node's life finds in the run's store as it runs, that store, and the engine an app found there has its
     /// modules loaded by: the node's program finds such an app's work by these (`temper_host::node_task::OutsideWork`).
-    pub(crate) finding: Option<(FoundIn, &'a Arc<FoundEngine>)>,
+    pub(crate) finding: Option<(FoundIn, FoundBundles, &'a Arc<FoundEngine>)>,
 }
 
 /// Every node's outside work in a run.
@@ -270,11 +277,12 @@ impl NodesWork {
                     door: Arc::new(EgressDoor::new(client, doors, &[])),
                     world: reach.world.clone(),
                     host: None,
+                    found: None,
                 };
                 (prefix.clone(), seam)
             });
             let mut work = OutsideWork::new(seams.collect::<Vec<_>>());
-            if let Some((found_in, host)) = &reach.finding {
+            if let Some((found_in, found, host)) = &reach.finding {
                 let seam = Seam {
                     node,
                     modules: Arc::new(HeldModules(ScopedMap::new())),
@@ -282,6 +290,7 @@ impl NodesWork {
                     door: Arc::new(EgressDoor::new(Client::over(Box::new(reach.world.clone())), &[], &[])),
                     world: reach.world.clone(),
                     host: Some(Arc::clone(host)),
+                    found: Some(found.clone()),
                 };
                 work = work.finding_others_by(found_in.clone(), seam);
             }

@@ -262,8 +262,7 @@ pub fn engine_settings() -> Result<Config, LoadRefused> {
 }
 
 /// The engines and their linkers, one for pure modules and one for calling modules. What a module may import is the same
-/// for every app. A copy shares its engines, so a module one copy loads runs under the same deadlines as the other's.
-#[derive(Clone)]
+/// for every app.
 pub struct ModuleHost {
     engine: Engine,
     linker: Linker<CallState>,
@@ -278,11 +277,23 @@ impl ModuleHost {
     pub fn new() -> Result<Self, LoadRefused> {
         let refused = |error: wasmtime::Error| LoadRefused::Engine(error.to_string());
         let engine = Engine::new(&engine_settings()?).map_err(refused)?;
-        let mut linker = Linker::new(&engine);
-        linker.root().func_wrap(DEBUG_MESSAGE, debug_message).map_err(refused)?;
         let mut waits = engine_settings()?;
         waits.async_support(true);
         let calling = Engine::new(&waits).map_err(refused)?;
+        Self::over(engine, calling)
+    }
+
+    /// Engines that tick by this clock, so a module loaded by this host stops at the same deadlines as one its first host
+    /// loaded: for an app a node finds as it runs (DST findings 184).
+    pub fn ticking_by(clock: &DeadlineClock) -> Result<Self, LoadRefused> {
+        Self::over(clock.engine.clone(), clock.calling.clone())
+    }
+
+    /// The linkers over these two engines: what a module may import, the same for every app.
+    fn over(engine: Engine, calling: Engine) -> Result<Self, LoadRefused> {
+        let refused = |error: wasmtime::Error| LoadRefused::Engine(error.to_string());
+        let mut linker = Linker::new(&engine);
+        linker.root().func_wrap(DEBUG_MESSAGE, debug_message).map_err(refused)?;
         let mut calling_linker = Linker::new(&calling);
         calling_linker
             .root()

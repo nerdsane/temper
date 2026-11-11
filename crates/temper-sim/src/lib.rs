@@ -4275,11 +4275,10 @@ impl<M: MakesMachine> Sim<M> {
                     ) {
                         (Some(found), Some(store), Some(modules), Some(host)) => {
                             let found_in = FoundIn {
-                                found: found.clone(),
                                 store: store.clone(),
                                 modules: *modules,
                             };
-                            Some((found_in, host))
+                            Some((found_in, found.clone(), host))
                         }
                         _ => None,
                     };

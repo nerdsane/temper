@@ -725,9 +725,7 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants) 
 struct OutsideBegins {
     apps: Vec<AppHeld>,
     /// What this life finds in its store as it runs, and that store, for the work of an app it finds there.
-    finding: Option<FoundIn>,
-    /// The engine an app found so has its modules loaded by.
-    host: ModuleHost,
+    finding: Option<(FoundBundles, FoundIn)>,
     clock: DeadlineClock,
     jitter: KeyBytes,
     trusted: Authorities,
@@ -812,14 +810,13 @@ impl ProgramSeam for ServeSeam {
         let OutsideBegins {
             apps,
             finding,
-            host,
             clock,
             jitter,
             trusted,
             grants,
         } = begins;
         let hear_grants = hear_grants(&self.0, grants);
-        outside::start(&self.0, (apps, finding, host), clock, (jitter, &trusted), hear_grants)
+        outside::start(&self.0, (apps, finding), clock, (jitter, &trusted), hear_grants)
     }
 }
 
@@ -862,7 +859,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         given = given
             .finding_others_in(store.clone())
             .keeping_what_it_finds_in(found.clone());
-        finding = Some(FoundIn { found, store, modules });
+        finding = Some((found, FoundIn { store, modules }));
         if let Some(follower) = grants.follower() {
             given = given.following_grants_by(follower);
         }
@@ -930,7 +927,6 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let parts = OutsideBegins {
         apps: outside_work,
         finding,
-        host: host.clone(),
         clock: host.deadline_clock(),
         jitter,
         trusted,
@@ -991,7 +987,7 @@ mod outside {
     use temper_egress::door::{EgressDoor, Outcome};
     use temper_egress::effects::{DoorCall, DoorCalling};
     use temper_host::Hosted;
-    use temper_host::modules::{FoundApp, FoundIn};
+    use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
     use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting, asks_outside};
     use temper_ir::hash::sha256;
     use temper_ir::kinds::door::Door;
@@ -1035,6 +1031,11 @@ mod outside {
                 seed,
                 draws: AtomicU64::new(0),
             }
+        }
+
+        /// The seam an app this node finds in its store as it runs is loaded from: no doors, and no modules yet.
+        fn finding(node: ThisNode, modules: ModulesHere, (seed, trusted): (KeyBytes, Authorities)) -> Self {
+            Self::of(node, &[], modules, (seed, trusted))
         }
 
         fn drawn(&self) -> KeyBytes {
@@ -1107,13 +1108,17 @@ mod outside {
         /// them, loaded by this node's engine; or none, said, if what was found of a module is not what the verdict named.
         fn load_app(&self, found: &FoundApp) -> Option<Self> {
             let artefacts: Vec<_> = found.artefacts.iter().cloned().map(as_loaded).collect();
-            match AppModules::load(&self.modules.host, &found.ir, &artefacts) {
+            let loaded = ModuleHost::ticking_by(&self.modules.clock)
+                .map_err(|_| None)
+                .and_then(|host| AppModules::load(&host, &found.ir, &artefacts).map_err(Some));
+            match loaded {
                 Ok(loaded) => {
                     let mut held = ScopedMap::new();
                     held.insert(&found.app, loaded);
                     let modules = ModulesHere {
                         held: Arc::new(held),
-                        host: self.modules.host.clone(),
+                        clock: self.modules.clock.clone(),
+                        found: self.modules.found.clone(),
                     };
                     Some(Self::of(
                         self.node.clone(),
@@ -1122,13 +1127,17 @@ mod outside {
                         (self.drawn(), self.trusted.clone()),
                     ))
                 }
-                Err(refused) => {
+                Err(Some(refused)) => {
                     say(&format!(
                         "serve: {} holds no sound artefact of module {}, so {} has no outside work here",
                         found.bundle,
                         refused.module.as_str(),
                         found.prefix
                     ));
+                    None
+                }
+                Err(None) => {
+                    say(&format!("serve: no module engine for {}, so it has no outside work here", found.prefix));
                     None
                 }
             }
@@ -1140,14 +1149,20 @@ mod outside {
                 Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
             }
         }
+
+        fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<String> {
+            self.modules.found.as_ref()?.bundle_of(app)
+        }
     }
 
     /// Every app's modules on this node, each reached only through its app's handle.
     #[derive(Clone)]
     struct ModulesHere {
         held: Arc<ScopedMap<AppModules>>,
-        /// The engine an app found as the node runs has its modules loaded by.
-        host: ModuleHost,
+        /// The clock the modules of an app found as the node runs stop at their deadlines by, as the started ones' do.
+        clock: DeadlineClock,
+        /// What this life of the node found in its store, by each app's handle, if it reads a store.
+        found: Option<FoundBundles>,
     }
 
     impl ModulesHere {
@@ -1175,7 +1190,7 @@ mod outside {
     /// declares no destination and no module can ask nothing, so its commits cost nothing here.
     pub fn start(
         node: &ThisNode,
-        (apps, finding, host): (Vec<AppHeld>, Option<FoundIn>, ModuleHost),
+        (apps, finding): (Vec<AppHeld>, Option<(FoundBundles, FoundIn)>),
         clock: DeadlineClock,
         (seed, trusted): (KeyBytes, &Authorities),
         mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
@@ -1190,9 +1205,11 @@ mod outside {
         for app in apps {
             held.insert(&app.app, app.modules);
         }
+        let (found, found_in) = finding.map_or((None, None), |(found, found_in)| (Some(found), Some(found_in)));
         let modules = ModulesHere {
             held: Arc::new(held),
-            host: host.clone(),
+            clock: clock.clone(),
+            found: found.clone(),
         };
         let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
             let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted.clone()));
@@ -1200,12 +1217,13 @@ mod outside {
         }));
         // An app this node finds in its store as it runs has its outside work here too, by the node's program's rule
         // (temper_host::node_task::OutsideWork, DST findings 184), over a seam this one loads for it.
-        if let Some(found_in) = finding {
+        if let Some(found_in) = found_in {
             let none = ModulesHere {
                 held: Arc::new(ScopedMap::new()),
-                host,
+                clock: clock.clone(),
+                found,
             };
-            let seam = OnThisHost::of(node.clone(), &[], none, (seed, trusted.clone()));
+            let seam = OnThisHost::finding(node.clone(), none, (seed, trusted.clone()));
             works = works.finding_others_by(found_in, seam);
         }
         // A module call stops at its deadline only if this goes on (S-MODULE-09). It never ends, and dies with the process.

@@ -141,11 +141,10 @@ impl core::fmt::Debug for ModulesStore {
     }
 }
 
-/// What a node's outside work finds an app it was not started with by: what this life found in its store, that store,
-/// and how it reads what admission wrote of a bundle's modules there.
+/// Where a node's outside work finds an app it was not started with: the store, and how it reads what admission wrote of
+/// a bundle's modules there. Which bundle of an app this life found there its seam says ([`crate::node_task::NodeSeam`]).
 #[derive(Clone, Debug)]
 pub struct FoundIn {
-    pub found: FoundBundles,
     pub store: BundleStore,
     pub modules: ModulesStore,
 }
