@@ -525,9 +525,6 @@ module visit_record {
     { name: "visit", from: Opening([Waiting, Seen]) },
     { name: "leave", from: Statuses([Seen]) },
   ]
-  pure val status_timers: List[StatusTimer[Status]] = [
-    { name: "visit_ends", while_in: Seen, after: minutes(30), fires: "leave" },
-  ]
   pure val initial: Row = {
     status: Waiting,
     times: 0,
