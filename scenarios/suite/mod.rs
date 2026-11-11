@@ -10,6 +10,7 @@ mod inv_tenant;
 mod inv_timers_messages;
 pub mod invariant;
 mod mbt;
+mod quiet;
 pub mod storm;
 
 pub const SCENARIOS: &[Entry] = &[
@@ -23,13 +24,20 @@ pub const SCENARIOS: &[Entry] = &[
     },
 ];
 
-/// One seed's storm, judged after every step. The suite's phases after the storm come here, in their order, so that
-/// storm.rs never names one.
+/// One seed's storm, judged after every step, and then its quiet phase (quiet.rs). The suite's phases after the storm
+/// come here, in their order, so that storm.rs never names one.
 fn a_storm(seed: u64) -> Ending {
     let mut run = match storm::Run::start(seed) {
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    let failure = run.storm().err();
-    run.ended(failure)
+    let failure = run.storm().err().or_else(|| quiet::settle(&mut run).err());
+    // Nothing runs after the quiet phase but the run's end, made here (checks/dst-guards holds it so).
+    match failure {
+        Some(failure) => Ending::failed(
+            failure.trace,
+            format!("transition {}: {}", failure.transition, failure.message),
+        ),
+        None => Ending::passed(run.sim.trace_hash()),
+    }
 }

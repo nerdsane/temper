@@ -28,6 +28,7 @@ use temperd_execution::FailureKind;
 use crate::pointers::board_key;
 use crate::scope::{name_under, running_scope};
 
+pub mod grants;
 pub mod node_task;
 pub mod pointers;
 pub mod program;
