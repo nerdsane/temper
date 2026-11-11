@@ -776,7 +776,7 @@ scenarios/kernel/start-path/ready_means_recovered.rs DOWN_MS [1_000,90_000] | ba
 scenarios/kernel/start-path/ready_means_recovered.rs WATCHED_MS 20*60_000 | base
 scenarios/kernel/start-path/ready_means_recovered.rs WORKLOAD 40 | base
 scenarios/kernel/start-path/starting.rs ATTEMPTS 6 | base
-scenarios/kernel/start-path/starting.rs CONTROL_POSITION 0 | new: the control actor's first position, as serve starts every app it holds; it was 1 with no control log behind it (inventory E-W85)
+scenarios/kernel/start-path/starting.rs CONTROL_POSITION 0 | decision 183; inventory E-W85, under decision 187's P0: the control actor's first position, as serve starts every app it holds, where it was 1 with no control log behind it; a name, no bound
 scenarios/kernel/start-path/starting.rs DOOR_ASKS 16 | base
 scenarios/kernel/start-path/starting.rs EXPIRY_MS 60_000 | base
 scenarios/kernel/start-path/starting.rs IDLE_MS 5_000 | base

@@ -50,7 +50,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
         }
         run.left_no_trace(&read, "a read whose door's first ask was dropped")?;
         let moved = an_order(&format!("dropped-move-{at}"));
-        let note = format!("note-{moved}");
+        let note = format!("note-dropped-move-{at}");
         if let Some(told) = asked_once_dropped(run, &moved, &move_of("Note", &moved, &note))? {
             if !matches!(told.write_outcome(), Some(WriteOutcome::Refused { .. })) {
                 return run.fail(format!(
