@@ -218,8 +218,8 @@ impl Audit {
     }
 }
 
-/// The audit after the storm: a look, the seed's schedule for a while longer, and a second look. Each look must judge an
-/// answer.
+/// The audit after the storm: a look, the seed's schedule for a while longer, and a second look. The first must hold an
+/// answer to the bucket, and the second a commit the first saw.
 pub fn after_the_storm(run: &mut Run) -> Result<(), Failure> {
     let mut audit = Audit::default();
     let fails = |run: &Run, message: String| Failure {
@@ -228,20 +228,26 @@ pub fn after_the_storm(run: &mut Run) -> Result<(), Failure> {
         message: format!("the audit ({}): {message}", COVERS.join(", ")),
         trace: run.sim.trace_hash(),
     };
-    for look in ["after the storm", "after the storm's schedule went on"] {
-        if look != "after the storm" {
-            run.steps(BETWEEN_LOOKS)?;
-        }
-        let sim = &run.sim;
-        let judged = audit
-            .look(&run.judge.heard, |actor| sim.rebuilt_rows(actor))
-            .map_err(|why| fails(run, why))?;
-        if judged.answers == 0 {
-            return Err(fails(
-                run,
-                format!("its look {look} held no answer to the bucket ({} could not be judged)", judged.unjudged),
-            ));
-        }
+    let sim = &run.sim;
+    let first = audit
+        .look(&run.judge.heard, |actor| sim.rebuilt_rows(actor))
+        .map_err(|why| fails(run, why))?;
+    if first.answers == 0 {
+        return Err(fails(
+            run,
+            format!("its look after the storm held no answer to the bucket ({} could not be judged)", first.unjudged),
+        ));
+    }
+    run.steps(BETWEEN_LOOKS)?;
+    let sim = &run.sim;
+    let second = audit
+        .look(&run.judge.heard, |actor| sim.rebuilt_rows(actor))
+        .map_err(|why| fails(run, why))?;
+    if second.kept == 0 {
+        return Err(fails(
+            run,
+            String::from("its second look held no commit its first look saw, so nothing was held to stay"),
+        ));
     }
     Ok(())
 }
