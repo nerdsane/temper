@@ -107,6 +107,8 @@ S-WORK-07/a-late-answer-reaches-the-outside-work: caught by a_nodes_ask_ends_at_
 
 ## The world's own caller, before the scenarios' one client
 
-The world's own caller (Sesh, decision 164 (h); FOR-SESH-SHORT 46). `ask_under` and `log_read_through` sent to the first node up and let 60 s pass with no fault drawn (`Sim::pass`). They sent again up to four times on any end but an answer. `send_only` sent once to a node of its own choosing. At main 68b46d719, before the folder moved onto the scenarios' one client, every scenario here ran at seeds 0 to 19 on a build workspace through `ws-run`, and none failed. So main shows no red of this caller to record here; what the move changed is below, with the runs after it.
+The world's own caller (Sesh, decision 164 (h); FOR-SESH-SHORT 46). `ask_under` and `log_read_through` sent to the first node up and let 60 s pass with no fault drawn (`Sim::pass`). They sent again up to four times on any end but an answer. `send_only` sent once to a node of its own choosing. At main 68b46d719, before the folder moved onto the scenarios' one client, every scenario here ran at seeds 0 to 19 on a build workspace through `ws-run`, and none failed. That run is base-main-68b46d719 on ws-5. This folder's files there are as at main e0069c0fb, though the code below them has moved on. So main shows no red of this caller to record here, and the runs after the move are at the end of this file.
 
 The move below takes only the world's asks onto the one client. Its own waits stay on `Sim::pass`, and so do their rows in checks/dst-guards/fault-free.txt. Stepping them under the seed's schedule is held for Sesh, on its review (held-for-sesh.md, 11 Nov, about 4:54 am: `land/dstp-B1-outside-effects` @ 954c725e6).
+
+With the move (the commit before this one), every scenario here ran at seeds 0 to 19 twice at 595f778d7, on ws-7 through `ws-run` (land3-6f4e94e74), and all 340 runs passed, the same both times.
