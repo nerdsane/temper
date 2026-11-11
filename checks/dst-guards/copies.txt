@@ -13,7 +13,6 @@ const scenarios/read/real-app-inputs/a_long_id_is_kept_as_a_short_one.rs NAME_MA
 impl crates/temper-sim/src/lib.rs temper_host::FollowsGrants for LearnedGrants
 impl crates/temper-sim/src/lib.rs temper_host::pointers::NodeFacts for OnThisNode<'_,A>
 impl crates/temper-sim/src/lib.rs temper_kernel::grants::HeldGrants for GrantsHere
-impl scenarios/kernel/quint-apps/watching.rs temper_step::authorized::PolicySide for TheDoor
 impl scenarios/policy/authorized-door/a_door_that_answers_for_another_write_moves_nothing.rs temper_kernel::policy::PolicyDoor for AnswersElsewhere
 impl scenarios/policy/authorized-door/a_machine_no_one_handed_a_door_reads_nothing.rs temper_kernel::ActorMachine for Forgets
 impl scenarios/policy/authorized-door/witnessed.rs temper_kernel::policy::PolicyDoor for Witness

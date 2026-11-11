@@ -3778,11 +3778,7 @@ impl ActorMachine for MoveMachine {
             return;
         }
         if let (None, RunningScope::Actor(actor)) = (&self.door, running) {
-            let door = doors.door_of(self.table.app(), &actor.app());
-            self.door = Some(UnderPolicy {
-                door: Box::new(door),
-                authority: Authority::default(),
-            });
+            self.door = Some(UnderPolicy::of_the_host(doors, self.table.app(), &actor.app()));
         }
     }
 

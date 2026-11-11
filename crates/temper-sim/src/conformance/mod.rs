@@ -11,6 +11,7 @@ use crate::{
     scenario_name,
 };
 use std::collections::BTreeSet;
+use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
 use temper_kernel::{MachineError, MakesMachine, Txn};
 use temperd_dst::stream_seed;
 use temperd_execution::GiveUpRecord;
@@ -23,6 +24,16 @@ use temperd_storage::names::{image_of, list_prefix, parse_key, seed_actor};
 
 pub use temper_host::node::{Barrier, LeaseState};
 pub use temperd_storage::db::Page;
+
+/// The app scope a run serves an actor of a scenario's in, as a node mints it from the name the runtime holds that actor
+/// under: what that actor's machine is started in, and so what its door is made for (`UnderPolicy::of_the_host`).
+#[must_use]
+pub fn app_scope_of(actor: &str) -> Option<ScopeHandle<AppScope>> {
+    match mint_running(&runtime_name(actor)) {
+        Ok(RunningScope::Actor(running)) => Some(running.app()),
+        Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
+    }
+}
 
 /// A timer's give-up, as the runtime recorded it where a later holder can read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
