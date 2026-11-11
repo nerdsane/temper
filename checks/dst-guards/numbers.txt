@@ -807,7 +807,6 @@ scenarios/kernel/timers/actor_that_cannot_run_delays_only_its_own_timers.rs MOST
 scenarios/kernel/timers/actor_that_cannot_run_delays_only_its_own_timers.rs run.faults vec![] | base
 scenarios/kernel/timers/an_early_delivery_keeps_the_timers_retries.rs LATE_MS 40_000 | base
 scenarios/kernel/timers/an_early_delivery_keeps_the_timers_retries.rs LOOK_EVERY_MS 1_000 | base
-scenarios/kernel/timers/an_early_delivery_keeps_the_timers_retries.rs MINUTE_MS 60_000 | base
 scenarios/kernel/timers/an_early_delivery_keeps_the_timers_retries.rs MOST_MINUTES 60 | base
 scenarios/kernel/timers/an_early_delivery_keeps_the_timers_retries.rs PAST_ANY_DEADLINE_MS 253_402_300_800_000 | base
 scenarios/kernel/timers/an_early_delivery_keeps_the_timers_retries.rs SOON_MS 2_000 | base
