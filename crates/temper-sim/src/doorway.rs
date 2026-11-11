@@ -82,18 +82,24 @@ pub struct Doorway<R> {
 }
 
 impl<R: Send + 'static> Doorway<R> {
-    /// A listener as [`Self::new`] makes, whose node is not ready until the [`Ready`] that comes with it is opened, as a
-    /// node's program opens its own once its start has ended. A whole request that has waited past its deadline is to
-    /// hear `not_ready`, as a node's program gives its listener that too.
-    pub fn before_ready(seed: u64, busy: Vec<u8>, not_ready: Vec<u8>, reading: Reads<R>) -> (Self, Ready) {
-        // Its listener holds nothing for its node yet, so it answers what comes whether or not the node is ready.
-        drop(not_ready);
-        (Self::new(seed, busy, reading), Ready::not_yet())
+    /// A listener that reads requests with `reading`, hands each whole one to the scenario to answer, and has a
+    /// connection past its cap hear `busy`, as a node's program gives its listener each of these. Its node is ready
+    /// from the start, as the scenario that answers stands in for all of what a node does.
+    pub fn new(seed: u64, busy: Vec<u8>, reading: Reads<R>) -> Self {
+        // Its node is ready from the start, so no request waits for it, and none hears that it is not.
+        Self::listening(seed, (busy, Vec::new()), reading, Ready::already())
     }
 
-    /// A listener that reads requests with `reading`, hands each whole one to the scenario to answer, and has a
-    /// connection past its cap hear `busy`, as a node's program gives its listener each of these.
-    pub fn new(seed: u64, busy: Vec<u8>, reading: Reads<R>) -> Self {
+    /// A listener as [`Self::new`] makes, whose node is not ready until the [`Ready`] that comes with it is opened, as a
+    /// node's program opens its own once its start has ended. A whole request that has waited past its deadline hears
+    /// `not_ready`, as a node's program gives its listener that too.
+    pub fn before_ready(seed: u64, busy: Vec<u8>, not_ready: Vec<u8>, reading: Reads<R>) -> (Self, Ready) {
+        let ready = Ready::not_yet();
+        let doorway = Self::listening(seed, (busy, not_ready), reading, ready.clone());
+        (doorway, ready)
+    }
+
+    fn listening(seed: u64, (busy, not_ready): (Vec<u8>, Vec<u8>), reading: Reads<R>, ready: Ready) -> Self {
         let door = Arc::new(Mutex::new(Door {
             now_ms: 0,
             pieces: Schedule::stream(seed, "doorway pieces"),
@@ -123,8 +129,10 @@ impl<R: Send + 'static> Doorway<R> {
                 ticket,
             })
         });
-        let listening =
-            Box::pin(async move { take_connections(&listener, turns, Arc::new(busy), reading, answering).await });
+        let listening = Box::pin(async move {
+            let said = (Arc::new(busy), Arc::new(not_ready));
+            take_connections(&listener, turns, said, reading, answering, ready).await
+        });
         Self {
             door,
             listening: Some(listening),
@@ -381,6 +389,19 @@ impl<R: Send + 'static> Turns for SimTurns<R> {
         door.running.push(work);
         door.changes = door.changes.saturating_add(1);
         true
+    }
+
+    /// Looked at on each of the doorway's turns, which look at all its work again at its time.
+    fn until_ready<'a>(&'a self, ready: &'a Ready, until_ms: u64) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+        Box::pin(std::future::poll_fn(move |_| {
+            if ready.is_open() {
+                Poll::Ready(true)
+            } else if held(&self.door).now_ms >= until_ms {
+                Poll::Ready(false)
+            } else {
+                Poll::Pending
+            }
+        }))
     }
 }
 

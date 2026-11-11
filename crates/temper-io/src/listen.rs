@@ -6,6 +6,12 @@
 //! than the cap: one past it hears that the node is busy, in the words its caller gave, and is closed. What a
 //! connection says, and in what protection, is for whoever it is handed to.
 //!
+//! A node takes connections from its start, and answers none before it is [`Ready`] (S-CLUSTER-03): until then each
+//! whole request it has read waits, its connection held and counted under the cap, and is answered once the node is.
+//! None waits for good: one still waiting once the time a whole request is given has passed hears what its caller
+//! gave for a node not ready, and is closed. [`listen_from_now`] is that listener, taking connections on a thread of
+//! its own from the moment it binds.
+//!
 //! [`take_connections`] is the listener itself, over a [`Listener`] and the [`Turns`] its connections run on. The
 //! simulator stands in its own connections and scheduler here and runs this same code, as it stands in its own
 //! network under `net.rs`. [`take_requests`] runs it on this host's socket, threads and clock, so no scenario runs
@@ -14,13 +20,13 @@
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
-use std::future::ready;
+use std::future::ready as ready_now;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::task::Wake;
-use std::thread::{self, Thread};
+use std::thread::{self, JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
 use temper_ir::limits::{
@@ -93,6 +99,9 @@ pub trait Turns: Send + Sync {
 
     /// Runs one connection's work beside the listener's. False if it can't, and then the work is dropped.
     fn spawn(&self, work: Pin<Box<dyn Future<Output = ()> + Send>>) -> bool;
+
+    /// Comes once this node is ready, true, or once this time on the clock has come, false if it is not ready by then.
+    fn until_ready<'a>(&'a self, ready: &'a Ready, until_ms: u64) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>>;
 }
 
 /// What the bytes of a connection come to so far, as whoever reads them says.
@@ -140,18 +149,30 @@ impl Ready {
     pub fn is_open(&self) -> bool {
         *self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Waits on this thread until it is opened, true, or for this long at most, false if it is not open by then.
+    fn opened_within(&self, within: Duration) -> bool {
+        let (open, opened) = &*self.0;
+        let held = open.lock().unwrap_or_else(PoisonError::into_inner);
+        let (held, _) = opened
+            .wait_timeout_while(held, within, |open| !*open)
+            .unwrap_or_else(PoisonError::into_inner);
+        *held
+    }
 }
 
 /// What a whole request is answered with, once that answer is ready.
 pub type Answers<R> = Arc<dyn Fn(R) -> Pin<Box<dyn Future<Output = Vec<u8>> + Send>> + Send + Sync>;
 
-/// Reads one request from a connection, and writes back what it comes to. A connection that closes or runs past its
-/// deadline before it is whole gets nothing.
+/// Reads one request from a connection, and writes back what it comes to once its node is ready. A connection that
+/// closes or runs past its deadline before it is whole gets nothing. A whole one whose node is not ready by that
+/// deadline hears `not_ready`, and what has come of its connection is read before it closes, as one past the cap's is.
 async fn one_request<R>(
     connection: &mut dyn Connection,
     turns: &dyn Turns,
     reading: &Reads<R>,
     answering: &Answers<R>,
+    (ready, not_ready): (&Ready, &[u8]),
 ) {
     let Milliseconds(read_within) = REQUEST_READ_WITHIN.value();
     let read_until = turns.now_ms().saturating_add(read_within);
@@ -159,7 +180,15 @@ async fn one_request<R>(
     let answer = loop {
         match reading(&held) {
             Reading::More => {}
-            Reading::Whole(request) => break answering(request).await,
+            Reading::Whole(request) => {
+                if !turns.until_ready(ready, read_until).await {
+                    let _sent = connection.send(not_ready, REQUEST_ANSWER_WITHIN.value()).await;
+                    connection.finish_writing();
+                    let _taken = connection.take_what_came();
+                    return;
+                }
+                break answering(request).await;
+            }
             Reading::Answer(refusal) => {
                 let _sent = connection.send(&refusal, REQUEST_ANSWER_WITHIN.value()).await;
                 connection.finish_writing();
@@ -199,13 +228,16 @@ async fn drain_until(connection: &mut dyn Connection, turns: &dyn Turns, until: 
 
 /// Takes connections from this listener for as long as it gives them, each run on `turns`, with no more out at once
 /// than the cap. One past it hears `busy`, what its caller gave for that, and is closed, so a caller can tell a full
-/// node from a dead one (S-TENANT-04, decision 155), and it costs only itself. Comes back only if the listener stops.
+/// node from a dead one (S-TENANT-04, decision 155), and it costs only itself. A whole request is answered once its
+/// node is `ready`, and waits until then, held under the cap, for no longer than the time a whole request is given:
+/// then it hears `not_ready`, what its caller gave for that (S-CLUSTER-03). Comes back only if the listener stops.
 pub async fn take_connections<R: Send + 'static>(
     listener: &dyn Listener,
     turns: Arc<dyn Turns>,
-    busy: Arc<Vec<u8>>,
+    (busy, not_ready): (Arc<Vec<u8>>, Arc<Vec<u8>>),
     reading: Reads<R>,
     answering: Answers<R>,
+    ready: Ready,
 ) -> Result<(), Ended> {
     let out = Arc::new(AtomicU64::new(0));
     loop {
@@ -224,8 +256,10 @@ pub async fn take_connections<R: Send + 'static>(
         }
         out.fetch_add(1, Ordering::SeqCst);
         let (runs_on, reading, answering, done) = (turns.clone(), reading.clone(), answering.clone(), out.clone());
+        let (ready, not_ready) = (ready.clone(), not_ready.clone());
         let work = Box::pin(async move {
-            one_request(connection.as_mut(), runs_on.as_ref(), &reading, &answering).await;
+            let held = (&ready, not_ready.as_slice());
+            one_request(connection.as_mut(), runs_on.as_ref(), &reading, &answering, held).await;
             connection.close();
             done.fetch_sub(1, Ordering::SeqCst);
         });
@@ -245,18 +279,64 @@ pub fn take_requests<R: Send + 'static>(
     answering: impl Fn(R) -> Vec<u8> + Send + Sync + 'static,
 ) -> Result<(), IoFailure> {
     let listener = OsListener(TcpListener::bind(bind_address(address)).map_err(failed("binding a listener"))?);
+    // Its node is ready from the start, so no request waits for it, and none hears that it is not.
+    take_on(&listener, (busy, Vec::new()), reading, answering, Ready::already())
+}
+
+/// Binds this address now, and takes connections on it from now, on a thread of its own and this host's socket,
+/// threads and clock, as [`take_requests`] does, but answers each whole request only once `ready` is opened: until
+/// then it waits, held under the cap, and one still waiting at its deadline hears `not_ready` (S-CLUSTER-03). Comes
+/// back once bound, or with why it could not bind.
+pub fn listen_from_now<R: Send + 'static>(
+    address: &str,
+    (busy, not_ready): (Vec<u8>, Vec<u8>),
+    reading: impl Fn(&[u8]) -> Reading<R> + Send + Sync + 'static,
+    answering: impl Fn(R) -> Vec<u8> + Send + Sync + 'static,
+    ready: Ready,
+) -> Result<Listening, IoFailure> {
+    let listener = OsListener(TcpListener::bind(bind_address(address)).map_err(failed("binding a listener"))?);
+    let taking = thread::Builder::new()
+        .name("listener".to_owned())
+        .spawn(move || take_on(&listener, (busy, not_ready), reading, answering, ready))
+        .map_err(failed("starting the listener's thread"))?;
+    Ok(Listening(taking))
+}
+
+/// A listener [`listen_from_now`] began, taking connections on its own thread.
+#[derive(Debug)]
+pub struct Listening(JoinHandle<Result<(), IoFailure>>);
+
+impl Listening {
+    /// Waits until it stops taking connections, which it does only on a failure, and says why.
+    pub fn until_it_stops(self) -> Result<(), IoFailure> {
+        self.0.join().unwrap_or(Err(IoFailure {
+            doing: "taking a connection",
+            kind: ErrorKind::Other,
+        }))
+    }
+}
+
+/// Takes connections from this listener on this thread, as [`take_connections`] does on this host's threads and clock.
+fn take_on<R: Send + 'static>(
+    listener: &OsListener,
+    (busy, not_ready): (Vec<u8>, Vec<u8>),
+    reading: impl Fn(&[u8]) -> Reading<R> + Send + Sync + 'static,
+    answering: impl Fn(R) -> Vec<u8> + Send + Sync + 'static,
+    ready: Ready,
+) -> Result<(), IoFailure> {
     let turns: Arc<dyn Turns> = Arc::new(OsTurns { began: Instant::now() });
     let answering = Arc::new(answering);
     let answers: Answers<R> = Arc::new(move |request| {
         let answer = answering(request);
-        Box::pin(ready(answer))
+        Box::pin(ready_now(answer))
     });
     let taken = run_here(Box::pin(take_connections(
-        &listener,
+        listener,
         turns,
-        Arc::new(busy),
+        (Arc::new(busy), Arc::new(not_ready)),
         Arc::new(reading),
         answers,
+        ready,
     )));
     taken.map_err(|failure| IoFailure {
         doing: "taking a connection",
@@ -281,7 +361,7 @@ impl Listener for OsListener {
             });
             connection
         });
-        Box::pin(ready(taken))
+        Box::pin(ready_now(taken))
     }
 }
 
@@ -353,11 +433,11 @@ impl OsConnection {
 
 impl Connection for OsConnection {
     fn receive(&mut self, within: Milliseconds) -> Waiting<'_, Vec<u8>> {
-        Box::pin(ready(self.read_some(within)))
+        Box::pin(ready_now(self.read_some(within)))
     }
 
     fn send<'a>(&'a mut self, bytes: &'a [u8], within: Milliseconds) -> Waiting<'a, ()> {
-        Box::pin(ready(self.send_all(bytes, within)))
+        Box::pin(ready_now(self.send_all(bytes, within)))
     }
 
     fn finish_writing(&mut self) {
@@ -386,6 +466,12 @@ impl Turns for OsTurns {
 
     fn spawn(&self, work: Pin<Box<dyn Future<Output = ()> + Send>>) -> bool {
         thread::Builder::new().spawn(move || run_here(work)).is_ok()
+    }
+
+    /// On the connection's own thread, which waits for its node and nothing else.
+    fn until_ready<'a>(&'a self, ready: &'a Ready, until_ms: u64) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+        let within = Duration::from_millis(until_ms.saturating_sub(self.now_ms()));
+        Box::pin(ready_now(ready.opened_within(within)))
     }
 }
 
