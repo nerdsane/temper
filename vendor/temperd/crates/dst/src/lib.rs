@@ -1280,6 +1280,12 @@ impl<A: SimActor> Cluster<A> {
     pub fn first_page(&self, prefix: &str) -> Response {
         self.bucket.list_page(prefix, None)
     }
+    /// What the bucket answers this read with now, as `Bucket::execute` would, for a reader that only looks (a node's
+    /// facts, `temperd_execution::facts`). Nothing for an operation that writes.
+    #[must_use]
+    pub fn read_now(&self, operation: &Operation) -> Option<Response> {
+        self.bucket.read_now(operation)
+    }
     /// The actor a key's `actors/<segment>` names: the segment read back as `actor_segment` wrote it, or for a
     /// shortened one, which names it only by a digest, the name its owner record holds: the record being written, if
     /// this is its write, or else the bucket's.
