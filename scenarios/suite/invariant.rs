@@ -44,6 +44,7 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_timers_messages::EachArmingEndsOnce),
         Box::new(super::inv_timers_messages::MessagesInTheirSendersOrder),
         Box::new(super::inv_door::DoorHolds::default()),
+        Box::new(super::inv_tenant::NoTenantCrossed),
     ]
 }
 
