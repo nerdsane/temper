@@ -131,10 +131,15 @@ impl<S: NodeSeam + Clone + 'static> NodeWork<S> {
                 {
                     going.look = None;
                     moved = true;
-                    // Another holder answered, so what comes next is not this node's to do.
-                    if let Some(working) = answer.filter(|working| working.epoch == going.epoch) {
-                        self.seam.keep_loaded(&actor, !working.slots.is_empty());
-                        self.start_steps(&actor, &mut going, working);
+                    // Another holder answered, so what comes next is not this node's to do. A look that found no answer
+                    // says nothing of what is pending, so nothing here keeps the actor loaded on its word: the wake-up
+                    // behind what is pending brings it back, and the next commit heard looks again.
+                    match answer.filter(|working| working.epoch == going.epoch) {
+                        Some(working) => {
+                            self.seam.keep_loaded(&actor, !working.slots.is_empty());
+                            self.start_steps(&actor, &mut going, working);
+                        }
+                        None => self.seam.keep_loaded(&actor, false),
                     }
                 }
                 if going.look.is_none() && going.again {
@@ -148,10 +153,6 @@ impl<S: NodeSeam + Clone + 'static> NodeWork<S> {
             }
             if going.look.is_some() || !going.steps.is_empty() {
                 self.going.insert(actor, going);
-            } else {
-                // Nothing of it is under way here, a look that found no answer included, so nothing here keeps it
-                // loaded: the wake-up behind what is pending brings it back, and the next commit heard looks again.
-                self.seam.keep_loaded(&actor, false);
             }
         }
     }
