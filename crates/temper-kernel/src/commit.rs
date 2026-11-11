@@ -2261,6 +2261,7 @@ impl MoveMachine {
             stored_bytes: None,
         };
         let one = Move {
+            set: asked.set,
             action: asked.action,
             record: asked.record,
             input: InputSchema { keys: Vec::new() }
