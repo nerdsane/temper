@@ -3075,6 +3075,12 @@ impl<M: MakesMachine> Sim<M> {
     pub fn bucket_prefix(actor: &str) -> String {
         format!("{}/", temperd_ownership::actor_prefix(&runtime_name(actor)))
     }
+    /// The name the runtime holds this actor under, as a step that names an actor whole takes it (`Step::Load`), for a
+    /// named schedule that loads an actor with no one asking, as a host does on a wake.
+    #[must_use]
+    pub fn runtime_actor(actor: &str) -> String {
+        runtime_name(actor)
+    }
     /// The world as it stands.
     #[must_use]
     pub fn world(&self) -> World<'_> {

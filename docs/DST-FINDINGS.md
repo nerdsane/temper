@@ -805,6 +805,83 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `Asks::of` in `crates/temper-kernel/src/asks.rs`.
 - **Fixed:** this push. A granted move is under its move's key, and a move asked of its set is what the move it carries asks.
 
+## 179. A node that held an app's control actor decided a request under grants older than its own latest commit
+
+- **Scenario:** policy-first on stream F's branch `work/dstp-f-ew20` at 3e7da4a84 (inventory E-W20: policy-first's world on the real served node, its grants followed from the app's control actor, with main c383ac51f merged; held under decision 189 and not pushed). `a_forbid_of_nothing_lets_nothing_through` failed on seeds 0, 1, 2, 3 and 19, each with "transition N: Hold on nothing, by who may must hear that nothing is there: Refused { reason: PolicyRefused, told: Some(TypedRefusal { refused_by: NoStatement, would_pass: Callers { who: [LetThrough { who: Group(GroupRef(Name("staff"))), .. }] }, .. }) }". `a_role_given_lets_its_first_move_through` failed on seeds 0 to 3, 6 to 12 and 14 to 19, each with "Zoe holds the filer role, and her File on filed-N at the door was told Refused { reason: PolicyRefused }". `an_agent_holds_its_persons_grants` failed on seeds 18 and 82, each with "agent-of-fay acting for Some("fay") moving File on cN must apply, and it answered Some(Refused { reason: PolicyRefused })". Each ran under `temper-v2 dst <scenario> --seeds 4` on ws-4, which runs seeds 0 to 3 and each seed policy-first's `RED.md` names.
+- **Found at:** 3e7da4a84. The code it fails on is main's: main's policy-first still runs a machine made knowing its table, which follows no grants, so main's runs don't reach it.
+- **Found by:** (b) DST, with no fault needed. Traced on seed 0 with scratch prints (53263b005, never pushed) on its one node, which holds the control actor:
+  - the node's start asks the control actor and adopts position 0;
+  - the first owner commits, and the commit's re-ask adopts position 1;
+  - the owner's Give of staff to Bob commits at position 2 (transition 97, 1293 ms), and its re-ask goes out;
+  - Bob's Hold is decided at 1293 ms under position 1, before that re-ask's answer is heard, and is refused.
+
+  The shell's ask before the request asked nothing. With the world's fault list emptied (36bbbf5d4, never pushed), seeds 0, 1 and 2 still fail the same way: each decides the Hold under position 1 right after the Give at position 2.
+- **Wrong:** under S-POLICY-04 (SPEC 0.3, decision 178), a committed grant change applies to every move and read decided after it is answered, on any node. The exception is a node that doesn't hold the app's control actor: it may decide under the grants it last heard for at most 10 s. A node that holds it gets no such window. Here the one node held the control actor, and the Give was answered at its commit. Even so, the next request was decided under the grants adopted before the Give, for two reasons:
+  - the commit's re-ask (`asks_on_a_commit`, which serve's `hear_grants` and the simulator's grants turn both run) was still out;
+  - the shell's ask before a request (`asks_before_a_request`) asks an app the node was started with only through `FollowedGrants::next_ask`. That asks only once a machine has needed the grants, so never once the start's ask has adopted them first.
+- **Where:** our code:
+  - `asks_before_a_request` and `asks_on_a_commit` in `crates/temper-host/src/program.rs`;
+  - `FollowedGrants` in `crates/temper-kernel/src/grants.rs`.
+
+  serve runs the same two functions: `Shell::answer` on each request thread, and `hear_grants` on its commit thread.
+- **Fixed:** this push, for a caller's requests on an app the node was started with.
+  - When a following's control actor confirms a commit on this node, the following learns that this life of the node holds that actor. Only the holder hears that actor's commits confirmed, and every copy that `FollowedGrants::again` makes shares what was learned.
+  - From then on, the shell asks that control actor before every request, whatever the time, and the request waits for the answer, as it waits for any ask before a request.
+  - A caller who heard the commit answered asks only after it was confirmed, so the answer holds that commit. That needs three things: the mark was set before the request (case 4 below), the ask was answered (case 2), and no older answer was adopted over it (case 8).
+  - A node that hasn't confirmed one asks as before. For most such nodes that means never again after its start (case 5).
+  - The cost: a node marked for N apps asks N control actors before every request, whichever app the request is for. A node whose control actor has moved away keeps asking the new holder, across the network.
+
+
+  With the fix merged onto 3e7da4a84 (61a0c52ae), the same runs answer no PolicyRefused on any seed they took, in any policy-first scenario:
+  - `a_forbid_of_nothing_lets_nothing_through` fails on no seed.
+  - `a_role_given_lets_its_first_move_through` still fails on seeds 3, 4, 8, 9, 10, 13 and 18. Each says "her File (or Log) ... at the door was told Replayed { position: N }", as seed 13 did before the fix.
+  - `an_agent_holds_its_persons_grants` still fails on seeds 0, 3, 18, 110 and 199, each "must apply, and it answered Some(Replayed { position: N })", as seeds 72 and 110 did before.
+  - That same Replayed answer now also fails `a_permit_hears_every_refusal` on seeds 0, 3 and 10, and `a_stranger_hears_one_answer_to_a_read` on seeds 4, 16 and 54.
+
+  In each of these, a move that may have run was asked again under its key and answered with its first receipt, and this world reads only `Applied` as applied. The asks made before each request moved those seeds' schedules. E-W20 is frozen under decision 189, so they stay its world's. With the fault list emptied as well (58e83a899, never pushed), `a_forbid_of_nothing_lets_nothing_through` passes on seeds 0, 1 and 2.
+- **Still open:** inv_door's refusal side is to catch these, with this fix reverted as its plant (run/unit-notes/dst-pathologies.md).
+  1. **Timers and follow-ons.** A timer-fired move or a follow-on decided on the holder after the commit, and before its re-ask's answer is heard, goes under the older grants: neither passes through the shell's ask before a request. Closing it needs a decision-side seam on `HeldGrants`, which the simulator's `GrantsHere` implements too.
+  2. **A lost answer.** If the ask before a request finds no answer, which is a fault, the request is decided under the older grants: an ask that found no answer changes nothing.
+  3. **Apps found as the node runs.** An app a node finds as it runs (`LearnedGrants`) is asked before a request only until the node has heard from it. The simulator's ask before a request passes only the unheard ones, so it keeps the mark but never reads it. Serve makes a new following of each on every call, so it doesn't keep the mark at all.
+  4. **Serve's first commit after a start.** The first control commit this life confirms reaches `hear_grants` on its commit thread, and its receipt may already have left by then; a request in that window asks nothing new. The simulator's grants turn runs at the end of each top-level step, before the scenario's next request. A commit confirmed in a step taken inside a turn waits for the next turn. So a run doesn't show this.
+  5. **A node that doesn't hold the control actor never asks again after its start.** `next_ask` asks only once a machine has needed the grants (`needed()`). A machine needs them only when nothing has been adopted yet, and the start's ask adopts first. So such a node decides under its start's grants for its whole life, where S-POLICY-04 has it ask again once 10 s have passed since it last asked. Stream F takes this next, as its own finding.
+  6. **A node that took the control actor over and has confirmed no commit of it in this life.** It holds the actor, but it isn't marked, so it falls under case 5.
+  7. **The simulator's own workload requests and held requests** (`request_steps`, `held_requests_turn`) go to the actor without the shell's ask, unlike serve's, so DST doesn't run the fix on them.
+  8. **Serve's `heard` checks and then adopts in two steps.** With every request thread on a holder now asking, an older answer can be adopted over a newer one just before a request is decided. This was so before the fix, which makes it more likely. The simulator runs one thread, so DST can't show it.
+
+## 180. The runtime's timers core sent a second scanner write while one was out, when an election read was answered past its deadline
+
+- **Scenario:** start-path's `first_start_records_the_platform_issuer_once` seed 102. On main 1b1dc1a13 it fails with "transition 867: node 1 broke a core rule: 2 scanner writes at once", trace 899c745fba3c6f5b, the same trace as at f2592f90d. temperd's harness checks each core's rules after every step (`validate_cores`).
+- **Found at:** f2592f90d, where stream A1 saw it. The scenario is frozen under decision 189, but the rule it broke is the runtime's own. It is the bug `run/for-arun.md` holds as its bug 8. v2's patch 946240320 (8 November) fixed it by skipping that election round, and decision 169 dropped that patch with no scenario or seed on record; this is the first run on record that shows it.
+- **Found by:** (a) DST, with the fault it needed: node 1's stalls, whose timers the simulator wakes late after each resume. Traced with scratch prints (4f7a1a6d2 and the commit after it, never pushed) on node 1, boot 6:
+  - its election read went out at mono 3058, deadline 5058;
+  - the node stalled at 44931 ms on the cluster's clock and again at 76961 ms, and each time it resumed its timers woke 77 and then 58 transitions late;
+  - the read's answer (found) was heard at mono 27343, before any timer turn had ended it, and the core sent its scanner write, deadline 29343;
+  - the timer turn at mono 27410 found the next election due (at 23058), sent a read, heard it found at 27785, and sent a second write while the first was still out.
+- **Wrong:** the timers core's own rule, in `crates/timers/src/core/validate.rs`: at most one scanner write at once. A real process stalled past a request's deadline can hear that request's answer before its timer turn, as the simulated one does, so the order of events is one a node can meet.
+- **Where:** the pinned runtime: `Timers::timer` in `vendor/temperd/crates/timers/src/core.rs`.
+- **Fixed:** this push, as v2's own patch under decision 188 (`vendor/temperd/VENDORED.md`), and offered to Arun in `run/for-arun.md`. When the election falls due while a scanner write is out, its read waits until that write's deadline, which that turn's time-outs reach first, so no second write goes out beside one. At the fix, seed 102 passes, and temperd's own timers tests (`cargo test -p temperd-timers`) pass, 76 and 8.
+
+## 181. A node that doesn't hold an app's control actor never asked its grants again after its start
+
+- **Scenario:** read-door's `a_read_is_decided_for_who_asks`, on main 22f0ff444 (with stream F's scratch prints, which change no trace).
+  - Seed 9: "transition 1784: barb's read of the book heard Found { fields: {Name("barred"): ...". A node that doesn't hold the control actor decided barb's read at 123021 ms under position 0, the grants its start's ask adopted. It had asked nothing before any request. Barb's grant (control position 2) had been answered more than 30 s earlier.
+  - Seed 1: "transition 1173: pricer's peek at an entry heard Refused { reason: PolicyRefused }". The same, decided at 109182 ms under position 0, when the holder had heard all six grants by 28228 ms.
+- **Found at:** 22f0ff444. The code is older: decision 178 named the window, and `FollowedGrants::next_ask` has always asked only once a machine had needed the grants.
+- **Found by:** (a) DST, with the faults it needed. The mechanism needs no fault, but the evidence does: with the scenario's fault list emptied (a scratch never pushed), barb's read comes at about 5 s on every seed from 0 to 19. That is inside the 10 s window, so those runs show nothing against SPEC. On seeds 1 and 9 the seed's faults let more than 10 s pass between a grant and the read. This is open case 5 of finding 179.
+- **Wrong:** under S-POLICY-04 (SPEC 0.3, decision 178), a node that doesn't hold the app's control actor may decide a caller's request under the grants it last heard for at most 10 s, "since it asks that control actor again before deciding one once 10 s have passed since it last asked". The shell's ask before a request asked such a node's app only through `FollowedGrants::next_ask`. That asks only once a machine has needed the grants (`needed()`), and a machine needs them only when nothing has been adopted yet. The start's ask adopts first, so such a node decided under its start's grants for its whole life.
+- **Where:** our code: `FollowedGrants::before_a_request` in `crates/temper-kernel/src/grants.rs`, which `asks_before_a_request` in `crates/temper-host/src/program.rs` runs, as serve's `Shell::answer` and the simulator's shell do.
+- **Fixed, in part:** this push. Before a caller's request, a node asks the control actor of each app it was started with and hasn't confirmed a commit of, once `GRANTS_ASK_AGAIN` (10 s) has passed since its shell last asked, whether or not a machine has needed the grants. `next_ask`, which only the simulator's timed grants turn calls (serve has none), keeps its gate. At the fix, on seeds 0 to 19 of the same scenario, against main:
+  - seeds 1, 9 and 17, red at main, pass;
+  - seeds 0, 2, 3, 6, 7, 8, 10, 11 and 12 pass at both;
+  - seeds 4, 13, 15, 16, 18 and 19 fail at both, each "book-1 was asked 8 times through a door ... and never answered", which is not this finding;
+  - seed 5 fails at both. At the fix, pricer's peek is refused 3.9 s after pricer's grant committed, decided under the answer its node asked for 5 s before. That is inside the window (traced), so the scenario asks more than S-POLICY-04 promises there;
+  - seed 14, green at main, fails on the part below.
+- **Still open:**
+  - **The request is decided where its actor is held, not where it came in.** Traced on seed 14 at the fix: a caller's read came in at node 1, whose shell asked first, and went on to the actor's holder. There `ServedMachine::handle` decided it at 100171 ms under position 0, through the engine's handler, not a timer, a held request or a workload request. That node's last ask, at 29347 ms, had found no answer, and no request came in at it after that. serve is the same: `Shell::answer` asks on the node a request comes in at, and the move goes to its actor's holder, whose grants only requests that come in at it refresh. serve has no timed ask (decision 177), and `asks_on_a_commit` runs only on the control actor's holder. The lead's design: the holder asks before its machine decides, once its time has come.
+  - **An ask with no answer.** `due()` moves the time when the ask goes out, so an ask that finds no answer leaves its node on the older grants for another 10 s. Under message loss the bound is not kept.
+  - **Apps found as the node runs.** Once one has been heard, it is asked before a request no more, the same fault as this one. In serve its mark of a confirmed commit is lost too, since a new following is made each call.
+
 # Part 2: bugs in the DST harness itself
 
 ## 178. The assertion library saw a reply under its caller's name for the actor and its release under the simulator's, so a reply a current holder let go broke a_reply_comes_only_from_a_current_holder
