@@ -5,12 +5,19 @@ use crate::{Ending, Entry};
 pub mod apps;
 mod inv_one_log;
 pub mod invariant;
+mod mbt;
 pub mod storm;
 
-pub const SCENARIOS: &[Entry] = &[Entry {
-    name: "a_storm_holds_every_invariant",
-    run: a_storm,
-}];
+pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_storm_holds_every_invariant",
+        run: a_storm,
+    },
+    Entry {
+        name: "the_log_models_traces_replay_on_the_cluster",
+        run: mbt::run,
+    },
+];
 
 /// One seed's storm, judged after every step. The suite's phases after the storm come here, in their order, so that
 /// storm.rs never names one.
