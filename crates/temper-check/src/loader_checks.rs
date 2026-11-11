@@ -20,7 +20,7 @@ use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach,
     Route,
 };
-use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::expr::{Expr, MatchArm};
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Decision, Grantable, ReadFields, Statement, What, Who};
@@ -165,6 +165,17 @@ pub enum Problem {
     SpecWritesKernelValue,
     /// A statement names an action of another record type.
     ActionOfAnotherRecord(Name),
+    /// A make names this, which is no root record type: a child is spawned in its group (S-COMMIT-01, decision 146).
+    MakesNoRootRecord(Name),
+    /// A make's action is this, which is no initial action of the type it makes, an opening one included.
+    MakesByNoInitialAction(Name),
+    /// A follow-on's statuses stand last, or right before more of them, so no follow-on is theirs (S-IR-04).
+    StatusesBeforeNoFollowOn,
+    /// A follow-on's statuses are none, out of their order, or repeated, so they are no one set (S-IR-04).
+    StatusesNotOneSet,
+    /// A condition on what a value holds stands before no message to the record that variant's payload names, read by
+    /// a match on that same value with that one arm, so no message if any is its own (S-IR-04, decision 146).
+    HoldsBeforeNoMessage,
     /// A declaration nests past the limit.
     Limit(LimitReached),
 }
@@ -574,16 +585,18 @@ impl<'a> FormatText<'a> {
         }
         for follow_on in &action.follow_ons {
             let reached = match follow_on {
-                FollowOn::Intent { action, input, .. } | FollowOn::Message { action, input, .. } => {
-                    Some((action, input))
-                }
+                FollowOn::Intent { action, input, .. }
+                | FollowOn::Message { action, input, .. }
+                | FollowOn::Make { action, input, .. } => Some((action, input)),
                 FollowOn::ArmTimer { timer, input } => app.timer(timer).map(|timer| (&timer.fires, input)),
                 // What leaves the app, and what comes back from outside it, is not this app's format text.
                 FollowOn::ToOtherApp(_)
                 | FollowOn::CancelTimer { .. }
                 | FollowOn::OutsideCall { .. }
                 | FollowOn::ModuleCall { .. }
-                | FollowOn::Grant(_) => None,
+                | FollowOn::Grant(_)
+                | FollowOn::WhenLeft { .. }
+                | FollowOn::WhenHolds { .. } => None,
             };
             let Some((target, input)) = reached else { continue };
             for (key, value) in input {
@@ -871,8 +884,80 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
         for follow_on in &action.follow_ons {
             check_follow_on(app, action, follow_on, &site)?;
         }
+        check_conditions(action, record)?;
     }
     Ok(())
+}
+
+/// Each condition on a follow-on stands right before the follow-on it is for, which is no condition itself, so a
+/// follow-on stands under one at most (S-IR-04, S-WORK-01): a `WhenLeft` names its record's statuses, as one set in
+/// their order, and a `WhenHolds` stands before a message whose receiver is the payload of that variant of that same
+/// value, read by a match with that one arm, so the message is read only where the condition holds.
+fn check_conditions(action: &Action, record: &Record) -> Result<(), LoaderRefusal> {
+    let kind = Kind::Action;
+    for (at, follow_on) in action.follow_ons.iter().enumerate() {
+        let next = action.follow_ons.get(at.saturating_add(1));
+        let statuses = match follow_on {
+            FollowOn::WhenLeft { statuses } => statuses,
+            FollowOn::WhenHolds { of, variant } => {
+                refuse_if(
+                    !next.is_some_and(|next| is_a_message_if_any(next, of, variant)),
+                    kind,
+                    &action.name,
+                    Problem::HoldsBeforeNoMessage,
+                )?;
+                continue;
+            }
+            FollowOn::Intent { .. }
+            | FollowOn::Message { .. }
+            | FollowOn::ToOtherApp(_)
+            | FollowOn::ArmTimer { .. }
+            | FollowOn::CancelTimer { .. }
+            | FollowOn::OutsideCall { .. }
+            | FollowOn::ModuleCall { .. }
+            | FollowOn::Grant(_)
+            | FollowOn::Make { .. } => continue,
+        };
+        refuse_if(
+            next.is_none_or(|next| matches!(next, FollowOn::WhenLeft { .. } | FollowOn::WhenHolds { .. })),
+            kind,
+            &action.name,
+            Problem::StatusesBeforeNoFollowOn,
+        )?;
+        let one_set = !statuses.is_empty()
+            && statuses
+                .iter()
+                .zip(statuses.iter().skip(1))
+                .all(|(one, next)| one < next);
+        refuse_if(!one_set, kind, &action.name, Problem::StatusesNotOneSet)?;
+        for status in statuses {
+            let declared = record.statuses().is_some_and(|all| all.contains_key(status));
+            must_declare(declared, kind, &action.name, status)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether this follow-on is a message to the record the payload of this variant of this value names: its receiver
+/// a match on that same value with one arm, of that variant, giving what it binds. Any other follow-on is none.
+fn is_a_message_if_any(follow_on: &FollowOn, of: &Expr, variant: &Name) -> bool {
+    let one_arm = |arms: &[MatchArm]| {
+        arms.len() == 1
+            && arms.iter().all(|arm| {
+                arm.variant == *variant
+                    && arm
+                        .bound
+                        .as_ref()
+                        .is_some_and(|bound| arm.body == Expr::Bound(bound.clone()))
+            })
+    };
+    matches!(
+        follow_on,
+        FollowOn::Message {
+            to: Expr::Match { on, arms },
+            ..
+        } if **on == *of && one_arm(arms)
+    )
 }
 
 fn check_sources(action: &Action, record: &Record) -> Result<(), LoaderRefusal> {
@@ -1124,6 +1209,42 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
             check_paths(app, action, paths)?;
         }
         FollowOn::Grant(change) => check_grant(app, action, change)?,
+        FollowOn::Make {
+            record,
+            action: target,
+            input,
+            paths,
+            ..
+        } => {
+            let Some(made) = app.record(record) else {
+                return refuse(kind, &action.name, Problem::Undeclared(record.clone()));
+            };
+            refuse_if(
+                made.parent.is_some(),
+                kind,
+                &action.name,
+                Problem::MakesNoRootRecord(record.clone()),
+            )?;
+            let Some(first) = app.action(target) else {
+                return refuse(kind, &action.name, Problem::Undeclared(target.clone()));
+            };
+            refuse_if(
+                first.record != *record,
+                kind,
+                &action.name,
+                Problem::ActionOfAnotherRecord(target.clone()),
+            )?;
+            refuse_if(
+                !matches!(first.sources, Sources::Absent),
+                kind,
+                &action.name,
+                Problem::MakesByNoInitialAction(target.clone()),
+            )?;
+            check_action_input(app, action, target, input)?;
+            check_paths(app, action, paths)?;
+        }
+        // A condition is the action's to check, with the follow-on it is for, and what it reads is checked below.
+        FollowOn::WhenLeft { .. } | FollowOn::WhenHolds { .. } => {}
     }
     for expr in follow_on_exprs(follow_on) {
         site.check(expr)?;
