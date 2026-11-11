@@ -9,7 +9,7 @@
 //! failure, or nothing until its listing can end. Once the cuts have healed the same door says those actors are absent
 //! and has claimed none of them, so a door that fails everything is no door either. A call asked of a node lost for
 //! good is taken by another node's door, as `Sim::call` says, and that door's answer is judged by its own node's cut.
-use super::starting::{Heard, NODES, Orders, Run, move_of, on_the_seam, read_of, scripted};
+use super::starting::{Heard, NODES, Orders, Run, an_order, move_of, orders_on_the_seam, read_of, scripted};
 use crate::Ending;
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_sim::{CutShape, Failure, FaultKind, Options, Request, Schedule};
@@ -60,7 +60,7 @@ fn says_nothing_of_it(run: &mut Script, from: u64, actor: &str, body: &[u8]) -> 
 }
 
 fn script(run: &mut Script) -> Result<(), Failure> {
-    let real = "real";
+    let real = &an_order("real");
     let position = run.committed(NODES[0], real, "Open")?;
     run.heard.answered(real, position);
     for at in 0..WORKLOAD {
@@ -76,7 +76,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
         let Some(from) = a_node_cut_off(run)? else {
             break;
         };
-        let nothing = format!("nothing-{round}");
+        let nothing = an_order(&format!("nothing-{round}"));
         says_nothing_of_it(run, from, &nothing, &read_of(&nothing))?;
         let then = match picks.choose(3) {
             0 => move_of("Note", &nothing, &format!("note-{round}")),
@@ -119,7 +119,7 @@ pub fn run(seed: u64) -> Ending {
             CutShape::SideFromBucket,
             CutShape::AllFromBucket,
         ],
-        ..on_the_seam()
+        ..orders_on_the_seam()
     };
     scripted::<Orders>(seed, options, Heard::holding_ready_to_its_word(), script)
 }
