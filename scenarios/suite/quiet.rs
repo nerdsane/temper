@@ -19,8 +19,8 @@
 //! S-CLUSTER-03 that a held actor's start ends, ready or failed for a reason it states. That these come is seen only
 //! once the faults stop, within the bound this phase takes from temperd's DST, as temperd's DST heals its cluster
 //! first; and this runs only after a storm whose invariants ran, after every step, under its faults.
-use temper_kernel::commit::RefusedFor;
 use temper_kernel::asks::Asks;
+use temper_kernel::commit::RefusedFor;
 use temper_kernel::outcome::{WriteOutcome, write_outcome};
 use temper_kernel::start::{Holding, StartStatus};
 use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeView, WIDEST_SKEW_MS};
