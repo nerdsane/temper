@@ -834,6 +834,18 @@ struct OutsideBegins {
     learned: Option<LearnedGrants>,
 }
 
+/// What one of this host's calls came to, handed to the node's program as done, since each call holds its thread until
+/// it is: a future that is ready at its first look.
+struct Done<T>(Option<T>);
+
+impl<T: Unpin> core::future::Future for Done<T> {
+    type Output = T;
+
+    fn poll(mut self: core::pin::Pin<&mut Self>, _: &mut core::task::Context<'_>) -> core::task::Poll<T> {
+        self.0.take().map_or(core::task::Poll::Pending, core::task::Poll::Ready)
+    }
+}
+
 /// What this node's program meets of its node as it starts (`temper_host::program`): this host's I/O, each call holding
 /// its thread as the node's own calls do, and its long-running parts begun on threads of their own.
 struct ServeSeam(Node<Hosted<PlatformMachine>>);
@@ -842,10 +854,10 @@ impl ProgramSeam for ServeSeam {
     type Parts = OutsideBegins;
     type Failed = WillNotServe;
     // Each of this host's calls holds its thread until it is done, so what is under way is already done.
-    type Listing<'a> = core::future::Ready<Option<bool>>;
-    type Asking<'a> = core::future::Ready<Option<Vec<u8>>>;
-    type Waiting<'a> = core::future::Ready<()>;
-    type Starting<'a> = core::future::Ready<Vec<StartReport>>;
+    type Listing<'a> = Done<Option<bool>>;
+    type Asking<'a> = Done<Option<Vec<u8>>>;
+    type Waiting<'a> = Done<()>;
+    type Starting<'a> = Done<Vec<StartReport>>;
     fn now_ms(&self) -> u64 {
         Node::<Hosted<PlatformMachine>>::now_ms()
     }
@@ -854,13 +866,13 @@ impl ProgramSeam for ServeSeam {
     }
     fn wait(&self, ms: u64) -> Self::Waiting<'_> {
         Node::<Hosted<PlatformMachine>>::wait_ms(ms);
-        core::future::ready(())
+        Done(Some(()))
     }
     fn has_files<'a>(&'a self, actor: &'a str) -> Self::Listing<'a> {
-        core::future::ready(self.0.has_files(actor))
+        Done(Some(self.0.has_files(actor)))
     }
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Self::Asking<'a> {
-        core::future::ready(reply_of(self.0.ask(actor, &body)))
+        Done(Some(reply_of(self.0.ask(actor, &body))))
     }
     fn say(&self, said: &str) {
         say(&format!("serve: {said}"));
@@ -898,7 +910,7 @@ impl ProgramSeam for ServeSeam {
                 }
             }
         }
-        core::future::ready(starting.starts().reports())
+        Done(Some(starting.starts().reports()))
     }
     fn keep_the_pointers(&self) -> Result<(), WillNotServe> {
         keep_the_pointers(&self.0)
