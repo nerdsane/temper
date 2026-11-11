@@ -63,8 +63,12 @@ off, no try goes past a node's ask time, a wait ends on its ask's end, its time,
 nothing, and an end is the ask's only by its actor and bytes), seeds 0-19 of the folder, twice. At c16c3eda7 the same 52
 seeds fail with the same lines and the same traces (land-pf-c16c3eda7, ws-9, 04:16 UTC, 11 Nov). The keyless and
 Replayed lines are correct answers that a scenario's script, written for asks that drew no fault, does not take, none
-production's by its message. The DST-FINDINGS 73 lines are this folder's own red, under triage (below). The assertions
-are as they were (lead, about 10:33 pm, 10 Nov: land with the reds recorded; Sesh asked in the morning).
+production's by its message. The DST-FINDINGS 73 lines are this folder's own red, under triage (below). Of main's 45 red
+seeds at 0-19 (f35507223 above: move 10, read 1, door 14, a_role_given 20), on the client the door's 14 and the read's
+seed 0 pass; the move's 10 stay red, now on keyless may-have-run, with 9 more; a_role_given's 20 stay red. Main's red
+seeds past 0-19 (move 303 305 307 308; read 54 101 125 158; door 116 301 303 304; agent 54 72 82 86 89 110 129 130 180
+199; forbid 101) were not run on the client. The assertions are as they were (lead, about 10:33 pm, 10 Nov: land with
+the reds recorded; Sesh asked in the morning).
 
 Keyless moves that may have run (164 (h): a write under no key is asked again only after a never-ran answer). A
 stranger's move asked with no key (`Asking::Keyless`) whose node died or stopped mid-call ends `Unknown("the caller's
@@ -95,7 +99,8 @@ A same-key re-ask answered with the first receipt. A keyed move is asked again u
 `Applied`. Each `applies` asks under a key of its own, so `Replayed` says an earlier try of the same body committed. A
 line shows only the last answer. Had that earlier try been told "never ran", a move that had committed would have been
 told it never ran, which S-COMMIT-02 forbids. A diagnostic run of these 13 seeds printing each try's end (a scratch
-commit on the client, never landed; land-pf-aeb90268e's first part, ws-9, 04:06 UTC, 11 Nov) shows no try of the asked
+commit on the client, never landed, so it can't be run again from what lands: its patch is kept in the records'
+run/unit-notes/real-client.md; land-pf-aeb90268e's first part, ws-9, 04:06 UTC, 11 Nov) shows no try of the asked
 actor told "never ran" in any of them: in each, the try just before `Replayed` ended "may have run" (`the caller's node
 died`, or `Unknown("this node stopped")`), so each re-ask is 164 (h)'s and each answer S-COMMIT-03's:
 
@@ -113,8 +118,9 @@ scenario=a_stranger_hears_one_answer_to_a_read seed=16 commit=82acd7bec1d6ad0157
 scenario=a_used_key_tells_a_stranger_nothing seed=7 commit=82acd7bec1d6ad015714f9a5b30b0e563e2ff655 assertion=transition 161: bob moving Log on own-527 must apply, and it answered Some(Replayed { position: 2 })
 scenario=an_agent_holds_its_persons_grants seed=18 commit=82acd7bec1d6ad015714f9a5b30b0e563e2ff655 assertion=transition 267: agent-of-fay acting for Some("fay") moving Hold on c113 must apply, and it answered Some(Replayed { position: 2 })
 
-DST-FINDINGS 73, as on main, under triage: a role's first move is refused, or fails, on a node that has not adopted its
-app's grants. Nineteen end in the node's own words, `Handler("this node has not yet heard what this app's control actor
+DST-FINDINGS 73, as on main, under triage: a move is refused, or fails, on a node that has not adopted its app's grants.
+Nineteen end in the node's own words (18 Zoe's move before her role is given, `before-NNN`, and one after the faults,
+`after-14`), `Handler("this node has not yet heard what this app's control actor
 holds of its grants")` (served.rs `decide_under_the_grants`), a failure after which 164 (h) asks no write again, though
 served.rs's comment says a caller comes again. Whether that is the simulator's alone is not shown. The simulator lets a
 request in before its node asks for grants (A1's grants turn). But serve, which asks for them at boot and before a
