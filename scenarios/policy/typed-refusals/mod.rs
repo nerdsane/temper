@@ -6,6 +6,7 @@ mod a_forbid_names_its_statement;
 mod a_refusal_says_nothing_its_caller_may_not_read;
 mod a_state_and_a_guard_say_what_would_pass;
 mod an_ask_files_one_decision;
+mod an_ask_hears_what_its_move_would;
 mod desk;
 mod no_statement_says_who_would_pass;
 
@@ -29,5 +30,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "an_ask_files_one_decision",
         run: an_ask_files_one_decision::run,
+    },
+    Entry {
+        name: "an_ask_hears_what_its_move_would",
+        run: an_ask_hears_what_its_move_would::run,
     },
 ];

@@ -2,16 +2,16 @@ check: a_fire_commits_its_writes_and_follow_ons
 why: S-COMMIT-01: a fire's row holds its writes and the fold leaves them out, so the next move is decided as if the fire never wrote. From RED.md's table in scenarios/kernel/commit-core: what a fire wrote stays out of the fold.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index e6e39ebc..c680f1cc 100644
+index e3dd1149c..bb5f83142 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -1042,7 +1042,8 @@ impl LogSoFar {
-                 .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
-             log.spend_arming(commit.fired.as_ref());
-             log.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
--            for written in &commit.written {
-+            let folded = if commit.fired.is_none() { commit.written.as_slice() } else { &[] };
-+            for written in folded {
-                 log.records = log
-                     .records
-                     .with_stored(&written.record, &written.id, under_this_bundle(app, written));
+@@ -1525,7 +1525,8 @@ impl LogSoFar {
+             .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
+         self.spend_arming(commit.fired.as_ref());
+         self.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
+-        for written in &commit.written {
++        let folded = if commit.fired.is_none() { commit.written.as_slice() } else { &[] };
++        for written in folded {
+             let fields = under_this_bundle(app, written);
+             let records = core::mem::take(&mut self.records);
+             self.records = records.with_stored(&written.record, &written.id, fields);

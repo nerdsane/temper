@@ -11,7 +11,7 @@
 
 use temper_ir::errors::InputError;
 use temper_ir::limits::{REPLY_THROUGH_THE_DOOR, VAULT_STORE_STEP};
-use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep, VaultKey};
+use temper_kernel::keys::{KeyTable, KeyTableError, KeyWrapper, ObjectStep, VaultKey};
 use temper_kernel::outside::{Journaled, OutsideChange};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes, open};
 
@@ -125,7 +125,7 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
             return Err(VaultFailed::NotWhatWasJournaled);
         };
         let version = sealed.position();
-        let data_key = self.data_key(&key.data_key()).await?;
+        let data_key = self.data_key(key).await?;
         let target = self.target(&vault_object(key, version))?;
         let request = Request {
             method: Method::Put,
@@ -149,7 +149,7 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
         let Some(object) = self.get(&vault_object(key, version)).await? else {
             return Err(VaultFailed::NoSuchValue);
         };
-        let data_key = self.data_key(&key.data_key()).await?;
+        let data_key = self.data_key(key).await?;
         let (nonce, sealed) = object
             .split_first_chunk::<{ size_of::<NonceBytes>() }>()
             .ok_or(VaultFailed::DoesNotOpen)?;
@@ -157,12 +157,12 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
         Ok(unsealed(key.name().clone(), plain))
     }
 
-    /// The key this id names, as what the store holds of it opens under this cluster's wrapper. A key that is gone
-    /// opens nothing.
-    async fn data_key(&self, key: &KeyId) -> Result<KeyMaterial, VaultFailed> {
-        let object = self.get(&self.table.object_of(key)).await?;
+    /// The data key this vault key's value is sealed under, its app's, as what the store holds of it opens under this
+    /// cluster's wrapper. A key that is gone opens nothing.
+    async fn data_key(&self, key: &VaultKey) -> Result<KeyMaterial, VaultFailed> {
+        let object = self.get(&self.table.object_of_sealing(key)).await?;
         let object = object.ok_or(VaultFailed::DoesNotOpen)?;
-        self.table.open(key, &object).map_err(from_table)
+        self.table.open_sealing(key, &object).map_err(from_table)
     }
 
     /// This object on the store, through the one parse.
