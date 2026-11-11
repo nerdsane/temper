@@ -16,11 +16,14 @@
 //! - **What is confirmed stays as it was (S-LOG-02).** The second look's rebuilt log of an actor holds every commit
 //!   the first look held, byte for byte at its position: a confirmed commit is never lost or rewritten.
 //!
+//! Each answer goes to the rule its request's form asks for: a read's to the read rule, a write's to the write rules.
 //! It holds each answer at a look after the storm, not at the moment it was heard, so a receipt given before its
-//! upload landed passes if the upload landed by the look: the ordering half of S-LOG-02 ("confirmed before receipt") is
-//! the simulator's assertion library's, which judges each reply as it is let go. What it can't judge it counts and
-//! does not pass over: a write whose request names no key the kernel's forms read, and a write whose end is unknown.
-//! The first look must hold a receipt, and the second a commit the first saw, so a storm that heard nothing is no pass.
+//! upload landed passes if the upload landed by the look. So it holds S-LOG-02 only in part: that a confirmed commit is
+//! in storage and stays there. The ordering half, "confirmed before receipt", is the simulator's assertion library's
+//! `a_reply_comes_only_from_a_current_holder`, which judges each reply as a holder lets it go. What it can't judge it
+//! counts, and a failure says the counts: a write whose request names no key the kernel's forms read, a write whose
+//! end is unknown, and an ask that ended with nothing heard. The first look must hold a receipt, and the second a
+//! commit the first saw, so a storm that heard nothing is no pass. A pass says nothing more than the storm's trace.
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::Row;
@@ -31,11 +34,12 @@ use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_sim::{Event, Failure};
 
 use super::invariant::Heard;
+use temper_kernel::asks::Asks;
 use super::storm::Run;
 
-/// How many steps of the seed's schedule go by between the audit's two looks, its faults going on, so a commit the
-/// first look saw has crashes, takeovers and compaction run over it before the second. A bound on the audit's wait, not
-/// on what it judges.
+/// How many steps of the seed's schedule go by between the audit's two looks, its faults drawn as the schedule draws
+/// them: how much of the run rule D's second look holds the first look's commits through. Nothing here requires a fault
+/// to land in it.
 const BETWEEN_LOOKS: usize = 400;
 
 /// What this holds of SPEC.
@@ -60,7 +64,7 @@ pub struct Judged {
     pub unjudged: u64,
 }
 
-/// What the audit keeps between looks: the answers it has judged, by their place in what the client heard, and each
+/// What the audit keeps between looks: the answers it has looked at, by their place in what the client heard, and each
 /// actor's log as the bucket last rebuilt it, by position.
 #[derive(Debug, Default)]
 pub struct Audit {
@@ -143,13 +147,15 @@ impl Audit {
             }
             let (actor, body) = (one.actor.as_str(), one.body.as_slice());
             let Some(event @ (Event::Answered { .. } | Event::NotAnswered { .. })) = one.ended.as_ref() else {
+                judged.unjudged = judged.unjudged.saturating_add(1);
+                self.judged.insert(at);
                 continue;
             };
             // An actor whose files rebuild to nothing holds no commit: what a receipt or a read names is not there.
             let log = log_now(actor)?;
             let held = log.as_ref().unwrap_or(&empty);
             let none = |what: String| format!("{what}, and {actor}'s files in the bucket rebuild to no database");
-            if let Some(outcome) = event.write_outcome() {
+            if let (false, Some(outcome)) = (one.is == Asks::Nothing, event.write_outcome()) {
                 let Some(key) = key_of(body) else {
                     judged.unjudged = judged.unjudged.saturating_add(1);
                     self.judged.insert(at);
@@ -255,7 +261,10 @@ pub fn after_the_storm(run: &mut Run) -> Result<(), Failure> {
     let fails = |run: &Run, message: String| Failure {
         seed: run.sim.seed(),
         transition: run.sim.world().transition(),
-        message: format!("the audit ({}): {message}", COVERS.join(", ")),
+        message: format!(
+            "the audit ({}; S-LOG-02 in part: a confirmed commit in storage and staying there): {message}",
+            COVERS.join(", ")
+        ),
         trace: run.sim.trace_hash(),
     };
     let sim = &run.sim;
