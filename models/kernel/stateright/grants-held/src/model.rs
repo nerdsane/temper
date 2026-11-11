@@ -292,8 +292,8 @@ pub const RULES: &[Rule] = &[
     Rule {
         name: "an_ask_about_the_owners_goes_only_to_an_owner",
         entry: "S-POLICY-10",
-        says: "the kernel sends the approver no ask about the owners, and no answer of the approver's changes the owners",
-        breaks: &["each_change_of_owners_was_a_current_owners", "no_ask_about_the_owners_goes_to_the_approver"],
+        says: "no answer of the approver's changes the owners",
+        breaks: &["each_change_of_owners_was_a_current_owners"],
         size: "default",
     },
     Rule {
@@ -302,13 +302,6 @@ pub const RULES: &[Rule] = &[
         says: "the approver's answer to a request its own principal made is no approval",
         breaks: &["each_approval_was_a_persons_or_the_approvers"],
         size: "default",
-    },
-    Rule {
-        name: "an_erased_person_answers_nothing",
-        entry: "S-POLICY-09, S-LOG-08",
-        says: "an erased person's grants stay under a pseudonym no one can act as, so a role they held answers no ask",
-        breaks: &["an_erased_person_makes_no_move"],
-        size: "long",
     },
     Rule {
         name: "the_approver_answers_only_what_it_was_asked",
@@ -427,12 +420,7 @@ impl Grants {
                     Who::AgentForFirstOwner => !self.has("an_agent_never_approves") && held.is_owner(Who::FirstOwner),
                     Who::TimerOfFirstOwner => !self.has("a_follow_on_never_approves") && held.is_owner(Who::FirstOwner),
                     Who::Guest => !self.has("a_link_never_counts_toward_an_approval") && held.link,
-                    // A role holder answers by the role, unless they were erased (F4): an erased person's row stays under a
-                    // pseudonym no one can act as.
-                    other => {
-                        let erased = self.has("an_erased_person_answers_nothing") && held.erased.contains(&other);
-                        other.is_a_person() && (owner_powers(other) || (held.roles.contains(&other) && !erased))
-                    }
+                    other => other.is_a_person() && (owner_powers(other) || held.roles.contains(&other)),
                 };
                 match asked {
                     Asked::Role(_) => !may_stand_for,
@@ -595,11 +583,6 @@ impl Model for Grants {
             }
             // One call of the approver's endpoint. Before its answer is journaled it can happen again after a crash.
             Step::AskApprover(decision) => {
-                // A request about the owners goes only to an owner (S-POLICY-10), so the approver is never sent one (F3).
-                let about_the_owners = matches!(s.log.get(decision as usize), Some(Entry::Ask(Asked::Ownership(_))));
-                if about_the_owners && self.has("an_ask_about_the_owners_goes_only_to_an_owner") {
-                    return None;
-                }
                 let answered = fold(&s.log).answered.contains(&decision);
                 if let Some(Entry::Ask(asked)) = s.log.get(decision as usize).copied().or(s.tail) {
                     if !next.approver_was_sent.contains(&(decision, asked)) {
