@@ -39,8 +39,10 @@ mkdir -p "$work/data" "$work/secrets"
     printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
         "$access" "$secret" >"$work/secrets/s3.json"
     printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
-# The bucket's port, below the ephemeral range, where no outgoing connection can be holding it (tools/first-run/free-ports.py).
-port=$(python3 -I tools/first-run/free-ports.py) || { echo "serve-outside: no port here is free, so this can't run"; exit 2; }
+# The bucket's port, and the node's listener with its messaging port the next one up: below the ephemeral range, where
+# no outgoing connection can be holding them, free, and none shared, as one call of tools/first-run/free-ports.py gives.
+read -r port listen < <(python3 -I tools/first-run/free-ports.py 1 2)
+[ -n "${listen:-}" ] || { echo "serve-outside: no ports here are free, so this can't run"; exit 2; }
 docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
     -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
     -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null || { echo "serve-outside: the bucket did not start"; exit 2; }
@@ -55,8 +57,6 @@ for _ in $(seq 1 60); do
 done
 [ "$(s3 -X DELETE "$endpoint/run/ready")" = 204 ] || { echo "serve-outside: the bucket did not come up"; exit 2; }
 
-# The node's listener and its messaging port, the next one up, both below the ephemeral range and free.
-listen=$(python3 -I tools/first-run/free-ports.py 2) || { echo "serve-outside: no two ports here are free, so this can't run"; exit 2; }
 FIRST_RUN_PORT=$listen OUTSIDE_ON_THIS_MACHINE=1 tools/first-run/outside.sh "$work/run" "$endpoint" run \
     "$work/secrets/keys" >"$work/printed" 2>&1
 ended=$?

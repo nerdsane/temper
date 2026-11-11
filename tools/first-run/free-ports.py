@@ -4,9 +4,10 @@
 Each count asked for is a run of that many consecutive ports, and the first port of each run is printed, in the order
 asked, on one line. Every port of every run is below the kernel's ephemeral range (net.ipv4.ip_local_port_range, 32768
 to 60999 on Linux by default), so no outgoing connection can be handed one between this choice and the bind that uses
-it. Each is bound here once and let go, so none is held already, and no two runs share a port. A port chosen in the
-ephemeral range was how a node's start failed with "starting the node (address in use)" while the gate ran (11
-November): its messaging port, the listener's plus one, was held by an outgoing connection.
+it. Each is bound here once on every IPv4 address and let go, so no TCP socket holds it already, and no two runs of
+one call share a port. A port chosen in the ephemeral range was how a node's start failed with "starting the node
+(address in use)" while the gate ran (11 November): its messaging port, the listener's plus one, was held by an
+outgoing connection.
 
 Usage: python3 -I free-ports.py [count]...  (one port if none is given). Exits 2 if no such run can be found.
 """
@@ -31,7 +32,7 @@ def ephemeral_start():
 
 
 def free(port):
-    """Whether this port can be bound on every address now: bound once, with no reuse asked, and let go."""
+    """Whether this TCP port can be bound on every IPv4 address now: bound once, with no reuse asked, and let go."""
     one = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         one.bind(("0.0.0.0", port))
