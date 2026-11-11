@@ -714,6 +714,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-api/src/lib.rs` (`heard_app`, `heard_owner`), with the door's standing read in `crates/temper-kernel/src/caller.rs` and `crates/temper-kernel/src/platform.rs`.
 - **Fixed:** on the branch `work/caller-identity` (decision 163), held for Sesh since the scenario's registration line modifies a protected `mod.rs`. The tenant's log says, in the standing the door reads anyway, whether it holds the person's record. A person it doesn't hold has the record made the first time the door verifies them there, before anything they asked goes on: one more ask of that log, once, and none after. Two first requests at once each ask, and the log, deciding one at a time, makes one and refuses the other `already_recorded`, which the door takes as made. A new app keeps its maker's record after it, as before, so a make-app the log refuses still writes nothing (`marks_say_who_makes_an_app`), and it no longer asks when the standing said the record is held.
 
+## 174. A node unloaded an actor whose outside work was still pending
+
+- **Scenario:** none; the DST measure of `checks/83-start-read-idle` (`checks/start-read-idle/measure.rs`), seeds 11 and 12: "broken: S-CLUSTER-06: seed 11: a node unloaded an actor after 3 attempts with its effect pending", and the same at seed 12.
+- **Found at:** `work/dstp-a1-sim-core` fa07480f3 (decision 183, A1's landing 1), once that landing took out the simulator's `Step::Pin` and `Step::Unpin`, which carried a seam's `keep_loaded` to the engine as no real node does.
+- **Found by:** (b) DST, with no fault needed: the measure runs with faults off, its far side answering 503 for a few turns, and the actor whose effect waits to be asked again unloads at its idle period.
+- **Wrong:** `temper-serve`'s seam does nothing with `NodeSeam::keep_loaded`, since temperd's `Node` offers no pin, so a node unloads an actor while its outside work is pending. `models/kernel/kernel-protocol.md`'s OPEN-2 says a node unloads an actor only when it has nothing pending but its armings (S-CLUSTER-06, S-WORK-03). `docs/NOT-WIRED.md`'s `NodeSeam::keep_loaded` row already listed serve's seam as doing nothing, so the gap was known as not wired; it failed no check until the simulator's stand-in came out.
+- **Where:** our code, by temperd's: `temperd_runtime::node::Node` has no call that keeps an actor loaded, and temperd is not v2's to change (decision 169). The ask is in `run/for-arun.md`.
+- **Fixed:** not yet. `checks/83-start-read-idle` stays red on main with this finding named (`run/reds.md`), the lead's ruling under decision 183.
+
 # Part 2: bugs in the DST harness itself
 
 ## 103. A scenario of the API's routes fills no `{handle}`, so it has failed since the vault's route was listed
