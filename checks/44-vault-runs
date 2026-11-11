@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # A person writes a vault key over real HTTP: the real temper-serve, on a real bucket, keeping the key table and the
 # vault's sealed values on a store of its own over the kernel's one client. Bucket, store and node are separate
-# processes. A write takes its version by compare-and-set, an agent, the platform's route and another tenant's person are
-# kept out, a handle no key can have is the route's no_such and no undeclared route, and the value
-# is in no file the run left and no line the node said, in plain text, hex or base64. No fault runs here, and the
-# simulator is where the faults are (scenarios/door/vault). Exit 1 means a promise is broken, and exit 2 that this could
-# not run.
+# processes. Until the app serves a bundle it has no policy, so a person's write is refused; once its maker deploys one
+# whose policy permits a person to write its keys (S-POLICY-09), a write takes its version by compare-and-set, an agent,
+# the platform's route and another tenant's person are kept out, a handle no key can have is the route's no_such and no
+# undeclared route, and the value is in no file the run left and no line the node said, in plain text, hex or base64. No
+# fault runs here, and the simulator is where the faults are (scenarios/door/vault). Exit 1 means a promise is broken,
+# and exit 2 that this could not run.
 # covers = ["S-DOOR-03"]
 # route = "runtime"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-serve", "tools/first-run", "version:python3", ".cargo"]
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers"]
 set -u
 # Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
 # directory when the runner names one, so no other check's build of these crates with other features replaces
@@ -22,8 +23,12 @@ root=$(pwd)
 command -v docker >/dev/null || { echo "vault-runs: no docker here, so this can't run"; exit 2; }
 docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null ||
     { echo "vault-runs: the store's image can't be had, so this can't run"; exit 2; }
-cargo build -q --locked -p temper-serve || exit 2
-serve=${CARGO_TARGET_DIR:-target}/debug/temper-serve
+# temper-sim builds the seed program, temper-seeds, which admission runs as one of its tools (S-VERIFY-10).
+cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim || exit 2
+built=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)
+serve=$built/temper-serve
+# Admission's pinned tools, where a workspace keeps them, with the toolchain's own rustc, and the seed program built beside it.
+tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
 work=$(mktemp -d) || exit 2
 bucket=temper-vault-bucket-$$; store=temper-vault-store-$$
 pid=
@@ -35,7 +40,7 @@ finish() {
 trap finish EXIT
 token="python3 -I $root/tools/first-run/token.py"
 keys=$work/keys
-mkdir -p "$keys" "$work/data" "$work/store" "$work/out" "$work/secrets" "$work/node"
+mkdir -p "$keys" "$work/data" "$work/store" "$work/out" "$work/secrets" "$work/node" "$work/stores"
 (umask 077
     { openssl rand -hex 12; openssl rand -hex 24; } >"$work/secrets/keys"
     { read -r access; read -r secret; } <"$work/secrets/keys"
@@ -84,7 +89,8 @@ ulimit -n "$(ulimit -Hn)"
 "$serve" --listen ":$node_port" --bucket-endpoint "http://127.0.0.1:$port" --bucket run --bucket-keys "$work/secrets/keys" \
     --node 1 --data "$work/node" --root-key "$keys/root" --platform-issuer "$keys/operator-issuer" \
     --messaging ":$((node_port + 1))" --node-authority "$keys/node-authority.pem" --node-certificate "$keys/node.pem" \
-    --node-key "$keys/node-key.pem" --vault-store "http://127.0.0.1:$store_port/vault/" >>"$work/out/node.log" 2>&1 &
+    --node-key "$keys/node-key.pem" --vault-store "http://127.0.0.1:$store_port/vault/" --stores "$work/stores" \
+    >>"$work/out/node.log" 2>&1 &
 pid=$!
 for _ in $(seq 1 900); do
     grep -q 'listening on' "$work/out/node.log" && break
@@ -130,6 +136,31 @@ listed | grep -q '/keys/.*/app$' || wrong "a new app's data key is not on the st
 
 canary=canary-$(openssl rand -hex 16)
 printf '%s' "$canary" >"$work/out/value"
+# An app that serves no bundle has no policy, so no person may write its keys, its maker included (S-DOOR-03, S-POLICY-09).
+call ann "/apps/$app/vault/api_token" "$work/out/value" "x-temper-vault-version: 0"
+expect 403 "a person's write before the app serves any bundle"
+
+# Its maker brings the first bundle, whose policy permits a person to write the app's keys: admitted into the app's own
+# store, proposed and deployed over HTTP as tools/first-run does, and waited for until the node serves it.
+width() { printf '%32s' "$1" | tr ' ' 0; }
+PATH=$tools "$built/temper-admission" --bundle "$root/docs/first-run/vault.qnt" \
+    --store "$work/stores/t$(width "$tenant")-a$(width "$app")-" >"$work/out/admission" 2>&1
+grep -q '^admission: admitted ' "$work/out/admission" ||
+    { echo "vault-runs: admission did not admit the bundle, so this can't run"; tail -n 20 "$work/out/admission"; exit 2; }
+call ann "/apps/$app/bundles" "$root/docs/first-run/vault.qnt"
+expect 200 "the maker's first bundle"
+deployed=$(sed -n 's/.*"position":\([0-9]*\).*/\1/p' "$work/out/said")
+status=/status/$app
+for _ in $(seq 1 20); do
+    printf 'header = "Authorization: Bearer %s"\n' "$(cat "$keys/platform.token")" >"$keys/curl.conf"
+    curl -sS --max-time 120 --config "$keys/curl.conf" -o "$work/out/status" "$url$status" || break
+    adopted=$(sed -n 's/.*"adopted_through":\([0-9]*\).*/\1/p' "$work/out/status")
+    [ "${adopted:-0}" -ge "${deployed:-1}" ] && break
+    after=$(sed -n 's/.*"version":"\([^"]*\)".*/\1/p' "$work/out/status")
+    [ -n "$after" ] || break
+    status="/status/$app?after=$after"
+done
+
 call ann "/apps/$app/vault/api_token" "$work/out/value" "x-temper-vault-version: 0"
 expect 200 "a person's first write"
 version=$(sed -n 's/.*"version":\([0-9]*\).*/\1/p' "$work/out/said")
