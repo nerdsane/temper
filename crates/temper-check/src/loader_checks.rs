@@ -2037,9 +2037,10 @@ fn check_converter(app: &App, converter: &Converter) -> Result<(), LoaderRefusal
         reads_old_version: true,
         ..Site::new(app, kind, &converter.record)
     };
-    let timed = app.timers.iter().any(|timer| {
-        timer.record == converter.record && matches!(timer.when, TimerWhen::WhileIn { .. })
-    });
+    let timed = app
+        .timers
+        .iter()
+        .any(|timer| timer.record == converter.record && matches!(timer.when, TimerWhen::WhileIn { .. }));
     for (field, value) in &converter.fields {
         must_declare(record.field(field).is_some(), kind, &converter.record, field)?;
         refuse_if(

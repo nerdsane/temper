@@ -66,7 +66,15 @@ pub struct SpecRead {
 }
 
 /// The names the forms of a record module take, each read by the form it is, and read in no other module.
-pub const RECORD_FORMS: [&str; 7] = ["record", "moves", "marks", "initial", "timers", "status_timers", "wire_names"];
+pub const RECORD_FORMS: [&str; 7] = [
+    "record",
+    "moves",
+    "marks",
+    "initial",
+    "timers",
+    "status_timers",
+    "wire_names",
+];
 /// The names the forms of an app module take, read in no other module.
 pub const APP_FORMS: [&str; 12] = [
     "parents",
