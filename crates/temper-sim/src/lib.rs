@@ -1930,12 +1930,37 @@ impl<M: MakesMachine> Sim<M> {
     }
 
     /// Send a message now, from this node. Under the seam it wakes if it has stalled: code that runs there
-    /// is running. A node lost for good has no callers left, so they call from the first node up.
+    /// is running. Without it, a stalled node sends nothing until it runs again, as any code on it, and the seed's
+    /// schedule goes on meanwhile. A node lost for good has no callers left, so they call from the first node up. A caller
+    /// of a node that is down hears what a refused connection says, as `Self::call`'s does: a fault in a wait can take a
+    /// node down under a script that meant to send from it.
     pub fn send(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
         let up = self.up().first().copied();
         let from = up.filter(|_| self.gone.contains(&from)).unwrap_or(from);
         if self.options.seam && self.cluster.paused(from) {
             self.take(Step::Resume(from), scenario)?;
+        }
+        for _ in 0..DRIVE_STEPS {
+            if !self.cluster.paused(from) {
+                break;
+            }
+            self.scheduled_step(scenario)?;
+        }
+        if !self.cluster.booted(from) {
+            self.next_call += 1;
+            let told = SendError::NeverRan(NeverRan::NoConnection);
+            let event = Event::NotAnswered {
+                node: from,
+                call: self.next_call,
+                actor: actor.to_owned(),
+                body: body.to_vec(),
+                may_have_run: false,
+                error: format!("{told:?}"),
+                told,
+            };
+            self.trace.absorb(&event);
+            let said = scenario.heard(&event, &self.world());
+            return said.map_err(|message| self.failure(message));
         }
         let request = Request {
             actor: actor.to_owned(),
