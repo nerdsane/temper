@@ -151,27 +151,10 @@ fn runtime_name(actor: &str) -> String {
 
 /// Where a simulated node keeps what its threads share of its apps' grants: its own lock, one step at a time, as a real
 /// node keeps it behind temperd's `Latest`.
+#[derive(Clone, Debug, Default)]
 struct Shared<T>(Arc<Mutex<T>>);
 
-impl<T> Clone for Shared<T> {
-    fn clone(&self) -> Self {
-        Self(Arc::clone(&self.0))
-    }
-}
-
-impl<T: Default> Default for Shared<T> {
-    fn default() -> Self {
-        Self(Arc::default())
-    }
-}
-
-impl<T> Debug for Shared<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Shared")
-    }
-}
-
-impl<T: Default + Send + 'static> Kept<T> for Shared<T> {
+impl<T: Clone + Debug + Default + Send + 'static> Kept<T> for Shared<T> {
     fn change<R>(&self, change: impl FnOnce(&mut T) -> R) -> R {
         change(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
