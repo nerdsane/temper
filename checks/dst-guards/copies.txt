@@ -3,9 +3,7 @@ const scenarios/auth/agent-kind/world.rs MINUTE_MS = 60000 copies vendor/temperd
 const scenarios/host/conformance/wake_scripted.rs MINUTE_MS = 60000 copies vendor/temperd/crates/timers/src/names.rs MINUTE_MS
 const scenarios/kernel/outside-effects/world.rs ONE_MINUTE_MS = 60000 copies vendor/temperd/crates/timers/src/names.rs MINUTE_MS
 const scenarios/read/real-app-inputs/a_long_id_is_kept_as_a_short_one.rs NAME_MAX = 255 copies vendor/temperd/crates/storage/src/local.rs NAME_MAX
-impl crates/temper-sim/src/lib.rs temper_host::FollowsGrants for LearnedGrants
 impl crates/temper-sim/src/lib.rs temper_host::pointers::NodeFacts for OnThisNode<'_,A>
-impl crates/temper-sim/src/lib.rs temper_kernel::grants::HeldGrants for GrantsHere
 impl scenarios/policy/authorized-door/a_door_that_answers_for_another_write_moves_nothing.rs temper_kernel::policy::PolicyDoor for AnswersElsewhere
 impl scenarios/policy/authorized-door/a_machine_no_one_handed_a_door_reads_nothing.rs temper_kernel::ActorMachine for Forgets
 impl scenarios/policy/authorized-door/witnessed.rs temper_kernel::policy::PolicyDoor for Witness
