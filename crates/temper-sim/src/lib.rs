@@ -2188,6 +2188,14 @@ impl<M: MakesMachine> Sim<M> {
 
     /// The faults end, for a last look at what a run left once it has run under them: what has a length
     /// ends, every node is up and serving, and time passes until any lease left behind has run out.
+    ///
+    /// Why a phase may have no faults: this is a liveness tail, not a place recovery is tested. What SPEC promises
+    /// will happen in the end (S-VERIFY-03's one fairness predicate: a due timer fires or its give-up is journaled, a
+    /// queued follow-on is delivered or ends in a journaled outcome, every outside call ends in an outcome) can be
+    /// seen to happen in bounded time only once faults stop, as a VOPR's liveness mode heals its cluster first. C-09
+    /// asks faults to stay on through recovery, installs and rolls, so a scenario calls this only after a run whose
+    /// own checks ran under its faults, and what it asserts after this is that what was promised came, never that a
+    /// recovery the faulted run did not have went right.
     pub fn quiet(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         self.options.faults.clear();
         for (_, step) in std::mem::take(&mut self.later) {
@@ -2227,12 +2235,13 @@ impl<M: MakesMachine> Sim<M> {
 
     /// No more faults are drawn, for a last look at what a run left by the schedule's own moves. Unlike
     /// [`Self::quiet`], this hurries nothing: what has a length runs out in its own time, and only the schedule
-    /// brings back what is down.
+    /// brings back what is down. It is a liveness tail for the same reason, under the same rule.
     pub fn faults_end(&mut self) {
         self.options.faults.clear();
     }
 
     /// Every node's clock goes back to agreeing, which no fault's end does: a skew is the machine's, and it stays.
+    /// For a liveness tail too: an operator puts a clock right, and what waited on a clock's time then comes.
     pub fn clocks_agree(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         let skews: Vec<(u64, i64)> = self.skews.iter().map(|(node, skew)| (*node, *skew)).collect();
         for (node, skew) in skews {
