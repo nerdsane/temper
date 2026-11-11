@@ -14,7 +14,9 @@
 //! What is thin here is in `docs/NOT-WIRED.md` and `docs/FIRST-RUN.md`. It says what it was built from (C-13) as it starts,
 //! and `temper-serve --built-from` says only that.
 
+use core::future::Future;
 use core::sync::atomic::{AtomicU64, Ordering};
+use core::task::{Context, Poll, Waker};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -25,7 +27,7 @@ use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
-use temper_host::program::{ProgramSeam, asks_on_a_commit, node_program};
+use temper_host::program::{ProgramSeam, asks_of_the_cluster_log, asks_on_a_commit, node_program};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
@@ -844,6 +846,7 @@ impl ProgramSeam for ServeSeam {
     type Listing<'a> = core::future::Ready<Option<bool>>;
     type Asking<'a> = core::future::Ready<Option<Vec<u8>>>;
     type Waiting<'a> = core::future::Ready<()>;
+    type Starting<'a> = core::future::Ready<Vec<StartReport>>;
     fn now_ms(&self) -> u64 {
         Node::<Hosted<PlatformMachine>>::now_ms()
     }
@@ -862,6 +865,16 @@ impl ProgramSeam for ServeSeam {
     }
     fn say(&self, said: &str) {
         say(&format!("serve: {said}"));
+    }
+    /// Its first start, on this thread to its end, as each of this host's calls holds its thread until done.
+    fn first_start<'a>(&'a self, config: &'a OperatorConfig) -> Self::Starting<'a> {
+        let mut starting = core::pin::pin!(asks_of_the_cluster_log(self, config));
+        let mut turn = Context::from_waker(Waker::noop());
+        loop {
+            if let Poll::Ready(reports) = starting.as_mut().poll(&mut turn) {
+                return core::future::ready(reports);
+            }
+        }
     }
     fn keep_the_pointers(&self) -> Result<(), WillNotServe> {
         keep_the_pointers(&self.0)

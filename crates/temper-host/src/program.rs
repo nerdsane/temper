@@ -36,6 +36,10 @@ pub trait ProgramSeam: Send + Sync {
     type Waiting<'a>: Future<Output = ()> + Send + 'a
     where
         Self: 'a;
+    /// This node's first start under way.
+    type Starting<'a>: Future<Output = Vec<StartReport>> + Send + 'a
+    where
+        Self: 'a;
     /// The node's wall clock, in milliseconds.
     fn now_ms(&self) -> u64;
     /// The cluster's log, as the node's one door reads its name (`mint_running`, which only the door's callers make).
@@ -48,53 +52,15 @@ pub trait ProgramSeam: Send + Sync {
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Self::Asking<'a>;
     /// Says what happened, for whoever runs the node.
     fn say(&self, said: &str);
+    /// This node's first start: [`asks_of_the_cluster_log`] over this seam, run as this node runs its I/O, so that what
+    /// a first start reaches is what this seam does (43-no-issuer reads a first start by what its seam is).
+    fn first_start<'a>(&'a self, config: &'a OperatorConfig) -> Self::Starting<'a>;
     /// The node's turns at its apps' pointers begin, for as long as it runs, or why they could not, and then the program
     /// goes no further, as a node that can't keep its pointers serves nothing.
     fn keep_the_pointers(&self) -> Result<(), Self::Failed>;
     /// The node's outside work begins with these, and from now on it hears each commit it confirms, its grants'
     /// following with it; or why it could not.
     fn run_off_handlers(&self, parts: Self::Parts) -> Result<(), Self::Failed>;
-}
-
-impl<S: ProgramSeam + ?Sized> ProgramSeam for &S {
-    type Parts = S::Parts;
-    type Failed = S::Failed;
-    type Listing<'a>
-        = S::Listing<'a>
-    where
-        Self: 'a;
-    type Asking<'a>
-        = S::Asking<'a>
-    where
-        Self: 'a;
-    type Waiting<'a>
-        = S::Waiting<'a>
-    where
-        Self: 'a;
-    fn now_ms(&self) -> u64 {
-        (**self).now_ms()
-    }
-    fn cluster_log(&self) -> Result<RunningScope, InputError> {
-        (**self).cluster_log()
-    }
-    fn wait(&self, ms: u64) -> Self::Waiting<'_> {
-        (**self).wait(ms)
-    }
-    fn has_files<'a>(&'a self, actor: &'a str) -> Self::Listing<'a> {
-        (**self).has_files(actor)
-    }
-    fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Self::Asking<'a> {
-        (**self).ask(actor, body)
-    }
-    fn say(&self, said: &str) {
-        (**self).say(said);
-    }
-    fn keep_the_pointers(&self) -> Result<(), Self::Failed> {
-        (**self).keep_the_pointers()
-    }
-    fn run_off_handlers(&self, parts: Self::Parts) -> Result<(), Self::Failed> {
-        (**self).run_off_handlers(parts)
-    }
 }
 
 /// The node's program from its node's start until it answers requests, following each app it was started with whose
@@ -109,7 +75,7 @@ pub async fn node_program<S: ProgramSeam>(
     if let Err(why) = seam.keep_the_pointers() {
         return (Vec::new(), Err(why));
     }
-    let reports = first_start(&seam, &config).await;
+    let reports = seam.first_start(&config).await;
     for one in &followed {
         if let Some(body) = one.ask() {
             let reply = seam.ask(one.control(), body).await;
@@ -131,9 +97,10 @@ pub fn asks_on_a_commit<'a>(
     of_this_actor.filter_map(|one| Some((one, one.ask()?))).collect()
 }
 
-/// A cluster's first start: what the node asks its log when it boots, which records the issuer the operator named if
-/// none is recorded (S-CLUSTER-02), each ask through the log's door, as [`Starting`] says.
-pub async fn first_start(seam: &impl ProgramSeam, config: &OperatorConfig) -> Vec<StartReport> {
+/// What a cluster's first start asks its log, over a node's seam: what the node asks its log when it boots, which
+/// records the issuer the operator named if none is recorded (S-CLUSTER-02), each ask through the log's door, as
+/// [`Starting`] says. Each seam's [`ProgramSeam::first_start`] runs this.
+pub async fn asks_of_the_cluster_log<S: ProgramSeam>(seam: &S, config: &OperatorConfig) -> Vec<StartReport> {
     let mut starting = Starting::booted_on(config);
     loop {
         let at_ms = seam.now_ms();

@@ -351,6 +351,7 @@ impl ProgramSeam for ProgramSeamHere {
     type Listing<'a> = ProgramListing<'a>;
     type Asking<'a> = ProgramAsk<'a>;
     type Waiting<'a> = ProgramWait<'a>;
+    type Starting<'a> = Pin<Box<dyn Future<Output = Vec<StartReport>> + Send + 'a>>;
     fn now_ms(&self) -> u64 {
         self.desk().wall_ms
     }
@@ -390,6 +391,10 @@ impl ProgramSeam for ProgramSeamHere {
 
     /// What a node's program says goes to whoever runs it, and a run has no one there.
     fn say(&self, _said: &str) {}
+
+    fn first_start<'a>(&'a self, config: &'a OperatorConfig) -> Self::Starting<'a> {
+        Box::pin(program::asks_of_the_cluster_log(self, config))
+    }
 
     fn keep_the_pointers(&self) -> Result<(), Self::Failed> {
         self.desk().pointers_on = true;
