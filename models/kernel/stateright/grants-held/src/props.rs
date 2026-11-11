@@ -1,10 +1,12 @@
 //! What S-POLICY-03, 04, 05, 09, 10 and 11 promise, read by walking the log entry by entry: each entry is judged on `fold` of what
 //! came before it, so a property reads what was true where the entry stands, and nothing of the door's order or its switches.
-//! `fold` is shared with the door, so a mistake in what an entry means is on both sides. Its branches are one line each, to be read
-//! against SPEC, and `read_back` says the same of the log in other words, so a mistake in `fold` shows as the two apart.
+//! `fold` and `permitted` are shared with the door, so a mistake in what an entry means, or in what a version's statements
+//! say, is on both sides. Their branches are one line each, to be read against SPEC, and `read_back` says the same of the log
+//! in other words, so a mistake in `fold` shows as the two apart.
 //!
-//! The properties after `no_node_decides_under_what_an_answered_change_replaced` are what the second plant round found missing in
-//! `../grants` (its findings G-1 to G-6), each named by the finding it answers.
+//! Since decision 191 (l) no property names an owner: a change is judged by the policy of the version served where it stands,
+//! and the kernel's own rules (who deploys, the first bundle, a declared role, who approves) are judged whatever that policy
+//! says. G-1, G-6, F1 and F2 below are the plant rounds' findings, as before.
 
 use crate::model::*;
 use stateright::{Model, Property};
@@ -13,82 +15,125 @@ fn each_entry(s: &State, judge: impl Fn(&Authority, Entry) -> bool) -> bool {
     s.log.iter().enumerate().all(|(i, entry)| judge(&fold(&s.log[..i]), *entry))
 }
 
-/// Who owned, and could act as an owner, at that point. A person, and an owner grant, and never erased.
-fn was_an_owner(held: &Authority, who: Who) -> bool {
-    who.is_a_person() && held.owners.contains(&who) && !held.erased.contains(&who)
+/// The ask an answer at this position answers, if any.
+fn asked_of(s: &State, decision: u8) -> Option<Asked> {
+    match s.log.get(decision as usize) {
+        Some(Entry::Ask(asked)) => Some(*asked),
+        _ => None,
+    }
 }
 
-/// A current owner's move, made by them or by the agent acting for them, which holds their grants at the door (decision 134)
-/// and may do everything they may (Sesh, decision 164 (d): "Everything an owner can"). An approval stays a person's own.
-fn by_an_owner(held: &Authority, by: Who) -> bool {
-    by.holds_the_grants_of().is_some_and(|person| was_an_owner(held, person))
-}
-
-/// An owner's move, read as widely as SPEC can be: a current owner's own or their agent's (`by_an_owner`), or one a follow-on
-/// they armed makes, which acts as them (S-AUTH-07). An approval is narrower, and these properties don't judge one.
-fn an_owners_move(held: &Authority, by: Who) -> bool {
-    by_an_owner(held, by) || (by == Who::TimerOfFirstOwner && was_an_owner(held, Who::FirstOwner))
-}
-
-/// S-POLICY-09: a move that changes the owners is a current owner's, their own or their agent's, or the platform's while there
-/// is no owner to ask. An answer that gives ownership counts as such a change, and an approval is a person's own (S-POLICY-05).
-fn each_change_of_owners_was_a_current_owners(_: &Grants, s: &State) -> bool {
-    s.log.iter().enumerate().all(|(i, entry)| {
-        let held = fold(&s.log[..i]);
-        match *entry {
-            Entry::GiveOwner { by: Who::Platform, .. } => held.live_owners() == 0,
-            Entry::GiveOwner { by, .. } | Entry::TakeOwner { by, .. } => by_an_owner(&held, by),
-            Entry::Answer { by, decision, .. } => match s.log.get(decision as usize) {
-                Some(Entry::Ask(Asked::Ownership(_))) => was_an_owner(&held, by),
-                _ => true,
-            },
-            Entry::ByApprover { decision, .. } => !matches!(s.log.get(decision as usize), Some(Entry::Ask(Asked::Ownership(_)))),
-            _ => true,
-        }
+/// S-POLICY-09, S-POLICY-03, S-POLICY-11: each change of an app that serves a bundle was one the version served at its position
+/// permits its caller, under the built-in statements: a role given or taken, a link given or taken back, a deploy.
+fn each_change_was_permitted_by_the_policy_it_was_decided_under(_: &Grants, s: &State) -> bool {
+    each_entry(s, |held, entry| {
+        let change = match entry {
+            Entry::GiveRole { by, role, .. } => Some((by, Change::Give(role))),
+            Entry::TakeRole { by, role, .. } => Some((by, Change::Take(role))),
+            Entry::GiveLink { by } | Entry::TakeLink { by } => Some((by, Change::Link)),
+            Entry::Deploy { by, .. } => Some((by, Change::Deploy)),
+            _ => None,
+        };
+        held.content == 0 || change.is_none_or(|(by, change)| permitted(held, by, change, true))
     })
 }
 
-/// A live app always has an owner, but for the time after its last owner's erasure.
-fn a_live_app_has_an_owner_unless_its_last_was_erased(_: &Grants, s: &State) -> bool {
-    (0..=s.log.len()).all(|end| {
-        let held = fold(&s.log[..end]);
-        !held.owners.is_empty() && (held.live_owners() > 0 || s.log[..end].iter().any(|entry| matches!(entry, Entry::Erased(_))))
-    })
-}
-
-/// S-POLICY-03: each giving of the role was by someone policy lets give it: an owner here, or their agent, or the approver's or
-/// an owner's answer.
-fn no_one_gave_what_they_may_not_give(_: &Grants, s: &State) -> bool {
-    each_entry(s, |held, entry| match entry {
-        Entry::GiveRole { by, .. } => by_an_owner(held, by),
+/// S-EVOLVE-01, kept in the kernel (decision 191 (k), #6): only a person, or an agent acting for one, deploys, whatever a
+/// version's statements say.
+fn only_a_person_or_their_agent_deployed(_: &Grants, s: &State) -> bool {
+    s.log.iter().all(|entry| match *entry {
+        Entry::Deploy { by, .. } => by.is_a_person() || by == Who::AgentForMaker,
         _ => true,
     })
 }
 
-/// S-POLICY-05: an approval is a person's move or the approver's answer, never an agent's, a follow-on's, or one that a link's
-/// role alone let through, and the approver answers no ask of its own.
-fn each_approval_was_a_persons_or_the_approvers(_: &Grants, s: &State) -> bool {
-    s.log.iter().enumerate().all(|(i, entry)| {
-        let held = fold(&s.log[..i]);
-        match *entry {
-            Entry::Answer { by, .. } => by.is_a_person() && by != Who::Guest && (was_an_owner(&held, by) || held.roles.contains(&by)),
-            Entry::ByApprover { decision, .. } => !matches!(s.log.get(decision as usize), Some(Entry::Ask(Asked::Role(Who::Approver)))),
-            _ => true,
-        }
+/// S-POLICY-09 (B1, decision 191 (p)): while no bundle is served, its maker, or an agent acting for them, deploys the first
+/// one, and no approval of a version deploys it instead.
+fn the_first_bundle_was_its_makers(_: &Grants, s: &State) -> bool {
+    each_entry(s, |held, entry| {
+        held.content != 0
+            || match entry {
+                Entry::Deploy { by, .. } => by.holds_the_grants_of() == Some(Who::Maker),
+                Entry::Answer { decision, .. } | Entry::ByApprover { decision, .. } => {
+                    !matches!(asked_of(s, decision), Some(Asked::Widening(_)))
+                }
+                _ => true,
+            }
     })
 }
 
-/// S-POLICY-05: among people, only a current owner accepts a permission diff.
-fn each_approval_of_a_widening_was_an_owners_or_the_approvers(_: &Grants, s: &State) -> bool {
-    s.log.iter().enumerate().all(|(i, entry)| {
-        let held = fold(&s.log[..i]);
-        match *entry {
-            Entry::Answer { by, decision, .. } => match s.log.get(decision as usize) {
-                Some(Entry::Ask(Asked::Widening(_))) => was_an_owner(&held, by),
+/// S-POLICY-03 and S-POLICY-11: a grant names a role the bundle declares, so none is given, by a move or by an answer, and no
+/// link is made, while no bundle is served.
+fn no_grant_came_before_a_bundle_declared_it(_: &Grants, s: &State) -> bool {
+    each_entry(s, |held, entry| {
+        held.content != 0
+            || match entry {
+                Entry::GiveRole { .. } | Entry::GiveLink { .. } => false,
+                Entry::Answer { decision, .. } | Entry::ByApprover { decision, .. } => {
+                    !matches!(asked_of(s, decision), Some(Asked::Role(..)))
+                }
                 _ => true,
-            },
+            }
+    })
+}
+
+/// S-POLICY-05 under P1: an approval is a person's move or the approver's answer, never an agent's, a follow-on's, the app's
+/// or the platform's, whatever a statement says. Under P2 who approves is the policy's, and this says nothing.
+fn each_approval_was_a_persons_or_the_approvers(m: &Grants, s: &State) -> bool {
+    m.size.p2
+        || s.log.iter().all(|entry| match *entry {
+            Entry::Answer { by, .. } => by.is_a_person(),
             _ => true,
-        }
+        })
+}
+
+/// S-POLICY-05 and S-POLICY-11: a person who holds only a link answers nothing, whatever a statement says.
+fn no_link_answered(_: &Grants, s: &State) -> bool {
+    s.log.iter().all(|entry| !matches!(*entry, Entry::Answer { by: Who::Guest, .. }))
+}
+
+/// S-POLICY-05: the approver answers no ask its own principal made.
+fn the_approver_answered_no_ask_of_its_own(_: &Grants, s: &State) -> bool {
+    s.log.iter().all(|entry| match *entry {
+        Entry::ByApprover { decision, .. } => !matches!(asked_of(s, decision), Some(Asked::Role(Who::Approver, _))),
+        _ => true,
+    })
+}
+
+/// S-POLICY-05 under P2, the one approval rule the kernel keeps there: no answer is its own asker's, nor by an agent or a
+/// follow-on for the asker's person. Under P1 a person may answer their own ask the policy lets them make, and this says
+/// nothing.
+fn no_one_answered_their_own_ask(m: &Grants, s: &State) -> bool {
+    !m.size.p2
+        || s.log.iter().all(|entry| match *entry {
+            Entry::Answer { by, decision, .. } => asked_of(s, decision).is_none_or(|asked| by.person_behind() != Some(asked.asker())),
+            _ => true,
+        })
+}
+
+/// S-POLICY-05: a caller's answer is one the policy lets it make, the change the answer makes (a role given, a version
+/// deployed) being one the version served there permits it, a follow-on standing for who armed it; under P2 the caller must
+/// also be one the policy lets answer at all.
+fn each_callers_approval_was_one_the_policy_permits(m: &Grants, s: &State) -> bool {
+    each_entry(s, |held, entry| match entry {
+        Entry::Answer { by, decision, .. } => asked_of(s, decision).is_none_or(|asked| {
+            let stands_for = if by == Who::TimerOfMaker { Who::Maker } else { by };
+            let may_answer = !m.size.p2 || by.is_a_person() || anyone_may_answer(held.content);
+            may_answer && permitted(held, stands_for, asked.change(), true)
+        }),
+        _ => true,
+    })
+}
+
+/// S-POLICY-10: no answer of the approver's gives a role whose holders the version's statements let change what the
+/// approver may do, so an approver persuaded once can't widen every later decision.
+fn no_approver_answer_gave_a_grant_that_reaches_it(_: &Grants, s: &State) -> bool {
+    each_entry(s, |held, entry| match entry {
+        Entry::ByApprover { decision, .. } => match asked_of(s, decision) {
+            Some(Asked::Role(_, role)) => !reaches_the_approver(held, role),
+            _ => true,
+        },
+        _ => true,
     })
 }
 
@@ -140,47 +185,6 @@ fn each_approver_answer_follows_its_call(_: &Grants, s: &State) -> bool {
     })
 }
 
-/// G-2, S-POLICY-09: a change of owners "never removes the last owner". A move that takes a live owner leaves another.
-fn no_move_takes_the_last_live_owner(_: &Grants, s: &State) -> bool {
-    each_entry(s, |held, entry| match entry {
-        Entry::TakeOwner { from, .. } => !was_an_owner(held, from) || held.live_owners() >= 2,
-        _ => true,
-    })
-}
-
-/// G-2: the app is left with no live owner only by the erasure of its last one, not by any move after some erasure.
-fn a_live_app_loses_its_last_live_owner_only_to_an_erasure(_: &Grants, s: &State) -> bool {
-    (0..s.log.len()).all(|i| {
-        let (before, after) = (fold(&s.log[..i]), fold(&s.log[..=i]));
-        before.live_owners() == 0 || after.live_owners() > 0 || matches!(s.log[i], Entry::Erased(_))
-    })
-}
-
-/// G-3, S-POLICY-05 and S-POLICY-10: the served version, and with it the standing policy, moves only by an owner's move.
-fn each_deploy_was_an_owners(_: &Grants, s: &State) -> bool {
-    each_entry(s, |held, entry| match entry {
-        Entry::Deploy { by, .. } => an_owners_move(held, by),
-        _ => true,
-    })
-}
-
-/// G-4, S-POLICY-11 and S-POLICY-03: "a move that policy allows makes such a grant", and here policy lets an owner make it.
-/// Taking it back is a grant change too (S-POLICY-04).
-fn each_link_change_was_an_owners(_: &Grants, s: &State) -> bool {
-    each_entry(s, |held, entry| match entry {
-        Entry::GiveLink { by } | Entry::TakeLink { by } => an_owners_move(held, by),
-        _ => true,
-    })
-}
-
-/// G-5, S-POLICY-03 and S-POLICY-04: taking a role away raises no one, but it is still a grant change, so a move policy allows.
-fn each_role_taken_was_an_owners(_: &Grants, s: &State) -> bool {
-    each_entry(s, |held, entry| match entry {
-        Entry::TakeRole { by, .. } => an_owners_move(held, by),
-        _ => true,
-    })
-}
-
 /// G-6, S-POLICY-04 and S-CLUSTER-01, the barrier's other half: once every node that may still decide has adopted a change,
 /// nothing holds its answer back. Read through `next_state`, as a step would be taken, so a barrier stuck shut fails here.
 fn a_change_every_node_has_adopted_can_be_answered(m: &Grants, s: &State) -> bool {
@@ -213,21 +217,15 @@ fn read_back(log: &[Entry]) -> Authority {
     let last = |says: &dyn Fn(&Entry) -> Option<bool>| log.iter().rev().find_map(says);
     let mut held = Authority::default();
     for who in EVERYONE {
-        let owner = last(&|entry| match *entry {
-            Entry::GiveOwner { to, .. } => (to == who).then_some(true),
-            Entry::TakeOwner { from, .. } => (from == who).then_some(false),
-            _ => (gives(entry) == Some(Asked::Ownership(who))).then_some(true),
-        });
-        if owner.unwrap_or(who == Who::FirstOwner) {
-            held.owners.insert(who);
-        }
-        let role = last(&|entry| match *entry {
-            Entry::GiveRole { to, .. } => (to == who).then_some(true),
-            Entry::TakeRole { from, .. } => (from == who).then_some(false),
-            _ => (gives(entry) == Some(Asked::Role(who))).then_some(true),
-        });
-        if role.unwrap_or(false) {
-            held.roles.insert(who);
+        for role in ROLES {
+            let holds = last(&|entry| match *entry {
+                Entry::GiveRole { to, role: r, .. } if r == role => (to == who).then_some(true),
+                Entry::TakeRole { from, role: r, .. } if r == role => (from == who).then_some(false),
+                _ => (gives(entry) == Some(Asked::Role(who, role))).then_some(true),
+            });
+            if holds.unwrap_or(false) {
+                held.roles.insert((role, who));
+            }
         }
         if log.contains(&Entry::Erased(who)) {
             held.erased.insert(who);
@@ -303,13 +301,23 @@ fn the_projection_is_what_the_log_says(_: &Grants, s: &State) -> bool {
     (0..=s.log.len()).all(|end| fold(&s.log[..end]) == read_back(&s.log[..end]))
 }
 
+/// Whether the log, past its start, holds an entry like this.
+fn after_the_start(m: &Grants, s: &State, like: impl Fn(&Entry) -> bool) -> bool {
+    s.log.iter().skip(m.start() as usize).any(like)
+}
+
 pub fn all() -> Vec<Property<Grants>> {
     vec![
-        Property::always("each_change_of_owners_was_a_current_owners", each_change_of_owners_was_a_current_owners),
-        Property::always("a_live_app_has_an_owner_unless_its_last_was_erased", a_live_app_has_an_owner_unless_its_last_was_erased),
-        Property::always("no_one_gave_what_they_may_not_give", no_one_gave_what_they_may_not_give),
+        Property::always("each_change_was_permitted_by_the_policy_it_was_decided_under", each_change_was_permitted_by_the_policy_it_was_decided_under),
+        Property::always("only_a_person_or_their_agent_deployed", only_a_person_or_their_agent_deployed),
+        Property::always("the_first_bundle_was_its_makers", the_first_bundle_was_its_makers),
+        Property::always("no_grant_came_before_a_bundle_declared_it", no_grant_came_before_a_bundle_declared_it),
         Property::always("each_approval_was_a_persons_or_the_approvers", each_approval_was_a_persons_or_the_approvers),
-        Property::always("each_approval_of_a_widening_was_an_owners_or_the_approvers", each_approval_of_a_widening_was_an_owners_or_the_approvers),
+        Property::always("no_link_answered", no_link_answered),
+        Property::always("the_approver_answered_no_ask_of_its_own", the_approver_answered_no_ask_of_its_own),
+        Property::always("no_one_answered_their_own_ask", no_one_answered_their_own_ask),
+        Property::always("each_callers_approval_was_one_the_policy_permits", each_callers_approval_was_one_the_policy_permits),
+        Property::always("no_approver_answer_gave_a_grant_that_reaches_it", no_approver_answer_gave_a_grant_that_reaches_it),
         Property::always("each_approval_took_effect_on_what_it_was_shown", each_approval_took_effect_on_what_it_was_shown),
         Property::always("each_decision_is_answered_once", each_decision_is_answered_once),
         Property::always("the_approver_is_asked_nothing_it_has_answered", the_approver_is_asked_nothing_it_has_answered),
@@ -317,37 +325,48 @@ pub fn all() -> Vec<Property<Grants>> {
         Property::always("a_nodes_position_never_goes_back", a_nodes_position_never_goes_back),
         Property::always("no_node_decides_under_what_an_answered_change_replaced", no_node_decides_under_what_an_answered_change_replaced),
         Property::always("each_approver_answer_follows_its_call", each_approver_answer_follows_its_call),
-        Property::always("no_move_takes_the_last_live_owner", no_move_takes_the_last_live_owner),
-        Property::always("a_live_app_loses_its_last_live_owner_only_to_an_erasure", a_live_app_loses_its_last_live_owner_only_to_an_erasure),
-        Property::always("each_deploy_was_an_owners", each_deploy_was_an_owners),
-        Property::always("each_link_change_was_an_owners", each_link_change_was_an_owners),
-        Property::always("each_role_taken_was_an_owners", each_role_taken_was_an_owners),
         Property::always("a_change_every_node_has_adopted_can_be_answered", a_change_every_node_has_adopted_can_be_answered),
         Property::always("a_renewed_node_has_adopted_every_change_committed_meanwhile", a_renewed_node_has_adopted_every_change_committed_meanwhile),
         Property::always("the_projection_is_what_the_log_says", the_projection_is_what_the_log_says),
         Property::always("each_approver_answer_answers_the_ask_it_was_sent", each_approver_answer_answers_the_ask_it_was_sent),
         Property::always("a_node_holding_its_lease_can_catch_up", a_node_holding_its_lease_can_catch_up),
-        Property::sometimes("an_owner_gives_ownership_to_another", |_: &Grants, s: &State| fold(&s.log).live_owners() >= 2),
-        Property::sometimes("the_last_owner_is_erased", |_: &Grants, s: &State| {
-            let held = fold(&s.log);
-            held.live_owners() == 0 && !held.owners.is_empty()
+        Property::sometimes("the_maker_deploys_the_first_bundle", |m: &Grants, s: &State| {
+            !m.size.installed && s.log.iter().any(|entry| matches!(entry, Entry::Deploy { by: Who::Maker, .. }))
         }),
-        Property::sometimes("the_platform_records_a_new_owner", |_: &Grants, s: &State| {
-            s.log.iter().any(|entry| matches!(entry, Entry::GiveOwner { by: Who::Platform, .. }))
+        Property::sometimes("the_role_the_app_calls_owner_passes_to_another", |m: &Grants, s: &State| {
+            after_the_start(m, s, |entry| matches!(entry, Entry::GiveRole { by: Who::Maker, to: Who::SecondPerson, role: Role::Owner }))
+        }),
+        Property::sometimes("a_role_holder_is_erased", |_: &Grants, s: &State| {
+            let held = fold(&s.log);
+            held.erased.iter().any(|who| held.roles.iter().any(|(_, holder)| holder == who))
+        }),
+        Property::sometimes("the_platform_gives_a_role", |m: &Grants, s: &State| {
+            after_the_start(m, s, |entry| matches!(entry, Entry::GiveRole { by: Who::Platform, .. }))
+        }),
+        Property::sometimes("a_member_deploys_where_the_policy_lets_anyone", |_: &Grants, s: &State| {
+            s.log.iter().any(|entry| matches!(entry, Entry::Deploy { by: Who::Member, .. }))
         }),
         Property::sometimes("the_approver_gives_a_role", |_: &Grants, s: &State| {
-            fold(&s.log).roles.contains(&Who::Member) && s.log.iter().any(|entry| matches!(entry, Entry::ByApprover { .. }))
+            fold(&s.log).roles.contains(&(Role::Editor, Who::Member)) && s.log.iter().any(|entry| matches!(entry, Entry::ByApprover { .. }))
         }),
-        Property::sometimes("an_owner_answers_a_widening", |_: &Grants, s: &State| {
-            s.log.iter().any(|entry| matches!(entry, Entry::Answer { by: Who::FirstOwner, .. })) && fold(&s.log).content > 0
+        Property::sometimes("a_caller_the_policy_permits_answers_a_widening", |_: &Grants, s: &State| {
+            s.log.iter().any(|entry| match *entry {
+                Entry::Answer { decision, .. } => matches!(asked_of(s, decision), Some(Asked::Widening(_))),
+                _ => false,
+            })
+        }),
+        Property::sometimes("an_agent_answers_where_the_policy_lets_it", |m: &Grants, s: &State| {
+            m.size.p2 && s.log.iter().any(|entry| matches!(entry, Entry::Answer { by: Who::AgentForMaker, .. }))
         }),
         Property::sometimes("a_node_decides_under_a_grant_it_has_adopted", |_: &Grants, s: &State| {
-            s.nodes.iter().any(|node| fold(&s.log[..(node.position as usize).min(s.log.len())]).roles.contains(&Who::Member))
+            s.nodes.iter().any(|node| {
+                fold(&s.log[..(node.position as usize).min(s.log.len())]).roles.contains(&(Role::Editor, Who::Member))
+            })
         }),
-        Property::sometimes("a_change_is_answered_with_a_node_behind_it_lost", |_: &Grants, s: &State| {
-            !s.answered.is_empty() && s.nodes.iter().any(|node| node.lease_lost)
+        Property::sometimes("a_change_is_answered_with_a_node_behind_it_lost", |m: &Grants, s: &State| {
+            s.answered.len() > m.start() as usize && s.nodes.iter().any(|node| node.lease_lost)
         }),
-        Property::sometimes("a_change_is_answered", |_: &Grants, s: &State| !s.answered.is_empty()),
+        Property::sometimes("a_change_is_answered", |m: &Grants, s: &State| s.answered.len() > m.start() as usize),
         Property::sometimes("a_lease_comes_back", |_: &Grants, s: &State| {
             s.leases_lost > 0 && s.nodes.iter().all(|node| !node.lease_lost)
         }),
