@@ -1132,8 +1132,10 @@ mod outside {
             }))
         }
 
-        /// This node has no way yet to keep an actor loaded, so the wake-up behind what is pending brings it back.
-        fn keep_loaded(&self, _actor: &str, _keep: bool) {}
+        /// The node keeps the actor loaded while its outside work is pending (S-CLUSTER-06), by the engine's own pin.
+        fn keep_loaded(&self, actor: &str, keep: bool) {
+            self.node.keep_loaded(actor, keep);
+        }
 
         /// A call reaches the modules of its actor's own app, or none, and fails as one that could not be made.
         fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value) -> Running<'a> {

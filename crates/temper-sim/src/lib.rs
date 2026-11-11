@@ -730,6 +730,8 @@ fn names_its_actor_whole(request: &Request) -> bool {
 pub enum Event {
     /// A caller got this reply.
     Answered {
+        /// The caller's node, which answered it.
+        node: u64,
         call: u64,
         actor: String,
         body: Vec<u8>,
@@ -2417,6 +2419,7 @@ impl<M: MakesMachine> Sim<M> {
         let (call, actor, body) = (self.next_call, actor.to_owned(), body.to_vec());
         let event = match told {
             Ok(reply) => Event::Answered {
+                node: from,
                 call,
                 actor,
                 body,
@@ -3056,6 +3059,17 @@ impl<M: MakesMachine> Sim<M> {
         let stored = self.cluster.stored_objects("");
         stored.map(|(key, bytes)| (key.to_owned(), bytes.to_vec())).collect()
     }
+    /// What a restore of this actor would hold, as temperd's own replay rebuilds it from the bucket as it stands, an
+    /// independent reader (`temperd_dst::replay::restorable_rows`): each row of its newest epoch with a first commit, in
+    /// key order. `None` when no epoch of its files has one. What a judge reads, as the suite's audit does, not anything a
+    /// node or a caller can see; a read mid-run may move SQLite's random generator, as the audit's own reads do.
+    ///
+    /// # Errors
+    /// What the replay says of files it can't rebuild or an image it can't read.
+    pub fn rebuilt_rows(&self, actor: &str) -> Rows {
+        let prefix = Self::bucket_prefix(actor);
+        temperd_dst::replay::restorable_rows(prefix.trim_end_matches('/'), self.cluster.stored_objects(&prefix))
+    }
     /// The name this actor's files sit under in the bucket.
     #[must_use]
     pub fn bucket_prefix(actor: &str) -> String {
@@ -3325,6 +3339,15 @@ impl<M: MakesMachine> Sim<M> {
         steps.extend(self.cluster.net_steps());
         steps.retain(|step| !self.crosses(step) && !self.held_for_its_drop(step));
         steps
+    }
+    /// The steps that move work along now, with no time passing: each node's executor polls, wakes and handler steps,
+    /// the IO applies and deliveries, and the frames on their way. Read-only, for a named schedule (the suite's
+    /// model-trace replay and written schedules) to choose from by node, as temperd's mbt `advance_node_until` does. A
+    /// seeded run's scheduler draws from this same list and adds the seed's faults among them; a named schedule takes a
+    /// fault only as its model's own step. A world's caller must not use it to decide what to send.
+    #[must_use]
+    pub fn enabled_steps(&self) -> Vec<Step> {
+        self.work_steps()
     }
     /// The bucket's taking of a door's ask that a scenario says is dropped on its way, while the ask's node is stalled:
     /// the harness delivers nothing to a stalled node, a drop included, so the drop waits for the node to run again, and
@@ -4252,6 +4275,15 @@ impl<M: MakesMachine> Sim<M> {
                     let (cluster, work) = (&self.cluster, &mut self.outside_work);
                     let asks = cluster.on_its_clock(node, || work.turn(node, cluster.elapsed_ms()));
                     asked.extend(asks.into_iter().map(|ask| (node, ask)));
+                    // What the work said to keep loaded reaches the node's engine as `Node::keep_loaded` sends it there.
+                    for (actor, keep) in self.outside_work.kept(node) {
+                        let step = if keep {
+                            Step::Pin(node, actor)
+                        } else {
+                            Step::Unpin(node, actor)
+                        };
+                        self.take_alone(step, scenario)?;
+                    }
                 }
             }
             if asked.is_empty() {
@@ -4839,6 +4871,7 @@ impl<M: MakesMachine> Sim<M> {
                 let Request { actor, body } = self.calls.remove(&call)?;
                 Some(match result {
                     Ok(reply) => Event::Answered {
+                        node,
                         call,
                         actor,
                         body,

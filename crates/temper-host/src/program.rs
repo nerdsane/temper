@@ -87,9 +87,10 @@ pub async fn node_program<S: ProgramSeam>(
 }
 
 /// What a node's shell asks before it answers a request (S-POLICY-03, S-POLICY-04), as serve's does, so a request finds
-/// its app's grants heard where they can be: the control actor of each app the node was started with whose grants a
-/// machine here has needed and whose time to ask has come, and of each app it found as it ran and has heard nothing from
-/// yet, whatever the time; with what to ask each.
+/// its app's grants heard where they can be: the control actor of each app the node was started with that this life has
+/// confirmed a commit of, whatever the time, so a node that holds it decides under its own latest commit (DST findings
+/// 179), and of each other app it was started with whose grants a machine here has needed and whose time to ask has come;
+/// and of each app it found as it ran and has heard nothing from yet, whatever the time; with what to ask each.
 pub fn asks_before_a_request<'a>(
     started_with: impl IntoIterator<Item = &'a FollowedGrants>,
     found_unheard: impl IntoIterator<Item = &'a FollowedGrants>,
@@ -97,20 +98,27 @@ pub fn asks_before_a_request<'a>(
 ) -> Vec<(&'a FollowedGrants, Vec<u8>)> {
     let due = started_with
         .into_iter()
-        .filter_map(|one| Some((one, one.next_ask(now_ms)?)));
+        .filter_map(|one| Some((one, one.before_a_request(now_ms)?)));
     let unheard = found_unheard.into_iter().filter_map(|one| Some((one, one.ask()?)));
     due.chain(unheard).collect()
 }
 
 /// What a node asks again on hearing that this actor's log confirmed a commit, once its program runs off its handlers
 /// (S-POLICY-03, S-POLICY-04): each of these followings whose control actor that is, with what to ask it, whatever the
-/// time, so a grant given after the node's start is decided under from the commit that gave it.
+/// time, so a grant given after the node's start is decided under from the commit that gave it. Each of them learns that
+/// this life of the node holds that control actor or has held it, so its shell asks it before every request from now on:
+/// what this asks may still be on its way when a caller who heard the commit answered asks again (DST findings 179).
 pub fn asks_on_a_commit<'a>(
     followed: impl IntoIterator<Item = &'a FollowedGrants>,
     actor: &str,
 ) -> Vec<(&'a FollowedGrants, Vec<u8>)> {
     let of_this_actor = followed.into_iter().filter(|one| one.control() == actor);
-    of_this_actor.filter_map(|one| Some((one, one.ask()?))).collect()
+    of_this_actor
+        .filter_map(|one| {
+            one.confirmed_here();
+            Some((one, one.ask()?))
+        })
+        .collect()
 }
 
 /// A cluster's first start, driven over a node's seam: what the node asks its log when it boots, which records the issuer

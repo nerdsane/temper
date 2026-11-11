@@ -424,6 +424,16 @@ impl<A: Actor> Runtime<A> {
     pub fn load(&self, actor: String) {
         let _ = self.to_core.send(Msg::Input(Input::Load { actor }));
     }
+    /// Keep this loaded actor loaded however long it is idle, or stop doing so, its idle time starting now: the engine's
+    /// own `Input::Pin` and `Input::Unpin`.
+    pub fn keep_loaded(&self, actor: String, keep: bool) {
+        let input = if keep {
+            Input::Pin { actor }
+        } else {
+            Input::Unpin { actor }
+        };
+        let _ = self.to_core.send(Msg::Input(input));
+    }
     /// A channel that will be told what the engine says of each actor now. A stopped node drops it.
     pub fn look(&self) -> Receiver<BTreeMap<String, View>> {
         let (told, hears) = mpsc::channel();

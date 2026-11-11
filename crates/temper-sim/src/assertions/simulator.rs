@@ -155,7 +155,12 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
                 writes: &words(&writes),
             });
         }
-        Event::Answered { actor, body, .. } => library.see(&Sighting::Replied { actor, request: body }),
+        // A caller names an actor of the run's own tenant and app as it likes, bare or in full, and what its holder does
+        // is told under the bare name (`scenario_name`), so a reply is seen under that name too (DST-FINDINGS 178).
+        Event::Answered { actor, body, .. } => library.see(&Sighting::Replied {
+            actor: &crate::scenario_name(&crate::runtime_name(actor)),
+            request: body,
+        }),
         Event::TimerStarted {
             node,
             actor,
