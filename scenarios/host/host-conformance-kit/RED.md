@@ -399,3 +399,5 @@ Each line says what it said and why, as far as that is known:
 - `kit_lost_node_actors_are_taken_over` seeds 2: "under FaultsThroughRecovery: node 1 died and in 18262022 ms". Cause: under faults in waits (F: reproduce and triage).
 - `kit_task_hears_a_timer_runs_commit` seeds 2: "under FaultsThroughRecovery: task 1 heard commit 3 after [3]". Cause: under faults in waits (F: reproduce and triage).
 - `kit_task_hears_each_confirmed_commit` seeds 2: "under FaultsThroughRecovery: a write on a quiet holder was n". Cause: a floor or a window the faults in waits now keep from being met (D: more workload; C: the weight).
+
+kit_drain_hands_actors_on and kit_node_task_gets_its_go_ahead land restored and red: with the seed's faults drawn in every wait (e172d4153), each fails at seed 2 under FaultsThroughRecovery, where main's loosened text passed ("held-1 was never served again after node 1 drained"; "code on node 1 asked the actor node 1 holds and was never answered"). Each stays in the gate red until its cause is known; triage is with stream F (inventory D-84).
