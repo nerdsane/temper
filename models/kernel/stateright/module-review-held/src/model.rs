@@ -126,6 +126,13 @@ pub struct State {
     pub unknown_under_its_own_holder: bool,
     /// Ghost: a re-admission admitted a bundle the new verifier's steps refuse (R-2).
     pub readmission_admitted_a_step_refusal: bool,
+    /// Ghost: a proposal whose admission never began was journaled unknown (MR-R3-2).
+    pub unknown_with_no_start: bool,
+    /// Ghost: an answer was stored under another reviewer version than the one its ask went to (MR-R3-4).
+    pub answer_stored_off_its_ask: bool,
+    /// Ghost (plant round 4): each ask an admission run made, as its proposal, the holder's life the run began under, and the
+    /// module, so what a run holds can be read against what it asked.
+    pub asked: Vec<(u8, u8, u8)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -348,6 +355,14 @@ impl ModuleReview {
     }
 }
 
+impl ModuleReview {
+    /// The ask ghost keeps only the asks of runs still going, so it adds no state once a run has ended or died.
+    fn forget_ended_asks(next: &mut State) {
+        let proposals = &next.proposals;
+        next.asked.retain(|(q, life, _)| proposals[*q as usize].attempt.as_ref().is_some_and(|a| a.life == *life));
+    }
+}
+
 impl Model for ModuleReview {
     type State = State;
     type Action = Step;
@@ -368,6 +383,9 @@ impl Model for ModuleReview {
             reviewer_gone: false,
             unknown_under_its_own_holder: false,
             readmission_admitted_a_step_refusal: false,
+            unknown_with_no_start: false,
+            answer_stored_off_its_ask: false,
+            asked: vec![],
         };
         self.size.starts.iter().map(|reviewer| at(*reviewer)).collect()
     }
@@ -425,12 +443,17 @@ impl Model for ModuleReview {
                 if attempt.asking[m].is_some() || (attempt.heard[m].is_some() && !again) {
                     return None;
                 }
+                let this_ask = (p, attempt.life, module);
                 match s.reviewer {
                     None => attempt.heard[m] = Some(Heard::NoReviewer),
                     Some(version) => {
                         attempt.heard[m] = None;
                         attempt.asking[m] = Some(version);
                     }
+                }
+                if !next.asked.contains(&this_ask) {
+                    next.asked.push(this_ask);
+                    next.asked.sort();
                 }
             }
             Step::Answer(p, module, said) => {
@@ -442,6 +465,9 @@ impl Model for ModuleReview {
                 let attempt = proposal.attempt.as_mut()?;
                 let version = attempt.asking[module as usize].take()?;
                 attempt.heard[module as usize] = Some(Heard::Said(said, version));
+                // The ghost reads what was stored against the version the ask went to, so a step that stores an answer under
+                // any other version (the one configured when it was heard, say) is seen here (MR-R3-4).
+                next.answer_stored_off_its_ask |= attempt.heard[module as usize] != Some(Heard::Said(said, version));
                 proposal.rejection_heard |= said == Said::Reject;
             }
             Step::End(p) => {
@@ -455,8 +481,12 @@ impl Model for ModuleReview {
                 if !matches!(proposal.standing, Standing::Started(_)) || (replaced && self.has(UNKNOWN)) {
                     // The end of a run whose holder is gone, or whose proposal already ended, is refused, and the task ends.
                     proposal.attempt = None;
+                    Self::forget_ended_asks(&mut next);
                     return Some(next);
                 }
+                // The journal's word for the holder that began it, beside the run's own (MR-R3-3): a run that takes the new
+                // holder's epoch at a crash says it is the new holder's, but its journaled start still names the old one.
+                let started_under_another = matches!(proposal.standing, Standing::Started(life) if life != s.life);
                 proposal.attempt = None;
                 proposal.standing = Standing::Judged(Record {
                     verdict: self.verdict(proposal.bundle, s.verifier, &attempt.heard),
@@ -465,7 +495,7 @@ impl Model for ModuleReview {
                     approved: false,
                     readmitted: None,
                 });
-                next.ended_under_another_holder |= replaced;
+                next.ended_under_another_holder |= replaced || started_under_another;
             }
             Step::EndsUnknown(p) => {
                 let proposal = &mut next.proposals[p as usize];
@@ -475,6 +505,7 @@ impl Model for ModuleReview {
                 }
                 proposal.standing = Standing::Unknown;
                 next.unknown_under_its_own_holder |= life == s.life;
+                next.unknown_with_no_start |= s.proposals[p as usize].standing == Standing::Proposed;
             }
             Step::TaskDies(p) => {
                 let proposal = &mut next.proposals[p as usize];
@@ -543,6 +574,7 @@ impl Model for ModuleReview {
                 next.readmission_admitted_a_step_refusal |= admitted_a_step_refusal;
             }
         }
+        Self::forget_ended_asks(&mut next);
         Some(next)
     }
 

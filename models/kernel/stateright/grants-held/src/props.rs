@@ -257,6 +257,46 @@ fn read_back(log: &[Entry]) -> Authority {
     held
 }
 
+/// F1 (plant round 3), S-POLICY-10: the kernel sends the approver "the decision's id and content hash", and S-POLICY-05: an
+/// approval names its decision by id and by the content hash of exactly what it allows. So each approver's answer on the log
+/// answers the ask its call was about, not whatever ask stands at that position now. `each_approver_answer_follows_its_call`
+/// reads only the position.
+fn each_approver_answer_answers_the_ask_it_was_sent(_: &Grants, s: &State) -> bool {
+    s.log.iter().all(|entry| match *entry {
+        Entry::ByApprover { decision, .. } => match s.log.get(decision as usize) {
+            Some(Entry::Ask(asked)) => s.approver_was_sent.contains(&(decision, *asked)),
+            _ => true,
+        },
+        _ => true,
+    })
+}
+
+/// F2 (plant round 3), S-POLICY-04 and S-CLUSTER-01, in G-6's shape and read through `next_state`: a node that holds its lease
+/// and is behind the log can read and hear its way to the log's end, by a read already on its way back, one `Read`, or one
+/// `Hear` then one `Read`. G-6 says a change every node has adopted can be answered; this says a node can adopt it, so a node
+/// that reads only its own copy, which never adopts and so lets no change be answered, fails here.
+fn a_node_holding_its_lease_can_catch_up(m: &Grants, s: &State) -> bool {
+    let end = s.log.len() as u8;
+    (0..m.size.nodes).all(|n| {
+        let i = n as usize;
+        let gets_there = |st: &State| {
+            (0..2u8).any(|r| {
+                st.nodes[i].reads[r as usize] == Some(end)
+                    && m.next_state(st, Step::Hear(n, r)).is_some_and(|after| after.nodes[i].position == end)
+            })
+        };
+        let hear_then_read = |r: u8| {
+            m.next_state(s, Step::Hear(n, r))
+                .is_some_and(|st| m.next_state(&st, Step::Read(n)).is_some_and(|st2| gets_there(&st2)))
+        };
+        s.nodes[i].lease_lost
+            || s.nodes[i].position >= end
+            || gets_there(s)
+            || m.next_state(s, Step::Read(n)).is_some_and(|st| gets_there(&st))
+            || (0..2u8).any(hear_then_read)
+    })
+}
+
 /// S-POLICY-04: what decides is "the projection of those committed entries". The door and these properties read it by `fold`,
 /// so this reads it again by `read_back` and says the two agree, at every point of the log.
 fn the_projection_is_what_the_log_says(_: &Grants, s: &State) -> bool {
@@ -285,6 +325,8 @@ pub fn all() -> Vec<Property<Grants>> {
         Property::always("a_change_every_node_has_adopted_can_be_answered", a_change_every_node_has_adopted_can_be_answered),
         Property::always("a_renewed_node_has_adopted_every_change_committed_meanwhile", a_renewed_node_has_adopted_every_change_committed_meanwhile),
         Property::always("the_projection_is_what_the_log_says", the_projection_is_what_the_log_says),
+        Property::always("each_approver_answer_answers_the_ask_it_was_sent", each_approver_answer_answers_the_ask_it_was_sent),
+        Property::always("a_node_holding_its_lease_can_catch_up", a_node_holding_its_lease_can_catch_up),
         Property::sometimes("an_owner_gives_ownership_to_another", |_: &Grants, s: &State| fold(&s.log).live_owners() >= 2),
         Property::sometimes("the_last_owner_is_erased", |_: &Grants, s: &State| {
             let held = fold(&s.log);

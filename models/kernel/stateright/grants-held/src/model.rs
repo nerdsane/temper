@@ -116,6 +116,9 @@ pub struct State {
     pub renewed_behind: bool,
     /// Which decisions an approver has been asked about.
     pub approver_asked: Vec<u8>,
+    /// Ghost: each call of the approver, by the decision's position and the ask that stood there when the call went (F1). A
+    /// decision's id is its position, so after a lost tail one id can name two asks; this keeps which one the approver was sent.
+    pub approver_was_sent: Vec<(u8, Asked)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -527,6 +530,7 @@ impl Model for Grants {
             approver_asked_again: false,
             renewed_behind: false,
             approver_asked: vec![],
+            approver_was_sent: vec![],
         }]
     }
 
@@ -591,6 +595,12 @@ impl Model for Grants {
             // One call of the approver's endpoint. Before its answer is journaled it can happen again after a crash.
             Step::AskApprover(decision) => {
                 let answered = fold(&s.log).answered.contains(&decision);
+                if let Some(Entry::Ask(asked)) = s.log.get(decision as usize).copied().or(s.tail) {
+                    if !next.approver_was_sent.contains(&(decision, asked)) {
+                        next.approver_was_sent.push((decision, asked));
+                        next.approver_was_sent.sort();
+                    }
+                }
                 if answered {
                     if self.has("an_answer_is_journaled_once") {
                         return None;
