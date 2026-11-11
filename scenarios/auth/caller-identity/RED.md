@@ -156,9 +156,10 @@ Each line says what it said and why, as far as that is known:
 
 When a node's runtime stops, the simulator now ends that life there and then, as a real node's `std::process::exit(1)` does on `Event::Stopped` (the commit before this one). Before, the stopped node's program went on, and nothing replaced it while any of its process's requests were out. That gives a node one more way to go down between a move that committed and its caller hearing so. Crash faults and a holder's death were ways already. The caller's next try under the same key then hears `Replayed { position }`, the first receipt S-COMMIT-03 promises for a repeat. This folder's world takes only `Applied` as a commit (world.rs, `moved` and its callers), so it fails there. That is the scenario holding a commit to its first try's answer, not a wrong answer. The folder is frozen under decision 189, and the rebuilt suite reads a keyed repeat's answer as the same move.
 
-Run on ws-7 at the exit commit and at its base c64b9c025 (run/logs/a1-q2/). The seeds `--seeds 3` gives here are 0, 1, 2 and 18:
-- seed 0 is new with the exit (green at the base);
-- seeds 1 and 18 are red at the base too, with the same words;
-- seed 2 is green at both.
+Run on ws-7 at the exit commit and at its base c64b9c025, seeds 0 to 9 (run/logs/a1-q2/):
+- seeds 0 and 6 are red with the exit alone, each hearing Replayed for a move that committed;
+- seed 8 is red at the base alone ("nudged-note answered and no node holds it");
+- seeds 1, 4 and 5 are red at both.
 
 scenario=a_follow_on_acts_as_its_cause_stored seed=0 commit=0eede2fa704d assertion=Edit by Principal { kind: Person, id: OpaqueId(1494238ffca34787b837fbf4ba8402b6a919f1daea9ed86ffbe8218cf91803c2, 64), acting_for: None, agent_kind: None } should have committed, and got Replayed { position: 2 }
+scenario=a_follow_on_acts_as_its_cause_stored seed=6 commit=3a8cf9f66 assertion=Remind by Principal { kind: Person, id: OpaqueId(2f46e3aa343dcadd0f80bd7f77006dd4762060be2d94a886eac180327be570f4, 64), acting_for: None, agent_kind: None } should have committed, and got Replayed { position: 1 }
