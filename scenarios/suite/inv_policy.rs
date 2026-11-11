@@ -29,11 +29,11 @@
 //! - A tenant's platform log.
 //!
 //! A commit under a bundle no table here holds breaks it, so an app or a version added to the storm comes with its
-//! table. A log whose read fails, whatever failed, is kept and read again on its node at every later look. Where a
-//! node's log of an actor shows nothing a look can judge, its actor waits for a look that reads its log on some node: a
-//! log on a disk a fault changed where it lay, or one that went from its node before a look read it. A log still
-//! unread, or an actor still waiting, at the run's end, after the quiet phase, breaks it (`at_the_end`). An answer to a
-//! move that is no move's reply says nothing a table names, and is passed over.
+//! table. A log whose read fails, whatever failed, and a log on a disk a fault changed where it lay, is kept and read
+//! again on its node at every later look. If such a log goes from its node first, its actor waits for a look that reads
+//! its log on the node that owns it (`Observed::holding`). A log still unread, or an actor still waiting, at the run's
+//! end, after the quiet phase, breaks it (`at_the_end`). An answer to a move that is no move's reply says nothing a
+//! table names, and is passed over.
 //!
 //! It names no SPEC promise in `covers` until its plants are filed (run/unit-notes/new-dst-design.md):
 //! - plants/S-AUTH-04's the-door-is-asked-as-a-person-whoever-calls, which needs a fixture that permits some kind of
@@ -45,6 +45,8 @@
 //! - A row that held from one state only couldn't judge a policy refusal its client heard, since such a refusal doesn't
 //!   tell its caller how far the record's log had come (Sesh, decision 99). No row does.
 //! - Nothing yet asks a floor of how much a run judged.
+//! - A commit that a node's log held only between two looks, gone at the next, is never read: the looks come after
+//!   every transition, so only a transition that both wrote it and dropped the log could do that.
 //! - A version a deploy serves is judged only once its table is here. No storm deploys a second version yet, since
 //!   production refuses one over a deployed bundle until evolution lands.
 use std::collections::{BTreeMap, BTreeSet};
@@ -334,9 +336,8 @@ struct Kept {
     /// Each node's log of an actor whose read failed, with why: read again on that node at every later look until it
     /// reads.
     unread: BTreeMap<(u64, String), String>,
-    /// Each actor a look saw on a node whose log of it shows nothing a look can judge, with why: a disk a fault changed
-    /// where it lay, or a log that went from its node before any look read it. A later look that reads its log on some
-    /// node judges what that node serves of it, and so the actor.
+    /// Each actor whose log went from a node while that node's log of it was unread, with why: a later look that reads
+    /// its log on the node that owns it then judges what that node serves of it, and so the actor.
     waiting: BTreeMap<String, String>,
     /// How many of the client's finished asks have been judged.
     looked: usize,
@@ -413,19 +414,18 @@ impl PolicyHolds {
         for node in seen.nodes() {
             to_read.extend(seen.held(node).into_iter().map(|actor| (node, actor)));
         }
-        // Each actor whose log a node served this look.
+        // Each actor whose log the node that owns it served this look.
         let mut read_now: BTreeSet<String> = BTreeSet::new();
         for (node, actor) in to_read {
             if !is_an_app_actor(&actor) {
                 unread.remove(&(node, actor));
                 continue;
             }
-            // A disk a fault changed where it lay shows nothing of what a commit left, now or later: its actor waits
-            // for a look that reads it on another node.
+            // A disk a fault changed where it lay shows nothing of what a commit left: its log waits for a look that
+            // reads it, as a failed read's does.
             if seen.disk_damaged(node) {
-                unread.remove(&(node, actor.clone()));
                 let why = format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing");
-                waiting.entry(actor).or_insert(why);
+                unread.insert((node, actor), why);
                 continue;
             }
             // A read that fails, whatever failed, is no look at that log: it waits for a look that reads it.
@@ -444,7 +444,9 @@ impl PolicyHolds {
                 }
             };
             unread.remove(&(node, actor.clone()));
-            read_now.insert(actor.clone());
+            if seen.holding(node).contains(&actor) {
+                read_now.insert(actor.clone());
+            }
             let at = judged.entry((node, actor.clone())).or_default();
             for (_, commit) in log {
                 if at.get(&commit.position) == Some(&commit) {
@@ -536,6 +538,22 @@ fn judge_commit(bundles: &[Bundle], (node, actor): (u64, &str), commit: &CommitR
             }
         }
         Some(_) => {}
+        // A move that wrote nothing still committed as its caller: the table must permit it. A commit of no action the
+        // bundle declares, under a move's cause, is the kernel's (a claim's fact), and moves no record of the app.
+        None if commit.written.is_empty() => {
+            if let Some(record) = record_of(&bundle.app, &commit.action) {
+                let row = table.says(who, &record, action)?;
+                if row.says == Says::Refuse {
+                    return Err(format!(
+                        "{}: a {cause:?} move, {who:?}'s {action} of a {record}, committed writing nothing, where \
+                         the {} table refuses it ({})",
+                        at(),
+                        table.name,
+                        row.because
+                    ));
+                }
+            }
+        }
         None => {
             for written in &commit.written {
                 let record = written.record.as_str();
