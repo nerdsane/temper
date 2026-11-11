@@ -24,7 +24,7 @@ use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
-use temper_host::pointers::{Asked as AskedOfActor, NodeFacts, NodeWork, OpenWork, Pointers, Standing};
+use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
 use temper_host::start::{AtTheLog, StartWork, Starting};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
 use temper_io::listen::{Reading, take_requests};
@@ -33,7 +33,7 @@ use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::{Hash, bundle_hash, bytes_of_hex, sha256};
 use temper_ir::kinds::App;
-use temper_ir::limits::{Count, DepthLeft, POINTER_TURN_EVERY, RECURSION, WAKE_SCAN_EVERY};
+use temper_ir::limits::{Count, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load, verdicts_among};
@@ -816,32 +816,21 @@ impl NodeFacts for OnThisNode<'_> {
     }
 }
 
-/// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs. A
-/// deploy reaches this node here, with no restart.
+/// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs, as
+/// `temper_host::pointers::PointerTurns` takes them. A deploy reaches this node here, with no restart.
 fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>) -> Result<(), WillNotServe> {
-    let mut pointers = Pointers::default();
-    let mut replies: Vec<(AskedOfActor, Option<Vec<u8>>)> = Vec::new();
-    node.keep_running(POINTER_TURN_EVERY.value().0, move |node| {
-        let board = node.board_rows();
-        if board.is_empty() && replies.is_empty() {
+    let mut turns = PointerTurns::default();
+    node.keep_running(PointerTurns::every_ms(), move |node| {
+        if let Err(why) = turns.begin(&node.board_rows(), &OnThisNode(node)) {
+            say(&format!("serve: a turn at this node's pointers said {}", why.0));
             return;
         }
-        let heard = core::mem::take(&mut replies);
-        let work = match pointers.turn(&board, heard, &OnThisNode(node)) {
-            Ok(work) => work,
-            Err(why) => {
-                say(&format!("serve: a turn at this node's pointers said {}", why.0));
-                return;
-            }
-        };
-        for one in work {
+        while let Some(one) = turns.next() {
             match one {
                 NodeWork::Put { key, value } => node.board_put(&key, &value),
                 NodeWork::Remove { key } => node.board_remove(&key),
                 NodeWork::Load { actor } => node.load(&actor),
-                NodeWork::Ask { asked, actor, body } => {
-                    replies.push((asked, reply_of(node.ask(&actor, &body))));
-                }
+                NodeWork::Ask { actor, body, .. } => turns.heard(reply_of(node.ask(&actor, &body))),
             }
         }
     })

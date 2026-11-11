@@ -44,7 +44,7 @@ pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::node_task;
 use temper_host::pointers::{
-    Asked, BoardApp, NodeFacts, NodeWork, OpenWork, Pointers, Standing, barrier_key, waiting_key,
+    BoardApp, NodeFacts, NodeWork, OpenWork, PointerTurns, Standing, barrier_key, waiting_key,
 };
 use temper_host::start::{AtTheLog, StartWork, Starting};
 use temper_host::store_said;
@@ -1230,6 +1230,26 @@ pub const fn node_of(step: &Step) -> Option<u64> {
 /// The most steps a node's executor takes between a turn and its work.
 const MOST_STEPS_BETWEEN_A_TURN: usize = 16;
 
+/// One life of a node's turns at its apps' pointers: the life, the turns as a node's program takes them, and when on its
+/// monotonic clock the next may begin.
+#[derive(Debug)]
+struct PointersOfALife {
+    boots: u64,
+    turns: PointerTurns,
+    next_turn_ms: u64,
+}
+
+impl PointersOfALife {
+    /// A life's first turn begins as soon as it can, as a node's program starts its driver when its node starts.
+    fn of(boots: u64, now_ms: u64) -> Self {
+        Self {
+            boots,
+            turns: PointerTurns::default(),
+            next_turn_ms: now_ms,
+        }
+    }
+}
+
 /// What a node's turn at its apps' pointers reads of the simulated node and bucket, by the same reads as the checks
 /// here. A listing and an owner read therefore take no step of their own and can't fail here. They only say when an
 /// answer may come, and nothing in them can make one come too soon but a read that says what the bucket does not hold.
@@ -1414,11 +1434,11 @@ pub struct Sim<M: MakesMachine> {
     /// What every node was started with, which its door reads too.
     bundles: Arc<Given>,
     /// Each node's work for its apps' pointers, for the life of it that this boot count names.
-    pointers: BTreeMap<u64, (u64, Pointers)>,
+    pointers: BTreeMap<u64, PointersOfALife>,
     /// What a node has asked by call, and on which node.
-    node_calls: BTreeMap<u64, (u64, Asked)>,
+    node_calls: BTreeMap<u64, (u64, u64)>,
     /// What came of those asks, for that node's next turn.
-    node_replies: Vec<(u64, Asked, Option<Vec<u8>>)>,
+    node_replies: Vec<(u64, u64, Option<Vec<u8>>)>,
     /// Every ask a node makes through `Node::ask`, by call: its outside work's, its pointers',
     /// its start's, its grants' and a request's at its door, until its asker hears how it ended or its node's life ends.
     asks_out: BTreeMap<u64, AskOut>,
@@ -3198,12 +3218,7 @@ impl<M: MakesMachine> Sim<M> {
         loop {
             let mut any = false;
             for node in self.up() {
-                let work = self.node_turn(node)?;
-                any |= !work.is_empty();
-                self.between_a_turn_and_its_work(node, &work, scenario)?;
-                for one in work {
-                    self.node_work(node, one, scenario)?;
-                }
+                any |= self.node_turn(node, scenario)?;
             }
             if !any {
                 return Ok(());
@@ -3214,15 +3229,7 @@ impl<M: MakesMachine> Sim<M> {
     /// `keep_running`) and its board a call away, so a handler can start here, and read a row a turn has decided to move and
     /// has not moved yet. So when a turn would move a row, the node's executor goes on for as many steps as the seed draws,
     /// and what a script held for this moment reaches its node first. A turn with no row to move has nothing to lose to this.
-    fn between_a_turn_and_its_work(
-        &mut self,
-        node: u64,
-        work: &[NodeWork],
-        scenario: &mut impl Scenario,
-    ) -> Result<(), Failure> {
-        if !work.iter().any(|one| matches!(one, NodeWork::Put { .. })) {
-            return Ok(());
-        }
+    fn between_a_turn_and_its_work(&mut self, node: u64, scenario: &mut impl Scenario) -> Result<(), Failure> {
         let (held, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.when_a_row_moves)
             .into_iter()
             .partition(|(on, ..)| *on == node);
@@ -3245,44 +3252,85 @@ impl<M: MakesMachine> Sim<M> {
         }
         Ok(())
     }
-    /// One node's turn. A node that has never been told of an app has nothing on its board, and no turn.
-    fn node_turn(&mut self, node: u64) -> Result<Vec<NodeWork>, Failure> {
-        let board = self.cluster.board_rows(node);
+    /// This node's turns at its apps' pointers, as a node's program takes them (`temper_host::pointers::PointerTurns`):
+    /// how its ask out ended, a turn begun once `POINTER_TURN_EVERY` has passed on its clock since the last ended, and the
+    /// turn's work in its order, an ask waited out before the next. A node that has never been told of an app has nothing
+    /// on its board, and nothing to do. Says whether it did anything.
+    fn node_turn(&mut self, node: u64, scenario: &mut impl Scenario) -> Result<bool, Failure> {
         let boots = self.cluster.boots(node);
-        let at = self.node_replies.iter();
-        let replies: Vec<(Asked, Option<Vec<u8>>)> = at
-            .filter(|(on, ..)| *on == node)
-            .map(|(_, asked, reply)| (asked.clone(), reply.clone()))
-            .collect();
-        self.node_replies.retain(|(on, ..)| *on != node);
-        if board.is_empty() && replies.is_empty() {
-            return Ok(vec![]);
-        }
-        let life = self.pointers.entry(node).or_default();
-        if life.0 != boots {
-            *life = (boots, Pointers::default());
+        let mono_ms = self.cluster.mono_ms(node);
+        let life = self
+            .pointers
+            .entry(node)
+            .or_insert_with(|| PointersOfALife::of(boots, mono_ms));
+        if life.boots != boots {
+            *life = PointersOfALife::of(boots, mono_ms);
             self.node_calls.retain(|_, (on, _)| *on != node);
         }
-        let facts = OnThisNode {
-            cluster: &self.cluster,
-            node,
+        let replies = std::mem::take(&mut self.node_replies);
+        let (now, others): (Vec<_>, Vec<_>) = replies.into_iter().partition(|(on, ..)| *on == node);
+        self.node_replies = others;
+        let Some(mut life) = self.pointers.remove(&node) else {
+            return Ok(false);
         };
-        let turn = life.1.turn(&board, replies, &facts);
-        turn.map_err(|why| self.failure(format!("a node's pointers: {why:?}")))
-    }
-    fn node_work(&mut self, node: u64, work: NodeWork, scenario: &mut impl Scenario) -> Result<(), Failure> {
-        match work {
-            NodeWork::Put { key, value } => self.cluster.board_put(node, &key, &value),
-            NodeWork::Remove { key } => self.cluster.board_remove(node, &key),
-            NodeWork::Load { actor } => self.take(Step::Load(node, actor), scenario)?,
-            NodeWork::Ask { asked, actor, body } => {
-                self.next_call += 1;
-                self.node_calls.insert(self.next_call, (node, asked));
-                let step = self.node_ask(node, self.next_call, (actor, body));
-                self.take(step, scenario)?;
+        for (_, of, reply) in now {
+            if of == boots {
+                life.turns.heard(reply);
             }
         }
-        Ok(())
+        let went = self.a_nodes_turn_goes_on(node, &mut life, scenario);
+        // What the turn's work did may have ended this life, and the next starts over.
+        if self.cluster.boots(node) == life.boots {
+            self.pointers.insert(node, life);
+        }
+        went
+    }
+    fn a_nodes_turn_goes_on(
+        &mut self,
+        node: u64,
+        life: &mut PointersOfALife,
+        scenario: &mut impl Scenario,
+    ) -> Result<bool, Failure> {
+        let mut did = false;
+        if !life.turns.is_turning() {
+            if self.cluster.mono_ms(node) < life.next_turn_ms {
+                return Ok(false);
+            }
+            let board = self.cluster.board_rows(node);
+            let facts = OnThisNode {
+                cluster: &self.cluster,
+                node,
+            };
+            let begun = life.turns.begin(&board, &facts);
+            begun.map_err(|why| self.failure(format!("a node's pointers: {why:?}")))?;
+            if life.turns.moves_a_row() {
+                self.between_a_turn_and_its_work(node, scenario)?;
+                if self.cluster.boots(node) != life.boots {
+                    return Ok(true);
+                }
+            }
+        }
+        while let Some(one) = life.turns.next() {
+            did = true;
+            match one {
+                NodeWork::Put { key, value } => self.cluster.board_put(node, &key, &value),
+                NodeWork::Remove { key } => self.cluster.board_remove(node, &key),
+                NodeWork::Load { actor } => self.take(Step::Load(node, actor), scenario)?,
+                NodeWork::Ask { actor, body, .. } => {
+                    self.next_call += 1;
+                    self.node_calls.insert(self.next_call, (node, life.boots));
+                    let step = self.node_ask(node, self.next_call, (actor, body));
+                    self.take(step, scenario)?;
+                }
+            }
+            if self.cluster.boots(node) != life.boots {
+                return Ok(true);
+            }
+        }
+        if !life.turns.is_turning() {
+            life.next_turn_ms = self.cluster.mono_ms(node).saturating_add(PointerTurns::every_ms());
+        }
+        Ok(did)
     }
     /// Each node up and not stalled moves its outside work along, and what that asks are steps of their own, which
     /// themselves let it move again. A node that is down has none, and a node that boots starts with none.
@@ -3705,8 +3753,8 @@ impl<M: MakesMachine> Sim<M> {
     /// pointers, its outside work, its grants or its start. Says whether it was one of those that hears no event; the
     /// outside work's asker is also a caller, as a request's at the door is, whose event follows.
     fn tell_a_nodes_asker(&mut self, call: u64, reply: Option<Vec<u8>>) -> bool {
-        if let Some((on, asked)) = self.node_calls.remove(&call) {
-            self.node_replies.push((on, asked, reply));
+        if let Some((on, life)) = self.node_calls.remove(&call) {
+            self.node_replies.push((on, life, reply));
             return true;
         }
         self.outside_work
