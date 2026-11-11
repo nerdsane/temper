@@ -24,14 +24,14 @@
 //!
 //! All of this is for one node. Beyond one node the barrier waits on Sesh's answer (S-CLUSTER-01).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use temper_kernel::commit::{KernelCause, KernelMove};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, position_on_board};
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle};
 use temper_kernel::{MachineError, NodeRow, Row};
 
-use temper_ir::limits::{CONVERSION_PASS_AFTER, POINTER_ASK_AGAIN, POINTER_ASK_LASTS};
+use temper_ir::limits::{CONVERSION_PASS_AFTER, POINTER_ASK_AGAIN, POINTER_ASK_LASTS, POINTER_TURN_EVERY};
 
 /// How a row of each kind starts its key.
 const fn kind_of(row: NodeRow) -> &'static str {
@@ -462,5 +462,71 @@ impl OnNode {
             body: KernelMove { cause }.to_bytes(),
         });
         Ok(())
+    }
+}
+
+/// One life of a node's turns at its apps' pointers, as a node's program takes them: `temper-serve`'s, and the
+/// simulator's on each of its nodes. A turn reads the board and, unless the board is empty and nothing asked has come
+/// back, what the node says of its actors ([`Pointers::turn`]). Its work then goes in order, each ask waited out before
+/// the next work and its reply kept for the next turn, and the next turn begins [`POINTER_TURN_EVERY`] after this one
+/// ends. Nothing here does I/O: whoever drives the node does each work as [`Self::next_work`] hands it over.
+#[derive(Debug, Default)]
+pub struct PointerTurns {
+    pointers: Pointers,
+    replies: Vec<(Asked, Option<Vec<u8>>)>,
+    work: VecDeque<NodeWork>,
+    /// The ask out now, whose reply the next turn hears.
+    asking: Option<Asked>,
+}
+
+impl PointerTurns {
+    /// A turn begins, on what the board holds now. A board with nothing on it, and nothing heard since the last turn,
+    /// has nothing to do.
+    pub fn begin(&mut self, board: &[Row], facts: &impl NodeFacts) -> Result<(), MachineError> {
+        if board.is_empty() && self.replies.is_empty() {
+            return Ok(());
+        }
+        let heard = core::mem::take(&mut self.replies);
+        self.work = self.pointers.turn(board, heard, facts)?.into();
+        Ok(())
+    }
+
+    /// The turn's next work, in its order, for whoever drives the node to do now. An ask is out until [`Self::heard`]
+    /// is told how it ended, and nothing more comes until then. `None` once the turn has done its work, or while an ask
+    /// is out.
+    pub fn next_work(&mut self) -> Option<NodeWork> {
+        if self.asking.is_some() {
+            return None;
+        }
+        let work = self.work.pop_front()?;
+        if let NodeWork::Ask { asked, .. } = &work {
+            self.asking = Some(asked.clone());
+        }
+        Some(work)
+    }
+
+    /// How the ask out now ended: its reply, or none.
+    pub fn heard(&mut self, reply: Option<Vec<u8>>) {
+        if let Some(asked) = self.asking.take() {
+            self.replies.push((asked, reply));
+        }
+    }
+
+    /// Whether the turn begun has work left or an ask out.
+    #[must_use]
+    pub fn is_turning(&self) -> bool {
+        self.asking.is_some() || !self.work.is_empty()
+    }
+
+    /// Whether the turn's work left moves a row of the board.
+    #[must_use]
+    pub fn moves_a_row(&self) -> bool {
+        self.work.iter().any(|one| matches!(one, NodeWork::Put { .. }))
+    }
+
+    /// How long after a turn ends the next begins, in milliseconds on the node's clock.
+    #[must_use]
+    pub const fn every_ms() -> u64 {
+        POINTER_TURN_EVERY.value().0
     }
 }

@@ -3,8 +3,10 @@ import Checker.Rules.Common
 /-!
 # Propositional rules that take a list
 
-`and_elim`, `and_intro`, `not_or_elim`, `not_and`, the `cnf` rows over `and` and `or`, and
-`process_scope`. The rows with a fixed shape are data, in `Rows.lean`.
+`and_elim`, `and_intro`, `cnf_and_neg`, whose clause denies each item of an `and`, and `process_scope`, which a
+row of data can't say. The rows with a fixed shape are data, in `Rows.lean`, and those whose variable spreads
+into a list are in `Lists.lean`. `not_or_elim`, `not_and` and `cnf_or_pos` are no rows: the translation writes
+them in these, `resolution` and the rows.
 -/
 
 namespace Checker
@@ -31,50 +33,6 @@ theorem andIntro_is_sound : Sound andIntro := by
   simp only [andIntro, Option.some.injEq] at h; subst h
   simpa using hp
 
-/-- `¬ (f₁ ∨ … ∨ fₙ)` gives `¬ fᵢ` -/
-def notOrElim : RuleFn
-  | _, [.not (.or fs)], [.int i] => (itemAt fs i).map .not
-  | _, _, _ => none
-
-theorem notOrElim_is_sound : Sound notOrElim := by
-  intro sig premises args c h _ _ m env _ hp
-  unfold notOrElim at h
-  split at h
-  · simp only [Option.map_eq_some_iff] at h
-    obtain ⟨f, hf, rfl⟩ := h
-    simp only [List.mem_singleton, forall_eq, holds_not, holds_or] at hp
-    simp only [holds_not]
-    exact fun hft => hp ⟨f, mem_of_itemAt hf, hft⟩
-  · simp at h
-
-/-- `¬ (f₁ ∧ … ∧ fₙ)` gives `¬ f₁ ∨ … ∨ ¬ fₙ` -/
-def notAnd : RuleFn
-  | _, [.not (.and fs)], _ => some (.or (fs.map .not))
-  | _, _, _ => none
-
-theorem notAnd_is_sound : Sound notAnd := by
-  open_rule notAnd
-  simp only [holds_not, holds_and, Classical.not_forall] at hp
-  simp only [holds_or, List.mem_map]
-  obtain ⟨f, hf, hnot⟩ := hp
-  exact ⟨.not f, ⟨f, hf, rfl⟩, by simpa using hnot⟩
-
-/-- `¬ (f₁ ∧ … ∧ fₙ) ∨ fᵢ` -/
-def cnfAndPos : RuleFn
-  | _, _, [.and fs, .int i] => (itemAt fs i).map fun f => .or [.not (.and fs), f]
-  | _, _, _ => none
-
-theorem cnfAndPos_is_sound : Sound cnfAndPos := by
-  intro sig premises args c h _ _ m env _ _
-  unfold cnfAndPos at h
-  split at h
-  · simp only [Option.map_eq_some_iff] at h
-    obtain ⟨f, hf, rfl⟩ := h
-    simp only [holds_or, List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp,
-      exists_eq_left, holds_not, holds_and]
-    exact Classical.byCases (fun hall => .inr (hall f (mem_of_itemAt hf))) .inl
-  · simp at h
-
 /-- `(f₁ ∧ … ∧ fₙ) ∨ ¬ f₁ ∨ … ∨ ¬ fₙ` -/
 def cnfAndNeg : RuleFn
   | _, _, [.and fs] => some (.or (.and fs :: fs.map .not))
@@ -89,32 +47,6 @@ theorem cnfAndNeg_is_sound : Sound cnfAndNeg := by
   · simp only [Classical.not_forall] at hall
     obtain ⟨f, hf, hnot⟩ := hall
     exact .inr ⟨.not f, ⟨f, hf, rfl⟩, by simpa using hnot⟩
-
-/-- `¬ (f₁ ∨ … ∨ fₙ) ∨ f₁ ∨ … ∨ fₙ` -/
-def cnfOrPos : RuleFn
-  | _, _, [.or fs] => some (.or (.not (.or fs) :: fs))
-  | _, _, _ => none
-
-theorem cnfOrPos_is_sound : Sound cnfOrPos := by
-  open_rule cnfOrPos
-  simp only [holds_or, List.mem_cons, exists_eq_or_imp, holds_not]
-  exact Classical.em _ |>.symm
-
-/-- `(f₁ ∨ … ∨ fₙ) ∨ ¬ fᵢ` -/
-def cnfOrNeg : RuleFn
-  | _, _, [.or fs, .int i] => (itemAt fs i).map fun f => .or [.or fs, .not f]
-  | _, _, _ => none
-
-theorem cnfOrNeg_is_sound : Sound cnfOrNeg := by
-  intro sig premises args c h _ _ m env _ _
-  unfold cnfOrNeg at h
-  split at h
-  · simp only [Option.map_eq_some_iff] at h
-    obtain ⟨f, hf, rfl⟩ := h
-    simp only [holds_or, List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp,
-      exists_eq_left, holds_not]
-    exact Classical.byCases (fun hfh => .inl ⟨f, mem_of_itemAt hf, hfh⟩) .inr
-  · simp at h
 
 /-! ## Reading a discharged assumption -/
 
