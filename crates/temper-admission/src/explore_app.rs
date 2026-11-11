@@ -1521,7 +1521,7 @@ impl AppOnTheStep {
         input: &BTreeMap<Name, Value>,
     ) -> bool {
         matches!(
-            self.run_step(state, action, record, input, Cause::Request),
+            self.run_step(state, action, record, input, (Cause::Request, None)),
             Ran::Refused
         )
     }
