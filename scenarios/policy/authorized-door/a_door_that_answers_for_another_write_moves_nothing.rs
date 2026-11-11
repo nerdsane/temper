@@ -6,7 +6,8 @@
 //! nothing: it ends as an engine error, which is no permit (S-AUTH-11), its log holds nothing of it, and it says so on
 //! every try under the seed's faults. A value for this very write goes through, so none of this holds by refusing
 //! everything.
-use super::witnessed::{ASKS_FROM, FINE, PAST_ANY_LEASE_MS, app, move_body, refused_for, serving, table};
+use super::notes::{Way, reply_to};
+use super::witnessed::{ASKS_FROM, FINE, app, move_body, refused_for, serving, table};
 use crate::Ending;
 use std::collections::BTreeSet;
 use temper_ir::kinds::principal::CallerKind::Person;
@@ -104,8 +105,6 @@ struct Held {
     working: bool,
     keys: u64,
     unread: BTreeSet<(u64, String)>,
-    reply: Option<Vec<u8>>,
-    not_answered: Option<String>,
 }
 
 impl Held {
@@ -152,13 +151,11 @@ impl Scenario for Held {
             Event::Finished { node, actor, .. } | Event::Restored { node, actor, .. } => {
                 self.unread.insert((*node, actor.clone()));
             }
-            Event::Answered { actor, reply, .. } => {
-                if actor != STRAIGHT && matches!(MoveReply::from_bytes(reply), Ok(MoveReply::Applied { .. })) {
-                    return Err(format!("{actor} applied under a value the door gave for another write"));
-                }
-                self.reply = Some(reply.clone());
+            Event::Answered { actor, reply, .. }
+                if actor != STRAIGHT && matches!(MoveReply::from_bytes(reply), Ok(MoveReply::Applied { .. })) =>
+            {
+                return Err(format!("{actor} applied under a value the door gave for another write"));
             }
-            Event::NotAnswered { error, .. } => self.not_answered = Some(error.clone()),
             _ => {}
         }
         Ok(())
@@ -182,6 +179,8 @@ fn failed<T: MoveTable>(sim: &Sim<MachineFrom<T>>, seed: u64, message: String) -
     }
 }
 
+/// One opening of this order, past the door as a node's shell sends it, from the node the script asks from, by the
+/// scenarios' one client ([`reply_to`]), and the reply its last try got.
 fn ask<T: MoveTable>(
     sim: &mut Sim<MachineFrom<T>>,
     held: &mut Held,
@@ -190,25 +189,8 @@ fn ask<T: MoveTable>(
 ) -> Result<Vec<u8>, Failure> {
     let key = held.key();
     let body = move_body(("OrderOpen", order, Person), &[("tag", FINE)], &key).map_err(|why| failed(sim, seed, why))?;
-    held.reply = None;
-    held.not_answered = None;
-    sim.send(ASKS_FROM, order, &body, held)?;
-    sim.drive(held, |_| true, |_| false)?;
-    if held.reply.is_none() && held.not_answered.is_none() {
-        let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
-        sim.pass(PAST_ANY_LEASE_MS, &up, held)?;
-    }
-    match held.reply.take() {
-        Some(reply) => Ok(reply),
-        None => {
-            let said = held.not_answered.take().unwrap_or_else(|| "nothing".to_owned());
-            Err(failed(
-                sim,
-                seed,
-                format!("a move on {order} was asked and said {said}"),
-            ))
-        }
-    }
+    reply_to(sim, held, (Way::Shell, ASKS_FROM), order, &body)?
+        .map_err(|said| failed(sim, seed, format!("a move on {order} was asked and said {said}")))
 }
 
 fn script<T: MoveTable>(sim: &mut Sim<MachineFrom<T>>, held: &mut Held, seed: u64) -> Result<(), Failure> {

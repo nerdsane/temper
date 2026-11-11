@@ -159,6 +159,31 @@ impl Ready {
     }
 }
 
+/// How a whole request held for its node ends (S-CLUSTER-03, DST-FINDINGS 169).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// Its node is ready, so it goes on to be answered.
+    Goes,
+    /// Its node was not ready by the request's deadline, so it never runs, and its caller is told so.
+    NeverRuns,
+}
+
+/// When a request that comes at this time on a listener's clock must be whole by, and its node ready for it: the time a
+/// listener gives a whole request.
+#[must_use]
+pub fn deadline_from(now_ms: u64) -> u64 {
+    let Milliseconds(within) = REQUEST_READ_WITHIN.value();
+    now_ms.saturating_add(within)
+}
+
+/// A whole request waits for its node, on these turns, until that node is ready or the request's deadline comes, and
+/// then goes on or never runs: the rule of a request held for its node, which a node's listener keeps for each request it
+/// reads ([`take_connections`]) and the simulator keeps for each caller of a node it runs.
+pub async fn held_for_its_node(turns: &dyn Turns, ready: &Ready, until_ms: u64) -> Held {
+    turns.until_ready(ready, until_ms).await;
+    if ready.is_open() { Held::Goes } else { Held::NeverRuns }
+}
+
 /// What a whole request is answered with, once that answer is ready.
 pub type Answers<R> = Arc<dyn Fn(R) -> Pin<Box<dyn Future<Output = Vec<u8>> + Send>> + Send + Sync>;
 
@@ -172,15 +197,13 @@ async fn one_request<R>(
     answering: &Answers<R>,
     (ready, not_ready): (&Ready, &[u8]),
 ) {
-    let Milliseconds(read_within) = REQUEST_READ_WITHIN.value();
-    let read_until = turns.now_ms().saturating_add(read_within);
+    let read_until = deadline_from(turns.now_ms());
     let mut held = Vec::new();
     let answer = loop {
         match reading(&held) {
             Reading::More => {}
             Reading::Whole(request) => {
-                turns.until_ready(ready, read_until).await;
-                if !ready.is_open() {
+                if held_for_its_node(turns, ready, read_until).await == Held::NeverRuns {
                     let _sent = connection.send(not_ready, REQUEST_ANSWER_WITHIN.value()).await;
                     connection.finish_writing();
                     let _taken = connection.take_what_came();

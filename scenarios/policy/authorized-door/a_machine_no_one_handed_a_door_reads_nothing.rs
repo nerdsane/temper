@@ -9,7 +9,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::notes::{
-    NotesApp, PAST_ANY_LEASE_MS, Watching, caller, move_body, must_apply, name, says, stopped, under_faults,
+    NotesApp, PAST_ANY_LEASE_MS, Watching, Way, caller, move_body, must_apply, name, reply_to, says, stopped,
+    under_faults,
 };
 use crate::Ending;
 use temper_ir::kinds::principal::CallerKind::{self, AgentForPerson, Anonymous, App, Person, Platform};
@@ -141,11 +142,10 @@ fn holds_no_record(actor: &str, reply: &[u8]) -> Result<(), String> {
     }
 }
 
-/// The rule of the run, and what the last call came to.
+/// The rule of the run.
 #[derive(Debug)]
 struct Heard {
     rule: Watching,
-    ended: Option<Event>,
 }
 
 impl Scenario for Heard {
@@ -167,9 +167,6 @@ impl Scenario for Heard {
         {
             holds_no_record(actor, reply)?;
         }
-        if matches!(event, Event::Answered { .. } | Event::NotAnswered { .. }) {
-            self.ended = Some(event.clone());
-        }
         self.rule.heard(event, world)
     }
     fn in_node(&mut self, node: &NodeView<'_>) -> Result<(), String> {
@@ -177,6 +174,8 @@ impl Scenario for Heard {
     }
 }
 
+/// This ask, past the door as a node's shell sends it, from the node a script asks from, by the scenarios' one client
+/// ([`reply_to`]), and the reply its last try got.
 fn answered(
     sim: &mut Sim<Forgets>,
     heard: &mut Heard,
@@ -184,17 +183,8 @@ fn answered(
     actor: &str,
     body: &[u8],
 ) -> Result<Vec<u8>, Failure> {
-    heard.ended = None;
-    sim.send(ASKS_FROM, actor, body, heard)?;
-    sim.drive(heard, |_| true, |_| false)?;
-    if heard.ended.is_none() {
-        let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
-        sim.pass(PAST_ANY_LEASE_MS, &up, heard)?;
-    }
-    match heard.ended.take() {
-        Some(Event::Answered { reply, .. }) => Ok(reply),
-        other => Err(stopped(sim, seed, format!("{actor} was asked and ended in {other:?}"))),
-    }
+    reply_to(sim, heard, (Way::Shell, ASKS_FROM), actor, body)?
+        .map_err(|said| stopped(sim, seed, format!("{actor} was asked and said {said}")))
 }
 
 fn script(sim: &mut Sim<Forgets>, heard: &mut Heard, seed: u64) -> Result<(), Failure> {
@@ -250,7 +240,6 @@ pub fn run(seed: u64) -> Ending {
     FORGETS.store(false, Ordering::Relaxed);
     let mut heard = Heard {
         rule: Watching::with(says),
-        ended: None,
     };
     let mut sim = match Sim::<Forgets>::start(seed, under_faults(), &mut heard) {
         Ok(sim) => sim,

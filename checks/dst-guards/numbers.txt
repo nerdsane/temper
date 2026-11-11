@@ -893,7 +893,6 @@ scenarios/policy/authorized-door/a_commit_writes_what_the_door_let_through_there
 scenarios/policy/authorized-door/a_door_that_answers_for_another_write_moves_nothing.rs STEPS_UNDER_FAULTS 1_500 | base
 scenarios/policy/authorized-door/a_door_that_answers_for_another_write_moves_nothing.rs one_way.steps STEPS_UNDER_FAULTS | base
 scenarios/policy/authorized-door/a_guard_at_a_nodes_door_says_nothing_to_a_stranger.rs ASKS_FROM 1 | base
-scenarios/policy/authorized-door/a_guard_at_a_nodes_door_says_nothing_to_a_stranger.rs DOOR_ASKS 16 | base
 scenarios/policy/authorized-door/a_machine_no_one_handed_a_door_reads_nothing.rs ASKS_FROM 1 | base
 scenarios/policy/authorized-door/a_new_version_replaces_the_policy_whole.rs APP 1 | base
 scenarios/policy/authorized-door/a_new_version_replaces_the_policy_whole.rs A_SECOND_MS 1_000 | base
