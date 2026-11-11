@@ -1291,9 +1291,9 @@ impl<A: SimActor> NodeFacts for OnThisNode<'_, A> {
 /// How long a real node's `Node::ask` has the core go on with an ask, its goes again included: `temperd_runtime::node`'s
 /// `ASK_WITHIN_MS`, which that module keeps to itself. temperd is not v2's to change (decision 169), so a run holds its
 /// nodes' asks to these numbers as that module states them, and DST-FINDINGS 151 says where they come from.
-const ASK_WITHIN_MS: u64 = 60_000;
+pub const ASK_WITHIN_MS: u64 = 60_000;
 /// How long past that an ask's caller waits to hear so: that module's `HEAR_ITS_END_MS`.
-const ASK_HEAR_ITS_END_MS: u64 = 5_000;
+pub const ASK_HEAR_ITS_END_MS: u64 = 5_000;
 /// How long an ask a node makes, its own or a request's at its door, waits for its end before its asker hears that a
 /// handler may have run, as a real node's `Node::ask` waits on its channel, and every node of a run (S-WORK-07).
 pub const ASK_HEARD_WITHIN_MS: u64 = ASK_WITHIN_MS.saturating_add(ASK_HEAR_ITS_END_MS);
@@ -1712,33 +1712,12 @@ impl<M: MakesMachine> Sim<M> {
         Ok(())
     }
 
-    /// As [`Self::run_for`], as a caller outside the cluster lives through the seed's schedule while it waits for an
-    /// answer: every move the seed draws and every fault already under way runs as it would, ending when it ends, and no
-    /// new fault is drawn. What faults a run has is the scenario's to say, by what it runs under them.
-    pub fn run_waiting(&mut self, steps: usize, scenario: &mut impl Scenario) -> Result<(), Failure> {
-        for _ in 0..steps {
-            if scenario.done(&self.world()) {
-                return Ok(());
-            }
-            self.step_of_the_schedule(false, scenario)?;
-        }
-        Ok(())
-    }
-
     /// One transition of the seed's schedule, faults included.
     fn scheduled_step(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
-        self.step_of_the_schedule(true, scenario)
-    }
-
-    /// One transition of the seed's schedule, with a new fault drawn if `faults` says it may be.
-    fn step_of_the_schedule(&mut self, faults: bool, scenario: &mut impl Scenario) -> Result<(), Failure> {
         for step in self.due_later() {
             self.take(step, scenario)?;
         }
-        let step = match self
-            .sustained_step()
-            .or_else(|| faults.then(|| self.drawn_fault()).flatten())
-        {
+        let step = match self.sustained_step().or_else(|| self.drawn_fault()) {
             Some(step) => step,
             None => self.ordinary_step(scenario),
         };

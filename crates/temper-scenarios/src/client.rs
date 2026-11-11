@@ -2,23 +2,24 @@
 //!
 //! A world hands a request to [`ask`] and gets back what its caller heard. In between the client does only what a real
 //! client of a node may, and waits only as long as a node promises its caller. It sends to a node that takes work, the
-//! next one round after a try that failed, as a caller's balancer does. While none does, and while it waits for its
-//! answer, the seed's schedule runs as a caller outside the cluster lives through it (`Sim::run_waiting`: every move the
-//! seed draws, and the faults already under way, which end as they end; no new fault is drawn, since what faults a run
-//! has is its scenario's to say). So what a fault took is outlived as a real caller outlives it, and nothing is judged
-//! before any time has passed. It asks again only where production tells a caller that is safe:
+//! next one round after a try that failed, as a caller with several nodes does. While none does, and while it waits for
+//! its answer, the seed's schedule runs, one transition at a time and faults included, as it does for everything else
+//! (`Sim::run_for`): a real client waits under the same faults as the cluster. So what a fault took is outlived as a
+//! real caller outlives it, and nothing is judged before any time has passed. It asks again only where production tells
+//! a caller that is safe:
 //!
 //! - a read, after any failure, since a read changes nothing;
 //! - a write, after an answer that it never ran: a `503` with `"code":"unavailable"` and `"failed":"runtime"`, which is
 //!   [`CallEnded::NeverRan`];
 //! - a write under a key, after an answer that it may have run, or none at all, only with the same body and so the
-//!   same key, which S-COMMIT-03 answers with the first receipt. So the door's dedup is put to work here too, and every
-//!   commit's own checks still catch a move applied twice.
+//!   same key, which S-COMMIT-03 answers with the first receipt if the first try committed, and otherwise decides on
+//!   the log it finds. So the door's dedup is put to work here too.
 //!
 //! Every other answer goes back as it came. Its bound is a node's own promise to the caller of an ask, temperd's
-//! `Node::ask`: it goes on asking for [`ASK_WITHIN_MS`] of the run's clock from when it is asked, and hears how its last
-//! try ended within [`HEAR_ITS_END_MS`] more, or has heard nothing, which may have run. Between one try and the next it
-//! waits as a node's messaging waits between goes, its first delay doubling up to its longest. What it says came of a
+//! `Node::ask`, as temper-sim states it (`ASK_WITHIN_MS` and `ASK_HEAR_ITS_END_MS`, which checks/46-ask-limits-are-the-
+//! nodes holds to the runtime's): it goes on asking for 60 s of the run's clock from when it is asked, and hears how its
+//! last try ended within 5 s more, or has heard nothing, which may have run. Between one try and the next it waits as a
+//! node's messaging waits between goes, its first delay doubling up to its longest. What it says came of a
 //! write is its last try's end, or nothing; of a read, the last end it heard of any try. The request goes in by
 //! production's own path and no other: through the node's door, which `Sim::call` runs as a node runs it before its
 //! messaging, or, for a world that asks an actor past the door, by the node's own send, `Sim::send`.
@@ -30,19 +31,16 @@ use temper_kernel::control::ControlRequest;
 use temper_kernel::history::HistoryRequest;
 use temper_kernel::outcome::{CallEnded, ReadRequest};
 use temper_kernel::platform::PlatformRequest;
-use temper_sim::{Event, Failure, NodeView, Request, Scenario, Schedule, Sim, World};
+use temper_sim::{
+    ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeView, Request, Scenario, Schedule, Sim, World,
+};
 
-/// How long a node goes on asking for its caller, its goes again included, so a taken-over actor's lease can run out
-/// first: temperd's `Node::ask` (`vendor/temperd/crates/runtime/src/node.rs`, `ASK_WITHIN_MS`), the promise a node
-/// makes the caller of an ask. A client asks again for no longer than this from its first try.
-pub const ASK_WITHIN_MS: u64 = 60_000;
-/// How long past that the caller of an ask waits to hear how it ended (the same file's `HEAR_ITS_END_MS`). A client
-/// that has heard nothing by then has heard that its ask may have run.
-pub const HEAR_ITS_END_MS: u64 = 5_000;
-/// How long a node's messaging waits before it sends again what could not go (temperd's messaging `Config::default`,
-/// `first_delay_ms`, in `vendor/temperd/crates/messaging/src/lib.rs`): a client waits so long after its first try.
+/// How long a node's messaging waits before it sends again what could not go, a client waiting so long after its first
+/// try: temperd's messaging `Config::default`'s `first_delay_ms` (`vendor/temperd/crates/messaging/src/lib.rs`), which
+/// v2 does not change (decision 169), so it is stated again here and checks/46-client-waits-are-the-messagings holds
+/// the two the same.
 const FIRST_DELAY_MS: u64 = 100;
-/// The longest that wait grows to, doubling each time (the same `Config`'s `most_delay_ms`).
+/// The longest that wait grows to, doubling each time: the same `Config`'s `most_delay_ms`, held the same by that check.
 const MOST_DELAY_MS: u64 = 2_000;
 
 /// How a request goes in.
@@ -128,7 +126,7 @@ pub struct Asked {
 /// says how its last try ended. Everything that happens meanwhile is heard by `checks`, as it would have been.
 pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: Ask<'_>) -> Result<Asked, Failure> {
     let asking_until = sim.world().elapsed_ms().saturating_add(ASK_WITHIN_MS);
-    let heard_by = asking_until.saturating_add(HEAR_ITS_END_MS);
+    let heard_by = asking_until.saturating_add(ASK_HEAR_ITS_END_MS);
     let mut hearing = Hearing {
         checks,
         awaited: ask.body,
@@ -189,7 +187,7 @@ fn run_until<M: MakesMachine, S: Scenario>(
 ) -> Result<(), Failure> {
     while !done(&sim.world(), hearing) && sim.world().elapsed_ms() < until_ms {
         let before = sim.world().transition();
-        sim.run_waiting(1, hearing)?;
+        sim.run_for(1, hearing)?;
         if sim.world().transition() == before {
             break;
         }
