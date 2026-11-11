@@ -22,6 +22,7 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type, Value};
+use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{MachineFrom, MoveMachine, MoveReply, MoveRequest, MoveTable, Serving};
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::policy::MakesDoors;
@@ -219,12 +220,12 @@ fn an_app_of_one_note() -> App {
     }
 }
 
-/// A write of the note this actor holds. A note has no parent, so its id is the name of the actor it is in, and a
-/// move on any other note there is refused (S-COMMIT-04).
-fn a_move(actor: &str, number: u64) -> Vec<u8> {
+/// A write of the note with this id. A note has no parent, so its id names the actor it is in, as the door names it
+/// ([`the_notes_actor`]), and a move on any other note there is refused (S-COMMIT-04).
+fn a_move(id: &str, number: u64) -> Vec<u8> {
     let request = MoveRequest {
         action: name("Write"),
-        record: OpaqueId::new(actor.to_owned()),
+        record: OpaqueId::new(id.to_owned()),
         input: Vec::new(),
         principal: Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_owned()), None),
         key: format!("key-{number}"),
@@ -232,6 +233,12 @@ fn a_move(actor: &str, number: u64) -> Vec<u8> {
         platform_positions: Vec::new(),
     };
     request.to_bytes().unwrap_or_default()
+}
+
+/// The actor a note of this id is in: what the door names for its type and id, the one name a real request reaches it
+/// by (decision 135), so the kernel's machine there holds it.
+fn the_notes_actor(id: &str) -> String {
+    name_at_the_door(&name("Note"), id)
 }
 
 /// The keys under a prefix.
@@ -481,7 +488,9 @@ fn commit_of_the_reply(_: &[u8], reply: &[u8]) -> Option<String> {
 /// A seed's writes, with hyp's backend listening to the same run.
 struct GuestListening {
     requests: u64,
-    /// A request's body, for the actor it goes to and its number.
+    /// The actor a request for one of [`ACTORS`] goes to: that one, or, for a move, the actor the door names for its note.
+    to: fn(&str) -> String,
+    /// A request's body, for which of [`ACTORS`] it is for and its number.
     body: fn(&str, u64) -> Vec<u8>,
     doctor: Doctor,
     /// Says its own failure on every rollback it hears of.
@@ -518,6 +527,7 @@ impl GuestListening {
     fn new() -> Self {
         Self {
             requests: 0,
+            to: str::to_owned,
             body: |_, number| number.to_string().into_bytes(),
             doctor: as_it_was,
             says_at_a_rollback: false,
@@ -532,6 +542,7 @@ impl GuestListening {
     /// to the actor its id names and refuses a move on another's (S-COMMIT-04).
     fn with_moves() -> Self {
         Self {
+            to: the_notes_actor,
             body: a_move,
             own_write: commit_of_the_reply,
             ..Self::new()
@@ -572,10 +583,10 @@ impl GuestListening {
 impl Scenario for GuestListening {
     fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
         self.requests += 1;
-        let actor = ACTORS[rng.choose(ACTORS.len())];
+        let one = ACTORS[rng.choose(ACTORS.len())];
         Some(Request {
-            actor: actor.to_owned(),
-            body: (self.body)(actor, self.requests),
+            actor: (self.to)(one),
+            body: (self.body)(one, self.requests),
         })
     }
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {

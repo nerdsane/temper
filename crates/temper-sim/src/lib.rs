@@ -76,13 +76,14 @@ use temperd_dst::messaging::MessagingTuning;
 use temperd_dst::net::wake_sent;
 use temperd_dst::replay::parse_file_key;
 use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
-pub use temperd_dst::{IoId, Schedule, Step};
+pub use temperd_dst::{IoId, ReadFailed, Schedule, Step};
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind as AnswerKind;
 use temperd_messaging::{NeverRan, SendError};
 use temperd_ownership::store::Operation;
 use temperd_ownership::{APP_MARK, Effect, Now, Process, RequestId, Timing};
+pub use temperd_storage::failure::{Failure as StoreFailure, FailureKind as StoreFailureKind};
 use temperd_storage::node::Notice;
 pub use watch::{
     BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
@@ -865,6 +866,8 @@ impl Event {
 
 /// Committed rows under a prefix. `None` while a handler has the database open.
 pub type Rows = Result<Option<Vec<Row>>, String>;
+/// As [`Rows`], with the storage's own failure, whose kind says whether the disk refused the read.
+pub type RowsOrFailure = Result<Option<Vec<Row>>, ReadFailed>;
 
 /// What checks may read of a cluster, whichever actor it runs.
 trait Peek {
@@ -874,6 +877,7 @@ trait Peek {
     fn can_serve(&self, node: u64) -> bool;
     fn engine(&self, node: u64) -> Option<&Engine>;
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows;
+    fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure;
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String>;
     fn owner_epoch(&self, actor: &str) -> Option<u64>;
     fn elapsed_ms(&self) -> u64;
@@ -910,6 +914,9 @@ impl<A: SimActor> Peek for Cluster<A> {
     }
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows {
         self.committed_rows(node, &runtime_name(actor), prefix)
+    }
+    fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure {
+        self.committed_rows_or_failure(node, &runtime_name(actor), prefix)
     }
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String> {
         self.committed_timers(node, &runtime_name(actor))
@@ -1026,6 +1033,11 @@ impl NodeView<'_> {
     pub fn rows(&self, actor: &str, prefix: &[u8]) -> Rows {
         self.cluster.rows(self.id, actor, prefix)
     }
+    /// As [`Self::rows`], with the storage's own failure if the read fails: an observer can tell from its kind whether
+    /// the node's disk refused the read.
+    pub fn rows_or_failure(&self, actor: &str, prefix: &[u8]) -> RowsOrFailure {
+        self.cluster.rows_or_failure(self.id, actor, prefix)
+    }
     /// The timers committed here, by name. `None` while a handler has the database open.
     pub fn timers(&self, actor: &str) -> Result<Option<Vec<String>>, String> {
         self.cluster.timers(self.id, actor)
@@ -1104,9 +1116,16 @@ pub struct World<'a> {
     fired: &'a BTreeMap<FaultKind, u64>,
     fired_in_recovery: u64,
     disks_damaged: &'a BTreeSet<u64>,
+    reads_failing: &'a BTreeSet<u64>,
     seam: bool,
 }
 impl World<'_> {
+    /// A drawn `DiskReadsFail` has this node's disk fail its reads now, and its end is not taken yet: the run's own record
+    /// of that fault, as `disk_damaged` is of a changed disk.
+    #[must_use]
+    pub fn reads_failing(&self, node: u64) -> bool {
+        self.reads_failing.contains(&node)
+    }
     /// A fault has changed this node's own disk where it lay, since it was last lost with its disk.
     #[must_use]
     pub fn disk_damaged(&self, node: u64) -> bool {
@@ -1362,13 +1381,13 @@ impl<A: SimActor> NodeFacts for OnThisNode<'_, A> {
     }
 }
 
-/// How long a real node's `Node::ask` has the core go on with an ask, its goes again included: the runtime's own
-/// `temperd_runtime::node::ASK_WITHIN_MS`, public by v2's patch (decision 188), so a run holds its nodes' asks to the
+/// How long a real node's `Node::ask` has the core go on with an ask, its goes again included: the budget it sends with,
+/// `temperd_messaging::retry::ASK_WITHIN_MS`, public by v2's patch (decision 188), so a run holds its nodes' asks to the
 /// node's number and keeps no copy of it (DST-FINDINGS 151). A constant of temper-sim's that is that one, not a
 /// re-export, so what a scenario names is temper-sim's, as the determinism linter lets a scenario reach.
-pub const ASK_WITHIN_MS: u64 = temperd_runtime::node::ASK_WITHIN_MS;
-/// How long past that an ask's caller waits to hear so: the runtime's own `HEAR_ITS_END_MS`, as above.
-pub const ASK_HEAR_ITS_END_MS: u64 = temperd_runtime::node::HEAR_ITS_END_MS;
+pub const ASK_WITHIN_MS: u64 = temperd_messaging::retry::ASK_WITHIN_MS;
+/// How long past that an ask's caller waits to hear so: `temperd_messaging::retry::HEAR_ITS_END_MS`, as above.
+pub const ASK_HEAR_ITS_END_MS: u64 = temperd_messaging::retry::HEAR_ITS_END_MS;
 /// How long an ask a node makes, its own or a request's at its door, waits for its end before its asker hears that a
 /// handler may have run, as a real node's `Node::ask` waits on its channel, and every node of a run (S-WORK-07).
 pub const ASK_HEARD_WITHIN_MS: u64 = ASK_WITHIN_MS.saturating_add(ASK_HEAR_ITS_END_MS);
@@ -3054,6 +3073,7 @@ impl<M: MakesMachine> Sim<M> {
             fired: &self.fired,
             fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
             disks_damaged: &self.disks_damaged,
+            reads_failing: &self.reads_failing,
             seam: self.options.seam,
         }
     }
@@ -4583,10 +4603,19 @@ impl<M: MakesMachine> Sim<M> {
             asks.extend(grants.on_commit(&running).into_iter().map(|ask| (node, ask)));
         }
         // What a machine left wanting, asked something with none of its app's grants adopted, as a node's program asks at
-        // each turn of its pointers (DST-FINDINGS 161).
+        // each turn of its pointers (DST-FINDINGS 161): an app the node found as it ran among them, looked for among the
+        // actors it holds, each by the runtime's own name, as serve's program lists them.
         for (node, grants) in &self.grants {
             if self.cluster.booted(*node) && !self.cluster.paused(*node) {
-                asks.extend(grants.wanted().into_iter().map(|ask| (*node, ask)));
+                let facts = OnThisNode {
+                    cluster: &self.cluster,
+                    node: *node,
+                };
+                let held = || {
+                    let held = facts.held_under("");
+                    held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
+                };
+                asks.extend(grants.wanted(held).into_iter().map(|ask| (*node, ask)));
             }
         }
         for (node, ask) in asks {
@@ -4657,6 +4686,7 @@ impl<M: MakesMachine> Sim<M> {
             fired: &self.fired,
             fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
             disks_damaged: &self.disks_damaged,
+            reads_failing: &self.reads_failing,
             seam: self.options.seam,
         };
         // The library judges every event of every run, a damaged disk's included: it reads no rows from a node

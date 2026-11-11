@@ -107,9 +107,11 @@ WAIT_BODIES = {
     f"crates/temper-sim/src/conformance/mod.rs": {"drive_holding"},
 }
 # Under the suite every field of a run's Options a struct literal writes with a number is pinned, not only these three:
-# `work_between_faults`, `bucket_ceiling` or `scan_every` can thin a run's faults as surely as `rates` can.
+# `work_between_faults`, `bucket_ceiling` or `scan_every` can thin a run's faults as surely as `rates` can. The one field
+# that sets how often the world is looked at is not listed: checks/45-every-step-looked-at lets no file but its own three
+# name it at all, this one included, so a suite file that wrote it would break that check first.
 SUITE_FIELDS = DST_FIELDS | {"nodes", "stay_dead", "idle_ms", "log_limit_frames", "peer_waiting_limit", "cut_shapes",
-                             "scan_every", "steps_between_whole_looks", "bucket_ceiling", "work_between_faults"}
+                             "scan_every", "bucket_ceiling", "work_between_faults"}
 QUIET_CALLS = {"quiet": "quiet", "faults_end": "faults-end", "end_seeded_faults": "end-seeded-faults"}
 WAIT_CALLS = {"drive": "drive", "pass": "pass", "pass_where": "pass-where", "pass_at_the_stores_pace": "pass-at-pace"}
 # In the suite the kit's drive is a wait too (the old folders' calls of it are not counted, as on main).
@@ -803,7 +805,17 @@ def suite_rules(tree, counts):
         own = {name for name, _, _, _, _ in functions}
         words = SUITE_REFUSED_WORDS | (QUIET_REFUSED_WORDS if path == SUITE_QUIET else set())
         for i, (kind, t, _) in enumerate(toks):
-            if kind == "id" and t in words:
+            # `Step::Drop(..)` is the harness's step (a request that never reached the store), not the trait: only it
+            # passes, called, as no trait path is; and `Step` stays the harness's, since nothing in the suite may take the name.
+            harness_step = (t == "Drop" and i > 1 and toks[i - 1][1] == "::" and toks[i - 2][1] == "Step"
+                            and i + 1 < len(toks) and toks[i + 1][1] == "(")
+            if t == "Step" and kind == "id" and i > 0 and (toks[i - 1][1] in ("as", "mod", "struct", "enum", "trait", "type", "fn", "union", "const", "static")):
+                broken.append(f"{path} takes the name Step, which is the harness's, at token {i}")
+            # A raw identifier is the name it spells (`r#Drop` is `Drop`), and would pass every rule here that reads names:
+            # the suite writes none.
+            if kind == "id" and t.startswith("r#"):
+                broken.append(f"{path} writes the raw identifier {t}, which the suite may not, at token {i}")
+            if kind == "id" and t in words and not harness_step:
                 broken.append(f"{path} writes {t}, which the suite may not, at token {i}")
             # Inside an attribute, a file's second name: `#[path = ..]`, under cfg_attr or not.
             if t == "path" and kind == "id" and any(toks[k][1] == "#" and toks[k + 1][1] == "[" for k in range(max(0, i - 8), i)):

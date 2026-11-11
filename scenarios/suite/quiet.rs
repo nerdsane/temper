@@ -15,8 +15,10 @@
 //! A storm that asked nothing has nothing to hold here, and fails. A node that is up and wedged fails here, by what it
 //! did not do.
 //!
-//! Why a phase may have no faults (its rows in checks/dst-guards/fault-free.txt name S-VERIFY-03): what SPEC promises
-//! will come in the end is seen to come in bounded time only once the faults stop, as temperd's DST heals its cluster
+//! Why a phase may have no faults (its rows in checks/dst-guards/fault-free.txt name S-COMMIT-03 and S-CLUSTER-03):
+//! S-COMMIT-02 says a repeat under its key settles a remaining unknown (S-COMMIT-03: with its first receipt), and
+//! S-CLUSTER-03 that a held actor's start ends, ready or failed for a reason it states. That these come is seen only
+//! once the faults stop, within the bound this phase takes from temperd's DST, as temperd's DST heals its cluster
 //! first; and this runs only after a storm whose invariants ran, after every step, under its faults.
 use temper_kernel::commit::RefusedFor;
 use temper_kernel::outcome::{WriteOutcome, write_outcome};
