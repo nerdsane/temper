@@ -3,7 +3,6 @@
 use crate::{Ending, Entry};
 
 pub mod apps;
-mod inv_one_log;
 pub mod invariant;
 pub mod storm;
 

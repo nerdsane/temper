@@ -34,10 +34,11 @@ pub trait Invariant {
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken>;
 }
 
-/// Every invariant the suite holds a run to. Each invariant's file adds its one line here.
+/// Every invariant the suite holds a run to, beside the simulator's own assertion library, which judges every run on
+/// every step already. Each invariant's file adds its one line here.
 #[must_use]
 pub fn every() -> Vec<Box<dyn Invariant>> {
-    vec![Box::new(super::inv_one_log::OneOrderedLog)]
+    vec![]
 }
 
 /// One ask the one client made: what it asked, which node its first try went to, and how its last try ended (`None`:

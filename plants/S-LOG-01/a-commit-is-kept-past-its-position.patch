@@ -1,5 +1,5 @@
 check: a_storm_holds_every_invariant
-why: S-LOG-01: an actor's third commit is kept under the key of the position after its own, so its log has a gap where one ordered log has none. The suite's storm (scenarios/suite) holds each node's served log to its positions (inv_one_log).
+why: S-LOG-01: an actor's third commit is kept under the key of the position after its own, so its log has a gap where one ordered log has none. The simulator's assertion library's a_commit_is_all_or_nothing ("holds half a commit") catches it on a node's log, in the suite's storm (scenarios/suite), which runs that library on every step.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
 index aa2655b9b..41b274b2c 100644

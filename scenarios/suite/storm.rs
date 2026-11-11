@@ -12,10 +12,10 @@ use temper_kernel::served::ServedMachine;
 use temper_sim::{Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
 
 use super::apps::{self, Place};
-use temper_ir::kinds::principal::CallerKind;
 use super::invariant::{self, Heard, Invariant, Observed};
 use crate::Ending;
 use crate::client::{self, Ask, Asked, Asks, To, Way};
+use temper_ir::kinds::principal::CallerKind;
 
 /// How many nodes a seed's cluster has, each as likely: a storm draw.
 const NODES: [u64; 3] = [3, 4, 5];
@@ -224,7 +224,11 @@ impl Run {
     pub fn a_write(&mut self, actor: &str) -> Option<Request> {
         self.asked = self.asked.saturating_add(1);
         let key = format!("storm-{}", self.asked);
-        let (place, set, record) = self.written.iter().find(|(name, _)| name == actor).map(|(_, at)| at.clone())?;
+        let (place, set, record) = self
+            .written
+            .iter()
+            .find(|(name, _)| name == actor)
+            .map(|(_, at)| at.clone())?;
         let (action, input) = if set == COUNTER_SET {
             ("bump", vec![("amount".to_owned(), apps::int(1))])
         } else {
@@ -280,7 +284,12 @@ impl Run {
         };
         let principal = apps::caller(tenant, kind);
         let (app, set, action, input) = match self.draw.choose(5) {
-            0 => (COUNTER, COUNTER_SET, "start", vec![("from_count".to_owned(), apps::int(0))]),
+            0 => (
+                COUNTER,
+                COUNTER_SET,
+                "start",
+                vec![("from_count".to_owned(), apps::int(0))],
+            ),
             1 => (COUNTER, COUNTER_SET, "bump", vec![("amount".to_owned(), apps::int(1))]),
             2 => (COUNTER, COUNTER_SET, "stop", vec![]),
             3 => (RELAY, DESK_SET, "open_desk", vec![]),
@@ -289,17 +298,27 @@ impl Run {
                 let desk = format!("r{}", self.draw.choose(self.swarm.records.max(1)));
                 let desk = if self.draw.choose(ONE_IN) == 0 {
                     let other = self.one_of(self.swarm.tenants);
-                    Place { tenant: other, app: RELAY }.record(DESK_SET, &desk)
+                    Place {
+                        tenant: other,
+                        app: RELAY,
+                    }
+                    .record(DESK_SET, &desk)
                 } else {
                     desk
                 };
-                (RELAY, RUNNER_SET, "send_run", vec![("desk".to_owned(), apps::id(DESK_SET, &desk)?)])
+                (
+                    RELAY,
+                    RUNNER_SET,
+                    "send_run",
+                    vec![("desk".to_owned(), apps::id(DESK_SET, &desk)?)],
+                )
             }
         };
         let place = Place { tenant, app };
         let request = apps::a_move(place, (set, &record), (action, input), principal, &key).ok()?;
         if !self.written.iter().any(|(name, _)| *name == request.actor) {
-            self.written.push((request.actor.clone(), (place, set.to_owned(), record)));
+            self.written
+                .push((request.actor.clone(), (place, set.to_owned(), record)));
         }
         Some(request)
     }
