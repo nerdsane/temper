@@ -7,6 +7,7 @@ use temper_kernel::start::{Holding, NodeStarts, StoreSaid};
 use temper_kernel::status::{AppServed, Placed};
 use temper_kernel::{NodeRow, Row};
 use temperd_execution::core::View;
+use temperd_execution::facts::NodeReads;
 
 use crate::pointers::BoardApp;
 
@@ -24,6 +25,15 @@ pub fn placed(actor: String, view: &View, next_due_ms: Option<u64>) -> Placed {
         epoch: view.epoch(),
         next_due_ms,
     }
+}
+
+/// How this node holds each actor its runtime has a place for, as its runtime's views say. The runtime gives a node's
+/// program no earliest timer of an actor, so none is said (docs/NOT-WIRED.md).
+pub fn placed_on(node: &impl NodeReads) -> Vec<Placed> {
+    node.views()
+        .into_iter()
+        .map(|(actor, view)| placed(actor, &view, None))
+        .collect()
 }
 
 /// Each app this node's program serves, and what under: the pointer it adopted, as the reply that named it, which the

@@ -30,7 +30,7 @@ use temper_host::grants::{GrantsAsk, NodeGrants};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
 use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartWork, Starting};
-use temper_host::status::{placed, served_on_board, start_ended};
+use temper_host::status::{placed_on, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted, store_said};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
@@ -55,7 +55,6 @@ use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport};
 use temper_kernel::status::{AppServed, Durability, KernelCommit, NodeReport};
 use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact};
-use temperd_execution::facts::NodeReads;
 use temperd_runtime::node::{
     Asked, Confirmed, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, StartHeard, file_under, run_here,
 };
@@ -715,12 +714,7 @@ impl ShellsNode for Shell {
     }
     fn reports(&self) -> Option<Vec<NodeReport>> {
         let commit = self.kernel_commit.clone()?;
-        let placed = self
-            .node
-            .views()
-            .into_iter()
-            .map(|(actor, view)| placed(actor, &view, None))
-            .collect();
+        let placed = placed_on(&self.node);
         let actors = self.starts.lock().unwrap_or_else(PoisonError::into_inner).actor_reports(placed);
         // One node knows only itself: the node transport carries no status between nodes yet (docs/NOT-WIRED.md).
         Some(vec![NodeReport {
