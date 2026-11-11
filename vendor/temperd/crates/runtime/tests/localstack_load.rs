@@ -58,7 +58,7 @@ impl Canary {
         });
         let watching = canary.clone();
         spawn::thread("docker-stats".into(), move || {
-            let Some(name) = localstack_support::CONTAINER else {
+            let Some(name) = localstack_support::container_name() else {
                 return;
             };
             while !watching.stop.load(Ordering::SeqCst) {

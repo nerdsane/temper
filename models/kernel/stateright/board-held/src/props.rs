@@ -101,6 +101,33 @@ fn no_gap_while_a_deploy_waits_for_its_answer(m: &Board, s: &State) -> bool {
     (0..m.size.actors).all(|actor| !s.actors[actor as usize].snapshot || m.a_handler_can_start(s, actor))
 }
 
+/// Plant round 4, S-VERIFY-02 ("serves its old hash with no gap while admission runs"), the half `no_gap_while_a_deploy_waits_
+/// for_its_answer` doesn't read: while one of this life's proposals has an admission start with no end, read off the control
+/// log, a handler starts on any actor this life has its first snapshot of, once the node has a row and work is left to start.
+/// A lock from an admission's start to its end removes only orders of steps, not states, so no other property sees it.
+fn no_gap_while_an_admission_runs(m: &Board, s: &State) -> bool {
+    let entries: Vec<&Entry> = s.control.log.iter().chain(s.control.tail.iter()).collect();
+    let runs = entries.iter().any(|entry| match entry {
+        Entry::Propose { proposal, life, .. } if *life == s.node.life => {
+            !entries.iter().any(|other| matches!(other, Entry::End { proposal: p, .. } if p == proposal))
+        }
+        _ => false,
+    });
+    let work_left = s.moves < m.size.moves || s.reads < m.size.reads;
+    if !runs || s.node.row.is_none() || !work_left {
+        return true;
+    }
+    (0..m.size.actors).all(|actor| !s.actors[actor as usize].snapshot || m.a_handler_can_start(s, actor))
+}
+
+/// Plant round 4, S-LOG-02 ("the runtime has confirmed, after that write, that the holder still owns the actor") and section 0
+/// (a reply leaves only if "an ownership check begun after that" finds the holder still owns it): no control entry passes a
+/// reply check before its write has landed. `no_handler_decides_under_what_could_drop_out` reads the count of what passed, so a
+/// check that counts an entry still on its way passes it with that count; this reads the count against the log.
+fn a_reply_check_passes_only_what_has_landed(_: &Board, s: &State) -> bool {
+    s.control.checked as usize <= s.control.log.len()
+}
+
 /// S-LOG-02, and the drain of S-CLUSTER-01 and S-VERIFY-02: a move's reply says its write is durable, so it leaves only once
 /// that write has landed.
 fn no_move_replies_before_its_write_has_landed(_: &Board, s: &State) -> bool {
@@ -114,6 +141,39 @@ fn an_admission_ends_under_the_holder_that_began_it(_: &Board, s: &State) -> boo
         Entry::End { proposal, life, .. } => s.control.log.iter().any(|one| {
             matches!(one, Entry::Propose { proposal: p, life: began, .. } if p == proposal && began == life)
         }),
+        _ => true,
+    })
+}
+
+/// BH-R3-1, S-VERIFY-02 (a refused admission ends in a typed outcome), S-VERIFY-08 (a rejection is final for that proposal) and
+/// S-WORK-07 (a start has one end): each deploy in the control log follows its proposal's first end, and that end admitted it.
+/// `the_pointer_moves_only_to_an_admitted_bundle` asks only that some end before the deploy admitted it, so a proposal refused
+/// and then ended again as admitted passes that one, not this.
+fn a_deploy_follows_the_first_end_of_its_proposal(_: &Board, s: &State) -> bool {
+    s.control.log.iter().enumerate().all(|(i, entry)| match entry {
+        Entry::Deploy { bundle, .. } => {
+            let before = &s.control.log[..i];
+            let proposal = before.iter().find_map(|one| match one {
+                Entry::Propose { proposal, bundle: b, .. } if b == bundle => Some(*proposal),
+                _ => None,
+            });
+            let first_end = before.iter().find_map(|one| match one {
+                Entry::End { proposal: p, admitted, .. } if Some(*p) == proposal => Some(*admitted),
+                _ => None,
+            });
+            first_end == Some(true)
+        }
+        _ => true,
+    })
+}
+
+/// BH-R3-1, S-WORK-07: an admission's end is journaled once. No proposal has two ends in the control log, whatever they say.
+fn a_proposal_ends_once(_: &Board, s: &State) -> bool {
+    let ends = |proposal: u8| {
+        s.control.log.iter().filter(|entry| matches!(entry, Entry::End { proposal: p, .. } if *p == proposal)).count()
+    };
+    s.control.log.iter().all(|entry| match entry {
+        Entry::End { proposal, .. } => ends(*proposal) == 1,
         _ => true,
     })
 }
@@ -132,6 +192,10 @@ pub fn all() -> Vec<Property<Board>> {
         Property::always("an_admission_ends_under_the_holder_that_began_it", an_admission_ends_under_the_holder_that_began_it),
         Property::always("no_gap_while_a_deploy_waits_for_its_answer", no_gap_while_a_deploy_waits_for_its_answer),
         Property::always("no_move_replies_before_its_write_has_landed", no_move_replies_before_its_write_has_landed),
+        Property::always("a_deploy_follows_the_first_end_of_its_proposal", a_deploy_follows_the_first_end_of_its_proposal),
+        Property::always("a_proposal_ends_once", a_proposal_ends_once),
+        Property::always("no_gap_while_an_admission_runs", no_gap_while_an_admission_runs),
+        Property::always("a_reply_check_passes_only_what_has_landed", a_reply_check_passes_only_what_has_landed),
         Property::sometimes("a_move_commits_while_a_deploy_waits_for_its_answer", |_: &Board, s: &State| {
             let deployed = !Board::deployed_positions(s).is_empty();
             deployed && s.answered.is_empty() && s.actors.iter().any(|actor| !actor.log.is_empty())

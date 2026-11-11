@@ -83,8 +83,9 @@ PLANTS = [
           [(M, "        self.owners.contains(&who) && !self.erased.contains(&who)\n", "        self.owners.contains(&who)\n")],
           "guard weakened: the door lets an erased owner's pseudonym act as an owner (S-POLICY-09)"),
     Plant("a-lost-change-stays-in-the-doors-view", "check --size=default --set TAILS_LOST=1",
-          [(M, "    pub approver_asked: Vec<u8>,\n}", "    pub approver_asked: Vec<u8>,\n    pub phantom: Option<Entry>,\n}"),
-           (M, "            approver_asked: vec![],\n        }]", "            approver_asked: vec![],\n            phantom: None,\n        }]"),
+          # Re-anchored (models-round4) past plant round 3's F1 ghost, which now ends the state and its first value.
+          [(M, "    pub approver_was_sent: Vec<(u8, Asked)>,\n}", "    pub approver_was_sent: Vec<(u8, Asked)>,\n    pub phantom: Option<Entry>,\n}"),
+           (M, "            approver_was_sent: vec![],\n        }]", "            approver_was_sent: vec![],\n            phantom: None,\n        }]"),
            (M, "                next.tail = None;\n                next.tails_lost += 1;", "                next.phantom = s.tail;\n                next.tail = None;\n                next.tails_lost += 1;"),
            (M, "s.log.iter().chain(s.tail.iter()).copied().collect()", "s.log.iter().chain(s.phantom.iter()).chain(s.tail.iter()).copied().collect()")],
           "message dropped: a lost commit stays in the door's memory (S-POLICY-04's planted defect, L2-105)"),

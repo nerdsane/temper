@@ -9,13 +9,17 @@
 //! as they were stored, the log is what it was, row for row, and no label has appeared. Then a `Ship` of the shipped
 //! order is refused for its status and writes nothing, since a move is decided on the fold too: a fold that said the
 //! order's status again from the second bundle would read it `Planned`, take the `Ship` and make a second label, where
-//! a read of the log's end need not show it.
-use super::shipping::{both_bundles, name_of};
-use super::truth::{Caller, Hears, Run, note, number_of, read, read_of, scripted, status_is, until_it_fires, write};
+//! a read of the log's end need not show it. The run then goes on under the seed's faults, on the same two orders, with
+//! what a later restore holds kept to what was read here.
+use super::shipping::name_of;
+use super::truth::{
+    Hears, Run, Truth, note, number_of, read, read_of, script_then_faults_on_both_bundles, status_is, until_it_fires,
+    write,
+};
 use crate::Ending;
 use temper_kernel::commit::{CommitRecord, RefusedFor};
 use temper_kernel::outcome::WriteOutcome;
-use temper_sim::{Failure, Options, Step};
+use temper_sim::{Failure, Step};
 
 const ORDER: &str = "shipped";
 const CLOSED: &str = "closed";
@@ -30,7 +34,7 @@ fn labels_in(log: &[CommitRecord]) -> Vec<String> {
 
 /// Both records read as their commits stored them, under whichever bundle serves them on this node.
 fn reads_as_stored(
-    run: &mut Run<Caller>,
+    run: &mut Run<Truth>,
     node: u64,
     shipped_at: u64,
     closed_log: &[CommitRecord],
@@ -98,7 +102,7 @@ fn ship_is_refused<S: Hears>(run: &mut Run<S>, node: u64, value: i128) -> Result
     Ok(())
 }
 
-fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
+fn script(run: &mut Run<Truth>) -> Result<(), Failure> {
     run.committed(1, ORDER, &write("Open", ORDER, 1))?;
     run.committed(1, ORDER, &note(ORDER, 2, "stored"))?;
     let shipped = run.committed(1, ORDER, &write("Ship", ORDER, 3))?;
@@ -143,10 +147,5 @@ fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    let options = Options {
-        bundle: Some(both_bundles()),
-        faults: vec![],
-        ..Options::default()
-    };
-    scripted(seed, options, Caller::default(), script)
+    script_then_faults_on_both_bundles(seed, script)
 }

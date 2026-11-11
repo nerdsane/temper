@@ -1,0 +1,15 @@
+# Plant round 4 on board-held
+
+10 November 2026 (models-round4). An independent round after plant round 3's misses were closed: a fresh agent, given only this model's property list and the SPEC rows it covers, never its code, wrote seven defects (`kind` from its own list: dropped-guard, wrong-rule, off-by-one, reorder, stale-read, wrong-identity, missing-step, liveness). A second fresh agent turned each into an exact edit of this model, keeping to the description, or marked it not expressible with what this model lacks (`plants-round-4.py`, `NOT_EXPRESSIBLE`). `../plant-round-4/plants.py` ran them on workspace-temper-v2-10 through `run/ws-run`, one search thread each, each failing property searched again for its shortest run. A number after a property is that run's length. Run 1 is the model as plant round 3 left it (`work/models-round4` 6788bf942); run 2 is the model with round 4's properties in (8abca00d7).
+
+| Plant | SPEC | Kind | Run 1 | Run 2 |
+|---|---|---|---|---|
+| `a-node-back-from-a-lost-lease-serves-under-its-old-row` | S-EVOLVE-03, S-CLUSTER-02 | missing-step | `no_move_lands_under_old_rules_after_the_answer` (31), `a_read_after_the_answer_is_under_the_new_rules` (32) and `the_row_catches_up_with_no_one_asking`, at `restart` and RESTARTS=2 (the model has no lease lapse, so a new life is the case) | the same |
+| `the-reply-check-is-begun-before-the-write-lands` | S-LOG-02, section 0 | stale-read | **not caught** at all five sizes (8,327; 420; 731; 26,766; 1,081,625 states, with witnesses lost at `restart`) | `a_reply_check_passes_only_what_has_landed` (4) at all five |
+| `moves-wait-while-an-admission-runs` | S-VERIFY-02, S-EVOLVE-03 | wrong-rule | caught only at `two-asks`, by `no_gap_while_a_deploy_waits_for_its_answer` (15); **not caught** at `default`, `restart`, RESTARTS=2, with the control's counts | `no_gap_while_an_admission_runs` (9) at all four |
+| `a-message-runs-before-its-receiver-takes-up-the-senders-position` | S-VERIFY-02, S-EVOLVE-10 | reorder | not expressible: no messages between the app's actors, and one node's one row | |
+| `the-count-takes-a-replaced-holders-acknowledgement` | S-CLUSTER-01 | wrong-identity | not expressible: one node, no takeover, epochs or acknowledgements (the barrier models hold S-CLUSTER-01 across nodes, `docs/MODELS.md`) | |
+| `a-read-reply-leaves-before-what-it-read-has-landed` | S-LOG-02, section 0 | dropped-guard | not expressible: a read here reads only the row, so there is no write it read to wait on | |
+| `a-move-takes-its-bundle-and-its-position-at-different-times` | S-EVOLVE-10 | other | not expressible: a handler reads the row, decides and commits in one step | |
+
+Catch rate: run 1, 2 of the 3 written (one only at one size); run 2, 3 of 3 at every size each runs at. The reply check's plant counted an entry still on its way as checked, and `no_handler_decides_under_what_could_drop_out` reads that same count, so it was fooled with it; the new property reads the count against the log. The admission lock removed only orders of steps, not states, which is why it showed only where a deploy also waited.

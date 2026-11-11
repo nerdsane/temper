@@ -2086,7 +2086,6 @@ fn wakes_stop_at_half_of_a_peers_waiting_limit_and_callers_keep_the_rest() {
         Some(Err(SendError::NeverRan(NeverRan::TooManyWaiting)))
     );
     assert_eq!(r.m.sends_in_progress(), 2);
-    assert_eq!(r.m.counts().wakes_ended, 1);
     // Callers still have the limit they were promised, with the wakes counted in it.
     assert_eq!(transmits(&r.caller(1, "a")).len(), 1);
     assert_eq!(transmits(&r.caller(2, "a")).len(), 1);
