@@ -28,9 +28,11 @@
 //! - A tenant's platform log.
 //!
 //! A commit under a bundle no table here holds breaks it, so an app or a version added to the storm comes with its
-//! table. Some looks see nothing of a log: a read that fails, whatever failed, and a log on a disk a fault changed where
-//! it lay. Such a log is kept and read again at every later look. One still unread at the run's end, after the quiet
-//! phase, breaks it (`at_the_end`).
+//! table. A log whose read fails, whatever failed, is kept and read again on its node at every later look. Where a node's
+//! log of an actor shows nothing a look can judge, its actor waits for a look that reads its log on some node: a log on
+//! a disk a fault changed where it lay, or one that went from its node before a look read it. A log still unread, or an
+//! actor still waiting, at the run's end, after the quiet phase, breaks it (`at_the_end`). An answer to a move that is
+//! no move's reply says nothing a table names, and is passed over.
 //!
 //! It names no SPEC promise in `covers` until its plants are filed (run/unit-notes/new-dst-design.md):
 //! - plants/S-AUTH-04's the-door-is-asked-as-a-person-whoever-calls, which needs a fixture that permits some kind of
@@ -329,8 +331,13 @@ struct Kept {
     /// What each node's log of each actor has been judged at, by position: a position a node filled again with another
     /// commit is judged again.
     judged: BTreeMap<(u64, String), BTreeMap<u64, CommitRecord>>,
-    /// Each node's log of an actor that a look could not read, with why: read again at every later look until it reads.
+    /// Each node's log of an actor whose read failed, with why: read again on that node at every later look until it
+    /// reads.
     unread: BTreeMap<(u64, String), String>,
+    /// Each actor a look saw on a node whose log of it shows nothing a look can judge, with why: a disk a fault changed
+    /// where it lay, or a log that went from its node before any look read it. A later look that reads its log on some
+    /// node judges what that node serves of it, and so the actor.
+    waiting: BTreeMap<String, String>,
     /// How many of the client's finished asks have been judged.
     looked: usize,
 }
@@ -358,11 +365,18 @@ impl Invariant for PolicyHolds {
             .kept
             .lock()
             .map_err(|_| self.broken("a check before this one panicked".to_owned()))?;
-        match kept.unread.iter().next() {
-            Some(((node, actor), why)) => Err(self.broken(format!(
+        if let Some(((node, actor), why)) = kept.unread.iter().next() {
+            return Err(self.broken(format!(
                 "{actor} on node {node}: its log never read again before the run's end, so what it holds was never \
                  held to its bundle's table: {why} ({} log(s) unread in all)",
                 kept.unread.len()
+            )));
+        }
+        match kept.waiting.iter().next() {
+            Some((actor, why)) => Err(self.broken(format!(
+                "{actor}: no node's log of it read before the run's end, so what it holds was never held to its \
+                 bundle's table: {why} ({} actor(s) waiting in all)",
+                kept.waiting.len()
             ))),
             None => Ok(()),
         }
@@ -391,6 +405,7 @@ impl PolicyHolds {
             bundles,
             judged,
             unread,
+            waiting,
             looked,
         } = &mut *kept;
         let bundles = bundles.as_deref().unwrap_or_default();
@@ -398,21 +413,29 @@ impl PolicyHolds {
         for node in seen.nodes() {
             to_read.extend(seen.held(node).into_iter().map(|actor| (node, actor)));
         }
+        // Each actor whose log a node served this look.
+        let mut read_now: BTreeSet<String> = BTreeSet::new();
         for (node, actor) in to_read {
             if !is_an_app_actor(&actor) {
                 unread.remove(&(node, actor));
                 continue;
             }
+            // A disk a fault changed where it lay shows nothing of what a commit left, now or later: its actor waits for
+            // a look that reads it on another node.
             if seen.disk_damaged(node) {
+                unread.remove(&(node, actor.clone()));
                 let why = format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing");
-                unread.insert((node, actor), why);
+                waiting.entry(actor).or_insert(why);
                 continue;
             }
             // A read that fails, whatever failed, is no look at that log: it waits for a look that reads it.
             let log = match seen.served_log(node, &actor) {
                 Ok(Some(log)) => log,
                 Ok(None) => {
-                    unread.remove(&(node, actor));
+                    if let Some(why) = unread.remove(&(node, actor.clone())) {
+                        let gone = format!("its log on node {node} went from there before a look read it ({why})");
+                        waiting.entry(actor).or_insert(gone);
+                    }
                     continue;
                 }
                 Err(why) => {
@@ -421,6 +444,7 @@ impl PolicyHolds {
                 }
             };
             unread.remove(&(node, actor.clone()));
+            read_now.insert(actor.clone());
             let at = judged.entry((node, actor.clone())).or_default();
             for (_, commit) in log {
                 if at.get(&commit.position) == Some(&commit) {
@@ -430,6 +454,7 @@ impl PolicyHolds {
                 at.insert(commit.position, commit);
             }
         }
+        waiting.retain(|actor, _| !read_now.contains(actor));
         let heard = seen.heard();
         for one in heard.get(*looked..).unwrap_or_default() {
             judge_heard(seen, bundles, one)?;
