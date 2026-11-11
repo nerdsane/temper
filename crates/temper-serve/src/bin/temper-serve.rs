@@ -370,7 +370,7 @@ impl<T> std::fmt::Debug for Shared<T> {
     }
 }
 
-impl<T: Default + Send + 'static> Kept<T> for Shared<T> {
+impl<T: Clone + Default + Send + 'static> Kept<T> for Shared<T> {
     fn change<R>(&self, change: impl FnOnce(&mut T) -> R) -> R {
         self.0.change(|held| change(held.get_or_insert_with(T::default)))
     }

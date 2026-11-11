@@ -113,6 +113,13 @@ impl<P: Kept<Place>> Following<P> {
     }
 }
 
+/// A clone is the same app's following for another thread: the same place, with its own time to ask.
+impl<P: Kept<Place>> Clone for Following<P> {
+    fn clone(&self) -> Self {
+        self.again()
+    }
+}
+
 /// One ask a life is to send to an app's control actor: that actor's name, as the runtime holds it, and what to ask it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GrantsAsk {
