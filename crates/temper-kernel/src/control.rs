@@ -1555,7 +1555,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         if !may_ask {
             return refused(ControlRefusal::Caller);
         }
-        let what = vec![(String::from(WHAT), Value::Text(change.name().as_str().into()))];
+        let what = alloc::vec![(String::from(WHAT), Value::Text(change.name().as_str().into()))];
         let request = Self::asked(name(CHANGE)?, what, principal, key)?;
         if let Some(known) = self.known_key(&request)? {
             return Ok(known);
