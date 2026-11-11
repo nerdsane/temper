@@ -2,11 +2,13 @@
 # State timeouts, schedules and cron are one timer kind, which only a move's commit can arm, cancel or replace,
 # through the seam's set and cancel in that same transaction. From the compiler: nothing in the step, the machine
 # or the host sets or cancels a seam timer, or sleeps or starts a thread, but the lines that follow a commit's own
-# follow-ons and the host's one mapping of the seam; and the IR's timer has its two forms and the step's plan its
+# follow-ons and the host's one mapping of the seam; and the IR's timer has its three forms (a wait, a cron, and a wait
+# while its record is in a status, which the step arms and cancels, decision 191 (p) item 4) and the step's plan its
 # one, so there is no second kind to arm. From the real machine on a real app, through the seam: each commit holds
 # the timers it arms as absolute times, with who armed them, its position and what the fire takes, and the seam
 # hears exactly those, by declared name, in that run; moving the declarations about changes nothing; no status
-# arms on entry, so a move back to the same status leaves the timer alone; a child's timer is in the commit that
+# arms on entry but one a timer is declared on (checks/49-status-timers), so a move back to the same status leaves
+# this app's timers alone; a child's timer is in the commit that
 # makes it; a refused move touches nothing; a machine keeps nothing of a timer between runs, so a new one does
 # exactly what an old one would; and a delivery of a name no commit armed is no fire. The machine's own wake-up behind
 # pending work is set in the commit that leaves the work, by no name a declaration can have, and gone once the work has

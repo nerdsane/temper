@@ -13,8 +13,15 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use temper_check::loader::{BundleFile, generate_marked_part, load};
-use temper_check::loader_checks::Ceilings;
+use temper_check::loader_checks::{Ceilings, LoaderRefusal, Problem, check_app};
 use temper_ir::kinds::App;
+use temper_ir::kinds::action::FollowOn;
+use temper_ir::kinds::converter::Converter;
+use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::record::{Field, Record};
+use temper_ir::kinds::timer::{Timer, TimerWhen};
+use temper_ir::schema::{InputKey, InputSource};
+use temper_ir::values::Type;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
@@ -321,7 +328,10 @@ fn check(broken: &mut Vec<String>) -> Result<(), Stopped> {
     match &armed {
         Some(set) => {
             let lapsed = stays.deliver(set, 0)?;
-            if !fired(&lapsed) {
+            if fired(&lapsed) {
+                // The fire takes its record out of Waiting, so its own commit holds the cancel, as any move out does.
+                cancels_on_leaving("the timer's fire", &lapsed, broken);
+            } else {
                 broken.push(format!("the timer's fire after {WAIT_MS} ms in Waiting left {:?}", lapsed.commits));
             }
             let again = stays.deliver(set, 5_000)?;
@@ -347,14 +357,127 @@ fn check(broken: &mut Vec<String>) -> Result<(), Stopped> {
     let reopened = leaves.ask("reopen")?;
     match arms_on_entry("reopen", &reopened, "w2", broken) {
         Some(set) => {
+            // The setting of the first time in Waiting is no arming of the second, however late it comes.
+            if let Some(first) = &first
+                && fired(&leaves.deliver(first, 2 * WAIT_MS)?)
+            {
+                broken.push("a reopened wait lapsed on the setting of its first time in Waiting".to_string());
+            }
             if !fired(&leaves.deliver(&set, 0)?) {
                 broken.push("a reopened wait did not lapse once it had waited again".to_string());
             }
         }
         None => broken.push("a reopened wait had no arming to deliver".to_string()),
     }
+
+    // A move between two statuses the timer is not on touches it not at all.
+    let mut moves_on = Actor::of(&app, "w3");
+    moves_on.ask("open")?;
+    cancels_on_leaving("a settle", &moves_on.ask("settle")?, broken);
+    leaves_it_alone("a close from Settled", &moves_on.ask("close")?, broken);
     refused_forms(broken);
+    refused_ir(&app, broken);
     Ok(())
+}
+
+/// The fixture's timer on Waiting, to change.
+fn the_timer(app: &mut App) -> Option<&mut Timer> {
+    app.timers.iter_mut().find(|timer| timer.name.as_str() == TIMER)
+}
+
+/// What the one loader's checks refuse of a timer on a status in the IR, whatever skin wrote it, each for its own reason
+/// (S-WORK-01): one on a child's status, on a status its record lacks, firing another type's move or one that needs a
+/// caller's input, a follow-on that arms it, and a converter that writes its record's status.
+fn refused_ir(app: &App, broken: &mut Vec<String>) {
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    if let Err(why) = check_app(app, &ceilings) {
+        broken.push(format!("the loaded fixture is refused as IR: {why:?}"));
+        return;
+    }
+    let Ok(wait) = name("Wait") else {
+        return;
+    };
+    let line = |app: &mut App| -> Result<(), Stopped> {
+        let status = app.record(&wait).and_then(|record| record.field(&record.status)).cloned();
+        let Some(status) = status else {
+            return Err(Stopped("the fixture's Wait has no status".to_string()));
+        };
+        app.records.push(Record {
+            name: name("Line")?,
+            fields: vec![Field { name: name("status")?, ..status }],
+            status: name("status")?,
+            superstates: Vec::new(),
+            alternate_ids: Vec::new(),
+            parent: Some(wait.clone()),
+            status_sentences: BTreeMap::new().into(),
+        });
+        Ok(())
+    };
+    let mut cases: Vec<(&str, Problem, App)> = Vec::new();
+    let mut on_a_child = app.clone();
+    if line(&mut on_a_child).is_ok()
+        && let Some(timer) = the_timer(&mut on_a_child)
+        && let Ok(child) = name("Line")
+    {
+        timer.record = child.clone();
+        cases.push(("a timer on a child's status", Problem::StatusTimerOnAChild(child), on_a_child));
+    }
+    let mut nowhere = app.clone();
+    if let (Some(timer), Ok(status)) = (the_timer(&mut nowhere), name("Nowhere")) {
+        timer.when = TimerWhen::WhileIn {
+            status: status.clone(),
+            after: match &timer.when {
+                TimerWhen::WhileIn { after, .. } | TimerWhen::Wait { after } => after.clone(),
+                TimerWhen::Cron { .. } => Expr::Literal(Value::Bool(false)),
+            },
+        };
+        cases.push(("a timer on a status its record lacks", Problem::Undeclared(status), nowhere));
+    }
+    let mut asks_input = app.clone();
+    if let (Some(fire), Ok(key)) = (asks_input.actions.iter_mut().find(|one| one.name.as_str() == FIRES), name("why")) {
+        fire.input.keys.push(InputKey {
+            name: key.clone(),
+            ty: Type::Text,
+            source: InputSource::Caller,
+        });
+        cases.push(("a timer on a status whose move needs a caller's input", Problem::FollowOnLeavesKeyOut(key), asks_input));
+    }
+    let mut armed = app.clone();
+    if let (Some(poke), Ok(timer)) = (armed.actions.iter_mut().find(|one| one.name.as_str() == "poke"), name(TIMER)) {
+        poke.follow_ons.push(FollowOn::ArmTimer {
+            timer: timer.clone(),
+            input: BTreeMap::new().into(),
+        });
+        cases.push(("a poke that arms the timer itself", Problem::ArmsATimerOnAStatus(timer), armed));
+    }
+    let mut converted = app.clone();
+    if let (Ok(status), Ok(wait_status)) = (name("status"), name("Waiting")) {
+        converted.converters.push(Converter {
+            record: wait.clone(),
+            from_version: vec![0xab],
+            fields: BTreeMap::from([(
+                status.clone(),
+                Expr::Variant {
+                    name: wait_status.clone(),
+                    payload: None,
+                },
+            )])
+            .into(),
+        });
+        cases.push(("a converter that writes a timed record's status", Problem::ConvertsATimedStatus(status), converted));
+    }
+    if cases.len() != 5 {
+        broken.push(format!("only {} of the five IR cases could be made from the fixture", cases.len()));
+    }
+    for (said, problem, app) in cases {
+        match check_app(&app, &ceilings) {
+            Err(LoaderRefusal { problem: found, .. }) if found == problem => {}
+            Err(other) => broken.push(format!("{said} was refused as {other:?}, not {problem:?}")),
+            Ok(()) => broken.push(format!("{said} was admitted")),
+        }
+    }
 }
 
 /// The forms the loader refuses: a follow-on that arms or cancels a timer on a status, which only the step does, and a
