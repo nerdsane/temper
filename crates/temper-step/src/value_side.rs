@@ -63,6 +63,9 @@ pub enum StepError {
     NoPayload(Name),
     /// The move's principal acts for no person.
     NoPerson,
+    /// No message caused this move, so no record sent it (decision 191 (j)). The loader lets only a move a message caused
+    /// read its sender.
+    NoSender,
     /// A format's template and its values don't fit each other.
     FormatArguments,
     /// A parent's id and a part make no child's id: the part is empty or holds a `.`, or the whole is no id.
@@ -96,6 +99,8 @@ pub enum Asked<T> {
     Now,
     Principal,
     ActingFor,
+    /// The record whose message this move takes, which the kernel hands it (decision 191 (j)).
+    Sender,
     CausedBy(Cause),
     CallerIs(CallerKind),
     AgentKindIs(Name),
@@ -262,6 +267,9 @@ pub trait ValueSide: Sized {
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Principal, made), @*/;
     fn acting_for(&mut self) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::ActingFor, made), @*/;
+    /// The record whose message this move takes, as an id of its type, which the kernel hands a move a message caused.
+    fn sender(&mut self) -> Step<Self::Term> /*@ named made @*/
+    /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Sender, made), @*/;
     fn caused_by(&mut self, cause: Cause) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::CausedBy(cause), made), @*/;
     fn caller_is(&mut self, kind: CallerKind) -> Step<Self::Term> /*@ named made @*/

@@ -3,8 +3,8 @@
 //! It starts as `temper-serve --node <number> --listen <address> --bucket-endpoint <url> --bucket <name>
 //! --bucket-keys <file> --data <directory> --root-key <file> --platform-issuer <file> --messaging <address>
 //! --node-authority <file> --node-certificate <file> --node-key <file>`, with `--stores <directory>`,
-//! `--vault-store <url>`, `--egress-authorities <file>` and any number of `--app <app's key prefix> <bundle's hash>
-//! <verdicts directory>` if told.
+//! `--vault-store <url>`, `--egress-authorities <file>`, any number of `--api-name <host>` and any number of
+//! `--app <app's key prefix> <bundle's hash> <verdicts directory>` if told.
 //!
 //! It decides nothing: [`temper_api`] says what a request asks, the node's actors say what comes of it, and a verdict
 //! only admission wrote says what this node loads and holds it (C-15), as the IR's canonical bytes, so nothing here reads
@@ -22,7 +22,7 @@ use temper_api::http::{Framing, frame, framed};
 use temper_api::shell::{self, AskEnded, ShellsNode};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles};
 use temper_egress::authorities::Authorities;
-use temper_egress::client::Client;
+use temper_egress::client::{Client, host_alone};
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
@@ -156,8 +156,20 @@ struct Settings {
     /// The one file of authorities, as PEM, whose certificates this node takes from an https address it calls. A node
     /// told of none reaches no https address (decision 143, item 12).
     egress_authorities: Option<String>,
+    /// The names this cluster's own API answers under, as the operator names them, each a host as the client's one parse
+    /// reads it. The door refuses an app's call to any of them on every hop (S-DOOR-07): reading or changing another app
+    /// is a message to it (S-WORK-06).
+    api_names: Vec<String>,
     apps: Vec<NamedApp>,
     overdue_fires: Vec<StatedFires>,
+}
+
+/// One name this cluster's API answers under, as the door compares it: a host as the client's one parse reads it, and
+/// nothing more, so a scheme, port or path given with it is refused here rather than never matching a call.
+fn api_name_of(name: &str) -> Result<String, WillNotServe> {
+    host_alone(name).ok_or(WillNotServe::Usage(
+        "--api-name takes a host's name or address alone, with no scheme, port or path",
+    ))
 }
 
 fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
@@ -181,6 +193,9 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "--stores" => settings.stores = Some(next("--stores takes a directory")?),
             "--vault-store" => settings.vault_store = Some(next("--vault-store takes a URL")?),
             "--egress-authorities" => settings.egress_authorities = Some(next("--egress-authorities takes a file")?),
+            "--api-name" => settings
+                .api_names
+                .push(api_name_of(&next("--api-name takes a host's name")?)?),
             "--app" => settings.apps.push(NamedApp {
                 prefix: next("--app takes the app's key prefix")?,
                 bundle: next("--app takes a bundle's hash")?,
@@ -212,7 +227,7 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
     ];
     if told.iter().any(|setting| setting.is_empty()) {
         return Err(WillNotServe::Usage(
-            "every flag but --app, --stores, --vault-store, --egress-authorities and --overdue-fires is needed",
+            "every flag but --app, --stores, --vault-store, --egress-authorities, --api-name and --overdue-fires is needed",
         ));
     }
     let names_an_app = |stated: &StatedFires| settings.apps.iter().any(|app| app.prefix == stated.prefix);
@@ -731,6 +746,8 @@ struct OutsideBegins {
     clock: DeadlineClock,
     jitter: KeyBytes,
     trusted: Authorities,
+    /// This cluster's own API names, which the door refuses (S-DOOR-07).
+    api_names: Vec<String>,
     /// What it follows of each app's grants from then on: those it was started with, and those it finds as it runs.
     grants: NodeGrants,
 }
@@ -815,10 +832,11 @@ impl ProgramSeam for ServeSeam {
             clock,
             jitter,
             trusted,
+            api_names,
             grants,
         } = begins;
         let hear_grants = hear_grants(&self.0, grants);
-        outside::start(&self.0, (apps, finding), clock, (jitter, &trusted), hear_grants)
+        outside::start(&self.0, (apps, finding), clock, (jitter, &trusted, &api_names), hear_grants)
     }
 }
 
@@ -932,6 +950,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         clock: host.deadline_clock(),
         jitter,
         trusted,
+        api_names: settings.api_names,
         grants,
     };
     let config = OperatorConfig {
@@ -1014,6 +1033,9 @@ mod outside {
         door: EgressDoor,
         /// The authorities this node's https calls trust, as its operator named them.
         trusted: Authorities,
+        /// The names this cluster's own API answers under, as its operator named them, which the door refuses on every
+        /// hop (S-DOOR-07).
+        api_names: Vec<String>,
         modules: ModulesHere,
         /// What makes each draw of jitter its own: a digest of the root key's file and this boot.
         seed: KeyBytes,
@@ -1023,11 +1045,18 @@ mod outside {
     impl OnThisHost {
         /// It takes its authorities whole and copies nothing, so `clone` calls this and this never calls back: a copy is the
         /// caller's to make.
-        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (seed, trusted): (KeyBytes, Authorities)) -> Self {
+        fn of(
+            node: ThisNode,
+            doors: &[Door],
+            modules: ModulesHere,
+            (seed, trusted, api_names): (KeyBytes, Authorities, Vec<String>),
+        ) -> Self {
+            let refused: Vec<&str> = api_names.iter().map(String::as_str).collect();
             Self {
                 node,
-                door: EgressDoor::new(Client::on_this_host(&trusted), doors, &[]),
+                door: EgressDoor::new(Client::on_this_host(&trusted), doors, &refused),
                 trusted,
+                api_names,
                 doors: doors.to_vec(),
                 modules,
                 seed,
@@ -1036,8 +1065,8 @@ mod outside {
         }
 
         /// The seam an app this node finds in its store as it runs is loaded from: no doors, and no modules yet.
-        fn finding(node: ThisNode, modules: ModulesHere, (seed, trusted): (KeyBytes, Authorities)) -> Self {
-            Self::of(node, &[], modules, (seed, trusted))
+        fn finding(node: ThisNode, modules: ModulesHere, made: (KeyBytes, Authorities, Vec<String>)) -> Self {
+            Self::of(node, &[], modules, made)
         }
 
         fn drawn(&self) -> KeyBytes {
@@ -1053,7 +1082,7 @@ mod outside {
                 self.node.clone(),
                 &self.doors,
                 self.modules.clone(),
-                (self.drawn(), self.trusted.clone()),
+                (self.drawn(), self.trusted.clone(), self.api_names.clone()),
             )
         }
     }
@@ -1126,7 +1155,7 @@ mod outside {
                         self.node.clone(),
                         &found.ir.doors,
                         modules,
-                        (self.drawn(), self.trusted.clone()),
+                        (self.drawn(), self.trusted.clone(), self.api_names.clone()),
                     ))
                 }
                 Err(Some(refused)) => {
@@ -1190,14 +1219,15 @@ mod outside {
         pub modules: AppModules,
     }
 
-    /// Starts this node's outside work: each app here, the clock its module calls' deadlines count, a seed of jitter with the authorities its https calls trust, and what else hears of each commit,
-    /// since a node tells one reader. An app that
-    /// declares no destination and no module can ask nothing, so its commits cost nothing here.
+    /// Starts this node's outside work: each app here, the clock its module calls' deadlines count, a seed of jitter with
+    /// the authorities its https calls trust and this cluster's own API names, and what else hears of each commit, since a
+    /// node tells one reader. An app that declares no destination and no module can ask nothing, so its commits cost
+    /// nothing here.
     pub fn start(
         node: &ThisNode,
         (apps, finding): (Vec<AppHeld>, Option<(FoundBundles, FoundIn)>),
         clock: DeadlineClock,
-        (seed, trusted): (KeyBytes, &Authorities),
+        (seed, trusted, api_names): (KeyBytes, &Authorities, &[String]),
         mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
     ) -> Result<(), WillNotServe> {
         // What each app's bundle declares of its doors is copied whole, and nothing here writes one (S-EVOLVE-08).
@@ -1217,7 +1247,12 @@ mod outside {
             found: found.clone(),
         };
         let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
-            let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted.clone()));
+            let seam = OnThisHost::of(
+                node.clone(),
+                &doors,
+                modules.clone(),
+                (seed, trusted.clone(), api_names.to_vec()),
+            );
             (prefix, seam)
         }));
         // An app this node finds in its store as it runs has its outside work here too, by the node's program's rule
@@ -1228,7 +1263,7 @@ mod outside {
                 clock: clock.clone(),
                 found,
             };
-            let seam = OnThisHost::finding(node.clone(), none, (seed, trusted.clone()));
+            let seam = OnThisHost::finding(node.clone(), none, (seed, trusted.clone(), api_names.to_vec()));
             works = works.finding_others_by(found_in, seam);
         }
         // A module call stops at its deadline only if this goes on (S-MODULE-09). It never ends, and dies with the process.

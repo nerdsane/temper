@@ -62,6 +62,26 @@ impl MemoryBucket {
         }
         self.list_hiding(prefix, token, &[])
     }
+    /// What [`Self::execute`] answers a read with now, for a reader that only looks: a Get, or one page of a List, a
+    /// node's facts among them. Nothing for an operation that writes.
+    #[must_use]
+    pub fn read_now(&self, op: &Operation) -> Option<Response> {
+        match op {
+            Operation::Get { key } if key.len() > KEY_MOST => Some(key_too_long()),
+            Operation::Get { key } => Some(self.got(key)),
+            Operation::List { prefix, token } => Some(self.list_page(prefix, token.as_deref())),
+            Operation::Put { .. } | Operation::Delete { .. } => None,
+        }
+    }
+    /// The object under this key, as a Get finds it.
+    fn got(&self, key: &str) -> Response {
+        self.objects
+            .get(key)
+            .map_or(Response::Missing, |(e, b)| Response::Found {
+                etag: e.clone(),
+                bytes: b.clone(),
+            })
+    }
     pub fn execute(&mut self, op: &Operation) -> Response {
         let named = match op {
             Operation::Get { key } | Operation::Put { key, .. } | Operation::Delete { key } => key,
@@ -71,14 +91,7 @@ impl MemoryBucket {
             return key_too_long();
         }
         match op {
-            Operation::Get { key } => {
-                self.objects
-                    .get(key)
-                    .map_or(Response::Missing, |(e, b)| Response::Found {
-                        etag: e.clone(),
-                        bytes: b.clone(),
-                    })
-            }
+            Operation::Get { key } => self.got(key),
             Operation::Put {
                 key,
                 condition,

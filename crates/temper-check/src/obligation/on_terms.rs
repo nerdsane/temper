@@ -109,15 +109,19 @@ pub enum Fact {
     Now,
     Principal,
     ActingFor,
+    /// The record whose message the move takes (decision 191 (j)).
+    Sender,
     CausedBy(Cause),
     CallerIs(CallerKind),
     AgentKindIs(Name),
 }
 
 impl Fact {
-    /// Its value on this move, if it has one there: an input not given and a person nobody acts for have none.
-    pub fn on(&self, one: &Move) -> Option<Value> {
+    /// Its value on this move, handed this sender if a message caused it, if it has one there: an input not given, a
+    /// person nobody acts for and the sender of a move no message caused have none.
+    pub fn on(&self, one: &Move, sender: Option<&Value>) -> Option<Value> {
         match self {
+            Fact::Sender => sender.cloned(),
             Fact::Input(key) => one.input.get(key).cloned(),
             Fact::Now => Some(Value::Time(one.now.clone())),
             Fact::Principal => Some(Value::Principal(one.principal.clone())),
@@ -503,6 +507,10 @@ impl ValueSide for OnTerms {
 
     fn acting_for(&mut self) -> Step<TermId> {
         Ok(self.fact("acting_for", self.held, Fact::ActingFor))
+    }
+
+    fn sender(&mut self) -> Step<TermId> {
+        Ok(self.fact("sender", self.held, Fact::Sender))
     }
 
     fn caused_by(&mut self, cause: Cause) -> Step<TermId> {
