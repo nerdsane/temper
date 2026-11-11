@@ -171,7 +171,9 @@ fn note_in_the_log(world: &mut SpawnsWorld, actor: &str, line: &str) -> Result<O
     let log = world.log_of(actor)?;
     let wrote = log.iter().flat_map(|commit| commit.written.iter());
     let mut this = wrote.filter(|written| written.id.as_str() == line);
-    let last = this.next_back().map(|written| written.fields.get(&name("note")).cloned());
+    let last = this
+        .next_back()
+        .map(|written| written.fields.get(&name("note")).cloned());
     Ok(last.flatten())
 }
 
