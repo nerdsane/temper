@@ -52,7 +52,7 @@ use temper_host::{FollowsGrants, Given};
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::kinds::App;
 use temper_ir::kinds::door::Door;
-use temper_ir::limits::{ACTOR_IDLE_PERIOD, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
+use temper_ir::limits::{DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::control::position_on_board;
 use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
@@ -533,7 +533,8 @@ impl Default for Options {
                 .filter(|kind| *kind != FaultKind::DiskCorrupted)
                 .collect(),
             stay_dead: vec![],
-            idle_ms: ACTOR_IDLE_PERIOD.value().0,
+            // What a node's program runs on, as `temperd_runtime::node` starts it.
+            idle_ms: temperd_execution::Config::of_a_node().idle_ms,
             log_limit_frames: ExecTuning::default().log_limit_frames,
             peer_waiting_limit: None,
             plant: None,
@@ -553,7 +554,9 @@ impl Default for Options {
             steps_between_whole_looks: 1,
             listings_fail: false,
             seam: false,
-            waits_for_its_lease: false,
+            // A node holds what comes in until it has a lease, as a node's program is configured
+            // (`temperd_execution::Config::of_a_node`), and never refuses it for want of one.
+            waits_for_its_lease: temperd_execution::Config::of_a_node().waits_for_its_lease,
             count_bucket: false,
             bucket_ceiling: 1,
             work_between_faults: 0,
@@ -1985,13 +1988,15 @@ impl<M: MakesMachine> Sim<M> {
         Err(self.failure(format!("a task was still going after {DRIVE_STEPS} steps")))
     }
 
-    /// Send a message now, from this node. Under the seam it wakes if it has stalled: code that runs there
-    /// is running. A node lost for good has no callers left, so they call from the first node up.
+    /// Send a message now, from this node. A node that has stalled takes it once it runs again, as a stalled process's
+    /// listener does, and the seed's schedule goes on meanwhile. A node lost for good has no callers left, so they call
+    /// from the first node up.
     pub fn send(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
         let up = self.up().first().copied();
         let from = up.filter(|_| self.gone.contains(&from)).unwrap_or(from);
-        if self.options.seam && self.cluster.paused(from) {
-            self.take(Step::Resume(from), scenario)?;
+        self.until_it_runs(from, scenario)?;
+        if !self.cluster.booted(from) {
+            return self.refused(from, actor, body, scenario);
         }
         let request = Request {
             actor: actor.to_owned(),
@@ -1999,6 +2004,37 @@ impl<M: MakesMachine> Sim<M> {
         };
         let step = self.send_step(from, self.next_call + 1, request);
         self.take(step, scenario)
+    }
+
+    /// A caller of a stalled node waits for it to run again, as its connection waits on a stalled listener, while the
+    /// seed's schedule goes on, faults and all: a caller's request ends no stall early. A stall that outlasts the steps
+    /// any drive takes has wedged the run.
+    fn until_it_runs(&mut self, node: u64, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        for _ in 0..DRIVE_STEPS {
+            if !self.cluster.paused(node) {
+                return Ok(());
+            }
+            self.scheduled_step(scenario)?;
+        }
+        Err(self.failure(format!("node {node} was still stalled after {DRIVE_STEPS} steps")))
+    }
+
+    /// A caller of a node that is down hears what a connection refused says. Nothing ran.
+    fn refused(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
+        self.next_call += 1;
+        let told = SendError::NeverRan(NeverRan::NoConnection);
+        let event = Event::NotAnswered {
+            node: from,
+            call: self.next_call,
+            actor: actor.to_owned(),
+            body: body.to_vec(),
+            may_have_run: false,
+            error: format!("{told:?}"),
+            told,
+        };
+        self.trace.absorb(&event);
+        let said = scenario.heard(&event, &self.world());
+        said.map_err(|message| self.failure(message))
     }
 
     /// A caller's request as a node's door takes it, through what a real node's door runs: `temperd_storage::names::Listing`
@@ -2014,9 +2050,7 @@ impl<M: MakesMachine> Sim<M> {
         let up = self.up().first().copied();
         let lost = self.gone.contains(&from) || self.options.stay_dead.contains(&from);
         let from = up.filter(|_| lost).unwrap_or(from);
-        if self.options.seam && self.cluster.paused(from) {
-            self.take(Step::Resume(from), scenario)?;
-        }
+        self.until_it_runs(from, scenario)?;
         let name = runtime_name(actor);
         let has_files = self.door_lists(from, &name, scenario)?;
         // The door reads its node's own clock, as a real node's reads `Node::now_ms` and a handler here reads its node's.
