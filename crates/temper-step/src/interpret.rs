@@ -1636,9 +1636,9 @@ pub enum Planned<T> {
         paths: OutcomePaths,
         if_missing: bool,
     },
-    /// A make that left its id to the kernel, by the type it makes (decisions 174 and 191 (p)). The sender's commit mints
-    /// that id and stores the make as a `Make` to it, so a commit never holds one of these and every holder that reads
-    /// the commit sends the make to one record of the type the commit stored (S-COMMIT-05).
+    /// A make that left its id to the kernel, by the type it makes (decisions 174 and 191 (p)). The sender's commit stores
+    /// it so, beside that make's key, and its id is the one that stored key mints, so every holder that reads the commit
+    /// sends the make to one record, of the type the commit stored (S-COMMIT-05).
     MakeMinted {
         record: Name,
         action: Name,
