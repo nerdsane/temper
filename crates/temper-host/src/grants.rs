@@ -242,21 +242,20 @@ impl NodeGrants {
         asks
     }
 
-    /// What to ask before answering what a caller asks, at this time on the node's clock: each app it was started with
-    /// whose time to ask again has come, and each app it found and has heard nothing of yet, whatever the time.
+    /// What to ask before answering what a caller asks, at this time on the node's clock: each app it was started with,
+    /// or found and has heard from, whose time to ask again has come, and each app it found and has heard nothing of yet,
+    /// whatever the time.
     #[must_use]
     pub fn before_a_request(&self, now_ms: u64) -> Vec<GrantsAsk> {
         let started = locked(&self.started);
         let found = locked(&self.found);
-        let unheard = found.iter().filter(|one| one.here.adopted().is_none());
-        asks_before_a_request(
-            started.iter().map(|one| &one.followed),
-            unheard.map(|one| &one.followed),
-            now_ms,
-        )
-        .into_iter()
-        .map(GrantsAsk::of)
-        .collect()
+        let (unheard, heard): (Vec<&Following>, Vec<&Following>) =
+            found.iter().partition(|one| one.here.adopted().is_none());
+        let due = started.iter().chain(heard).map(|one| &one.followed);
+        asks_before_a_request(due, unheard.into_iter().map(|one| &one.followed), now_ms)
+            .into_iter()
+            .map(GrantsAsk::of)
+            .collect()
     }
 
     /// What to ask now because a machine here was asked something it couldn't decide, having adopted none of its app's
