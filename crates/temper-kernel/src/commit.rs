@@ -2159,8 +2159,10 @@ pub fn asked_first<R>(
     }
 }
 
-/// The move this request asks of this action, if its action's closed schema takes its input.
-fn move_of(
+/// The move this request asks of this action, if its action's closed schema takes its input. It is public so that
+/// whatever asks the door again of a commit (the DST suite's `inv_door`) builds the move as the machine does, from the
+/// request its caller sent, and copies none of it.
+pub fn move_of(
     app: &App,
     request: &MoveRequest,
     declared: &Action,
