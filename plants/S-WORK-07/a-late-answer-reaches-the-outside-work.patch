@@ -2,12 +2,12 @@ check: a_nodes_ask_ends_at_its_limit
 why: S-WORK-07: an asker whose ask runs past its limit is told that its handler may have run, and its outside work goes on waiting, so the late go-ahead reaches the work, which sends the attempt and asks its end with no start of it asked again; a real node's waiter is gone by then (Node::ask drops it).
 
 diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
-index 8dedd9231..5f50f4c40 100644
+index e89e40797..d1fef4167 100644
 --- a/crates/temper-sim/src/lib.rs
 +++ b/crates/temper-sim/src/lib.rs
-@@ -3659,7 +3659,7 @@ impl<M: MakesMachine> Sim<M> {
-                     .push((self.cluster.node_recovering(out.node), at_step));
-                 self.fire(FaultKind::AskAnswerLost);
+@@ -3963,7 +3963,7 @@ impl<M: MakesMachine> Sim<M> {
+             if self.asks_held.remove(&call) {
+                 self.land_seen(FaultKind::AskAnswerLost, out.node);
              }
 -            if self.tell_a_nodes_asker(call, None) {
 +            if !self.calls.contains_key(&call) && self.tell_a_nodes_asker(call, None) {
