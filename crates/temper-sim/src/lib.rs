@@ -3356,11 +3356,16 @@ impl<M: MakesMachine> Sim<M> {
         });
         let drawn = from[self.work.choose(from.len())];
         let node = creeping.unwrap_or(drawn);
-        // Its node's listener holds it until its node is ready (S-CLUSTER-03), and hands it on at once if it is.
+        self.handed_on_or_held(node, request).into_iter().collect()
+    }
+    /// A request that comes to this node's listener, which no caller waits on in the run's own code: its send, if the
+    /// listener hands it on at once, its node being ready (S-CLUSTER-03); otherwise it is held at the node with the
+    /// others, looked at again each turn (`held_requests_turn`), and there is nothing to send now.
+    fn handed_on_or_held(&mut self, node: u64, request: Request) -> Option<Step> {
         let ready = self.ready_of(node);
         let mut held = doorway::HeldAtItsNode::from(self.cluster.mono_ms(node), ready);
         if held.look(self.cluster.mono_ms(node)) == Some(Held::Goes) {
-            return vec![self.send_step(node, self.next_call + 1, request)];
+            return Some(self.send_step(node, self.next_call + 1, request));
         }
         let life = self.cluster.boots(node);
         self.held_requests.push(HeldRequest {
@@ -3369,7 +3374,7 @@ impl<M: MakesMachine> Sim<M> {
             request,
             held,
         });
-        vec![]
+        None
     }
     /// A node's own ask of this actor, as a real node's `Node::ask` sends it, for its outside work, its pointers, its
     /// start or its grants.
@@ -3721,7 +3726,11 @@ impl<M: MakesMachine> Sim<M> {
                     ..request
                 }
             };
-            let step = self.send_step(node, self.next_call + 1, request);
+            // Its node's listener holds it as any caller's until the node is ready, and then the aimed take is the
+            // schedule's to make.
+            let Some(step) = self.handed_on_or_held(node, request) else {
+                return Ok(());
+            };
             self.take(step, scenario)?;
             for _ in 0..CLAIM_STEPS {
                 let mut steps = self.work_steps();
@@ -3922,8 +3931,12 @@ impl<M: MakesMachine> Sim<M> {
         } else {
             MOST_STEPS_BETWEEN_A_TURN
         };
+        // What a script held for this moment comes to the node's listener, which holds it as any caller's until the node is
+        // ready, and the turn goes on meanwhile.
         for (_, actor, body) in held {
-            self.send(node, &actor, &body, scenario)?;
+            if let Some(step) = self.handed_on_or_held(node, Request { actor, body }) {
+                self.take(step, scenario)?;
+            }
         }
         for _ in 0..most {
             let steps = self.executor_steps(node);
