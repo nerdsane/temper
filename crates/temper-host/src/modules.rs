@@ -117,14 +117,19 @@ pub struct FoundApp {
 /// How a node's program reads what admission wrote of a bundle's modules beside its verdicts, in the store a
 /// [`BundleStore`] names: the verdict's module lines, and each file there by its name. Like that store's own reader, it
 /// holds how to read and nothing it read.
+/// How a store reads the module lines of the verdict on one bundle of one app.
+pub type ReadsModuleLines = fn(at: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<String>>;
+/// How a store reads one file beside the verdicts on one bundle of one app, by its name there.
+pub type ReadsAFile = fn(at: &str, app: &ScopeHandle<AppScope>, bundle: &str, file: &str) -> Option<Vec<u8>>;
+
 #[derive(Clone, Copy)]
 pub struct ModulesStore {
     /// The `module` lines of the verdict that lets this node load this bundle of this app, each a module and the hash of
     /// what admission compiled of it, if a verdict lets it.
-    pub read_modules: fn(at: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<String>>,
+    pub read_modules: ReadsModuleLines,
     /// The bytes of a file admission wrote beside the verdicts on this bundle of this app, by its name there
     /// (`<hash>.artefact`, a module's compiled bytes in hex), if it is there.
-    pub read_artefact: fn(at: &str, app: &ScopeHandle<AppScope>, bundle: &str, file: &str) -> Option<Vec<u8>>,
+    pub read_artefact: ReadsAFile,
 }
 
 /// It prints without its functions, whose addresses differ on every run.

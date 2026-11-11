@@ -44,6 +44,16 @@ impl Debug for HeldModules {
     }
 }
 
+/// The engine a node loads the modules of an app it found in the run's store by, as serve's loads them by its own.
+pub(crate) struct FoundEngine(pub(crate) ModuleHost);
+
+impl Debug for FoundEngine {
+    /// That it is one, as what it holds is engines.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("FoundEngine")
+    }
+}
+
 /// What a node's work has asked and been answered, and the clock it reads, in one place the run also reaches.
 struct Desk {
     next_ticket: u64,
@@ -72,7 +82,7 @@ struct Seam {
     modules: Arc<HeldModules>,
     /// The world an app found as the node runs reaches its doors in, and the engine that loads its modules.
     world: crate::outside::Outside,
-    host: Option<Arc<ModuleHost>>,
+    host: Option<Arc<FoundEngine>>,
 }
 
 impl Seam {
@@ -160,7 +170,7 @@ impl NodeSeam for Seam {
                 bytes: named.bytes.clone(),
             })
             .collect();
-        let loaded = AppModules::load(host, &found.ir, &artefacts).ok()?;
+        let loaded = AppModules::load(&host.0, &found.ir, &artefacts).ok()?;
         let mut held = ScopedMap::new();
         held.insert(&found.app, loaded);
         let client = Client::over(Box::new(self.world.clone()));
@@ -205,7 +215,7 @@ pub(crate) struct Reach<'a> {
     pub(crate) finding: Option<(
         &'a FoundBundles,
         (&'a BundleStore, &'a ModulesStore),
-        &'a Arc<ModuleHost>,
+        &'a Arc<FoundEngine>,
     )>,
 }
 

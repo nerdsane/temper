@@ -1604,7 +1604,7 @@ pub struct Sim<M: MakesMachine> {
     /// (`temper_host::modules::FoundBundles`, DST findings 184). A boot starts its node's over.
     found: BTreeMap<u64, FoundBundles>,
     /// The engine an app a node found in the run's store has its modules loaded by, in a run with a store and an outside.
-    found_host: Option<Arc<ModuleHost>>,
+    found_host: Option<Arc<node_work::FoundEngine>>,
     /// How the run's store reads what admission wrote of each bundle's modules, as a scenario names it
     /// ([`Sim::reading_modules_in`]).
     modules_store: Option<ModulesStore>,
@@ -1899,7 +1899,7 @@ impl<M: MakesMachine> Sim<M> {
         sim.modules = Arc::new(node_work::HeldModules(modules));
         if sim.options.store.is_some() && sim.options.outside.is_some() {
             let host = ModuleHost::new().map_err(|refused| sim.failure(format!("no module engine: {refused:?}")))?;
-            sim.found_host = Some(Arc::new(host));
+            sim.found_host = Some(Arc::new(node_work::FoundEngine(host)));
         }
         let mut held = Given::from(held);
         if let Some(store) = sim.options.store.clone() {
