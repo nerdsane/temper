@@ -1,0 +1,144 @@
+//! What a node's program reads of the node it runs on, for what it decides off any handler: what is open on an actor,
+//! which actors it holds or the store has under a name, and how an actor stands in the store. Each is a rule over the
+//! node's reads alone ([`NodeReads`]), so a node and a simulator of one run the same rule over their own reads.
+//!
+//! v2's own patch (decision 188): these were `temperd_runtime::node::Node`'s methods, moved here as they were written,
+//! with the node's reads behind a trait.
+use std::collections::BTreeMap;
+
+use temperd_ownership::store::{Operation, Response};
+use temperd_ownership::{Owner, actor_prefix, is_shortened, named_in, owner_key};
+
+use crate::MessageId;
+use crate::core::View;
+
+/// What a node's facts read of the node they are about: its clock, what its execution holds, and its store.
+pub trait NodeReads {
+    /// This node's wall clock, in milliseconds.
+    fn now_ms(&self) -> u64;
+    /// What this node's execution holds of this actor now, if it holds it.
+    fn view_of(&self, actor: &str) -> Option<View>;
+    /// Every actor this node's execution holds now, with what it holds of each.
+    fn views(&self) -> BTreeMap<String, View>;
+    /// One operation on this node's store, and its answer: nothing if the store did not answer.
+    fn of_store(&self, operation: Operation) -> Option<Response>;
+}
+
+/// What is open on an actor: the messages running or held behind their check, and whether a run with no caller is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OpenWork {
+    /// The messages running or held behind their check.
+    pub messages: Vec<MessageId>,
+    /// A run with no caller is running or held.
+    pub no_caller: bool,
+}
+
+/// How an actor stands in the store, as far as an older life of its holder goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// No owner record names a holder, so it was handed off clean.
+    Clean,
+    /// This life holds it, and its first snapshot is stored.
+    Stored,
+    /// This life holds it, and its first snapshot is on its way.
+    Claimed,
+    /// A holder other than this life is named, or the store did not say.
+    Older,
+}
+
+/// What is open on this actor now.
+#[must_use]
+pub fn open_work<R: NodeReads + ?Sized>(reads: &R, actor: &str) -> OpenWork {
+    reads.view_of(actor).map_or_else(OpenWork::default, |view| {
+        let held_with_a_caller = view.tickets.len();
+        OpenWork {
+            messages: view.running.into_iter().chain(view.tickets).collect(),
+            no_caller: view.running_timer || view.held > held_with_a_caller,
+        }
+    })
+}
+
+/// The actors this node holds whose names start with this.
+#[must_use]
+pub fn held_under<R: NodeReads + ?Sized>(reads: &R, start: &str) -> Vec<String> {
+    let views = reads.views();
+    views
+        .into_keys()
+        .filter(|actor| actor.starts_with(start))
+        .collect()
+}
+
+/// The actors the store has an owner record for, whose names start with this. A listing that failed names none, and
+/// so settles nothing for whoever asked it to wait for them: see [`standing`].
+#[must_use]
+pub fn stored_under<R: NodeReads + ?Sized>(reads: &R, start: &str) -> Vec<String> {
+    let keys = listed(reads, &actor_prefix(start));
+    let records = keys.iter().filter_map(|key| {
+        let segment = key.strip_prefix("actors/")?.strip_suffix("/owner.json")?;
+        Some((key, segment))
+    });
+    // A shortened segment names its actor by a digest, so its record is read for the name it holds. A read that
+    // said nothing names none, as a listing that failed does.
+    records
+        .filter_map(|(key, segment)| {
+            if !is_shortened(segment) {
+                return Some(segment.to_owned());
+            }
+            match reads.of_store(Operation::get(key.clone()))? {
+                Response::Found { bytes, .. } => named_in(segment, &bytes),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// How this actor stands in the store. A read that said nothing reads as a holder still to be claimed.
+#[must_use]
+pub fn standing<R: NodeReads + ?Sized>(reads: &R, actor: &str) -> Standing {
+    let asked = reads.of_store(Operation::get(owner_key(actor)));
+    let Some(read) = asked.map(Response::object::<Owner>) else {
+        return Standing::Older;
+    };
+    let owner = match read {
+        Ok(Some((owner, _))) => owner,
+        Ok(None) => return Standing::Clean,
+        Err(_) => return Standing::Older,
+    };
+    if owner.holder.is_none() {
+        return Standing::Clean;
+    }
+    let holds = reads.view_of(actor).and_then(|view| view.activation);
+    if !holds.is_some_and(|held| held.epoch == owner.epoch) {
+        return Standing::Older;
+    }
+    let epoch_files = format!("{}/e{}/", actor_prefix(actor), owner.epoch);
+    if listed(reads, &epoch_files)
+        .iter()
+        .any(|key| key.ends_with(".snapshot"))
+    {
+        Standing::Stored
+    } else {
+        Standing::Claimed
+    }
+}
+
+/// Every key under this, page by page, as far as the store answers.
+#[must_use]
+pub fn listed<R: NodeReads + ?Sized>(reads: &R, prefix: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut token = None;
+    loop {
+        let asked = Operation::List {
+            prefix: prefix.to_owned(),
+            token: token.take(),
+        };
+        let Some(Response::Listed { keys: page, next }) = reads.of_store(asked) else {
+            return keys;
+        };
+        keys.extend(page);
+        match next {
+            Some(more) => token = Some(more),
+            None => return keys,
+        }
+    }
+}

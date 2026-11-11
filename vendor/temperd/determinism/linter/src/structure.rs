@@ -208,6 +208,9 @@ const SIMULATOR: &[Rule] = &[
         "temperd_execution::actor::Actor",
         "temperd_execution::core::Execution",
         "temperd_execution::core::View",
+        // A node's facts (decision 188): the rules a node's program runs over its node's reads, which the simulator runs
+        // over its own. They read nothing but the `NodeReads` they are handed.
+        "temperd_execution::facts",
         "temperd_execution::engine",
         "temperd_execution::Firing",
         "temperd_execution::Message",
