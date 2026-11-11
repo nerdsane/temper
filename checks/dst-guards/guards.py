@@ -739,6 +739,13 @@ def run_copies(root):
 # The suite's one phase with no faults, and what else of the scenarios' code a suite file may name (`crate::<name>`): the
 # outcome of a run, the registry, and the one client, which holds no phase of its own (checked below).
 SUITE_QUIET = f"{SUITE}/quiet.rs"
+# The suite's files that may leave a run's faults off, each on the design's word (run/unit-notes/new-dst-design.md):
+# the quiet phase after a storm, and the model-trace replay, whose faults are its model's own steps.
+SUITE_MBT = f"{SUITE}/mbt.rs"
+SUITE_PHASE_FILES = {SUITE_QUIET, SUITE_MBT}
+# What leaves faults off that each may hold: the quiet phase any of it, the replay only the run it makes for itself with
+# no faults (its model's own steps are its faults): no quiet, no end of faults, which a replay that starts with none needs not.
+PHASE_FILE_KINDS = {SUITE_QUIET: None, SUITE_MBT: {"fault-option"}}
 SUITE_ENTRY = f"{SUITE}/mod.rs"
 SUITE_MAY_USE = {"Ending", "Entry", "client", "suite"}
 # What the suite's entry may call after the quiet phase: only what makes the run's end in place.
@@ -763,8 +770,11 @@ def suite_rules(tree, counts):
     of it, no function value."""
     broken = []
     for path, function, kind in sorted(counts):
-        if path.startswith(SUITE + "/") and path != SUITE_QUIET and kind in PHASE_KINDS:
-            broken.append(f"only {SUITE_QUIET} may leave a suite run's faults off: {path} {function} {kind}")
+        if path.startswith(SUITE + "/") and path not in SUITE_PHASE_FILES and kind in PHASE_KINDS:
+            broken.append(f"only {', '.join(sorted(SUITE_PHASE_FILES))} may leave a suite run's faults off: {path} {function} {kind}")
+        allowed = PHASE_FILE_KINDS.get(path)
+        if path in PHASE_FILE_KINDS and allowed is not None and kind in PHASE_KINDS and kind not in allowed:
+            broken.append(f"{path} may leave faults off only by {', '.join(sorted(allowed))}: {path} {function} {kind}")
         if path == f"{SCENARIO_CODE[1]}/client.rs" and kind in PHASE_KINDS:
             broken.append(f"the one client the suite uses leaves a run's faults off: {path} {function} {kind}")
     # The file walk skips folders named tests, examples, benches and target, so the suite may have none: a module there
@@ -778,13 +788,18 @@ def suite_rules(tree, counts):
             for d in dirs:
                 if d in ("target", "tests", "benches", "examples"):
                     broken.append(f"{os.path.relpath(os.path.join(base, d), tree.root)} is a folder the guards' walk skips, which the suite may not have")
-    quiet_names = set()
-    if SUITE_QUIET in tree.files(SUITE, ".rs"):
-        quiet_names = {name for name, _, _, _, _ in functions_of(tokens_of(tree.read(SUITE_QUIET)))}
+    # Each phase file's functions, which only the entry may reach, and each phase file's module name.
+    suite_files = tree.files(SUITE, ".rs")
+    phase_names = {}
+    for phase in SUITE_PHASE_FILES & set(suite_files):
+        for name, _, _, _, _ in functions_of(tokens_of(tree.read(phase))):
+            phase_names.setdefault(name, set()).add(phase)
+    stems = {os.path.splitext(os.path.basename(phase))[0] for phase in SUITE_PHASE_FILES}
     tail = [t for _, t, _ in tokens_of(ENTRY_TAIL)]
-    for path in tree.files(SUITE, ".rs"):
+    for path in suite_files:
         toks = tokens_of(tree.read(path))
         functions = functions_of(toks)
+        own = {name for name, _, _, _, _ in functions}
         words = SUITE_REFUSED_WORDS | (QUIET_REFUSED_WORDS if path == SUITE_QUIET else set())
         for i, (kind, t, _) in enumerate(toks):
             if kind == "id" and t in words:
@@ -792,10 +807,39 @@ def suite_rules(tree, counts):
             # Inside an attribute, a file's second name: `#[path = ..]`, under cfg_attr or not.
             if t == "path" and kind == "id" and any(toks[k][1] == "#" and toks[k + 1][1] == "[" for k in range(max(0, i - 8), i)):
                 broken.append(f"{path} names a path in an attribute, a second name for a file, at token {i}")
-            # A function of quiet.rs called from anywhere but the entry's one call.
-            if (kind == "id" and t in quiet_names and path not in (SUITE_QUIET, SUITE_ENTRY) and i + 1 < len(toks)
-                    and toks[i + 1][1] in ("(", "::") and (i == 0 or toks[i - 1][1] != "fn")):
-                broken.append(f"{path} calls {t}, a function of the quiet phase, which only the entry may, at token {i}")
+            # A function of a phase file called from any other suite file but the entry (a file's own function of that name
+            # is its own), or a phase file's module named there.
+            # Only an unqualified call can reach another file's function without naming its module, which the rules below
+            # refuse; a call by a path (`apps::int(..)`) or on a value names its own owner.
+            if (kind == "id" and t in phase_names and path not in phase_names[t] | {SUITE_ENTRY} and t not in own
+                    and i + 1 < len(toks) and toks[i + 1][1] == "(" and (i == 0 or toks[i - 1][1] not in ("fn", "::", "."))):
+                broken.append(f"{path} calls {t}, a function of a phase file, which only the entry may, at token {i}")
+            if (kind == "id" and t in stems - {"quiet"} and path != SUITE_ENTRY and f"{SUITE}/{t}.rs" != path
+                    and (i == 0 or toks[i - 1][1] != ".")):
+                broken.append(f"{path} names {t}, a phase file's module, which only the entry may, at token {i}")
+            # In the entry, the replay's module as the quiet phase's is: `mod mbt;`, and the registry's `run: mbt::f,`,
+            # nothing else (no re-export, no value passed on, no other call).
+            if kind == "id" and t in stems - {"quiet"} and path == SUITE_ENTRY and (i == 0 or toks[i - 1][1] != "."):
+                declared = i > 0 and toks[i - 1][1] == "mod" and toks[i + 1][1] == ";"
+                # The registry's own entry only: `Entry { name: "..", run: mbt::run, }`, its function `run`.
+                registered = (i > 1 and toks[i - 1][1] == ":" and toks[i - 2][1] == "run" and toks[i + 1][1] == "::"
+                              and i + 3 < len(toks) and toks[i + 2][1] == "run" and toks[i + 3][1] in (",", "}")
+                              and any(toks[k][1] == "Entry" and toks[k + 1][1] == "{" for k in range(max(0, i - 12), i - 2)))
+                if not (declared or registered):
+                    broken.append(f"{path} names {t} other than as `mod {t};` or a registry's `run: {t}::f,`, at token {i}")
+        # A phase file adds methods only to its own types, so no method of another file's type (`impl Run`) runs its code.
+        if path in SUITE_PHASE_FILES:
+            types = {toks[k + 1][1] for k in range(len(toks) - 1) if toks[k][1] in ("struct", "enum") and toks[k + 1][0] == "id"}
+            for k in range(len(toks) - 1):
+                # An impl block, at an item's place; `impl Trait` in a signature is no block.
+                if toks[k][1] == "impl" and (k == 0 or toks[k - 1][1] in ("}", ";", "]", "unsafe", "{")):
+                    j = k + 1
+                    if toks[j][1] == "<":
+                        j = match_close(toks, j, "<", ">") + 1
+                    target = [x[1] for x in toks[j : j + 6] if x[0] == "id" and x[1] not in ("for", "dyn")]
+                    named = toks[j + 1][1] == "for" and len(toks) > j + 2 and toks[j + 2][1] or (target[0] if target else "")
+                    if named not in types:
+                        broken.append(f"{path} adds methods to {named}, a type it does not define, at token {k}")
         if path == SUITE_ENTRY:
             calls = [i for i in range(len(toks) - 2) if toks[i][1] == "quiet" and toks[i + 1][1] == "::"]
             if len(calls) > 1:
