@@ -262,7 +262,8 @@ pub fn engine_settings() -> Result<Config, LoadRefused> {
 }
 
 /// The engines and their linkers, one for pure modules and one for calling modules. What a module may import is the same
-/// for every app.
+/// for every app. A copy shares its engines, so a module one copy loads runs under the same deadlines as the other's.
+#[derive(Clone)]
 pub struct ModuleHost {
     engine: Engine,
     linker: Linker<CallState>,

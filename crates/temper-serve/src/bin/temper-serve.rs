@@ -26,7 +26,7 @@ use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
-use temper_host::modules::{self, FoundBundles, FoundIn, ModulesStore, NamedBytes};
+use temper_host::modules::{self, BesideABundle, FoundBundles, FoundIn, ModulesStore, NamedBytes};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
 use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartWork, Starting};
@@ -349,9 +349,9 @@ fn modules_in(stores: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option
 }
 
 /// A file admission wrote beside the verdicts on a bundle this node was not started with, by its name there.
-fn artefact_in(stores: &str, app: &ScopeHandle<AppScope>, bundle: &str, file: &str) -> Option<Vec<u8>> {
-    let held = verdicts_of(stores, &app.app_key_prefix(), bundle);
-    read_text(&file_under(&held, &[file])).ok().map(String::into_bytes)
+fn artefact_in(stores: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle) -> Option<Vec<u8>> {
+    let held = verdicts_of(stores, &app.app_key_prefix(), &beside.bundle);
+    read_text(&file_under(&held, &[&beside.file])).ok().map(String::into_bytes)
 }
 
 /// Where the API finds the description of a bundle deployed since this program started.
@@ -727,7 +727,7 @@ struct OutsideBegins {
     /// What this life finds in its store as it runs, and that store, for the work of an app it finds there.
     finding: Option<FoundIn>,
     /// The engine an app found so has its modules loaded by.
-    host: Arc<ModuleHost>,
+    host: ModuleHost,
     clock: DeadlineClock,
     jitter: KeyBytes,
     trusted: Authorities,
@@ -840,7 +840,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         key: read("the node's key", &settings.node_key)?.into_bytes(),
     };
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
-    let host = Arc::new(ModuleHost::new().map_err(|_| WillNotServe::ModuleHost)?);
+    let host = ModuleHost::new().map_err(|_| WillNotServe::ModuleHost)?;
     let mut grants = if settings.stores.is_some() {
         NodeGrants::finding_others()
     } else {
@@ -930,7 +930,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let parts = OutsideBegins {
         apps: outside_work,
         finding,
-        host: Arc::clone(&host),
+        host: host.clone(),
         clock: host.deadline_clock(),
         jitter,
         trusted,
@@ -1113,7 +1113,7 @@ mod outside {
                     held.insert(&found.app, loaded);
                     let modules = ModulesHere {
                         held: Arc::new(held),
-                        host: Arc::clone(&self.modules.host),
+                        host: self.modules.host.clone(),
                     };
                     Some(Self::of(
                         self.node.clone(),
@@ -1147,7 +1147,7 @@ mod outside {
     struct ModulesHere {
         held: Arc<ScopedMap<AppModules>>,
         /// The engine an app found as the node runs has its modules loaded by.
-        host: Arc<ModuleHost>,
+        host: ModuleHost,
     }
 
     impl ModulesHere {
@@ -1175,7 +1175,7 @@ mod outside {
     /// declares no destination and no module can ask nothing, so its commits cost nothing here.
     pub fn start(
         node: &ThisNode,
-        (apps, finding, host): (Vec<AppHeld>, Option<FoundIn>, Arc<ModuleHost>),
+        (apps, finding, host): (Vec<AppHeld>, Option<FoundIn>, ModuleHost),
         clock: DeadlineClock,
         (seed, trusted): (KeyBytes, &Authorities),
         mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
@@ -1192,7 +1192,7 @@ mod outside {
         }
         let modules = ModulesHere {
             held: Arc::new(held),
-            host: Arc::clone(&host),
+            host: host.clone(),
         };
         let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
             let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted.clone()));

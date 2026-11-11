@@ -117,19 +117,21 @@ pub struct FoundApp {
 /// How a node's program reads what admission wrote of a bundle's modules beside its verdicts, in the store a
 /// [`BundleStore`] names: the verdict's module lines, and each file there by its name. Like that store's own reader, it
 /// holds how to read and nothing it read.
-/// How a store reads the module lines of the verdict on one bundle of one app.
-pub type ReadsModuleLines = fn(at: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<String>>;
-/// How a store reads one file beside the verdicts on one bundle of one app, by its name there.
-pub type ReadsAFile = fn(at: &str, app: &ScopeHandle<AppScope>, bundle: &str, file: &str) -> Option<Vec<u8>>;
+/// One file admission wrote beside the verdicts on a bundle: that bundle, and the file's name there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BesideABundle {
+    pub bundle: String,
+    pub file: String,
+}
 
 #[derive(Clone, Copy)]
 pub struct ModulesStore {
     /// The `module` lines of the verdict that lets this node load this bundle of this app, each a module and the hash of
     /// what admission compiled of it, if a verdict lets it.
-    pub read_modules: ReadsModuleLines,
+    pub read_modules: fn(at: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<String>>,
     /// The bytes of a file admission wrote beside the verdicts on this bundle of this app, by its name there
     /// (`<hash>.artefact`, a module's compiled bytes in hex), if it is there.
-    pub read_artefact: ReadsAFile,
+    pub read_artefact: fn(at: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle) -> Option<Vec<u8>>,
 }
 
 /// It prints without its functions, whose addresses differ on every run.
@@ -159,7 +161,13 @@ pub fn found_app(
     let stored = (store.read)(&store.at, app, bundle)?;
     let ir: App = from_ir_bytes(&stored, DepthLeft::of(RECURSION)).ok()?;
     let lines = (modules.read_modules)(&store.at, app, bundle).unwrap_or_default();
-    let read_file = |file: &str| (modules.read_artefact)(&store.at, app, bundle, file);
+    let read_file = |file: &str| {
+        let beside = BesideABundle {
+            bundle: bundle.to_owned(),
+            file: file.to_owned(),
+        };
+        (modules.read_artefact)(&store.at, app, &beside)
+    };
     let artefacts = artefacts_named(&lines, read_file).ok()?;
     if !asks_outside(&ir.doors, !ir.module_contracts.is_empty()) {
         return None;
