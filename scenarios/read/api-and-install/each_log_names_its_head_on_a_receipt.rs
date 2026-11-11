@@ -78,16 +78,61 @@ impl Kept {
         self.0.borrow().values().map(Vec::len).sum()
     }
 
-    /// A copy of each log holds every head anyone was told of it. Another may be a former holder's, and shorter.
-    fn holds_on_the_logs(&self, world: &World) -> Result<(), Stop> {
-        for (actor, heads) in self.0.borrow().iter() {
-            let copies = world.copies_of_log(actor)?;
-            let verdicts: Vec<Verdict> = copies.iter().map(|links| verify(links, heads)).collect();
+    /// A copy of each log holds every head anyone was told of it. Another may be a former holder's, and shorter. A holder
+    /// that dies as the seed likes takes its copy with it until something asks that log again, so a log no node holds a
+    /// copy of is asked again through its own route, and that answer is kept too.
+    fn holds_on_the_logs(&self, world: &mut World, again: &Again) -> Result<(), Stop> {
+        let actors: Vec<String> = self.0.borrow().keys().cloned().collect();
+        for actor in actors {
+            let mut copies = world.copies_of_log(&actor)?;
+            for tries in 0..ASKED_AGAIN {
+                if !copies.is_empty() {
+                    break;
+                }
+                let request = again.request(world, &actor, tries)?;
+                let answer = world.http(&request)?;
+                if text_at(&answer, "code").is_none() {
+                    self.receipt(&actor, &answer, "an answer of a log asked again")?;
+                }
+                copies = world.copies_of_log(&actor)?;
+            }
+            let heads = self.0.borrow().get(&actor).cloned().unwrap_or_default();
+            let verdicts: Vec<Verdict> = copies.iter().map(|links| verify(links, &heads)).collect();
             if !verdicts.contains(&Verdict::Holds) {
                 return Err(format!("no copy of {actor}'s log holds the heads its answers named: {verdicts:?}").into());
             }
         }
         Ok(())
+    }
+}
+
+/// How many times a log no node holds a copy of is asked again before that counts against it.
+const ASKED_AGAIN: u64 = 3;
+
+/// What asks each log something through its own route: a new tenant asks the cluster's, a new app the tenant's, and a
+/// grant the app's control actor.
+struct Again {
+    platform: String,
+    person: String,
+    log: String,
+    control: String,
+    grants: String,
+}
+
+impl Again {
+    fn request(&self, world: &mut World, actor: &str, tries: u64) -> Result<temper_api::ApiRequest, Stop> {
+        if actor == CLUSTER_LOG {
+            return Ok(world.post("/tenants", Some(&self.platform), "{}"));
+        }
+        if actor == self.log {
+            let body = format!(r#"{{"readable_name":"parcels again {tries}"}}"#);
+            return Ok(world.post("/apps", Some(&self.person), &body));
+        }
+        if actor == self.control {
+            let body = format!(r#"{{"holder":"someone-again-{tries}","approver":true}}"#);
+            return Ok(world.post(&self.grants, Some(&self.person), &body));
+        }
+        Err(format!("nothing here asks {actor} again").into())
     }
 }
 
@@ -154,7 +199,14 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
     if text_at(&answer, "chain_head").is_some() {
         return Err(format!("a refusal commits nothing and names no head: {}", shown(&answer)).into());
     }
-    kept.holds_on_the_logs(world)?;
+    let again = Again {
+        platform,
+        person: dee.clone(),
+        log: log.clone(),
+        control: control.clone(),
+        grants: grants.clone(),
+    };
+    kept.holds_on_the_logs(world, &again)?;
 
     let before = kept.count();
     let mut work = Vec::new();
@@ -174,7 +226,7 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
     if kept.count() == before {
         return Err("nothing was answered under the seed's faults, so they said nothing of a head".into());
     }
-    kept.holds_on_the_logs(world)
+    kept.holds_on_the_logs(world, &again)
 }
 
 pub fn run(seed: u64) -> Ending {

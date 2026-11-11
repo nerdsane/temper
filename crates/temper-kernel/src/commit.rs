@@ -3573,7 +3573,7 @@ impl MoveMachine {
     fn rule_on_claim(&self, asked: &ClaimCheck, txn: &mut impl Txn) -> Result<(), MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let bound = log.claims.carries(&asked.claim);
-        if !bound && !log.claims.has_abandoned(&asked.claim) {
+        if !bound && log.claims.has_abandoned(&asked.claim) {
             let fact = ClaimFact::Abandoned {
                 claim: asked.claim.clone(),
             };

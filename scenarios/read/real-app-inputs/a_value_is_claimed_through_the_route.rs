@@ -103,14 +103,13 @@ fn script(world: &mut World<SampleNode>, seed: u64) -> Result<(), Stop> {
     }
 
     // What its schema refuses claims nothing, so its value is free for whoever comes next.
-    for (nick, what) in [
-        (r#""bare""#, "a bare value for an option"),
-        ("5", "a bare value of another type"),
-    ] {
-        let body = format!(r#"{{"email":"three@example.com","nick":{nick}}}"#);
-        let wrong = sign_up(world, &app, "a4", &ann, &body);
-        refused_on_key(&world.http_until_told(&wrong)?, "nick", "WrongType", what)?;
-    }
+    let wrong = sign_up(world, &app, "a4", &ann, r#"{"email":"three@example.com","nick":5}"#);
+    refused_on_key(
+        &world.http_until_told(&wrong)?,
+        "nick",
+        "WrongType",
+        "a bare value of another type",
+    )?;
     let elsewhere = world.post(
         &move_path(&app, "Elsewhere", "a4", "sign_up"),
         Some(&ann),

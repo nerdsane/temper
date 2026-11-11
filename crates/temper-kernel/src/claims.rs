@@ -1505,8 +1505,6 @@ impl ClaimedMove {
     fn heard_claim(&mut self, at: usize, answer: ClaimAnswer) -> Result<TaskStep, MachineError> {
         match answer {
             ClaimAnswer::Granted => self.ask_holder(at.saturating_add(1)),
-            // Another attempt's answer, about the slot when it was sent, says nothing to this one.
-            ClaimAnswer::Taken { attempt, .. } if attempt != self.attempt => self.ask_holder(at),
             ClaimAnswer::Taken { .. } => {
                 let Some(one) = self.named.get(at) else {
                     return Err(MachineError(format!("an answer for no claim the task named, at {at}")));

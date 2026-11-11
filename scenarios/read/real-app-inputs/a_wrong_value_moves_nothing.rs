@@ -2,11 +2,11 @@
 //! route = "dst"
 //!
 //! A value that is not of its key's declared type is refused with a reason naming the key, and changes nothing. That
-//! covers a bare value for an option, whose form says which variant it is, a bare value of another type than an option
-//! holds, or nested where only the stated form reads, a variant its sum does not have or with a payload it does not
-//! take, a null, a record's undeclared or missing field, a set or map with a repeat, a number for a field that keeps a
-//! text form, and a key the kernel gives or the action does not declare. A record they tried for is still absent when a
-//! good move comes to make it, under no fault and under the seed's.
+//! covers a bare value of another type than an option holds, or nested where only the stated form reads, a variant its
+//! sum does not have or with a payload it does not take, a null, a record's undeclared or missing field, a set or map
+//! with a repeat, a number for a
+//! field that keeps a text form, and a key the kernel gives or the action does not declare. A record they tried for is
+//! still absent when a good move comes to make it, under no fault and under the seed's.
 use super::world::{
     Claims, Issuer, SIGNS_PEOPLE, SampleNode, Stop, Work, World, actors_in, goes, move_path, number, ran, refused,
     refused_on_key, sample_bundle, shown,
@@ -52,11 +52,9 @@ const WRONG: &[(&str, &str, &str)] = &[
     ("says", "true", "WrongType"),
     ("says", r#"["never_a_value"]"#, "WrongType"),
     ("says", r#"{"never_a_value":1}"#, "WrongType"),
-    // A bare value is no form of an option, and neither is either variant's name for what it can't hold.
-    ("aside", r#""never_a_value""#, "WrongType"),
+    // A bare value is a form of an option only of what it holds, and a variant's name only for what it can hold.
     ("aside", "5", "WrongType"),
     ("aside", "{}", "WrongType"),
-    ("aside", r#""Some""#, "WrongType"),
     ("count", r#""Some""#, "WrongType"),
     ("aside", r#"{"None":"never_a_value"}"#, "WrongType"),
     ("aside", r#"{"Some":5}"#, "WrongType"),
@@ -65,13 +63,11 @@ const WRONG: &[(&str, &str, &str)] = &[
         r#"{"Some":"never_a_value","None":"never_a_value"}"#,
         "WrongType",
     ),
-    ("count", "7", "WrongType"),
     ("count", r#""7""#, "WrongType"),
     ("count", r#"{"Some":"7"}"#, "WrongType"),
     // Ids are text, and nothing else names one.
     ("tag", "5", "WrongType"),
     ("tag", r#"{"Some":"t1"}"#, "WrongType"),
-    ("also_tag", r#""t1""#, "WrongType"),
     ("also_tag", "5", "WrongType"),
     ("billed_to", "5", "WrongType"),
     ("seen_by", "5", "WrongType"),
@@ -139,11 +135,11 @@ fn script(world: &mut World<SampleNode>, seed: u64) -> Result<(), Stop> {
         .extend([ann.clone(), ANN.to_owned(), NEVER.to_owned()]);
     let app = world.installed(&ann, sample_bundle())?;
 
-    // A good move, so what the wrong ones change has something to change.
+    // A good move, so what the wrong ones change has something to change, an option given as what it holds among them.
     let good = world.post(
         &move_path(&app, NOTE, "good", "write"),
         Some(&ann),
-        &body_with("says", r#""good""#),
+        &body_with("count", "7"),
     );
     let answer = world.http(&good)?;
     goes(&answer, "a write with every key of its type")?;

@@ -152,10 +152,9 @@ fn script(world: &mut GroupsWorld, seed: u64) -> Result<(), Stop> {
             }
         }
         if holders.len() != 1 {
-            return Err(format!(
-                "two orders asked for {sku}, and {holders:?} hold it, where exactly one line does"
-            )
-            .into());
+            return Err(
+                format!("two orders asked for {sku}, and {holders:?} hold it, where exactly one line does").into(),
+            );
         }
     }
     Ok(())
