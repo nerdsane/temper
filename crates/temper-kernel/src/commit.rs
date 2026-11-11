@@ -2692,11 +2692,6 @@ impl MoveMachine {
         stored.fired = fired.cloned();
         stored.caused_by = caused_by;
         match self.decide(request, cause, &stored.commit_time, &log) {
-            // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
-            Err(reason) if cause == Cause::Request => {
-                let told = decided_on.filter(|_| self.may_hear_how_far(&reason, request, &stored.commit_time, &log));
-                return Ok((MoveReply::Refused { reason }, told));
-            }
             Err(reason) => stored.refused = Some(reason),
             Ok(moved) => {
                 // What the door let through is for this position and no other.
