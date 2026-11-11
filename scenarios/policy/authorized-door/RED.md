@@ -138,3 +138,15 @@ scenario=a_machine_no_one_handed_a_door_reads_nothing seed=1 commit=dbb9d50439c4
 Main's drawn faults now reach a door's listing (R-7), and a caller there can be told no connection, which says nothing ran. So `a_guard_at_a_nodes_door_says_nothing_to_a_stranger` asks again when told that, up to 16 times, as `starting.rs` does, and its line above stops counting. At the commit below, the door branch merged with main and the round's wrong changes put back (`redtree2`), it fails again, through `ws-run`, on seed 1. `an_ask_at_a_nodes_door_is_its_statements_to_answer` stays off main until it passes 200 seeds: asking again the same way, it ran out on 5 of 200 at d92a5ecc4, and it waits on the branch `work/door-ask-at` with its lines. The commit after this line is the merge with the code back byte for byte.
 
 scenario=a_guard_at_a_nodes_door_says_nothing_to_a_stranger seed=1 commit=9ee24d2d465a8f17c28216ffce897724b3aa8045 assertion=transition 80: at a node's door, a stranger heard Some(Guard { action: Name("NoteGated"), sentence: Sentence(the gate is shut), printed: "false" })
+
+## The world asks its orders as a node's door names them (DST-FINDINGS 129)
+
+DST-FINDINGS 129's fix (on main at 20e3ffcc7) sends every message to the actor the door names for its receiver's type and id, so `OrderTold` went to `Order-order-told`, while this world still asked `order-told` and `order-script` by their ids alone: the script opened those orders in actors no message reaches, and `a_commit_writes_what_the_door_let_through_there` went red on main. Now `witnessed.rs` asks each order where the door names it (`at_the_door`, production's `temper_kernel::claims::name_at_the_door`), and the scenario holds its refused and written moves under those names. `witnessed.rs` is shared with `a_door_that_answers_for_another_write_moves_nothing`, so the shared file moved, and every line above for these two scenarios stops counting.
+
+`a_commit_writes_what_the_door_let_through_there`'s red is main as it stands: its text before this change, at 20e3ffcc7, through `ws-run`, failed on seeds 0, 1 and 2 (the lines below). This change is its green.
+
+`a_door_that_answers_for_another_write_moves_nothing`'s red is owed. No plant in `plants/` targets it, so the standard plant runner has none to apply, and its lines above were taken with the door round's wrong changes put back by hand in the code, which is not done again here. Its row is in `run/held-for-sesh.md`.
+
+scenario=a_commit_writes_what_the_door_let_through_there seed=0 commit=20e3ffcc7dccc84f5ca85b4675efee2c0ee8fa64 assertion=transition 431: OrderTold on order-told came due, and no view of its log holds its refusal
+scenario=a_commit_writes_what_the_door_let_through_there seed=1 commit=20e3ffcc7dccc84f5ca85b4675efee2c0ee8fa64 assertion=transition 423: OrderTold on order-told came due, and no view of its log holds its refusal
+scenario=a_commit_writes_what_the_door_let_through_there seed=2 commit=20e3ffcc7dccc84f5ca85b4675efee2c0ee8fa64 assertion=transition 409: OrderTold on order-told came due, and no view of its log holds its refusal

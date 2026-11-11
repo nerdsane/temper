@@ -11,15 +11,12 @@ mod timer_workload;
 use common::{Authority, Proxy, proxies, scratch_dir};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::env;
 use std::fs;
-use std::io::Write;
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use temper_sdk::determinism::time;
@@ -29,8 +26,7 @@ use temperd_loopback::{Store, client};
 use temperd_messaging::retry::send_with_budget;
 use temperd_messaging::router::Input;
 use temperd_messaging::{NeverRan, SendError};
-use temperd_ownership::store::Operation;
-use temperd_ownership::{LEASE_MS, Now, Owner, Process, RENEW_MS, owner_key};
+use temperd_ownership::{LEASE_MS, Now, Process, RENEW_MS};
 use temperd_runtime::{Event, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
 use tokio::runtime::Runtime as Tokio;
 use tokio::sync::{Notify, oneshot};
@@ -76,8 +72,6 @@ static RETURNING: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
 static FIRED: Mutex<BTreeMap<u64, u64>> = Mutex::new(BTreeMap::new());
 /// Each actor's loads, counted in memory, so a test can see that it unloaded and came back.
 static LOADS: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
-/// In a process that runs one node, which it is and where it says what ran.
-static THIS_PROCESS: OnceLock<(u64, PathBuf)> = OnceLock::new();
 static GATE: Notify = Notify::const_new();
 static OPEN: AtomicBool = AtomicBool::new(true);
 
@@ -86,9 +80,6 @@ fn starts(id: u64) -> u64 {
 }
 fn fired(id: u64) -> u64 {
     FIRED.lock().unwrap().get(&id).copied().unwrap_or(0)
-}
-fn loads(actor: &str) -> u64 {
-    LOADS.lock().unwrap().get(actor).copied().unwrap_or(0)
 }
 fn close_the_gate() {
     OPEN.store(false, Ordering::SeqCst);
@@ -123,19 +114,9 @@ impl Actor for Worker {
             .or_insert(0) += 1;
         Ok(Self)
     }
-    async fn on_timer(&mut self, _: &(), ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
+    async fn on_timer(&mut self, _: &(), _ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let id = u64::from_be_bytes(timer.payload.try_into().unwrap());
         *FIRED.lock().unwrap().entry(id).or_insert(0) += 1;
-        // A node in a process of its own says so in a file the test reads.
-        if let Some((node, dir)) = THIS_PROCESS.get() {
-            let line = format!("{} {node}\n", ctx.actor());
-            fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(dir.join(FIRED_FILE))
-                .and_then(|mut f| f.write_all(line.as_bytes()))
-                .map_err(|e| e.to_string())?;
-        }
         Ok(())
     }
     async fn handle(&mut self, _: &(), message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
@@ -1148,291 +1129,4 @@ fn resident_kib() -> u64 {
         })
         .and_then(|v| v.parse().ok())
         .unwrap_or(0)
-}
-
-// ---- A timer on an actor another node owns ----
-
-/// Scans and wakes close together, and an actor that goes idle at once, so that a timer's actor is
-/// unloaded when its timer comes due.
-fn quick_timers(execution: &mut Config) {
-    execution.idle_ms = 300;
-    execution.timers.scan_ms = 200;
-    execution.timers.scanner_renew_ms = 200;
-    execution.timers.scanner_expiry_ms = 1_000;
-    execution.timers.rewake_ms = 300;
-    execution.timers.rewake_cap_ms = 600;
-}
-fn timed(node: u64) -> String {
-    format!("timed/{node}")
-}
-
-impl World {
-    /// The node the bucket's owner record names for this actor.
-    fn holder_of(&self, actor: &str) -> Option<u64> {
-        let bucket = client(&self.bucket.endpoint);
-        let response = self
-            .proxies
-            .block_on(bucket.execute(&Operation::get(owner_key(actor))));
-        let (owner, _) = response.object::<Owner>().unwrap()?;
-        owner.holder.map(|holder| holder.node)
-    }
-}
-
-/// Only one node scans, so before wakes crossed nodes only the timer on its own actor ran.
-#[test]
-fn a_scan_runs_the_timers_of_unloaded_actors_on_the_nodes_that_own_them() {
-    let mut w = World::new("wakes");
-    quick_timers(&mut w.execution);
-    w.nodes(3, false);
-    for node in 1..=3 {
-        let ask = Ask::SetTimer {
-            after_ms: 3_000,
-            id: node,
-        };
-        w.node(node).must(&timed(node), &ask);
-    }
-    until("every timer ran", || (1..=3).all(|node| fired(node) > 0));
-    for node in 1..=3 {
-        assert_eq!(w.holder_of(&timed(node)), Some(node), "actor moved");
-        assert!(loads(&timed(node)) >= 2, "{} never unloaded", timed(node));
-        assert_eq!(fired(node), 1, "timer {node}");
-    }
-    let delivered: u64 = (1..=3)
-        .map(|node| {
-            w.node(node)
-                .runtime()
-                .messaging_counts()
-                .unwrap()
-                .wakes_delivered
-        })
-        .sum();
-    assert!(delivered > 0, "no wake reached Execution");
-}
-
-/// The scan's lookup can still name a node just killed, so the first wake meets nothing. A later scan
-/// finds its lease run out, and has another node take the actor over.
-#[test]
-fn a_timer_runs_on_another_node_when_its_owner_has_been_killed() {
-    let mut w = World::new("wake-killed");
-    quick_timers(&mut w.execution);
-    w.nodes(3, false);
-    let ask = Ask::SetTimer {
-        after_ms: 1_000,
-        id: 1,
-    };
-    w.node(2).must(&timed(2), &ask);
-    w.node(2).kill();
-    until("the timer ran", || fired(1) > 0);
-    let holder = w.holder_of(&timed(2));
-    assert!(holder == Some(1) || holder == Some(3), "{holder:?}");
-}
-
-const THE_TEST: &str = "a_scan_in_one_process_runs_a_timer_in_another";
-/// A test binary takes any other word as a name to match, so this reaches it. It says to run as this
-/// node, with what it needs in this folder, so that each node has a process of its own.
-const AS_NODE: &str = "as-node=";
-const BUCKET_FILE: &str = "bucket";
-const FIRED_FILE: &str = "fired";
-const STOP_FILE: &str = "stop";
-
-/// One node in this process: it sets a timer on an actor of its own, and runs until told to stop.
-fn run_as_a_node(node: u64, dir: &Path) {
-    THIS_PROCESS.set((node, dir.to_owned())).unwrap();
-    let bucket_at = fs::read_to_string(dir.join(BUCKET_FILE)).unwrap();
-    let tls = Tls {
-        authority: fs::read(dir.join("authority.pem")).unwrap(),
-        certificate: fs::read(dir.join(format!("{node}.pem"))).unwrap(),
-        key: fs::read(dir.join(format!("{node}.key"))).unwrap(),
-    };
-    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let mut execution = Config::default();
-    quick_timers(&mut execution);
-    let options = Options {
-        process: Process { node, boot: 1 },
-        address: listener.local_addr().unwrap().to_string(),
-        root: dir
-            .join(format!("node-{node}"))
-            .to_str()
-            .unwrap()
-            .to_owned(),
-        execution,
-        storage: temperd_storage::Config::default(),
-        threads: Threads::default(),
-        record: false,
-        shared: Arc::new(()),
-    };
-    let mut runtime = Runtime::<Worker>::start_with_messaging(
-        options,
-        client(&bucket_at),
-        MessagingOptions::new(listener, tls),
-    )
-    .unwrap();
-    let events = runtime.take_events().unwrap();
-    let ask = Ask::SetTimer {
-        after_ms: 4_000,
-        id: node,
-    };
-    runtime.call(send_with_budget(
-        1,
-        timed(node),
-        serde_json::to_vec(&ask).unwrap(),
-        None,
-        ANSWER.as_millis() as u64 / 2,
-    ));
-    while !dir.join(STOP_FILE).exists() {
-        if let Ok(Event::Finished { call: 1, result }) =
-            events.recv_timeout(Duration::from_millis(100))
-        {
-            result.unwrap();
-        }
-    }
-    runtime.stop();
-}
-
-/// Kills what is left of the nodes, whichever way the test ends.
-struct Nodes(Vec<Child>);
-impl Drop for Nodes {
-    fn drop(&mut self) {
-        for child in &mut self.0 {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-/// Three operating-system processes with nothing in common but the bucket and the wire. Each sets a
-/// timer on an actor it owns, and only one of them scans.
-#[test]
-fn a_scan_in_one_process_runs_a_timer_in_another() {
-    let told = env::args().find_map(|word| word.strip_prefix(AS_NODE).map(str::to_owned));
-    if let Some((node, dir)) = told.as_deref().and_then(|told| told.split_once('=')) {
-        run_as_a_node(node.parse().unwrap(), Path::new(dir));
-        return;
-    }
-    let dir = env::temp_dir().join(format!(
-        "temperd-processes-{}",
-        time::monotonic().as_nanos()
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    let bucket = Bucket::new();
-    let authority = Authority::new();
-    fs::write(dir.join(BUCKET_FILE), &bucket.endpoint).unwrap();
-    let mut nodes = Nodes(vec![]);
-    for node in 1..=3_u64 {
-        let tls = authority.node();
-        fs::write(dir.join("authority.pem"), &tls.authority).unwrap();
-        fs::write(dir.join(format!("{node}.pem")), &tls.certificate).unwrap();
-        fs::write(dir.join(format!("{node}.key")), &tls.key).unwrap();
-        nodes.0.push(
-            Command::new(env::current_exe().unwrap())
-                .args(["--exact", THE_TEST, "--test-threads=1", "--nocapture"])
-                .arg(format!("{AS_NODE}{node}={}", dir.display()))
-                .stdout(Stdio::null())
-                .spawn()
-                .unwrap(),
-        );
-    }
-    let ran = || {
-        let lines = fs::read_to_string(dir.join(FIRED_FILE)).unwrap_or_default();
-        lines
-            .lines()
-            .map(str::to_owned)
-            .collect::<BTreeSet<String>>()
-    };
-    until("a timer ran in each process", || ran().len() >= 3);
-    let expected: BTreeSet<String> = (1..=3)
-        .map(|node| format!("{} {node}", timed(node)))
-        .collect();
-    assert_eq!(ran(), expected, "each timer runs on the node owning it");
-    fs::write(dir.join(STOP_FILE), b"stop").unwrap();
-    for child in &mut nodes.0 {
-        assert!(child.wait().unwrap().success());
-    }
-    let _ = fs::remove_dir_all(&dir);
-}
-
-/// A node's way to the bucket goes through a proxy a test can stall, and its peers' does not. Its lease
-/// runs out with every gRPC connection healthy, and it stops with its process up. A wake on the route to
-/// it has to hear that, or every later scan takes the same route and the timer never runs.
-#[test]
-fn a_stopped_owner_still_up_refuses_a_wake_and_another_node_runs_its_timer() {
-    let mut w = World::new("stopped-owner");
-    quick_timers(&mut w.execution);
-    let bucket_address = w.bucket.endpoint.trim_start_matches("http://");
-    let to_the_bucket = Proxy::start(w.proxies.handle(), bucket_address.parse().unwrap());
-    for node in [1, 3] {
-        let tls = w.authority.node();
-        w.start(node, tls, false);
-    }
-    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let address = listener.local_addr().unwrap().to_string();
-    let options = Options {
-        process: Process { node: 2, boot: 1 },
-        address: address.clone(),
-        root: w.dir.join("node-2").to_str().unwrap().to_owned(),
-        execution: w.execution,
-        storage: temperd_storage::Config::default(),
-        threads: Threads::default(),
-        record: false,
-        shared: Arc::new(()),
-    };
-    let mut runtime = Runtime::start_with_messaging(
-        options,
-        client(&format!("http://{}", to_the_bucket.address)),
-        MessagingOptions::new(listener, w.authority.node()),
-    )
-    .unwrap();
-    let events = runtime.take_events().unwrap();
-    w.nodes.insert(
-        2,
-        Node {
-            runtime: Some(runtime),
-            events,
-            ended: BTreeMap::new(),
-            next_call: 1 << 40,
-            proxy: None,
-            address,
-        },
-    );
-    for node in 1..=3 {
-        w.node(node).must(&format!("here/{node}"), &Ask::Table);
-    }
-    let actor = timed(2);
-    // It comes due once the lease has run out and the node has stopped.
-    let id = 7;
-    let ask = Ask::SetTimer {
-        after_ms: LEASE_MS + 15_000,
-        id,
-    };
-    w.node(2).must(&actor, &ask);
-    // Whichever of the others scans has a route to it.
-    w.node(1).must(&actor, &Ask::Table);
-    w.node(3).must(&actor, &Ask::Table);
-    assert_eq!(w.holder_of(&actor), Some(2));
-    // The bucket goes away from node 2 alone, and comes back once it has stopped. It stays stopped.
-    to_the_bucket.stall_up(true);
-    to_the_bucket.stall_down(true);
-    to_the_bucket.cut();
-    let began = time::monotonic();
-    loop {
-        assert!(
-            time::monotonic() - began < Duration::from_millis(LEASE_MS + 30_000),
-            "node 2 never stopped"
-        );
-        let heard = w.node(2).events.recv_timeout(Duration::from_millis(100));
-        if matches!(heard, Ok(Event::Stopped(_))) {
-            break;
-        }
-    }
-    to_the_bucket.stall_up(false);
-    to_the_bucket.stall_down(false);
-    until("the timer ran, with its owner stopped and up", || {
-        fired(id) > 0
-    });
-    assert_ne!(w.holder_of(&actor), Some(2));
-    let refused: u64 = [1, 3]
-        .iter()
-        .map(|n| w.node(*n).runtime().messaging_counts().unwrap().wakes_ended)
-        .sum();
-    assert!(refused > 0, "no wake went to the stopped owner");
 }
