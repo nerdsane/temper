@@ -15,7 +15,7 @@ use temper_ir::kinds::policy::Who;
 use temper_ir::kinds::principal::CallerKind;
 use temper_kernel::history::HistoryOutcome;
 use temper_kernel::outcome::{FailureCode, ReadOutcome, Reflects};
-use temper_kernel::refusal::{Asked, HowToAsk, Passes, RefusedBy, TypedRefusal, WouldPass};
+use temper_kernel::refusal::{Asked, HowToAsk, LetThrough, RefusedBy, TypedRefusal, WouldLetThrough};
 use temper_sim::{Failure, Schedule};
 
 fn reads_it(run: &mut Script<Desk>, case: &str, _: Option<&str>, at_the_door: bool) -> Result<(), Failure> {
@@ -53,10 +53,10 @@ fn a_long_log_says_nothing(run: &mut Script<Desk>, case: &str) -> Result<(), Fai
     let answered = run.call(case, &body)?;
     let wanted = TypedRefusal {
         refused_by: RefusedBy::NoStatement,
-        would_pass: WouldPass::Callers {
+        would_pass: WouldLetThrough::Callers {
             who: vec![
                 passes_on_staff(),
-                Passes {
+                LetThrough {
                     who: Who::Caller(CallerKind::Person),
                     on_condition: true,
                 },

@@ -16,6 +16,27 @@ As in `../entity-groups`: a parent set and a child set. Callers name roots, a do
 
 A request on an id nobody made is "missed" only if the record exists somewhere: `a_message_lands_where_its_record_is` is unchanged for every record that exists. Nothing else changed from `../entity-groups`.
 
+## From the third plant round
+
+The third independent round (`RESULTS-round-3.md`) found five things this model didn't read (EG3-1 to EG3-5). Each is read now, and the model holds more steps and a wider size for it:
+
+| Finding | Here |
+|---|---|
+| EG3-1. A spawn by a parent nobody opened passed | `a_child_is_made_only_by_a_parent_that_exists`: each child was made by a parent a caller had opened |
+| EG3-2. A refused request that moved another record, or a group's actor applying each move to its root, passed | `a_move_changes_only_the_record_it_names`, off a ghost comparing every record but the named one across a request or a landing (S-COMMIT-02: a refusal writes nothing) |
+| EG3-3. A create or spawn onto a held id was no step at all, so "refused as a typed conflict ... and leaves every record untouched" was never read | Both are steps now, refused with nothing written; `a_create_onto_a_held_id_leaves_every_record_untouched` reads it, witness `a_create_onto_a_held_id_is_refused` |
+| EG3-4. No size let a group make two children | The parts are `x`, `y` and `b.x`, so a parent makes two; witness `a_parent_has_two_children` |
+| EG3-5. No message went to an id nobody made, so S-COMMIT-04's planted defect couldn't act by the message path | A record's move may send to any id the size has words for; the landing on an id nobody made is refused as not found, witness `a_message_to_an_id_nobody_made_is_refused` |
+
+And one step from the code. The IR's spawn takes any id expression, and the step writes what it is given, so a parent can spawn a child under another root's id, or under a root nobody made, and the child goes into the spawner's actor, where no request naming it reaches it, beside any record that already holds that id. This model's `Spawn` wrote the child's id itself and couldn't show that. `SpawnAs` is that step, and the rule `a_spawn_makes_only_its_own_child` refuses it (S-COMMIT-04: a record is "committed in the actor its id names"); without the rule, `what_the_step_made_is_reached_by_its_id` fails. With the rule in, `SpawnAs` adds no state. The code at f793732b2 has no such rule (`check_spawn` in `crates/temper-check/src/loader_checks.rs` checks only the group, `Effect::Spawn` in `crates/temper-step/src/interpret.rs` only the spawner's own table): DST-FINDINGS 155, red on `work/models-round4-red155`.
+
+The wider steps and size make the counts larger (`RESULTS.md`). A round-3 plant still holds only where it can't act: `a-spawn-onto-an-existing-child-makes-it-again` at `small`, whose one value is refused first.
+
+
+## Plant round 4
+
+A fourth independent round wrote seven plants from this model's property list and SPEC rows alone (`RESULTS-round-4.md`). The one this model can express, an own part holding a dot, is caught. The other six need what it leaves out: the make message and make if missing (decision 164 (s)), which no model holds yet, two types under one id, who may read a conflict's holder, a create with no id, and the claim protocol, which is `claims`'.
+
 ## Promises and what fails without each rule
 
 | Rule | Promise it keeps |
@@ -23,6 +44,7 @@ A request on an id nobody made is "missed" only if the record exists somewhere: 
 | `a_childs_id_is_written_as_the_door_reads_it` | `what_the_step_made_is_reached_by_its_id` |
 | `the_door_reads_from_the_right` | the same, for a root whose id holds a dot |
 | `an_own_part_holds_no_dot` | `no_two_makings_give_one_id` |
+| `a_spawn_makes_only_its_own_child` (models-round4) | `what_the_step_made_is_reached_by_its_id`, for a spawn whose id names another root's child |
 | `a_send_goes_to_the_groups_actor` | `a_message_lands_where_its_record_is` |
 | `a_name_is_one_to_one` | `an_actor_holds_one_group` |
 | `a_conflict_asks_the_actor_who_holds_it` | `a_conflict_names_who_holds_the_value` |
