@@ -106,6 +106,9 @@ pub struct Lowering<'p, 'a> {
     pub tables_read: u64,
     /// The definitions some form or expression read.
     pub used: BTreeSet<(usize, &'a str)>,
+    /// Whether what is lowered now is a make's id, the only place a move reads its own id (S-IR-02, S-WORK-05, decision
+    /// 164 (s)). Every other place refuses it, `OwnIdRead`, a message's input included (decision 191 (j)).
+    pub own_id_readable: bool,
 }
 
 impl<'p, 'a> Lowering<'p, 'a> {
@@ -121,6 +124,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
             fresh: 0,
             tables_read: 0,
             used: BTreeSet::new(),
+            own_id_readable: false,
         }
     }
 
@@ -1269,6 +1273,44 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 return self.refuse_named(module, span, Reason::WholeContextRead, named);
             }
             return Ok(Some(Held::Value(self.node(module, span, made, Shape::Plain, &[])?)));
+        }
+        if named == "own_id" {
+            let [of] = arguments else {
+                return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
+            };
+            let of = self.lower(module, of, env, below.child())?;
+            if !matches!(of, Held::Context) {
+                return self.refuse_named(module, span, Reason::WholeContextRead, named);
+            }
+            if !self.own_id_readable {
+                return self.refuse_named(module, span, Reason::OwnIdRead, named);
+            }
+            // The id's own text, as the format function writes an id: what a make's id holds.
+            let own = self.node(module, span, Ir::OwnId, Shape::Plain, &[])?;
+            let made = Ir::Format {
+                template: "{}".into(),
+                values: vec![own.expr.clone()],
+            };
+            let text = self.node(module, span, made, Shape::Text(String::new()), &[&own])?;
+            return Ok(Some(Held::Value(text)));
+        }
+        if named == "sender" {
+            let [of] = arguments else {
+                return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
+            };
+            let of = self.lower(module, of, env, below.child())?;
+            if !matches!(of, Held::Context) {
+                return self.refuse_named(module, span, Reason::WholeContextRead, named);
+            }
+            // The record whose message the move takes, as an id the move can answer to, which the kernel hands it. The
+            // loader says where a move may read it: only where a message caused the move (decision 191 (j)).
+            return Ok(Some(Held::Value(self.node(
+                module,
+                span,
+                Ir::Sender,
+                Shape::Plain,
+                &[],
+            )?)));
         }
         if named == "agent_kind_is" {
             let [of, kind] = arguments else {

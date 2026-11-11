@@ -7,7 +7,7 @@
 //! lowers. `IR_VERSION` versions it, so it can't change outside a bundle's hash (S-IR-03).
 
 /// The file, as Quint reads it.
-pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 7 of it, the IR encoding's version (S-IR-03).
+pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 8 of it, the IR encoding's version (S-IR-03).
 //
 // An app is one file, importing this with `import temper.* from "./temper"` and nothing else but the modules of that file
 // (S-IR-01). It holds one module per record type, each declaring `record`, and last one module for the app's declarations and
@@ -61,7 +61,7 @@ module temper {
     "List", "nth", "append", "concat", "head", "tail", "length", "select", "foldl",
     "Map", "keys", "get", "put", "set", "setBy", "mapBy", "field", "with",
     "after", "between", "milliseconds", "seconds", "minutes", "hours", "whole_days",
-    "format", "as_text", "child_id", "person_of", "acting_for", "created_at", "updated_at", "cron_next",
+    "format", "as_text", "child_id", "person_of", "acting_for", "own_id", "sender", "created_at", "updated_at", "cron_next",
     "digest", "utc_year", "utc_month", "utc_day", "utc_hour", "utc_minute", "utc_second", "utc_weekday",
     "is_person", "is_agent", "is_app", "is_platform", "is_anonymous", "agent_kind_is",
     "by_request", "by_timer", "by_intent", "by_message", "by_module_answer", "by_effect_answer",
@@ -150,6 +150,18 @@ module temper {
     | _ => UserOf("")
   }
   pure def acting_for(c: Ctx): User = person_of(c.principal)
+  /// The text of the id of the move's own record: the record a first move makes, or the one a later move is on. Only a make's
+  /// `id` may read it, so a record of another type is made under the sender's own id (S-IR-02, S-WORK-05, decision 164 (s)).
+  /// A message's input never holds it: its receiver reads `sender(c)` (decision 191 (j)). The kernel knows the id, and in
+  /// Quint this is a stand-in, opaque as `format` is (S-VERIFY-05).
+  pure def own_id(c: Ctx): str = "r0"
+  /// The record whose message the move takes, as an id it can send its answer to: the kernel hands it from the message it
+  /// delivered, as it hands `now`, so the sender writes nothing and nobody can forge it (S-WORK-05, decision 191 (j)). Only
+  /// a move a message caused has one, and the loader lets only such a move read it: one of an action some message or make
+  /// of the app names, published to no other app and taken as no follow-on's path, and only past a guard link that is
+  /// `require(by_message(c), ...)`. A message to it runs an action of the type of every record that sends this move one.
+  /// In Quint this is a stand-in, opaque as `format` is (S-VERIFY-05).
+  pure def sender(c: Ctx): Id = IdOf(["r0"])
   pure def is_person(c: Ctx): bool = match c.principal { | Person(_) => true | _ => false }
   pure def is_agent(c: Ctx): bool = match c.principal { | AgentFor(_) => true | _ => false }
   pure def is_app(c: Ctx): bool = match c.principal { | FromApp(_) => true | _ => false }
