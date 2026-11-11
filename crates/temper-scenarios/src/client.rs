@@ -147,6 +147,17 @@ pub fn ask_to<M: MakesMachine, S: Scenario>(
     Ok(asked)
 }
 
+/// One try of exactly this node, sent now, and nothing waited for: what comes of it comes under what runs next, as a
+/// script that means to see it says.
+pub fn send_now<M: MakesMachine>(
+    sim: &mut Sim<M>,
+    checks: &mut impl Scenario,
+    node: u64,
+    ask: Ask<'_>,
+) -> Result<(), Failure> {
+    send(sim, checks, node, &ask)
+}
+
 /// The seed's schedule runs, one transition at a time, until `done` holds, the run's clock reaches `until_ms`, or the
 /// schedule has nothing more to do.
 fn run_until<M: MakesMachine, S: Scenario>(
@@ -178,10 +189,8 @@ fn send<M: MakesMachine>(
     }
 }
 
-/// May a client ask this again, having heard this of it (`None`: nothing, in all the time it waits)? The one rule for
-/// asking again, for [`ask`]'s own tries and for an ask a world sent another way and heard the end of by [`hear_ends`].
-#[must_use]
-pub fn may_ask_again(is: Asks, ended: Option<&Event>) -> bool {
+/// May a client ask this again, having heard this of it (`None`: nothing, in all the time it waits)?
+fn may_ask_again(is: Asks, ended: Option<&Event>) -> bool {
     let Some(ended) = ended else {
         // Heard of no end, as an answer the runtime lost: it may have run.
         return is != Asks::UnderNoKey;
@@ -208,42 +217,6 @@ fn next_node(world: &World<'_>, to: To, tried: Option<u64>) -> Option<u64> {
         (None, To::Prefer(node)) => taking().find(|one| *one == node).or_else(|| taking().next()),
         (None, To::Any) => taking().next(),
         (Some(tried), _) => taking().filter(|node| *node > tried).min().or_else(|| taking().min()),
-    }
-}
-
-/// One ask already out: its actor, its bytes, and when on the run's clock it was sent.
-pub type Out<'a> = (&'a str, &'a [u8], u64);
-
-/// The ends of asks already out, as their client hears them, each at the time it came: the seed's schedule runs, one
-/// transition at a time, faults and all, as it does while a client waits, until every ask has heard an end of its
-/// actor and its bytes or has had a node's whole promise to its caller (`ASK_WITHIN_MS` and then `ASK_HEAR_ITS_END_MS`,
-/// from when it was sent), or the schedule has nothing more to do. `None` for an ask is that no end came in its time,
-/// so it may have run.
-pub fn hear_ends<M: MakesMachine, S: Scenario>(
-    sim: &mut Sim<M>,
-    checks: &mut S,
-    out: &[Out<'_>],
-) -> Result<Vec<Option<(Event, u64)>>, Failure> {
-    let by = |sent_ms: u64| sent_ms.saturating_add(ASK_WITHIN_MS).saturating_add(ASK_HEAR_ITS_END_MS);
-    let mut ends = Ends {
-        checks,
-        out,
-        ended: vec![None; out.len()],
-    };
-    loop {
-        let now_ms = sim.world().elapsed_ms();
-        let waiting = out
-            .iter()
-            .zip(&ends.ended)
-            .any(|((_, _, sent_ms), ended)| ended.is_none() && now_ms < by(*sent_ms));
-        if !waiting {
-            return Ok(ends.ended);
-        }
-        let before = sim.world().transition();
-        sim.run_for(1, &mut ends)?;
-        if sim.world().transition() == before {
-            return Ok(ends.ended);
-        }
     }
 }
 
@@ -280,47 +253,6 @@ impl<S: Scenario> Scenario for Hearing<'_, S> {
     /// Never, while a client waits: a world's `done` says its own workload has nothing left, and a client's wait ends
     /// only as this module says, on its ask's end or its time. Forwarded, it stopped the schedule before a step was
     /// taken in any world idle but for this ask, so no time passed and no fault was drawn while the client waited.
-    fn done(&self, _world: &World<'_>) -> bool {
-        false
-    }
-    fn begin_install(&mut self, rng: &mut Schedule) -> Option<Request> {
-        self.checks.begin_install(rng)
-    }
-    fn installing(&self, world: &World<'_>) -> bool {
-        self.checks.installing(world)
-    }
-}
-
-/// A world's own checks, which hear everything as ever, and the first end of each ask already out that has heard none.
-struct Ends<'a, 'b, S> {
-    checks: &'a mut S,
-    out: &'a [Out<'b>],
-    ended: Vec<Option<(Event, u64)>>,
-}
-
-impl<S: Scenario> Scenario for Ends<'_, '_, S> {
-    fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
-        self.checks.next_request(rng)
-    }
-    fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
-        self.checks.heard(event, world)?;
-        if let Event::Answered { actor, body, .. } | Event::NotAnswered { actor, body, .. } = event {
-            let unheard = self.out.iter().zip(&self.ended).position(|((asked, awaited, _), ended)| {
-                ended.is_none() && actor.as_str() == *asked && body.as_slice() == *awaited
-            });
-            if let Some(index) = unheard {
-                self.ended[index] = Some((event.clone(), world.elapsed_ms()));
-            }
-        }
-        Ok(())
-    }
-    fn in_node(&mut self, node: &NodeView<'_>) -> Result<(), String> {
-        self.checks.in_node(node)
-    }
-    fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
-        self.checks.across_nodes(world)
-    }
-    /// Never, as `Hearing`'s: the wait ends only on the asks' ends or their time.
     fn done(&self, _world: &World<'_>) -> bool {
         false
     }
