@@ -1494,8 +1494,10 @@ pub struct Sim<M: MakesMachine> {
     /// The harness's counts of torn reads and contended timer entries, as this run last read them.
     torn_seen: u64,
     contended_seen: u64,
-    /// The node whose timer entries a fault set to meet contention last.
-    contended_node: u64,
+    /// The node whose timer entries a drawn fault set to meet contention last, if one has: a 409 a script set is no landing.
+    contended_node: Option<u64>,
+    /// The step of the harness's trace at which each asker whose handler a fault held heard nothing by its limit.
+    unheard_by_their_limit: Vec<usize>,
     /// Nodes whose disks fail their reads now because a DiskReadsFail drew it, until its end is taken.
     reads_failing: BTreeSet<u64>,
     /// The harness's harm records, by place in its list, that a drawn DiskReadsFail did: a read failure a script set
@@ -1660,7 +1662,8 @@ impl<M: MakesMachine> Sim<M> {
             seen_landed: vec![],
             torn_seen: 0,
             contended_seen: 0,
-            contended_node: 0,
+            contended_node: None,
+            unheard_by_their_limit: vec![],
             reads_failing: BTreeSet::new(),
             read_failures_drawn: BTreeSet::new(),
             block_calls: BTreeMap::new(),
@@ -2434,14 +2437,17 @@ impl<M: MakesMachine> Sim<M> {
     #[must_use]
     pub fn harm_in_last_quarter(&self) -> usize {
         let from = self.cluster.trace.len() * 3 / 4;
-        let records = self.cluster.landed.iter();
-        // The harm this counts is what it always counted: the harness's records, and an asker that heard nothing by its
-        // limit. The kinds the run sees land for itself count toward their own landings, not toward this.
-        let lost = self.seen_landed.iter();
-        let lost = lost
-            .filter(|(kind, _, at_step)| *kind == FaultKind::AskAnswerLost && *at_step >= from)
+        // The harm this counts is what it counted before the kinds the run sees land for itself: the harness's records of
+        // the kinds it always drew, and an asker that heard nothing by its limit. A drawn read failure's record, an answer
+        // lost with its connection and the new kinds' landings count toward their own landings, not toward this.
+        let records = self.cluster.landed.iter().enumerate();
+        let records = records.filter(|(at, record)| record.at_step >= from && !self.read_failures_drawn.contains(at));
+        let unheard = self
+            .unheard_by_their_limit
+            .iter()
+            .filter(|at_step| **at_step >= from)
             .count();
-        records.filter(|record| record.at_step >= from).count() + lost
+        records.count() + unheard
     }
     /// For each crash that came inside disk work, what work it was and the changes to the disk that
     /// landed before the one that failed.
@@ -2879,7 +2885,7 @@ impl<M: MakesMachine> Sim<M> {
                     self.land_seen(kind, id.process().node);
                 }
             }
-            (FaultKind::StoreConflict, Step::ContendEntries(node, _)) => self.contended_node = *node,
+            (FaultKind::StoreConflict, Step::ContendEntries(node, _)) => self.contended_node = Some(*node),
             (FaultKind::DiskReadsFail, Step::FailReads(node, true) | Step::RefuseNextRead(node, true)) => {
                 self.reads_failing.insert(*node);
             }
@@ -2901,7 +2907,9 @@ impl<M: MakesMachine> Sim<M> {
         let contended = self.cluster.entries_contended();
         if contended > self.contended_seen {
             self.contended_seen = contended;
-            self.land_seen(FaultKind::StoreConflict, self.contended_node);
+            if let Some(node) = self.contended_node {
+                self.land_seen(FaultKind::StoreConflict, node);
+            }
         }
         if bitten.slow_frames > self.slow_frames_seen {
             self.slow_frames_seen = bitten.slow_frames;
@@ -4020,6 +4028,9 @@ impl<M: MakesMachine> Sim<M> {
             self.asks_out.remove(&call);
             self.asked_of.remove(&call);
             // The handler this ask waited on was held past its asker's limit, and its asker has now heard nothing by it.
+            if self.asks_held.contains(&call) {
+                self.unheard_by_their_limit.push(self.cluster.trace.len());
+            }
             if self.asks_held.remove(&call) {
                 self.land_seen(FaultKind::AskAnswerLost, out.node);
             }
