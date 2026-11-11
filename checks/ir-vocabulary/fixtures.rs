@@ -34,7 +34,8 @@ use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, Many
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
-    ActionRef, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+    ActionRef, AppChange, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What,
+    Who,
 };
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{AlternateId, Field, Record, ShortLived, Stamp, Superstate, ThirdParty};
@@ -3093,6 +3094,12 @@ fn other_kind_breaks() -> Vec<Break> {
         Break {
             what: "a condition on a statement about a part of the app",
             change: |app| app.policy.statements[0].what = What::ReadsOfApp(AppPart::Grants),
+            kind: Kind::Policy,
+            problem: Problem::ConditionOnAppPart,
+        },
+        Break {
+            what: "a condition on a statement about a change to the app",
+            change: |app| app.policy.statements[0].what = What::ChangesOfApp(AppChange::Propose),
             kind: Kind::Policy,
             problem: Problem::ConditionOnAppPart,
         },

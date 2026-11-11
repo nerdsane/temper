@@ -62,6 +62,9 @@ pub enum What {
     /// Reads of what the kernel keeps for the app. Who may read it is all a statement says: it has no record to
     /// read a condition against.
     ReadsOfApp(AppPart),
+    /// Who may make this change to the app. Who may make it is all a statement says: it has no condition, and names
+    /// no record.
+    ChangesOfApp(AppChange),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +116,19 @@ pub enum AppPart {
     VaultKeys,
 }
 
+/// A change to an app, each a journaled move of its control actor, which the library names and no bundle declares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppChange {
+    Propose,
+    Deploy,
+    GiveGrant,
+    TakeGrant,
+    ReadProposals,
+    Rename,
+    Delete,
+    WriteVaultKey,
+}
+
 /*~ } ~*/
 
 //@ } // verus!
@@ -125,6 +141,22 @@ impl AppPart {
             Self::EventStream => "event_stream",
             Self::PendingWork => "pending_work",
             Self::VaultKeys => "vault_keys",
+        })
+    }
+}
+
+impl AppChange {
+    /// What a refusal calls this change. Nothing keys on it.
+    pub fn name(self) -> Name {
+        Name::of_the_library(match self {
+            Self::Propose => "propose",
+            Self::Deploy => "deploy",
+            Self::GiveGrant => "give_grant",
+            Self::TakeGrant => "take_grant",
+            Self::ReadProposals => "read_proposals",
+            Self::Rename => "rename",
+            Self::Delete => "delete",
+            Self::WriteVaultKey => "write_vault_key",
         })
     }
 }

@@ -10,7 +10,7 @@ use cedar_policy_core::ast as cedar;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
 use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::policy::{AppPart, Decision, ReadFields, Statement, What, Who};
+use temper_ir::kinds::policy::{AppChange, AppPart, Decision, ReadFields, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::STAMP_NAMES;
 use temper_ir::limits::{DepthLeft, RECURSION};
@@ -51,6 +51,7 @@ pub struct Types {
     action: cedar::EntityType,
     read: cedar::EntityType,
     read_part: cedar::EntityType,
+    change_of_app: cedar::EntityType,
     record: cedar::EntityType,
     part: cedar::EntityType,
     foreign: cedar::EntityType,
@@ -77,6 +78,7 @@ impl Types {
             action: of("App::Action")?,
             read: of("App::Read")?,
             read_part: of("App::ReadPart")?,
+            change_of_app: of("App::ChangeOfApp")?,
             record: of("App::Record")?,
             part: of("App::Part")?,
             foreign: of("App::Foreign")?,
@@ -156,6 +158,12 @@ impl Types {
         uid(&self.part, part_id(part))
     }
 
+    /// One change to the app, as an action of its own. Its type is its own, so no app's action, read or part has its
+    /// id, whatever the app names them.
+    pub fn change_of_app(&self, change: AppChange) -> cedar::EntityUID {
+        uid(&self.change_of_app, change_id(change))
+    }
+
     /// What a principal is in when a grant makes it one of the app's owners.
     pub fn owners(&self) -> cedar::EntityUID {
         uid(&self.owners, OWNERS)
@@ -176,6 +184,19 @@ const fn part_id(part: AppPart) -> &'static str {
         AppPart::EventStream => "event_stream",
         AppPart::PendingWork => "pending_work",
         AppPart::VaultKeys => "vault_keys",
+    }
+}
+
+const fn change_id(change: AppChange) -> &'static str {
+    match change {
+        AppChange::Propose => "propose",
+        AppChange::Deploy => "deploy",
+        AppChange::GiveGrant => "give_grant",
+        AppChange::TakeGrant => "take_grant",
+        AppChange::ReadProposals => "read_proposals",
+        AppChange::Rename => "rename",
+        AppChange::Delete => "delete",
+        AppChange::WriteVaultKey => "write_vault_key",
     }
 }
 
@@ -446,6 +467,7 @@ fn covers(types: &Types, app: &App, statement: &Statement) -> Vec<cedar::EntityU
             named.map(|field| types.read_of(&record.0, field)).collect()
         }
         What::ReadsOfApp(part) => vec![types.read_of_part(*part)],
+        What::ChangesOfApp(change) => vec![types.change_of_app(*change)],
     }
 }
 

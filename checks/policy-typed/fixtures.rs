@@ -18,7 +18,7 @@ use temper_ir::kinds::action::{Action, Effect, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, CalendarPart, Context, Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::message::{Import, PinnedContract};
 use temper_ir::kinds::policy::{
-    ActionRef, AppPart, Decision, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+    ActionRef, AppChange, AppPart, Decision, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
 };
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record, Stamp};
@@ -53,6 +53,17 @@ const PARTNER_ID: &str = "partner-app";
 const OWNED: &str = "NoteOwned";
 /// What the library names of what the kernel keeps for an app.
 const PARTS: [AppPart; 4] = [AppPart::Grants, AppPart::EventStream, AppPart::PendingWork, AppPart::VaultKeys];
+/// What the library names of the changes to an app, each by the word a spec writes it with.
+const CHANGES: [(&str, AppChange); 8] = [
+    ("AppPropose", AppChange::Propose),
+    ("AppDeploy", AppChange::Deploy),
+    ("AppGiveGrant", AppChange::GiveGrant),
+    ("AppTakeGrant", AppChange::TakeGrant),
+    ("AppReadProposals", AppChange::ReadProposals),
+    ("AppRename", AppChange::Rename),
+    ("AppDelete", AppChange::Delete),
+    ("AppWriteVaultKey", AppChange::WriteVaultKey),
+];
 
 fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this fixture is a name")
@@ -178,6 +189,15 @@ fn part(decision: Decision, who: Who, of: AppPart) -> Statement {
     }
 }
 
+fn change(decision: Decision, who: Who, of: AppChange) -> Statement {
+    Statement {
+        decision,
+        who,
+        what: What::ChangesOfApp(of),
+        condition: None,
+    }
+}
+
 fn only(fields: &[&str]) -> ReadFields {
     ReadFields::Only(fields.iter().map(|field| name(field)).collect())
 }
@@ -205,7 +225,8 @@ fn partner() -> Who {
 fn statements() -> Vec<Statement> {
     use Decision::{Forbid, Permit};
     let label_is_ok = equal(Expr::Input(name(KEY)), literal(text("ok")));
-    vec![
+    let every_change = CHANGES.map(|(_, of)| change(Permit, person_kind(), of));
+    let mut all = vec![
         moves(Permit, person_kind(), NOTE, &[OPEN], None),
         moves(Permit, person_kind(), NOTE, &[STAMP], Some(Expr::CausedBy(Cause::Request))),
         moves(Permit, partner(), NOTE, &[STAMP], None),
@@ -224,7 +245,9 @@ fn statements() -> Vec<Statement> {
         part(Permit, reviewer(), AppPart::VaultKeys),
         part(Forbid, reviewer(), AppPart::VaultKeys),
         part(Permit, Who::Owners, AppPart::VaultKeys),
-    ]
+    ];
+    all.extend(every_change);
+    all
 }
 
 /// The app the loader admits, and the door decides under.
@@ -336,6 +359,17 @@ fn the_loader(broken: &mut Vec<String>) {
             other => broken.push(format!("a condition on the app's {of:?}: {other:?}")),
         }
     }
+    // Nor has a statement about a change to the app.
+    for (_, of) in CHANGES {
+        let with_a_condition = Statement {
+            condition: Some(Expr::CausedBy(Cause::Request)),
+            ..change(Permit, person_kind(), of)
+        };
+        match check_app(&with(with_a_condition), &CEILINGS) {
+            Err(refusal) if refusal.problem == Problem::ConditionOnAppPart && refusal.within == of.name() => {}
+            other => broken.push(format!("a condition on the change {of:?}: {other:?}")),
+        }
+    }
     // The one spelling: nothing but a plain name can be an action's name at all.
     for spelled in ["Note.NoteStamp", "Action::\"NoteStamp\"", "App::Action::NoteStamp", "Note Stamp", ""] {
         if Name::parse(spelled).is_ok() {
@@ -370,6 +404,35 @@ fn the_library(broken: &mut Vec<String>) {
     }
     if !policy.statements.iter().any(|one| one.who == Who::Owners) {
         broken.push("a spec's statement for the app's owners does not reach the IR".to_owned());
+    }
+    // The whole-form fixture names no change to the app, so a statement on each is written into its policy here.
+    let last = "    { decide: Permit, who: AppOwners, what: ReadsOfApp(AppVaultKeys), when: Always },\n";
+    let statement = |word: &str| {
+        format!("    {{ decide: Permit, who: HasRole(\"manager\"), what: ChangesOfApp({word}), when: Always }},\n")
+    };
+    let written: String = CHANGES.iter().map(|(word, _)| statement(word)).collect();
+    if spec.matches(last).count() != 1 {
+        broken.push("the whole-form fixture's last statement is not where this writes the changes".to_owned());
+        return;
+    }
+    let with_changes = spec.replace(last, &format!("{last}{written}"));
+    let bundle = [file("shop.qnt", &with_changes), file("score.rs", &score), file("charge.rs", &charge)];
+    let policy = match load(&bundle, &CEILINGS) {
+        Ok(admitted) => admitted.ir.policy,
+        Err(refusal) => {
+            broken.push(format!("the whole-form fixture with a statement on each change does not load: {refusal:?}"));
+            return;
+        }
+    };
+    let manager = Who::Role(RoleRef(name("manager")));
+    for (word, of) in CHANGES {
+        let reached = policy
+            .statements
+            .iter()
+            .any(|one| one.what == What::ChangesOfApp(of) && one.who == manager && one.condition.is_none());
+        if !reached {
+            broken.push(format!("a spec's statement on the change {word} does not reach the IR as {of:?}"));
+        }
     }
 }
 
@@ -473,6 +536,14 @@ fn moves_decide(broken: &mut Vec<String>) {
     an_owner.principal.owner = true;
     if door.decide(&an_owner) != PolicyAnswer::Permit {
         broken.push("a move for the app's owners was refused to an owner".to_owned());
+    }
+    // A permit on every change to the app lets no move through, an action named as a change is named included.
+    for (_, of) in CHANGES {
+        let named = of.name();
+        let answered = door.decide(&request(&alice, &[], &[], named.as_str(), vec![]));
+        if answered != PolicyAnswer::Refuse {
+            broken.push(format!("a move of an action named {} answered {answered:?}", named.as_str()));
+        }
     }
     // A spelling of the action that names no statement's action decides nothing: Name is all an action's id is.
     for spelled in ["Stamp", "Note_NoteStamp", "notestamp", "NOTESTAMP", "NoteStamp_"] {

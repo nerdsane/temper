@@ -19,7 +19,8 @@ use crate::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, 
 use crate::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use crate::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use crate::kinds::policy::{
-    ActionRef, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+    ActionRef, AppChange, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What,
+    Who,
 };
 use crate::kinds::principal::{CallerKind, Cause};
 use crate::kinds::record::{AlternateId, Field, Record, ShortLived, Stamp, Superstate, ThirdParty};
@@ -3094,6 +3095,7 @@ impl Canonical for What {
     //@         What::Moves { record, actions } => seq![0u8] + fields2(record, actions),
     //@         What::Reads { record, fields } => seq![1u8] + fields2(record, fields),
     //@         What::ReadsOfApp(p0) => seq![2u8] + fields1(p0),
+    //@         What::ChangesOfApp(p0) => seq![3u8] + fields1(p0),
     //@     }
     //@ }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
@@ -3101,6 +3103,7 @@ impl Canonical for What {
     //@         What::Moves { record, actions } => levels > 1 && record.is_value((levels - 2) as nat) && actions.is_value((levels - 2) as nat),
     //@         What::Reads { record, fields } => levels > 1 && record.is_value((levels - 2) as nat) && fields.is_value((levels - 2) as nat),
     //@         What::ReadsOfApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
+    //@         What::ChangesOfApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@     }
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool {
@@ -3108,6 +3111,7 @@ impl Canonical for What {
     //@         (What::Moves { record, actions }, What::Moves { record: record_b, actions: actions_b }) => record.same_as(&record_b) && actions.same_as(&actions_b),
     //@         (What::Reads { record, fields }, What::Reads { record: record_b, fields: fields_b }) => record.same_as(&record_b) && fields.same_as(&fields_b),
     //@         (What::ReadsOfApp(p0), What::ReadsOfApp(p0_b)) => p0.same_as(&p0_b),
+    //@         (What::ChangesOfApp(p0), What::ChangesOfApp(p0_b)) => p0.same_as(&p0_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -3125,6 +3129,11 @@ impl Canonical for What {
             }
             What::ReadsOfApp(p0) => {
                 out.push(b'\x02');
+                //@ proof { lemma_fields1(*p0); }
+                p0.encode(out, below.child())?;
+            }
+            What::ChangesOfApp(p0) => {
+                out.push(b'\x03');
                 //@ proof { lemma_fields1(*p0); }
                 p0.encode(out, below.child())?;
             }
@@ -3172,6 +3181,18 @@ impl Canonical for What {
                 let (got_p0, next) = AppPart::decode(input, n0, below.child())?;
                 //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
                 Ok((What::ReadsOfApp(got_p0), next))
+            }
+            b'\x03' => {
+                //@ proof {
+                //@     assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded()) && value is ChangesOfApp
+                //@         implies holds_at(input@, n0 as int, value->ChangesOfApp_0.encoded())
+                //@             && fields1(value->ChangesOfApp_0) == value->ChangesOfApp_0.encoded() by {
+                //@         lemma_fields1(value->ChangesOfApp_0);
+                //@     }
+                //@ }
+                let (got_p0, next) = AppChange::decode(input, n0, below.child())?;
+                //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((What::ChangesOfApp(got_p0), next))
             }
             _ => Err(InputError::Malformed {
                 reading: "a statement's object",
@@ -3467,6 +3488,49 @@ impl Canonical for AppPart {
             _ => {
                 return Err(InputError::Malformed {
                     reading: "a part of what the kernel keeps for an app",
+                });
+            }
+        };
+        Ok((value, next))
+    }
+}
+
+impl Canonical for AppChange {
+    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { AppChange::Propose => 0u8, AppChange::Deploy => 1u8, AppChange::GiveGrant => 2u8, AppChange::TakeGrant => 3u8, AppChange::ReadProposals => 4u8, AppChange::Rename => 5u8, AppChange::Delete => 6u8, AppChange::WriteVaultKey => 7u8 }] }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
+
+    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
+        out.push(match self {
+            AppChange::Propose => b'\x00',
+            AppChange::Deploy => b'\x01',
+            AppChange::GiveGrant => b'\x02',
+            AppChange::TakeGrant => b'\x03',
+            AppChange::ReadProposals => b'\x04',
+            AppChange::Rename => b'\x05',
+            AppChange::Delete => b'\x06',
+            AppChange::WriteVaultKey => b'\x07',
+        });
+        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
+        Ok(())
+    }
+
+    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        //@ broadcast use lemma_holds_at_tag;
+        let (tag, next) = read_byte(input, at)?;
+        //@ proof { lemma_byte_form(input@, at as int); }
+        let value = match tag {
+            b'\x00' => AppChange::Propose,
+            b'\x01' => AppChange::Deploy,
+            b'\x02' => AppChange::GiveGrant,
+            b'\x03' => AppChange::TakeGrant,
+            b'\x04' => AppChange::ReadProposals,
+            b'\x05' => AppChange::Rename,
+            b'\x06' => AppChange::Delete,
+            b'\x07' => AppChange::WriteVaultKey,
+            _ => {
+                return Err(InputError::Malformed {
+                    reading: "a change to an app",
                 });
             }
         };

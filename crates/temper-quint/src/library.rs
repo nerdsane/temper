@@ -342,8 +342,23 @@ module temper {
   type ReadsDecl = AllFields | OnlyFields(List[str])
   /// What the kernel keeps for an app. A statement may name these, and no bundle declares them.
   type AppPart = AppGrants | AppEventStream | AppPendingWork | AppVaultKeys
-  type WhatDecl = MovesOf({ record: str, moves: List[str] }) | ReadsOf({ record: str, fields: ReadsDecl }) | ReadsOfApp(AppPart)
-  /// A condition names a pure def of (t: Row, c: Ctx) in the record's module, so a statement of ReadsOfApp has none.
+  /// A change to an app, each a journaled move of its control actor. A statement may name these, and no bundle declares them.
+  type AppChange =
+    | AppPropose
+    | AppDeploy
+    | AppGiveGrant
+    | AppTakeGrant
+    | AppReadProposals
+    | AppRename
+    | AppDelete
+    | AppWriteVaultKey
+  type WhatDecl =
+    | MovesOf({ record: str, moves: List[str] })
+    | ReadsOf({ record: str, fields: ReadsDecl })
+    | ReadsOfApp(AppPart)
+    | ChangesOfApp(AppChange)
+  /// A condition names a pure def of (t: Row, c: Ctx) in the record's module, so a statement of ReadsOfApp or ChangesOfApp
+  /// has none.
   type WhenDecl = Always | WhenHolds(str)
   type Statement = { decide: Decide, who: WhoDecl, what: WhatDecl, when: WhenDecl }
   /// What the policy itself must decide for this caller, whatever else its statements say. Data to Quint.
