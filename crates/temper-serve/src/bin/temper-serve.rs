@@ -836,7 +836,13 @@ impl ProgramSeam for ServeSeam {
             grants,
         } = begins;
         let hear_grants = hear_grants(&self.0, grants);
-        outside::start(&self.0, (apps, finding), clock, (jitter, &trusted, &api_names), hear_grants)
+        outside::start(
+            &self.0,
+            (apps, finding),
+            clock,
+            (jitter, &trusted, &api_names),
+            hear_grants,
+        )
     }
 }
 

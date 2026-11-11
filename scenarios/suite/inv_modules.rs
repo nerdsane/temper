@@ -99,7 +99,10 @@ impl Invariant for SendsOnceAJournaledStart {
         }
         for (key, times) in &heard {
             if *times > 1 {
-                return Err(broken(self.name(), format!("the outside world heard door call {key} {times} times")));
+                return Err(broken(
+                    self.name(),
+                    format!("the outside world heard door call {key} {times} times"),
+                ));
             }
             // A start not read at this step, its log's read deferred, may hold it: that waits for a step that reads all.
             if !deferred && !started.contains(key) {
