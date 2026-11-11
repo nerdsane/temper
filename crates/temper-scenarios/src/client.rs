@@ -139,13 +139,15 @@ pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: 
         run_until(sim, &mut hearing, asking_until, |world, _| {
             next_node(world, tried).is_some()
         })?;
-        let Some(node) = next_node(&sim.world(), tried) else {
+        // Past a node's ask time a client sends nothing more.
+        let Some(node) = next_node(&sim.world(), tried).filter(|_| sim.world().elapsed_ms() < asking_until) else {
             break;
         };
         tried = Some(node);
         hearing.ended = None;
+        // What the try sets going moves on as the seed's schedule moves everything, faults and all: no step of it runs
+        // with faults off.
         send(sim, &mut hearing, node, &ask)?;
-        sim.drive(&mut hearing, |_| true, |_| false)?;
         run_until(sim, &mut hearing, heard_by, |_, hearing| hearing.ended.is_some())?;
         let mut this_try = hearing.ended.take();
         // What it heard last is its answer, unless it may ask again: then it waits out a delay first, and an end that
