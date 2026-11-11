@@ -186,7 +186,11 @@ impl Run {
     /// Each keyed ask whose last try ended with no answer: it may have run, or nothing was heard of it.
     #[must_use]
     pub fn open(&self) -> Vec<Heard> {
-        let open = self.judge.heard.iter().filter(|heard| heard.is == Asks::UnderItsKey && !heard.answered());
+        let open = self
+            .judge
+            .heard
+            .iter()
+            .filter(|heard| heard.is == Asks::UnderItsKey && !heard.answered());
         open.cloned().collect()
     }
 
@@ -209,7 +213,13 @@ impl Run {
             match self.swarm.kind(&mut self.draw) {
                 Kind::Request => {
                     let request = self.a_request();
-                    let nodes = self.sim.world().nodes().iter().map(temper_sim::NodeView::id).collect::<Vec<_>>();
+                    let nodes = self
+                        .sim
+                        .world()
+                        .nodes()
+                        .iter()
+                        .map(temper_sim::NodeView::id)
+                        .collect::<Vec<_>>();
                     let to = nodes
                         .get(self.draw.choose(nodes.len().max(1)))
                         .map_or(To::Any, |node| To::Prefer(*node));
