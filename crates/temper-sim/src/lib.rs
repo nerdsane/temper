@@ -296,7 +296,9 @@ impl FaultKind {
             Self::CrashInCommit | Self::MessageDuplicated | Self::MessageReordered => 60,
             Self::RollingUpgrade => 2,
             Self::StoreRequestTimedOut | Self::TornRead => 30,
-            Self::DiskReadsFail | Self::StoreConflict => 8,
+            // It needs a handler at work at the moment it is drawn, as HandlerStalled does.
+            Self::DiskReadsFail => 30,
+            Self::StoreConflict => 8,
             // It needs a handler at work at the moment it is drawn, which few transitions have.
             Self::HandlerStalled => 60,
             // Each lasts the rest of the run once it begins.
@@ -318,7 +320,8 @@ impl FaultKind {
             Self::RollingUpgrade => 0,
             Self::StoreRequestTimedOut => 60,
             Self::TornRead => 300,
-            Self::DiskReadsFail | Self::StoreConflict => 30,
+            Self::DiskReadsFail => 300,
+            Self::StoreConflict => 30,
             Self::HandlerStalled => 300,
             Self::SlowStore | Self::SlowNetwork => 2,
         }
