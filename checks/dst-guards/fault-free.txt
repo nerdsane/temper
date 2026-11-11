@@ -235,6 +235,7 @@ scenarios/kernel/deploy-one-node/the_pointer_moves_from_its_head_under_faults.rs
 scenarios/kernel/idempotent-retries/accounts.rs answer drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/idempotent-retries/accounts.rs answer quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/idempotent-retries/accounts.rs deploy quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
+scenarios/kernel/idempotent-retries/accounts.rs deploy_answered quiet 1 | S-EVOLVE-03 | known-failing only (row 89, DST-FINDINGS 166): the deploy's answer waited for as before dd406550b; no gate scenario calls it
 scenarios/kernel/idempotent-retries/accounts.rs holding_script_faults_last_look quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/idempotent-retries/accounts.rs lease_runs_out pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/idempotent-retries/accounts.rs of_control drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
@@ -243,6 +244,9 @@ scenarios/kernel/idempotent-retries/past_the_window_a_repeat_is_new.rs time_jump
 scenarios/kernel/log-chain/chained.rs a_run quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/log-chain/chained.rs asked drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/log-chain/chained.rs asked pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
+scenarios/kernel/log-chain/chained_as_restored.rs a_run quiet 1 | S-LOG-07 | known-failing only (history rows 38, 40 and 87, beside the gate): chained.rs as it stood before e1ffdf71d, whose same phase chained.rs keeps owed
+scenarios/kernel/log-chain/chained_as_restored.rs asked drive 1 | S-LOG-07 | known-failing only (history rows 38, 40 and 87, beside the gate): chained.rs as it stood before e1ffdf71d, whose same phase chained.rs keeps owed
+scenarios/kernel/log-chain/chained_as_restored.rs asked pass 1 | S-LOG-07 | known-failing only (history rows 38, 40 and 87, beside the gate): chained.rs as it stood before e1ffdf71d, whose same phase chained.rs keeps owed
 scenarios/kernel/messages-between-actors/a_message_reaches_the_name_the_door_gives_its_receiver.rs script pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/messages-between-actors/a_message_to_an_id_two_types_share_reaches_its_own_type.rs script pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/messages-between-actors/an_intent_that_cannot_run_yet_is_not_lost.rs script pass 2 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
@@ -274,18 +278,17 @@ scenarios/kernel/module-node/world.rs options end-seeded-faults 1 | owed | on ma
 scenarios/kernel/module-node/world.rs pass pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/module-node/world.rs pass_until pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/module-node/world.rs through_the_seeds_faults quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
+scenarios/kernel/outside-effects/a_lost_at_most_once_effect_ends_within_its_wait.rs script pass 1 | S-WORK-07 | known-failing only (history row 70, held for Sesh): the wait for the lost effect's end as before dbabbdd29
 scenarios/kernel/outside-effects/a_nodes_ask_ends_at_its_limit.rs script pass-where 3 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/outside-effects/a_stuck_call_delays_only_its_own_record.rs pass_until pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/outside-effects/a_stuck_call_delays_only_its_own_record.rs script end-seeded-faults 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/outside-effects/a_stuck_call_delays_only_its_own_record.rs script quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/outside-effects/a_stuck_call_delays_only_its_own_record.rs settle pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/kernel/outside-effects/an_answer_no_statement_permits_writes_nothing.rs run end-seeded-faults 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/outside-effects/an_answer_no_statement_permits_writes_nothing.rs script drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/outside-effects/an_answer_no_statement_permits_writes_nothing.rs script pass 2 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/outside-effects/at_most_once_is_never_sent_twice.rs script pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/outside-effects/effect_leaves_only_after_its_commit_is_confirmed.rs script drive 2 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/outside-effects/effect_leaves_only_after_its_commit_is_confirmed.rs script pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/kernel/outside-effects/every_asked_effect_reaches_the_door.rs script end-seeded-faults 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/outside-effects/every_asked_effect_reaches_the_door.rs script quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/outside-effects/final_outcome_is_never_performed_again.rs script pass 3 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/outside-effects/status_query_settles_an_unknown_before_any_resend.rs script pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
@@ -361,7 +364,6 @@ scenarios/kernel/timers/tickets.rs answer_to pass 1 | owed | on main at 40cbc331
 scenarios/kernel/timers/tickets.rs ask_again quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/timers/tickets.rs settle quiet 2 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/timers/tickets.rs watch pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/kernel/timers/tickets.rs watch quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/timers/timer_fires_on_an_unloaded_actor.rs run no-faults 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/timers/timer_fires_on_an_unloaded_actor.rs script pass 2 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/typed-status/a_failure_stays_typed_in_its_actor_or_app.rs every_node_down_while drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
@@ -372,6 +374,8 @@ scenarios/kernel/typed-status/world.rs time_passes pass 1 | owed | on main at 40
 scenarios/kernel/unique-key-claims/a_claim_is_released_only_once_its_move_cannot_commit.rs script pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/unique-key-claims/a_first_create_through_the_door_claims_its_value_once.rs script pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/unique-key-claims/a_move_whose_position_moved_runs_again.rs moved_once pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
+scenarios/kernel/unique-key-claims/a_value_given_up_goes_by_its_follow_on_under_every_fault.rs both_read quiet 1 | S-COMMIT-04 | known-failing only (history row 83, DST-FINDINGS 165): the last look as history had it
+scenarios/kernel/unique-key-claims/a_value_given_up_goes_by_its_follow_on_under_every_fault.rs script quiet 1 | S-COMMIT-04 | known-failing only (history row 83, DST-FINDINGS 165): the last look as history had it
 scenarios/kernel/unique-key-claims/a_value_given_up_goes_by_the_kernels_own_follow_on.rs both_read quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/unique-key-claims/a_value_given_up_goes_by_the_kernels_own_follow_on.rs script quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/unique-key-claims/accounts.rs call drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep

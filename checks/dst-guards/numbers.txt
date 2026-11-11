@@ -331,9 +331,8 @@ scenarios/kernel/commit-core/a_commit_holds_each_follow_on_as_declared.rs LOOK_E
 scenarios/kernel/commit-core/a_failure_says_its_own_sentence.rs run.faults vec![] | base
 scenarios/kernel/commit-core/a_fire_commits_its_writes_and_follow_ons.rs BEFORE_IT_FIRES_MS 500 | base
 scenarios/kernel/commit-core/a_fire_is_checked_at_the_position_it_fills.rs BEFORE_IT_FIRES_MS 500 | base
+scenarios/kernel/commit-core/a_fire_is_one_append_of_the_whole_move.rs ALL_DUE_MS 5_000 | decision 183; history row restored by stream D (r3): the fire held to its one due time, in place of FIRES_WITHIN_MS and LOOK_EVERY_MS
 scenarios/kernel/commit-core/a_fire_is_one_append_of_the_whole_move.rs DUE_IN_MS 2_000 | base
-scenarios/kernel/commit-core/a_fire_is_one_append_of_the_whole_move.rs FIRES_WITHIN_MS 2*PAST_ANY_LEASE_MS | base
-scenarios/kernel/commit-core/a_fire_is_one_append_of_the_whole_move.rs LOOK_EVERY_MS 1_000 | base
 scenarios/kernel/commit-core/a_fire_is_one_append_of_the_whole_move.rs run.steps STEPS_UNDER_FAULTS | base
 scenarios/kernel/commit-core/a_fire_takes_what_its_arming_stored.rs FIRES_WITHIN_MS 2*PAST_ANY_LEASE_MS | base
 scenarios/kernel/commit-core/a_fire_takes_what_its_arming_stored.rs LOOK_EVERY_MS 1_000 | base
@@ -538,6 +537,8 @@ scenarios/kernel/idempotent-retries/a_key_belongs_to_the_actor_it_reaches.rs KEY
 scenarios/kernel/idempotent-retries/a_platform_key_from_another_caller_is_a_conflict.rs SHARED_KEYS 4 | base
 scenarios/kernel/idempotent-retries/a_repeat_comes_before_if_match_and_a_pin.rs LOOKED_AT 40 | base
 scenarios/kernel/idempotent-retries/a_repeat_gets_its_first_receipt.rs LOOKED_AT 40 | base
+scenarios/kernel/idempotent-retries/accounts.rs DEPLOY_WAITS 240 | decision 183; row 89 restored (r4), asked only by the known-failing a_repeat_crosses_an_answered_deploy (DST-FINDINGS 166)
+scenarios/kernel/idempotent-retries/accounts.rs DEPLOY_WAIT_MS 1_000 | decision 183; row 89 restored (r4), asked only by the known-failing a_repeat_crosses_an_answered_deploy (DST-FINDINGS 166)
 scenarios/kernel/idempotent-retries/accounts.rs PAST_ANY_LEASE_MS 25_000 | base
 scenarios/kernel/idempotent-retries/accounts.rs SENDS 5 | base
 scenarios/kernel/idempotent-retries/accounts.rs SETTLES_IN_MS 2_000 | base
@@ -549,6 +550,7 @@ scenarios/kernel/idempotent-retries/accounts.rs WAIT_MS 1_000 | base
 scenarios/kernel/idempotent-retries/accounts.rs holding_script_faults_last_look.steps STEPS_UNDER_FAULTS | base
 scenarios/kernel/idempotent-retries/keys_stay_out_of_record_state.rs KEYS 40 | base
 scenarios/kernel/idempotent-retries/keys_stay_out_of_record_state.rs ROW_GROWS_BY 16 | base
+scenarios/kernel/idempotent-retries/mod.rs KNOWN_FAILING sha256:13b2519b7c18ca8a | new: the folder's known-failing facts (crate::known, decision 183), run beside the gate and never by it
 scenarios/kernel/idempotent-retries/past_the_window_a_repeat_is_new.rs DAY_MS 86_400_000 | base
 scenarios/kernel/idempotent-retries/same_key_another_write_is_a_typed_conflict.rs KEYS 6 | base
 scenarios/kernel/log-chain/a_head_in_an_answer_is_the_logs.rs LEAST_RANGES 1 | base
@@ -563,6 +565,7 @@ scenarios/kernel/log-chain/chained.rs STEPS 4_000 | base
 scenarios/kernel/log-chain/chained.rs WORK_BETWEEN_FAULTS 3 | base
 scenarios/kernel/log-chain/chained.rs under_faults.rates sha256:0a7f294f0bebe754 | base
 scenarios/kernel/log-chain/chained.rs under_faults.steps STEPS | base
+scenarios/kernel/log-chain/mod.rs KNOWN_FAILING sha256:3d994d7b65d229b2 | new: the folder's known-failing facts (crate::known, decision 183), run beside the gate and never by it
 scenarios/kernel/log-chain/the_chain_stays_whole_across_restarts.rs LEAST_RESTORES_WITH_A_HEAD 1 | base
 scenarios/kernel/log-chain/the_chain_stays_whole_across_restarts.rs LEAST_WALKS 40 | base
 scenarios/kernel/messages-between-actors/an_intent_that_cannot_run_yet_is_not_lost.rs PAST_THE_RETRIES_MS 10*60_000 | base
@@ -645,6 +648,7 @@ scenarios/kernel/outside-effects/every_asked_effect_reaches_the_door.rs MOVES 24
 scenarios/kernel/outside-effects/every_asked_effect_reaches_the_door.rs STEPS 4_000 | base
 scenarios/kernel/outside-effects/every_repeat_carries_its_label.rs ANSWERS_AFTER_MS 100_000 | base
 scenarios/kernel/outside-effects/final_outcome_is_never_performed_again.rs IDLE_MS 600_000 | base
+scenarios/kernel/outside-effects/mod.rs KNOWN_FAILING sha256:e035056c082e2f9f | new: the folder's known-failing facts (crate::known, decision 183), run beside the gate and never by it
 scenarios/kernel/outside-effects/new_holder_journals_a_start_with_no_end_unknown.rs ANSWERS_AFTER_MS 100_000 | base
 scenarios/kernel/outside-effects/one_effect_per_record_in_flight.rs STUCK_FOR_MS 100_000 | base
 scenarios/kernel/outside-effects/retries_end_inside_every_window.rs SIX_HOURS_MS 21_600_000 | base
@@ -794,13 +798,11 @@ scenarios/kernel/start-path/the_door_answers_under_the_apps_own_bundle.rs STEPS_
 scenarios/kernel/start-path/the_door_answers_under_the_apps_own_bundle.rs TENANT 3 | base
 scenarios/kernel/start-path/the_door_answers_under_the_apps_own_bundle.rs run.steps STEPS_A_ROUND | base
 scenarios/kernel/timers/a_409_on_a_timers_entry_loses_no_timer.rs DOWN_MS 1_000 | base
-scenarios/kernel/timers/a_409_on_a_timers_entry_loses_no_timer.rs run.faults faults_here() | base
 scenarios/kernel/timers/a_delivery_fires_only_a_live_due_arming.rs LOOKS 60 | base
 scenarios/kernel/timers/a_delivery_fires_only_a_live_due_arming.rs LOOK_EVERY_MS 2_000 | base
 scenarios/kernel/timers/a_delivery_fires_only_a_live_due_arming.rs MOVES_UNDER_FAULTS 40 | base
 scenarios/kernel/timers/a_delivery_fires_only_a_live_due_arming.rs ROUNDS 8 | base
 scenarios/kernel/timers/a_delivery_fires_only_a_live_due_arming.rs STEPS_PER_ROUND 250 | base
-scenarios/kernel/timers/a_delivery_fires_only_a_live_due_arming.rs run.faults faults_here().into_iter().filter(once).collect() | base
 scenarios/kernel/timers/a_delivery_fires_only_a_live_due_arming.rs run.steps STEPS_PER_ROUND | base
 scenarios/kernel/timers/a_give_up_is_one_commit_of_its_arming.rs DUE_IN_MS 2_000 | base
 scenarios/kernel/timers/a_give_up_is_one_commit_of_its_arming.rs MINUTE_MS 60_000 | base
@@ -822,7 +824,6 @@ scenarios/kernel/timers/an_early_delivery_keeps_the_timers_retries.rs run.faults
 scenarios/kernel/timers/armings_end_under_every_fault.rs MOVES 60 | base
 scenarios/kernel/timers/armings_end_under_every_fault.rs ROLL_RATE 40 | base
 scenarios/kernel/timers/armings_end_under_every_fault.rs STEPS 4_000 | base
-scenarios/kernel/timers/armings_end_under_every_fault.rs run.faults faults_here() | base
 scenarios/kernel/timers/armings_end_under_every_fault.rs run.rates vec![(FaultKind::RollingUpgrade,ROLL_RATE)] | base
 scenarios/kernel/timers/armings_end_under_every_fault.rs run.steps STEPS | base
 scenarios/kernel/timers/log_with_a_live_arming_has_its_timer.rs MOVES 200 | base
@@ -830,7 +831,6 @@ scenarios/kernel/timers/log_with_a_live_arming_has_its_timer.rs STEPS 4_000 | ba
 scenarios/kernel/timers/log_with_a_live_arming_has_its_timer.rs run.faults sha256:641f9b532b0d8358 | base
 scenarios/kernel/timers/log_with_a_live_arming_has_its_timer.rs run.steps STEPS | base
 scenarios/kernel/timers/lost_nodes_timers_fire_with_nothing_asking.rs LOST 1 | base
-scenarios/kernel/timers/lost_nodes_timers_fire_with_nothing_asking.rs run.faults faults_here() | base
 scenarios/kernel/timers/tickets.rs EXPIRY_MS 30_000 | base
 scenarios/kernel/timers/tickets.rs IDLE_MS 5_000 | base
 scenarios/kernel/timers/tickets.rs LOOKS 5 | base
@@ -843,14 +843,13 @@ scenarios/kernel/timers/tickets.rs SETTLING_RUNS 5 | base
 scenarios/kernel/timers/tickets.rs WATCHED_MS 20*MINUTE_MS | base
 scenarios/kernel/timers/timer_fires_on_an_unloaded_actor.rs TICKETS sha256:def71e025daed2b5 | base
 scenarios/kernel/timers/timer_fires_on_an_unloaded_actor.rs run.faults vec![] | base
+scenarios/kernel/timers/timer_out_of_retries_ends_in_a_journaled_give_up.rs JOURNALED_WITHIN_MINUTES 15 | decision 183; history row restored by stream D (r3): the give-up journaled within its stated time
 scenarios/kernel/timers/timer_out_of_retries_ends_in_a_journaled_give_up.rs MOST_MINUTES 180 | base
 scenarios/kernel/timers/timer_out_of_retries_ends_in_a_journaled_give_up.rs STEPS 3_000 | base
-scenarios/kernel/timers/timer_out_of_retries_ends_in_a_journaled_give_up.rs run.faults faults_here() | base
 scenarios/kernel/timers/timer_out_of_retries_ends_in_a_journaled_give_up.rs run.steps STEPS | base
 scenarios/kernel/timers/timers_fire_after_every_node_restarts.rs DOWN_MS [1_000,10_000,90_000] | base
 scenarios/kernel/timers/timers_fire_after_every_node_restarts.rs MOVES_ON_THE_LONG_LOG 20 | base
 scenarios/kernel/timers/timers_fire_after_every_node_restarts.rs TICKETS sha256:61700eef8a22b690 | base
-scenarios/kernel/timers/timers_fire_after_every_node_restarts.rs run.faults faults_here() | base
 scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs ANSWERED 320 | base
 scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs ASKS_AGAIN 64 | base
 scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs CHOSEN_A_ROUND 4 | base
@@ -897,8 +896,8 @@ scenarios/kernel/unique-key-claims/each_value_stays_with_one_record_under_faults
 scenarios/kernel/unique-key-claims/each_value_stays_with_one_record_under_faults.rs CALLER_WAITS_MS 60_000 | base
 scenarios/kernel/unique-key-claims/each_value_stays_with_one_record_under_faults.rs READ_ROUNDS 8 | base
 scenarios/kernel/unique-key-claims/each_value_stays_with_one_record_under_faults.rs STEPS 3_000 | base
-scenarios/kernel/unique-key-claims/each_value_stays_with_one_record_under_faults.rs run.faults sha256:f3ddb80704c95024 | base
 scenarios/kernel/unique-key-claims/each_value_stays_with_one_record_under_faults.rs run.steps STEPS | base
+scenarios/kernel/unique-key-claims/mod.rs KNOWN_FAILING sha256:3e038e7fe460ad7b | new: the folder's known-failing facts (crate::known, decision 183), run beside the gate and never by it
 scenarios/kernel/unique-key-claims/two_creates_of_one_value_make_one_record.rs ROUNDS 3 | base
 scenarios/policy/authorized-door/a_commit_writes_what_the_door_let_through_there.rs STEPS_UNDER_FAULTS 3_000 | base
 scenarios/policy/authorized-door/a_commit_writes_what_the_door_let_through_there.rs run.steps STEPS_UNDER_FAULTS | base
@@ -1004,6 +1003,7 @@ scenarios/read/api-and-install/a_first_move_on_anothers_app_records_the_mover.rs
 scenarios/read/api-and-install/a_first_move_on_anothers_app_records_the_mover.rs REPLACED_ONE_IN 8 | base
 scenarios/read/api-and-install/each_log_names_its_head_on_a_receipt.rs ASKED_AGAIN 3 | base
 scenarios/read/api-and-install/each_log_names_its_head_on_a_receipt.rs UNDER_FAULTS 10 | base
+scenarios/read/api-and-install/mod.rs KNOWN_FAILING sha256:16f879d8708934f6 | new: the folder's known-failing facts (crate::known, decision 183), run beside the gate and never by it
 scenarios/read/api-and-install/world.rs ATTEMPTS 4 | base
 scenarios/read/api-and-install/world.rs LEASE_PASSED_MS 25_000 | base
 scenarios/read/api-and-install/world.rs MOST_ASKS 512 | base
@@ -1085,6 +1085,7 @@ scenarios/read/real-app-inputs/a_value_is_claimed_through_the_route.rs WORK 6 | 
 scenarios/read/real-app-inputs/an_input_option_takes_what_it_holds.rs WORK 8 | base
 scenarios/read/real-app-inputs/any_id_names_one_actor.rs THE_LONGEST 1024 | base
 scenarios/read/real-app-inputs/any_id_names_one_actor.rs WORK 3 | base
+scenarios/read/real-app-inputs/mod.rs KNOWN_FAILING sha256:e92dc8cf1678de25 | new: the folder's known-failing facts (crate::known, decision 183), run beside the gate and never by it
 scenarios/read/real-app-inputs/world.rs ATTEMPTS 4 | base
 scenarios/read/real-app-inputs/world.rs LEASE_PASSED_MS 25_000 | base
 scenarios/read/real-app-inputs/world.rs MOST_OUT 4 | base
