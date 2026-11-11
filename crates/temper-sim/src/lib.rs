@@ -4531,7 +4531,7 @@ impl<M: MakesMachine> Sim<M> {
 
     /// Each node's turn at following its apps' grants, as a real node's program does (`temper_host::grants::NodeGrants`):
     /// what came of each ask; what each commit of a control actor it confirms asks again, as serve's `hear_grants` asks;
-    /// each by the same steps as a caller's. Nothing asks on a clock alone (S-WORK-04, decision 177): what a caller asks
+    /// what a machine left wanting, asked something with none adopted; each by the same steps as a caller's. Nothing asks on a clock alone (S-WORK-04, decision 177): what a caller asks
     /// is asked before at the shell (`asks_before_a_request`).
     fn a_grants_turn_on_each_node(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         if self.grants.is_empty() {
@@ -4549,6 +4549,13 @@ impl<M: MakesMachine> Sim<M> {
                 continue;
             };
             asks.extend(grants.on_commit(&running).into_iter().map(|ask| (node, ask)));
+        }
+        // What a machine left wanting, asked something with none of its app's grants adopted, as a node's program asks at
+        // each turn of its pointers (DST-FINDINGS 161).
+        for (node, grants) in &self.grants {
+            if self.cluster.booted(*node) && !self.cluster.paused(*node) {
+                asks.extend(grants.wanted().into_iter().map(|ask| (*node, ask)));
+            }
         }
         for (node, ask) in asks {
             if !self.cluster.booted(node) {

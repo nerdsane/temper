@@ -670,9 +670,14 @@ impl NodeFacts for OnThisNode<'_> {
 
 /// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs, as
 /// `temper_host::pointers::PointerTurns` takes them. A deploy reaches this node here, with no restart.
-fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>) -> Result<(), WillNotServe> {
+fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants) -> Result<(), WillNotServe> {
     let mut turns = PointerTurns::default();
+    let grants = grants.clone();
     node.keep_running(PointerTurns::every_ms(), move |node| {
+        // What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161).
+        for ask in grants.wanted() {
+            adopt_grants(node, &grants, &ask);
+        }
         if let Err(why) = turns.begin(&node.board_rows(), &OnThisNode(node)) {
             say(&format!("serve: a turn at this node's pointers said {}", why.0));
             return;
@@ -713,7 +718,7 @@ impl<T: Unpin> core::future::Future for Done<T> {
 
 /// What this node's program meets of its node as it starts (`temper_host::program`): this host's I/O, each call holding
 /// its thread as the node's own calls do, and its long-running parts begun on threads of their own.
-struct ServeSeam(Node<Hosted<PlatformMachine>>);
+struct ServeSeam(Node<Hosted<PlatformMachine>>, NodeGrants);
 
 impl ProgramSeam for ServeSeam {
     type Parts = OutsideBegins;
@@ -778,7 +783,7 @@ impl ProgramSeam for ServeSeam {
         Done(Some(starting.starts().reports()))
     }
     fn keep_the_pointers(&self) -> Result<(), WillNotServe> {
-        keep_the_pointers(&self.0)
+        keep_the_pointers(&self.0, &self.1)
     }
     fn run_off_handlers(&self, begins: OutsideBegins) -> Result<(), WillNotServe> {
         let OutsideBegins {
@@ -886,7 +891,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     say(&format!("serve: listening on {}", settings.listen));
     // What each effect's jitter draws from: this boot, under what only this operator's root key says.
     let jitter = sha256(&[seed.as_slice(), boot.to_be_bytes().as_slice()].concat()).0;
-    let seam = ServeSeam(node);
+    let seam = ServeSeam(node, grants.clone());
     let parts = OutsideBegins {
         apps: outside_work,
         clock: host.deadline_clock(),
