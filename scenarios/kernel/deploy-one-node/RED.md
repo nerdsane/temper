@@ -190,9 +190,21 @@ scenario=a_node_serves_a_bundle_it_was_not_started_with seed=1 commit=25f6be0db5
 
 With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
 outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
-store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` b86836918, these
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
 scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
 here changed for it. Each line says what it said and why, as far as that is known (routed in
 run/unit-notes/dst-pathologies.md):
 
+- `a_deploy_on_an_old_base_is_a_conflict` seeds 0: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_deploy_survives_a_restart` seeds 0,2: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_handler_between_a_turn_and_its_row_is_in_the_drain` seeds 0: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_node_serves_a_bundle_it_was_not_started_with` seeds 0: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_refused_admission_moves_no_pointer` seeds 0: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_second_proposal_on_one_base_is_a_conflict` seeds 0: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_start_with_no_end_ends_unknown` seeds 0,1: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
 - `an_admission_ends_once_by_its_verdict` seeds 0,1,2: "a control log that does not read left its start at None". Cause: under faults in waits (F: reproduce and triage).
+- `converted_records_move_by_their_own_commits` seeds 0: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).
+- `crashed_admission_ends_refused_and_unknown` seeds 0,1: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `one_apps_move_cant_reach_anothers_pointer` seeds 0,1,2: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `refused_admission_leaves_every_app_as_it_was` seeds 0: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `the_pointer_moves_from_its_head_under_faults` seeds 6: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).

@@ -332,7 +332,7 @@ scenario=a_body_past_its_cap_is_heard_refused seed=3 commit=8c13c1d58c09021d72f9
 
 With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
 outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
-store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` b86836918, these
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
 scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
 here changed for it. Each line says what it said and why, as far as that is known (routed in
 run/unit-notes/dst-pathologies.md):
@@ -349,7 +349,7 @@ run/unit-notes/dst-pathologies.md):
 - `a_move_reads_what_its_app_declares` seeds 0,2,3: "count given as "None" should have gone through, and got 503". Cause: one ask under faults, none again under its key (B: the one client).
 - `a_path_names_its_actions_record` seeds 0: "a move at /apps/6f975a03c365100fee98037f396bc42/tdata/Tag('o". Cause: one ask under faults, none again under its key (B: the one client).
 - `a_read_gives_what_a_move_takes` seeds 0: "a read of the copy should have gone through, and got 503 {"c". Cause: one ask under faults, none again under its key (B: the one client).
-- `a_repeat_is_read_as_it_was_sent` seeds 0: "a move whose input a record reads should have gone through,". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_repeat_is_read_as_it_was_sent` seeds 0,1: "a move this version's record declares should have gone throu". Cause: one ask under faults, none again under its key (B: the one client).
 - `a_value_is_claimed_through_the_route` seeds 0,2: "the first account a value could be claimed for should have g". Cause: one ask under faults, none again under its key (B: the one client).
 - `a_wrong_value_moves_nothing` seeds 0,3: "aside given as {} should have been refused as bad_input, and". Cause: one ask under faults, none again under its key (B: the one client).
 - `an_input_option_takes_what_it_holds` seeds 1: "aside given as ["a word"] should have been refused as bad_in". Cause: one ask under faults, none again under its key (B: the one client).
