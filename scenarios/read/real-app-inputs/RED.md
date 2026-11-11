@@ -787,3 +787,19 @@ scenario=a_spawn_makes_only_its_own_records_child seed=0 commit=017c58569c1395da
 scenario=a_spawn_makes_only_its_own_records_child seed=1 commit=017c58569c1395da86753cf15f4520924eaaec24 assertion=transition 1806: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote Order-Order-o1, which is another actor's
 scenario=a_spawn_makes_only_its_own_records_child seed=2 commit=017c58569c1395da86753cf15f4520924eaaec24 assertion=transition 1960: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote Order-Order-o1, which is another actor's
 scenario=a_spawn_makes_only_its_own_records_child seed=3 commit=017c58569c1395da86753cf15f4520924eaaec24 assertion=transition 1733: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Order-o1, add_line at position 1: it wrote Order-Order-o1, which is another actor's
+
+## Frozen reds under decision 191 (q), one wire form for an optional value (wire-cleanup, about 6:24 pm, 11 November)
+
+Sesh's "6 yes" (decision 191 (q)) replaces decision 103's default: an optional value under a key is what it holds, or the key left out, both ways. These three scenarios assert decision 103's forms as behaviour, so at the lead's ruling (about 5:35 pm) they are recorded as frozen reds and their files are not edited:
+- an_input_option_takes_what_it_holds: options taken as {"Some": v} and "None", a nested option only in the table's form, answers in the table's form.
+- a_move_reads_what_its_app_declares: "None" and {"Some": v} read under optional keys, and a nested "slot":"None".
+- a_wrong_value_moves_nothing: a nested option left out, or bare, refused as WrongType.
+
+Each turns red on its body's nested "slot":"None", which the one form refuses. These lines come from run/pre-push.sh on ws-8 at a9a84be5a on work/wire-cleanup. Each pair was red here and not on main, or red on main another way, cut by pre-push at 200 characters:
+
+scenario=a_move_reads_what_its_app_declares seed=1 commit=a9a84be5afa8c8c53485ab070c583854f38ff0ad assertion=a write that leaves its options out should have gone through, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"place\", reason: WrongType }",...
+scenario=a_wrong_value_moves_nothing seed=1 commit=a9a84be5afa8c8c53485ab070c583854f38ff0ad assertion=a write with every key of its type should have gone through, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"place\", reason: WrongType }",...
+scenario=an_input_option_takes_what_it_holds seed=0 commit=a9a84be5afa8c8c53485ab070c583854f38ff0ad assertion=an option given as what it holds should have gone through, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"place\", reason: WrongType }",...
+scenario=an_input_option_takes_what_it_holds seed=1 commit=a9a84be5afa8c8c53485ab070c583854f38ff0ad assertion=an option given as what it holds should have gone through, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"place\", reason: WrongType }",...
+
+Owner: none to fix (frozen). D deletes them once the suite covers S-IR-06. checks/49-ir-vocabulary holds the one form in their place (its rows from c884870ac).
