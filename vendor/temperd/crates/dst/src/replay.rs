@@ -689,8 +689,9 @@ fn read_new_image(mut image: Vec<u8>) -> Result<(ActorState, u64)> {
     Ok((state, seq as u64))
 }
 /// Every row of an image's `_temperd_kv`, key and value, in key order, read through SQLite on no disk at all, as
-/// [`read_image`] reads them: what an independent reader of the bucket finds an actor holds. None when it has no
-/// `_temperd_kv` (v2's own patch, decision 188).
+/// [`read_image`] reads them: what an independent reader of the bucket finds an actor holds. Nothing when it has no
+/// `_temperd_kv` (v2's own patch, decision 188). Each read is through a new database, as `read_new_image`'s is, so a
+/// judge that reads mid-run may move SQLite's one random generator, as the audit's and the trace check's reads do.
 pub fn read_rows(mut image: Vec<u8>) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
     let text = |e: rusqlite::Error| e.to_string();
     if image.len() < 100 {
@@ -728,6 +729,29 @@ pub fn read_rows(mut image: Vec<u8>) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
 /// (v2's own patch, decision 188).
 pub fn rebuild_rows(files: &BTreeMap<u64, Vec<u8>>) -> Result<Option<Vec<(Vec<u8>, Vec<u8>)>>> {
     rebuild_image(files)?.map(read_rows).transpose()
+}
+/// What a restore of the actor whose files sit under this prefix would hold, from these stored objects: the rows of its
+/// newest epoch with a TXID 1, as the audit chooses a restorable image (`restorable_image`). `None` when no epoch of
+/// its files has one. Objects of other actors, and of an actor whose name starts with this one's, are not its own
+/// (v2's own patch, decision 188).
+pub fn restorable_rows<'a>(
+    actor_prefix: &str,
+    objects: impl Iterator<Item = (&'a str, &'a [u8])>,
+) -> Result<Option<Vec<(Vec<u8>, Vec<u8>)>>> {
+    let mut epochs: BTreeMap<u64, BTreeMap<u64, Vec<u8>>> = BTreeMap::new();
+    for (key, bytes) in objects {
+        if let Some(file) = parse_file_key(key).filter(|file| file.actor_prefix == actor_prefix) {
+            epochs
+                .entry(file.epoch)
+                .or_default()
+                .insert(file.txid, bytes.to_vec());
+        }
+    }
+    let newest = epochs
+        .into_iter()
+        .rev()
+        .find(|(_, files)| files.contains_key(&1));
+    newest.map_or(Ok(None), |(_, files)| rebuild_rows(&files))
 }
 /// What these files of one epoch rebuild to. `None` when there is no TXID 1.
 pub fn rebuild_state(files: &BTreeMap<u64, Vec<u8>>) -> Result<Option<ActorState>> {

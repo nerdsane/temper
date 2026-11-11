@@ -199,6 +199,9 @@ impl FollowsGrants for LearnedGrants {
     }
 }
 
+/// A row of an actor's database, its key and its value.
+pub type Row = (Vec<u8>, Vec<u8>);
+
 /// The name a scenario knows a runtime's actor by.
 fn scenario_name(actor: &str) -> String {
     actor.strip_prefix(RUN_APP).unwrap_or(actor).replace(APP_MARK, "/")
@@ -3029,27 +3032,16 @@ impl<M: MakesMachine> Sim<M> {
         let stored = self.cluster.stored_objects("");
         stored.map(|(key, bytes)| (key.to_owned(), bytes.to_vec())).collect()
     }
-    /// What this actor's stored files rebuild to, read by temperd's own replay, an independent reader of the bucket
-    /// (`temperd_dst::replay::rebuild_rows`): each row of its newest epoch with a first commit, as temperd's audit chooses
-    /// it, in key order. `None` when no epoch of its files has one. What a judge reads, as the suite's audit does, not
-    /// anything a node or a caller can see.
+    /// What a restore of this actor would hold, as temperd's own replay rebuilds it from the bucket as it stands, an
+    /// independent reader (`temperd_dst::replay::restorable_rows`): each row of its newest epoch with a first commit, in
+    /// key order. `None` when no epoch of its files has one. What a judge reads, as the suite's audit does, not anything a
+    /// node or a caller can see; a read mid-run may move SQLite's random generator, as the audit's own reads do.
     ///
     /// # Errors
     /// What the replay says of files it can't rebuild or an image it can't read.
-    pub fn rebuilt_rows(&self, actor: &str) -> Result<Option<Vec<(Vec<u8>, Vec<u8>)>>, String> {
+    pub fn rebuilt_rows(&self, actor: &str) -> Result<Option<Vec<Row>>, String> {
         let prefix = Self::bucket_prefix(actor);
-        let own = prefix.trim_end_matches('/');
-        let mut epochs: BTreeMap<u64, BTreeMap<u64, Vec<u8>>> = BTreeMap::new();
-        for (key, bytes) in self.cluster.stored_objects(&prefix) {
-            if let Some(file) = temperd_dst::replay::parse_file_key(key).filter(|file| file.actor_prefix == own) {
-                epochs.entry(file.epoch).or_default().insert(file.txid, bytes.to_vec());
-            }
-        }
-        let newest = epochs.into_iter().rev().find(|(_, files)| files.contains_key(&1));
-        match newest {
-            Some((_, files)) => temperd_dst::replay::rebuild_rows(&files),
-            None => Ok(None),
-        }
+        temperd_dst::replay::restorable_rows(prefix.trim_end_matches('/'), self.cluster.stored_objects(&prefix))
     }
     /// The name this actor's files sit under in the bucket.
     #[must_use]
