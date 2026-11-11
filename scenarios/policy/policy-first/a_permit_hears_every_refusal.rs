@@ -13,7 +13,7 @@ use crate::Ending;
 use temper_ir::kinds::Sentence;
 use temper_ir::values::Value;
 use temper_kernel::commit::RefusedFor;
-use temper_kernel::refusal::{RefusedBy, WouldPass};
+use temper_kernel::refusal::{RefusedBy, WouldLetThrough};
 use temper_sim::{Failure, Schedule};
 
 /// What this move says, which must be this reason, at a position or not.
@@ -50,7 +50,7 @@ fn bob_hears_all_of_it(run: &mut Script<Desk>, case: &str) -> Result<(), Failure
     let refused = hears(run, BOB, ("Release", case, &[]), &RefusedFor::WrongStatus, true)?;
     if !matches!(
         refused.told.as_ref().map(|told| &told.would_pass),
-        Some(WouldPass::Statuses { .. })
+        Some(WouldLetThrough::Statuses { .. })
     ) {
         return run.fail(format!("Bob may Release, and his refusal says no status: {refused:?}"));
     }
@@ -102,7 +102,7 @@ fn a_forbid_says_so_to_who_holds_a_permit(run: &mut Script<Desk>, case: &str) ->
     );
     let may_stop = matches!(
         refused.told.as_ref().map(|told| &told.would_pass),
-        Some(WouldPass::ForbidNoLongerHolding)
+        Some(WouldLetThrough::ForbidNoLongerHolding)
     );
     if refused.reason != RefusedFor::PolicyRefused || !named || !may_stop || position.is_some() {
         return run.fail(format!(

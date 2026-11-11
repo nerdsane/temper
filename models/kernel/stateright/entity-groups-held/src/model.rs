@@ -6,7 +6,9 @@
 //!
 //! `../entity-groups` is this model before the second plant round. What is new here: what records hold a value is read over every
 //! log (E-1), a move that meets a held value is read for leaving every record untouched (E-2), and a caller may name an id nobody
-//! made, which is refused as not found (E-3).
+//! made, which is refused as not found (E-3). From the third round (EG3-1 to EG3-5): a child made only by a parent that exists, a
+//! move changing only the record it names, a create or spawn onto a held id offered and refused with nothing written, a part `y`
+//! so a parent can make two children, and a send to an id nobody made, its landing refused as not found.
 
 use small::{Rule, Small};
 use stateright::{Model, Property};
@@ -54,6 +56,14 @@ pub struct State {
     pub gave_a_held_value: bool,
     /// Ghost: a request on an id nobody made was refused as not found.
     pub refused_not_found: bool,
+    /// Ghost (EG3-2): a request or a landing changed a record other than the one it named.
+    pub moved_another: bool,
+    /// Ghost (EG3-3): a create or spawn onto an id some record holds changed a log.
+    pub touched_an_existing_id: bool,
+    /// Ghost (EG3-3), for a witness: a create or spawn onto an id some record holds was refused.
+    pub refused_a_held_id: bool,
+    /// Ghost (EG3-5), for a witness: a message to an id nobody made was refused as not found where it landed.
+    pub message_refused_not_found: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -62,6 +72,9 @@ pub enum Step {
     Open(String),
     /// That root's move, which makes a child under this part, giving it this value.
     Spawn { parent: String, part: String, value: u8 },
+    /// That root's move, which makes a child under an id its input names, as the IR's spawn takes any id expression: its own
+    /// child's, another root's child's, or one under a root nobody made (models-round4, from EG3-1 and the code).
+    SpawnAs { parent: String, id: String, value: u8 },
     /// A caller's move on this record, by its id alone: one that exists, or one nobody made.
     Request(Record),
     /// A record's move sends a message to this record.
@@ -119,6 +132,13 @@ pub const RULES: &[Rule] = &[
         entry: "S-LOG-01, S-IR-05",
         says: "an id that can't stand in an actor's name goes there as its digest, so two ids never share one actor",
         breaks: &["an_actor_holds_one_group"],
+        size: "default",
+    },
+    Rule {
+        name: "a_spawn_makes_only_its_own_child",
+        entry: "S-COMMIT-04",
+        says: "a record is committed in the actor its id names, so a spawn whose id is not a child of the moving record is refused",
+        breaks: &["what_the_step_made_is_reached_by_its_id"],
         size: "default",
     },
     Rule {
@@ -241,6 +261,10 @@ impl Model for EntityGroups {
             opened: vec![],
             gave_a_held_value: false,
             refused_not_found: false,
+            moved_another: false,
+            touched_an_existing_id: false,
+            refused_a_held_id: false,
+            message_refused_not_found: false,
         }]
     }
 
@@ -260,12 +284,21 @@ impl Model for EntityGroups {
                 }
             }
         }
+        for root in self.size.roots {
+            for (_, id) in self.every_id().into_iter().filter(|(set, _)| *set == Set::Child) {
+                for value in 0..self.size.values {
+                    steps.push(Step::SpawnAs { parent: (*root).to_owned(), id: id.clone(), value });
+                }
+            }
+        }
         for held in s.logs.values().flatten() {
             steps.push(Step::Request(held.record.clone()));
             steps.push(Step::Send(held.record.clone()));
         }
         for record in self.every_id() {
             if !Self::exists(s, &record) {
+                // EG3-5: a record's move may send to an id nobody made, as a caller may request one.
+                steps.push(Step::Send(record.clone()));
                 steps.push(Step::Request(record));
             }
         }
@@ -273,9 +306,33 @@ impl Model for EntityGroups {
 
     fn next_state(&self, s: &State, step: Step) -> Option<State> {
         let mut next = self.step(s, step.clone())?;
+        // EG3-2, S-COMMIT-02 and S-COMMIT-04: a request or a landing changes only the record it names, so one refused writes
+        // nothing at all. Every other record is compared across the step.
+        let named = match &step {
+            Step::Request(record) => Some(record.clone()),
+            Step::Land(at) => s.messages.get(*at).cloned(),
+            _ => None,
+        };
+        if let Some(named) = named {
+            let others = |st: &State| -> Vec<Held> {
+                st.logs.values().flatten().filter(|held| held.record != named).cloned().collect()
+            };
+            next.moved_another |= others(s) != others(&next);
+        }
+        // EG3-3, S-COMMIT-04: a create or spawn onto an id another record holds "is refused as a typed conflict ... and leaves
+        // every record untouched".
+        let onto_existing = match &step {
+            Step::Open(root) => Self::exists(s, &(Set::Parent, root.clone())),
+            Step::Spawn { parent, part, .. } => {
+                Self::exists(s, &(Set::Parent, parent.clone()))
+                    && self.child_id(parent, part).is_some_and(|id| Self::exists(s, &(Set::Child, id)))
+            }
+            _ => false,
+        };
+        next.touched_an_existing_id |= onto_existing && next.logs != s.logs;
         // S-COMMIT-04: a move that would give a record a value another record already holds is refused, and leaves every record
         // untouched. What holds a value is read from every log, not from the registry.
-        if let Step::Spawn { value, .. } = step {
+        if let Step::Spawn { value, .. } | Step::SpawnAs { value, .. } = step {
             let held = s.logs.values().flatten().any(|held| held.value == Some(value));
             next.gave_a_held_value |= held && next.logs != s.logs;
         }
@@ -296,7 +353,9 @@ impl EntityGroups {
             Step::Open(root) => {
                 let record = (Set::Parent, root);
                 if Self::exists(s, &record) {
-                    return None;
+                    // EG3-3: a create onto an existing id is a step, refused as a typed conflict, and writes nothing.
+                    next.refused_a_held_id = true;
+                    return Some(next);
                 }
                 let actor = self.door(&record);
                 next.opened.push(record.1.clone());
@@ -312,7 +371,9 @@ impl EntityGroups {
                 let id = self.child_id(&parent, &part)?;
                 let record = (Set::Child, id.clone());
                 if s.logs.get(&actor).is_some_and(|log| log.iter().any(|held| held.record == record)) {
-                    return None;
+                    // EG3-3: a spawn onto an existing id is a step, refused as a typed conflict, and writes nothing.
+                    next.refused_a_held_id = true;
+                    return Some(next);
                 }
                 // The value goes through its registry first, and a conflict names who holds it to one who may read it.
                 if let Some(by) = s.registry.get(&value) {
@@ -330,6 +391,24 @@ impl EntityGroups {
                 next.made.push((parent, part, id));
                 next.logs.entry(actor).or_default().push(Held { record, moves: 0, value: Some(value) });
             }
+            Step::SpawnAs { parent, id, value } => {
+                // A spawn names its own record's child, the one the step writes for one of its parts, and that is `Spawn`. Any
+                // other id is another actor's to hold (S-COMMIT-04: committed in the actor its id names), so it is refused.
+                let own = self.size.parts.iter().any(|part| self.child_id(&parent, part).as_deref() == Some(id.as_str()));
+                if own || self.has("a_spawn_makes_only_its_own_child") {
+                    return None;
+                }
+                // Without the rule, as the code does: the child goes into the spawner's own actor under the id it was given.
+                let spawner = self.door(&(Set::Parent, parent.clone()));
+                let child = (Set::Child, id.clone());
+                let held_here = s.logs.get(&spawner).is_some_and(|log| log.iter().any(|held| held.record == child));
+                if !Self::exists(s, &(Set::Parent, parent.clone())) || held_here || s.registry.contains_key(&value) {
+                    return None;
+                }
+                next.registry.insert(value, spawner.clone());
+                next.made.push((parent, format!("as {id}"), id));
+                next.logs.entry(spawner).or_default().push(Held { record: child, moves: 0, value: Some(value) });
+            }
             Step::Request(record) => {
                 let actor = self.door(&record);
                 if !Self::moved(&mut next, &actor, &record) {
@@ -346,7 +425,12 @@ impl EntityGroups {
                 let record = next.messages.remove(at);
                 let actor = self.sent_to(&record);
                 if !Self::moved(&mut next, &actor, &record) {
-                    next.missed = true;
+                    // EG3-5: a message to an id nobody made is refused as not found where it lands, as a request is.
+                    if Self::exists(s, &record) {
+                        next.missed = true;
+                    } else {
+                        next.message_refused_not_found = true;
+                    }
                 }
                 next.turns = s.turns;
             }
@@ -369,7 +453,8 @@ impl Small for EntityGroups {
             name: size.into(),
             turns: 4,
             roots: &["a", "a.b", "ab"],
-            parts: &["x", "b.x"],
+            // `y` beside `x`, so a parent can make two children and one value given twice inside a group can show (EG3-4).
+            parts: &["x", "y", "b.x"],
             values: 2,
         };
         let mut chosen = match size {
