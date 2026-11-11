@@ -241,7 +241,7 @@ fn door_of(seed: u64) -> CallerDoor {
 
 /// The commits of an actor's log, as its longest copy holds them.
 fn commits_of(world: &World, actor: &str) -> Result<Vec<CommitRecord>, Stop> {
-    let copies = world.copies_of_log(actor)?;
+    let copies = world.copies_held(actor)?;
     let longest = copies.into_iter().max_by_key(Vec::len).unwrap_or_default();
     let mut commits = Vec::new();
     for link in &longest {
@@ -253,7 +253,7 @@ fn commits_of(world: &World, actor: &str) -> Result<Vec<CommitRecord>, Stop> {
 
 /// The commit at this position of an actor's log, as a copy of it holds it.
 fn commit_at(world: &World, actor: &str, position: u64) -> Result<CommitRecord, Stop> {
-    for copy in world.copies_of_log(actor)? {
+    for copy in world.copies_held(actor)? {
         if let Some(link) = copy.iter().find(|link| link.position == position) {
             let commit = CommitRecord::from_row(&link.sealed);
             return commit.map_err(|why| Stop::from(format!("a row does not read: {why:?}")));
