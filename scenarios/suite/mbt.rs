@@ -14,10 +14,10 @@
 //! | Model step | On the cluster |
 //! |---|---|
 //! | `acquire_lost_actor(n)` | node n loads the actor with no one asking, as a host does on a wake, and its claim goes through at the model's epoch; if the owner record names another node, that node's lease runs out first, with time passing on the others |
-//! | `steal(n)` (a fault: a stall past a lease) | the holder stands still while two leases pass on the other nodes, which renew theirs; node n claims; the holder runs again, never told |
+//! | `steal(n)` (a fault: a stall past a lease) | the holder stands still while one of the run's leases passes on the other nodes, which renew theirs; node n claims; the holder runs again, never told |
 //! | `recover(n)` | node n restores from the bucket and sends its first snapshot |
 //! | `request(n, key, move)` | a client sends the keyed move to node n's door; the node commits and sends the change file, or answers a repeat with its first receipt |
-//! | `store_receive(part)` (a fault when late: the part may land after its epoch moved on, or never) | the bucket takes that part's write |
+//! | `store_receive(part)` (a fault when late: the part lands after its epoch moved on) | the bucket takes that part's write |
 //! | `recheck(n)` | node n hears its part stored, and its check at the reply lets the answer go |
 //! | `crash(n)` (a fault: crash and restart) | the process dies; it boots again, and its start ends, before the model's next step on it |
 //!
@@ -376,11 +376,10 @@ pub fn frames(text: &[u8]) -> Result<Vec<Frame>, Unread> {
 
 // ---- The cluster the trace is replayed on ----
 
-/// The most cluster steps one model step may take: a bound on the driver, as temperd's mbt `advance_node_until` has
-/// one, past which a node that never reaches the model's boundary fails the replay.
-const STEPS_A_MODEL_STEP_TAKES: usize = 4_096;
-/// How many leases go by in a stall past a lease.
-const LEASES_THAT_RUN_OUT: u64 = 2;
+/// The most steps of its own a node takes to reach the boundary of one model step, past which the replay fails: the
+/// bound temperd's own model-trace replay holds the same drive to (vendor/temperd/crates/dst/src/mbt.rs,
+/// `advance_node_until`).
+const STEPS_TO_A_BOUNDARY: usize = 64;
 
 /// The record type of the one actor the log model holds, and the id that names it.
 const RECORD: &str = "Thing";
@@ -586,7 +585,7 @@ impl Replay {
     /// listing, its ask of the cluster's log, the frames that carry them), with no write of the actor's landing or
     /// heard, so that no model step is taken in it.
     fn background(&mut self) -> Result<(), String> {
-        for _ in 0..STEPS_A_MODEL_STEP_TAKES {
+        for _ in 0..STEPS_TO_A_BOUNDARY {
             let held = self.writes_held();
             let steps: Vec<Step> = self
                 .sim
@@ -601,9 +600,7 @@ impl Replay {
             let step = steps.into_iter().nth(at).ok_or("no step")?;
             self.apply(step)?;
         }
-        Err(self.failed(format!(
-            "the cluster was still busy after {STEPS_A_MODEL_STEP_TAKES} steps"
-        )))
+        Err(self.failed(format!("the cluster was still busy after {STEPS_TO_A_BOUNDARY} steps")))
     }
 
     /// The next step this node may take that a model step stands for: its own work, never the landing or the answer
@@ -626,7 +623,7 @@ impl Replay {
 
     /// This node's own work goes on until `done` holds.
     fn advance(&mut self, node: u64, what: &str, done: impl Fn(&Self) -> bool) -> Result<(), String> {
-        for _ in 0..STEPS_A_MODEL_STEP_TAKES {
+        for _ in 0..STEPS_TO_A_BOUNDARY {
             if done(self) {
                 return Ok(());
             }
@@ -640,21 +637,19 @@ impl Replay {
             self.apply(step)?;
         }
         Err(self.failed(format!(
-            "node {node} did not reach {what} in {STEPS_A_MODEL_STEP_TAKES} steps"
+            "node {node} did not reach {what} in {STEPS_TO_A_BOUNDARY} steps"
         )))
     }
 
     /// This node's own work goes on until it has none left.
     fn settle(&mut self, node: u64) -> Result<(), String> {
-        for _ in 0..STEPS_A_MODEL_STEP_TAKES {
+        for _ in 0..STEPS_TO_A_BOUNDARY {
             let Some(step) = self.next_step(node) else {
                 return Ok(());
             };
             self.apply(step)?;
         }
-        Err(self.failed(format!(
-            "node {node} was still busy after {STEPS_A_MODEL_STEP_TAKES} steps"
-        )))
+        Err(self.failed(format!("node {node} was still busy after {STEPS_TO_A_BOUNDARY} steps")))
     }
 
     /// A crash folds in the restart (kernel.qnt `crash`): a node the model takes a step on is up again first, with its
@@ -744,9 +739,11 @@ impl Replay {
         Ok(paused)
     }
 
-    /// The lease of whoever the record names runs out: two leases of time pass.
+    /// The lease of whoever the record names runs out: the stall the model's steal is, "a stall past a lease"
+    /// (kernel.qnt), lasts one of the run's leases. A lease's record says it ends a lease after its last renewal, which
+    /// came before the stall began, so once a lease has passed, a claim reads it as ended.
     fn lease_runs_out(&mut self, still: &[u64]) -> Result<Vec<u64>, String> {
-        let ms = self.sim.lease_ms().saturating_mul(LEASES_THAT_RUN_OUT);
+        let ms = self.sim.lease_ms();
         self.time_passes(ms, still)
     }
 
@@ -1136,7 +1133,7 @@ fn replay(seed: u64, trace: &str, text: &[u8]) -> Result<String, (String, String
     let frames = frames(text).map_err(|why| (String::new(), format!("{trace}: {why}")))?;
     let options = Options {
         nodes: vec![1, 2],
-        // The model's faults are its own steps (crash, steal, a part lost or landing late), taken where the trace
+        // The model's faults are its own steps (crash, steal, a part landing after its epoch moved on), taken where the trace
         // takes them; a seeded fault between them would leave its state (decision 189's row in fault-free.txt).
         faults: vec![],
         ..Options::default()
