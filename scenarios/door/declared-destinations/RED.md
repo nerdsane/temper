@@ -83,6 +83,35 @@ scenario=a_cut_handshake_is_no_connection seed=0 commit=7a2bc0ab6b6dcbdfa7a57d44
 
 ## The world's own caller, before the scenarios' one client
 
-The world's own caller (Sesh, decision 164 (h); FOR-SESH-SHORT 46). Its `commit` handed a move to the seed's load and took what came. On any NotAnswered it queued the same move again, a write's handler failure among them. It ran 300 steps a wait for up to 12 waits, and at the sixth it ended the faults (`sim.quiet`) if no refusal had reached a log yet. At main 68b46d719, before the folder moved onto the scenarios' one client, every scenario here ran at seeds 0 to 19 on a build workspace through `ws-run`. None failed on that caller. The eight that failed were all `a_cut_handshake_is_no_connection`, on the scenario's own TLS calls (seeds 4, 10, 16 and 19: "a call whose handshake its far side never answered ended failed, NotConnected(Refused)"; seeds 8, 12, 15 and 18: "over 50 calls none reached a handshake its far side never answered"). So main shows no red of this caller to record here; what the move changed is below, with the runs after it.
+The world's own caller (Sesh, decision 164 (h); FOR-SESH-SHORT 46). Its `commit` handed a move to the seed's load and took what came. On any NotAnswered it queued the same move again, a write's handler failure among them. It ran 300 steps a wait for up to 12 waits, and at the sixth it ended the faults (`sim.quiet`) if no refusal had reached a log yet. At main 68b46d719, before the folder moved onto the scenarios' one client, every scenario here ran at seeds 0 to 19 on a build workspace through `ws-run`. None failed on that caller. The eight that failed were all `a_cut_handshake_is_no_connection`, on the scenario's own TLS calls (seeds 4, 10, 16 and 19: "a call whose handshake its far side never answered ended failed, NotConnected(Refused)"; seeds 8, 12, 15 and 18: "over 50 calls none reached a handshake its far side never answered"). That run is base-main-68b46d719 on ws-5. This folder's files there are as at main e0069c0fb, though the code below them has moved on. There, at seeds 0 to 19 once, every run of this folder passed except `a_cut_handshake_is_no_connection` at seeds 4, 8, 10, 12, 15, 16, 18 and 19, which failed on its own TLS calls. So main shows no red of this caller to record here, and the runs after the move are in the next section.
 
 The move below takes only the world's moves onto the one client, and keeps every check the world had: a move with no answer still ends only its own part, at least one refusal must reach a log, and a next move is read at its answer, sent again up to `READS` times for a holder to read. Stream D's restorations of this folder's checks (its rows 16 and 18), with the read of every refusal's log once the faults are over, are held for Sesh (held-for-sesh.md, 11 Nov, about 12:12 am and about 4:53 am: `work/dstp-B1-dd-row16-held` and `land/dstp-B1-declared-destinations` @ 4e14e0850).
+
+## On the scenarios' one client
+
+With the world's moves on the one client and its checks as on main (the commit before this one), every scenario here ran at seeds 0 to 19 twice at the commit below, on ws-7 through `ws-run` (land3-6f4e94e74). That is 241 of 260 seed-runs. None of the reds is production's.
+
+World reds. Under the seed's faults, each of these runs' few refused calls had their asking or their next move end unanswered, with a correct end. The client was told the move may have run, or its handler failed when a node was lost mid-run, and it gave the end back, as decision 164 (h) has it, where main's caller sent the move again until it was answered and ended the faults halfway if no refusal had reached a log. So the world's floor, that at least one refusal reaches a log, found nothing to test:
+
+scenario=door_a_redirect_asks_what_its_status_says seed=4 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=no refusal reached an actor's log: nothing tested
+scenario=door_a_redirect_asks_what_its_status_says seed=9 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=no refusal reached an actor's log: nothing tested
+scenario=door_a_redirect_asks_what_its_status_says seed=15 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=no refusal reached an actor's log: nothing tested
+scenario=door_drops_a_supplied_host_header seed=18 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=no refusal reached an actor's log: nothing tested
+scenario=door_refuses_a_certificate_it_cannot_trust seed=13 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=no refusal reached an actor's log: nothing tested
+scenario=door_refuses_a_certificate_it_cannot_trust seed=16 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=no refusal reached an actor's log: nothing tested
+scenario=door_refuses_a_certificate_it_cannot_trust seed=19 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=no refusal reached an actor's log: nothing tested
+scenario=door_says_failed_only_when_nothing_left seed=3 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=no refusal reached an actor's log: nothing tested
+scenario=door_says_failed_only_when_nothing_left seed=7 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=no refusal reached an actor's log: nothing tested
+scenario=door_says_failed_only_when_nothing_left seed=16 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=no refusal reached an actor's log: nothing tested
+scenario=door_says_failed_only_when_nothing_left seed=18 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=no refusal reached an actor's log: nothing tested
+
+As at main, not of this move: `a_cut_handshake_is_no_connection` fails on its own TLS calls, through `run_task` and no client, the same two ways:
+
+scenario=a_cut_handshake_is_no_connection seed=4 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=a call whose handshake its far side never answered ended failed, NotConnected(Refused)
+scenario=a_cut_handshake_is_no_connection seed=8 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=over 50 calls none reached a handshake its far side never answered
+scenario=a_cut_handshake_is_no_connection seed=10 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=a call whose handshake its far side never answered ended failed, NotConnected(Refused)
+scenario=a_cut_handshake_is_no_connection seed=12 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=over 50 calls none reached a handshake its far side never answered
+scenario=a_cut_handshake_is_no_connection seed=15 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=over 50 calls none reached a handshake its far side never answered
+scenario=a_cut_handshake_is_no_connection seed=16 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=a call whose handshake its far side never answered ended failed, NotConnected(Refused)
+scenario=a_cut_handshake_is_no_connection seed=18 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=over 50 calls none reached a handshake its far side never answered
+scenario=a_cut_handshake_is_no_connection seed=19 commit=30fe4216f07fc6aff2e221cc900a2dd6e8569f0d assertion=a call whose handshake its far side never answered ended failed, NotConnected(Refused)
