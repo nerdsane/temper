@@ -1,0 +1,16 @@
+check: a_storm_holds_every_invariant
+why: S-LOG-01: an actor's third commit is kept under the key of the position after its own, so its log has a gap where one ordered log has none. The suite's storm (scenarios/suite) holds each node's served log to its positions (inv_one_log).
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index aa2655b9b..41b274b2c 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -3522,7 +3522,7 @@ impl MoveMachine {
+         let mut commit = CommitRecord::of_move(position, cause, stored, asked);
+         commit.previous_hash = head_before(position, txn)?;
+         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
+-        txn.put(&log_key(position), &commit.to_row()?)?;
++        txn.put(&log_key(position.saturating_add(u64::from(position == 2))), &commit.to_row()?)?;
+         store_rows_of(position, txn)?;
+         Ok(reply)
+     }
