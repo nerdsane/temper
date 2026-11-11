@@ -2158,6 +2158,21 @@ fn action_breaks() -> Vec<Break> {
             problem: Problem::MadeIdNotOwnOrMinted(name("Order")),
         },
         Break {
+            what: "a make of another type under an id a field holds",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Make {
+                    record: name("Customer"),
+                    id: this_field("Order", "customer"),
+                    action: name("Join"),
+                    input: Default::default(),
+                    paths: OutcomePaths::default(),
+                    if_missing: false,
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::MadeIdNotOwnOrMinted(name("Customer")),
+        },
+        Break {
             what: "a make under an id a field holds",
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Make {
