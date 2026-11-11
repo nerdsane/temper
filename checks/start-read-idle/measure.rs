@@ -317,6 +317,22 @@ impl Run {
         self.sim.pass(ms, &NODES, &mut self.heard).map_err(said)
     }
 
+    /// Time passes until this node is back and admitting, and then a lease's span more, so that every node's placement
+    /// has it to choose from.
+    fn back(&mut self, node: u64) -> Done<()> {
+        for _ in 0..6 {
+            let admitting = {
+                let world = self.sim.world();
+                world.nodes().iter().any(|one| one.id() == node && one.admitting())
+            };
+            if admitting {
+                return self.pass(PAST_ANY_LEASE_MS);
+            }
+            self.pass(PAST_ANY_LEASE_MS)?;
+        }
+        Err(format!("node {node} was lost and did not come back in six leases' time, so nothing is measured"))
+    }
+
     fn ask(&mut self, from: u64, actor: &str, body: &[u8]) -> Done<Event> {
         self.heard.ended.remove(body);
         self.sim.call(from, actor, body, &mut self.heard).map_err(said)?;
@@ -465,6 +481,11 @@ fn cold_read(seed: u64, sizes: Sizes) -> Done<Cold> {
     let holder = *run.heard.held_on.get(ORDER).ok_or("nothing ever held it")?;
     run.sim.apply(Step::LoseNode(holder), &mut run.heard).map_err(said)?;
     run.pass(PAST_ANY_LEASE_MS)?;
+    // The lost node comes back before the read, and placement then has every node to choose from, so each size's read
+    // goes the same way, held where it is asked or handed on, whatever time its own run took to get here. Without
+    // this, the run with ten times the app's other actors met the node's return in the middle of its read, and was handed
+    // on where the base's was held: two more reads of the actor's owner record, a forward's, not a cost that grows.
+    run.back(holder)?;
     let asking = NODES.into_iter().find(|node| *node != holder).ok_or("no node is left")?;
     let own_prefix = Sim::<Orders>::bucket_prefix(ORDER);
     let others_prefix = Sim::<Orders>::bucket_prefix("other-");
