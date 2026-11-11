@@ -417,7 +417,6 @@ impl OnNode {
         };
         if !self.drain_unread
             && self.older.is_empty()
-            && self.older_life_settled
             && self.passed.is_none_or(|passed| passed < adopted)
         {
             self.passed = Some(adopted);

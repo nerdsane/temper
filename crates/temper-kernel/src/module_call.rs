@@ -288,7 +288,7 @@ pub(crate) struct WaitingCall {
     /// The position of the commit that asks it.
     pub(crate) position: u64,
     /// The time of that commit, or of the outcome before it, from when its wake-up counts.
-    moved_at: u64,
+    pub(crate) moved_at: u64,
 }
 
 /// The calls of a log with no outcome yet, in the order their commits ask them. Only the first is in flight.

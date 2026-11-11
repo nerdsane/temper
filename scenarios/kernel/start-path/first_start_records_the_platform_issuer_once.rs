@@ -7,7 +7,7 @@
 //! once. Here that start runs under the seed's faults from its first ask on: its nodes came up naming nothing, so they
 //! asked nothing, and they boot again on the operator's word. No start after it adds that move or any other. The
 //! kernel makes no key here: what the log holds is what the operator named.
-use super::starting::{Heard, PAST_ANY_LEASE_MS, Platform, keys, naming, on_the_seam, scripted};
+use super::starting::{Heard, NODES, PAST_ANY_LEASE_MS, Platform, keys, naming, on_the_seam, scripted};
 use crate::Ending;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine};
 use temper_sim::Failure;
@@ -32,6 +32,15 @@ fn script(run: &mut Platform) -> Result<(), Failure> {
     run.holds_the_issuers_one_move(&named)?;
     if run.heard.restores == restores_before {
         return run.fail("the cluster's log was not restored after every node restarted: nothing tested");
+    }
+    // And once more, so that however few starts the seed's faults made, the run restores as often as it has nodes.
+    run.every_node_restarts()?;
+    run.holds_the_issuers_one_move(&named)?;
+    if run.heard.restores < NODES.len() as u64 {
+        return run.fail(format!(
+            "{} restores in the whole run: nothing tested",
+            run.heard.restores
+        ));
     }
     Ok(())
 }
