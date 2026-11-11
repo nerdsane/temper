@@ -197,7 +197,7 @@ impl Run {
         let options = Options {
             nodes: swarm.nodes.clone(),
             apps: held,
-            ..Options::default()
+            ..Options::weighted_for_a_storm(seed)
         };
         let mut judge = Judge {
             invariants: invariant::every(),
