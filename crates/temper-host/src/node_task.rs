@@ -24,8 +24,7 @@ use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Worki
 use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorReply, DoorRequest, ModuleEnded, RunStopped};
 use temper_kernel::scope::{AppScope, ScopeHandle};
 
-use crate::BundleStore;
-use crate::modules::{FoundApp, FoundBundles, ModulesStore, found_app};
+use crate::modules::{FoundApp, FoundIn, found_app};
 
 /// An ask that found no answer. What it did is not known, so nothing reads it as having happened or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,8 +209,7 @@ pub struct OutsideWork<S> {
 /// store, where that store is, a seam of this node to load each app's own from, and the bundle of each app it has tried,
 /// by its key prefix, so it tries each bundle of an app once a life.
 struct Finding<S> {
-    found: FoundBundles,
-    store: (BundleStore, ModulesStore),
+    found_in: FoundIn,
     seam: S,
     tried: BTreeMap<String, String>,
 }
@@ -221,13 +219,13 @@ impl<S: NodeSeam + Clone + 'static> Finding<S> {
     /// yet, and that bundle has outside work this node can load.
     fn work_of(&mut self, actor: &str) -> Option<AppsWork<S>> {
         let app = self.seam.app_of(actor)?;
-        let bundle = self.found.bundle_of(&app)?;
+        let bundle = self.found_in.found.bundle_of(&app)?;
         let prefix = app.app_key_prefix();
         if self.tried.get(&prefix) == Some(&bundle) {
             return None;
         }
         self.tried.insert(prefix, bundle.clone());
-        let found = found_app((&self.store.0, &self.store.1), &app, &bundle)?;
+        let found = found_app((&self.found_in.store, &self.found_in.modules), &app, &bundle)?;
         let seam = self.seam.load_app(&found)?;
         Some(AppsWork {
             control: format!("{}{CONTROL_ACTOR}", found.prefix),
@@ -263,10 +261,9 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     /// and a commit of one of its actors is confirmed here, if it has outside work: each app's work over a seam that
     /// `seam` loads for it ([`NodeSeam::load_app`]).
     #[must_use]
-    pub fn finding_others_by(mut self, found: FoundBundles, store: (BundleStore, ModulesStore), seam: S) -> Self {
+    pub fn finding_others_by(mut self, found_in: FoundIn, seam: S) -> Self {
         self.finding = Some(Finding {
-            found,
-            store,
+            found_in,
             seam,
             tried: BTreeMap::new(),
         });

@@ -26,7 +26,7 @@ use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
-use temper_host::modules::{self, FoundBundles, ModulesStore, NamedBytes};
+use temper_host::modules::{self, FoundBundles, FoundIn, ModulesStore, NamedBytes};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
 use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartWork, Starting};
@@ -725,7 +725,7 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants) 
 struct OutsideBegins {
     apps: Vec<AppHeld>,
     /// What this life finds in its store as it runs, and that store, for the work of an app it finds there.
-    finding: Option<(FoundBundles, (BundleStore, ModulesStore))>,
+    finding: Option<FoundIn>,
     /// The engine an app found so has its modules loaded by.
     host: Arc<ModuleHost>,
     clock: DeadlineClock,
@@ -862,7 +862,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         given = given
             .finding_others_in(store.clone())
             .keeping_what_it_finds_in(found.clone());
-        finding = Some((found, (store, modules)));
+        finding = Some(FoundIn { found, store, modules });
         if let Some(follower) = grants.follower() {
             given = given.following_grants_by(follower);
         }
@@ -990,9 +990,8 @@ mod outside {
     use temper_egress::client::Client;
     use temper_egress::door::{EgressDoor, Outcome};
     use temper_egress::effects::{DoorCall, DoorCalling};
-    use temper_host::BundleStore;
     use temper_host::Hosted;
-    use temper_host::modules::{FoundApp, FoundBundles, ModulesStore};
+    use temper_host::modules::{FoundApp, FoundIn};
     use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting, asks_outside};
     use temper_ir::hash::sha256;
     use temper_ir::kinds::door::Door;
@@ -1176,11 +1175,7 @@ mod outside {
     /// declares no destination and no module can ask nothing, so its commits cost nothing here.
     pub fn start(
         node: &ThisNode,
-        (apps, finding, host): (
-            Vec<AppHeld>,
-            Option<(FoundBundles, (BundleStore, ModulesStore))>,
-            Arc<ModuleHost>,
-        ),
+        (apps, finding, host): (Vec<AppHeld>, Option<FoundIn>, Arc<ModuleHost>),
         clock: DeadlineClock,
         (seed, trusted): (KeyBytes, &Authorities),
         mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
@@ -1205,13 +1200,13 @@ mod outside {
         }));
         // An app this node finds in its store as it runs has its outside work here too, by the node's program's rule
         // (temper_host::node_task::OutsideWork, DST findings 184), over a seam this one loads for it.
-        if let Some((found, store)) = finding {
+        if let Some(found_in) = finding {
             let none = ModulesHere {
                 held: Arc::new(ScopedMap::new()),
                 host,
             };
             let seam = OnThisHost::of(node.clone(), &[], none, (seed, trusted.clone()));
-            works = works.finding_others_by(found, store, seam);
+            works = works.finding_others_by(found_in, seam);
         }
         // A module call stops at its deadline only if this goes on (S-MODULE-09). It never ends, and dies with the process.
         let mut ticking: Pin<Box<dyn Future<Output = ()> + Send>> = Box::pin(on_a_thread(move || {

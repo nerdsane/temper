@@ -139,6 +139,15 @@ impl core::fmt::Debug for ModulesStore {
     }
 }
 
+/// What a node's outside work finds an app it was not started with by: what this life found in its store, that store,
+/// and how it reads what admission wrote of a bundle's modules there.
+#[derive(Clone, Debug)]
+pub struct FoundIn {
+    pub found: FoundBundles,
+    pub store: BundleStore,
+    pub modules: ModulesStore,
+}
+
 /// This bundle of this app as the store holds it, if a verdict there lets this node load it, its IR reads, its module
 /// lines name modules, and it has outside work. One that has none can ask nothing, so its commits cost nothing here.
 #[must_use]

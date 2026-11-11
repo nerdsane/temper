@@ -44,7 +44,7 @@ use temper_host::Given;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
-use temper_host::modules::{FoundBundles, ModulesStore};
+use temper_host::modules::{FoundBundles, FoundIn, ModulesStore};
 use temper_host::node_task;
 use temper_host::pointers::{
     BoardApp, NodeFacts, NodeWork, OpenWork, PointerTurns, Standing, barrier_key, waiting_key,
@@ -4273,7 +4273,14 @@ impl<M: MakesMachine> Sim<M> {
                         &self.modules_store,
                         &self.found_host,
                     ) {
-                        (Some(found), Some(store), Some(modules), Some(host)) => Some((found, (store, modules), host)),
+                        (Some(found), Some(store), Some(modules), Some(host)) => {
+                            let found_in = FoundIn {
+                                found: found.clone(),
+                                store: store.clone(),
+                                modules: *modules,
+                            };
+                            Some((found_in, host))
+                        }
                         _ => None,
                     };
                     let reach = node_work::Reach {
