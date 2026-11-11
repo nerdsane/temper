@@ -973,9 +973,10 @@ def end_look_rules(tree, suite_files):
             if t == "use" and (i == 0 or toks[i - 1][1] != "::"):
                 j = i + 1
                 root = toks[j][1] if j < len(toks) else ""
+                inside = root in ("super", "self") or (root == "crate" and j + 2 < len(toks) and toks[j + 2][1] == "suite")
                 while j < len(toks) and toks[j][1] != ";":
                     j += 1
-                if root not in ("super", "crate", "self"):
+                if not inside:
                     for k in range(i + 1, j):
                         if toks[k][0] == "id" and (toks[k + 1][1] in (",", "}", ";")) and toks[k - 1][1] != "as":
                             outside_names.setdefault(path, set()).add(toks[k][1])
@@ -1002,9 +1003,16 @@ def end_look_rules(tree, suite_files):
             if t == "trait" and toks[i + 1][0] == "id":
                 traits.add(toks[i + 1][1])
     # Every `impl .. for ..` the scenarios' crate compiles, in the suite or out of it, with its generics and its target.
+    every_outside = set().union(*outside_names.values()) if outside_names else set()
     for path in tree.files(SCENARIO_CODE[0], ".rs") + tree.files(SCENARIO_CODE[1], ".rs"):
         toks = tokens_of(tree.read(path))
         for i in range(len(toks) - 1):
+            # A suite trait under a second name would be implemented past the scan below, which reads its name.
+            if toks[i][0] == "id" and toks[i][1] in traits and toks[i + 1][1] == "as":
+                broken.append(f"{path} gives the suite's trait {toks[i][1]} a second name, at token {i}")
+            # The one client the suite uses writes no macro, so no impl comes from code the scan can't read.
+            if path == f"{SCENARIO_CODE[1]}/client.rs" and toks[i][1] == "macro_rules":
+                broken.append(f"{path} defines a macro, which the client the suite uses may not, at token {i}")
             if toks[i][1] != "impl" or (i > 0 and toks[i - 1][1] == "::"):
                 continue
             generic = toks[i + 1][1] == "<"
@@ -1043,7 +1051,7 @@ def end_look_rules(tree, suite_files):
                     broken.append(f"{path}: {name}, which the look after the quiet phase holds, takes a type parameter at token {at}")
                     break
                 if kind == "id" and t == "dyn":
-                    trait, why = suite_trait_of(shape[k + 1 :], traits, outside_names.get(path, set()), path in outside_globs)
+                    trait, why = suite_trait_of(shape[k + 1 :], traits, every_outside, bool(outside_globs))
                     if why:
                         broken.append(f"{path}: {name}, which the look after the quiet phase holds, holds a dyn {why}, so what it holds can't be read here, at token {at}")
                         break
@@ -1057,6 +1065,12 @@ def end_look_rules(tree, suite_files):
                             plain = (len(target) >= 1 and all(x[0] == "id" or x[1] == "::" for x in target)
                                      and target[-1][0] == "id")
                             named = target[-1][1] if target else ""
+                            # The target is the suite's own type: a path into the suite (super::, self::,
+                            # crate::suite::), or one name its file takes in from nowhere outside the suite.
+                            steps = [x[1] for x in target if x[0] == "id"]
+                            into_suite = (steps[:1] in (["super"], ["self"]) or steps[:2] == ["crate", "suite"]
+                                          if len(steps) > 1 else named not in outside_names.get(where, set()))
+                            plain = plain and into_suite
                             defined = [d for d in types.get(named, []) if d[3] in ("struct", "enum")]
                             if not where.startswith(SUITE + "/"):
                                 broken.append(f"{where} implements the suite's {trait}, whose trait objects the look holds, outside the suite, at token {i}")
@@ -1074,8 +1088,9 @@ def end_look_rules(tree, suite_files):
 
 
 def suite_trait_of(toks, traits, outside, globbed):
-    """The suite trait a `dyn` names, by its whole path, or why it names none: a path that leaves the suite, a name the
-    file takes in from outside, or one the suite does not define."""
+    """The suite trait a `dyn` names, by its whole path, or why it names none: a path that leaves the suite, a name some
+    suite file takes in from outside (which `self::` or `super::` could reach as well), or one the suite does not
+    define."""
     path, k = [], 0
     while k < len(toks) and toks[k][0] == "id":
         path.append(toks[k][1])
@@ -1086,10 +1101,10 @@ def suite_trait_of(toks, traits, outside, globbed):
     if not path:
         return "", "with no trait named"
     name = path[-1]
-    if len(path) > 1 and path[0] not in ("super", "crate", "self"):
+    if len(path) > 1 and not (path[0] in ("super", "self") or path[:2] == ["crate", "suite"]):
         return name, f"{'::'.join(path)}, a trait from outside the suite"
-    if len(path) == 1 and (name in outside or globbed):
-        return name, f"{name}, a name its file takes in from outside the suite"
+    if name in outside or globbed:
+        return name, f"{'::'.join(path)}, a name a suite file takes in from outside the suite"
     if name not in traits:
         return name, f"{name}, a trait the suite does not define"
     return name, ""
