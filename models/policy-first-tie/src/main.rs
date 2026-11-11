@@ -24,7 +24,6 @@ use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
 use temper_kernel::asked::{AskedAnswer, AskedMove};
 use temper_kernel::commit::{Conditional, MachineFrom, MoveReply, MoveRequest, MoveTable, RefusedFor, Serving};
-use temper_kernel::asks::Asks;
 use temper_kernel::outcome::{CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, read_outcome, write_outcome};
 use temper_kernel::policy::{Authority, HeldGrant, PolicyDoor};
 use temper_kernel::scope::mint_running;
@@ -357,7 +356,7 @@ fn hears(s: &State, r: &Request, answer: Answer, (reply, told): (MoveReply, Opti
 /// itself keeps the position for what checks a node, and a caller the policy stopped hears none of it.
 fn heard(reply: &[u8]) -> Result<(MoveReply, Option<u64>), String> {
     let (did, _) = MoveReply::reflecting(reply).map_err(|why| format!("{why:?}"))?;
-    let told = match write_outcome("", Asks::UnderItsKey, CallEnded::Replied(reply)) {
+    let told = match write_outcome("", temper_kernel::asks::Asks::UnderItsKey, CallEnded::Replied(reply)) {
         WriteOutcome::Committed { receipt } => Some(receipt.position),
         WriteOutcome::Refused { reflects, .. } | WriteOutcome::Failed { reflects, .. } | WriteOutcome::Unknown { reflects } => reflects.position,
     };
