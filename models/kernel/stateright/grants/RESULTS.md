@@ -51,3 +51,25 @@ grants-tie: walks at [("default", 3000), ("long", 3000), ("lost-tail", 400), ("a
 The six are `only_an_owner_changes_the_owners`, `no_kernel_rule_keys_on_a_role_called_owner`, `the_last_owner_is_never_taken`, `the_platform_records_an_owner_only_then`, `a_role_is_given_only_by_who_may_give_it` and `a_node_keeps_the_newest_it_heard`. Each guard they stand for, taken out of `control.rs` or `grants.rs` on a scratch commit, made the walk exit 1 too. The tie's README has the line each printed, both ways.
 
 It found the model and the code at one on each rule it walks. They differ on two moves SPEC says nothing of, which the walk leaves out: a giving of what its holder already holds, which this model's door refuses as no change and the code writes as a second row, read back as the same holders, and the role given to a guest, whom the kernel has as a person and this model as a link alone. Neither is a finding against SPEC.
+
+## The agent acting for an owner (Sesh, decision 164 (d), 10 November)
+
+With "Everything an owner can", the door gives the agent acting for the first owner that owner's powers while they own the app (`Who::holds_the_grants_of`), and `each_change_of_owners_was_a_current_owners` and `no_one_gave_what_they_may_not_give` count its move as the owner's. Run on workspace-temper-v2-7 through `ws-run`, 10 November 2026, at `ea8fc5af0` and again by the plants harness at `d1bebf68f` (the same model source), four threads. Every search ran to its end.
+
+| Arguments | States | Properties | Witnesses not reached |
+|---|---:|---|---|
+| `--size=default` | 69,111 | 11 hold | `a_node_decides_under_a_grant_it_has_adopted`, `a_change_is_answered_with_a_node_behind_it_lost` |
+| `--size=two-versions` | 95,751 | 11 hold | the same two |
+| `--size=lost-tail` | 200 | 11 hold | as before |
+| `--size=adoption` | 1,622 | 11 hold | as before |
+| `--size=lease` | 7,688 | 11 hold | as before |
+
+The door's sizes reach about twice the states (32,187 and 44,213 before), since the agent now has moves; every property's and witness's word is as it was, and the node sizes are unchanged, as only the first owner moves there. `races`: 19, 0 not as required. `checks/models-of-the-rest/results.txt` pins the two new counts.
+
+`plant-round-2/plants.py grants` (its harness and plants as on main): each plant is caught or not caught as the round found it, at the same lengths (`approval-bound-to-the-content-at-its-ask` 6, `platform-records-an-owner-beside-one-live-owner` 2, `an-erased-owner-still-acts` and `a-lost-change-stays-in-the-doors-view` 4 to 6, `answer-counts-a-read-served-not-heard` 5, `renew-before-adopting-the-read-on-its-way` 8, `renew-one-change-behind` 7, `hear-renews-a-lost-lease` 8; the four `+probe` rows and `control+probes` as before), and the eight it found not caught are still not caught here, the findings `../grants-held` answers. `control-long` holds at 2,417,579 states (873,559 before) and `control-lease-bounds-lifted` at 289,814.
+
+`models/grants-tie` walked this source against the code at `ea8fc5af0` (control.rs's `is_owner` reading `holds_the_grants_of`), exit 0:
+
+```
+grants-tie: walks at [("default", 3000), ("long", 3000), ("lost-tail", 400), ("adoption", 400)], 81825 steps, 22600 rows landed, 8056 refusals, 6013 changes of owners, 7684 roles given, 175 last owners kept, 161 platform records refused, 311 refusals of a role called owner, 304 tails lost, 269 older answers heard, 10992 answers decided under, the model and the machine at one on each, and with each of the 6 rules taken out of the model a walk finds the machine keeping it
+```

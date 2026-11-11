@@ -4,7 +4,9 @@
 
 At each step the two must agree on whether a change was written or refused, and at what position. Then they must agree on who the owners are (`owners_in`), which grants count (`grants_in`), and which decisions wait (`pending_decisions`). On each node they must agree on what each read on its way back saw, what position it adopted, and who the grants it decides under (`AdoptedGrants::authority_at`) make owners and holders of the role. So a change to the model's guards that the code doesn't make fails `checks/79-models-of-the-rest`, and so does a change to the code. If the model's types or the machine's change, it stops compiling, and that fails too.
 
-It holds the code to `only_an_owner_changes_the_owners`, `no_kernel_rule_keys_on_a_role_called_owner`, `the_last_owner_is_never_taken`, `the_platform_records_an_owner_only_then`, `a_role_is_given_only_by_who_may_give_it` and `a_node_keeps_the_newest_it_heard`, the rules its row in `checks/models-of-the-rest/walks.txt` names. The app declares one role, called `owner`, so the rule that no kernel rule keys on a role an app calls owner is asked as SPEC words it. Walks that reached too little fail too: each count in its line has a floor. It's not a scenario, draws no faults of the simulator's and proves nothing about a node. No DST scenario on `main` runs `Give`, `Take` or `RecordOwner` yet (`docs/NOT-WIRED.md`), and `checks/44-serve-runs` runs them on one real node.
+It holds the code to `only_an_owner_changes_the_owners`, `no_kernel_rule_keys_on_a_role_called_owner`, `the_last_owner_is_never_taken`, `the_platform_records_an_owner_only_then`, `a_role_is_given_only_by_who_may_give_it` and `a_node_keeps_the_newest_it_heard`, the rules its row in `checks/models-of-the-rest/walks.txt` names. The app declares one role, called `owner`, so the rule that no kernel rule keys on a role an app calls owner is asked as SPEC words it. Walks that reached too little fail too: each count in its line has a floor. It's not a scenario, draws no faults of the simulator's and proves nothing about a node. `checks/44-serve-runs` runs `Give`, `Take` and `RecordOwner` on one real node, and the scenario `an_owners_agent_does_all_an_owner_does` runs them on a real node's control actor under the seed's faults.
+
+The agent acting for the first owner is that owner at the door on both sides (Sesh, decision 164 (d), "Everything an owner can"): in the model by `Who::holds_the_grants_of`, and in the code by `holds_the_grants_of` in `crates/temper-kernel/src/policy.rs`, which `control.rs`'s `is_owner` reads. So its changes of the owners and the role land on both, and the walk asks them as it asks any caller's.
 
 ## How it shows it can fail
 
@@ -12,12 +14,14 @@ From the model: once its walks agree, it takes each rule its row in `walks.txt` 
 
 | Rule taken out of the model | The first walk that differs |
 |---|---|
-| `only_an_owner_changes_the_owners` | `default` seed 1: an agent for the first owner gives the member ownership, and the machine refuses it, `NotAnOwner` |
-| `no_kernel_rule_keys_on_a_role_called_owner` | `long` seed 6: the second person, holding the role, gives itself ownership, `NotAnOwner` |
-| `the_last_owner_is_never_taken` | `default` seed 5: the first owner takes its own ownership, `LastOwner` |
-| `the_platform_records_an_owner_only_then` | `default` seed 3: the platform records the member as an owner, `HasOwners` |
-| `a_role_is_given_only_by_who_may_give_it` | `default` seed 1: the member gives the second person the role, `NotAnOwner` |
+| `only_an_owner_changes_the_owners` | `default` seed 1: the member gives the second person ownership, and the machine refuses it, `NotAnOwner` |
+| `no_kernel_rule_keys_on_a_role_called_owner` | `default` seed 1: the member, given the role by the first owner's agent, gives the second person the role, `NotAnOwner` |
+| `the_last_owner_is_never_taken` | `default` seed 3: the first owner's agent takes the first owner's ownership, the last, `LastOwner` |
+| `the_platform_records_an_owner_only_then` | `default` seed 6: the platform records the member as an owner, `HasOwners` |
+| `a_role_is_given_only_by_who_may_give_it` | `default` seed 1: the member gives the first owner the role, `NotAnOwner` |
 | `a_node_keeps_the_newest_it_heard` | `lost-tail` seed 1: the node hears an older answer last, and is at 1 in the model and 2 on the machine |
+
+That table is the walk of 10 November, once the agent for the first owner held that owner's powers on both sides (decision 164 (d)); the one before it found `only_an_owner_changes_the_owners` by that agent's giving of ownership, which both sides now let through.
 
 From the code: on scratch commits, never pushed, each guard taken out in turn of `control.rs` or `grants.rs` as they stood at `a7025d692`, and the walk run on a workspace. Those guards are the same since, through the deploy board's merge. Each exited 1 with this line:
 
