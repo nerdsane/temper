@@ -481,7 +481,7 @@ fn any_part(expr: &Expr, found: &impl Fn(&Expr) -> bool) -> bool {
 fn is_opaque(expr: &Expr) -> bool {
     matches!(
         expr,
-        Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. } | Expr::CronNext { .. }
+        Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. } | Expr::CronNext { .. } | Expr::OwnId | Expr::Sender
     )
 }
 

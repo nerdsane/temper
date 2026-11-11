@@ -1875,10 +1875,12 @@ pub struct Serving {
     pub control_position: u64,
 }
 
-/// What hears each move the one step decided, with what it was decided on, whatever caused it. S-VERIFY-05's
-/// invariant listens here in the simulator, and a serving node has none.
+/// What hears each move the one step decided, with what it was decided on, whatever caused it: the records before it,
+/// the move, and the sender the delivery handed it if a message caused it (decision 191 (j)), since a move that reads
+/// its sender is read again only with that sender. S-VERIFY-05's invariant listens here in the simulator, and a serving
+/// node has none.
 pub trait MoveWatch: core::fmt::Debug + Send {
-    fn decided(&mut self, before: &ActorRecords, one: &Move, outcome: &StepOutcome);
+    fn decided(&mut self, before: &ActorRecords, heard: (&Move, Option<&Value>), outcome: &StepOutcome);
 }
 
 /// How a host loads an app's bundle. It prints as this, since a function's address differs on every run.
@@ -2345,7 +2347,7 @@ impl MoveMachine {
             None => step(&self.table, records, &one),
         };
         if let Some(watch) = &mut self.watch {
-            watch.decided(records, &one, &outcome);
+            watch.decided(records, (&one, sender), &outcome);
         }
         match outcome {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),

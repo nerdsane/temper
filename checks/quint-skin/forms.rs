@@ -24,7 +24,7 @@ use under_the_door::under_the_door;
 
 use temper_check::loader::{BundleFile, LoadRefusal, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
-use temper_check::one_meaning::{Disagreement, compare_move};
+use temper_check::one_meaning::{Disagreement, compare_message_move, compare_move};
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::RuleForm;
@@ -528,8 +528,11 @@ struct BothReadings {
 }
 
 impl MoveWatch for BothReadings {
-    fn decided(&mut self, before: &ActorRecords, one: &Move, outcome: &StepOutcome) {
-        let compared = compare_move(&self.as_written, before, one, outcome);
+    fn decided(&mut self, before: &ActorRecords, (one, sender): (&Move, Option<&Value>), outcome: &StepOutcome) {
+        let compared = match sender {
+            Some(sender) => compare_message_move(&self.as_written, before, (one, sender), outcome),
+            None => compare_move(&self.as_written, before, one, outcome),
+        };
         if let Ok(mut heard) = self.heard.lock() {
             heard.push(compared);
         }
