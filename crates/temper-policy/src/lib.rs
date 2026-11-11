@@ -11,7 +11,7 @@ mod statements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cedar_policy_core::ast as cedar;
-use cedar_policy_core::authorizer::{Authorizer, Decision};
+use cedar_policy_core::authorizer::{AuthorizationError, Authorizer, Decision};
 use cedar_policy_core::entities::{Entities, NoEntitiesSchema, TCComputation};
 use cedar_policy_core::extensions::Extensions;
 
@@ -215,7 +215,7 @@ impl Asked<'_> {
         let fields = self.resource.into_iter().flat_map(|resource| resource.fields.values());
         let input = self.input.into_iter().flat_map(BTreeMap::values);
         for value in fields.chain(input) {
-            count_values(value, DepthLeft::of(temper_ir::limits::RECURSION), &mut counted)?;
+            count_values(value, DepthLeft::of(POLICY_REQUEST_DEPTH), &mut counted)?;
         }
         Ok(counted)
     }
@@ -274,13 +274,6 @@ impl Asked<'_> {
         // A time Cedar can't hold stays out, as any value does.
         if let Some(now) = value_of(types, &Value::Time(self.now.clone()), levels.child()) {
             pairs.push((NOW, now));
-        }
-        // A condition may read a field of its record straight off the context too, as it stands.
-        if let Some(resource) = self.resource {
-            for (key, value) in attributes(types, resource.fields.iter(), &levels) {
-                pairs.retain(|(held, _)| *held != key);
-                pairs.push((key, value));
-            }
         }
         let record = record_of(pairs)?;
         cedar::Context::from_expr(record.as_borrowed(), Extensions::none()).ok()
@@ -480,7 +473,17 @@ fn reached(
     let request = cedar::Request::new_unchecked(known(principal), known(action), known(resource), Some(context));
     let authorizer = Authorizer::new();
     let response = authorizer.is_authorized(request.clone(), &compiled.set, entities);
-    // Cedar skips a statement that errors and decides from the rest, so its decision is the answer.
+    // Cedar's own API reads these errors as unordered, so the statement named is the least by name of those that failed,
+    // and which one never turns on the order a bundle lists them in or Cedar walks them in.
+    let failed = response
+        .diagnostics
+        .errors
+        .iter()
+        .map(|AuthorizationError::PolicyEvaluationError { id, .. }| id)
+        .min();
+    if let Some(id) = failed {
+        return Err(Undecided::Evaluation(id.clone()));
+    }
     Ok(match response.decision {
         Decision::Allow => Reached {
             allowed: true,
