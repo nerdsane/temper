@@ -19,11 +19,12 @@
 //! runtime's own functions: in a name (`tenant_key_prefix`) and as a value's text (`as_value_text`). The cluster's own
 //! log belongs to no tenant, and an actor whose name names no scope is in none; nothing here judges either.
 //!
-//! What it passes, as an observer of text and keys can't see it: a crossing that carries no tenant's id (a shared
-//! map or cache keyed by less than the scope), telemetry, two apps of one tenant, a move by one tenant's caller in
+//! What it passes, as an observer of text and keys can't see it: a crossing that carries no tenant's id (a shared map
+//! or cache keyed by less than the scope), telemetry, two apps of one tenant, a move by one tenant's caller in
 //! another's actor, a message whose sender's log no node serves at that step, and a tenant id with more leading zero
-//! digits than half its width written as a value. Not here yet: that a deleted tenant's or an erased user's key reads nowhere (S-TENANT-09, S-LOG-08), which
-//! waits until the simulated node runs serve's Vault and its key table (the lead's row for A2).
+//! digits than half its width written as a value. Not here yet: that a deleted tenant's or an erased user's key reads
+//! nowhere (S-TENANT-09, S-LOG-08), which waits until the simulated node runs serve's Vault and its key table (the
+//! lead's row for A2).
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::principal::Cause;
@@ -67,9 +68,9 @@ impl Written {
         }
     }
 
-    /// Whether these bytes hold this tenant's id, either way. A value's text drops an id's leading zeros, so it is short
-    /// only for an id with many, which could stand in other text by chance: such a text, under half the hex digits the
-    /// id's width holds (two a byte, so as many as its bytes), is read only as a name.
+    /// Whether these bytes hold this tenant's id, either way. A value's text drops an id's leading zeros, so it is
+    /// short only for an id with many, which could stand in other text by chance: such a text, under half the hex
+    /// digits the id's width holds (two a byte, so as many as its bytes), is read only as a name.
     fn in_bytes(&self, bytes: &[u8]) -> bool {
         let holds = |text: &str| bytes.windows(text.len()).any(|window| window == text.as_bytes());
         holds(&self.name) || (self.value.len() >= size_of::<TenantId>() && holds(&self.value))
@@ -150,10 +151,10 @@ impl NoTenantCrossed {
     }
 
     /// No commit of one tenant read another's platform log; and none that no message caused names another tenant that
-    /// neither a request sent to its actor, nor its actor's own name, nor a message its log took named. A caller may give
-    /// an id that holds another tenant's name, which the runtime then holds under the caller's own scope, so that text
-    /// comes into an actor by a request, by its name or by a message, and a fire or an intent may carry it on from its
-    /// actor's own state. A message's commit is judged by who sent it, in `messages`, not by the text it carries.
+    /// neither a request sent to its actor, nor its actor's own name, nor a message its log took named. A caller may
+    /// give an id that holds another tenant's name, which the runtime then holds under the caller's own scope, so that
+    /// text comes into an actor by a request, by its name or by a message, and a fire or an intent may carry it on from
+    /// its actor's own state. A message's commit is judged by who sent it, in `messages`, not by the text it carries.
     fn commits(&self, seen: &Observed<'_>, logs: &[Served], tenants: &BTreeMap<Tenant, Written>) -> Result<(), Broken> {
         let sent = seen.sent();
         for (node, actor, log) in logs {
