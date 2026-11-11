@@ -50,10 +50,11 @@ use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest, Ref
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, grants_in};
 use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::policy::{Authority, MakesDoors, PolicyAnswer, PolicyDoor, PolicyRequest};
-use temper_kernel::scope::{ActorScope, RunningScope, ScopeHandle, mint_running};
+use temper_kernel::read::UnderPolicy;
+use temper_kernel::scope::{ActorScope, AppScope, RunningScope, ScopeHandle, mint_running};
 use temper_policy::{CedarDoor, CedarDoors};
 use temper_sim::Event;
-use temper_step::authorized::{Authorized, NotAuthorized, PolicySide, WriteAsked, WriteRecord, through_the_door};
+use temper_step::authorized::{NotAuthorized, WriteAsked, through_the_door};
 use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
 
 /// The SPEC IDs this invariant covers: none until a plant shows each (the doc above).
@@ -472,7 +473,7 @@ fn judge(
             position: u64::try_from(end).unwrap_or(u64::MAX),
             grants: grants_in(control_log.get(..end).unwrap_or_default()),
         };
-        asked.refused_under(&grants.authority_at(&asked.one.now))
+        asked.refused_under(grants.authority_at(&asked.one.now))
     });
     if refuses {
         return Ok(Some(rule));
@@ -560,11 +561,12 @@ fn record_log(
     Ok(Some(log.into_iter().filter(|commit| commit.position <= last).collect()))
 }
 
-/// A refused move, as its machine asks the door of it: its app's table and door, the move production builds of its
-/// request, and the records its actor's log held at the position it was decided on.
+/// A refused move, as its machine asks the door of it: its app's table, the app and scope a host makes its door of, the
+/// move production builds of its request, and the records its actor's log held at the position it was decided on.
 struct Asked<'a> {
     table: TransitionTable,
-    door: CedarDoor,
+    app: &'a App,
+    serving_in: ScopeHandle<AppScope>,
     declared: &'a Action,
     one: Move,
     records: ActorRecords,
@@ -604,7 +606,8 @@ impl<'a> Asked<'a> {
             });
         Some(Self {
             table: TransitionTable::new(app.clone()),
-            door: CedarDoors.door_of(app, &actor.app()),
+            app,
+            serving_in: actor.app(),
             declared,
             one,
             records,
@@ -614,11 +617,13 @@ impl<'a> Asked<'a> {
     }
 
     /// Whether the machine, deciding this move under these grants, would refuse it by the policy: before its step, or
-    /// where that lets it through and its step applies, at one of its writes.
-    fn refused_under(&self, authority: &Authority) -> bool {
+    /// where that lets it through and its step applies, at one of its writes. Both go through production's own
+    /// `UnderPolicy`, made as a host makes a machine's, under these grants.
+    fn refused_under(&self, authority: Authority) -> bool {
+        let under = UnderPolicy::of_the_host(&CedarDoors, self.app, &self.serving_in).under(authority);
         let said = asked_first(
             &self.table,
-            (&self.door, authority),
+            (under.door(), under.authority()),
             (self.declared, &self.one, &self.records, self.stands.as_ref()),
             |door, asked| door.decide(asked),
             |said| *said == PolicyAnswer::Permit,
@@ -628,30 +633,11 @@ impl<'a> Asked<'a> {
             PolicyAnswer::EngineError { .. } => false,
             PolicyAnswer::Permit => match step(&self.table, &self.records, &self.one) {
                 StepOutcome::Refused(_) => false,
-                StepOutcome::Applied(moved) => {
-                    let side = Writes {
-                        door: &self.door,
-                        authority,
-                    };
-                    matches!(
-                        through_the_door(moved, &self.records, &self.one, self.position, &side),
-                        Err(NotAuthorized::Refused)
-                    )
-                }
+                StepOutcome::Applied(moved) => matches!(
+                    through_the_door(moved, &self.records, &self.one, self.position, &under),
+                    Err(NotAuthorized::Refused)
+                ),
             },
         }
-    }
-}
-
-/// Each write of a move asked of the door under these grants, as production's request for a write has it.
-struct Writes<'a> {
-    door: &'a CedarDoor,
-    authority: &'a Authority,
-}
-
-impl PolicySide for Writes<'_> {
-    fn authorize(&self, asked: &WriteAsked<'_>) -> Result<Authorized<WriteRecord>, NotAuthorized> {
-        self.door
-            .authorize(&PolicyRequest::for_write(asked, self.authority), asked.position)
     }
 }

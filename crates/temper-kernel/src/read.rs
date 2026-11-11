@@ -43,6 +43,14 @@ impl UnderPolicy {
         }
     }
 
+    /// The same, deciding under these grants, as a machine decides once its node has adopted them (S-POLICY-04). It is
+    /// public so that whatever asks the door again of a move (the DST suite's inv_door) asks it through this, the one
+    /// [`temper_step::authorized::PolicySide`] a machine's writes pass through, and copies none of it.
+    #[must_use]
+    pub fn under(self, authority: Authority) -> Self {
+        Self { authority, ..self }
+    }
+
     /// The door every decision goes to.
     #[must_use]
     pub fn door(&self) -> &dyn PolicyDoor {

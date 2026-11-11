@@ -5,6 +5,14 @@
 use crate::{NeverRan, SendError, router::Input};
 use temperd_execution::RefuseReason;
 
+/// How long a node's ask has the core go on with its send, its goes again included: the budget the node part on plain
+/// settings sends with (`temperd_runtime::node::Node::ask`), since a taken-over actor's lease has to run out first. It
+/// lives here, beside the send it budgets, so a simulator of a node holds its asks to this number through this crate
+/// alone and keeps no copy of it (v2's own patch, decision 188).
+pub const ASK_WITHIN_MS: u64 = 60_000;
+/// How long past that an ask's caller waits to hear how it ended, for the core to end what is out.
+pub const HEAR_ITS_END_MS: u64 = 5_000;
+
 /// A send with a caller that keeps trying for up to `budget_ms`.
 #[must_use]
 pub fn send_with_budget(

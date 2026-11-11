@@ -544,14 +544,10 @@ fn door_name_of(set: &[u8], id: &[u8]) -> Vec<u8> /*@ named name @*/
 
 /*@ } @*/
 
-/// Whether an actor of this bare name is the one this record's id names: what the door calls its root's actor, the one
-/// name a real request and a real send give an app record's actor (decision 135, DST-FINDINGS 129). A bare id names no
-/// actor of any app record: the actors production names bare are the kernel's own, an app's control actor, its registry
-/// actors and the platform logs, and none of them holds an app record, so none of them asks this. A root id that only
-/// spells another actor's door name names its own actor, not that one (DST-FINDINGS 171).
+/// Whether an actor of this bare name is the one this record's id names: by the root's id, or by what the door calls it.
 pub(crate) fn is_actor_of(me: &str, app: &App, record: &Name, id: &OpaqueId) -> bool {
     let (set, root) = root_of(app, record, id);
-    me == name_at_the_door(set, root.as_str())
+    me == root.as_str() || me == name_at_the_door(set, root.as_str())
 }
 
 /// The bare name a send reaches this record's actor by: what the door names for its type and id, as a node is asked,

@@ -243,8 +243,8 @@ const SIMULATOR: &[Rule] = &[
         "temperd_execution::READ_POINTER",
         // How long a node's `Node::ask` has an ask go on, and how long past that its caller waits: two constants
         // (decision 188), so the simulator's asks are held to the node's own numbers and keep no copy.
-        "temperd_runtime::node::ASK_WITHIN_MS",
-        "temperd_runtime::node::HEAR_ITS_END_MS",
+        "temperd_messaging::retry::ASK_WITHIN_MS",
+        "temperd_messaging::retry::HEAR_ITS_END_MS",
         // A reading of the simulated node's clock, as `cluster.now_on(node)` hands it out. The `$` keeps `Now::sample`,
         // the real clock's fallback, unlisted.
         "temperd_ownership::Now$",
