@@ -51,9 +51,19 @@ pub enum Way {
     Shell,
 }
 
+/// Which node a client sends to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum To {
+    /// The first node the world lists that takes work.
+    Any,
+    /// This node if it takes work, or else the first that does.
+    Prefer(u64),
+}
+
 /// One ask, as its client sends it.
 #[derive(Clone, Copy, Debug)]
 pub struct Ask<'a> {
+    pub to: To,
     pub way: Way,
     /// What it asks of its actor, as the kernel reads it ([`Asks::of`]), which says when it may be asked again.
     pub is: Asks,
@@ -83,12 +93,13 @@ pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: 
     let mut delay_ms = FIRST_DELAY_MS;
     let mut tried = None;
     loop {
+        let to = ask.to;
         run_until(sim, &mut hearing, asking_until, |world, _| {
-            next_node(world, tried).is_some()
+            next_node(world, to, tried).is_some()
         })?;
         // Past a node's ask time a client sends nothing more.
         let in_time = sim.world().elapsed_ms() < asking_until;
-        let Some(node) = next_node(&sim.world(), tried).filter(|_| in_time) else {
+        let Some(node) = next_node(&sim.world(), to, tried).filter(|_| in_time) else {
             break;
         };
         tried = Some(node);
@@ -172,9 +183,9 @@ fn may_ask_again(is: Asks, ended: Option<&Event>) -> bool {
     }
 }
 
-/// The node a try goes to: for a first try, the first node the world lists that takes work, and after one, the next
-/// node round that does.
-fn next_node(world: &World<'_>, tried: Option<u64>) -> Option<u64> {
+/// The node a try goes to: for a first try, the one `to` names if it takes work, or else the first node the world lists
+/// that does; after one, the next node round that does.
+fn next_node(world: &World<'_>, to: To, tried: Option<u64>) -> Option<u64> {
     let nodes = world.nodes();
     let taking = || {
         nodes
@@ -182,9 +193,10 @@ fn next_node(world: &World<'_>, tried: Option<u64>) -> Option<u64> {
             .filter(|node| node.admitting() && !node.stalled())
             .map(NodeView::id)
     };
-    match tried {
-        None => taking().next(),
-        Some(tried) => taking().filter(|node| *node > tried).min().or_else(|| taking().min()),
+    match (tried, to) {
+        (None, To::Prefer(node)) => taking().find(|one| *one == node).or_else(|| taking().next()),
+        (None, To::Any) => taking().next(),
+        (Some(tried), _) => taking().filter(|node| *node > tried).min().or_else(|| taking().min()),
     }
 }
 
