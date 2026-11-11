@@ -30,7 +30,7 @@ const DELETE_A_TENANT_FROM: u64 = ASKS / 4;
 /// Once a tenant's delete is answered, one ask in this many goes to its log, while the faults are on.
 const ASK_THE_DELETED_ONE_IN: usize = 3;
 /// How many steps a run of the look takes, for its asks to go out a few at a time and be answered.
-pub const LOOK_STEPS: usize = 3_000;
+pub const LOOK_STEPS: usize = 8_000;
 /// A look runs at least this many seeds, and goes on to the most for as long as it has not seen enough.
 const LEAST_SEEDS: u64 = 2;
 const MOST_SEEDS: u64 = 32;
