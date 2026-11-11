@@ -6,11 +6,12 @@ use temper_kernel::MakesMachine;
 use temper_kernel::caller::{Arrival, AskedMove, CallerDoor, CallerRefusal, Verification, VerifiedCaller};
 use temper_kernel::commit::{MoveReply, RefusedFor};
 use temper_kernel::platform::{PlatformAction, PlatformMachine, field};
+use temper_kernel::served::ServedMachine;
 use temper_sim::Request;
 
 use super::world::{
-    AGENT_KIND, CAPPED, Decides, Ends, HELPER, OPEN, PLATFORM_TOKEN, Policed, REVIEWER, SERVICE, TOLD_ITS_KIND,
-    policed_app, settle,
+    AGENT_KIND, CAPPED, Decides, Ends, HELPER, OPEN, PLATFORM_TOKEN, POLICED, REVIEWER, SERVICE, TOLD_ITS_KIND,
+    actor_of, policed_app, serving, settle,
 };
 use crate::Ending;
 use crate::auth_caller_identity::{
@@ -97,12 +98,17 @@ fn opening() -> Vec<(String, Value)> {
 }
 
 /// How this caller's move ended, whichever door stopped it. No permit for its kind is a refusal as Policy's is.
-fn ended_as(world: &mut World<Policed>, door: &CallerDoor, found: &Found, asked: AskedMove) -> Result<Ends, Stop> {
+fn ended_as(
+    world: &mut World<ServedMachine>,
+    door: &CallerDoor,
+    found: &Found,
+    asked: AskedMove,
+) -> Result<Ends, Stop> {
     let Ok(served) = policed_app() else {
         return Err("the app did not load".into());
     };
     let key = asked.key.clone();
-    let actor = asked.record.as_str().to_owned();
+    let actor = actor_of(asked.record.as_str());
     let request = match door.move_from(&found.caller, &found.arrival, asked, &served.policy) {
         Ok(request) => request,
         Err(CallerRefusal::NoPermitForKind) => return Ok(Ends::PolicyRefused),
@@ -136,7 +142,7 @@ fn answered_once_settled<M: MakesMachine>(world: &mut World<M>, actor: &str, bod
 /// Each caller's every move must end as its table says with no fault drawn, and then, under the seed's faults, what
 /// the note's log holds must still be only what its caller may make. `opener` makes the note first.
 pub fn act(
-    world: &mut World<Policed>,
+    world: &mut World<ServedMachine>,
     world_seed: u64,
     door: &CallerDoor,
     opener: &Found,
@@ -190,7 +196,7 @@ pub fn act(
         if let Ok(request) = door.move_from(&found.caller, &found.arrival, asked, &served.policy) {
             world.checks.asked_as.insert(key, found.caller.principal.clone());
             world.checks.work.push(Request {
-                actor: NOTE_ID.to_owned(),
+                actor: actor_of(NOTE_ID),
                 body: request.to_bytes()?,
             });
             if found.decides.capped == Ends::Applied {
@@ -201,8 +207,9 @@ pub fn act(
     world.under_faults()?;
     settle(&mut world.sim, &mut world.checks, world_seed)?;
     let touch = note_touch(NOTE_ID);
-    answered_once_settled(world, NOTE_ID, &touch)?;
-    for commit in world.commits(NOTE_ID, &touch)? {
+    let note = actor_of(NOTE_ID);
+    answered_once_settled(world, &note, &touch)?;
+    for commit in world.commits(&note, &touch)? {
         let made = (commit.action.as_str().to_owned(), commit.principal.clone());
         if commit.refused.is_none() && !allowed.contains(&made) {
             return Err(format!("the note's log holds a move no caller may make: {made:?}").into());
@@ -254,7 +261,9 @@ pub fn run_scenario(
         Ok((opener, callers))
     })
     .and_then(|(opener, callers)| {
-        in_a_world::<Policed, _>(seed, with_faults(), &mut traces, |world| {
+        // The moves go to nodes that hold the app as a node holds it, through the one real machine (inventory E-W67).
+        let options = serving(POLICED, with_faults()).map_err(|why| Ending::failed(String::new(), why))?;
+        in_a_world::<ServedMachine, _>(seed, options, &mut traces, |world| {
             act(world, seed, door, &opener, &callers)
         })
     });
