@@ -83,8 +83,8 @@ impl Authority {
             match &grant.gives {
                 Grantable::Group(group) => groups.push(group.0.clone()),
                 Grantable::Role(role) => roles.push(role.0.clone()),
-                Grantable::Ownership | Grantable::Approver => owner = true,
-                Grantable::ConsequenceClass(_) | Grantable::KeyUse { .. } => {}
+                Grantable::Ownership => owner = true,
+                Grantable::ConsequenceClass(_) | Grantable::KeyUse { .. } | Grantable::Approver => {}
             }
         }
         RequestPrincipal {
@@ -113,7 +113,7 @@ pub(crate) fn holds_the_grants_of(who: &Principal) -> Option<&OpaqueId> {
 /// The person behind a move, as a guard and the library's `acting_for` read it: a person calling for themselves is who
 /// they act for, though the door stores no one for them to act for.
 fn acting_for(who: &Principal) -> ActingFor {
-    who.acting_for()
+    who.person()
         .map_or(ActingFor::NoPerson, |person| ActingFor::Person(person.clone()))
 }
 
@@ -192,7 +192,7 @@ impl PolicyRequest {
         Self {
             principal: authority.principal(&one.principal),
             acting_for: acting_for(&one.principal),
-            cause: Cause::Request,
+            cause: one.cause,
             now: one.now.clone(),
             action: ActionRef(one.action.clone()),
             resource: RequestResource {
