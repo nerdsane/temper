@@ -29,17 +29,10 @@ use super::hash::{Hash, sha256};
 pub enum Computed {
     Resolution,
     ChainMResolution,
-    ChainResolution,
-    Factoring,
     Reordering,
     AndElim,
     AndIntro,
-    NotOrElim,
-    NotAnd,
-    CnfAndPos,
     CnfAndNeg,
-    CnfOrPos,
-    CnfOrNeg,
     Symm,
     Trans,
     Cong,
@@ -48,7 +41,6 @@ pub enum Computed {
     DistinctElim,
     DistinctValues,
     AciNorm,
-    Absorb,
     Evaluate,
     ArithSumUb,
     ArithMultPos,
@@ -165,7 +157,7 @@ const fn from_premise(name: &'static str, vars: &'static str, premise: &'static 
 }
 
 /// Every rule there is.
-pub const RULES: [Row; 160] = [
+pub const RULES: [Row; 154] = [
     // ---- logic: one premise's shape gives a clause or a fact ----
     rewrite("split", "(F Bool)", "F", "(or F (not F))"),
     schema("eq_resolve", "(F Bool) (G Bool)", "F (= F G)", "", "G"),
@@ -635,56 +627,29 @@ pub const RULES: [Row; 160] = [
          of which the given clause holds, so the given clause follows",
     ),
     computed(
-        "chain_resolution",
-        Computed::ChainResolution,
-        "from clauses C1 to Cn and n-1 polarities and pivots, n at least 2, where a pivot L's taken side is L if its \
-         polarity is true and not L if false, and its other side is the other: resolving as cvc5 does, from Cn back. \
-         A clause after C1 that is its pivot's other side leaves nothing. Any other, which must be an or or false, \
-         gives up that other side and the taken side of each later pivot, once each. C1 likewise, if it is the first \
-         pivot's taken side, and otherwise it gives up the taken side of every pivot. What is left, C1's first, is \
-         the clause",
-    ),
-    computed(
-        "factoring",
-        Computed::Factoring,
-        "from a clause: the same clause with each literal kept at its first place",
-    ),
-    computed(
         "reordering",
         Computed::Reordering,
         "from a clause: any clause holding all its literals",
     ),
     computed("and_elim", Computed::AndElim, "from (and F0 .. Fn) and i: Fi"),
     computed("and_intro", Computed::AndIntro, "from F0 .. Fn: (and F0 .. Fn)"),
-    computed(
-        "not_or_elim",
-        Computed::NotOrElim,
-        "from (not (or F0 .. Fn)) and i: (not Fi)",
-    ),
-    computed(
-        "not_and",
-        Computed::NotAnd,
-        "from (not (and F0 .. Fn)): (or (not F0) .. (not Fn))",
-    ),
-    computed(
+    // An `and`'s item is the one between the items before it and those after, each a `List`.
+    rewrite(
         "cnf_and_pos",
-        Computed::CnfAndPos,
-        "for (and F0 .. Fn) and i: (or (not (and F0 .. Fn)) Fi)",
+        "(xs List) (F Bool) (ys List)",
+        "xs F ys",
+        "(or (not (and xs F ys)) F)",
     ),
     computed(
         "cnf_and_neg",
         Computed::CnfAndNeg,
         "for (and F0 .. Fn): (or (and F0 .. Fn) (not F0) .. (not Fn))",
     ),
-    computed(
-        "cnf_or_pos",
-        Computed::CnfOrPos,
-        "for (or F0 .. Fn): (or (not (or F0 .. Fn)) F0 .. Fn)",
-    ),
-    computed(
+    rewrite(
         "cnf_or_neg",
-        Computed::CnfOrNeg,
-        "for (or F0 .. Fn) and i: (or (or F0 .. Fn) (not Fi))",
+        "(xs List) (F Bool) (ys List)",
+        "xs F ys",
+        "(or (or xs F ys) (not F))",
     ),
     // ---- equalities ----
     computed(
@@ -730,12 +695,6 @@ pub const RULES: [Row; 160] = [
         Computed::AciNorm,
         "(= a b) where a or b is an and and the two, flattened through and and dropping true, hold the same items, or \
          a or b is an or and the two, flattened through or and dropping false, do",
-    ),
-    computed(
-        "absorb",
-        Computed::Absorb,
-        "(= t false) where t is an and holding false, or (= t true) where t is an or holding true, through its own \
-         nesting",
     ),
     computed(
         "evaluate",
@@ -937,7 +896,7 @@ pub struct CheckerId {
 /// This checker. Its version moves whenever what the code accepts changes without the table changing.
 pub fn this_checker() -> CheckerId {
     CheckerId {
-        version: "small-checker-6",
+        version: "small-checker-7",
         table: sha256(table_text().as_bytes()),
     }
 }

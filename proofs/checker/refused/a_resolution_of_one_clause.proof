@@ -1,0 +1,4 @@
+; `resolution`: two clauses, one holding the pivot's side and the other its denial.
+(proves @this)
+(suppose @x (or p q))
+(step @s resolution (@x) (true p))
