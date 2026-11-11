@@ -8,7 +8,10 @@
 //! for each order. With no fault there is nothing to fail for, so each waits and gets its answer: the read finds the
 //! order at or past what it answered before the nodes died, and the move commits. A request told its node isn't ready,
 //! or one that stays unanswered, is what this is here to see.
-use super::starting::{Heard, NODES, Orders, PAST_ANY_LEASE_MS, Run, how_it_ended, move_of, read_of, scripted};
+use super::starting::{
+    Heard, NODES, Orders, PAST_ANY_LEASE_MS, Run, an_order, how_it_ended, move_of, orders_on_the_seam, read_of,
+    scripted,
+};
 use crate::Ending;
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_kernel::start::ReadAnswer;
@@ -23,13 +26,14 @@ const DOWN_MS: [u64; 2] = [1_000, 90_000];
 const WAITS_AT_MOST_MS: u64 = 4 * PAST_ANY_LEASE_MS;
 
 fn script(run: &mut Script) -> Result<(), Failure> {
+    let held = HELD.map(an_order);
     let mut last_answered = Vec::new();
-    for (from, order) in NODES.into_iter().zip(HELD) {
+    for (from, order) in NODES.into_iter().zip(&held) {
         run.committed(from, order, "Hold")?;
         last_answered.push(run.committed(from, order, "Note")?);
     }
     run.every_node_dies()?;
-    for (order, position) in HELD.into_iter().zip(&last_answered) {
+    for (order, position) in held.iter().zip(&last_answered) {
         run.heard.reads_as(order, ReadAnswer::Found);
         run.heard.answered(order, *position);
     }
@@ -40,16 +44,17 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     let mut askers = Schedule::stream(run.seed, "asker");
     let moves: Vec<Vec<u8>> = HELD
         .iter()
-        .map(|order| move_of("Note", order, &format!("early-{order}")))
+        .zip(&held)
+        .map(|(id, order)| move_of("Note", order, &format!("early-{id}")))
         .collect();
-    for (order, moved) in HELD.into_iter().zip(&moves) {
+    for (order, moved) in held.iter().zip(&moves) {
         let from = NODES[askers.choose(NODES.len())];
         run.send_now(from, order, &read_of(order))?;
         run.send_now(from, order, moved)?;
     }
     run.pass(WAITS_AT_MOST_MS)?;
 
-    for ((order, moved), position) in HELD.into_iter().zip(&moves).zip(&last_answered) {
+    for ((order, moved), position) in held.iter().zip(&moves).zip(&last_answered) {
         let read = run.heard_of(&read_of(order));
         let found_at = read.as_ref().and_then(|ended| match ended.read_outcome() {
             Some(ReadOutcome::Found { reflects, .. }) => reflects.position,
@@ -76,6 +81,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
 pub fn run(seed: u64) -> Ending {
     let options = Options {
         faults: vec![],
+        apps: orders_on_the_seam().apps,
         ..Options::as_a_node_runs()
     };
     scripted::<Orders>(seed, options, Heard::holding_ready_to_its_word(), script)

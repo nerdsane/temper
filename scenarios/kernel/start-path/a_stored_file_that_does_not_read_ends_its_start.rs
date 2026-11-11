@@ -5,7 +5,7 @@
 //! files rot, so no restore of it can read them: its start ends as a corrupt record, the seed's faults say nothing else
 //! of it, and the record beside it serves. A hook's error that only reads like a store's, which may hold a word its app
 //! chose, says nothing of a store, and is a recovery that failed.
-use super::starting::{Heard, NODES, Orders, PAST_ANY_LEASE_MS, Run, on_the_seam, read_of, scripted};
+use super::starting::{Heard, NODES, Orders, PAST_ANY_LEASE_MS, Run, an_order, orders_on_the_seam, read_of, scripted};
 use crate::Ending;
 use temper_kernel::outcome::ReadOutcome;
 use temper_kernel::start::{Holding, NodeStarts, OperatorConfig, StartFailure, StartStatus};
@@ -26,46 +26,48 @@ const ONLY_READS_LIKE_ONE: [&str; 5] = [
 ];
 
 fn script(run: &mut Script) -> Result<(), Failure> {
-    run.committed(NODES[0], ROTTED, "Open")?;
-    run.committed(NODES[0], ROTTED, "Note")?;
-    run.committed(NODES[1], BESIDE, "Open")?;
+    let rotted = an_order(ROTTED);
+    let beside = an_order(BESIDE);
+    run.committed(NODES[0], &rotted, "Open")?;
+    run.committed(NODES[0], &rotted, "Note")?;
+    run.committed(NODES[1], &beside, "Open")?;
 
     run.every_node_dies()?;
-    if run.sim.rot_stored_files(ROTTED) == 0 {
+    if run.sim.rot_stored_files(&rotted) == 0 {
         return run.fail(format!(
-            "{ROTTED} had no files in the bucket to rot, so nothing is tested"
+            "{rotted} had no files in the bucket to rot, so nothing is tested"
         ));
     }
-    run.heard.damaged(ROTTED, StartFailure::CorruptRecord);
+    run.heard.damaged(&rotted, StartFailure::CorruptRecord);
     run.every_node_boots_after(PAST_ANY_LEASE_MS)?;
 
     let mut turns = Schedule::stream(run.seed, "asker");
     let from = NODES[turns.choose(NODES.len())];
-    run.send_now(from, ROTTED, &read_of(ROTTED))?;
-    run.send_now(from, BESIDE, &read_of(BESIDE))?;
+    run.send_now(from, &rotted, &read_of(&rotted))?;
+    run.send_now(from, &beside, &read_of(&beside))?;
     run.under_the_seeds_faults()?;
 
-    run.ask_once(from, ROTTED, &read_of(ROTTED))?;
-    let told = run.read(from, BESIDE)?;
+    run.ask_once(from, &rotted, &read_of(&rotted))?;
+    let told = run.read(from, &beside)?;
     if !matches!(told, ReadOutcome::Found { .. }) {
         return run.fail(format!(
-            "{BESIDE} stands beside a rotted record, and a read was told {told:?}"
+            "{beside} stands beside a rotted record, and a read was told {told:?}"
         ));
     }
-    let statuses = run.statuses(ROTTED);
+    let statuses = run.statuses(&rotted);
     let corrupt = StartStatus::Failed {
         why: StartFailure::CorruptRecord,
     };
     if !statuses.iter().any(|(_, status)| *status == corrupt) {
         return run.fail(format!(
-            "{ROTTED}'s stored files do not read, and the nodes say {statuses:?}"
+            "{rotted}'s stored files do not read, and the nodes say {statuses:?}"
         ));
     }
 
     let mut starts = NodeStarts::booted_on(&OperatorConfig::default());
     for (epoch, said) in (1..).zip(ONLY_READS_LIKE_ONE) {
-        starts.hook_failed(ROTTED, epoch, said);
-        let status = starts.status(ROTTED, Holding::NotHeld);
+        starts.hook_failed(&rotted, epoch, said);
+        let status = starts.status(&rotted, Holding::NotHeld);
         let failed = StartStatus::Failed {
             why: StartFailure::RecoveryFailed,
         };
@@ -77,5 +79,5 @@ fn script(run: &mut Script) -> Result<(), Failure> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    scripted::<Orders>(seed, on_the_seam(), Heard::holding_ready_to_its_word(), script)
+    scripted::<Orders>(seed, orders_on_the_seam(), Heard::holding_ready_to_its_word(), script)
 }
