@@ -3,10 +3,10 @@ why: S-IR-02: the skin lowers a make whose id is not the maker's own id as it is
 by: plantwriter
 
 diff --git a/crates/temper-quint/src/lower_app.rs b/crates/temper-quint/src/lower_app.rs
-index 591a48e77..d74cef479 100644
+index bd3fa3c03..a89a88e9f 100644
 --- a/crates/temper-quint/src/lower_app.rs
 +++ b/crates/temper-quint/src/lower_app.rs
-@@ -2012,11 +2012,6 @@ impl<'p, 'a> Reading<'p, 'a> {
+@@ -2058,11 +2058,6 @@ impl<'p, 'a> Reading<'p, 'a> {
              "Make" | "MakeIfMissing" => {
                  let record = self.literal_name(module, payload, "record")?;
                  let id = self.reading_own_id(|reading| value_of_field(reading, "id"))?;
@@ -15,6 +15,6 @@ index 591a48e77..d74cef479 100644
 -                    let span = self.literal_field(module, payload, "id")?.span;
 -                    return self.lowering.refuse(module, span, Reason::MadeIdNotOwnOrMinted);
 -                }
-                 let (action, input, _) =
-                     self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
-                 let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
+                 let made = self.record_module(&record);
+                 let (action, input, _) = self.read_move_value(
+                     (module, made),

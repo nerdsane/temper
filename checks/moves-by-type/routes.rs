@@ -23,7 +23,7 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{Milliseconds, POLICY_WORK};
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::claims::actor_at_the_door;
-use temper_kernel::commit::{AskedOfASet, CommitRecord, MoveMachine, MoveReply, MoveRequest, Serving};
+use temper_kernel::commit::{AskedOfASet, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving};
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::policy::Authority;
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
@@ -274,14 +274,18 @@ fn main() -> ExitCode {
     let shelf_closed = cluster.post("Shelf('o1')/App.close", &[]);
     wrote(&shelf_closed, "the Shelf's close", "close", &[("Shelf", "o1", "Down")], &mut broken);
 
-    // A Line declares no open and no add_line, so its set runs none, whichever type declares one.
+    // A Line declares no open and no add_line, so its set runs none, whichever type declares one: it is no move of the
+    // Line's, refused as undeclared before the policy is asked.
     for (path, keys) in [
         (format!("Line('{line}')/App.open"), vec![("note", "not a line's")]),
         (format!("Line('{line}')/App.add_line"), vec![("part", "b")]),
     ] {
         match cluster.post(&path, &keys) {
             Ok(Did {
-                reply: MoveReply::Refused { .. },
+                reply:
+                    MoveReply::Refused {
+                        reason: RefusedFor::UndeclaredAction,
+                    },
                 ..
             }) => {}
             other => broken.push(format!("{path}, which the Line's set does not declare, came to {other:?}")),
