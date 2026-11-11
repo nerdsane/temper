@@ -802,7 +802,17 @@ def suite_rules(tree, counts):
         own = {name for name, _, _, _, _ in functions}
         words = SUITE_REFUSED_WORDS | (QUIET_REFUSED_WORDS if path == SUITE_QUIET else set())
         for i, (kind, t, _) in enumerate(toks):
-            if kind == "id" and t in words:
+            # `Step::Drop(..)` is the harness's step (a request that never reached the store), not the trait: only it
+            # passes, called, as no trait path is; and `Step` stays the harness's, since nothing in the suite may take the name.
+            harness_step = (t == "Drop" and i > 1 and toks[i - 1][1] == "::" and toks[i - 2][1] == "Step"
+                            and i + 1 < len(toks) and toks[i + 1][1] == "(")
+            if t == "Step" and kind == "id" and i > 0 and (toks[i - 1][1] in ("as", "mod", "struct", "enum", "trait", "type", "fn", "union", "const", "static")):
+                broken.append(f"{path} takes the name Step, which is the harness's, at token {i}")
+            # A raw identifier is the name it spells (`r#Drop` is `Drop`), and would pass every rule here that reads names:
+            # the suite writes none.
+            if kind == "id" and t.startswith("r#"):
+                broken.append(f"{path} writes the raw identifier {t}, which the suite may not, at token {i}")
+            if kind == "id" and t in words and not harness_step:
                 broken.append(f"{path} writes {t}, which the suite may not, at token {i}")
             # Inside an attribute, a file's second name: `#[path = ..]`, under cfg_attr or not.
             if t == "path" and kind == "id" and any(toks[k][1] == "#" and toks[k + 1][1] == "[" for k in range(max(0, i - 8), i)):
