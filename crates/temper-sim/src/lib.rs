@@ -1726,11 +1726,14 @@ impl<M: MakesMachine> Sim<M> {
         Ok(sim)
     }
 
-    /// Each app the run's nodes are started with that has outside work on a node, as `temper-serve` starts it: each with
-    /// the doors its bundle declares and whether its verdict named modules a node loaded, and only those that declare a
-    /// destination or have a module (`node_task::asks_outside`). An app whose modules no node can load serves nothing, so
-    /// it has none. An app with modules declares the doors its decoded bundle does, as serve reads them, and any other the
-    /// doors `Options::outside` says the run's app declares.
+    /// Each app of the run that has outside work on a node: the run's own app (which a scenario may serve with a machine
+    /// and no bundle) and each app a node is started with, and only those that declare a destination or have a module
+    /// (`node_task::asks_outside`, which serve's `outside::start` asks too). An app whose modules no node can load serves
+    /// nothing, so it has none. An app with modules declares the doors its decoded bundle does, as serve reads them from
+    /// its verdict; any other declares the doors `Options::outside` names, since the run holds no bundle bytes to read
+    /// them from: that list stands in for each such app's own (inventory row E-S6). This choice is the simulator's own,
+    /// made from `Options` where serve makes it from its `--app` verdicts in `bundles_of`, and is fixed at the start, as
+    /// serve starts its outside work once.
     fn apps_with_outside_work(&self, modules: &ScopedMap<AppModules>) -> Vec<(String, Vec<Door>)> {
         let Some(outside) = &self.options.outside else {
             return vec![];

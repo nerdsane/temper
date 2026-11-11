@@ -200,7 +200,8 @@ impl NodesWork {
                 random: Schedule::stream(seed.wrapping_add(node), "effects"),
                 runs: vec![],
             }));
-            // Each app's seam reaches that app's doors alone, as each of a real node's does.
+            // Each app's seam reaches that app's doors alone, as a real node's does. Its calls share one door, where serve
+            // builds one for each call.
             let seams = reach.apps.iter().map(|(prefix, doors)| {
                 let client = Client::over(Box::new(reach.world.clone()));
                 let seam = Seam {
