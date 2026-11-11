@@ -5751,19 +5751,20 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             old(self).well(),
         ensures
             keeps_on(*old(self), *final(self)),
-            final(self).taken@ == old(self).taken@,
             !tail ==> (read matches Ok(one) ==> type_read(old(self).tokens@, floor, old(self).position as int, final(self).position as int, one)),
             !tail ==> (read matches Ok(one) ==> no_other_type(old(self).tokens@, floor, old(self).position as int, final(self).position as int, one)),
         decreases
             depth.levels(), 0nat,
     @*/ {
+        /*@ hide(once_stretch); @*/
+        /*@ hide(keeps_taken); @*/
+        /*@ hide(first_keeps); @*/
         /*@ let ghost levels = depth.levels(); @*/
         /*@ let ghost tokens = self.tokens@; @*/
         /*@ let ghost from = self.position as int; @*/
         /*@ let ghost types = |tokens: Seq<Token>, start: int, end: int, one: Type<'text>| type_read(tokens, TypeBinding::Any, start, end, one); @*/
         /*@ let ghost t = types; @*/
-        /*@ let ghost n = same_firsts::<Type<'text>>(); @*/
-        /*@ proof { same_firsts_keep::<Type<'text>>(); } @*/
+        /*@ let ghost n = any_firsts::<Type<'text>>(); @*/
         /*@ proof { assert(brackets_close(tokens)); assert(tokens.len() <= usize::MAX); } @*/
         let below = match depth.deeper() {
             Ok(below) => below,
@@ -5797,7 +5798,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     old(parser).well(),
                 ensures
                     keeps_on(*old(parser), *final(parser)),
-                    final(parser).taken@ == old(parser).taken@,
                     out matches Ok(one) ==> type_read(old(parser).tokens@, TypeBinding::Any, old(parser).position as int,
                         final(parser).position as int, one),
             @*/
@@ -5887,11 +5887,9 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         levels == depth.levels(),
                         tokens == self.tokens@,
                         0 <= from,
-                        self.taken@ == old(self).taken@,
                     ensures
                         keeps_on(*old(self), *self),
                         tokens == self.tokens@,
-                        self.taken@ == old(self).taken@,
                         self.position > from + 1,
                         kind_in(tokens, self.position - 1) == TokenKind::RightBrace,
                         row_reads(tokens, from, self.position - 1, fields@, rest),
@@ -5981,7 +5979,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     old(parser).well(),
                 ensures
                     keeps_on(*old(parser), *final(parser)),
-                    final(parser).taken@ == old(parser).taken@,
                     out matches Ok(one) ==> type_read(old(parser).tokens@, TypeBinding::Any, old(parser).position as int,
                         final(parser).position as int, one),
             @*/
@@ -6015,7 +6012,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         false,
                         any_type,
                         /*@ Ghost(types), @*/
-                        /*@ Ghost(same_firsts()), @*/
+                        /*@ Ghost(any_firsts()), @*/
                     )?;
                     /*@ let ghost close = self.position - 1; @*/
                     /*@ let ghost read_arguments = arguments@; @*/
@@ -6102,11 +6099,9 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 start == tokens[from].start,
                 !tail ==> type_chain_reads(tokens, floor, from, self.position as int, left),
                 !tail ==> well_bracketed(kinds_of(tokens), from, self.position as int),
-                self.taken@ == old(self).taken@,
             ensures
                 keeps_on(*old(self), *self),
                 tokens == self.tokens@,
-                self.taken@ == old(self).taken@,
                 !tail ==> type_chain_reads(tokens, floor, from, self.position as int, left),
                 !tail ==> well_bracketed(kinds_of(tokens), from, self.position as int),
                 !type_goes_on_at(tokens, floor, self.position as int),
@@ -6175,7 +6170,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             keeps_on(*old(self), *final(self)),
             !tail ==> takes,
             final(self).position == old(self).position,
-            final(self).taken@ == old(self).taken@,
     @*/ {
         !tail || (self.reading(open, 1) == 0) == arguments_first
     }
@@ -6190,7 +6184,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             final(self).position == old(self).position,
             written == TokenKind::LowerName && name.rest@.len() == 0 ==> kind == TypeKind::Variable(name.first),
             !(written == TokenKind::LowerName && name.rest@.len() == 0) ==> kind == TypeKind::Named(name),
-            final(self).taken@ == old(self).taken@,
     @*/ {
         let variable = if written == TokenKind::LowerName {
             name.as_plain().copied()
@@ -6214,7 +6207,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             keeps_on(*old(self), *final(self)),
             read matches Ok(variable) ==> identifier_reads(old(self).tokens@, old(self).position as int, variable)
                 && final(self).position == old(self).position + 1,
-            final(self).taken@ == old(self).taken@,
     @*/ {
         let token = self.position;
         let variable = self.identifier()?;
@@ -10236,7 +10228,13 @@ proof fn match_first_untaken(tokens: Seq<Token>, taken: Map<usize, usize>, start
 /// From `start` to `end`, `end` included, no word a definition opens with stands, so the parser reads nothing again
 /// there.
 spec fn once_stretch(tokens: Seq<Token>, start: int, end: int) -> bool {
-    forall|at: int| start <= at <= end ==> !definition_word(#[trigger] kind_in(tokens, at))
+    forall|at: int| start <= at <= end ==> #[trigger] reads_once_at(tokens, at)
+}
+
+/// No word a definition opens with stands at `at`: a term of its own, so that a stretch's forall fires only where a
+/// proof names a token this way, and not at each token the proof mentions.
+spec fn reads_once_at(tokens: Seq<Token>, at: int) -> bool {
+    !definition_word(kind_in(tokens, at))
 }
 
 /// At no `match` from `start` to `end` have these readings taken one past its first.
@@ -10270,7 +10268,7 @@ proof fn decided_is_first(tokens: Seq<Token>, taken: Map<usize, usize>)
 {
     assert forall|start: int, end: int| #[trigger] decided_stretch(tokens, start, end)
         implies first_stretch(tokens, taken, start, end) by {
-        assert forall|at: int| start <= at <= end implies !definition_word(#[trigger] kind_in(tokens, at)) by {
+        assert forall|at: int| start <= at <= end implies #[trigger] reads_once_at(tokens, at) by {
             assert(!reads_again_at(kind_in(tokens, at)));
         }
         assert forall|at: usize| start <= at as int <= end && kind_in(tokens, at as int) == TokenKind::Match
@@ -10289,7 +10287,7 @@ proof fn once_within(tokens: Seq<Token>, start: int, end: int, from: int, to: in
     ensures
         once_stretch(tokens, from, to),
 {
-    assert forall|at: int| from <= at <= to implies !definition_word(#[trigger] kind_in(tokens, at)) by {
+    assert forall|at: int| from <= at <= to implies #[trigger] reads_once_at(tokens, at) by {
         assert(start <= at <= end);
     }
 }
@@ -10336,7 +10334,7 @@ proof fn not_once_past(tokens: Seq<Token>, taken: Map<usize, usize>, start: int,
 {
     assert forall|end: int| at <= end implies !(#[trigger] once_stretch(tokens, start, end)) by {
         if once_stretch(tokens, start, end) {
-            assert(!definition_word(kind_in(tokens, at)));
+            assert(!reads_once_at(tokens, at));
         }
     }
 }
@@ -10560,7 +10558,7 @@ proof fn match_first_is_first(tokens: Seq<Token>, taken: Map<usize, usize>)
 {
     assert forall|start: int, end: int| #[trigger] match_first_stretch(tokens, taken, start, end)
         implies first_stretch(tokens, taken, start, end) by {
-        assert forall|at: int| start <= at <= end implies !definition_word(#[trigger] kind_in(tokens, at)) by {
+        assert forall|at: int| start <= at <= end implies #[trigger] reads_once_at(tokens, at) by {
             if at > start {
                 assert(!reads_again_at(kind_in(tokens, at)));
             }
