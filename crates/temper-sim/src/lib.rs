@@ -3326,6 +3326,15 @@ impl<M: MakesMachine> Sim<M> {
         steps.retain(|step| !self.crosses(step) && !self.held_for_its_drop(step));
         steps
     }
+    /// The steps that move work along now, with no time passing: each node's executor polls, wakes and handler steps,
+    /// the IO applies and deliveries, and the frames on their way. Read-only, for a named schedule (the suite's
+    /// model-trace replay and written schedules) to choose from by node, as temperd's mbt `advance_node_until` does. A
+    /// seeded run's scheduler draws from this same list and adds the seed's faults among them; a named schedule takes a
+    /// fault only as its model's own step. A world's caller must not use it to decide what to send.
+    #[must_use]
+    pub fn enabled_steps(&self) -> Vec<Step> {
+        self.work_steps()
+    }
     /// The bucket's taking of a door's ask that a scenario says is dropped on its way, while the ask's node is stalled:
     /// the harness delivers nothing to a stalled node, a drop included, so the drop waits for the node to run again, and
     /// the ask, lost on its way, never reaches the bucket meanwhile.
