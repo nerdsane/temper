@@ -407,7 +407,7 @@ enum At {
         key: u64,
         nonce: NonceBytes,
     },
-    /// The tenant's log made the app: its first owner goes on its control actor's log (S-POLICY-09).
+    /// The tenant's log made the app: its maker goes on its control actor's log (S-POLICY-09, B1).
     RecordingOwner {
         first: ApiAnswer,
         caller: Box<VerifiedCaller>,
@@ -423,14 +423,6 @@ enum At {
         bundle: Vec<u8>,
         check_only: bool,
         wait_ms: Option<u64>,
-    },
-    OwnersOfProposal {
-        proposing: Box<Proposing>,
-    },
-    OwnersOfProposalRead {
-        proposal: u64,
-        principal: Principal,
-        control: String,
     },
     PointerOfProposal {
         proposing: Box<Proposing>,
@@ -471,11 +463,6 @@ enum At {
     },
     AppToChangeGrant {
         change: Box<GrantChanging>,
-        log: String,
-    },
-    HolderOfOwnership {
-        change: Box<GrantChanging>,
-        control: String,
     },
     GrantChanged,
     AppToRead {
@@ -539,18 +526,6 @@ enum At {
     AppNamed {
         rest: String,
     },
-}
-
-/// Is this caller one of the app's owners now, or an agent for one, by its control actor's grants (S-POLICY-09)?
-fn owns_by_grant(grants: &[Grant], principal: &Principal) -> bool {
-    let person = match principal.kind() {
-        CallerKind::Person => Some(principal.id()),
-        CallerKind::AgentForPerson => principal.acting_for(),
-        CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => None,
-    };
-    grants
-        .iter()
-        .any(|grant| grant.gives == Grantable::Ownership && Some(&grant.holder) == person)
 }
 
 /// What a move's answer names of what it ran under.
@@ -1920,7 +1895,6 @@ impl Api {
                 check_only,
                 wait_ms,
             } => Self::heard_app_to_change(platform_reply(reply), principal, key, bundle, check_only, wait_ms),
-            At::OwnersOfProposal { proposing } => Self::heard_owners_of_proposal(control_reply(reply), proposing),
             At::PointerOfProposal { proposing } => Self::heard_pointer_of_proposal(control_reply(reply), proposing),
             At::Proposed { proposing } => Self::heard_proposed(control_reply(reply), proposing),
             At::EndingAdmission { proposing } => Self::heard_admission(control_reply(reply), proposing),
@@ -1953,10 +1927,7 @@ impl Api {
                     None => done(unavailable()),
                 },
             },
-            At::AppToChangeGrant { change, log } => {
-                Self::heard_app_to_change_grant(platform_reply(reply), change, &log)
-            }
-            At::HolderOfOwnership { change, control } => Self::heard_holder(platform_reply(reply), *change, &control),
+            At::AppToChangeGrant { change } => Self::heard_app_to_change_grant(platform_reply(reply), change),
             At::GrantChanged => Self::heard_grant_change(control_reply(reply), control_head(reply).as_ref()),
             At::UnlessARepeat { actor, served, code } => Self::heard_if_repeat(ended, &actor, &served, code),
             At::AppToRead { reading } => Self::heard_app_to_read(platform_reply(reply), reading),
@@ -1986,11 +1957,6 @@ impl Api {
             At::ProposalToRead { proposal, principal } => {
                 Self::heard_proposal_to_read(platform_reply(reply), proposal, principal)
             }
-            At::OwnersOfProposalRead {
-                proposal,
-                principal,
-                control,
-            } => Self::heard_owners_of_proposal_read(control_reply(reply), proposal, &principal, &control),
             At::Proposal => Self::heard_proposal(control_reply(reply), control_head(reply).as_ref()),
             At::AppNamed { rest } => Self::heard_app_named(platform_reply(reply), &rest),
             At::Status(at) => status::heard(at, reply),
@@ -2105,7 +2071,7 @@ impl Api {
             key,
             nonce,
         };
-        let Ok(asked) = ControlRequest::first_owner(position, person) else {
+        let Ok(asked) = ControlRequest::maker(position, person) else {
             return done(unavailable());
         };
         Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &asked, at)
@@ -2165,27 +2131,15 @@ impl Api {
             wait_ms,
             refused_at: None,
         };
+        // Who may propose is the control actor's to decide, by the policy of the version its pointer names (S-POLICY-09).
         let control = proposing.control.clone();
         Self::ask_control(
             &control,
-            &ControlRequest::Grants,
-            At::OwnersOfProposal {
+            &ControlRequest::Pointer,
+            At::PointerOfProposal {
                 proposing: Box::new(proposing),
             },
         )
-    }
-
-    /// Only an owner now may propose or check, or an agent for one: who holds an ownership grant on the app's control
-    /// actor's log (S-POLICY-09), and never whoever made the app, if that is no longer so.
-    fn heard_owners_of_proposal(reply: Option<ControlReply>, proposing: Box<Proposing>) -> Turn {
-        let Some(ControlReply::Grants { grants, .. }) = reply else {
-            return done(unavailable());
-        };
-        if !owns_by_grant(&grants, &proposing.principal) {
-            return not_allowed();
-        }
-        let control = proposing.control.clone();
-        Self::ask_control(&control, &ControlRequest::Pointer, At::PointerOfProposal { proposing })
     }
 
     /// Nothing is deployed at position zero, since a deploy follows its proposal in the log. A new version over what
@@ -2441,9 +2395,9 @@ impl Api {
         (gives, holder, (what, expiry)): (bool, OpaqueId, (Grantable, Option<Value>)),
         key: String,
     ) -> Turn {
-        let Some(log) = caller.tenant_log().map(str::to_owned) else {
+        if caller.tenant_log().is_none() {
             return not_allowed();
-        };
+        }
         let grant = GrantAsked {
             expiry,
             ..GrantAsked::of(holder, what)
@@ -2454,39 +2408,17 @@ impl Api {
             key,
             principal: caller.principal.clone(),
         });
-        Self::ask_its_log(caller, app, At::AppToChangeGrant { change, log })
+        Self::ask_its_log(caller, app, At::AppToChangeGrant { change })
     }
 
-    /// The caller's tenant holds this app. An owner is a person, and only the tenant's log can say an id is one, so a grant
-    /// of ownership asks that first (S-POLICY-09). The control actor decides the rest, a current owner's move or no move.
-    fn heard_app_to_change_grant(reply: Option<PlatformReply>, change: Box<GrantChanging>, log: &str) -> Turn {
+    /// The caller's tenant holds this app. Its control actor decides the move, by the policy of the version its pointer
+    /// names (S-POLICY-03, S-POLICY-09).
+    fn heard_app_to_change_grant(reply: Option<PlatformReply>, change: Box<GrantChanging>) -> Turn {
         let actors = match actors_named(reply) {
             Ok((actors, _)) => actors,
             Err(turn) => return turn,
         };
-        let control = format!("{actors}{CONTROL_ACTOR}");
-        if change.gives && change.grant.gives == Grantable::Ownership {
-            let holder = Value::User(change.grant.holder.clone());
-            let read = platform_read(PlatformAction::ReadIdentity, vec![(field::USER.to_owned(), holder)]);
-            let Some(body) = read else {
-                return done(unavailable());
-            };
-            return asking(log.to_owned(), body, At::HolderOfOwnership { change, control });
-        }
-        Self::change_grant(*change, &control)
-    }
-
-    /// What the tenant's log says of who would own the app.
-    fn heard_holder(reply: Option<PlatformReply>, change: GrantChanging, control: &str) -> Turn {
-        match reply {
-            Some(PlatformReply::Found { .. }) => Self::change_grant(change, control),
-            Some(PlatformReply::Refused {
-                reason: PlatformRefusal::NoSuch,
-                ..
-            }) => done(of_control(&ControlRefusal::BadGrant)),
-            Some(PlatformReply::Refused { reason, .. }) => done(of_platform(&reason)),
-            Some(PlatformReply::Applied { .. }) | None => done(unavailable()),
-        }
+        Self::change_grant(*change, &format!("{actors}{CONTROL_ACTOR}"))
     }
 
     fn change_grant(change: GrantChanging, control: &str) -> Turn {
@@ -3100,29 +3032,9 @@ impl Api {
             Ok((actors, _)) => actors,
             Err(turn) => return turn,
         };
+        // Who may read a proposal is the control actor's to decide, by the policy of the version its pointer names.
         let control = format!("{actors}{CONTROL_ACTOR}");
-        let at = At::OwnersOfProposalRead {
-            proposal,
-            principal,
-            control: control.clone(),
-        };
-        Self::ask_control(&control, &ControlRequest::Grants, at)
-    }
-
-    /// A proposal is its app's owners' to read, as it is theirs to make.
-    fn heard_owners_of_proposal_read(
-        reply: Option<ControlReply>,
-        proposal: u64,
-        principal: &Principal,
-        control: &str,
-    ) -> Turn {
-        let Some(ControlReply::Grants { grants, .. }) = reply else {
-            return done(unavailable());
-        };
-        if !owns_by_grant(&grants, principal) {
-            return not_allowed();
-        }
-        Self::ask_control(control, &ControlRequest::AdmissionOf { proposal }, At::Proposal)
+        Self::ask_control(&control, &ControlRequest::ProposalOf { proposal, principal }, At::Proposal)
     }
 
     fn heard_proposal(reply: Option<ControlReply>, head: Option<&HeadNamed>) -> Turn {

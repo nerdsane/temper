@@ -156,7 +156,7 @@ fn request(entry: Entry, key: u64) -> Option<ControlRequest> {
     Some(match entry {
         // The platform's one move for an owner: what a create-app commit asks, or a tenant once the last owner is erased.
         Entry::GiveOwner { by: Who::Platform, to } => {
-            ControlRequest::RecordOwner { owner: id(to), principal: principal(Who::Platform)?, key: format!("platform/{key}") }
+            ControlRequest::RecordMaker { maker: id(to), principal: principal(Who::Platform)?, key: format!("platform/{key}") }
         }
         Entry::GiveOwner { by, to } => ControlRequest::Give { grant: GrantAsked::of(id(to), Grantable::Ownership), principal: principal(by)?, key: key_of("give") },
         Entry::TakeOwner { by, from } => ControlRequest::Take { grant: GrantAsked::of(id(from), Grantable::Ownership), principal: principal(by)?, key: key_of("take") },
@@ -249,7 +249,7 @@ impl Real {
             })
             .collect();
         let mut real = Self { machine, given, rows, tail: None, nodes, key: 0 };
-        let first = ControlRequest::first_owner(0, id(Who::FirstOwner)).map_err(|why| format!("{why:?}"))?;
+        let first = ControlRequest::maker(0, id(Who::FirstOwner)).map_err(|why| format!("{why:?}"))?;
         let (reply, wrote) = real.ask(&first).map_err(|why| format!("{why:?}"))?;
         if !wrote {
             return Err(format!("the platform's record of the first owner wrote nothing: {reply:?}"));

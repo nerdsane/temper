@@ -25,8 +25,8 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 
 use crate::control::{
     ADMITTED, APPROVER, ASKED_MOVE, ASKED_OF, ASKED_READ, BUNDLE, CLASS, EXPIRY, GRANT, GROUP, HOLDER, HOLDER_EPOCH,
-    KEY_FOR_DESTINATION, KEY_OF_MODULE, OWNERSHIP, PARENT, PENDING_DECISION, POINTER, PROPOSAL, REFUSED_WHY, ROLE,
-    SCOPE, TAKEN, USES,
+    KEY_FOR_DESTINATION, KEY_OF_MODULE, MAKER, OWNERSHIP, PARENT, PENDING_DECISION, PERSON, POINTER, PROPOSAL,
+    REFUSED_WHY, ROLE, SCOPE, TAKEN, USES,
 };
 use crate::keys::bytes_of_hex;
 use crate::outside::OutsideChange;
@@ -497,6 +497,11 @@ pub(crate) enum Fact {
         record: OpaqueId,
     },
     Grant(GrantRow),
+    /// The person who made the app, recorded in its control actor's log at this position (S-POLICY-09).
+    Maker {
+        at: u64,
+        person: OpaqueId,
+    },
 }
 
 /// One of the kernel's own words for what its own logs hold, as a name. No app declares anything on these logs, and no
@@ -630,6 +635,11 @@ impl Fact {
                 )
             }
             Self::Grant(row) => (GRANT, id_of_position(row.at)?, row.fields()?),
+            Self::Maker { at, person } => (
+                MAKER,
+                id_of_position(*at)?,
+                fields_of([(PERSON, Value::User(person.clone()))])?,
+            ),
         };
         Ok((word_of(kind)?, id, fields))
     }

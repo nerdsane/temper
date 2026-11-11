@@ -327,7 +327,7 @@ impl Real {
             keys: 0,
         };
         // The model starts with its caller holding the grant, on the log and on the node: the platform records an owner, who gives it.
-        let owner = ControlRequest::first_owner(0, id(OWNER)).map_err(failed)?;
+        let owner = ControlRequest::maker(0, id(OWNER)).map_err(failed)?;
         let give = ControlRequest::Give { grant: the_grant(), principal: person(OWNER), key: "give".into() };
         for asked in [owner, give] {
             match real.ask_control(&asked).map_err(failed)? {
