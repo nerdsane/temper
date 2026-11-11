@@ -41,7 +41,7 @@ use crate::admitted::{Load, decide_load};
 use crate::chain::{HeadNamed, head_named_after, naming_head_at};
 use crate::commit::{
     CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after, every_commit,
-    kernel_request, platform_principal,
+    kernel_request, kernel_set, platform_principal,
 };
 use crate::dedup::{fingerprint, params_digest};
 use crate::facts::{BundleHash, CallerKey, Fact, GrantGives, GrantRow, Parent, RefusedWhy};
@@ -1082,6 +1082,7 @@ impl<G: FindsTables> Control<'_, G> {
 
     fn caller_request(action: Name, principal: &Principal, key: &str) -> Result<MoveRequest, MachineError> {
         Ok(MoveRequest {
+            set: kernel_set()?,
             action,
             record: OpaqueId::parse(CONTROL_ACTOR)?,
             input: Vec::new(),

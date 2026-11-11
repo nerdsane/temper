@@ -84,7 +84,7 @@ use crate::claims::{
     GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_at_the_door, actor_of_record, claim_commit_key, claim_id,
     give_up_message, is_actor_of, key_changes, names_a_registry,
 };
-use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
+use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, move_digest};
 use crate::effects::{
     AskedEffect, AttemptEnd, AttemptHeard, EffectAsk, EffectEntry, EffectOutcome, EffectWork, EffectsSoFar, GoAhead,
     WAKE_TIMER, WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text,
@@ -152,6 +152,9 @@ impl PlatformPosition {
 /// What a caller asks of an actor: one move on one of its records.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MoveRequest {
+    /// The record type whose action it asks: an action is named by its record type and its name, as the URL
+    /// `<Set>('<id>')/App.<Action>` carries both (S-IR-05, decision 191 (o)).
+    pub set: Name,
     pub action: Name,
     /// The record it moves, or for an initial action, the one it makes.
     pub record: OpaqueId,
@@ -182,6 +185,8 @@ impl MoveRequest {
         put_text(&self.key, &mut out)?;
         put_bytes(&self.trace_context, &mut out)?;
         PlatformPosition::put(&self.platform_positions, &mut out)?;
+        // Last, so that what names a move's record after its kind and its action still does.
+        write(&self.set, &mut out)?;
         Ok(out)
     }
 
@@ -204,8 +209,10 @@ impl MoveRequest {
         let key = reader.text()?;
         let trace_context = reader.bytes()?;
         let platform_positions = PlatformPosition::read(&mut reader)?;
+        let set = reader.name()?;
         reader.finished()?;
         Ok(Self {
+            set,
             action,
             record,
             input,
@@ -2013,7 +2020,7 @@ impl MoveMachine {
         if names_a_registry(self.table.app(), &request.record) {
             return Err(RefusedFor::NoSuchRecord);
         }
-        let Some(declared) = self.table.app().action(&request.action) else {
+        let Some(declared) = self.table.app().action(&request.set, &request.action) else {
             return Err(RefusedFor::UndeclaredAction);
         };
         let one = move_of(self.table.app(), request, declared, cause, now).map_err(|why| RefusedFor::BadInput {
@@ -2185,6 +2192,7 @@ pub fn move_of(
     };
     let input = declared.input.check_request(given, &server)?;
     Ok(Move {
+        set: request.set.clone(),
         action: request.action.clone(),
         record: request.record.clone(),
         input,
@@ -2320,7 +2328,7 @@ impl MoveMachine {
     ) -> Result<AuthorizedMove, RefusedFor> {
         let records = &log.records;
         let one = self.policy_first(request, cause, now, log)?;
-        let Some(declared) = self.table.app().action(&request.action) else {
+        let Some(declared) = self.table.app().action(&request.set, &request.action) else {
             return Err(RefusedFor::UndeclaredAction);
         };
         // A record is committed in the actor its id names, so a move here of another's finds nothing and makes nothing
@@ -2355,6 +2363,7 @@ impl MoveMachine {
             return Err(MachineError(format!("{} is not a declared timer", timer.as_str())));
         };
         Ok(MoveRequest {
+            set: declared.record.clone(),
             action: declared.fires.clone(),
             record: armed_by.record.clone(),
             input: input
@@ -2378,7 +2387,7 @@ impl MoveMachine {
         let Some(entry) = log.answering(&key, now)? else {
             return Ok(None);
         };
-        let digest = params_digest(&request.record, &request.input)?;
+        let digest = move_digest(request)?;
         let same = entry.fingerprint == fingerprint(&request.action, &digest, &request.principal)?;
         Ok(Some(entry.heard_by(same)))
     }
@@ -2421,7 +2430,7 @@ impl MoveMachine {
         let of_its_action = self
             .table
             .app()
-            .action(&request.action)
+            .action(&request.set, &request.action)
             .map(|declared| &declared.record);
         let may_read = |record: &Name| match log.stored(record, &request.record) {
             Some(stored) => matches!(
@@ -2493,7 +2502,7 @@ impl MoveMachine {
     fn refused_on_its_route(&self, asked: &AskedOfASet, txn: &mut impl Txn) -> Result<Option<Vec<u8>>, MachineError> {
         let request = asked.request()?;
         let app = self.table.app();
-        let Some(declared) = app.action(&request.action) else {
+        let Some(declared) = app.action(&request.set, &request.action) else {
             return Ok(None);
         };
         let (reason, input) = if declared.record != asked.set {
@@ -2565,7 +2574,7 @@ impl MoveMachine {
             }
             return Ok((reply, decided_on));
         }
-        if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.action)) {
+        if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.set, &request.action)) {
             let record = (declared.record.clone(), request.record.clone());
             if log.wrote.get(&record).is_some_and(|wrote_at| *wrote_at > seen_at) {
                 let first = self.refused_first(request, &now, &log);
@@ -2580,7 +2589,7 @@ impl MoveMachine {
         let record = self
             .table
             .app()
-            .action(&request.action)
+            .action(&request.set, &request.action)
             .map(|declared| &declared.record);
         record.map_or_else(
             || request.record.clone(),
@@ -2618,7 +2627,7 @@ impl MoveMachine {
             return me.clone();
         }
         let app = self.table.app();
-        app.action(&request.action).map_or_else(
+        app.action(&request.set, &request.action).map_or_else(
             || String::from(request.record.as_str()),
             |declared| actor_at_the_door(app, &declared.record, &request.record),
         )
@@ -2637,7 +2646,7 @@ impl MoveMachine {
 
     /// The same of a move, whose record's actor has its id's name or the one the door gives it.
     fn move_is_for_me(&self, request: &MoveRequest, what: &str) -> Result<(), MachineError> {
-        let (Some(me), Some(declared)) = (&self.own_name, self.table.app().action(&request.action)) else {
+        let (Some(me), Some(declared)) = (&self.own_name, self.table.app().action(&request.set, &request.action)) else {
             return Ok(());
         };
         if is_actor_of(me, self.table.app(), &declared.record, &request.record) {
@@ -2804,7 +2813,7 @@ impl MoveMachine {
                     .map(|one| ClaimFact::Carried { claim: one.claim })
                     .collect();
                 let asked = self.effects_of(request, moved.follow_ons(), &keys);
-                let asker = (&request.principal, request.trace_context.as_slice());
+                let asker = (&request.principal, request.trace_context.as_slice(), &request.set);
                 log.effects
                     .asked_now(&asked, moved.follow_ons(), asker, (position, time_ms));
                 let called = calls_of(request, moved.follow_ons(), &keys);
@@ -2953,10 +2962,11 @@ impl MoveMachine {
             return self.journal_module_call(position, log, &call, entry, txn);
         };
         let input = match &entry.ended {
-            ModuleEnded::Answered(Some(answer)) => answer_as_input(app.action(&action), answer),
+            ModuleEnded::Answered(Some(answer)) => answer_as_input(app.action(&call.set, &action), answer),
             ModuleEnded::Answered(None) | ModuleEnded::Failed(_) | ModuleEnded::Refused(_) => Vec::new(),
         };
         let request = MoveRequest {
+            set: call.set.clone(),
             action,
             record: call.asked.record.clone(),
             input,
@@ -3080,7 +3090,7 @@ impl MoveMachine {
         let retry_at = effect.retry_time(now_ms, declared, jitter);
         let (end, come_to, input) = match heard {
             AttemptHeard::Answered(body) => {
-                let applied = effect.paths.applied.as_ref().and_then(|path| app.action(path));
+                let applied = effect.paths.applied.as_ref().and_then(|path| app.action(&effect.set, path));
                 match decode_answer(applied, &body) {
                     Some(input) => (AttemptEnd::Answered, Some(EffectOutcome::Answered), input),
                     None => (AttemptEnd::Failed, Some(EffectOutcome::Failed), Vec::new()),
@@ -3152,7 +3162,7 @@ impl MoveMachine {
         };
         if let Some(body) = done {
             let entries = alloc::vec![queried(true, None)];
-            let applied = effect.paths.applied.as_ref().and_then(|path| app.action(path));
+            let applied = effect.paths.applied.as_ref().and_then(|path| app.action(&effect.set, path));
             return match decode_answer(applied, &body) {
                 Some(input) => {
                     self.finish_effect(position, log, &effect, entries, (EffectOutcome::Answered, input), txn)
@@ -3240,6 +3250,10 @@ impl MoveMachine {
             None => Name::parse(KERNEL_COMMIT_ACTION)?,
         };
         let request = MoveRequest {
+            set: match path {
+                Some(_) => effect.set.clone(),
+                None => kernel_set()?,
+            },
             action,
             record: effect.asked.record.clone(),
             input,
@@ -3438,7 +3452,7 @@ impl MoveMachine {
         let app = self.table.app();
         let log = LogSoFar::read(app, txn)?;
         let now = log.commit_time(txn.now());
-        let declared = app.action(&asked.action);
+        let declared = app.action(&asked.set, &asked.action);
         let one = declared.map(|declared| (declared, move_of(app, asked, declared, Cause::Request, &now)));
         let (said, input) = match &one {
             Some((declared, Ok(one))) => (self.decided_of(one, declared, &log), None),
@@ -3505,7 +3519,7 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<MoveReply, MachineError> {
         let params_digest = if cause == CommitCause::Move(Cause::Request) {
-            params_digest(&request.record, &request.input)?
+            move_digest(request)?
         } else {
             Vec::new()
         };
@@ -3764,8 +3778,15 @@ pub(crate) fn platform_principal() -> Result<Principal, InputError> {
 
 /// What a commit the kernel makes on its own asks for: no action of an app and no record, as the platform. Its
 /// key is a digest of its cause, which the machine stores.
+/// What a kernel move's request names as its set: no app's record type, since no app may declare this name, and nothing
+/// looks up an action under it.
+pub(crate) fn kernel_set() -> Result<Name, MachineError> {
+    Ok(Name::parse(KERNEL_COMMIT_ACTION)?)
+}
+
 pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
     Ok(MoveRequest {
+        set: kernel_set()?,
         action: Name::parse(KERNEL_COMMIT_ACTION)?,
         record: OpaqueId::parse(PLATFORM)?,
         input: Vec::new(),

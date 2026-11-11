@@ -218,7 +218,7 @@ pub fn compare_move(
     over_values: &StepOutcome,
 ) -> Result<(), Disagreement> {
     let app = table.app();
-    let read = match app.action(&one.action) {
+    let read = match app.action(&one.set, &one.action) {
         // No action, no step to run: both readings refuse it.
         None => None,
         Some(action) => {
@@ -244,7 +244,7 @@ pub fn compare_move(
             applied_over_values: false,
         }),
         (Some((next, follow_ons)), StepOutcome::Applied(moved)) => {
-            let action = app.action(&one.action).ok_or(Disagreement::NoAnswer)?;
+            let action = app.action(&one.set, &one.action).ok_or(Disagreement::NoAnswer)?;
             let over_values = moved.next_records().tables_for_group(app, &action.record);
             for (record, table) in &next {
                 if over_values.get(record) != Some(table) {
@@ -286,7 +286,7 @@ pub fn replay_moves(table: &TransitionTable, moves: &[Move]) -> Result<Vec<Repla
             StepOutcome::Applied(moved) => {
                 let fields = table
                     .app()
-                    .action(&one.action)
+                    .action(&one.set, &one.action)
                     .and_then(|action| moved.next_records().record(&action.record, &one.record));
                 let fields = fields.ok_or(Defect::DoesNotReplay {
                     move_number: u64::try_from(replayed.len()).unwrap_or(u64::MAX),

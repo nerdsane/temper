@@ -77,6 +77,8 @@ pub(in crate::commit) struct Pending {
     follow_on: Planned<Value>,
     /// The record that commit moved, whose declared paths an outcome takes.
     record: OpaqueId,
+    /// That record's type, whose actions those paths and an intent on that record are (S-IR-05).
+    set: Name,
     /// That commit's time, from which a message's bound is counted.
     at: Time,
     principal: Principal,
@@ -114,8 +116,9 @@ impl Pending {
     }
 
     /// A move this work makes, as the identity its commit stored (S-AUTH-07).
-    fn move_of(&self, action: Name, record: OpaqueId, input: &BTreeMap<Name, Value>) -> MoveRequest {
+    fn move_of(&self, (set, action): (Name, Name), record: OpaqueId, input: &BTreeMap<Name, Value>) -> MoveRequest {
         MoveRequest {
+            set,
             action,
             record,
             input: input
@@ -131,14 +134,15 @@ impl Pending {
 
     /// A copy of this message as this actor sends it, unless it is past its bound or names no actor.
     fn copy_from(&self, from: &str, now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
-        let Some((_, to)) = self.receiver() else {
+        let Some((set, to)) = self.receiver() else {
             return Ok(None);
         };
         let asks = match &self.follow_on {
             // A make is its type's initial action, asked of the record its id names: on a record that is there it is
-            // refused as any first move there is, writing nothing, and its sender reads that by its own commit.
+            // refused as any first move there is, writing nothing, and its sender reads that by its own commit. Either
+            // moves a record of the type its id is of, whose action it names (S-IR-05).
             Planned::Message { action, input, .. } | Planned::Make { action, input, .. } => {
-                Asks::Move(Box::new(self.move_of(action.clone(), to.clone(), input)))
+                Asks::Move(Box::new(self.move_of((set.clone(), action.clone()), to.clone(), input)))
             }
             Planned::GiveUp { slot, .. } => Asks::GiveUp(Slot(slot.clone())),
             Planned::Intent { .. }
@@ -312,6 +316,7 @@ impl LogSoFar {
                     key: key.clone(),
                     follow_on: follow_on.clone(),
                     record: own.id.clone(),
+                    set: own.record.clone(),
                     at: commit.commit_time.clone(),
                     principal: commit.principal.clone(),
                     trace_context: commit.trace_context.clone(),
@@ -464,12 +469,12 @@ impl MoveMachine {
         let Planned::Intent { action, on, input } = &intent.follow_on else {
             return Err(MachineError(String::from("only an intent runs as an intent")));
         };
-        let record = if let Some((_, Value::Id { id, .. })) = on {
-            id.clone()
+        let (set, record) = if let Some((child, Value::Id { id, .. })) = on {
+            (child.clone(), id.clone())
         } else {
-            intent.record.clone()
+            (intent.set.clone(), intent.record.clone())
         };
-        let request = intent.move_of(action.clone(), record, input);
+        let request = intent.move_of((set, action.clone()), record, input);
         let carried = Carried {
             key: intent.key.clone(),
             message_outcome: None,
@@ -521,7 +526,7 @@ impl MoveMachine {
         let position = log.next_position;
         if let Some(path) = path {
             let no_input = BTreeMap::new();
-            let request = message.move_of(path.clone(), message.record.clone(), &no_input);
+            let request = message.move_of((message.set.clone(), path.clone()), message.record.clone(), &no_input);
             let carried = Carried {
                 key,
                 message_outcome: Some(outcome),

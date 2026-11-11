@@ -44,6 +44,7 @@ use crate::chain::{HeadNamed, head_named_after, naming_head_at};
 pub use crate::commit::PlatformPosition as LogPosition;
 use crate::commit::{
     CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, blamed_on_a_row, commit_time_after,
+    kernel_set,
 };
 use crate::dedup::{DedupEntry, fingerprint, params_digest};
 use crate::facts::{
@@ -1936,6 +1937,7 @@ impl ActorMachine for PlatformMachine {
             }) => {
                 read.extend(also_read);
                 let commit = MoveRequest {
+                    set: kernel_set()?,
                     action: word,
                     record,
                     input: request.input.clone(),

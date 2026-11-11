@@ -710,6 +710,8 @@ impl GoAhead {
 #[derive(Clone, Debug)]
 pub(crate) struct WaitingEffect {
     pub(crate) asked: AskedEffect,
+    /// The record type of the record the asking move moved, whose action each path is (S-IR-05).
+    pub(crate) set: Name,
     pub(crate) request: Value,
     pub(crate) paths: OutcomePaths,
     pub(crate) principal: Principal,
@@ -864,13 +866,16 @@ impl EffectsSoFar {
 
     /// Folds in what one commit, at this time, asks and journals.
     pub(crate) fn fold(&mut self, commit: &CommitRecord, time: u64) {
-        let asker = (&commit.principal, commit.trace_context.as_slice());
-        self.asked_now(
-            &commit.asked_effects,
-            &commit.follow_ons,
-            asker,
-            (commit.position, time),
-        );
+        // A move writes its own record first, so what asks an effect wrote one.
+        if let Some(own) = commit.written.first() {
+            let asker = (&commit.principal, commit.trace_context.as_slice(), &own.record);
+            self.asked_now(
+                &commit.asked_effects,
+                &commit.follow_ons,
+                asker,
+                (commit.position, time),
+            );
+        }
         self.journal(&commit.effect_journal, time);
     }
 
@@ -928,7 +933,7 @@ impl EffectsSoFar {
         &mut self,
         asked: &[AskedEffect],
         follow_ons: &[Planned<Value>],
-        (principal, trace_context): (&Principal, &[u8]),
+        (principal, trace_context, set): (&Principal, &[u8], &Name),
         (position, time): (u64, u64),
     ) {
         let calls = follow_ons.iter().filter_map(|one| match one {
@@ -946,6 +951,7 @@ impl EffectsSoFar {
         for (asked, (request, paths)) in asked.iter().zip(calls) {
             self.waiting.push(WaitingEffect {
                 asked: asked.clone(),
+                set: set.clone(),
                 request: request.clone(),
                 paths: paths.clone(),
                 principal: principal.clone(),

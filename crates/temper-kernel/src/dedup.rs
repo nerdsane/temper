@@ -19,7 +19,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::integers::{add, subtract};
 
 use crate::MachineError;
-use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply, RefusedFor};
+use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply, MoveRequest, RefusedFor};
 pub use crate::log::DEDUP_PREFIX;
 use crate::log::{feed, put_bytes, put_count, put_text, write};
 
@@ -200,6 +200,22 @@ pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Res
     ordered.sort_by(|one, two| one.0.cmp(&two.0));
     let mut fed = Vec::new();
     write(record, &mut fed)?;
+    put_count(ordered.len(), &mut fed);
+    for (key, value) in ordered {
+        put_text(key, &mut fed)?;
+        write(value, &mut fed)?;
+    }
+    Ok(sha256(&fed).0.to_vec())
+}
+
+/// A request's digest: the record it names, by its type and its id, and its params, so that a repeat that names another
+/// type's action of one name is another write (S-COMMIT-03, S-IR-05). Only a request has one.
+pub(crate) fn move_digest(request: &MoveRequest) -> Result<Vec<u8>, MachineError> {
+    let mut ordered: Vec<_> = request.input.iter().collect();
+    ordered.sort_by(|one, two| one.0.cmp(&two.0));
+    let mut fed = Vec::new();
+    write(&request.set, &mut fed)?;
+    write(&request.record, &mut fed)?;
     put_count(ordered.len(), &mut fed);
     for (key, value) in ordered {
         put_text(key, &mut fed)?;

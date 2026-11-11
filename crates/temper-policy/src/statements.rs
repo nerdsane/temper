@@ -131,9 +131,10 @@ impl Types {
         uid(&self.cause, word)
     }
 
-    /// An action's one id: the name the IR declares it by.
-    pub fn action(&self, action: &Name) -> cedar::EntityUID {
-        uid(&self.action, action.as_str())
+    /// An action's one id: its record type and the name the IR declares it by there, since two types may each declare
+    /// an action of one name (S-IR-05). A name holds no `/`, so no two actions share one.
+    pub fn action(&self, record: &Name, action: &Name) -> cedar::EntityUID {
+        uid(&self.action, &in_two(record, action.as_str()))
     }
 
     /// The read of one field of one record type, as an action of its own.
@@ -429,7 +430,7 @@ fn nodes_of(condition: Option<&Expr>) -> u64 {
 /// withholds, and reading every field is said by the statement and known from the record's own declaration.
 fn covers(types: &Types, app: &App, statement: &Statement) -> Vec<cedar::EntityUID> {
     match &statement.what {
-        What::Moves { actions, .. } => actions.iter().map(|action| types.action(&action.0)).collect(),
+        What::Moves { record, actions } => actions.iter().map(|action| types.action(&record.0, &action.0)).collect(),
         What::Reads {
             record,
             fields: ReadFields::Only(fields),

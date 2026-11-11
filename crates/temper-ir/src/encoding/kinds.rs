@@ -958,43 +958,40 @@ impl Canonical for Verifier {
     }
 }
 
-impl Parts4 for Route {
-    type A = Name;
-    type B = Text;
-    type C = Verifier;
-    type D = Name;
-    //@ open spec fn a(&self) -> Name { self.name }
-    //@ open spec fn b(&self) -> Text { self.path }
-    //@ open spec fn c(&self) -> Verifier { self.verifier }
-    //@ open spec fn d(&self) -> Name { self.action }
-
-    fn parts(&self) -> (&Name, &Text, &Verifier, &Name) {
-        (&self.name, &self.path, &self.verifier, &self.action)
-    }
-
-    fn of(a: Name, b: Text, c: Verifier, d: Name) -> Self {
-        Self {
-            name: a,
-            path: b,
-            verifier: c,
-            action: d,
-        }
-    }
-}
-
 impl Canonical for Route {
-    //@ open spec fn encoded(&self) -> Seq<u8> { fields4(self.name, self.path, self.verifier, self.action) }
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields5(self.name, self.path, self.verifier, self.record, self.action) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.path.is_value((levels - 2) as nat) && self.verifier.is_value((levels - 2) as nat) && self.action.is_value((levels - 2) as nat)
+    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.path.is_value((levels - 2) as nat) && self.verifier.is_value((levels - 2) as nat) && self.record.is_value((levels - 2) as nat) && self.action.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.path.same_as(&other.path) && self.verifier.same_as(&other.verifier) && self.action.same_as(&other.action) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.path.same_as(&other.path) && self.verifier.same_as(&other.verifier) && self.record.same_as(&other.record) && self.action.same_as(&other.action) }
 
-    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write_parts4(self, out, spent(depth.deeper())?.child())
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        let below = spent(depth.deeper())?;
+        write5(
+            &self.name,
+            &self.path,
+            &self.verifier,
+            &self.record,
+            &self.action,
+            out,
+            below.child(),
+        )
     }
 
-    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_parts4(input, at, spent(depth.deeper())?.child())
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let below = spent(depth.deeper())?;
+        let ((got_name, got_path, got_verifier, got_record, got_action), next) =
+            read5::<Name, Text, Verifier, Name, Name>(input, at, below.child())?;
+        Ok((
+            Route {
+                name: got_name,
+                path: got_path,
+                verifier: got_verifier,
+                record: got_record,
+                action: got_action,
+            },
+            next,
+        ))
     }
 }
 
@@ -1989,7 +1986,7 @@ impl Canonical for FollowOn {
     //@ open spec fn encoded(&self) -> Seq<u8> {
     //@     match *self {
     //@         FollowOn::Intent { action, on, input } => seq![0u8] + fields3(action, on, input),
-    //@         FollowOn::Message { action, to, input, paths } => seq![1u8] + fields4(action, to, input, paths),
+    //@         FollowOn::Message { record, action, to, input, paths } => seq![1u8] + fields5(record, action, to, input, paths),
     //@         FollowOn::ToOtherApp(p0) => seq![2u8] + fields1(p0),
     //@         FollowOn::ArmTimer { timer, input } => seq![3u8] + fields2(timer, input),
     //@         FollowOn::CancelTimer { timer } => seq![4u8] + fields1(timer),
@@ -2004,7 +2001,7 @@ impl Canonical for FollowOn {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && match *self {
     //@         FollowOn::Intent { action, on, input } => levels > 1 && action.is_value((levels - 2) as nat) && on.is_value((levels - 2) as nat) && input.is_value((levels - 2) as nat),
-    //@         FollowOn::Message { action, to, input, paths } => levels > 1 && action.is_value((levels - 2) as nat) && to.is_value((levels - 2) as nat) && input.is_value((levels - 2) as nat) && paths.is_value((levels - 2) as nat),
+    //@         FollowOn::Message { record, action, to, input, paths } => levels > 1 && record.is_value((levels - 2) as nat) && action.is_value((levels - 2) as nat) && to.is_value((levels - 2) as nat) && input.is_value((levels - 2) as nat) && paths.is_value((levels - 2) as nat),
     //@         FollowOn::ToOtherApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@         FollowOn::ArmTimer { timer, input } => levels > 1 && timer.is_value((levels - 2) as nat) && input.is_value((levels - 2) as nat),
     //@         FollowOn::CancelTimer { timer } => levels > 0 && timer.is_value((levels - 1) as nat),
@@ -2019,7 +2016,7 @@ impl Canonical for FollowOn {
     //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
     //@         (FollowOn::Intent { action, on, input }, FollowOn::Intent { action: action_b, on: on_b, input: input_b }) => action.same_as(&action_b) && on.same_as(&on_b) && input.same_as(&input_b),
-    //@         (FollowOn::Message { action, to, input, paths }, FollowOn::Message { action: action_b, to: to_b, input: input_b, paths: paths_b }) => action.same_as(&action_b) && to.same_as(&to_b) && input.same_as(&input_b) && paths.same_as(&paths_b),
+    //@         (FollowOn::Message { record, action, to, input, paths }, FollowOn::Message { record: record_b, action: action_b, to: to_b, input: input_b, paths: paths_b }) => record.same_as(&record_b) && action.same_as(&action_b) && to.same_as(&to_b) && input.same_as(&input_b) && paths.same_as(&paths_b),
     //@         (FollowOn::ToOtherApp(p0), FollowOn::ToOtherApp(p0_b)) => p0.same_as(&p0_b),
     //@         (FollowOn::ArmTimer { timer, input }, FollowOn::ArmTimer { timer: timer_b, input: input_b }) => timer.same_as(&timer_b) && input.same_as(&input_b),
     //@         (FollowOn::CancelTimer { timer }, FollowOn::CancelTimer { timer: timer_b }) => timer.same_as(&timer_b),
@@ -2041,13 +2038,14 @@ impl Canonical for FollowOn {
                 write3(action, on, input, out, below.child())?;
             }
             FollowOn::Message {
+                record,
                 action,
                 to,
                 input,
                 paths,
             } => {
                 out.push(b'\x01');
-                write4(action, to, input, paths, out, below.child())?;
+                write5(record, action, to, input, paths, out, below.child())?;
             }
             FollowOn::ToOtherApp(p0) => {
                 out.push(b'\x02');
@@ -2126,11 +2124,12 @@ impl Canonical for FollowOn {
                 ))
             }
             b'\x01' => {
-                let ((got_action, got_to, got_input, got_paths), next) =
-                    read4::<Name, Expr, SortedMap<Name, Expr>, OutcomePaths>(input, n0, below.child())?;
+                let ((got_record, got_action, got_to, got_input, got_paths), next) =
+                    read5::<Name, Name, Expr, SortedMap<Name, Expr>, OutcomePaths>(input, n0, below.child())?;
                 //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
                 Ok((
                     FollowOn::Message {
+                        record: got_record,
                         action: got_action,
                         to: got_to,
                         input: got_input,

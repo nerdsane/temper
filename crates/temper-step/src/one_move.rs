@@ -239,6 +239,8 @@ impl ActorRecords {
 /// One move, whatever caused it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Move {
+    /// The record type whose action it is: an action is named by its record type and its name (S-IR-05).
+    pub set: Name,
     pub action: Name,
     /// The record it moves, or for an initial action, the one it makes.
     pub record: OpaqueId,
@@ -374,7 +376,7 @@ fn now_is_off_the_calendar<S: ValueSide>(side: &mut S) -> bool {
 /// held on the records it left (S-VERIFY-06).
 pub open spec fn applied_as_declared(table: TransitionTable, one: Move, moved: Moved, levels: nat) -> bool {
     exists|action: Action, before: Tables<Value>, id: Value, answers: spec_fn(Asked<Value>) -> Option<Value>| {
-        &&& table.the_app().declares(one.action, action)
+        &&& table.the_app().declares(one.set, one.action, action)
         &&& copies_are_the_term::<OpaqueId>() ==> id == (Value::Id { record: action.record, id: one.record })
         &&& leaves_what_it_declares(action, #[trigger] kept_by::<OnValues>(answers, table.the_app(), action, before, id, levels, moved.next_tables(), action.follow_ons@.len()), moved.planned())
         &&& #[trigger] all_passed::<OnValues>(answers, table.the_checks(), table.the_app(), action, before, moved.next_tables(), moved.wrote(), levels)
@@ -458,7 +460,7 @@ fn step_within(table: &TransitionTable, actor: &ActorRecords, one: &Move, depth:
 @*/
 {
     let app = table.app();
-    let Some(action) = app.action(&one.action) else {
+    let Some(action) = app.action(&one.set, &one.action) else {
         return refused(one, Refusal::UndeclaredAction);
     };
     let before = actor.tables_for_group(app, &action.record);
@@ -492,7 +494,7 @@ fn step_within(table: &TransitionTable, actor: &ActorRecords, one: &Move, depth:
         };
         assert(all_passed::<OnValues>(answers, table.the_checks(), table.the_app(), *action, before, left.next_tables(), left.wrote(), depth.levels()));
         assert(leaves_what_it_declares(*action, kept_by::<OnValues>(answers, table.the_app(), *action, before, id, depth.levels(), left.next_tables(), action.follow_ons@.len()), left.planned()));
-        assert(table.the_app().declares(one.action, *action));
+        assert(table.the_app().declares(one.set, one.action, *action));
         assert(applied_as_declared(*table, *one, left, depth.levels()));
     }
     @*/

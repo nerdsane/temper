@@ -897,7 +897,7 @@ pub(crate) fn of_move(
     input: Option<&InputRefusal>,
 ) -> Option<TypedRefusal> {
     let action = &asked.action;
-    let declared = app.action(action);
+    let declared = app.action(&asked.set, action);
     let statuses = || match declared.map(|one| &one.sources) {
         Some(Sources::Statuses(statuses) | Sources::Opening(statuses)) => statuses.clone(),
         Some(Sources::Absent) | None => Vec::new(),

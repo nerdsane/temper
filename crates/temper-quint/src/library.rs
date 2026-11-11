@@ -7,7 +7,7 @@
 //! lowers. `IR_VERSION` versions it, so it can't change outside a bundle's hash (S-IR-03).
 
 /// The file, as Quint reads it.
-pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 7 of it, the IR encoding's version (S-IR-03).
+pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 8 of it, the IR encoding's version (S-IR-03).
 //
 // An app is one file, importing this with `import temper.* from "./temper"` and nothing else but the modules of that file
 // (S-IR-01). It holds one module per record type, each declaring `record`, and last one module for the app's declarations and
@@ -40,6 +40,12 @@ pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 7
 //   pure def <rule>(before: Row, after: Row): bool = step_rule(condition, sentence)
 //   pure def, pure val                                   helpers, inlined under the work budget (S-TENANT-06)
 //   type                                                 records, sums and aliases over int, bool, str, Set, List, ->
+//
+// A move is named by its record type and its name, as the URL `<Set>('<id>')/App.<Action>` carries them, so each record module's
+// moves are its own and two modules may each declare a move of one name. A form that names a move of its own module, an
+// `Intent`'s or an `ArmTimer`'s value, a path, a timer's `fires` or a mark's `move`, names that module's. A form that names
+// another module's move, by its value in `Msg` or by its Quint name in a route or a statement, names the one record module that
+// declares a move of that Quint name, or for a `Make` and a statement the record type it names, and is refused where two do.
 //
 // The forms of the app module, all optional:
 //   pure val imports: List[ImportDecl]     pure val doors: List[DoorDecl]         pure val modules: List[ModuleDecl]

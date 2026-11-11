@@ -2138,9 +2138,10 @@ pub closed spec fn plan_means<S: ValueSide>(
                 _ => false,
             }
         },
-        (FollowOn::Message { action: target, to, input, paths }, Planned::Message { action: named, to: goes_to, input: given, paths: on_paths }) => {
+        (FollowOn::Message { record, action: target, to, input, paths }, Planned::Message { action: named, to: goes_to, input: given, paths: on_paths }) => {
             &&& named == target
-            &&& means::<S>(answers, to, frame, levels) == Some(goes_to)
+            &&& means::<S>(answers, to, frame, levels) matches Some(which)
+            &&& answers(Asked::IdOf(record, which)) == Some(goes_to)
             &&& fields_mean::<S>(answers, input@, frame, levels) == Some(given@)
             &&& on_paths == paths
         },
@@ -3274,17 +3275,23 @@ fn plan<S: ValueSide>(
                 input: fields_of(side, input, frame, depth)?,
             }
         }
+        // A message moves the record of its move's record type that its id names, so the id it goes to is of that type
+        // (S-IR-05, decision 191 (o)).
         FollowOn::Message {
+            record,
             action: target,
             to,
             input,
             paths,
-        } => Planned::Message {
-            action: target.clone(),
-            to: evaluate(side, to, frame, depth.child())?,
-            input: fields_of(side, input, frame, depth)?,
-            paths: paths.clone(),
-        },
+        } => {
+            let which = evaluate(side, to, frame, depth.child())?;
+            Planned::Message {
+                action: target.clone(),
+                to: side.id_of(record, &which)?,
+                input: fields_of(side, input, frame, depth)?,
+                paths: paths.clone(),
+            }
+        }
         FollowOn::ToOtherApp(message) => Planned::ToOtherApp {
             alias: message.alias.clone(),
             action: message.action.clone(),
@@ -3642,12 +3649,11 @@ pub fn planned_on_a_condition(action: &Action) -> Vec<bool> {
     each
 }
 
-/// The action of each intent, each message and each make this action sends.
-pub fn actions_it_sends_to(action: &Action) -> Vec<&Name> {
+/// The action of each intent, each message and each make this action sends, by its record type and its name.
+pub fn actions_it_sends_to(action: &Action) -> Vec<(&Name, &Name)> {
     let sends = action.follow_ons.iter().filter_map(|follow_on| match follow_on {
-        FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } | FollowOn::Make { action, .. } => {
-            Some(action)
-        }
+        FollowOn::Intent { action: sent, on, .. } => Some((on_record(action, on), sent)),
+        FollowOn::Message { record, action, .. } | FollowOn::Make { record, action, .. } => Some((record, action)),
         FollowOn::ToOtherApp(_)
         | FollowOn::ArmTimer { .. }
         | FollowOn::CancelTimer { .. }
@@ -3660,14 +3666,15 @@ pub fn actions_it_sends_to(action: &Action) -> Vec<&Name> {
     sends.collect()
 }
 
-/// The action of each message this action sends to the id in this input key.
-pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<&'a Name> {
+/// The action of each message this action sends to the id in this input key, by its record type and its name.
+pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<(&'a Name, &'a Name)> {
     let sends = action.follow_ons.iter().filter_map(|follow_on| match follow_on {
         FollowOn::Message {
+            record,
             action,
             to: Expr::Input(input),
             ..
-        } if input == key => Some(action),
+        } if input == key => Some((record, action)),
         FollowOn::Message { .. }
         | FollowOn::Intent { .. }
         | FollowOn::ToOtherApp(_)
@@ -3687,22 +3694,40 @@ pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<&'a 
 /// a message or a call goes to, or a timer it arms. A version that comes after must still hold each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FollowOnName<'a> {
-    Action(&'a Name),
+    /// An action, by its record type and its name.
+    Action(&'a Name, &'a Name),
     Timer(&'a Name),
+}
+
+/// The record type an intent moves: the action's own, or a child's.
+fn on_record<'a>(action: &'a Action, on: &'a Target) -> &'a Name {
+    match on {
+        Target::This => &action.record,
+        Target::Child { record, .. } => record,
+    }
 }
 
 /// What this follow-on names of its app, in the order it names them: an intent's action, a message's or a make's action
 /// and then its paths, a call's paths, an armed timer. A follow-on to another app, a timer's cancel and a grant name none,
 /// nor does a condition on the follow-on after it, which the step reads in the move's commit and no work holds after it.
-pub fn names_of_a_follow_on(follow_on: &FollowOn) -> Vec<FollowOnName<'_>> {
+/// Each path is an action of the record type of `sender`, the action that declares the follow-on, since it moves the
+/// record that action moved.
+pub fn names_of_a_follow_on<'a>(sender: &'a Action, follow_on: &'a FollowOn) -> Vec<FollowOnName<'a>> {
     let mut named = Vec::new();
     match follow_on {
-        FollowOn::Intent { action, .. } => named.push(FollowOnName::Action(action)),
-        FollowOn::Message { action, paths, .. } | FollowOn::Make { action, paths, .. } => {
-            named.push(FollowOnName::Action(action));
-            name_the_paths(paths, &mut named);
+        FollowOn::Intent { action, on, .. } => named.push(FollowOnName::Action(on_record(sender, on), action)),
+        FollowOn::Message {
+            record, action, paths, ..
         }
-        FollowOn::OutsideCall { paths, .. } | FollowOn::ModuleCall { paths, .. } => name_the_paths(paths, &mut named),
+        | FollowOn::Make {
+            record, action, paths, ..
+        } => {
+            named.push(FollowOnName::Action(record, action));
+            name_the_paths(&sender.record, paths, &mut named);
+        }
+        FollowOn::OutsideCall { paths, .. } | FollowOn::ModuleCall { paths, .. } => {
+            name_the_paths(&sender.record, paths, &mut named);
+        }
         FollowOn::ArmTimer { timer, .. } => named.push(FollowOnName::Timer(timer)),
         FollowOn::ToOtherApp(_)
         | FollowOn::CancelTimer { .. }
@@ -3713,8 +3738,8 @@ pub fn names_of_a_follow_on(follow_on: &FollowOn) -> Vec<FollowOnName<'_>> {
     named
 }
 
-/// The actions an outcome's paths go to: applied, failed, unknown, refused.
-fn name_the_paths<'a>(paths: &'a OutcomePaths, named: &mut Vec<FollowOnName<'a>>) {
+/// The actions an outcome's paths go to: applied, failed, unknown, refused, each of the sender's record type.
+fn name_the_paths<'a>(record: &'a Name, paths: &'a OutcomePaths, named: &mut Vec<FollowOnName<'a>>) {
     let each = [&paths.applied, &paths.failed, &paths.unknown, &paths.refused];
-    named.extend(each.into_iter().flatten().map(FollowOnName::Action));
+    named.extend(each.into_iter().flatten().map(|path| FollowOnName::Action(record, path)));
 }
