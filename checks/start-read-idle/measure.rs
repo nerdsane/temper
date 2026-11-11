@@ -317,9 +317,10 @@ impl Run {
         self.sim.pass(ms, &NODES, &mut self.heard).map_err(said)
     }
 
-    /// Time passes until this node is back and admitting, and then a lease's span more, so that every node's placement
-    /// has it to choose from.
+    /// The supervisor brings back what has gone, as a node's host brings back a process, and time passes until this node
+    /// is back and admitting, and then a lease's span more, so that every node's placement has it to choose from.
     fn back(&mut self, node: u64) -> Done<()> {
+        self.sim.supervise_now(&mut self.heard).map_err(said)?;
         for _ in 0..6 {
             let admitting = {
                 let world = self.sim.world();
