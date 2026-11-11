@@ -4578,10 +4578,19 @@ impl<M: MakesMachine> Sim<M> {
             asks.extend(grants.on_commit(&running).into_iter().map(|ask| (node, ask)));
         }
         // What a machine left wanting, asked something with none of its app's grants adopted, as a node's program asks at
-        // each turn of its pointers (DST-FINDINGS 161).
+        // each turn of its pointers (DST-FINDINGS 161): an app the node found as it ran among them, looked for among the
+        // actors it holds, each by the runtime's own name, as serve's program lists them.
         for (node, grants) in &self.grants {
             if self.cluster.booted(*node) && !self.cluster.paused(*node) {
-                asks.extend(grants.wanted().into_iter().map(|ask| (*node, ask)));
+                let facts = OnThisNode {
+                    cluster: &self.cluster,
+                    node: *node,
+                };
+                let held = || {
+                    let held = facts.held_under("");
+                    held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
+                };
+                asks.extend(grants.wanted(held).into_iter().map(|ask| (*node, ask)));
             }
         }
         for (node, ask) in asks {
