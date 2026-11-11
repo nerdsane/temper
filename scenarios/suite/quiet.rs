@@ -2,8 +2,9 @@
 //! (vendor/temperd/crates/dst/src/scenarios/quiet.rs). The faults stop and every paused node runs again (`Sim::quiet`).
 //! Then, each within a bound from the run's lease, the stated skew and a node's promise to its caller:
 //! - every keyed ask the storm left with no answer is answered when its caller asks again under its key, and asked once
-//!   more it is answered alike: a repeat under its key gets its first receipt (S-COMMIT-03). That the key applied at
-//!   most once in its actor's log is the suite's at-most-once invariant's (T1's inv_once), which is not yet in
+//!   more: a commit's repeat under its key gets its first receipt (S-COMMIT-03), and a refusal's is decided again, on
+//!   the log it finds, since a refused attempt keeps no key (S-COMMIT-03's default). That the key applied at most once
+//!   in its actor's log is the suite's at-most-once invariant's (T1's inv_once), which is not yet in
 //!   `invariant::every`, so it is not yet checked here or in the storm;
 //! - every actor the storm asked of decides a write: its log commits it, or its app's own rules refuse it. A runtime
 //!   failure, or an answer the kernel cannot read, is no decision;
@@ -63,7 +64,13 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
             Ok(first.is_some())
         })?;
         let again = decided(run.ask(heard.to, &request)?.ended.as_ref());
-        if again != first {
+        // A commit's repeat returns its receipt. A refusal stored nothing and keeps no key, so its repeat is decided
+        // again on the log it finds and may reflect a later position, or commit; it must still be decided.
+        let held = match &first {
+            Some(WriteOutcome::Committed { .. }) => again == first,
+            _ => again.is_some(),
+        };
+        if !held {
             let says = format!(
                 "a repeat of {}'s keyed ask was answered {again:?}, and its first {first:?}",
                 heard.actor
