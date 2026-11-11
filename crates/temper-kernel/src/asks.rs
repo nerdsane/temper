@@ -6,7 +6,8 @@
 use alloc::format;
 
 use crate::asked::AskedMove;
-use crate::commit::{Conditional, KernelMove, MoveRequest};
+use crate::claims::GrantedMove;
+use crate::commit::{AskedOfASet, Conditional, KernelMove, MoveRequest};
 use crate::control::ControlRequest;
 use crate::facts::CallerKey;
 use crate::history::HistoryRequest;
@@ -49,6 +50,15 @@ impl Asks {
         }
         if let Ok(asked) = Conditional::from_bytes(body) {
             return keyed(&asked.request.key);
+        }
+        // A move with the claims it was granted is run as the move's write (`MoveMachine::handle`'s `run_write`), and a
+        // move asked of its record's set as the move it carries, so each is under the key that move names (DST findings
+        // 177).
+        if let Ok(asked) = GrantedMove::from_bytes(body) {
+            return keyed(&asked.request.key);
+        }
+        if let Ok(asked) = AskedOfASet::from_bytes(body) {
+            return Self::of(&asked.asked);
         }
         // A control actor's and a platform log's own dispatch read what follows: which of their requests only read,
         // and under which key a write goes.
