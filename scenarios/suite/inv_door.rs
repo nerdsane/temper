@@ -10,10 +10,12 @@
 //! - the grants of the app's control actor's log. A node decides under the grants it has adopted, which S-POLICY-04 lets
 //!   lag that log, and a commit does not say which it had, so a write holds if the door authorizes it under the grants of
 //!   some prefix of the log as served, from none of it to the last before the first control commit made under a key the
-//!   client first asked after the write's request, and is broken if it authorizes it under none. That commit and every
-//!   one after it came after the write was decided, so no grant change the client asked for after the write decides it,
-//!   however late the look that judges it; a change made after it under a key asked before it (an ask that may have run,
-//!   landing late), or by the kernel under no caller's key, can still count, since no observer can place it.
+//!   client first asked after it heard the write's receipt, and is broken if it authorizes it under none. That commit and
+//!   every one after it came after the write was decided, so no grant change the client asked for once it knew of the
+//!   write decides it, however late the look that judges it. With no receipt heard, as of a try the client gave up on, no
+//!   ask is known to be later, and every state counts; a change made after the write under a key asked before that
+//!   receipt (an ask that may have run, landing late), or by the kernel under no caller's key, can still count, since no
+//!   observer can place it.
 //!
 //! What it can't judge, it counts rather than passes over: a write of a commit no request of the client's caused (a
 //! timer's fire, a delivery, a message, a module's answer, the kernel's own), or whose request the client's record
@@ -51,7 +53,7 @@ use temper_ir::kinds::action::Action;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::limits::{ALLOWED_CLOCK_SKEW, GRANTS_ASK_AGAIN};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
-use temper_kernel::commit::{CommitKey, CommitRecord, MoveRequest, asked_first, move_of};
+use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest, asked_first, move_of};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, grants_in};
 use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::policy::{Authority, MakesDoors, PolicyAnswer, PolicyDoor, PolicyRequest};
@@ -97,7 +99,7 @@ pub fn door_holds<'a>(
     served: Served<'_>,
     (app_of, sent): (
         impl Fn(&str) -> Option<Its<'a>>,
-        impl Fn(&str) -> Option<(MoveRequest, BTreeSet<String>)>,
+        impl Fn(&str, u64) -> Option<(MoveRequest, BTreeSet<String>)>,
     ),
     judged_at: &mut BTreeMap<u64, CommitRecord>,
 ) -> Result<Judged, String> {
@@ -118,7 +120,8 @@ pub fn door_holds<'a>(
         if !seen_before
             && let (Some(Cause::Request), CommitKey::Caller(key), Some(its)) =
                 (commit.cause.of_move(), &commit.key, app_of(&commit.bundle))
-            && let Some((request, asked_after)) = sent(key).filter(|(request, _)| request.action == commit.action)
+            && let Some((request, asked_after)) =
+                sent(key, commit.position).filter(|(request, _)| request.action == commit.action)
             && let Some(declared) = its.app.action(&commit.action)
             && let Ok(mut one) = move_of(its.app, &request, declared, Cause::Request, &commit.commit_time)
         {
@@ -232,12 +235,12 @@ impl DoorHolds {
     /// One look: each log each node holds, and each one a look could not read before, read now and judged where it reads.
     fn look(&self, seen: &dyn Sees) -> Result<(), String> {
         // Each ask the client made, in order, by the key it was sent under, if it commits under one.
-        let keys: Vec<Option<String>> = seen.sent().iter().map(|heard| key_of(&heard.body)).collect();
-        let sent: Vec<(usize, MoveRequest)> = seen
-            .sent()
+        let asks = seen.sent();
+        // Each ask the client made, in order, by the key it was sent under, if it commits under one.
+        let keys: Vec<Option<String>> = asks.iter().map(|heard| key_of(&heard.body)).collect();
+        let sent: Vec<MoveRequest> = asks
             .iter()
-            .enumerate()
-            .filter_map(|(at, heard)| Some((at, MoveRequest::from_bytes(&heard.body).ok()?)))
+            .filter_map(|heard| MoveRequest::from_bytes(&heard.body).ok())
             .collect();
         let poisoned = || "a check before this one panicked".to_owned();
         let mut judged = self.judged.lock().map_err(|_| poisoned())?;
@@ -285,23 +288,35 @@ impl DoorHolds {
                     control_log: &control_log,
                 })
             };
-            // The request under this key, its last ask, with each key the client first asked after that.
-            let sent_as = |key: &str| {
-                let (at, request) = sent.iter().rev().find(|(_, request)| request.key == key)?;
-                let (before, after) = keys.split_at(at.saturating_add(1).min(keys.len()));
-                let asked_before: BTreeSet<&String> = before.iter().flatten().collect();
-                let asked_after = after
-                    .iter()
-                    .flatten()
-                    .filter(|key| !asked_before.contains(key))
-                    .cloned();
-                Some((request.clone(), asked_after.collect()))
+            // The move as the client first asked it under this key, and each key it first asked after it heard this
+            // commit's receipt: the write was decided before that. With no receipt heard, no ask is known to be later.
+            let sent_as = |key: &str, position: u64| {
+                let request = sent.iter().find(|request| request.key == key)?;
+                let receipt = asks.iter().position(|heard| receipt_of(heard, key, position));
+                let asked_after = receipt.map_or_else(BTreeSet::new, |at| {
+                    let (before, after) = keys.split_at(at.saturating_add(1).min(keys.len()));
+                    let asked_before: BTreeSet<&String> = before.iter().flatten().collect();
+                    let later = after.iter().flatten().filter(|key| !asked_before.contains(key));
+                    later.cloned().collect()
+                });
+                Some((request.clone(), asked_after))
             };
             let at = judged.entry((node, actor.clone())).or_default();
             door_holds(served, (app_of, sent_as), at)?;
         }
         Ok(())
     }
+}
+
+/// This ask was sent under this key, and its client heard the receipt of the commit at this position: applied there, or
+/// a repeat of it.
+fn receipt_of(heard: &Heard, key: &str, position: u64) -> bool {
+    let Some(Event::Answered { reply, .. }) = &heard.ended else {
+        return false;
+    };
+    let receipt = matches!(MoveReply::from_bytes(reply),
+        Ok(MoveReply::Applied { position: at } | MoveReply::Replayed { position: at }) if at == position);
+    receipt && key_of(&heard.body).as_deref() == Some(key)
 }
 
 /// The key a client's ask was sent under, if it is a move or a control request that commits under one.
