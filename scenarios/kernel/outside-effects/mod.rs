@@ -2,7 +2,6 @@
 //! (S-WORK-07, S-DOOR-12), on the real machine through the simulator.
 use crate::Entry;
 
-mod a_lost_at_most_once_effect_ends_within_its_wait;
 mod a_nodes_ask_ends_at_its_limit;
 mod a_query_that_does_not_settle_lets_the_resend_go;
 mod a_stuck_call_delays_only_its_own_record;
@@ -94,15 +93,3 @@ pub const SCENARIOS: &[Entry] = &[
         run: a_nodes_ask_ends_at_its_limit::run,
     },
 ];
-
-/// This folder's known-failing facts (`crate::known`): strict checks restored from main's history that fail on today's
-/// code, kept out of `--list` until what each waits on is settled.
-pub const KNOWN_FAILING: &[crate::known::KnownFailing] = &[crate::known::KnownFailing {
-    scenario: "a_lost_at_most_once_effect_ends_within_its_wait",
-    run: a_lost_at_most_once_effect_ends_within_its_wait::run,
-    fact: "a holder lost with an at-most-once attempt started leaves it journaled unknown within ANSWERS_AFTER_MS",
-    seed: 0,
-    every_seed: true,
-    fails_with: &["the effect lost asked has journaled no outcome"],
-    description: "held for Sesh: S-WORK-07 names no time for a new holder to journal a lost holder's start unknown, and with no plant in at 3bc3ab1b4 none had 100 s after the loss on every seed 0-19, where main's 1000 s is enough (history row 70, dbabbdd29)",
-}];

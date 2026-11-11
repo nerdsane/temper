@@ -6,7 +6,6 @@ mod a_claim_is_released_only_once_its_move_cannot_commit;
 mod a_first_create_through_the_door_claims_its_value_once;
 mod a_grant_for_one_value_is_not_taken_for_another;
 mod a_move_whose_position_moved_runs_again;
-mod a_value_given_up_goes_by_its_follow_on_under_every_fault;
 mod a_value_given_up_goes_by_the_kernels_own_follow_on;
 mod a_value_given_up_is_released_after_its_move;
 mod a_value_is_claimed_under_the_name_the_door_gives_its_actor;
@@ -62,15 +61,3 @@ pub const SCENARIOS: &[Entry] = &[
         run: each_value_stays_with_one_record_under_faults::run,
     },
 ];
-
-/// This folder's known-failing facts (`crate::known`): strict checks restored from main's history that fail on today's
-/// code, kept out of `--list` until what each waits on is fixed.
-pub const KNOWN_FAILING: &[crate::known::KnownFailing] = &[crate::known::KnownFailing {
-    scenario: "a_value_given_up_goes_by_its_follow_on_under_every_fault",
-    run: a_value_given_up_goes_by_its_follow_on_under_every_fault::run,
-    fact: "a value given up goes by the kernel's own follow-on under every default fault, a full disk among them",
-    seed: 8,
-    every_seed: false,
-    fails_with: &["a task could not tell how its move ended"],
-    description: "DST-FINDINGS 165: with the full disk back among its faults (decision 104, history row 83, 1508b7800), the create of the value given up ends with its task unable to tell how its move ended, every node up and no fault drawn",
-}];

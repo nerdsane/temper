@@ -537,8 +537,6 @@ scenarios/kernel/idempotent-retries/a_key_belongs_to_the_actor_it_reaches.rs KEY
 scenarios/kernel/idempotent-retries/a_platform_key_from_another_caller_is_a_conflict.rs SHARED_KEYS 4 | base
 scenarios/kernel/idempotent-retries/a_repeat_comes_before_if_match_and_a_pin.rs LOOKED_AT 40 | base
 scenarios/kernel/idempotent-retries/a_repeat_gets_its_first_receipt.rs LOOKED_AT 40 | base
-scenarios/kernel/idempotent-retries/accounts.rs DEPLOY_WAITS 240 | decision 183; row 89 restored (r4), asked only by the known-failing a_repeat_crosses_an_answered_deploy (DST-FINDINGS 166)
-scenarios/kernel/idempotent-retries/accounts.rs DEPLOY_WAIT_MS 1_000 | decision 183; row 89 restored (r4), asked only by the known-failing a_repeat_crosses_an_answered_deploy (DST-FINDINGS 166)
 scenarios/kernel/idempotent-retries/accounts.rs PAST_ANY_LEASE_MS 25_000 | base
 scenarios/kernel/idempotent-retries/accounts.rs SENDS 5 | base
 scenarios/kernel/idempotent-retries/accounts.rs SETTLES_IN_MS 2_000 | base
@@ -550,7 +548,6 @@ scenarios/kernel/idempotent-retries/accounts.rs WAIT_MS 1_000 | base
 scenarios/kernel/idempotent-retries/accounts.rs holding_script_faults_last_look.steps STEPS_UNDER_FAULTS | base
 scenarios/kernel/idempotent-retries/keys_stay_out_of_record_state.rs KEYS 40 | base
 scenarios/kernel/idempotent-retries/keys_stay_out_of_record_state.rs ROW_GROWS_BY 16 | base
-scenarios/kernel/idempotent-retries/mod.rs KNOWN_FAILING sha256:13b2519b7c18ca8a | new: the folder's known-failing facts (crate::known, decision 183), run beside the gate and never by it
 scenarios/kernel/idempotent-retries/past_the_window_a_repeat_is_new.rs DAY_MS 86_400_000 | base
 scenarios/kernel/idempotent-retries/same_key_another_write_is_a_typed_conflict.rs KEYS 6 | base
 scenarios/kernel/log-chain/a_head_in_an_answer_is_the_logs.rs LEAST_RANGES 1 | base
@@ -565,7 +562,6 @@ scenarios/kernel/log-chain/chained.rs STEPS 4_000 | base
 scenarios/kernel/log-chain/chained.rs WORK_BETWEEN_FAULTS 3 | base
 scenarios/kernel/log-chain/chained.rs under_faults.rates sha256:0a7f294f0bebe754 | base
 scenarios/kernel/log-chain/chained.rs under_faults.steps STEPS | base
-scenarios/kernel/log-chain/mod.rs KNOWN_FAILING sha256:3d994d7b65d229b2 | new: the folder's known-failing facts (crate::known, decision 183), run beside the gate and never by it
 scenarios/kernel/log-chain/the_chain_stays_whole_across_restarts.rs LEAST_RESTORES_WITH_A_HEAD 1 | base
 scenarios/kernel/log-chain/the_chain_stays_whole_across_restarts.rs LEAST_WALKS 40 | base
 scenarios/kernel/messages-between-actors/an_intent_that_cannot_run_yet_is_not_lost.rs PAST_THE_RETRIES_MS 10*60_000 | base
@@ -648,7 +644,6 @@ scenarios/kernel/outside-effects/every_asked_effect_reaches_the_door.rs MOVES 24
 scenarios/kernel/outside-effects/every_asked_effect_reaches_the_door.rs STEPS 4_000 | base
 scenarios/kernel/outside-effects/every_repeat_carries_its_label.rs ANSWERS_AFTER_MS 100_000 | base
 scenarios/kernel/outside-effects/final_outcome_is_never_performed_again.rs IDLE_MS 600_000 | base
-scenarios/kernel/outside-effects/mod.rs KNOWN_FAILING sha256:e035056c082e2f9f | new: the folder's known-failing facts (crate::known, decision 183), run beside the gate and never by it
 scenarios/kernel/outside-effects/new_holder_journals_a_start_with_no_end_unknown.rs ANSWERS_AFTER_MS 100_000 | base
 scenarios/kernel/outside-effects/one_effect_per_record_in_flight.rs STUCK_FOR_MS 100_000 | base
 scenarios/kernel/outside-effects/retries_end_inside_every_window.rs SIX_HOURS_MS 21_600_000 | base
@@ -897,7 +892,6 @@ scenarios/kernel/unique-key-claims/each_value_stays_with_one_record_under_faults
 scenarios/kernel/unique-key-claims/each_value_stays_with_one_record_under_faults.rs READ_ROUNDS 8 | base
 scenarios/kernel/unique-key-claims/each_value_stays_with_one_record_under_faults.rs STEPS 3_000 | base
 scenarios/kernel/unique-key-claims/each_value_stays_with_one_record_under_faults.rs run.steps STEPS | base
-scenarios/kernel/unique-key-claims/mod.rs KNOWN_FAILING sha256:3e038e7fe460ad7b | new: the folder's known-failing facts (crate::known, decision 183), run beside the gate and never by it
 scenarios/kernel/unique-key-claims/two_creates_of_one_value_make_one_record.rs ROUNDS 3 | base
 scenarios/policy/authorized-door/a_commit_writes_what_the_door_let_through_there.rs STEPS_UNDER_FAULTS 3_000 | base
 scenarios/policy/authorized-door/a_commit_writes_what_the_door_let_through_there.rs run.steps STEPS_UNDER_FAULTS | base

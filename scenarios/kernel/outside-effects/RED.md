@@ -130,3 +130,5 @@ scenario=retry_wakes_by_a_seam_timer_through_a_restart seed=0 commit=921024d6099
 scenario=retry_wakes_by_a_seam_timer_through_a_restart seed=1 commit=921024d60999be18f77ea36bd70bc46f930aa386 assertion=a retry waits behind a seam timer, and its holder has Some(Ok(Some([])))
 scenario=retry_wakes_by_a_seam_timer_through_a_restart seed=2 commit=921024d60999be18f77ea36bd70bc46f930aa386 assertion=a retry waits behind a seam timer, and its holder has Some(Ok(Some([])))
 scenario=retry_wakes_by_a_seam_timer_through_a_restart seed=3 commit=921024d60999be18f77ea36bd70bc46f930aa386 assertion=a retry waits behind a seam timer, and its holder has Some(Ok(Some([])))
+
+The known-failing variant restored above did not land with this batch: its restored text has phases that draw no faults, and checks/dst-guards/fault-free.txt may only shrink (the lead, decision 183), so it waits until those phases draw the seed's faults. The gate scenarios above landed; its lines stop counting.
