@@ -2,12 +2,13 @@
 //! table read off that bundle's own text, and every outcome an observer sees held to it.
 //!
 //! `inv_door` asks the real door again, so it can't see a door that is itself wrong, nor a kernel that asks the door
-//! about something other than the move itself (plants/S-AUTH-04). This file evaluates no policy: no Cedar, no statement,
-//! no condition. Each fixture bundle the storm loads has a table here. A row reads `(kind of caller, actions, record
-//! type, the state the record is in) -> permit or refuse`, and cites the statement of that bundle's text it comes from,
-//! or that no statement names that caller, so the default deny decides (S-POLICY-01). A row is data its author read off
-//! the text, not a rule the suite works out. No statement of these bundles has a condition, so each row holds from every
-//! state, the record's absence included. None names a group, a role or the owners, so no row turns on a grant.
+//! about something other than the move itself (plants/S-AUTH-04). This file evaluates no policy: no Cedar, no
+//! statement, no condition. Each fixture bundle the storm loads has a table here. A row reads `(kind of caller,
+//! actions, record type, the state the record is in) -> permit or refuse`, and cites the statement of that bundle's
+//! text it comes from, or that no statement names that caller, so the default deny decides (S-POLICY-01). A row is data
+//! its author read off the text, not a rule the suite works out. No statement of these bundles has a condition, so each
+//! row holds from every state, the record's absence included. None names a group, a role or the owners, so no row turns
+//! on a grant.
 //!
 //! What it holds, after every step:
 //! - (a) A write commits only where the table permits it. This is checked on each write of each commit in each node's
@@ -22,17 +23,17 @@
 //!   sentence that the bundle's text gives that action's guard (S-POLICY-06).
 //!
 //! What it doesn't judge, and why:
-//! - A commit the kernel made on its own (S-AUTH-04: a bookkeeping commit writes no record of the app, and a
-//!   conversion takes its authority from its converter).
+//! - A commit the kernel made on its own (S-AUTH-04: a bookkeeping commit writes no record of the app, and a conversion
+//!   takes its authority from its converter).
 //! - An app's control actor, whose requests no statement of the bundle decides.
 //! - A tenant's platform log.
 //!
 //! A commit under a bundle no table here holds breaks it, so an app or a version added to the storm comes with its
-//! table. A log whose read fails, whatever failed, is kept and read again on its node at every later look. Where a node's
-//! log of an actor shows nothing a look can judge, its actor waits for a look that reads its log on some node: a log on
-//! a disk a fault changed where it lay, or one that went from its node before a look read it. A log still unread, or an
-//! actor still waiting, at the run's end, after the quiet phase, breaks it (`at_the_end`). An answer to a move that is
-//! no move's reply says nothing a table names, and is passed over.
+//! table. A log whose read fails, whatever failed, is kept and read again on its node at every later look. Where a
+//! node's log of an actor shows nothing a look can judge, its actor waits for a look that reads its log on some node: a
+//! log on a disk a fault changed where it lay, or one that went from its node before a look read it. A log still
+//! unread, or an actor still waiting, at the run's end, after the quiet phase, breaks it (`at_the_end`). An answer to a
+//! move that is no move's reply says nothing a table names, and is passed over.
 //!
 //! It names no SPEC promise in `covers` until its plants are filed (run/unit-notes/new-dst-design.md):
 //! - plants/S-AUTH-04's the-door-is-asked-as-a-person-whoever-calls, which needs a fixture that permits some kind of
@@ -96,8 +97,8 @@ struct Row {
     because: &'static str,
 }
 
-/// One fixture bundle: how the storm loads it, its table, and each of its guards' sentences by action, as its text gives
-/// them.
+/// One fixture bundle: how the storm loads it, its table, and each of its guards' sentences by action, as its text
+/// gives them.
 struct Table {
     name: &'static str,
     /// How the storm loads it.
@@ -107,11 +108,12 @@ struct Table {
 }
 
 /// Why the default deny decides a kind of caller no statement names.
-const NO_AGENT: &str = "no statement names an agent acting for a person: each names CallerPerson, a kind of caller of its \
-                        own (S-POLICY-01's default deny)";
+const NO_AGENT: &str =
+    "no statement names an agent acting for a person: each names CallerPerson, another kind of caller (S-POLICY-01's \
+     default deny)";
 const NO_APP: &str = "no statement names an app (S-POLICY-01's default deny)";
-const NO_PLATFORM: &str = "no statement names the platform, which holds no permit of its own (S-POLICY-01's default deny, \
-                           S-AUTH-04)";
+const NO_PLATFORM: &str =
+    "no statement names the platform, which holds no permit of its own (S-POLICY-01's default deny, S-AUTH-04)";
 const NO_ONE: &str = "no statement names an anonymous caller (S-POLICY-01's default deny)";
 
 /// The counter's moves.
@@ -420,8 +422,8 @@ impl PolicyHolds {
                 unread.remove(&(node, actor));
                 continue;
             }
-            // A disk a fault changed where it lay shows nothing of what a commit left, now or later: its actor waits for
-            // a look that reads it on another node.
+            // A disk a fault changed where it lay shows nothing of what a commit left, now or later: its actor waits
+            // for a look that reads it on another node.
             if seen.disk_damaged(node) {
                 unread.remove(&(node, actor.clone()));
                 let why = format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing");
