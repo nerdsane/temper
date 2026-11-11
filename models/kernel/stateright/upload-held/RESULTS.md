@@ -1,6 +1,6 @@
 # Results of the upload-held model
 
-10 November 2026, one thread for each search, under a 10G address-space cap, by plain ssh since every run slot in the pool was taken. The searches, races and shortest runs ran on workspace temper-v2-10 at `0d1207904`, and the plants on temper-v2-4 at `af2f8242e`, which has the same model source. Every search below ran to its end. "holds" means the search finished with the property holding at that size; nothing here is a proof. Rows for `checks/79-models-of-the-rest` that pin each word and each state count of the four gate rows, `default`, `pause`, `pause-and-a-window` and `races`, are written, on branch `work/models-held-b-rows`, and wait for Sesh's words, since adding them modifies a check (run/LANDING.md rule 7). Until then no gate runs this model.
+10 November 2026, one thread for each search, under a 10G address-space cap, by plain ssh since every run slot in the pool was taken. The searches, races and shortest runs ran on workspace temper-v2-10 at `0d1207904`, and the plants on temper-v2-4 at `af2f8242e`, which has the same model source. Every search below ran to its end. "holds" means the search finished with the property holding at that size; nothing here is a proof. `checks/79-models-of-the-rest` pins each word and each state count of the four gate rows.
 
 ## Which sweep holds the promise
 
@@ -108,3 +108,31 @@ The shortest runs for the findings:
 ## Not run
 
 The pause at two records or three uploads, a failure while a sweep runs (a sweep is one step here), the control actor's own failure, and anything against code. The built sweep is on `work/files-land`, not on `main`, and nothing walks this model against it.
+
+## Plant round 3 (10 November): UR3-1 and UR3-2
+
+An independent round's plants (`plants-round-3.py`, `RESULTS-round-3.md`) found two things this model doesn't read.
+
+**UR3-1, a plant.** `a-sweep-records-its-cutoff-as-its-time` stores the cutoff a sweep listed to as the time it ran, so the sweep runs again a tick later, against S-READ-08's "at most once per window". It is not caught at any size: `at_most_one_sweep_a_window` reads `swept_early`, which the step sets from the same `last_sweep` its guard reads. Proposed: a ghost of when each sweep ran, set in `next_state` and read by `no_two_sweeps_in_one_window`. With it in, the control holds with its own state counts and the plant is caught in 7 steps at every size.
+
+**UR3-2, a reading.** `unnamed_bytes_do_not_stay_for_good` is read at the size's last tick, where time can't go on, so a sweep that takes bytes a tick after their window fails it, though SPEC (removed once the window has passed, a sweep at most once a window) allows a lag up to a window. Proposed: excuse there an object whose window ends at the last tick. With that, the tick-late sweep holds at every built-sweep size and a sweep that keeps bytes for good is still caught (9 steps at `two-records`).
+
+Not in the model yet: changing `src/` is C-11's new-beside-old question for the lead and Sesh.
+
+## Plant round 3's misses, closed (models-round4, 10 November)
+
+UR3-1's ghost and `no_two_sweeps_in_one_window` are in the model now (README, "From the third plant round"). Runs on workspace-temper-v2-10 through `run/ws-run` (a run slot), at the sources of `work/models-round4` da94b5b1e:
+
+| Size | States | Properties | Witnesses not reached |
+|---|---:|---|---|
+| `default` | 45,162 | 14 hold | none |
+| `two-records` | 249,588 | 14 hold | none |
+| `three-uploads` | 272,018 | 14 hold | none |
+| `pause` | 50,462 | P-1's two fail, as pinned; 12 hold | `a_sweep_passes_a_committed_uploads_bytes_still_unmoved` |
+| `pause-and-a-window` | 103,552 | 14 hold | the same |
+
+The counts are those before: the ghost adds no state. `races`: 14 races, each as required.
+
+Plant round 3's eight plants, rerun by its own harness: each caught where it was, and `a-sweep-records-its-cutoff-as-its-time` now caught by `no_two_sweeps_in_one_window` in 7 at all five sizes. `a-commit-goes-through-while-the-app-is-held` still holds, outside this model's promises (README). This model's own 28 plants (`plants.py`), rerun: each as the table above records, `an-empty-sweep-counts` still not caught, as explained; `an-empty-sweep-counts-larger` gave no result under this run's 8 GB address-space cap, and run again alone under 16 GB it holds over 48,383,716 states, as before.
+
+Plant round 4 then added one more property, `a_sweep_takes_each_old_object_its_actor_lets_go` (`RESULTS-round-4.md`). With it in, at `work/models-round4` d4b16c9ef, 15 properties hold at the three built-sweep sizes and `pause-and-a-window` with the counts above, `pause` fails P-1's two as pinned, the same witnesses are unreached, and 14 races are as required. This model's own plants and plant round 3's, rerun there, come to the same results, `an-empty-sweep-counts-larger` holding over 48,383,716 states under 16 GB.

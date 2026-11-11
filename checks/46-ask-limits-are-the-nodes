@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# The simulator holds every simulated node's asks to the numbers a real node's `Node::ask` holds its own to, and those
+# are private to the pinned runtime (`ASK_WITHIN_MS` and `HEAR_ITS_END_MS` in vendor/temperd/crates/runtime/src/node.rs),
+# which v2 does not change (decision 169), so temper-sim states them again (`ASK_WITHIN_MS` and `ASK_HEAR_ITS_END_MS` in
+# crates/temper-sim/src/lib.rs). This holds the two copies the same, so a change on either side fails here, and never
+# moves a scenario's bound on its own (DST-FINDINGS 151). Exit 1 means they differ, and exit 2 that one was not found.
+# covers = ["C-04"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["vendor/temperd/crates/runtime/src/node.rs", "crates/temper-sim/src/lib.rs"]
+set -uo pipefail
+node=vendor/temperd/crates/runtime/src/node.rs
+sim=crates/temper-sim/src/lib.rs
+
+# The one number a `const NAME: u64 = <number>;` line of this file gives, or nothing.
+value_of() {
+    sed -n "s/^\(pub \)\{0,1\}const $2: u64 = \([0-9_]*\);.*/\2/p" "$1" | tr -d _
+}
+
+ok=0
+for pair in "ASK_WITHIN_MS ASK_WITHIN_MS" "HEAR_ITS_END_MS ASK_HEAR_ITS_END_MS"; do
+    set -- $pair
+    theirs=$(value_of "$node" "$1")
+    ours=$(value_of "$sim" "$2")
+    if [ -z "$theirs" ] || [ "$(printf '%s\n' "$theirs" | wc -l)" -ne 1 ]; then
+        echo "ask limits: $node gives no one value of $1"
+        exit 2
+    fi
+    if [ -z "$ours" ] || [ "$(printf '%s\n' "$ours" | wc -l)" -ne 1 ]; then
+        echo "ask limits: $sim gives no one value of $2"
+        exit 2
+    fi
+    if [ "$theirs" != "$ours" ]; then
+        echo "ask limits: a real node's Node::ask holds $1 at $theirs ms ($node), and the simulator's $2 is $ours ms ($sim)"
+        ok=1
+    fi
+done
+exit "$ok"

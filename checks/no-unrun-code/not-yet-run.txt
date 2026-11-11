@@ -8,7 +8,6 @@
 # the unit that owes it a caller. This list grows this once.
 crates/temper-admission/src/store.rs: fn from
 crates/temper-api/src/json.rs: fn unicode_escape
-crates/temper-api/src/refusal.rs: fn of_control
 crates/temper-check/src/checker/text.rs: fn read
 crates/temper-check/src/obligation/questions.rs: fn count_binders_over
 crates/temper-host/src/scope.rs: fn app_bucket_prefix
@@ -21,7 +20,6 @@ crates/temper-kernel/src/served.rs: fn fmt
 crates/temper-kernel/src/start.rs: fn cancel_timer
 crates/temper-kernel/src/start.rs: fn delete
 crates/temper-kernel/src/start.rs: fn send
-crates/temper-kernel/src/start.rs: fn set_timer
 crates/temper-quint-parser/src/error.rs: fn fmt
 crates/temper-quint-parser/src/error.rs: fn fmt
 crates/temper-quint-parser/src/error.rs: fn fmt

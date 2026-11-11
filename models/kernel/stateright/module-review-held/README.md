@@ -8,6 +8,27 @@
 
 The round found no false alarm in this model, so nothing of its own is loosened. `plants.py` reruns every plant of the round's against this model; `RESULTS.md` has what each found.
 
+## From the third plant round
+
+The third independent round (`RESULTS-round-3.md`, `plants-round-3.py`) caught two of its six plants here. The four it missed are each read now by a property, three of them off a ghost a step sets, none by a rule, so no step changed and every count is as before (`RESULTS.md`):
+
+- **MR-R3-1.** `a_fully_heard_admission_can_end`, read through `next_state` as `board-held`'s "no gap" is: once this holder's run has an answer of each module, a deadline's silence included, and nothing in flight, `End` gives it a verdict. A run that takes a silence for no answer and asks again for ever is never at rest, so `at_rest_every_proposal_has_ended` can't see it.
+- **MR-R3-2.** `a_proposal_ends_unknown_only_from_a_start` (ghost `unknown_with_no_start`): only a start with no end is journaled unknown, never a proposal no admission began (S-VERIFY-01).
+- **MR-R3-3.** `an_admission_ends_under_the_holder_that_began_it` now also reads the journaled start (`Standing::Started(life)`) against the holder ending it, not only the run's own word for its holder, so a run that takes the new holder's epoch at a crash fails it.
+- **MR-R3-4.** `each_answer_is_stored_under_the_version_it_was_asked_of` (ghost `answer_stored_off_its_ask`): S-VERIFY-08's "under the reviewer's version", read as decision 157 reads it.
+
+Where a round-3 plant still holds, it can't act at that size: no crash at `two-reviewers` and `three`, no reviewer change at `three`, and the two verifiers' steps agree everywhere but `new-verifier-refuses`. The code holds none of the four misses (read at f793732b2): the control log has no separate start row, a proposal row is its start (`crates/temper-kernel/src/control.rs`, `HOLDER_EPOCH`), unknown is read, never written, `end_admission` writes only while a proposal still reads running, and the one reviewer on `main`, the stand-in, answers at once and stores the version it was asked under (`crates/temper-check/src/gate.rs`).
+
+
+## Plant round 4
+
+A fourth independent round wrote seven plants from this model's property list and SPEC rows alone (`RESULTS-round-4.md`). Six could be written here; four were caught as the model stood, and two weren't, each now read by a property:
+
+- **`an_ask_in_flight_ends_with_what_it_heard`**, through `next_state`: an ask in flight can always end at its deadline, and whatever ends it is what the run then holds, under the version asked (S-VERIFY-08, S-VERIFY-01). A run that drops a silence after a first answer and asks again for ever is never fully heard and never at rest, so neither `a_fully_heard_admission_can_end` nor `at_rest_every_proposal_has_ended` saw it.
+- **`an_admission_hears_each_module_itself`**, off a ghost of each live run's asks (`asked`, kept only for runs still going, so it adds no state): what a run holds of a module, it asked in that run. A pass taken from another proposal's record, another bundle's under one module name, can't admit anything at these sizes, where bundle 1 always fails its steps, but S-VERIFY-08's "under ... the input hash" rules it out.
+
+The seventh, a replaced holder's verdict landing after its unknown end, can't be written: `End` already refuses every end of a replaced run.
+
 What follows is `../module-review`'s README, with these in.
 
 S-VERIFY-08: module review is a required step of the install gate. A bundle with modules is admitted only with a pass from the configured reviewer on each module; a rejection refuses it with the reviewer's reasons and is final for that proposal, never passed by any approval, owner or agent; no reviewer configured or reachable refuses it with a typed reason; a pass never admits what a deterministic step refused; and each answer is stored in admission's verdict record, under the reviewer's version and the input hash, so replay and background re-admission never ask again, whichever reviewer version is configured. With S-VERIFY-01's start and end: admission is an outside attempt of the control actor's holder, so a start with no end ends unknown and the proposal is refused. `docs/MODELS.md` said S-VERIFY-08 had no model. It is checked to a stated size and proves nothing for any size.
@@ -33,7 +54,7 @@ One app's control actor takes proposals one at a time, each of one of two bundle
 | `a_readmission_runs_the_new_verifiers_steps` (R-2) | S-EVOLVE-12, S-VERIFY-08 | `a_readmission_refuses_what_the_new_verifiers_steps_refuse`, at `new-verifier-refuses`: re-admitted under the old verifier's steps, a bundle the new one refuses stays admitted |
 | `only_a_later_holder_ends_a_start_unknown` (R-3) | S-VERIFY-01 | `a_proposal_ends_unknown_only_once_its_holder_changed`: a running admission is journaled unknown, and a good bundle refused |
 
-`RESULTS.md` has each shortest run. Its rows for `checks/79-models-of-the-rest` (the default size, `new-verifier-refuses` and `races`) change `checks/`, which lands only with Sesh's words, so they wait on branch `work/models-held-a-review-pins` and no gate runs this model yet. The first nine rules are `../module-review`'s author's; the last three are this model's, from the round's findings. The round's plants ran on this model (`plants.py`), but they were written for `../module-review`, so no plant agent has aimed at what this one adds.
+`RESULTS.md` has each shortest run. `checks/79-models-of-the-rest` runs the default size, `new-verifier-refuses` and `races`. The first nine rules are `../module-review`'s author's; the last three are this model's, from the round's findings. The round's plants ran on this model (`plants.py`), but they were written for `../module-review`, so no plant agent has aimed at what this one adds.
 
 ## What it found
 

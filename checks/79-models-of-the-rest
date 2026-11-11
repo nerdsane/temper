@@ -29,7 +29,7 @@
 # covers = ["C-11"]
 # route = "proven"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["models", "scenarios", "crate:temper-kernel", "crate:temper-ir", "checks/models-of-the-rest"]
+# reads = ["models", "scenarios", "crate:temper-kernel", "crate:temper-ir", "crate:temper-host", "crate:temper-policy", "tracked:Cargo.lock", "checks/models-of-the-rest"]
 
 import contextlib
 import io
