@@ -9,19 +9,21 @@
 //! time has passed, the timer has not fired after all.
 use super::real_log::log_from_before_asking;
 use super::tickets::{
-    IDLE_MS, MINUTE_MS, Tickets, WATCHED_MS, Watching, ask_again, is_fire, is_give_up, live_armings, log_when_asked,
-    move_of, moved, scripted, settle, stopped, watch,
+    IDLE_MS, Tickets, WATCHED_MS, Watching, ask_again, is_fire, is_give_up, live_armings, log_when_asked, move_of,
+    moved, scripted, settle, stopped, watch,
 };
 use crate::Ending;
+use temper_ir::limits::WAKE_SCAN_EVERY;
 use temper_kernel::commit::{CommitCause, KernelCause};
 use temper_sim::{Failure, NodeView, Options, Sim};
 
 const DOOMED: &str = "doomed";
 const STEPS: usize = 3_000;
-/// How long the runtime may go on with its retries before the arming counts as never ended, at a worst backoff
-/// of two minutes.
+/// How many of the elected scanner's periods the runtime may go on with its retries for before the arming counts as
+/// never ended, at a worst backoff of two minutes. The wait looks once a period (`WAKE_SCAN_EVERY`, which a run's nodes
+/// scan by).
 const MOST_MINUTES: u64 = 180;
-/// How long after the runtime stops holding a timer its give-up must be in the log.
+/// How many of those periods after the runtime stops holding a timer its give-up must be in the log.
 const JOURNALED_WITHIN_MINUTES: u64 = 15;
 
 /// A node has this actor's database and no timer in it, and no node has one with the timer still set.
@@ -42,7 +44,7 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
         if checks.first_give_up_ms.contains_key(DOOMED) {
             break;
         }
-        watch(sim, checks, MINUTE_MS)?;
+        watch(sim, checks, WAKE_SCAN_EVERY.value().0)?;
         let_go_for = if host_let_go(sim) { let_go_for + 1 } else { 0 };
         if let_go_for > JOURNALED_WITHIN_MINUTES {
             break;

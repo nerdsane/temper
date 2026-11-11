@@ -167,7 +167,6 @@ scenarios/host/conformance/kit_actor.rs OUTBOX_RETRIES 8 | base
 scenarios/host/conformance/kit_journals.rs ALWAYS_FAILS 99 | base
 scenarios/host/conformance/kit_journals.rs DUE_MS 500 | base
 scenarios/host/conformance/kit_journals.rs RETRIES 1 | base
-scenarios/host/conformance/kit_timer_runs.rs SPARE_RETRIES 32 | base
 scenarios/host/conformance/list_takes_a_start_and_a_limit.rs FIRST 2 | base
 scenarios/host/conformance/list_takes_a_start_and_a_limit.rs PAGE 3 | base
 scenarios/host/conformance/list_takes_a_start_and_a_limit.rs ROWS 7 | base
@@ -282,8 +281,9 @@ scenarios/host/host-conformance-kit/kit_machine_commits_a_give_ups_outcome.rs FI
 scenarios/host/host-conformance-kit/kit_machine_commits_a_give_ups_outcome.rs LOOKS 4*ATTEMPTS | base
 scenarios/host/host-conformance-kit/kit_membership_and_placement.rs LOST_NODE 1 | base
 scenarios/host/host-conformance-kit/kit_membership_and_placement.rs NODES [1,2,3] | base
-scenarios/host/host-conformance-kit/kit_membership_and_placement.rs RECORD_PASSED_MS 2*LEASE_PASSED_MS+2*WIDEST_SKEW_MS | base
 scenarios/host/host-conformance-kit/kit_no_restore_holds_replaced_writes_after_first_snapshot.rs ROUNDS 16 | base
+scenarios/host/host-conformance-kit/kit_node_task_gets_its_go_ahead.rs FROM_ANOTHER_NODE FROM_THE_HOLDER+1 | decision 183; restorer r1 (history row restored): which node a task asks from, beside its holder
+scenarios/host/host-conformance-kit/kit_node_task_gets_its_go_ahead.rs FROM_A_REPLACED_HOLDER FROM_THE_HOLDER+2 | decision 183; restorer r1 (history row restored): a replaced holder asks, as before the loosening
 scenarios/host/host-conformance-kit/kit_node_task_gets_its_go_ahead.rs FROM_THE_HOLDER 1<<50 | base
 scenarios/host/host-conformance-kit/kit_one_handler_at_a_time.rs HANDLERS_WANTED 32 | base
 scenarios/host/host-conformance-kit/kit_point_in_time_read_and_actor_from_image.rs AFTER [FIRST_ID+4,FIRST_ID+5] | base
@@ -573,16 +573,15 @@ scenarios/kernel/messages-between-actors/every_follow_on_ends_once_under_faults.
 scenarios/kernel/messages-between-actors/every_follow_on_ends_once_under_faults.rs STEPS 3_000 | base
 scenarios/kernel/messages-between-actors/every_follow_on_ends_once_under_faults.rs run.faults faults_here() | base
 scenarios/kernel/messages-between-actors/every_follow_on_ends_once_under_faults.rs run.steps STEPS | base
-scenarios/kernel/messages-between-actors/message_no_receiver_answers_ends_unknown.rs WATCHED_AFTER_MS 60*MINUTE_MS | base
+scenarios/kernel/messages-between-actors/message_no_receiver_answers_ends_unknown.rs WATCHED_AFTER_MS 3_600_000 | decision 187; an hour, which is what 60*MINUTE_MS meant, now that parcels.rs holds no copy of the timers' minute
 scenarios/kernel/messages-between-actors/messages_land_in_their_senders_log_order.rs MOVES 40 | base
 scenarios/kernel/messages-between-actors/messages_land_in_their_senders_log_order.rs PAST_THE_LAST_DEADLINE_MS 253_402_300_800_000 | base
 scenarios/kernel/messages-between-actors/messages_land_in_their_senders_log_order.rs STEPS 3_000 | base
 scenarios/kernel/messages-between-actors/messages_land_in_their_senders_log_order.rs run.faults faults_here() | base
 scenarios/kernel/messages-between-actors/messages_land_in_their_senders_log_order.rs run.steps STEPS | base
 scenarios/kernel/messages-between-actors/parcels.rs IDLE_MS 5_000 | base
-scenarios/kernel/messages-between-actors/parcels.rs JUMP_MS 60*MINUTE_MS | base
+scenarios/kernel/messages-between-actors/parcels.rs JUMP_MS 3_600_000 | decision 187; an hour, which is what 60*MINUTE_MS meant, now that this file holds no copy of the timers' minute
 scenarios/kernel/messages-between-actors/parcels.rs LOOKS 5 | base
-scenarios/kernel/messages-between-actors/parcels.rs MINUTE_MS 60_000 | base
 scenarios/kernel/messages-between-actors/parcels.rs NODES [1,2,3] | base
 scenarios/kernel/messages-between-actors/parcels.rs PAST_ANY_LEASE_MS 25_000 | base
 scenarios/kernel/messages-between-actors/parcels.rs PAST_THE_LAST_DEADLINE_MS 253_402_300_800_000 | base
@@ -590,7 +589,7 @@ scenarios/kernel/messages-between-actors/parcels.rs REMINDER_MS 30_000 | base
 scenarios/kernel/messages-between-actors/parcels.rs SETTLING_RUNS 5 | base
 scenarios/kernel/messages-between-actors/parcels.rs SOON_MS 5*60_000 | base
 scenarios/kernel/messages-between-actors/parcels.rs SPREAD 12 | base
-scenarios/kernel/messages-between-actors/parcels.rs WATCHED_MS 20*MINUTE_MS | base
+scenarios/kernel/messages-between-actors/parcels.rs WATCHED_MS 20*WAKE_SCAN_EVERY.value().0 | decision 187; twenty of the scanner's periods, which is what 20*MINUTE_MS meant, read from production
 scenarios/kernel/messages-between-actors/parcels.rs no_faults.faults vec![] | base
 scenarios/kernel/messages-between-actors/refusal_behind_a_success_is_journaled.rs CLOSED_LOG 2 | base
 scenarios/kernel/messages-between-actors/retried_request_repeats_no_follow_on.rs HOLDER 2 | base
@@ -671,7 +670,6 @@ scenarios/kernel/quint-apps/a_quint_app_does_what_its_text_says.rs STEPS 800 | b
 scenarios/kernel/quint-apps/a_quint_app_does_what_its_text_says.rs WHAT_THE_GUARDS_SAY sha256:a71ac103859d11f5 | base
 scenarios/kernel/quint-apps/a_quint_follow_on_goes_by_the_status_its_move_left.rs NAGGED_MS 75_000 | base
 scenarios/kernel/quint-apps/a_quint_follow_on_goes_by_the_status_its_move_left.rs TIMER_LOOKS 10 | base
-scenarios/kernel/quint-apps/a_quint_fuse_past_any_deadline_gives_up.rs MINUTE_MS 60_000 | base
 scenarios/kernel/quint-apps/a_quint_fuse_past_any_deadline_gives_up.rs MOST_MINUTES 180 | base
 scenarios/kernel/quint-apps/a_quint_fuse_past_any_deadline_gives_up.rs PAST_ANY_DEADLINE_MS 400_000_000_000_000 | base
 scenarios/kernel/quint-apps/a_quint_make_lands_once_under_retries_and_crashes.rs SEATS 4 | base
@@ -800,7 +798,6 @@ scenarios/kernel/timers/a_delivery_fires_only_a_live_due_arming.rs ROUNDS 8 | ba
 scenarios/kernel/timers/a_delivery_fires_only_a_live_due_arming.rs STEPS_PER_ROUND 250 | base
 scenarios/kernel/timers/a_delivery_fires_only_a_live_due_arming.rs run.steps STEPS_PER_ROUND | base
 scenarios/kernel/timers/a_give_up_is_one_commit_of_its_arming.rs DUE_IN_MS 2_000 | base
-scenarios/kernel/timers/a_give_up_is_one_commit_of_its_arming.rs MINUTE_MS 60_000 | base
 scenarios/kernel/timers/a_give_up_is_one_commit_of_its_arming.rs MOST_MINUTES 60 | base
 scenarios/kernel/timers/a_give_up_is_one_commit_of_its_arming.rs PAST_ANY_DEADLINE_MS 253_402_300_800_000 | base
 scenarios/kernel/timers/a_give_up_is_one_commit_of_its_arming.rs run.faults sha256:f3ddb80704c95024 | base
@@ -810,7 +807,6 @@ scenarios/kernel/timers/actor_that_cannot_run_delays_only_its_own_timers.rs MOST
 scenarios/kernel/timers/actor_that_cannot_run_delays_only_its_own_timers.rs run.faults vec![] | base
 scenarios/kernel/timers/an_early_delivery_keeps_the_timers_retries.rs LATE_MS 40_000 | base
 scenarios/kernel/timers/an_early_delivery_keeps_the_timers_retries.rs LOOK_EVERY_MS 1_000 | base
-scenarios/kernel/timers/an_early_delivery_keeps_the_timers_retries.rs MINUTE_MS 60_000 | base
 scenarios/kernel/timers/an_early_delivery_keeps_the_timers_retries.rs MOST_MINUTES 60 | base
 scenarios/kernel/timers/an_early_delivery_keeps_the_timers_retries.rs PAST_ANY_DEADLINE_MS 253_402_300_800_000 | base
 scenarios/kernel/timers/an_early_delivery_keeps_the_timers_retries.rs SOON_MS 2_000 | base
@@ -829,13 +825,12 @@ scenarios/kernel/timers/lost_nodes_timers_fire_with_nothing_asking.rs LOST 1 | b
 scenarios/kernel/timers/tickets.rs EXPIRY_MS 30_000 | base
 scenarios/kernel/timers/tickets.rs IDLE_MS 5_000 | base
 scenarios/kernel/timers/tickets.rs LOOKS 5 | base
-scenarios/kernel/timers/tickets.rs MINUTE_MS 60_000 | base
 scenarios/kernel/timers/tickets.rs NODES [1,2,3] | base
 scenarios/kernel/timers/tickets.rs PAST_ANY_DEADLINE_MS 253_402_300_800_000 | base
 scenarios/kernel/timers/tickets.rs PAST_ANY_LEASE_MS 25_000 | base
 scenarios/kernel/timers/tickets.rs REMINDER_MS 12_000 | base
 scenarios/kernel/timers/tickets.rs SETTLING_RUNS 5 | base
-scenarios/kernel/timers/tickets.rs WATCHED_MS 20*MINUTE_MS | base
+scenarios/kernel/timers/tickets.rs WATCHED_MS 20*WAKE_SCAN_EVERY.value().0 | decision 187; twenty of the scanner's periods, which is what 20*MINUTE_MS meant, read from production
 scenarios/kernel/timers/timer_fires_on_an_unloaded_actor.rs TICKETS sha256:def71e025daed2b5 | base
 scenarios/kernel/timers/timer_fires_on_an_unloaded_actor.rs run.faults vec![] | base
 scenarios/kernel/timers/timer_out_of_retries_ends_in_a_journaled_give_up.rs JOURNALED_WITHIN_MINUTES 15 | decision 183; history row restored by stream D (r3): the give-up journaled within its stated time
@@ -861,7 +856,7 @@ scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs RECEIPTS 160 | base
 scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs ROUNDS 48 | base
 scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs SLOTS 8 | base
 scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs STEPS 24_000 | base
-scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs WATCHED_MS 20*MINUTE_MS | base
+scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs WATCHED_MS 20*WAKE_SCAN_EVERY.value().0 | decision 187; twenty of the scanner's periods, which is what 20*MINUTE_MS meant, read from production
 scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs WORK_BETWEEN_FAULTS 7 | base
 scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs load.steps STEPS | base
 scenarios/kernel/typed-status/a_status_stays_typed_under_faults.rs WORKLOAD 40 | base

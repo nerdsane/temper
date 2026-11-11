@@ -287,3 +287,14 @@ typed-refusals and read-door at seeds 0 to 2: at 1f2651056 (ws-7) `an_owners_age
 the three folders, by scenario and seed, is main's own. It stays red where it fails; nothing here changed for it. Why the
 control actor's log is not there to read is not traced. By inference only, not shown by these runs: the asks a commit now
 brings change the seed's schedule, so seeds 0 and 2 now reach the failure seed 1 reaches.
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_nodes_door_asks_policy_first` seeds 7: "a first move a person may make heard Some(Committed { receip". Cause: under faults in waits (F: reproduce and triage).
+- `a_stranger_hears_one_answer_to_a_move` seeds 1: "c680 was asked and ended in Some(NotAnswered { node: 1, call". Cause: under faults in waits (F: reproduce and triage).

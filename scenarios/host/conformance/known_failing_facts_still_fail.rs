@@ -2,17 +2,18 @@
 //! route = "dst"
 //!
 //! `--list` leaves known-failing facts out, so that they read as news and not as a broken build. This
-//! keeps them honest: each that fails on every seed must still fail on this seed, one of the ways its failure is
-//! recorded, so a change to the schedule moves nothing here. A fact that starts to pass, or fails
-//! another way, fails this until someone moves it. It says the simulator still finds these failures, and
-//! nothing about the facts holding, so it covers no fact's promise.
+//! keeps them honest: each that fails on every seed must still fail on this seed, and each other on the seed it
+//! is recorded at, one of the ways its failure is recorded, so a change to the schedule moves nothing here. A
+//! fact that starts to pass, or fails another way, fails this until someone moves it. It says the simulator
+//! still finds these failures, and nothing about the facts holding, so it covers no fact's promise.
 use super::KNOWN_FAILING;
 use crate::Ending;
 use crate::workload::folded;
 
 pub fn run(seed: u64) -> Ending {
     let mut hashes = vec![];
-    for known in KNOWN_FAILING.iter().filter(|known| known.every_seed) {
+    for known in KNOWN_FAILING {
+        let seed = if known.every_seed { seed } else { known.seed };
         let ending = (known.run)(seed);
         hashes.push(ending.trace);
         match ending.failed {

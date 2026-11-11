@@ -12,9 +12,10 @@
 //! name, so one called nearly that serves as any other. A control log that does not read is a failure of its own, and
 //! no log that holds nothing.
 use super::deploying::{
-    APP, FIRST, NoMore, OTHER_APP, PAST_ANY_LEASE_MS, Run, SECOND, actor_of, anonymous, control_body, control_of,
-    order, scripted, verdict,
+    APP, FIRST, NoMore, OTHER_APP, PAST_ANY_LEASE_MS, Run, SECOND, anonymous, control_body, control_of, order,
+    scripted_with, verdict,
 };
+use super::nearly::{on_one_node_with_nearly, opens_and_runs_under};
 use crate::Ending;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::OpaqueId;
@@ -113,10 +114,9 @@ fn times_never_go_back(run: &Run<NoMore>, log: &[CommitRecord]) -> Result<(), Fa
 
 fn script(run: &mut Run<NoMore>) -> Result<(), Failure> {
     run.commits("Open", &order("o0"))?;
-    // Only the whole name is the control actor's.
-    let nearly = actor_of(APP, "controlled");
-    run.commits("Open", &nearly)?;
-    run.runs_under(&nearly, FIRST)?;
+    // Only the whole name is the control actor's: an actor whose own name begins with it, as the door names one of a
+    // record so named, serves as any other.
+    opens_and_runs_under(run, "o0", FIRST)?;
 
     // A verdict of a release this node is older than refuses.
     let newer = run.propose(APP, SECOND, FIRST)?;
@@ -203,5 +203,5 @@ fn script(run: &mut Run<NoMore>) -> Result<(), Failure> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    scripted(seed, NoMore, script)
+    scripted_with(seed, on_one_node_with_nearly(), NoMore, script)
 }

@@ -123,7 +123,7 @@ fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Hooks) -> 
 pub fn run(seed: u64) -> Ending {
     let condition = Condition::of_seed(seed);
     let mut checks = Hooks::default();
-    let mut sim = start::<KitActor>(seed, condition, condition.options(40_000));
+    let mut sim = start::<KitActor>(seed, condition, condition.options(8_000));
     let (failure, fact) = match script(&mut sim, condition, &mut checks) {
         Ok(fact) => (None, fact),
         Err(failure) => (Some(failure), Ok(())),

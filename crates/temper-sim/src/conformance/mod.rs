@@ -11,6 +11,7 @@ use crate::{
     scenario_name,
 };
 use std::collections::BTreeSet;
+use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
 use temper_kernel::{MachineError, MakesMachine, Txn};
 use temperd_dst::stream_seed;
 use temperd_execution::GiveUpRecord;
@@ -23,6 +24,16 @@ use temperd_storage::names::{image_of, list_prefix, parse_key, seed_actor};
 
 pub use temper_host::node::{Barrier, LeaseState};
 pub use temperd_storage::db::Page;
+
+/// The app scope a run serves an actor of a scenario's in, as a node mints it from the name the runtime holds that actor
+/// under: what that actor's machine is started in, and so what its door is made for (`UnderPolicy::of_the_host`).
+#[must_use]
+pub fn app_scope_of(actor: &str) -> Option<ScopeHandle<AppScope>> {
+    match mint_running(&runtime_name(actor)) {
+        Ok(RunningScope::Actor(running)) => Some(running.app()),
+        Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
+    }
+}
 
 /// A timer's give-up, as the runtime recorded it where a later holder can read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -215,8 +226,9 @@ impl<M: MakesMachine> Sim<M> {
             Operation::Delete { .. } => FileTrip::Delete,
         })
     }
-    /// Take seeded steps that move work along, with no faults and no time passing, as far as they go
-    /// with what `hold` picks left where it is.
+    /// Take seeded steps that move work along, with no time passing, as far as they go with what `hold` picks left
+    /// where it is, and while the run's faults are on the seed's faults drawn between them, as `Sim::drive` draws them
+    /// (C-09). What `hold` keeps back is work, not what can happen to it.
     pub fn drive_holding(
         &mut self,
         scenario: &mut impl Scenario,
@@ -230,6 +242,7 @@ impl<M: MakesMachine> Sim<M> {
             }
             let step = steps[self.pick.choose(steps.len())].clone();
             self.take(step, scenario)?;
+            self.a_fault_while_waiting(scenario)?;
         }
         Err(self.failure(format!("a drive was still going after {DRIVE_STEPS} steps")))
     }

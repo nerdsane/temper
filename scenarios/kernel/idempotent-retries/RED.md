@@ -100,3 +100,25 @@ run/unit-notes/dst-pathologies.md):
 
 - `a_caller_cannot_take_a_kernel_key` seeds 0: "reached was asked from node 2 and said NeverRan(Refused(Shut". Cause: under faults in waits (F: reproduce and triage).
 - `follow_ons_keep_keys_of_their_own` seeds 0: "the end of a chain of fires never showed in the log of ticki". Cause: a timer promise under faults in waits (F: reproduce and triage).
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_caller_cannot_take_a_kernel_key` seeds 1: "reached was asked from node 1 and said NeverRan(Refused(Shut". Cause: under faults in waits (F: reproduce and triage).
+- `a_kernel_move_keeps_a_digest_of_its_cause` seeds 0: "booked was asked from node 1 and said NeverRan(NoConnection)". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).
+- `a_key_and_a_trace_stop_at_their_types` seeds 0,3: "typed was asked from node 1 and said NeverRan(NoConnection)". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 3).
+- `a_key_belongs_to_the_actor_it_reaches` seeds 0,1,2: "here was asked from node 1 and said NeverRan(NoConnection)". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 0,1); under faults in waits (F: reproduce and triage) (seeds 2).
+- `a_platform_key_from_another_caller_is_a_conflict` seeds 0: "Ann's repeat of w one under k-w, after Cara's should have go". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_platform_key_with_another_body_is_a_conflict` seeds 0: "Ann's repeat of z one under k-z should have gone through, an". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_repeat_comes_before_if_match_and_a_pin` seeds 0: "moved-on was asked from node 1 and said NeverRan(Refused(Shu". Cause: under faults in waits (F: reproduce and triage).
+- `a_repeat_gets_its_first_receipt` seeds 0,2: "repeated was asked from node 1 and said NeverRan(NoConnectio". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 0); a timer promise under faults in waits (F: reproduce and triage) (seeds 2).
+- `a_write_without_a_key_is_refused` seeds 0: "unkeyed was asked from node 1 and said NeverRan(NoConnection". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).
+- `follow_ons_keep_keys_of_their_own` seeds 1,2: "sender-two was asked from node 1 and said NeverRan(NoConnect". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 1); under faults in waits (F: reproduce and triage) (seeds 2).
+- `keys_stay_out_of_record_state` seeds 0,1: "kept was asked from node 1 and said NeverRan(NoConnection)". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).
+- `past_the_window_a_repeat_is_new` seeds 0,2: "busy-0 was asked from node 1 and said NeverRan(NoConnection)". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 2).
+- `same_key_another_write_is_a_typed_conflict` seeds 0: "contested was asked from node 1 and said NeverRan(NoConnecti". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).
