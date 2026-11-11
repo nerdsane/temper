@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
-use temper_check::one_meaning::{Disagreement, compare_move};
+use temper_check::one_meaning::{Disagreement, compare_message_move, compare_move};
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::STAMP_NAMES;
@@ -94,9 +94,13 @@ struct BothReadings {
     as_written: TransitionTable,
 }
 impl MoveWatch for BothReadings {
-    fn decided(&mut self, before: &ActorRecords, one: &Move, outcome: &StepOutcome) {
+    fn decided(&mut self, before: &ActorRecords, (one, sender): (&Move, Option<&Value>), outcome: &StepOutcome) {
         COMPARED.fetch_add(1, Ordering::Relaxed);
-        if let Err(parted) = compare_move(&self.as_written, before, one, outcome)
+        let compared = match sender {
+            Some(sender) => compare_message_move(&self.as_written, before, (one, sender), outcome),
+            None => compare_move(&self.as_written, before, one, outcome),
+        };
+        if let Err(parted) = compared
             && PARTED.load(Ordering::Relaxed) == 0
         {
             let how = match parted {

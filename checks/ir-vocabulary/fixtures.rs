@@ -2140,6 +2140,22 @@ fn action_breaks() -> Vec<Break> {
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Make {
                     record: name("Order"),
+                    id: Expr::OwnId,
+                    action: name("OpenOrder"),
+                    input: Default::default(),
+                    paths: OutcomePaths::default(),
+                    if_missing: true,
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::MakesItselfUnderItsOwnId(name("Order")),
+        },
+        // Decision 191 (p): a make's id is typed, the maker's own id as it is: not its text, and not an id a field holds.
+        Break {
+            what: "a make under the text of the sender's own id",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Make {
+                    record: name("Order"),
                     id: Expr::Format {
                         template: "{}".to_string().into(),
                         values: vec![Expr::OwnId],
@@ -2151,7 +2167,37 @@ fn action_breaks() -> Vec<Break> {
                 });
             },
             kind: Kind::Action,
-            problem: Problem::MakesItselfUnderItsOwnId(name("Order")),
+            problem: Problem::MadeIdNotOwnOrMinted(name("Order")),
+        },
+        Break {
+            what: "a make of another type under an id a field holds",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Make {
+                    record: name("Customer"),
+                    id: this_field("Order", "customer"),
+                    action: name("Join"),
+                    input: Default::default(),
+                    paths: OutcomePaths::default(),
+                    if_missing: false,
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::MadeIdNotOwnOrMinted(name("Customer")),
+        },
+        Break {
+            what: "a make under an id a field holds",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Make {
+                    record: name("Order"),
+                    id: this_field("Order", "customer"),
+                    action: name("OpenOrder"),
+                    input: Default::default(),
+                    paths: OutcomePaths::default(),
+                    if_missing: false,
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::MadeIdNotOwnOrMinted(name("Order")),
         },
         Break {
             what: "an intent that gives a key its target does not declare",

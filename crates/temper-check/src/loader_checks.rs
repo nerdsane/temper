@@ -122,6 +122,10 @@ pub enum Problem {
     /// A make of the sender's own type under the sender's own id, which names the sender itself: the sender's own id
     /// names a record of another type (S-WORK-05, decision 164 (s)).
     MakesItselfUnderItsOwnId(Name),
+    /// A make of this record type under an id that is not the maker's own, `Expr::OwnId` as it is: an id a field or the
+    /// input holds, or one built from text, which the step would have to parse at run time. A make's id is typed, the
+    /// maker's own or one the kernel mints (S-IR-02, S-IR-05, S-WORK-05, decision 191 (p)).
+    MadeIdNotOwnOrMinted(Name),
     /// A move's sender is read other than in a move a message caused, after the guard's `by_message` link: by a move
     /// that is no message's receiver, by one a request, a timer, an intent or how a message ended could start, by a
     /// published action, which another app may message, or outside a move (S-IR-02, S-WORK-05, decision 191 (j)).
@@ -1437,7 +1441,13 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
                 Problem::MakesNoRootRecord(record.clone()),
             )?;
             refuse_if(
-                *record == action.record && is_the_own_id(id),
+                !is_the_own_id(id),
+                kind,
+                &action.name,
+                Problem::MadeIdNotOwnOrMinted(record.clone()),
+            )?;
+            refuse_if(
+                *record == action.record,
                 kind,
                 &action.name,
                 Problem::MakesItselfUnderItsOwnId(record.clone()),
@@ -1481,15 +1491,9 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
     Ok(())
 }
 
-/// Is this the move's own id, as the move reads it or as its text, and nothing more?
-fn is_the_own_id(expr: &Expr) -> bool {
-    let bare = matches!(expr, Expr::OwnId);
-    let as_text = matches!(
-        expr,
-        Expr::Format { template, values }
-            if template.as_str() == "{}" && matches!(values.as_slice(), [Expr::OwnId])
-    );
-    bare || as_text
+/// Is this the move's own id, as the move reads it, and nothing more: no text of it, and no expression around it?
+const fn is_the_own_id(expr: &Expr) -> bool {
+    matches!(expr, Expr::OwnId)
 }
 
 /// A follow-on gives exactly the keys a caller would, so it may leave out an optional one: its target's

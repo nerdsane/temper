@@ -2232,8 +2232,8 @@ pub closed spec fn plan_means<S: ValueSide>(
             Planned::Make { action: named, to, input: given_input, paths: on_paths, if_missing: made_if_missing },
         ) => {
             &&& named == target
-            &&& means::<S>(answers, given, frame, levels) matches Some(text)
-            &&& answers(Asked::MadeId(record, text)) == Some(to)
+            &&& means::<S>(answers, given, frame, levels) matches Some(own)
+            &&& answers(Asked::IdOf(record, own)) == Some(to)
             &&& fields_mean::<S>(answers, input@, frame, levels) == Some(given_input@)
             &&& on_paths == paths
             &&& made_if_missing == if_missing
@@ -3390,10 +3390,11 @@ fn plan<S: ValueSide>(
             paths,
             if_missing,
         } => {
-            let text = evaluate(side, given, frame, depth.child())?;
+            // The maker's own id, typed, as an id of the type it makes: no text is parsed here (decision 191 (p)).
+            let own = evaluate(side, given, frame, depth.child())?;
             Planned::Make {
                 action: target.clone(),
-                to: side.made_id(record, &text)?,
+                to: side.id_of(record, &own)?,
                 input: fields_of(side, input, frame, depth)?,
                 paths: paths.clone(),
                 if_missing: *if_missing,
