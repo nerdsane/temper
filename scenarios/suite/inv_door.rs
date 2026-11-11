@@ -9,7 +9,11 @@
 //!   them;
 //! - the grants of the app's control actor's log. A node decides under the grants it has adopted, which S-POLICY-04 lets
 //!   lag that log, and a commit does not say which it had, so a write holds if the door authorizes it under the grants of
-//!   some prefix of the log as served, from none of it to all of it, and is broken if it authorizes it under none.
+//!   some prefix of the log as served, from none of it to the last before the first control commit made under a key the
+//!   client first asked after the write's request, and is broken if it authorizes it under none. That commit and every
+//!   one after it came after the write was decided, so no grant change the client asked for after the write decides it,
+//!   however late the look that judges it; a change made after it under a key asked before it (an ask that may have run,
+//!   landing late), or by the kernel under no caller's key, can still count, since no observer can place it.
 //!
 //! What it can't judge, it counts rather than passes over: a write of a commit no request of the client's caused (a
 //! timer's fire, a delivery, a message, a module's answer, the kernel's own), or whose request the client's record
@@ -48,7 +52,7 @@ use temper_ir::kinds::principal::Cause;
 use temper_ir::limits::{ALLOWED_CLOCK_SKEW, GRANTS_ASK_AGAIN};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_kernel::commit::{CommitKey, CommitRecord, MoveRequest, asked_first, move_of};
-use temper_kernel::control::{CONTROL_ACTOR, ControlReply, grants_in};
+use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, grants_in};
 use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::policy::{Authority, MakesDoors, PolicyAnswer, PolicyDoor, PolicyRequest};
 use temper_kernel::read::UnderPolicy;
@@ -91,7 +95,10 @@ pub struct Judged {
 /// position a node filled again with another commit is judged again. Each commit judged now is kept there.
 pub fn door_holds<'a>(
     served: Served<'_>,
-    (app_of, sent): (impl Fn(&str) -> Option<Its<'a>>, impl Fn(&str) -> Option<MoveRequest>),
+    (app_of, sent): (
+        impl Fn(&str) -> Option<Its<'a>>,
+        impl Fn(&str) -> Option<(MoveRequest, BTreeSet<String>)>,
+    ),
     judged_at: &mut BTreeMap<u64, CommitRecord>,
 ) -> Result<Judged, String> {
     let RunningScope::Actor(actor) = mint_running(served.actor).map_err(|why| format!("{}: {why:?}", served.actor))?
@@ -111,17 +118,23 @@ pub fn door_holds<'a>(
         if !seen_before
             && let (Some(Cause::Request), CommitKey::Caller(key), Some(its)) =
                 (commit.cause.of_move(), &commit.key, app_of(&commit.bundle))
-            && let Some(request) = sent(key).filter(|request| request.action == commit.action)
+            && let Some((request, asked_after)) = sent(key).filter(|(request, _)| request.action == commit.action)
             && let Some(declared) = its.app.action(&commit.action)
             && let Ok(mut one) = move_of(its.app, &request, declared, Cause::Request, &commit.commit_time)
         {
             // The door is asked of what committed: its principal, as its row has it, beside the request's input.
             one.principal = commit.principal.clone();
-            judge = Some((one, its));
+            // No state at or after a control commit the client asked for after this write decided it.
+            let latest = its
+                .control_log
+                .iter()
+                .position(|control| matches!(&control.key, CommitKey::Caller(key) if asked_after.contains(key)))
+                .unwrap_or(its.control_log.len());
+            judge = Some((one, its, latest));
         }
         for written in &commit.written {
             let place = (written.record.clone(), written.id.clone());
-            let Some((one, its)) = &judge else {
+            let Some((one, its, latest)) = &judge else {
                 if !seen_before {
                     judged.unjudged = judged.unjudged.saturating_add(1);
                 }
@@ -140,7 +153,7 @@ pub fn door_holds<'a>(
                 position: commit.position,
             };
             // The whole log first, which is what a node that has heard it all decides under.
-            let mut prefixes = (0..=its.control_log.len()).rev().map(|end| AdoptedGrants {
+            let mut prefixes = (0..=*latest).rev().map(|end| AdoptedGrants {
                 position: u64::try_from(end).unwrap_or(u64::MAX),
                 grants: grants_in(its.control_log.get(..end).unwrap_or_default()),
             });
@@ -151,7 +164,7 @@ pub fn door_holds<'a>(
             if !holds {
                 return Err(format!(
                     "{} on node {} at position {}: {} by {:?} wrote {} {}, and the real door authorizes that write \
-                     there under none of its control log's {} grant states",
+                     there under none of its control log's {} grant states it may have been decided under",
                     served.actor,
                     served.node,
                     commit.position,
@@ -159,7 +172,7 @@ pub fn door_holds<'a>(
                     commit.principal,
                     written.record.as_str(),
                     written.id.as_str(),
-                    its.control_log.len().saturating_add(1),
+                    latest.saturating_add(1),
                 ));
             }
             judged.writes = judged.writes.saturating_add(1);
@@ -218,10 +231,13 @@ impl DoorHolds {
 
     /// One look: each log each node holds, and each one a look could not read before, read now and judged where it reads.
     fn look(&self, seen: &dyn Sees) -> Result<(), String> {
-        let sent: Vec<MoveRequest> = seen
+        // Each ask the client made, in order, by the key it was sent under, if it commits under one.
+        let keys: Vec<Option<String>> = seen.sent().iter().map(|heard| key_of(&heard.body)).collect();
+        let sent: Vec<(usize, MoveRequest)> = seen
             .sent()
             .iter()
-            .filter_map(|heard| MoveRequest::from_bytes(&heard.body).ok())
+            .enumerate()
+            .filter_map(|(at, heard)| Some((at, MoveRequest::from_bytes(&heard.body).ok()?)))
             .collect();
         let poisoned = || "a check before this one panicked".to_owned();
         let mut judged = self.judged.lock().map_err(|_| poisoned())?;
@@ -269,11 +285,42 @@ impl DoorHolds {
                     control_log: &control_log,
                 })
             };
-            let sent_as = |key: &str| sent.iter().find(|request| request.key == key).cloned();
+            // The request under this key, its last ask, with each key the client first asked after that.
+            let sent_as = |key: &str| {
+                let (at, request) = sent.iter().rev().find(|(_, request)| request.key == key)?;
+                let (before, after) = keys.split_at(at.saturating_add(1).min(keys.len()));
+                let asked_before: BTreeSet<&String> = before.iter().flatten().collect();
+                let asked_after = after
+                    .iter()
+                    .flatten()
+                    .filter(|key| !asked_before.contains(key))
+                    .cloned();
+                Some((request.clone(), asked_after.collect()))
+            };
             let at = judged.entry((node, actor.clone())).or_default();
             door_holds(served, (app_of, sent_as), at)?;
         }
         Ok(())
+    }
+}
+
+/// The key a client's ask was sent under, if it is a move or a control request that commits under one.
+fn key_of(body: &[u8]) -> Option<String> {
+    if let Ok(request) = MoveRequest::from_bytes(body) {
+        return Some(request.key);
+    }
+    match ControlRequest::from_bytes(body).ok()? {
+        ControlRequest::Propose { key, .. }
+        | ControlRequest::Deploy { key, .. }
+        | ControlRequest::RecordOwner { key, .. }
+        | ControlRequest::Give { key, .. }
+        | ControlRequest::Take { key, .. } => Some(key),
+        ControlRequest::EndAdmission { .. }
+        | ControlRequest::AdmissionOf { .. }
+        | ControlRequest::AnswerOf { .. }
+        | ControlRequest::Pointer
+        | ControlRequest::Grants
+        | ControlRequest::AskDecision { .. } => None,
     }
 }
 
