@@ -75,9 +75,10 @@ pub trait ShellsNode {
     fn say(&self, said: &str);
     /// How a move of this actor ended, for whoever runs the node.
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>);
-    /// What each node of the cluster says of itself now, as this node can learn it (S-CLUSTER-07), or nothing if this
-    /// node can't say what it is, such as which kernel commit it runs: a status is never told a node it doesn't know.
-    fn reports(&self) -> Option<Vec<NodeReport>>;
+    /// What each node of the cluster says of itself now of these apps, by what each of their actors' names starts
+    /// with, as this node can learn it (S-CLUSTER-07), or nothing if this node can't say what it is, such as which
+    /// kernel commit it runs: a status is never told a node it doesn't know.
+    fn reports(&self, apps: &[String]) -> Option<Vec<NodeReport>>;
     /// Holds a wait until this node hears something `moved` says may have moved what it reads, or until the longest it
     /// holds one, after which the wait reads again and, if nothing has moved, waits again.
     fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool);
@@ -90,7 +91,7 @@ pub fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> ApiAns
         match turn {
             Turn::Done(answer) => return answer,
             Turn::Ask(asking) if asking.of_the_node() == Some(NodeAsk::Reports) => {
-                turn = match node.reports() {
+                turn = match node.reports(&asking.status_apps()) {
                     Some(reports) => api.reported(asking, &reports, node.now_ms()),
                     None => Turn::Done(unavailable()),
                 };

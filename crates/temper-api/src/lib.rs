@@ -195,6 +195,16 @@ impl Asking {
         }
     }
 
+    /// The apps a status asks the node's reports of, by what each of their actors' names starts with, for an ask of
+    /// [`NodeAsk::Reports`]: the node says nothing of any other.
+    pub fn status_apps(&self) -> Vec<String> {
+        if let At::Status(StatusAt::Reports(reading)) = self.at.as_ref() {
+            reading.app_prefixes()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Whether what a node heard can have moved what this wait reads, for an ask of [`NodeAsk::Change`].
     pub fn moved_by(&self, heard: &NodeHeard<'_>) -> bool {
         if let At::Status(StatusAt::Change(waiting)) = self.at.as_ref() {

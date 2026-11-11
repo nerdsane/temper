@@ -15,7 +15,7 @@
 //! and `temper-serve --built-from` says only that.
 
 use core::sync::atomic::{AtomicU64, Ordering};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -49,11 +49,11 @@ use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine};
-use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle, mint_running};
+use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle, Scoped, ScopedMap, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport, StoreSaid};
-use temper_kernel::status::{AppServed, Durability, KernelCommit, NodeReport};
+use temper_kernel::status::{AppServed, Durability, KernelCommit, NodeReport, Placed};
 use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
     Asked, Confirmed, FailedAs, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, StartHeard, file_under,
@@ -472,19 +472,17 @@ impl StatusMoved {
     }
 }
 
-/// What this node has heard lately that may move a status, each with its place in the order it was heard, for each
-/// held wait to read what came after it began.
+/// The latest thing this node heard that may move a status, and how many it has heard: a held wait that finds exactly
+/// one more than when it last looked reads that one, and one that finds more may have missed what moves it, so it reads
+/// the status again. It keeps no list of what it heard, and so no tenant's next to another's.
 #[derive(Default)]
 struct StatusHeard {
-    next: u64,
-    lately: VecDeque<(u64, StatusMoved)>,
+    heard: u64,
+    latest: Option<StatusMoved>,
 }
 
-/// How many of the latest things heard a wait can still read: one that falls behind by more reads the status again.
-const HEARD_KEPT: usize = 1_024;
-
-/// Where this node's starts, commits and adoptions are told, and where a held status wait sleeps until one may have
-/// moved what it reads (S-WORK-04): nothing wakes it while nothing does.
+/// Where this node's starts, unloads, commits and adoptions are told, and where a held status wait sleeps until one may
+/// have moved what it reads (S-WORK-04): nothing wakes it while nothing does.
 #[derive(Default)]
 struct StatusHearing {
     heard: Mutex<StatusHeard>,
@@ -498,37 +496,29 @@ impl StatusHearing {
 
     fn tell(&self, moved: StatusMoved) {
         let mut heard = self.held();
-        let at = heard.next;
-        heard.next = at.saturating_add(1);
-        heard.lately.push_back((at, moved));
-        if heard.lately.len() > HEARD_KEPT {
-            heard.lately.pop_front();
-        }
+        heard.heard = heard.heard.saturating_add(1);
+        heard.latest = Some(moved);
         drop(heard);
         self.moved.notify_all();
     }
 
-    /// Holds until something heard from now on may have moved this wait, or until the longest a wait is held. A wait
-    /// that fell behind what is kept reads again, since what it missed may have moved it.
+    /// Holds until something heard from now on may have moved this wait, or until the longest a wait is held.
     fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) {
         let Milliseconds(longest) = STATUS_WAIT_HELD.value();
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
         let until = now_ms().saturating_add(longest);
         let mut heard = self.held();
-        let mut from = heard.next;
+        let mut looked = heard.heard;
         loop {
-            let kept_from = heard.lately.front().map_or(heard.next, |(at, _)| *at);
-            if from < kept_from {
+            if heard.heard > looked.saturating_add(1) {
                 return;
             }
-            if heard
-                .lately
-                .iter()
-                .any(|(at, one)| *at >= from && moved(&one.as_heard()))
-            {
-                return;
+            if heard.heard > looked {
+                if heard.latest.as_ref().is_some_and(|one| moved(&one.as_heard())) {
+                    return;
+                }
+                looked = heard.heard;
             }
-            from = heard.next;
             let left = until.saturating_sub(now_ms());
             if left == 0 {
                 return;
@@ -542,12 +532,21 @@ impl StatusHearing {
     }
 }
 
-/// What the kernel hears of a failure the runtime's node part names the kind of.
-const fn said_by(kind: FailedAs) -> StoreSaid {
-    match kind {
-        FailedAs::FileUnreadable => StoreSaid::FileUnreadable,
-        FailedAs::DiskRefused => StoreSaid::DiskRefused,
-        FailedAs::Other => StoreSaid::Other,
+/// How each start of one app's actors ended on this node, kept under the app's own scope (S-TENANT-01).
+struct AppStarts(NodeStarts);
+
+impl Scoped for AppStarts {
+    type Scope = AppScope;
+}
+
+/// How each start here ended, by app.
+type StartsByApp = Arc<Mutex<ScopedMap<AppStarts>>>;
+
+/// The app an actor's runtime name is of, if it is an app's.
+fn app_of(actor: &str) -> Option<ScopeHandle<AppScope>> {
+    match mint_running(actor) {
+        Ok(RunningScope::Actor(handle)) => Some(handle.app()),
+        _ => None,
     }
 }
 
@@ -557,7 +556,7 @@ struct Shell {
     node: Node<Hosted<PlatformMachine>>,
     /// What it says of itself in a status: its kernel's commit, what its starts have said, and what it has heard.
     kernel_commit: Option<KernelCommit>,
-    starts: Arc<Mutex<NodeStarts>>,
+    starts: StartsByApp,
     status: Arc<StatusHearing>,
     apps: Vec<NamedApp>,
     /// Where admission keeps each app's store, by the app's key prefix.
@@ -727,21 +726,35 @@ impl ShellsNode for Shell {
     fn say(&self, said: &str) {
         say(&format!("serve: {said}"));
     }
-    fn reports(&self) -> Option<Vec<NodeReport>> {
+    fn reports(&self, apps: &[String]) -> Option<Vec<NodeReport>> {
         let commit = self.kernel_commit.clone()?;
         // The runtime gives a node's program no earliest timer of an actor, so none is said (docs/NOT-WIRED.md).
         // A node whose runtime did not say how it holds its actors can't say what it serves them under either.
-        let placed = self
+        let placed: Vec<Placed> = self
             .node
             .actors_held()?
             .into_iter()
             .map(|held| placed(held.actor, held.epoch, (held.serving, held.in_its_hook), None))
             .collect();
-        let actors = self
-            .starts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .actor_reports(placed);
+        // Each app's actors by what its own starts say, each app read by its own scope.
+        let starts = self.starts.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut actors = Vec::new();
+        for prefix in apps {
+            let Some(app) = app_of(&format!("{prefix}{CONTROL_ACTOR}")) else {
+                continue;
+            };
+            let of_this_app: Vec<Placed> = placed
+                .iter()
+                .filter(|one: &&Placed| one.actor.starts_with(prefix.as_str()))
+                .cloned()
+                .collect();
+            let reported = match starts.get(&app) {
+                Some(AppStarts(app_starts)) => app_starts.actor_reports(of_this_app),
+                None => NodeStarts::booted_on(&OperatorConfig::default()).actor_reports(of_this_app),
+            };
+            actors.extend(reported);
+        }
+        drop(starts);
         // One node knows only itself: the node transport carries no status between nodes yet (docs/NOT-WIRED.md).
         Some(vec![NodeReport {
             node: self.node_number,
@@ -1019,26 +1032,36 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         api.find_others_in(Box::new(AdmissionStores(stores.clone())));
     }
     // How each start here ends and each unload, for a status (S-CLUSTER-07): told from the node's first start on.
-    let starts = Arc::new(Mutex::new(NodeStarts::booted_on(&OperatorConfig::default())));
+    let starts: StartsByApp = Arc::new(Mutex::new(ScopedMap::new()));
     let status = Arc::new(StatusHearing::default());
     let (heard_starts, told) = (starts.clone(), status.clone());
     let hear = move |heard: StartHeard| {
-        let mut starts = heard_starts.lock().unwrap_or_else(PoisonError::into_inner);
-        let actor = match heard {
-            StartHeard::Ended { actor, epoch, ended } => {
-                let ended = ended
-                    .as_deref()
-                    .map_err(|failure| (said_by(failure.kind), failure.said.as_str()));
-                start_ended(&mut starts, (&actor, epoch), ended);
-                actor
-            }
-            StartHeard::StoreFailed { actor, epoch, reason } => {
-                starts.store_failed(&actor, epoch, said_by(reason.kind));
-                actor
-            }
-            StartHeard::Unloaded { actor, .. } => actor,
+        let actor = match &heard {
+            StartHeard::Ended { actor, .. }
+            | StartHeard::StoreFailed { actor, .. }
+            | StartHeard::Unloaded { actor, .. } => actor.clone(),
         };
-        drop(starts);
+        // A platform log's start is no app's, and a status names apps alone.
+        if let Some(app) = app_of(&actor) {
+            let mut by_app = heard_starts.lock().unwrap_or_else(PoisonError::into_inner);
+            if by_app.get(&app).is_none() {
+                by_app.insert(&app, AppStarts(NodeStarts::booted_on(&OperatorConfig::default())));
+            }
+            if let Some(AppStarts(starts)) = by_app.get_mut(&app) {
+                match heard {
+                    StartHeard::Ended { epoch, ended, .. } => {
+                        let ended = ended
+                            .as_deref()
+                            .map_err(|failure| (said_by(failure.kind), failure.said.as_str()));
+                        start_ended(starts, (&actor, epoch), ended);
+                    }
+                    StartHeard::StoreFailed { epoch, reason, .. } => {
+                        starts.store_failed(&actor, epoch, said_by(reason.kind));
+                    }
+                    StartHeard::Unloaded { .. } => {}
+                }
+            }
+        }
         told.tell(StatusMoved::Start(actor));
     };
     let node = Node::start_hearing(

@@ -89,6 +89,13 @@ pub struct Reading {
     logs: Vec<String>,
 }
 
+impl Reading {
+    /// What each app it read starts the names of its actors with.
+    pub(crate) fn app_prefixes(&self) -> Vec<String> {
+        self.apps.iter().map(|app| app.actors.clone()).collect()
+    }
+}
+
 /// A tenant whose log has been asked, with how far the status has read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TenantAsked {
