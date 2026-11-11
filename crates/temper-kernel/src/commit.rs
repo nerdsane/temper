@@ -2617,7 +2617,7 @@ impl MoveMachine {
         stray.map(|one| one.record.clone())
     }
 
-    /// The same of a move, whose record's actor has its id's name or the one the door gives it.
+    /// The same of a move, whose record's actor has the name the door gives it (DST findings 171).
     fn move_is_for_me(&self, request: &MoveRequest, what: &str) -> Result<(), MachineError> {
         let (Some(me), Some(declared)) = (&self.own_name, self.table.app().action(&request.action)) else {
             return Ok(());

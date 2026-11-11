@@ -742,6 +742,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `ClaimedMove::not_heard` in `crates/temper-kernel/src/claims.rs`.
 - **Fixed:** on the branch `work/claims-rework` (3c14f86af), held for Sesh. There, a task whose ask comes to nothing asks it again until the task's deadline (`not_heard(now_ms)`, `CLAIM_ASK_AGAIN`). The same restoration, applied on that branch's text of the scenario (scratch 4a5951fee, never pushed), passes seed 8 twice and seeds 0 to 19. On 065bd1af4, the main that branch merged, seed 8 fails with these words (above), so the fix is that branch's own commits (ws-5, about 1:43 and 1:59 am, 11 November). Whichever of `work/claims-rework` and `work/dstp-d-land-comb` lands second moves the known-failing variant into its folder's list.
 
+## 171. A move made a child under an id that spells its own actor's name, in its own actor, where the door never looks
+
+- **Scenario:** `a_spawn_makes_only_its_own_records_child` seeds 0 to 3 at 017c58569 (finding 155's fix with this case added), each "transition N: ...-Order-o1, add_line at position 1: it wrote Order-Order-o1, which is another actor's". Its lines are in real-app-inputs' `RED.md`.
+- **Found at:** 017c58569, finding 155's branch with the red case. On main without 155's check, any child under another record's id is written (finding 155).
+- **Found by:** (e) reading: the authorized-door reviewer's note that the kernel's `is_actor_of` still took a bare-id actor name, read by stream F for where a real request reaches it; the scenario was written after, red at once.
+- **Wrong:** a record is committed in the actor its id names (S-COMMIT-04), and since finding 129 every send and the door name an app record's actor `<Set>-<id>` (decision 135). `is_actor_of` (`crates/temper-kernel/src/claims.rs`) also took an actor's bare name as its own when it equalled a record's root id. So Order('o1')'s actor, `Order-o1`, took Line('Order-o1.l1'), whose root is Order('Order-o1'), as its own: finding 155's check let the line be committed there, while the door reads that line from `Order-Order-o1`, where it is absent. Any id that spells another actor's door name did the same, through a move's spawn or a request's own record.
+- **Where:** our code: `is_actor_of` in `crates/temper-kernel/src/claims.rs`, which `held_by_another`, `may_hold` and `move_is_for_me` in `crates/temper-kernel/src/commit.rs` call.
+- **Fixed:** this push. An app record's actor is the one the door names, and no other: `is_actor_of` takes only that name. The actors production names bare (an app's control actor, its registry actors, the platform logs) hold no app record and never ask it. Worlds that call an app record's actor by its bare id now hear its moves refused as reaching another actor, which is what a real node would do; each such world is recorded in its folder's `RED.md` by cause, for B and D to move to `name_at_the_door` (inventory D-40).
+
 # Part 2: bugs in the DST harness itself
 
 ## 103. A scenario of the API's routes fills no `{handle}`, so it has failed since the vault's route was listed
