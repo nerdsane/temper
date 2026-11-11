@@ -74,14 +74,17 @@ PLANTS = [
         DOOR,
     ),
     # The door gave an agent no owner's move; here it holds its person's grants, looked up by the grant row, which erasure keeps.
+    # Since decision 164 (d) the door gives the agent its live owner's moves (`Who::holds_the_grants_of`), so the same defect is
+    # anchored on that line: the agent also acts while its owner's row stands erased.
     Plant(
         "an-agent-for-an-erased-owner-keeps-the-owners-powers",
         "check",
-        [(M, "        let by_owner = |who: Who| who.is_a_person() && owner_powers(who);",
+        [(M, "        let by_owner = |who: Who| who.holds_the_grants_of().is_some_and(owner_powers);",
           """        // An agent holds the grants of the person it acts for, looked up under the acting_for id: the grant row, which an
         // erasure keeps under a pseudonym.
         let by_owner = |who: Who| {
-            (who.is_a_person() && owner_powers(who)) || (who == Who::AgentForFirstOwner && held.owners.contains(&Who::FirstOwner))
+            who.holds_the_grants_of().is_some_and(owner_powers)
+                || (who == Who::AgentForFirstOwner && held.owners.contains(&Who::FirstOwner))
         };""")],
         "S-POLICY-09 (once the last owner is erased no owner-only step is taken until the platform records one), decision 134: an "
         "agent acting for a person gets their grants by a lookup erasure leaves working, so it acts as the erased owner",

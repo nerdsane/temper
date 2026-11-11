@@ -122,6 +122,35 @@ pub enum FollowOn {
     },
     /// The only way an action gives or takes a grant (S-POLICY-03).
     Grant(Box<GrantChange>),
+    /// A record of another type made by a message to the actor its type and the id the sender gives name, which runs
+    /// that type's initial action there. Made only if missing, a record that is there is left as it is, and the sender
+    /// goes on by its applied path (S-COMMIT-04, S-WORK-05, decision 146).
+    Make {
+        /// The root record type it makes.
+        record: Name,
+        /// The new record's id, as the text the sender gives.
+        id: Expr,
+        /// That type's initial action, with its input.
+        action: Name,
+        input: SortedMap<Name, Expr>,
+        paths: OutcomePaths,
+        if_missing: bool,
+    },
+    /// The follow-on after this one happens only when the move leaves its own record in one of these statuses, which
+    /// the step works out from what the move leaves (S-WORK-01, S-IR-04, decision 146). It holds no condition, only
+    /// the statuses, and is itself nothing to carry out, so whatever reads what an action may leave reads the next
+    /// follow-on as one it may.
+    WhenLeft {
+        statuses: Vec<Name>,
+    },
+    /// The follow-on after this one happens only when this expression, read on the records before the move as that
+    /// follow-on's own are, holds this variant: a message to the record an optional id names, sent only while it
+    /// names one (S-WORK-01, S-IR-04, decision 146). Like `WhenLeft` it is itself nothing to carry out, so whatever
+    /// reads what an action may leave reads the next follow-on as one it may.
+    WhenHolds {
+        of: Expr,
+        variant: Name,
+    },
 }
 
 /*~ } ~*/

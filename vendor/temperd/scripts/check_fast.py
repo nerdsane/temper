@@ -36,7 +36,7 @@ import gate_cache
 
 ROOT = Path(__file__).resolve().parents[1]
 CRATES = """-p temperd-probe -p temperd-ownership -p temperd-storage -p temperd-simdisk -p temperd-timers -p temperd-execution
--p temperd-dst -p temperd-s3 -p temperd-loopback -p temperd-runtime -p temperd-messaging""".split()
+-p temperd-dst -p temperd-s3 -p temperd-postgres -p temperd-loopback -p temperd-runtime -p temperd-messaging""".split()
 # The linter sees these without their test targets, which use real threads, clocks and a HashMap on purpose.
 ACTOR_CRATES = "-p temperd -p temperd-testing -p temperd-macros".split()
 # temperd-macros has no tests to build, so these are what run_tests.py builds.
@@ -48,8 +48,9 @@ echo forms=$forms; [ "$forms" = 15 ]"""
 LINTS = (f"{' '.join(['cargo', 'determinism', 'check', *CRATES, '--all-targets'])} && "
          f"{' '.join(['cargo', 'determinism', 'check', *ACTOR_CRATES])} && cargo determinism check && {FORMS}")
 BUILD_TIMED = """cargo test -p temperd-runtime --test real_threads --test messaging --test tonic_behaviour --test node_start --test node_listing --profile timed --locked --no-run &&
-cargo test -p temperd --test transfer --test design_example --profile timed --locked --no-run &&
-cargo test -p temperd-testing --test outside --profile timed --locked --no-run"""
+cargo test -p temperd --test transfer --test design_example --test memory_store --profile timed --locked --no-run &&
+cargo test -p temperd-testing --test outside --profile timed --locked --no-run &&
+cargo test -p temperd-postgres --test statements --test faults --profile timed --locked --no-run"""
 PHASES = [
     [("fmt", FMT), ("opt_outs", ["bash", "scripts/check_opt_outs.sh"]),
      # Each has its own build folder, because cargo lets one build at a time use a folder.
