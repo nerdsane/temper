@@ -46,6 +46,7 @@ use temper_host::node_task;
 use temper_host::pointers::{
     Asked, BoardApp, NodeFacts, NodeWork, OpenWork, Pointers, Standing, barrier_key, waiting_key,
 };
+use temper_host::start::{AtTheLog, StartWork, Starting};
 use temper_host::store_said;
 use temper_host::{FollowsGrants, Given};
 use temper_ir::kinds::door::Door;
@@ -1057,7 +1058,7 @@ impl NodeView<'_> {
 pub struct World<'a> {
     cluster: &'a dyn Peek,
     nodes: &'a [u64],
-    starts: &'a BTreeMap<u64, NodeStarts>,
+    starts: &'a BTreeMap<u64, Starting>,
     fired: &'a BTreeMap<FaultKind, u64>,
     fired_in_recovery: u64,
     disks_damaged: &'a BTreeSet<u64>,
@@ -1082,7 +1083,7 @@ impl World<'_> {
             .map(|id| NodeView {
                 cluster: self.cluster,
                 id,
-                starts: self.starts.get(&id),
+                starts: self.starts.get(&id).map(Starting::starts),
             })
             .collect()
     }
@@ -1447,8 +1448,14 @@ pub struct Sim<M: MakesMachine> {
     grant_replies: Vec<(u64, String, Option<Vec<u8>>)>,
     /// What each node runs of each app's modules, as a verdict named them.
     modules: Arc<node_work::HeldModules>,
-    /// What each life of each node keeps of its starts. A boot starts its node's over.
-    starts: BTreeMap<u64, NodeStarts>,
+    /// What each life of each node keeps of its starts, and its first start as a node's program runs it
+    /// (`temper_host::start`). A boot starts its node's over.
+    starts: BTreeMap<u64, Starting>,
+    /// Each node's start's listing of the cluster's log's files out now, by its id at the bucket: the node, its life, and
+    /// when on its clock the ask it was made for was to go.
+    start_listings: BTreeMap<IoId, (u64, u64, u64)>,
+    /// Each node whose start waits, until this time on its monotonic clock.
+    start_waits: BTreeMap<u64, u64>,
     /// The asks of the cluster's log out now, by call: the node, and its life, each was made on.
     start_calls: BTreeMap<u64, (u64, u64)>,
     /// What came of those asks, for that life's next turn.
@@ -1558,6 +1565,8 @@ impl<M: MakesMachine> Sim<M> {
             woke_late: BTreeMap::new(),
             news: vec![],
             starts: BTreeMap::new(),
+            start_listings: BTreeMap::new(),
+            start_waits: BTreeMap::new(),
             start_calls: BTreeMap::new(),
             start_replies: vec![],
             in_start_turn: false,
@@ -3091,7 +3100,9 @@ impl<M: MakesMachine> Sim<M> {
                 self.woke_late.insert(*n, self.transitions + late);
             }
             Step::Boot(n) => {
-                self.starts.insert(*n, NodeStarts::booted_on(&self.options.operator));
+                self.starts.insert(*n, Starting::booted_on(&self.options.operator));
+                self.start_listings.retain(|_, (on, ..)| on != n);
+                self.start_waits.remove(n);
                 self.start_calls.retain(|_, (on, _)| on != n);
                 self.start_replies.retain(|(on, _)| on != n);
                 self.a_life_follows_its_grants(*n);
@@ -3361,7 +3372,10 @@ impl<M: MakesMachine> Sim<M> {
         if self.crosses(&step) {
             return Err(self.failure(format!("{step:?} crossed a partition")));
         }
-        if let Step::Drop(IoId::Door(_)) | Step::Lose(IoId::Door(_)) = &step {
+        // A caller's door's asks, and not a start's listing of the cluster's log, which is its node's own.
+        if let Step::Drop(id @ IoId::Door(_)) | Step::Lose(id @ IoId::Door(_)) = &step
+            && !self.start_listings.contains_key(id)
+        {
             self.door_asks_lost += 1;
         }
         self.watch_before(&step).map_err(|message| self.failure(message))?;
@@ -3427,7 +3441,9 @@ impl<M: MakesMachine> Sim<M> {
         self.watch_install_ended(still_going);
         self.start_turns(scenario)
     }
-    /// Each node's turn at what its boot asks of the cluster's log (S-CLUSTER-02), by the same steps as a caller's.
+    /// Each node's turn at what its boot asks of the cluster's log (S-CLUSTER-02), as a node's program runs it
+    /// (`temper_host::start`): the log's files listed, an ask told on a log with none or sent to it, and a wait once
+    /// nothing is left to ask, by the same steps as a door's listing and a node's ask.
     fn start_turns(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         if self.in_start_turn {
             return Ok(());
@@ -3440,23 +3456,72 @@ impl<M: MakesMachine> Sim<M> {
     fn a_start_turn_on_each_node(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         for (node, reply) in std::mem::take(&mut self.start_replies) {
             let now_ms = self.wall_on(node);
-            if let Some(starts) = self.starts.get_mut(&node) {
-                starts.heard(reply.as_deref(), now_ms);
+            if let Some(starting) = self.starts.get_mut(&node) {
+                starting.heard(reply.as_deref(), now_ms);
             }
         }
+        self.start_listings_ended(scenario)?;
         for node in self.admitting() {
-            let now_ms = self.wall_on(node);
-            let ask = self.starts.get_mut(&node).and_then(|starts| starts.next_ask(now_ms));
-            let Some(body) = ask else {
+            let (wall_ms, mono_ms) = (self.wall_on(node), self.cluster.mono_ms(node));
+            if self.start_waits.get(&node).is_some_and(|until| mono_ms < *until) {
                 continue;
-            };
-            self.next_call += 1;
-            self.start_calls
-                .insert(self.next_call, (node, self.cluster.boots(node)));
-            let step = self.node_ask(node, self.next_call, (CLUSTER_LOG.to_owned(), body));
-            self.take(step, scenario)?;
+            }
+            self.start_waits.remove(&node);
+            match self.starts.get_mut(&node).and_then(|starting| starting.next(wall_ms)) {
+                None | Some(StartWork::Done) => {}
+                Some(StartWork::Wait(ms)) => {
+                    self.start_waits.insert(node, mono_ms.saturating_add(ms));
+                }
+                Some(StartWork::List) => {
+                    let Some(process) = self.cluster.engine(node).map(|engine| engine.node().process()) else {
+                        continue;
+                    };
+                    self.door_asks += 1;
+                    let sequence = self.door_asks;
+                    let id = IoId::Door(RequestId { process, sequence });
+                    self.start_listings
+                        .insert(id, (node, self.cluster.boots(node), wall_ms));
+                    let actor = CLUSTER_LOG.to_owned();
+                    self.take(Step::ListFiles { node, sequence, actor }, scenario)?;
+                }
+            }
         }
         self.a_grants_turn_on_each_node(scenario)
+    }
+    /// Each start's listing that has ended: what the ask it was made for comes to at the log's door, told there or sent to
+    /// the log. A listing whose node's life has ended went with it.
+    fn start_listings_ended(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        let out: Vec<(IoId, (u64, u64, u64))> = self.start_listings.iter().map(|(id, on)| (*id, *on)).collect();
+        for (id, (node, life, asked_at_ms)) in out {
+            if !self.cluster.booted(node) || self.cluster.boots(node) != life {
+                self.start_listings.remove(&id);
+                continue;
+            }
+            let Some(has_files) = self.cluster.listing_ended(id) else {
+                continue;
+            };
+            self.start_listings.remove(&id);
+            let at_the_log = self
+                .starts
+                .get(&node)
+                .and_then(|starting| starting.listed(has_files, asked_at_ms));
+            let reply = match at_the_log {
+                Some(AtTheLog::Ask(body)) => {
+                    self.next_call += 1;
+                    self.start_calls.insert(self.next_call, (node, life));
+                    let step = self.node_ask(node, self.next_call, (CLUSTER_LOG.to_owned(), body));
+                    self.take(step, scenario)?;
+                    continue;
+                }
+                Some(AtTheLog::Told(reply)) => Some(reply),
+                Some(AtTheLog::ListingFailed | AtTheLog::Unreadable(_)) | None => None,
+            };
+            let now_ms = self.wall_on(node);
+            if let Some(starting) = self.starts.get_mut(&node) {
+                starting.heard(reply.as_deref(), now_ms);
+            }
+        }
+        Ok(())
     }
     /// A node is about to boot. What this life holds of each app whose policy reads a grant is its own, starts empty, and
     /// fills as it follows that app's control actor. With no such app, a life starts as every other does.
@@ -3790,7 +3855,7 @@ impl<M: MakesMachine> Sim<M> {
                 })
             }
             Output::Engine(EngineOutput::StartEnded { activation, ended }) => {
-                if let Some(starts) = self.starts.get_mut(&node) {
+                if let Some(starts) = self.starts.get_mut(&node).map(Starting::starts_mut) {
                     match &ended {
                         Ok(said) => starts.hook_said(&activation.actor, activation.epoch, said),
                         Err(error) => match store_said(Some(error.kind)) {
@@ -3807,7 +3872,7 @@ impl<M: MakesMachine> Sim<M> {
                 })
             }
             Output::Engine(EngineOutput::Notice(Notice::Failed { activation, reason })) => {
-                if let Some(starts) = self.starts.get_mut(&node) {
+                if let Some(starts) = self.starts.get_mut(&node).map(Starting::starts_mut) {
                     starts.store_failed(&activation.actor, activation.epoch, store_said(Some(reason.kind)));
                 }
                 Some(Event::StoreFailed {

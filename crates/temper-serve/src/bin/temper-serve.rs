@@ -25,6 +25,7 @@ use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::pointers::{Asked as AskedOfActor, NodeFacts, NodeWork, OpenWork, Pointers, Standing};
+use temper_host::start::{AtTheLog, StartWork, Starting};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
 use temper_io::listen::{Reading, take_requests};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
@@ -32,7 +33,7 @@ use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::{Hash, bundle_hash, bytes_of_hex, sha256};
 use temper_ir::kinds::App;
-use temper_ir::limits::{BOOT_ASK_AGAIN, Count, DepthLeft, POINTER_TURN_EVERY, RECURSION, WAKE_SCAN_EVERY};
+use temper_ir::limits::{Count, DepthLeft, POINTER_TURN_EVERY, RECURSION, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load, verdicts_among};
@@ -43,13 +44,12 @@ use temper_kernel::keys::{KeyTable, RootKey};
 use temper_kernel::outcome::{CallEnded, ReadRequest};
 use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{
-    CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, a_start_told_on_nothing,
-    changes_in_commit, commit_ask,
+    CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, changes_in_commit, commit_ask,
 };
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::{HeldBundle, NodeBundles};
-use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport};
+use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartReport};
 use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
     Asked, Confirmed, Latest, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, file_under, run_here,
@@ -578,30 +578,6 @@ impl Shell {
 
     /// One ask of an actor, through this node's door: on an actor with no files, what leaves nothing gets its answer
     /// with no claim, and a listing that failed is no answer, so nothing is said to be absent (S-CLUSTER-02).
-    /// One ask of a start, of the cluster's log. On a log with no files, its read is told what it finds with no claim,
-    /// as a caller's is at the door, and nothing of the log's moves is on its way (S-CLUSTER-02). Its record writes, so
-    /// it goes to the log, as the door would send it, and so does an ask of a log with files. A listing that failed is
-    /// no answer.
-    fn ask_at_start(&self, body: &[u8], now_ms: u64) -> Option<Vec<u8>> {
-        match self.node.has_files(CLUSTER_LOG) {
-            None => {
-                say(&format!("serve: a listing of {CLUSTER_LOG} failed"));
-                None
-            }
-            Some(true) => reply_of(self.node.ask(CLUSTER_LOG, body)),
-            Some(false) => match a_start_told_on_nothing(mint_running(CLUSTER_LOG), body, now_ms) {
-                Ok(Some(reply)) => Some(reply),
-                Ok(None) => reply_of(self.node.ask(CLUSTER_LOG, body)),
-                Err(why) => {
-                    say(&format!(
-                        "serve: the cluster's log could not read what a start asked: {why:?}"
-                    ));
-                    None
-                }
-            },
-        }
-    }
-
     fn ask(&self, actor: &str, body: &[u8]) -> Asked {
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
         let listed = self.node.has_files(actor);
@@ -873,25 +849,36 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>) -> Result<(), WillNot
 }
 
 /// A cluster's first start: what the node asks its log when it boots, which records the issuer the operator named if
-/// none is recorded (S-CLUSTER-02).
+/// none is recorded (S-CLUSTER-02), each ask through the log's door, as `temper_host::start` says.
 fn first_start(shell: &Shell, config: &OperatorConfig) {
-    let mut starts = NodeStarts::booted_on(config);
-    // Nothing to ask now may be an ask's wait to go again, and nothing to ask past that wait is the end of it.
-    let mut waited = false;
+    let mut starting = Starting::booted_on(config);
+    let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
     loop {
-        let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
-        if let Some(ask) = starts.next_ask(now_ms) {
-            waited = false;
-            let reply = shell.ask_at_start(&ask, now_ms);
-            starts.heard(reply.as_deref(), Node::<Hosted<PlatformMachine>>::now_ms());
-        } else if waited {
-            break;
-        } else {
-            waited = true;
-            Node::<Hosted<PlatformMachine>>::wait_ms(BOOT_ASK_AGAIN.value().0);
+        let at_ms = now_ms();
+        match starting.next(at_ms) {
+            None | Some(StartWork::Done) => break,
+            Some(StartWork::Wait(ms)) => Node::<Hosted<PlatformMachine>>::wait_ms(ms),
+            Some(StartWork::List) => {
+                let reply = match starting.listed(shell.node.has_files(CLUSTER_LOG), at_ms) {
+                    Some(AtTheLog::Ask(ask)) => reply_of(shell.node.ask(CLUSTER_LOG, &ask)),
+                    Some(AtTheLog::Told(reply)) => Some(reply),
+                    Some(AtTheLog::ListingFailed) => {
+                        say(&format!("serve: a listing of {CLUSTER_LOG} failed"));
+                        None
+                    }
+                    Some(AtTheLog::Unreadable(why)) => {
+                        say(&format!(
+                            "serve: the cluster's log could not read what a start asked: {why:?}"
+                        ));
+                        None
+                    }
+                    None => None,
+                };
+                starting.heard(reply.as_deref(), now_ms());
+            }
         }
     }
-    for report in starts.reports() {
+    for report in starting.starts().reports() {
         match report {
             StartReport::PlatformIssuerDiffers { stored, configured } => say(&format!(
                 "serve: the log's platform issuer is {}, and it stands over the configured {}",
