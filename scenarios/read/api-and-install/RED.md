@@ -47,10 +47,11 @@ On the one client with faults drawn in every wait (`work/dstp-B3-api-and-install
 matched by a request's bytes alone, removed; the API's turns, the first start and `copies_of_log`'s read of a log ask
 through the node's door by crates/temper-scenarios/src/client.rs), seeds 0-19 once (run ai-36745d7df, ws-4, 06:14-06:18
 UTC, 11 Nov): 228 of 240 red, every one a request of the script's own setup or body under the seed's faults (row B3-9
-of run/unit-notes/dst-pathologies.md): a request answered 503 "unavailable" (198; 4 of them "failed":"store") or
+of run/unit-notes/dst-pathologies.md): a request answered 503 "unavailable" (202, 4 of them "failed":"store") or
 "unknown" (1, a_first_move_on_anothers_app_records_the_mover seed 3) where a tenant, a binding, an app, a deploy, a
-proposal, a parcel, a list, a check, a grant or a refusal was asked, the cluster's first start unanswered (24), or
-authorize's answer "unknown" (seed 7). The world runs three nodes under `Options::default()`'s faults, which every wait
+proposal, a parcel, a list, a read that selects, `$metadata`, a move, a check, an authorize, a grant or a refusal was
+asked, the cluster's first start unanswered (24), or authorize's answer "unknown" (seed 7). a_first_move's seeds 3 and
+10 were asked by that script's own asker, which draws no fault (row B3-5). The world runs three nodes under `Options::default()`'s faults, which every wait
 now meets. Stream F traced a red of this kind (typed-status's seed 5, F-10): a full disk, then a partition from the
 bucket that nothing could answer through; not production's. At 40d89e771, where what `under_faults` leaves is asked
 out of the workload's reach (run ai-40d89e771, ws-4, 06:42-06:45 UTC), the same 228 seeds fail with the same traces. No line is each_log_names_its_head_on_a_receipt's
