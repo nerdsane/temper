@@ -150,3 +150,15 @@ DST-FINDINGS 129's fix (on main at 20e3ffcc7) sends every message to the actor t
 scenario=a_commit_writes_what_the_door_let_through_there seed=0 commit=20e3ffcc7dccc84f5ca85b4675efee2c0ee8fa64 assertion=transition 431: OrderTold on order-told came due, and no view of its log holds its refusal
 scenario=a_commit_writes_what_the_door_let_through_there seed=1 commit=20e3ffcc7dccc84f5ca85b4675efee2c0ee8fa64 assertion=transition 423: OrderTold on order-told came due, and no view of its log holds its refusal
 scenario=a_commit_writes_what_the_door_let_through_there seed=2 commit=20e3ffcc7dccc84f5ca85b4675efee2c0ee8fa64 assertion=transition 409: OrderTold on order-told came due, and no view of its log holds its refusal
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `a_fire_no_statement_permits_changes_nothing` seeds 0: "note-fired's reminder came due, and no view of its log holds". Cause: a timer promise under faults in waits (F: reproduce and triage).
+- `a_new_version_replaces_the_policy_whole` seeds 0,1: "t0000000000000000000000000000000b-a0000000000000000000000000". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 1).

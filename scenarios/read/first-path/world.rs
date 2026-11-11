@@ -3,10 +3,13 @@
 //! All that is outside the production code here is what is outside v2 anyway: callers, and issuers, each a program
 //! with a key of its own.
 //!
-//! An exchange is one HTTP request from arrival to answer. Any number can be out at once, each at its own ask, so two
-//! that race reach the same actors in the order the seed picks. A script's exchanges run with no fault but the holder
-//! deaths the seed draws, and its last part runs under the seed's faults.
+//! An exchange is one HTTP request from arrival to answer. A request a script makes alone asks each actor its turns name
+//! through a node's door by the scenarios' one client, which waits under the seed's faults as a real caller does, the
+//! holder deaths the seed draws besides. Any number can be out at once, each at its own ask, so two that race reach the
+//! same actors in the order the seed picks: those run with no fault but the holder deaths, and a script's last part
+//! runs under the seed's faults.
 use crate::Ending;
+use crate::client::{self, Ask, Asks, Way};
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -202,8 +205,6 @@ pub struct Shell {
     out: Vec<Exchange>,
     work: VecDeque<Work>,
     unread: BTreeSet<(u64, String)>,
-    /// Replies to what a script asked an actor itself.
-    raw: BTreeMap<Vec<u8>, Vec<u8>>,
     /// What a transition's event found broken, for the next hook that can say so.
     broken: Option<String>,
     /// What no row of any log and no answer may ever hold.
@@ -235,7 +236,6 @@ impl Shell {
             out: Vec::new(),
             work: VecDeque::new(),
             unread: BTreeSet::new(),
-            raw: BTreeMap::new(),
             broken: None,
             never_kept: Vec::new(),
             never_answered: Vec::new(),
@@ -502,7 +502,6 @@ impl Scenario for Shell {
         let now_ms = world.elapsed_ms();
         match event {
             Event::Answered { actor, body, reply, .. } => {
-                self.raw.insert(body.clone(), reply.clone());
                 self.reply_came(actor, body, Some(reply), now_ms)?;
             }
             Event::NotAnswered { actor, body, .. } => {
@@ -580,9 +579,11 @@ impl World {
             principal: the_platform(),
             verified_under: None,
         };
-        let reply = world.ask_now(CLUSTER_LOG, &recorded.to_bytes()?)?;
-        let reply = reply.ok_or("the cluster's first start got no answer from the cluster's platform log")?;
-        match PlatformReply::from_bytes(&reply)? {
+        let ended = world.ask(CLUSTER_LOG, &recorded.to_bytes()?)?;
+        let Some((_, CallEnded::Replied(reply))) = ended.as_ref().and_then(Event::call_ended) else {
+            return Err("the cluster's first start got no answer from the cluster's platform log".into());
+        };
+        match PlatformReply::from_bytes(reply)? {
             PlatformReply::Applied { .. } => Ok(world),
             other => Err(format!("the cluster's first start did not record its platform issuer: {other:?}").into()),
         }
@@ -617,24 +618,50 @@ impl World {
         }
     }
 
-    /// Asks one actor one thing, sent again as it was if time has to pass, and `None` if nothing ever answered.
-    fn ask_now(&mut self, actor: &str, body: &[u8]) -> Result<Option<Vec<u8>>, Stop> {
-        self.shell.raw.remove(body);
-        for _ in 0..ATTEMPTS {
-            let up = self.up();
-            if let Some(from) = up.get(self.turns.choose(up.len().max(1))).copied() {
-                self.sim.send(from, actor, body, &mut self.shell)?;
-            }
-            self.sim.drive(&mut self.shell, |_| true, |_| false)?;
-            if let Some(reply) = self.shell.raw.remove(body) {
-                return Ok(Some(reply));
-            }
-            self.sim.pass(LEASE_PASSED_MS, &up, &mut self.shell)?;
-            if let Some(reply) = self.shell.raw.remove(body) {
-                return Ok(Some(reply));
-            }
+    /// One ask of an actor, through a node's door as a node's shell asks it, by the scenarios' one client (decision
+    /// 164 (h)), and how its last try ended, if anything was heard of it.
+    fn ask(&mut self, actor: &str, body: &[u8]) -> Result<Option<Event>, Stop> {
+        let ask = Ask {
+            way: Way::Door,
+            is: Asks::of(body),
+            actor,
+            body,
+        };
+        Ok(client::ask(&mut self.sim, &mut self.shell, ask)?.ended)
+    }
+
+    /// This exchange's next ask, by the one client, its actor's holder dying first as the seed likes; then the API
+    /// hears how it ended, as a node's shell tells it, at the time it ended: nothing heard may have run. While it is
+    /// asked, the exchange is no ask of the workload's to send or to hear.
+    fn ask_next(&mut self, index: usize) -> Result<(), Stop> {
+        let At::Asking { asking, out: false } = mem::replace(&mut self.shell.out[index].at, At::Abandoned) else {
+            return Err("an exchange was asked on with no ask of its own ready".into());
+        };
+        if self.turns.choose(REPLACED_ONE_IN) == 0 {
+            self.holder_dies(&asking.actor)?;
         }
-        Ok(None)
+        let ended = self.ask(&asking.actor, &asking.body)?;
+        let ended = ended
+            .as_ref()
+            .and_then(Event::call_ended)
+            .map_or(CallEnded::MayHaveRun, |(_, ended)| ended);
+        let now_ms = self.now_ms();
+        let turn = self.shell.api.heard(asking, ended, now_ms);
+        self.shell.settle(index, turn, now_ms).map_err(Stop::Said)
+    }
+
+    /// Runs this exchange to its answer, one ask at a time.
+    fn answer_of(&mut self, index: usize) -> Result<ApiAnswer, Stop> {
+        for _ in 0..MOST_ROUNDS {
+            if let Some(answer) = self.shell.answered(index) {
+                return Ok(answer.clone());
+            }
+            if !self.shell.is_going(index) {
+                return Err("an exchange ended with no answer".into());
+            }
+            self.ask_next(index)?;
+        }
+        Err("a request asked more than any takes".into())
     }
 
     /// The node that holds this actor, whose copy of its log is the longest.
@@ -722,14 +749,12 @@ impl World {
         for _ in 0..MOST_ROUNDS {
             if self.shell.about_to_ask(index, actor) {
                 self.disks_fill()?;
-                self.run_out(&[index])?;
-                let answer = self.shell.answered(index).cloned();
-                return Ok(answer.ok_or("an exchange ended with no answer")?);
+                return self.answer_of(index);
             }
             if !self.shell.is_going(index) {
                 return Err(format!("a request ended before it asked {actor}").into());
             }
-            self.round()?;
+            self.ask_next(index)?;
         }
         Err("a request was still going after more turns than any takes".into())
     }
@@ -777,8 +802,9 @@ impl World {
 
     /// One request, to its answer.
     pub fn http(&mut self, request: &ApiRequest) -> Result<ApiAnswer, Stop> {
-        let mut answers = self.at_once(std::slice::from_ref(request))?;
-        answers.pop().ok_or_else(|| Stop::from("a request came to no answer"))
+        let now_ms = self.now_ms();
+        let index = self.shell.open(request, Expect::Anything, now_ms).map_err(Stop::Said)?;
+        self.answer_of(index)
     }
 
     /// These requests, all out together, to their answers.
@@ -811,7 +837,7 @@ impl World {
                 self.shell.out[index].at = At::Abandoned;
                 return Ok(());
             }
-            self.round()?;
+            self.ask_next(index)?;
         }
         Err("a request was still going after more turns than any takes".into())
     }
@@ -836,9 +862,20 @@ impl World {
         Ok(touch.to_bytes()?)
     }
 
+    /// A read of this actor by the one client, which must reach its handler before any node can be said to hold what it
+    /// was asked of: one that never ran, may have run or was never heard of is said as it ended.
+    fn read_reaches(&mut self, actor: &str, body: &[u8]) -> Result<(), Stop> {
+        let ended = self.ask(actor, body)?;
+        match ended.as_ref().and_then(Event::call_ended) {
+            Some((_, CallEnded::Replied(_) | CallEnded::HandlerFailed)) => Ok(()),
+            Some((_, how)) => Err(format!("a read of {actor} reached no handler: it ended {how:?}").into()),
+            None => Err(format!("a read of {actor} was never heard of").into()),
+        }
+    }
+
     /// The commits of a platform log, as its holder has them.
     pub fn commits(&mut self, log: &str) -> Result<Vec<CommitRecord>, Stop> {
-        self.ask_now(log, &Self::platform_touch()?)?;
+        self.read_reaches(log, &Self::platform_touch()?)?;
         let Some(holder) = self.holder(log)? else {
             return Err(format!("{log} answered and no node holds it").into());
         };

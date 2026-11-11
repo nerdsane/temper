@@ -78,3 +78,16 @@ scenario=a_value_given_up_goes_by_the_kernels_own_follow_on seed=2 commit=9617ea
 With the plants out, `a_value_given_up_goes_by_the_kernels_own_follow_on`'s restored text failed seed 8 of 0-19 (at 4e557be9f, twice: "transition 3522: with no fault drawn, a task could not tell how its move ended", DST-FINDINGS 165), so its file is back at main's text with its `DiskFull` filter, and the restored check, every default fault with a full disk among them as decision 104 ordered ("taking the `DiskFull` filter off"), is the known-failing `a_value_given_up_goes_by_its_follow_on_under_every_fault` in this folder's `KNOWN_FAILING`, seed 8, out of `--list` until finding 165 is fixed; the lines above for it, at 9617eaaca, are that restored text's.
 
 The known-failing variant restored above did not land with this batch: its restored text has phases that draw no faults, and checks/dst-guards/fault-free.txt may only shrink (the lead, decision 183), so it waits until those phases draw the seed's faults. The gate scenarios above landed; its lines stop counting.
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `a_claim_is_released_only_once_its_move_cannot_commit` seeds 0,1: "the dead task's claim's release had not come 1000000 ms on,". Cause: a claim release or binding under faults in waits (F: reproduce and triage).
+- `a_move_whose_position_moved_runs_again` seeds 0,1,2: "with no fault drawn, a task could not tell how its move ende". Cause: under faults in waits (F: reproduce and triage).
+- `only_the_attempt_that_asked_takes_a_taken_answer` seeds 0,1: "the lost attempt's claim's release had not come 1000000 ms o". Cause: a claim release or binding under faults in waits (F: reproduce and triage).

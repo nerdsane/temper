@@ -11,6 +11,7 @@ mod a_door_lists_its_own_actors_files_alone;
 mod a_drawn_fault_reaches_a_doors_listing;
 mod a_first_ask_that_fails_is_asked_again;
 mod a_full_store_reports_failed_and_delays_no_one;
+mod a_held_request_is_answered_by_its_deadline;
 mod a_read_of_no_control_actor_claims_nothing;
 mod a_read_of_no_platform_log_claims_nothing;
 mod a_read_of_nothing_claims_nothing;
@@ -106,6 +107,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_request_before_ready_waits_for_its_answer",
         run: a_request_before_ready_waits_for_its_answer::run,
+    },
+    Entry {
+        name: "a_held_request_is_answered_by_its_deadline",
+        run: a_held_request_is_answered_by_its_deadline::run,
     },
     Entry {
         name: "a_stored_bundle_that_reads_serves_beside_one_that_does_not",

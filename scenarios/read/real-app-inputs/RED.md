@@ -340,3 +340,31 @@ scenario=a_spawn_makes_only_its_own_records_child seed=3 commit=acd341dc65d4ed1c
 ## A spawn under another order's id: the fix, and the log's form it moved
 
 At 65c7dfdb8 (main 20e3ffcc7 merged, the fix in, `LOG_SCHEMA_VERSION` still 1), workspace 5: `a_spawn_makes_only_its_own_records_child` passed seeds 0 to 3, twice each, the four lines above among them. The refusal it gives, `ChildOfAnother`, is a new form of a stored row, so `checks/log-frozen` failed there on its rule that every refusal a kernel move can journal is held by a frozen row of the build's version: `one-log-schema-frozen: a kernel move can journal the refusal "child of another", and no frozen row of schema version 1, this build's, holds it: a reader of version 1 would meet it past its version, not by it. A new form moves the version`. The next commit moves the version to 2, with version 2's rows frozen by its own build (DST findings 155, decision 145).
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `a_binding_lists_its_agents_kinds` seeds 0,3: "a person's first move should have gone through, and got 503". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_caller_past_the_cap_is_told_the_node_is_busy` seeds 0: "the same read once the silent connections were let go should". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_child_is_reached_after_a_live_deploy` seeds 0: "a line under o1 should have gone through, and got 503 {"code". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_child_is_reached_by_its_id` seeds 0: "a line under o1 should have gone through, and got 503 {"code". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_conflict_names_the_child_that_holds_a_value` seeds 0: "a line under o1 should have gone through, and got 503 {"code". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_create_with_no_id_gets_one_by_its_key` seeds 0: "another key should have gone through, and got 503 {"code":"u". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_kind_comes_from_its_credential_alone` seeds 0: "a program of no kind, with X-Agent-Kind: reviewer should hav". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_long_id_is_kept_as_a_short_one` seeds 0: "a second first move on a tag of 510 bytes, on the node that". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_message_reaches_a_child_of_another_group` seeds 0: "a line under o3 should have gone through, and got 503 {"code". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_move_reads_what_its_app_declares` seeds 0,2,3: "count given as "None" should have gone through, and got 503". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_path_names_its_actions_record` seeds 0: "a move at /apps/6f975a03c365100fee98037f396bc42/tdata/Tag('o". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_read_gives_what_a_move_takes` seeds 0: "a read of the copy should have gone through, and got 503 {"c". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_repeat_is_read_as_it_was_sent` seeds 0,1: "a move this version's record declares should have gone throu". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_value_is_claimed_through_the_route` seeds 0,2: "the first account a value could be claimed for should have g". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_wrong_value_moves_nothing` seeds 0,3: "aside given as {} should have been refused as bad_input, and". Cause: one ask under faults, none again under its key (B: the one client).
+- `an_input_option_takes_what_it_holds` seeds 1: "aside given as ["a word"] should have been refused as bad_in". Cause: one ask under faults, none again under its key (B: the one client).
+- `any_id_names_one_actor` seeds 0,2: "a line under café 日本語 should have gone through, and got 503". Cause: one ask under faults, none again under its key (B: the one client).
+- `any_valid_id_reaches_its_record` seeds 0,3,4,6: "a read of the note under the id "a'b" once it was written sh". Cause: one ask under faults, none again under its key (B: the one client).

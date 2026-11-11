@@ -27,7 +27,7 @@ use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
 use temper_host::start::{AtTheLog, StartWork, Starting};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
-use temper_io::listen::{Reading, take_requests};
+use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
@@ -487,14 +487,6 @@ fn bundles_of(
     Ok((bundles, followed, outside_work))
 }
 
-/// The app an actor's name is of, as the one door reads a name, so a module call reaches only its own app's modules.
-fn app_of(actor: &str) -> Option<ScopeHandle<AppScope>> {
-    match mint_running(actor) {
-        Ok(RunningScope::Actor(held)) => Some(held.app()),
-        Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
-    }
-}
-
 /// Asks a control actor what its log holds of its app's grants, and adopts the answer.
 fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, one: &FollowedGrants, body: &[u8]) {
     one.heard(ended_of(&node.ask(one.control(), body)).reply());
@@ -841,7 +833,7 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>) -> Result<(), WillNot
 
 /// A cluster's first start: what the node asks its log when it boots, which records the issuer the operator named if
 /// none is recorded (S-CLUSTER-02), each ask through the log's door, as `temper_host::start` says.
-fn first_start(shell: &Shell, config: &OperatorConfig) {
+fn first_start(node: &Node<Hosted<PlatformMachine>>, config: &OperatorConfig) {
     let mut starting = Starting::booted_on(config);
     let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
     loop {
@@ -850,8 +842,8 @@ fn first_start(shell: &Shell, config: &OperatorConfig) {
             None | Some(StartWork::Done) => break,
             Some(StartWork::Wait(ms)) => Node::<Hosted<PlatformMachine>>::wait_ms(ms),
             Some(StartWork::List) => {
-                let reply = match starting.listed(mint_running(CLUSTER_LOG), shell.node.has_files(CLUSTER_LOG), at_ms) {
-                    Some(AtTheLog::Ask(ask)) => reply_of(shell.node.ask(CLUSTER_LOG, &ask)),
+                let reply = match starting.listed(mint_running(CLUSTER_LOG), node.has_files(CLUSTER_LOG), at_ms) {
+                    Some(AtTheLog::Ask(ask)) => reply_of(node.ask(CLUSTER_LOG, &ask)),
                     Some(AtTheLog::Told(reply)) => Some(reply),
                     Some(AtTheLog::ListingFailed) => {
                         say(&format!("serve: a listing of {CLUSTER_LOG} failed"));
@@ -947,25 +939,14 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         boot,
         requests: AtomicU64::new(0),
     };
-    first_start(
-        &shell,
-        &OperatorConfig {
-            platform_issuer: Some(issuer),
-        },
-    );
+    // What the start below reads of the node and of each app's following, its own handles on the same, so the shell
+    // goes to the listener now.
+    let node = shell.node.clone();
+    let following: Vec<FollowedGrants> = shell.followed.iter().map(FollowedGrants::again).collect();
     let told = shell.followed.iter().map(FollowedGrants::again).collect();
-    let hear_grants = follow_grants(&shell.node, &shell.followed, (told, learned));
-    // What each effect's jitter draws from: this boot, under what only this operator's root key says.
-    let jitter = sha256(&[seed.as_slice(), boot.to_be_bytes().as_slice()].concat()).0;
-    outside::start(
-        &shell.node,
-        outside_work,
-        app_of,
-        host.deadline_clock(),
-        (jitter, &trusted),
-        hear_grants,
-    )?;
-    say(&format!("serve: listening on {}", settings.listen));
+    // The node takes connections from now, and answers each request once its start below has ended (S-CLUSTER-03): one
+    // that comes before then waits for its answer, held under the listener's cap, and is told it never ran if that start
+    // has not ended by the time a whole request is given (DST-FINDINGS 169).
     let reading = |held: &[u8]| match frame(held) {
         Framing::More => Reading::More,
         Framing::Whole(request) => Reading::Whole(request),
@@ -976,7 +957,29 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         say(&format!("serve: {} {} {}", request.method, request.path, answer.status));
         framed(&answer)
     };
-    take_requests(&settings.listen, temper_api::http::busy(), reading, answering).map_err(WillNotServe::Listener)
+    let ready = Ready::not_yet();
+    let said = (temper_api::http::busy(), temper_api::http::not_ready());
+    let listening =
+        listen_from_now(&settings.listen, said, reading, answering, ready.clone()).map_err(WillNotServe::Listener)?;
+    say(&format!("serve: listening on {}", settings.listen));
+    first_start(
+        &node,
+        &OperatorConfig {
+            platform_issuer: Some(issuer),
+        },
+    );
+    let hear_grants = follow_grants(&node, &following, (told, learned));
+    // What each effect's jitter draws from: this boot, under what only this operator's root key says.
+    let jitter = sha256(&[seed.as_slice(), boot.to_be_bytes().as_slice()].concat()).0;
+    outside::start(
+        &node,
+        outside_work,
+        host.deadline_clock(),
+        (jitter, &trusted),
+        hear_grants,
+    )?;
+    ready.open();
+    listening.until_it_stops().map_err(WillNotServe::Listener)
 }
 
 fn main() -> ExitCode {
@@ -1019,11 +1022,11 @@ mod outside {
     use temper_ir::kinds::door::Door;
     use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
     use temper_ir::values::{Name, Value};
-    use temper_kernel::module_call::{FailedCall, ModuleEnded};
+    use temper_kernel::module_call::ModuleEnded;
     use temper_kernel::platform::PlatformMachine;
-    use temper_kernel::scope::{AppScope, ScopeHandle, ScopedMap};
+    use temper_kernel::scope::{AppScope, ScopeHandle, ScopedMap, mint_running};
     use temper_kernel::seal::KeyBytes;
-    use temper_wasm::{AppModules, DeadlineClock};
+    use temper_wasm::{AppModules, DeadlineClock, run_in_its_app};
     use temperd_runtime::node::{Asked, Confirmed, Node, on_a_thread, run_here};
 
     use super::{WillNotServe, node_failed};
@@ -1118,21 +1121,16 @@ mod outside {
         }
     }
 
-    /// Every app's modules on this node, each reached only through its app's handle, and what says which app an actor's
-    /// name is of, from the one door that reads a name.
+    /// Every app's modules on this node, each reached only through its app's handle.
     #[derive(Clone)]
     struct ModulesHere {
         held: Arc<ScopedMap<AppModules>>,
-        app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
     }
 
     impl ModulesHere {
         /// A call of a module of this actor's own app, or of none, which fails as a call that could not be made.
         fn run(&self, actor: &str, module: &Name, input: &Value) -> (ModuleEnded, Count) {
-            match (self.app_of)(actor).and_then(|app| self.held.get(&app)) {
-                Some(modules) => modules.run(module, input),
-                None => (ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0)),
-            }
+            run_in_its_app(&self.held, mint_running(actor), module, input)
         }
     }
 
@@ -1144,14 +1142,12 @@ mod outside {
         pub modules: AppModules,
     }
 
-    /// Starts this node's outside work: each app here, what says which app an actor is of, the clock its module calls'
-    /// deadlines count, a seed of jitter with the authorities its https calls trust, and what else hears of each commit,
+    /// Starts this node's outside work: each app here, the clock its module calls' deadlines count, a seed of jitter with the authorities its https calls trust, and what else hears of each commit,
     /// since a node tells one reader. An app that
     /// declares no destination and no module can ask nothing, so its commits cost nothing here.
     pub fn start(
         node: &ThisNode,
         apps: Vec<AppHeld>,
-        app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
         clock: DeadlineClock,
         (seed, trusted): (KeyBytes, &Authorities),
         mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
@@ -1166,10 +1162,7 @@ mod outside {
         for app in apps {
             held.insert(&app.app, app.modules);
         }
-        let modules = ModulesHere {
-            held: Arc::new(held),
-            app_of,
-        };
+        let modules = ModulesHere { held: Arc::new(held) };
         let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
             let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted.clone()));
             (prefix, seam)
