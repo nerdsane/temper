@@ -691,9 +691,43 @@ fn read_new_image(mut image: Vec<u8>) -> Result<(ActorState, u64)> {
 /// Every row of an image's `_temperd_kv`, key and value, in key order, read through SQLite on no disk at all, as
 /// [`read_image`] reads them: what an independent reader of the bucket finds an actor holds. None when it has no
 /// `_temperd_kv` (v2's own patch, decision 188).
-pub fn read_rows(image: Vec<u8>) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
-    drop(image);
-    Ok(Vec::new())
+pub fn read_rows(mut image: Vec<u8>) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+    let text = |e: rusqlite::Error| e.to_string();
+    if image.len() < 100 {
+        return Err("a database image is too short".into());
+    }
+    // The header marks the image as WAL mode. An in-memory database has no log.
+    image[18] = 1;
+    image[19] = 1;
+    let mut c = Connection::open_in_memory().map_err(text)?;
+    let size = image.len();
+    c.deserialize_read_exact(MAIN_DB, image.as_slice(), size, true)
+        .map_err(text)?;
+    let table: Option<String> = c
+        .query_row(
+            "SELECT name FROM sqlite_master WHERE name = '_temperd_kv'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(text)?;
+    if table.is_none() {
+        return Ok(Vec::new());
+    }
+    let mut query = c
+        .prepare("SELECT key, value FROM _temperd_kv ORDER BY key")
+        .map_err(text)?;
+    let rows = query
+        .query_map([], |r| {
+            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })
+        .map_err(text)?;
+    rows.map(|row| row.map_err(text)).collect()
+}
+/// Every row these files of one epoch rebuild to, as [`read_rows`] reads them. `None` when there is no TXID 1
+/// (v2's own patch, decision 188).
+pub fn rebuild_rows(files: &BTreeMap<u64, Vec<u8>>) -> Result<Option<Vec<(Vec<u8>, Vec<u8>)>>> {
+    rebuild_image(files)?.map(read_rows).transpose()
 }
 /// What these files of one epoch rebuild to. `None` when there is no TXID 1.
 pub fn rebuild_state(files: &BTreeMap<u64, Vec<u8>>) -> Result<Option<ActorState>> {
