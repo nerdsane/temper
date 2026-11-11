@@ -287,8 +287,11 @@ impl<M: MakesMachine> Sim<M> {
             KitFault::SlowNetwork => Step::SlowNetwork(stream_seed(self.kit.seed, "slow network")),
             KitFault::TornRead | KitFault::FullDisk => return,
         };
-        // Neither reaches a node, so neither can fail.
-        let _ = self.take(step, &mut Quiet);
+        // Neither reaches a node, but the step is heard as any other is, by the nodes' turns after it and the assertion
+        // library, and nothing here can say what they made of it. So whatever failed fails the run at its next step.
+        if let Err(failure) = self.take(step, &mut Quiet) {
+            self.fail_at_the_next_step(format!("turning on {fault:?}: {}", failure.message));
+        }
     }
     /// A fault of a condition this run is under, if the seed draws one and one can happen now.
     pub(crate) fn kit_fault_step(&mut self) -> Option<Step> {
