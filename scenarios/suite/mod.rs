@@ -16,6 +16,10 @@ mod quiet;
 mod schedules;
 pub mod storm;
 
+/// The storm's invariants, as `temper-scenarios --invariants` lists them: a registry, as `SCENARIOS` is, so naming it
+/// shares no folder's code with every scenario (the ledger's `main_shares`).
+pub const INVARIANTS: fn() -> Vec<Box<dyn invariant::Invariant>> = invariant::every;
+
 pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_storm_holds_every_invariant",

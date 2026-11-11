@@ -1564,6 +1564,12 @@ impl ValueSide for OnSortedTerms<'_> {
         Ok(Term::Written(self.applied("k_acting_for", &[], &sort)))
     }
 
+    /// The record whose message the move takes: an id, of whatever type sent it, as every id is one sort here.
+    fn sender(&mut self) -> Step<Term> {
+        let sort = self.id_sort();
+        Ok(Term::Written(self.applied("k_sender", &[], &sort)))
+    }
+
     fn caused_by(&mut self, cause: Cause) -> Step<Term> {
         let text = format!("k_caused_by_{cause:?}");
         Ok(Term::Written(self.applied(&text, &[], &Sort::Bool)))

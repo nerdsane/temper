@@ -1,0 +1,15 @@
+check: 49-ir-vocabulary
+why: S-IR-04: the answer-type test sees the sender only as a message's whole receiver, so an answer to the sender held in a branch runs an action of another type and loads, naming an action its sender has none of (decision 191 (j)).
+
+diff --git a/crates/temper-check/src/loader_checks.rs b/crates/temper-check/src/loader_checks.rs
+index b869b4e..9ee0cd4 100644
+--- a/crates/temper-check/src/loader_checks.rs
++++ b/crates/temper-check/src/loader_checks.rs
+@@ -992,7 +992,6 @@ fn reads_the_sender(expr: &Expr) -> bool {
+         if *current == Expr::Sender {
+             return true;
+         }
+-        pending.extend(current.parts());
+     }
+     false
+ }

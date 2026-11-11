@@ -4,8 +4,14 @@
 //! the author's text, so nothing an author writes reaches past [`module_source_refusal`]'s rules, and rustc's own linker
 //! makes the component from the interface generated here, so admission holds no compiled module and reads none back.
 //!
-//! The author writes `pub fn call(input: Input) -> Option<Answer>` with the proofs it needs, and sees `Input`, `Answer`,
-//! `String`, `Vec` and `debug_message`. It is `Input` and `Answer` that come from the contract.
+//! The author writes `pub fn call(input: Input) -> Option<Answer>` with the proofs it needs, and sees `Input`,
+//! `Answer`, `String`, `Vec` and `debug_message`, and, as opaque, each function of f64's and f32's its source calls
+//! (Sesh, decision 175; [`crate::opaque_std`]). It is `Input` and `Answer` that come from the contract.
+//!
+//! A module is built with Rust's standard library for `wasm32-unknown-unknown`, inside the engine, with nothing handed in
+//! but its one import (Sesh, decision 191 (o): "On modules, yes, so let's do it"): that target's standard library reaches
+//! no host, so its clock and its randomness stop the call where they would, and what keeps a module from I/O is that
+//! nothing outside it is given, as well as the rules its source is held to.
 
 use std::collections::BTreeSet;
 
@@ -18,9 +24,11 @@ use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::limits::{Count, DepthLeft, MODULE_FLAT_PARAMETERS, MODULE_TOOL_SAID_CHARACTERS, RECURSION};
 use temper_ir::values::{Name, Type};
 
+use crate::opaque_std::{Opaque, named_by, proof_text};
+
 /// What an author's source may not name, whatever else it does: each is a way to have Verus trust what it did not prove,
-/// or to reach past the module's one import. The door's function and the trusted list's specs sit in generated text. So
-/// is any name that starts `assume_` or `external_`, as `checks/42-no-escapes` holds kernel code.
+/// or to reach past the module's one import. The door's function and the stand-ins of f64's and f32's functions sit in
+/// generated text. So is any name that starts `assume_` or `external_`, as `checks/42-no-escapes` holds kernel code.
 const TRUST_ESCAPES: &[&str] = &[
     "assume",
     "admit",
@@ -44,7 +52,18 @@ const TRUST_ESCAPES: &[&str] = &[
 /// The name of each word of Rust an author wrote, past its comments and its literals, or why it does not read as Rust's
 /// tokens. A raw identifier is the same name as a plain one.
 fn words_of(source: &str) -> Result<BTreeSet<String>, ModuleStepFailed> {
-    let mut words = BTreeSet::new();
+    let lexemes = lexemes_of(source)?;
+    let words = lexemes
+        .into_iter()
+        .filter(|lexeme| lexeme.bytes().next().is_some_and(is_word_byte));
+    Ok(words.collect())
+}
+
+/// Each word and each mark of punctuation an author wrote, in order, past its comments and its literals, or why it does
+/// not read as Rust's tokens: a word as its name, as [`words_of`] reads it, and a mark as its one character, so `::` is
+/// two. A literal and the space between them are none.
+fn lexemes_of(source: &str) -> Result<Vec<String>, ModuleStepFailed> {
+    let mut words = Vec::new();
     let mut opened: u64 = 0;
     let mut rest = source.as_bytes();
     while let Some(&byte) = rest.first() {
@@ -62,13 +81,16 @@ fn words_of(source: &str) -> Result<BTreeSet<String>, ModuleStepFailed> {
             let name = rest.strip_prefix(b"r#").unwrap_or(rest);
             let length = name.iter().take_while(|one| is_word_byte(**one)).count();
             let word = name.get(..length).unwrap_or_default();
-            words.insert(String::from_utf8_lossy(word).into_owned());
+            words.push(String::from_utf8_lossy(word).into_owned());
             rest.len().saturating_sub(name.len()).saturating_add(length)
         } else if byte == b'#' {
             return Err(ModuleStepFailed::Source(
                 "it holds an attribute, and generated text alone may",
             ));
         } else {
+            if byte.is_ascii_punctuation() {
+                words.push(char::from(byte).to_string());
+            }
             match byte {
                 b'{' | b'(' | b'[' => opened = opened.saturating_add(1),
                 b'}' | b')' | b']' => {
@@ -179,6 +201,32 @@ pub fn module_source_refusal(source: &str) -> Option<ModuleStepFailed> {
     };
     let escape = TRUST_ESCAPES.iter().find(|word| words.contains(**word))?;
     Some(ModuleStepFailed::Names(escape))
+}
+
+/// Each function of f64's and f32's this source calls, each as opaque (decision 175), or why the source is refused
+/// before anything runs.
+fn opaque_named(source: &str) -> Result<Vec<Opaque>, ModuleStepFailed> {
+    if let Some(why) = module_source_refusal(source) {
+        return Err(why);
+    }
+    Ok(named_by(&lexemes_of(source)?))
+}
+
+/// What a verdict says this module trusts and does not prove: a line for each function of f64's and f32's its source
+/// calls (Sesh, decision 175), and none for a source that is refused or names none.
+pub fn trusted_lines(contract: &ModuleContract, source: &str) -> Vec<String> {
+    let module = contract.name.as_str();
+    let named = opaque_named(source).unwrap_or_default();
+    named
+        .iter()
+        .map(|one| {
+            format!(
+                "module {module} calls {}, opaque and not proved: {}",
+                one.path,
+                one.why()
+            )
+        })
+        .collect()
 }
 
 // ---- the types a contract declares, as Rust's and as the component's ----
@@ -710,16 +758,14 @@ impl Crosses for {name} {{
 }
 
 /// What every built module holds, outside module source (S-MODULE-08): an allocator that only grows, since an instance
-/// lives for one call, the ABI's `realloc`, the one import, and how each plain type crosses.
-const BUILD_RUNTIME: &str = r#"#![no_std]
-#![allow(unused, non_camel_case_types, non_snake_case)]
+/// lives for one call, the ABI's `realloc`, the one import, and how each plain type crosses. The standard library is
+/// `wasm32-unknown-unknown`'s, which reaches no host, and a panic ends the call where it is, as `-Cpanic=abort` builds
+/// it.
+const BUILD_RUNTIME: &str = r#"#![allow(unused, non_camel_case_types, non_snake_case)]
 extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use verus_builtin_macros::verus;
-
-#[panic_handler]
-fn on_panic(_: &core::panic::PanicInfo<'_>) -> ! { core::arch::wasm32::unreachable() }
 
 const PAGE: usize = 65536;
 struct GrowsOnly;
@@ -866,7 +912,7 @@ impl<T: Crosses> Crosses for Option<T> {
 "#;
 
 /// What Verus reads around every module: the one import, trusted because the kernel holds it to a bool whatever the
-/// message, and nothing else.
+/// message. The stand-in of each function of f64's and f32's the source calls follows it.
 const PROOF_PRELUDE: &str = r#"#[verifier::external_body]
 pub fn debug_message(message: &[u8]) -> (kept: bool) { false }
 "#;
@@ -900,19 +946,19 @@ fn the_obligation(contract: &ModuleContract) -> Result<String, ModuleStepFailed>
 
 /// What Verus reads of this module: the types and the obligation generated from its contract, around its source.
 pub fn proof_file(contract: &ModuleContract, source: &str) -> Result<String, ModuleStepFailed> {
-    if let Some(why) = module_source_refusal(source) {
-        return Err(why);
-    }
+    let named = opaque_named(source)?;
     let interface = Interface::of(contract)?;
     Ok(format!(
-        "#![allow(unused, non_camel_case_types, non_snake_case)]\nuse vstd::prelude::*;\nverus! {{\n{}{PROOF_PRELUDE}{}{}}}\n",
+        "#![allow(unused, non_camel_case_types, non_snake_case)]\nuse vstd::prelude::*;\nverus! {{\n{}{PROOF_PRELUDE}{}{}{}}}\n",
         interface.rust_types()?,
+        proof_text(&named),
         module_source_text(source),
         the_obligation(contract)?,
     ))
 }
 
-/// What rustc reads of this module: the generated glue around the same source.
+/// What rustc reads of this module: the generated glue around the same source. The functions of f64's and f32's it calls
+/// are core's and the standard library's own, which rustc builds as it builds any.
 pub fn build_file(contract: &ModuleContract, source: &str) -> Result<String, ModuleStepFailed> {
     if let Some(why) = module_source_refusal(source) {
         return Err(why);
@@ -1025,7 +1071,9 @@ fn could_not_run(tool: &'static str, failure: &temper_io::IoFailure) -> ModuleSt
 }
 
 /// The one toolchain over a module's generated file, with no dependency to link and no path from where it ran left in
-/// what it writes, so one source and one toolchain give one component, wherever they ran.
+/// what it writes, so one source and one toolchain give one component, wherever they ran. The target is
+/// `wasm32-unknown-unknown`, whose standard library reaches no host (decision 191 (o)), and the toolchain's own
+/// `wasm-component-ld`, the linker `wasm32-wasip2` builds with, makes the component from the interface.
 fn build(
     tools: &ModuleToolPaths,
     file: &str,
@@ -1037,7 +1085,8 @@ fn build(
         "--edition=2021",
         "--crate-type=cdylib",
         "--crate-name=temper_module",
-        "--target=wasm32-wasip2",
+        "--target=wasm32-unknown-unknown",
+        "-Clinker=wasm-component-ld",
         "-Copt-level=s",
         "-Cpanic=abort",
         "-Cdebuginfo=0",
@@ -1134,6 +1183,10 @@ impl ModuleTools for ModuleBuilder {
             });
         }
         Ok(hash)
+    }
+
+    fn trusted_calls(&self, contract: &ModuleContract, source: &str) -> Vec<String> {
+        trusted_lines(contract, source)
     }
 }
 
