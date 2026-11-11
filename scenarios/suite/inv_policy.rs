@@ -29,11 +29,12 @@
 //! - A tenant's platform log.
 //!
 //! A commit under a bundle no table here holds breaks it, so an app or a version added to the storm comes with its
-//! table. A log whose read fails, whatever failed, and a log on a disk a fault changed where it lay, is kept and read
-//! again on its node at every later look. If such a log goes from its node first, its actor waits for a look that reads
-//! its log on the node that owns it (`Observed::holding`). A log still unread, or an actor still waiting, at the run's
-//! end, after the quiet phase, breaks it (`at_the_end`). An answer to a move that is no move's reply says nothing a
-//! table names, and is passed over.
+//! table. A log whose read fails, whatever failed, is kept and read again on its node at every later look; so is a log
+//! on a disk a fault changed where it lay, which no look reads while that disk is so. If a kept log goes from its node
+//! at a look that can read that node, its actor waits for a look that reads its log on the node that owns it
+//! (`Observed::holding`). A log still unread, or an actor still waiting, at the run's end, after the quiet phase,
+//! breaks it (`at_the_end`). An answer to a move that is no move's reply says nothing a table names, and is passed
+//! over.
 //!
 //! It names no SPEC promise in `covers` until its plants are filed (run/unit-notes/new-dst-design.md):
 //! - plants/S-AUTH-04's the-door-is-asked-as-a-person-whoever-calls, which needs a fixture that permits some kind of
@@ -333,8 +334,8 @@ struct Kept {
     /// What each node's log of each actor has been judged at, by position: a position a node filled again with another
     /// commit is judged again.
     judged: BTreeMap<(u64, String), BTreeMap<u64, CommitRecord>>,
-    /// Each node's log of an actor whose read failed, with why: read again on that node at every later look until it
-    /// reads.
+    /// Each node's log of an actor whose read failed, or which lay on a disk a fault changed, with why: read again on
+    /// that node at every later look until it reads.
     unread: BTreeMap<(u64, String), String>,
     /// Each actor whose log went from a node while that node's log of it was unread, with why: a later look that reads
     /// its log on the node that owns it then judges what that node serves of it, and so the actor.
@@ -375,8 +376,8 @@ impl Invariant for PolicyHolds {
         }
         match kept.waiting.iter().next() {
             Some((actor, why)) => Err(self.broken(format!(
-                "{actor}: no node's log of it read before the run's end, so what it holds was never held to its \
-                 bundle's table: {why} ({} actor(s) waiting in all)",
+                "{actor}: the node that owns it never served its log before the run's end, so what it holds was never \
+                 held to its bundle's table: {why} ({} actor(s) waiting in all)",
                 kept.waiting.len()
             ))),
             None => Ok(()),
@@ -411,8 +412,11 @@ impl PolicyHolds {
         } = &mut *kept;
         let bundles = bundles.as_deref().unwrap_or_default();
         let mut to_read: BTreeSet<(u64, String)> = unread.keys().cloned().collect();
+        // Each actor each node owns now, by what its status reports.
+        let mut owns: BTreeSet<(u64, String)> = BTreeSet::new();
         for node in seen.nodes() {
             to_read.extend(seen.held(node).into_iter().map(|actor| (node, actor)));
+            owns.extend(seen.holding(node).into_iter().map(|actor| (node, actor)));
         }
         // Each actor whose log the node that owns it served this look.
         let mut read_now: BTreeSet<String> = BTreeSet::new();
@@ -444,7 +448,7 @@ impl PolicyHolds {
                 }
             };
             unread.remove(&(node, actor.clone()));
-            if seen.holding(node).contains(&actor) {
+            if owns.contains(&(node, actor.clone())) {
                 read_now.insert(actor.clone());
             }
             let at = judged.entry((node, actor.clone())).or_default();
@@ -539,19 +543,29 @@ fn judge_commit(bundles: &[Bundle], (node, actor): (u64, &str), commit: &CommitR
         }
         Some(_) => {}
         // A move that wrote nothing still committed as its caller: the table must permit it. A commit of no action the
-        // bundle declares, under a move's cause, is the kernel's (a claim's fact), and moves no record of the app.
+        // bundle declares, under a move's cause, is the kernel's only where it carries a claim's fact, and moves no
+        // record of the app; anything else of no declared action breaks it.
         None if commit.written.is_empty() => {
-            if let Some(record) = record_of(&bundle.app, &commit.action) {
-                let row = table.says(who, &record, action)?;
-                if row.says == Says::Refuse {
+            let Some(record) = record_of(&bundle.app, &commit.action) else {
+                if commit.claims.is_empty() {
                     return Err(format!(
-                        "{}: a {cause:?} move, {who:?}'s {action} of a {record}, committed writing nothing, where \
-                         the {} table refuses it ({})",
+                        "{}: a {cause:?} move of {action}, no action of the {} bundle, committed with no claim's \
+                         fact",
                         at(),
-                        table.name,
-                        row.because
+                        table.name
                     ));
                 }
+                return Ok(());
+            };
+            let row = table.says(who, &record, action)?;
+            if row.says == Says::Refuse {
+                return Err(format!(
+                    "{}: a {cause:?} move, {who:?}'s {action} of a {record}, committed writing nothing, where the {} \
+                     table refuses it ({})",
+                    at(),
+                    table.name,
+                    row.because
+                ));
             }
         }
         None => {
