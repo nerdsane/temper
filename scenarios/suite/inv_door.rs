@@ -37,7 +37,7 @@
 //! A move the client heard refused by the policy writes nothing, and this file judges none: inv_grants judges each
 //! against the grants and their window (S-POLICY-04), and inv_policy, once it is on main, is to judge them against the
 //! policy's text. inv_grants asks the door through this file's `Asked`, `heard_committed` and `WINDOW_MS`.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
