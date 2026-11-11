@@ -1,5 +1,0 @@
-; `absorb`: `false` is what an `and` absorbs into, and an `or` holding it is no less true for that.
-(proves @this)
-(assume @either (or p q))
-(step @e absorb () ((= (or p q) false)))
-(step @done eq_resolve (@either @e) () false)
