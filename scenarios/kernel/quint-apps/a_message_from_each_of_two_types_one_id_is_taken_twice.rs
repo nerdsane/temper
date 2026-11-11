@@ -55,6 +55,22 @@ fn asked(sim: &mut Sim<ServedMachine>, run: &mut Run, actor: &str, body: &[u8]) 
     Ok(client::ask(sim, run, ask)?.ended)
 }
 
+/// How a try ended, in the words of whatever ended it: an answer, or what its caller was told.
+fn how_it_ended(ended: Option<&Event>) -> String {
+    match ended {
+        None => "no end heard".to_owned(),
+        Some(Event::Answered { .. }) => "an answer".to_owned(),
+        Some(Event::NotAnswered {
+            node,
+            may_have_run,
+            error,
+            told,
+            ..
+        }) => format!("node {node} told {told:?}, {error:?}, may have run: {may_have_run}"),
+        Some(other) => format!("{other:?}"),
+    }
+}
+
 /// The desk's history, each move as it left the desk, page after page, each asked again while it may be served by
 /// asking.
 fn history_of_the_desk(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<Vec<HistoryMove>, Failure> {
@@ -68,12 +84,19 @@ fn history_of_the_desk(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -
             after,
             most: PAGE,
         };
-        let body = request
-            .to_bytes()
-            .map_err(|why| stopped(sim, seed, format!("a page of {DESK_ACTOR}'s history has no form: {why:?}")))?;
+        let body = request.to_bytes().map_err(|why| {
+            stopped(
+                sim,
+                seed,
+                format!("a page of {DESK_ACTOR}'s history has no form: {why:?}"),
+            )
+        })?;
+        let since_ms = sim.world().elapsed_ms();
         let mut told = None;
+        let mut last = None;
         for _ in 0..TRIES {
-            told = asked(sim, run, DESK_ACTOR, &body)?.and_then(|ended| ended.history_outcome());
+            last = asked(sim, run, DESK_ACTOR, &body)?;
+            told = last.as_ref().and_then(Event::history_outcome);
             if told.as_ref().is_some_and(|outcome| !outcome.retryable()) {
                 break;
             }
@@ -91,8 +114,10 @@ fn history_of_the_desk(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -
                     sim,
                     seed,
                     format!(
-                        "{DESK_ACTOR}'s history went to the client {TRIES} times under the seed's faults, and the last \
-                         it was told is {other:?}"
+                        "{DESK_ACTOR}'s history went to the client {TRIES} times under the seed's faults, over {} ms, \
+                         and the last it was told is {other:?}, its last try ending in {}",
+                        sim.world().elapsed_ms().saturating_sub(since_ms),
+                        how_it_ended(last.as_ref())
                     ),
                 ));
             }
@@ -101,11 +126,14 @@ fn history_of_the_desk(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -
     Err(stopped(
         sim,
         seed,
-        format!("{DESK_ACTOR}'s history runs past {PAGES} pages of {PAGE}: {} moves so far", moves.len()),
+        format!(
+            "{DESK_ACTOR}'s history runs past {PAGES} pages of {PAGE}: {} moves so far",
+            moves.len()
+        ),
     ))
 }
 
-/// What a sender's record holds now, asked again while it may be read by asking.
+/// What a sender's record holds now, asked again while it may be read by asking. A read never served is no answer.
 fn read_of(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64, record: &str) -> Result<ReadOutcome, Failure> {
     let actor = format!("{record}-{SHARED}");
     let request = ReadRequest {
@@ -116,20 +144,26 @@ fn read_of(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64, record: &str)
     let body = request
         .to_bytes()
         .map_err(|why| stopped(sim, seed, format!("a read of {actor} has no form: {why:?}")))?;
-    let mut told = None;
+    let since_ms = sim.world().elapsed_ms();
+    let mut last = None;
     for _ in 0..TRIES {
-        told = asked(sim, run, &actor, &body)?.and_then(|ended| ended.read_outcome());
-        if !matches!(told, None | Some(ReadOutcome::Failed { .. })) {
-            break;
+        last = asked(sim, run, &actor, &body)?;
+        match last.as_ref().and_then(Event::read_outcome) {
+            None | Some(ReadOutcome::Failed { .. }) => {}
+            Some(told) => return Ok(told),
         }
     }
-    told.ok_or_else(|| {
-        stopped(
-            sim,
-            seed,
-            format!("a read of {actor} went to the client {TRIES} times under the seed's faults, and no end was heard"),
-        )
-    })
+    Err(stopped(
+        sim,
+        seed,
+        format!(
+            "a read of {actor} went to the client {TRIES} times under the seed's faults, over {} ms, and was told \
+             {:?}, its last try ending in {}",
+            sim.world().elapsed_ms().saturating_sub(since_ms),
+            last.as_ref().and_then(Event::read_outcome),
+            how_it_ended(last.as_ref())
+        ),
+    ))
 }
 
 fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), Failure> {
