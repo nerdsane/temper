@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
 use temper_io::listen::{Answers, Connection, Ended, Listener, Turns, Waiting, take_connections};
-pub use temper_io::listen::{Reading, Reads};
+pub use temper_io::listen::{Reading, Reads, Ready};
 use temper_ir::limits::Milliseconds;
 use temperd_dst::Schedule;
 
@@ -82,6 +82,15 @@ pub struct Doorway<R> {
 }
 
 impl<R: Send + 'static> Doorway<R> {
+    /// A listener as [`Self::new`] makes, whose node is not ready until the [`Ready`] that comes with it is opened, as a
+    /// node's program opens its own once its start has ended. A whole request that has waited past its deadline is to
+    /// hear `not_ready`, as a node's program gives its listener that too.
+    pub fn before_ready(seed: u64, busy: Vec<u8>, not_ready: Vec<u8>, reading: Reads<R>) -> (Self, Ready) {
+        // Its listener holds nothing for its node yet, so it answers what comes whether or not the node is ready.
+        drop(not_ready);
+        (Self::new(seed, busy, reading), Ready::not_yet())
+    }
+
     /// A listener that reads requests with `reading`, hands each whole one to the scenario to answer, and has a
     /// connection past its cap hear `busy`, as a node's program gives its listener each of these.
     pub fn new(seed: u64, busy: Vec<u8>, reading: Reads<R>) -> Self {

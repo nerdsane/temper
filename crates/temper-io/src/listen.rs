@@ -17,8 +17,8 @@ use core::task::{Context, Poll, Waker};
 use std::future::ready;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::task::Wake;
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
@@ -107,6 +107,40 @@ pub enum Reading<R> {
 
 /// What reads a whole request from what came so far.
 pub type Reads<R> = Arc<dyn Fn(&[u8]) -> Reading<R> + Send + Sync>;
+
+/// Whether the node a listener serves is ready to answer (S-CLUSTER-03): its start has ended. A listener is to hold a
+/// whole request until it is opened, and let every one waiting go on once it is. Each clone is the same one.
+#[derive(Clone, Debug, Default)]
+pub struct Ready(Arc<(Mutex<bool>, Condvar)>);
+
+impl Ready {
+    /// A node not ready yet: what comes waits until [`Self::open`].
+    #[must_use]
+    pub fn not_yet() -> Self {
+        Self::default()
+    }
+
+    /// A node ready from the start, as a listener with no start of its own is.
+    #[must_use]
+    pub fn already() -> Self {
+        let ready = Self::default();
+        ready.open();
+        ready
+    }
+
+    /// The node is ready: each request waiting goes on, and every later one is answered as it comes.
+    pub fn open(&self) {
+        let (open, opened) = &*self.0;
+        *open.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        opened.notify_all();
+    }
+
+    /// Whether it has been opened.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        *self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 /// What a whole request is answered with, once that answer is ready.
 pub type Answers<R> = Arc<dyn Fn(R) -> Pin<Box<dyn Future<Output = Vec<u8>> + Send>> + Send + Sync>;
