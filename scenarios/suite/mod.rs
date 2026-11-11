@@ -12,6 +12,7 @@ mod inv_timers_messages;
 pub mod invariant;
 mod mbt;
 mod quiet;
+mod schedules;
 pub mod storm;
 
 pub const SCENARIOS: &[Entry] = &[
@@ -22,6 +23,14 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "the_log_models_traces_replay_on_the_cluster",
         run: mbt::run,
+    },
+    Entry {
+        name: "a_takeover_with_an_upload_in_flight",
+        run: schedules::a_takeover_with_an_upload_in_flight,
+    },
+    Entry {
+        name: "a_stale_permit_after_a_commit_moves_the_log_on",
+        run: schedules::a_stale_permit_after_a_commit_moves_the_log_on,
     },
 ];
 
