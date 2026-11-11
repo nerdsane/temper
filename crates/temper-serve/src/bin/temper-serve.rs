@@ -25,7 +25,7 @@ use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
-use temper_host::grants::{GrantsAsk, NodeGrants};
+use temper_host::grants::{Following, GrantsAsk, Kept, NodeGrants, Place};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
 use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{AtTheLog, StartWork, Starting};
@@ -53,7 +53,7 @@ use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartReport};
 use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
-    Asked, Confirmed, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, file_under, run_here,
+    Asked, Confirmed, Latest, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, file_under, run_here,
 };
 use temperd_s3::PlainSettings;
 
@@ -349,13 +349,43 @@ impl FindsBundles for AdmissionStores {
     }
 }
 
+/// Where this node keeps what its threads share of its apps' grants: temperd's `Latest`, one step at a time.
+struct Shared<T>(Latest<T>);
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T> Default for Shared<T> {
+    fn default() -> Self {
+        Self(Latest::default())
+    }
+}
+
+impl<T> std::fmt::Debug for Shared<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Shared")
+    }
+}
+
+impl<T: Default + Send + 'static> Kept<T> for Shared<T> {
+    fn change<R>(&self, change: impl FnOnce(&mut T) -> R) -> R {
+        self.0.change(|held| change(held.get_or_insert_with(T::default)))
+    }
+}
+
+/// One life of this node's following of its apps' grants, the one the simulator runs, kept here.
+type Grants = NodeGrants<Shared<Place>, Shared<Vec<Following<Shared<Place>>>>>;
+
 /// The bundles this node starts with. An app is named by the operator's command line, and no request or record picks
 /// its scope: what the runtime would call its control actor is what the one door mints from.
 fn bundles_of(
     apps: &[NamedApp],
     overdue_fires: &[StatedFires],
     api: &mut Api,
-    (host, grants): (&ModuleHost, &NodeGrants),
+    (host, grants): (&ModuleHost, &mut Grants),
 ) -> Result<(NodeBundles, Vec<AppHeld>), WillNotServe> {
     let mut bundles = NodeBundles::default();
     let mut outside_work = Vec::new();
@@ -410,7 +440,7 @@ fn bundles_of(
 }
 
 /// Asks a control actor what its log holds of its app's grants, and adopts the answer.
-fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants, ask: &GrantsAsk) {
+fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, grants: &Grants, ask: &GrantsAsk) {
     grants.heard(ask, ended_of(&node.ask(&ask.control, &ask.body)).reply());
 }
 
@@ -419,7 +449,7 @@ fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants, ask: 
 /// which on one node is every commit it has; an app this node finds as it runs has its place from its control actor's
 /// first commit here. What a request finds still unread is the shell's to ask, as `Shell::answer` does. What to ask, and
 /// when, is the one following the simulator runs too (`temper_host::grants::NodeGrants`).
-fn hear_grants(node: &Node<Hosted<PlatformMachine>>, grants: NodeGrants) -> impl FnMut(&Confirmed) + Send + 'static {
+fn hear_grants(node: &Node<Hosted<PlatformMachine>>, grants: Grants) -> impl FnMut(&Confirmed) + Send + 'static {
     let on_this_node = node.clone();
     move |commit: &Confirmed| {
         let Ok(running) = mint_running(&commit.actor) else {
@@ -440,7 +470,7 @@ struct Shell {
     stores: Option<String>,
     vault: Option<Arc<Vault<RootKey, ShellDraws>>>,
     /// What this life of the node follows of its apps' grants, which a machine may be waiting on.
-    grants: NodeGrants,
+    grants: Grants,
     /// What makes each request's nonce its own: a digest of the root key's file, this node, this boot, and how many came
     /// before it. Every node of a cluster seals under the same root key, so a nonce that left out which node made it would
     /// repeat on two nodes that booted in the same millisecond.
@@ -670,7 +700,7 @@ impl NodeFacts for OnThisNode<'_> {
 
 /// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs, as
 /// `temper_host::pointers::PointerTurns` takes them. A deploy reaches this node here, with no restart.
-fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants) -> Result<(), WillNotServe> {
+fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>, grants: &Grants) -> Result<(), WillNotServe> {
     let mut turns = PointerTurns::default();
     let grants = grants.clone();
     node.keep_running(PointerTurns::every_ms(), move |node| {
@@ -701,7 +731,7 @@ struct OutsideBegins {
     jitter: KeyBytes,
     trusted: Authorities,
     /// What it follows of each app's grants from then on: those it was started with, and those it finds as it runs.
-    grants: NodeGrants,
+    grants: Grants,
 }
 
 /// What one of this host's calls came to, handed to the node's program as done, since each call holds its thread until
@@ -718,7 +748,7 @@ impl<T: Unpin> core::future::Future for Done<T> {
 
 /// What this node's program meets of its node as it starts (`temper_host::program`): this host's I/O, each call holding
 /// its thread as the node's own calls do, and its long-running parts begun on threads of their own.
-struct ServeSeam(Node<Hosted<PlatformMachine>>, NodeGrants);
+struct ServeSeam(Node<Hosted<PlatformMachine>>, Grants);
 
 impl ProgramSeam for ServeSeam {
     type Parts = OutsideBegins;
@@ -816,12 +846,12 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     };
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
     let host = ModuleHost::new().map_err(|_| WillNotServe::ModuleHost)?;
-    let grants = if settings.stores.is_some() {
-        NodeGrants::finding_others()
+    let mut grants = if settings.stores.is_some() {
+        Grants::finding_others()
     } else {
-        NodeGrants::new()
+        Grants::new()
     };
-    let (bundles, outside_work) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api, (&host, &grants))?;
+    let (bundles, outside_work) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api, (&host, &mut grants))?;
     let mut given = Given::from(bundles);
     if let Some(stores) = &settings.stores {
         given = given.finding_others_in(BundleStore {
