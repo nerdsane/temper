@@ -849,6 +849,19 @@ This record starts from what was written down by 9 November, so some details are
   7. **The simulator's own workload requests and held requests** (`request_steps`, `held_requests_turn`) go to the actor without the shell's ask, unlike serve's, so DST doesn't run the fix on them.
   8. **Serve's `heard` checks and then adopts in two steps.** With every request thread on a holder now asking, an older answer can be adopted over a newer one just before a request is decided. This was so before the fix, which makes it more likely. The simulator runs one thread, so DST can't show it.
 
+## 180. The runtime's timers core sent a second scanner write while one was out, when an election read was answered past its deadline
+
+- **Scenario:** start-path's `first_start_records_the_platform_issuer_once` seed 102. On main 1b1dc1a13 it fails with "transition 867: node 1 broke a core rule: 2 scanner writes at once", trace 899c745fba3c6f5b, the same trace as at f2592f90d. temperd's harness checks each core's rules after every step (`validate_cores`).
+- **Found at:** f2592f90d, where stream A1 saw it. The scenario is frozen under decision 189, but the rule it broke is the runtime's own. It is the bug `run/for-arun.md` holds as its bug 8. v2's patch 946240320 (8 November) fixed it by skipping that election round, and decision 169 dropped that patch with no scenario or seed on record; this is the first run on record that shows it.
+- **Found by:** (a) DST, with the fault it needed: node 1's stalls, whose timers the simulator wakes late after each resume. Traced with scratch prints (4f7a1a6d2 and the commit after it, never pushed) on node 1, boot 6:
+  - its election read went out at mono 3058, deadline 5058;
+  - the node stalled at 44931 ms on the cluster's clock and again at 76961 ms, and each time it resumed its timers woke 77 and then 58 transitions late;
+  - the read's answer (found) was heard at mono 27343, before any timer turn had ended it, and the core sent its scanner write, deadline 29343;
+  - the timer turn at mono 27410 found the next election due (at 23058), sent a read, heard it found at 27785, and sent a second write while the first was still out.
+- **Wrong:** the timers core's own rule, in `crates/timers/src/core/validate.rs`: at most one scanner write at once. A real process stalled past a request's deadline can hear that request's answer before its timer turn, as the simulated one does, so the order of events is one a node can meet.
+- **Where:** the pinned runtime: `Timers::timer` in `vendor/temperd/crates/timers/src/core.rs`.
+- **Fixed:** this push, as v2's own patch under decision 188 (`vendor/temperd/VENDORED.md`), and offered to Arun in `run/for-arun.md`. When the election falls due while a scanner write is out, its read waits until that write's deadline, which that turn's time-outs reach first, so no second write goes out beside one. At the fix, seed 102 passes, and temperd's own timers tests (`cargo test -p temperd-timers`) pass, 76 and 8.
+
 # Part 2: bugs in the DST harness itself
 
 ## 178. The assertion library saw a reply under its caller's name for the actor and its release under the simulator's, so a reply a current holder let go broke a_reply_comes_only_from_a_current_holder

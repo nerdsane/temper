@@ -1,7 +1,7 @@
 //! A log has no gap: on every node that serves an actor's log, its commits are at positions 0, 1, 2 and on, one after
 //! another, after every step. The simulator's assertion library holds the other half at each commit and restore, each
-//! row under its own position's key (`a_commit_is_all_or_nothing`), and no property of it holds this one. It names no SPEC promise until a plant shows it
-//! can fail (run/unit-notes/new-dst-design.md).
+//! row under its own position's key (`a_commit_is_all_or_nothing`), and no property of it holds this one. It names no
+//! SPEC promise until a plant shows it can fail (run/unit-notes/new-dst-design.md).
 use super::invariant::{Broken, Invariant, Observed, SpecId};
 use temper_kernel::commit::CommitRecord;
 
