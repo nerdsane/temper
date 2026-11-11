@@ -1,0 +1,786 @@
+"""The three DST guards of decision 183, each a mode of this one program, which its check script runs.
+
+`copies` (checks/47-sim-runs-production, C-04, C-09): the simulator and what scenarios share hold no copy of what
+production holds. It reads the Rust source of `crates/temper-sim`, `crates/temper-scenarios` and `scenarios/` against
+every production crate's (each crate under `crates/` but those two, and each under `vendor/temperd/crates` but the
+pinned harness and its test crates):
+- `dep`: a dependency of temper-sim, by line or by table, that is neither a production crate nor one
+  `OTHER_DEPENDENCIES` names with why;
+- `impl`: an `impl` of a trait a production crate defines and implements itself for a type of its own (a second
+  implementation of what production does), unless the trait is one of `SEAMS`, the I/O boundary each named with why,
+  or the file is one of `SAMPLES`, the folders the determinism linter lets implement the kernel's traits, for the
+  kernel's traits only; a trait production implements only over a type parameter (`MoveTable`, `MakesMachine`) is how
+  a scenario names its app, and its impls are apps;
+- `const`: an integer constant with the value of a production constant whose name it shares, whole or as its last words
+  (`ASK_HEAR_ITS_END_MS` and `HEAR_ITS_END_MS`);
+- `body`: a function whose body is one token shape with a production function's, once names and literals are set
+  aside, and at least `SHORTEST_COPY` tokens long.
+
+`fault-free` (checks/60-no-phase-without-faults, C-07, C-09): no scenario or phase draws no faults unless a row says
+why. In `scenarios/` and `crates/temper-scenarios/src` it finds each call that ends a run's faults (`quiet`,
+`faults_end`, `end_seeded_faults`), each run made with none (`faults: vec![]`, `faults: Vec::new()`, `.faults.clear()`),
+each hand-kept or filtered list of fault kinds (`faults: vec![FaultKind::..]`, `faults.retain(..)`), and each wait the
+simulator runs with no fault drawn (`drive`, `pass`, `pass_where`, `pass_at_the_stores_pace`), counted by file,
+function and kind. The simulator's own default faults are `numbers`' to hold (`fn:default`).
+
+`numbers` (checks/46-dst-numbers-pinned, C-04): no fault weight, bound, retry count or floor of the simulator or a
+scenario changes unless a decision row says so. In `crates/temper-sim/src`, `crates/temper-scenarios/src` and
+`scenarios/` it reads how each constant or static holding an integer literal is written, whole expression and
+operators included; how each function's struct literals write `rates:`, `steps:` and `faults:`; and the whole body of
+each simulator function named `weight...` (the fault weights, arm by arm) and of lib.rs's `default` and
+`as_a_node_runs` (a run's defaults), and holds each to its pin.
+
+Each guard's list sits beside this file. A line of `copies.txt` or a row of `fault-free.txt` marked `owed` is a
+pathology found on main at `BASE` that may only shrink: it must still be found at `BASE`, as many times or more, so no
+line can be written in for a new copy or phase, and a line no longer found fails until the change that removed its
+thing removes it too. A row of `fault-free.txt` that names a SPEC ID and says why is a phase that draws no faults on
+purpose. A pin of `numbers.txt` marked `base` must hold how the number was written at `BASE`; anything else takes
+`decision <n>`, and a number new to its file `decision <n>` or `new: <why>`. A file that `BASE` did not have needs no
+pins (a new scenario's numbers change nothing), but a pin it has must hold.
+
+What only a rule-11 review can refuse: raising an owed row's count back up to what `BASE` had, moving `BASE` (which
+takes whatever landed before it as owed), adding a seam, a sample folder or an other dependency, and a `decision <n>`
+that names no decision saying so. Exit 1 is a finding, exit 2 that this could not read what it reads. What a token scan
+can't see: a copy with its shape changed or under `SHORTEST_COPY`, a rule re-derived in other words, a trait
+implemented through a macro, a fault-free wait under another name or inside a helper (a helper that quiets is counted
+once, where it calls), a floor written as a literal in an assertion, and whether a decision row says what its pin
+says; the inventory in the records (run/unit-notes/dst-pathologies.md) and the reviews are what catch those.
+"""
+import hashlib
+import os
+import re
+import subprocess
+import sys
+
+BASE = "065bd1af4fef309a0b70e2624d259c6cd9c45444"
+HERE = "checks/dst-guards"
+SIM = "crates/temper-sim/src"
+SCENARIO_CODE = ("scenarios", "crates/temper-scenarios/src")
+NOT_PRODUCTION = {"temper-sim", "temper-scenarios"}
+VENDOR = "vendor/temperd/crates"
+VENDOR_NOT_PRODUCTION = {"dst", "simdisk", "testing", "probe", "loopback", "macros"}
+OTHER_DEPENDENCIES = {
+    "temperd-dst": "the pinned harness: the simulated cluster, bucket, disk, network, clock and scheduler",
+    "p256": "the simulated world's TLS: P-256's exchange with a secret the seed draws (decision 143, item 12)",
+    "rcgen": "the simulated world's TLS: certificates made from the seed (decision 143, item 12)",
+    "rustls": "the simulated world's TLS: rustls's own server on the far side (decision 143, item 12)",
+    "time": "the simulated world's TLS: a certificate's dates from the run's clock (decision 143, item 12)",
+}
+SEAMS = {
+    "temper_host::node_task::NodeSeam": "a node's outside work's I/O: asks, waits, randomness, sends, module runs",
+    "temper_io::net::Network": "the network",
+    "temper_io::net::Stream": "a connection on the network",
+    "temper_egress::client::World": "the network an egress client goes out on",
+    "temper_kernel::commit::MoveWatch": "S-VERIFY-05's way to hear each move in the simulator, which no node has",
+    "temper_io::listen::Listener": "the listener's socket, which production's take_connections reads connections from",
+    "temper_io::listen::Connection": "one caller's connection to the listener",
+    "temper_io::listen::Turns": "how the listener's work takes its turns, which the run's scheduler gives it",
+}
+# The files of temper-sim that may implement the kernel's traits: the assertion library's doctored machines, each
+# breaking one property so that the library shows it can fail (the determinism linter's SAMPLE_FOLDERS name it too).
+SAMPLES = ("crates/temper-sim/src/assertions/report.rs", "crates/temper-scenarios/src/sample.rs", "scenarios/sim/foundation/",
+           "scenarios/host/conformance/")
+STD_TRAITS = {"Debug", "Display", "Write", "Default", "Clone", "Iterator", "Drop", "From", "Future", "Read", "Hash",
+              "PartialEq", "Eq", "PartialOrd", "Ord", "AsRef", "Deref", "Error", "FromStr", "TryFrom"}
+SHORTEST_COPY = 60
+KEYWORDS = set(
+    "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut "
+    "pub ref return self Self static struct super trait true type unsafe use where while".split()
+)
+INTEGER_TYPES = {"u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize"}
+# The struct-literal fields that say what faults a run draws and how long it goes on.
+DST_FIELDS = {"rates", "steps", "faults"}
+# The functions of the simulator's lib.rs that say what a run is when a scenario says nothing: their bodies are pinned.
+RUN_DEFAULTS = {"default", "as_a_node_runs"}
+QUIET_CALLS = {"quiet": "quiet", "faults_end": "faults-end", "end_seeded_faults": "end-seeded-faults"}
+WAIT_CALLS = {"drive": "drive", "pass": "pass", "pass_where": "pass-where", "pass_at_the_stores_pace": "pass-at-pace"}
+
+
+def fail(message):
+    print(f"dst guards: {message}")
+    sys.exit(2)
+
+
+class Disk:
+    """The tree as it stands."""
+
+    def __init__(self, root):
+        self.root = root
+
+    def files(self, directory, suffix):
+        found = []
+        for base, dirs, names in os.walk(os.path.join(self.root, directory)):
+            dirs[:] = sorted(d for d in dirs if d not in ("target", "tests", "benches", "examples", ".git"))
+            found += [os.path.relpath(os.path.join(base, n), self.root) for n in sorted(names) if n.endswith(suffix)]
+        return found
+
+    def dirs(self, directory):
+        path = os.path.join(self.root, directory)
+        return sorted(n for n in os.listdir(path) if os.path.isdir(os.path.join(path, n)))
+
+    def read(self, path):
+        try:
+            with open(os.path.join(self.root, path), encoding="utf-8") as f:
+                return f.read()
+        except OSError as e:
+            fail(f"{path}: {e}")
+
+
+class AtBase:
+    """The tree at BASE, read from git, so a list can be held to what was found there."""
+
+    def __init__(self, root):
+        self.root = root
+        listed = subprocess.run(["git", "-C", root, "ls-tree", "-r", "--name-only", BASE], capture_output=True, text=True)
+        if listed.returncode != 0:
+            fail(f"git can't read {BASE[:9]}, which the lists are held to: {listed.stderr.strip()}")
+        self.paths = listed.stdout.splitlines()
+        self.cache = {}
+
+    def files(self, directory, suffix):
+        skip = ("/target/", "/tests/", "/benches/", "/examples/")
+        prefix = directory.rstrip("/") + "/"
+        return sorted(p for p in self.paths if p.startswith(prefix) and p.endswith(suffix)
+                      and not any(s in "/" + p[len(prefix):] for s in skip))
+
+    def dirs(self, directory):
+        prefix = directory.rstrip("/") + "/"
+        return sorted({p[len(prefix):].split("/")[0] for p in self.paths if p.startswith(prefix) and "/" in p[len(prefix):]})
+
+    def files_at_base(self):
+        return set(self.paths)
+
+    def read(self, path):
+        if not self.cache:
+            wanted = [p for p in self.paths if p.endswith((".rs", ".toml")) and p.startswith(("crates/", "vendor/temperd/crates/", "scenarios/"))]
+            batch = subprocess.run(["git", "-C", self.root, "cat-file", "--batch"], input="".join(f"{BASE}:{p}\n" for p in wanted).encode(), capture_output=True)
+            if batch.returncode != 0:
+                fail(f"git can't read the files of {BASE[:9]}")
+            data, at = batch.stdout, 0
+            for p in wanted:
+                header_end = data.index(b"\n", at)
+                size = int(data[at:header_end].split()[2])
+                self.cache[p] = data[header_end + 1 : header_end + 1 + size].decode("utf-8", "replace")
+                at = header_end + 1 + size + 1
+        if path not in self.cache:
+            fail(f"{path} is not in {BASE[:9]}")
+        return self.cache[path]
+
+
+TOKEN = re.compile(
+    r"""(?P<ws>\s+)
+    |(?P<line>//[^\n]*)
+    |(?P<raw>b?r(?P<hashes>\#*)")
+    |(?P<str>b?"(?:\\.|[^"\\])*")
+    |(?P<char>b?'(?:\\.|[^'\\])')
+    |(?P<life>'[A-Za-z_][A-Za-z0-9_]*)
+    |(?P<num>0x[0-9a-fA-F_]+(?:[iu]\d+|usize|isize)?|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?(?:[A-Za-z_][A-Za-z0-9_]*)?)
+    |(?P<id>r\#[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*)
+    |(?P<path>::)
+    |(?P<punct>.)""",
+    re.X | re.S,
+)
+
+
+def tokens_of(text):
+    """(kind, text, line) for each token; comments and whitespace dropped, strings and chars as literals."""
+    out = []
+    i, line = 0, 1
+    while i < len(text):
+        if text.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < len(text) and depth:
+                if text.startswith("/*", j):
+                    depth, j = depth + 1, j + 2
+                elif text.startswith("*/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            line += text.count("\n", i, j)
+            i = j
+            continue
+        m = TOKEN.match(text, i)
+        if not m:
+            fail(f"no token at {i}")
+        kind = m.lastgroup
+        if kind == "hashes":
+            kind = "raw"
+        end = m.end()
+        if kind == "raw":
+            close = '"' + m.group("hashes")
+            found = text.find(close, m.end())
+            if found < 0:
+                fail("a raw string with no end")
+            end = found + len(close)
+            out.append(("lit", text[i:end], line))
+        elif kind in ("str", "char"):
+            out.append(("lit", m.group(), line))
+        elif kind in ("num", "id"):
+            out.append((kind, m.group(), line))
+        elif kind in ("path", "punct", "life"):
+            out.append(("p", m.group(), line))
+        line += text.count("\n", i, end)
+        i = end
+    return out
+
+
+def match_close(toks, at, open_="{", close="}"):
+    depth = 0
+    for j in range(at, len(toks)):
+        if toks[j][1] == open_:
+            depth += 1
+        elif toks[j][1] == close:
+            depth -= 1
+            if depth == 0:
+                return j
+    return len(toks) - 1
+
+
+def use_tree(toks, i, prefix, names):
+    path = list(prefix)
+    while i < len(toks):
+        kind, t = toks[i][0], toks[i][1]
+        if t == "{":
+            end = match_close(toks, i)
+            j = i + 1
+            while j < end:
+                j = use_tree(toks, j, path, names)
+                if j < end and toks[j][1] == ",":
+                    j += 1
+            return end + 1
+        if t == "*":
+            return i + 1
+        if kind == "id":
+            path.append(t)
+            if i + 1 < len(toks) and toks[i + 1][1] == "::":
+                i += 2
+                continue
+            alias = t
+            if i + 2 < len(toks) and toks[i + 1][1] == "as":
+                alias = toks[i + 2][1]
+                i += 2
+            if alias != "self":
+                names[alias] = "::".join(path)
+            elif len(path) > 1:
+                names[path[-2]] = "::".join(path[:-1])
+            return i + 1
+        return i + 1
+    return i
+
+
+def uses_of(toks):
+    names = {}
+    for i, tok in enumerate(toks):
+        if tok[1] == "use" and (i == 0 or toks[i - 1][1] in (";", "}", "{", "]", "pub", ")")):
+            use_tree(toks, i + 1, [], names)
+    return names
+
+
+def crate_of(path):
+    parts = path.split("/")
+    if parts[0] == "crates":
+        return parts[1].replace("-", "_")
+    if parts[:3] == ["vendor", "temperd", "crates"]:
+        return "temperd_" + parts[3].replace("-", "_")
+    return None
+
+
+def module_path(path):
+    inside = path.split("/src/", 1)[1][: -len(".rs")].split("/")
+    if inside[-1] in ("lib", "main", "mod"):
+        inside = inside[:-1]
+    if inside and inside[0] == "bin":
+        inside = []
+    return inside
+
+
+def production_files(tree):
+    files = []
+    for name in tree.dirs("crates"):
+        if name not in NOT_PRODUCTION:
+            files += tree.files(f"crates/{name}/src", ".rs")
+    for name in tree.dirs(VENDOR):
+        if name not in VENDOR_NOT_PRODUCTION:
+            files += tree.files(f"{VENDOR}/{name}/src", ".rs")
+    return files
+
+
+def integer_value(toks):
+    text = ""
+    for kind, t, _ in toks:
+        if kind == "num":
+            digits = re.sub(r"(u|i)(8|16|32|64|128|size)$", "", t.replace("_", ""))
+            if not re.fullmatch(r"\d+|0x[0-9a-fA-F]+", digits):
+                return None
+            text += str(int(digits, 0))
+        elif t in ("*", "+", "-", "(", ")"):
+            text += t
+        else:
+            return None
+    if not text or not re.fullmatch(r"[\d*+\-()]+", text):
+        return None
+    try:
+        return eval(text, {"__builtins__": {}}, {})  # digits and + - * ( ) only, as checked above
+    except (SyntaxError, ZeroDivisionError):
+        return None
+
+
+def item_end(toks, at):
+    """The index of the `;` that ends the item starting at `at`, past any brackets."""
+    depth = 0
+    for j in range(at, len(toks)):
+        t = toks[j][1]
+        if t in "([{":
+            depth += 1
+        elif t in ")]}":
+            depth -= 1
+        elif t == ";" and depth == 0:
+            return j
+    return len(toks) - 1
+
+
+def value_start(toks, at):
+    """Where a const's or static's `=` is, its type read from `at`, or None for a const generic or a declaration."""
+    depth = 0
+    for j in range(at, len(toks)):
+        t = toks[j][1]
+        if t in "([<":
+            depth += 1
+        elif t in ")]>":
+            if depth == 0:
+                return None
+            depth -= 1
+        elif depth == 0 and t == "=":
+            return j
+        elif depth == 0 and t in (";", ",", "{"):
+            return None
+    return None
+
+
+def constants_of(toks):
+    """(name, integer value) of each `const NAME: <integer type> = <integer expression>;`."""
+    found = []
+    for i in range(len(toks) - 4):
+        if toks[i][1] == "const" and toks[i + 1][0] == "id" and toks[i + 2][1] == ":" and toks[i + 3][1] in INTEGER_TYPES and toks[i + 4][1] == "=":
+            value = integer_value(toks[i + 5 : item_end(toks, i)])
+            if value is not None:
+                found.append((toks[i + 1][1], value))
+    return found
+
+
+def functions_of(toks):
+    """(name, body shape, size, first token, last token) of each function with a body."""
+    found = []
+    i = 0
+    while i < len(toks):
+        if toks[i][1] == "fn" and i + 1 < len(toks) and toks[i + 1][0] == "id":
+            name = toks[i + 1][1]
+            j, depth = i + 2, 0
+            while j < len(toks):
+                t = toks[j][1]
+                if t in "([<":
+                    depth += 1
+                elif t in ")]>":
+                    depth -= 1
+                elif t in (";", "{") and depth <= 0:
+                    break
+                j += 1
+            if j < len(toks) and toks[j][1] == "{":
+                end = match_close(toks, j)
+                shape = [t if (k == "id" and t in KEYWORDS) else ("I" if k == "id" else ("L" if k in ("num", "lit") else t))
+                         for k, t, _ in toks[j : end + 1]]
+                found.append((name, " ".join(shape), len(shape), j, end))
+            i = j
+        i += 1
+    return found
+
+
+def enclosing(functions, at):
+    """The innermost function whose body holds this token, or `-` for none."""
+    best = None
+    for name, _, _, first, last in functions:
+        if first <= at <= last and (best is None or first >= best[1]):
+            best = (name, first)
+    return best[0] if best else "-"
+
+
+def traits_defined(tree, files):
+    defined = {}
+    for path in files:
+        toks = tokens_of(tree.read(path))
+        prefix = [crate_of(path)] + module_path(path)
+        for i in range(len(toks) - 1):
+            if toks[i][1] == "trait" and toks[i + 1][0] == "id" and (i == 0 or toks[i - 1][1] != "impl"):
+                defined.setdefault(toks[i + 1][1], set()).add("::".join(prefix + [toks[i + 1][1]]))
+    return defined
+
+
+def impls_of(toks, uses):
+    found = []
+    for i, tok in enumerate(toks):
+        if tok[1] != "impl":
+            continue
+        j = i + 1
+        generic = False
+        if j < len(toks) and toks[j][1] == "<":
+            close = match_close(toks, j, "<", ">")
+            generic = any(kind == "id" for kind, _, _ in toks[j + 1 : close])
+            j = close + 1
+        start, depth = j, 0
+        while j < len(toks):
+            t = toks[j][1]
+            if t == "<":
+                depth += 1
+            elif t == ">":
+                depth -= 1
+            elif depth == 0 and t in ("for", "{", "where", ";"):
+                break
+            j += 1
+        if j >= len(toks) or toks[j][1] != "for":
+            continue
+        written = [t for _, t, _ in toks[start:j]]
+        if "<" in written:
+            written = written[: written.index("<")]
+        written = "".join(written)
+        k, ty = j + 1, []
+        while k < len(toks) and toks[k][1] not in ("{", "where"):
+            ty.append(toks[k][1])
+            k += 1
+        first = written.split("::")[0]
+        resolved = uses[first] + written[len(first):] if first in uses else (written if "::" in written else None)
+        found.append((written, resolved, "".join(ty), generic))
+    return found
+
+
+def copies(tree):
+    """What `copies` finds: one line per copy."""
+    sim_files = tree.files(SIM, ".rs") + scenario_files(tree)
+    prod_files = production_files(tree)
+    if len(sim_files) < 100 or len(prod_files) < 50:
+        fail(f"read {len(sim_files)} simulator files and {len(prod_files)} production files, too few to judge by")
+    found = set()
+    production_crates = {n for n in tree.dirs("crates") if n not in NOT_PRODUCTION}
+    production_crates |= {"temperd-" + n for n in tree.dirs(VENDOR) if n not in VENDOR_NOT_PRODUCTION}
+    in_deps = False
+    for line in tree.read("crates/temper-sim/Cargo.toml").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_deps = stripped in ("[dependencies]", "[dev-dependencies]", "[build-dependencies]")
+            table = re.fullmatch(r"\[(?:dev-|build-)?dependencies\.([A-Za-z0-9_-]+)\]", stripped)
+            if table and table.group(1) not in production_crates and table.group(1) not in OTHER_DEPENDENCIES:
+                found.add(f"dep {table.group(1)}")
+            continue
+        m = re.match(r"([A-Za-z0-9_-]+)\s*=", stripped)
+        if in_deps and m and m.group(1) not in production_crates and m.group(1) not in OTHER_DEPENDENCIES:
+            found.add(f"dep {m.group(1)}")
+    defined = traits_defined(tree, prod_files)
+    prod_consts, prod_bodies = {}, {}
+    # The traits production itself implements for a type of its own, not over a type parameter: a second implementation
+    # of one is a copy of what production does. A trait production implements only over a parameter (MoveTable,
+    # MakesMachine) is how a caller names its app, and its impls are apps, not copies.
+    implemented = set()
+    for path in prod_files:
+        toks = tokens_of(tree.read(path))
+        implemented |= {written.split("::")[-1] for written, _, _, generic in impls_of(toks, {}) if not generic}
+        for name, value in constants_of(toks):
+            prod_consts.setdefault(name, []).append((value, path))
+        for name, shape, size, _, _ in functions_of(toks):
+            if size >= SHORTEST_COPY:
+                prod_bodies.setdefault(shape, []).append((path, name))
+    own = set()
+    for path in sim_files:
+        toks = tokens_of(tree.read(path))
+        own |= {toks[i + 1][1] for i in range(len(toks) - 1) if toks[i][1] == "trait" and toks[i + 1][0] == "id"}
+    impls = 0
+    for path in sim_files:
+        toks = tokens_of(tree.read(path))
+        for written, resolved, ty, _ in impls_of(toks, uses_of(toks)):
+            impls += 1
+            name = written.split("::")[-1]
+            if name not in implemented:
+                continue
+            if resolved is None:
+                if name not in defined or name in STD_TRAITS or name in own:
+                    continue
+                resolved = sorted(defined[name])[0]
+            crate = resolved.split("::")[0]
+            if path.startswith(SAMPLES) and crate == "temper_kernel":
+                continue
+            if crate.startswith(("temper_", "temperd_")) and crate not in ("temper_sim", "temperd_dst") and resolved not in SEAMS:
+                found.add(f"impl {path} {resolved} for {ty}")
+        for name, value in constants_of(toks):
+            for pname, entries in prod_consts.items():
+                if "_" in name and "_" in pname and (pname == name or name.endswith("_" + pname) or pname.endswith("_" + name)):
+                    for pvalue, ppath in entries:
+                        if pvalue == value:
+                            found.add(f"const {path} {name} = {value} copies {ppath} {pname}")
+        for name, shape, size, _, _ in functions_of(toks):
+            if size >= SHORTEST_COPY and shape in prod_bodies:
+                ppath, pname = sorted(prod_bodies[shape])[0]
+                found.add(f"body {path} {name} copies {ppath} {pname}")
+    if impls == 0:
+        fail("found no impl of any trait in the simulator, so this reads nothing")
+    return found
+
+
+def scenario_files(tree):
+    files = []
+    for directory in SCENARIO_CODE:
+        files += tree.files(directory, ".rs")
+    if len(files) < 100:
+        fail(f"read only {len(files)} scenario files")
+    return files
+
+
+def fault_free(tree):
+    """What `fault-free` finds: (file, function, kind) -> how many times."""
+    counts = {}
+    for path in scenario_files(tree):
+        toks = tokens_of(tree.read(path))
+        functions = functions_of(toks)
+
+        def note(kind, at):
+            key = (path, enclosing(functions, at), kind)
+            counts[key] = counts.get(key, 0) + 1
+
+        for i in range(1, len(toks) - 1):
+            kind, t, _ = toks[i]
+            if kind == "id" and toks[i - 1][1] == "." and toks[i + 1][1] == "(":
+                if t in QUIET_CALLS:
+                    note(QUIET_CALLS[t], i)
+                elif t in WAIT_CALLS:
+                    note(WAIT_CALLS[t], i)
+                elif t == "clear" and i >= 2 and toks[i - 2][1] == "faults":
+                    note("no-faults", i)
+                elif t == "retain" and i >= 2 and toks[i - 2][1] == "faults":
+                    note("kinds-picked", i)
+            if t == "faults" and toks[i + 1][1] == ":" and i + 2 < len(toks):
+                rest = [x[1] for x in toks[i + 2 : i + 6]]
+                if rest[:4] == ["vec", "!", "[", "]"] or rest[:3] == ["Vec", "::", "new"]:
+                    note("no-faults", i)
+                elif rest[:3] == ["vec", "!", "["]:
+                    note("kinds-picked", i)
+    return counts
+
+
+def pinned_text(toks):
+    """How a pin writes an expression: its tokens with no spaces, or a digest when that is long or holds a mark a list
+    line can't (`|`, `#`, whitespace in a literal)."""
+    text = "".join(t for _, t, _ in toks)
+    if len(text) <= 80 and re.fullmatch(r"[A-Za-z0-9_:.*+\-/%()\[\],&<>!=]+", text):
+        return text
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def field_end(toks, at):
+    """The index just past a struct literal field's expression starting at `at`: its `,` or the closing brace."""
+    depth = 0
+    for j in range(at, len(toks)):
+        t = toks[j][1]
+        if t in "([{":
+            depth += 1
+        elif t in ")]}":
+            if depth == 0:
+                return j
+            depth -= 1
+        elif t == "," and depth == 0:
+            return j
+    return len(toks)
+
+
+def numbers(tree):
+    """What `numbers` finds: (file, name) -> how its value is written. A name is a constant's or a static's (`NAME@2`
+    for a second of one name in a file), `fn:<name>` for the body of a fault table or of the run's defaults, and
+    `<function>.<field>@<k>` for the k-th `rates:`, `steps:` or `faults:` a function's struct literals write."""
+    files = tree.files(SIM, ".rs") + scenario_files(tree)
+    found = {}
+    for path in files:
+        toks = tokens_of(tree.read(path))
+        functions = functions_of(toks)
+        seen = {}
+
+        def put(name, value):
+            seen[name] = seen.get(name, 0) + 1
+            if seen[name] > 1:
+                name = f"{name}@{seen[name]}"
+            found[(path, name)] = value
+
+        for i in range(len(toks) - 2):
+            if toks[i][1] in ("const", "static") and toks[i + 1][0] == "id" and toks[i + 2][1] == ":" and (i == 0 or toks[i - 1][1] != "*"):
+                eq = value_start(toks, i + 3)
+                if eq is None:
+                    continue
+                end = item_end(toks, eq)
+                if any(k == "num" for k, _, _ in toks[eq + 1 : end]):
+                    put(toks[i + 1][1], pinned_text(toks[eq + 1 : end]))
+            if (toks[i][1] in DST_FIELDS and toks[i][0] == "id" and toks[i + 1][1] == ":" and i > 0
+                    and toks[i - 1][1] in ("{", ",") and toks[i + 2][1] != ":"):
+                owner = enclosing(functions, i)
+                if owner != "-":
+                    put(f"{owner}.{toks[i][1]}", pinned_text(toks[i + 2 : field_end(toks, i + 2)]))
+        if path.startswith(SIM):
+            for name, _, _, first, last in functions:
+                if name.startswith("weight") or (path == f"{SIM}/lib.rs" and name in RUN_DEFAULTS):
+                    put(f"fn:{name}", pinned_text(toks[first : last + 1]))
+    if not found:
+        fail("found no number at all")
+    return found
+
+
+def list_lines(tree, name):
+    lines = []
+    for raw in tree.read(f"{HERE}/{name}").splitlines():
+        if raw.strip() and not raw.lstrip().startswith("#"):
+            lines.append(raw.strip())
+    return lines
+
+
+def run_copies(root):
+    disk, base = Disk(root), AtBase(root)
+    now, then = copies(disk), copies(base)
+    known = list_lines(disk, "copies.txt")
+    broken = 0
+    if len(known) != len(set(known)):
+        print(f"{HERE}/copies.txt names a copy twice")
+        broken = 1
+    for line in sorted(now - set(known)):
+        print(f"a copy of production in the simulator, not on {HERE}/copies.txt: {line}")
+        broken = 1
+    for line in sorted(set(known) - now):
+        print(f"{HERE}/copies.txt names a copy no longer found, so its line goes: {line}")
+        broken = 1
+    for line in sorted(set(known) - then):
+        print(f"{HERE}/copies.txt names a copy main did not hold at {BASE[:9]}, and the list may only shrink: {line}")
+        broken = 1
+    if not broken:
+        print(f"sim copies: {len(now)} known copies, each from {BASE[:9]}, none new")
+    return broken
+
+
+def run_fault_free(root):
+    disk, base = Disk(root), AtBase(root)
+    now, then = fault_free(disk), fault_free(base)
+    ids = set(disk.read("promises/ids.txt").split())
+    rows = {}
+    broken = 0
+    for line in list_lines(disk, "fault-free.txt"):
+        parts = [p.strip() for p in line.split("|")]
+        head = parts[0].split()
+        if len(parts) != 3 or len(head) != 4 or not head[3].isdigit():
+            print(f"{HERE}/fault-free.txt: a row is `<file> <function> <kind> <count> | <SPEC ID or owed> | <why>`: {line}")
+            broken = 1
+            continue
+        key = tuple(head[:3])
+        if key in rows:
+            print(f"{HERE}/fault-free.txt names {' '.join(key)} twice")
+            broken = 1
+        rows[key] = (int(head[3]), parts[1], parts[2])
+    for key, count in sorted(now.items()):
+        row = rows.get(key)
+        where = " ".join(key)
+        if row is None:
+            print(f"a phase with no faults and no row in {HERE}/fault-free.txt: {where} ({count})")
+            broken = 1
+            continue
+        listed, spec, why = row
+        if listed != count:
+            print(f"{HERE}/fault-free.txt says {where} {listed} times, and the tree has it {count} times")
+            broken = 1
+        if spec == "owed":
+            if then.get(key, 0) < listed:
+                print(f"{HERE}/fault-free.txt marks {where} owed {listed} times, but main had it {then.get(key, 0)} times at {BASE[:9]}, and owed rows may only shrink")
+                broken = 1
+        elif spec not in ids or not why:
+            print(f"{HERE}/fault-free.txt: {where} needs a SPEC ID that says why it draws no faults, and its reason: {spec!r}")
+            broken = 1
+    for key in sorted(set(rows) - set(now)):
+        print(f"{HERE}/fault-free.txt names a phase no longer found, so its row goes: {' '.join(key)}")
+        broken = 1
+    if not broken:
+        owed = sum(1 for r in rows.values() if r[1] == "owed")
+        print(f"fault-free phases: {len(rows)} rows, {owed} owed from {BASE[:9]}, {sum(now.values())} sites")
+    return broken
+
+
+def run_numbers(root):
+    disk, base = Disk(root), AtBase(root)
+    now, then = numbers(disk), numbers(base)
+    pins = {}
+    broken = 0
+    for line in list_lines(disk, "numbers.txt"):
+        parts = [p.strip() for p in line.split("|")]
+        head = parts[0].split()
+        if len(parts) != 2 or len(head) != 3:
+            print(f"{HERE}/numbers.txt: a pin is `<file> <name> <literals> | base, decision <n> or new: <why>`: {line}")
+            broken = 1
+            continue
+        key = (head[0], head[1])
+        if key in pins:
+            print(f"{HERE}/numbers.txt pins {' '.join(key)} twice")
+            broken = 1
+        pins[key] = (head[2], parts[1])
+    files_then = base.files_at_base()
+    for key, value in sorted(now.items()):
+        where = " ".join(key)
+        pin = pins.get(key)
+        if pin is None:
+            if key[0] not in files_then:
+                continue
+            print(f"a number with no pin in {HERE}/numbers.txt: {where} {value}")
+            broken = 1
+            continue
+        pinned, said = pin
+        if pinned != value:
+            print(f"{where} is {value} and its pin says {pinned}: a change takes a decision row in its pin")
+            broken = 1
+        if said == "base":
+            if then.get(key) != pinned:
+                print(f"{HERE}/numbers.txt pins {where} at {pinned} as main held it at {BASE[:9]}, where it was {then.get(key, 'not there')}: a change takes `decision <n>`")
+                broken = 1
+        elif said.startswith("new:"):
+            if key in then or not said[4:].strip():
+                print(f"{HERE}/numbers.txt: {where} was there at {BASE[:9]}, so a change takes `decision <n>`, not `new:`, and `new:` says why")
+                broken = 1
+        elif not re.fullmatch(r"decision \d+[a-z]?( \([a-z0-9]+\))?(;.*)?", said):
+            print(f"{HERE}/numbers.txt: {where}'s pin says {said!r}, which is not base, decision <n> or new: <why>")
+            broken = 1
+    for key in sorted(set(pins) - set(now)):
+        print(f"{HERE}/numbers.txt pins a number no longer found, so its pin goes: {' '.join(key)}")
+        broken = 1
+    if not broken:
+        print(f"dst numbers: {len(now)} pinned, none changed without a decision row")
+    return broken
+
+
+def write_lists(root):
+    """`guards.py write <root>`: the lists as main holds them at BASE, for the commit that first lands them."""
+    base = AtBase(root)
+    with open(os.path.join(root, HERE, "copies.txt"), "w", encoding="utf-8") as f:
+        f.write(f"# Copies of production in crates/temper-sim, crates/temper-scenarios and scenarios/ on main at {BASE[:9]} (decision 183). Only shrinks.\n")
+        for line in sorted(copies(base)):
+            f.write(line + "\n")
+    with open(os.path.join(root, HERE, "fault-free.txt"), "w", encoding="utf-8") as f:
+        f.write(f"# Phases that draw no faults, on main at {BASE[:9]} (decision 183): <file> <function> <kind> <count> | <SPEC ID or owed> | <why>.\n")
+        for key, count in sorted(fault_free(base).items()):
+            f.write(f"{' '.join(key)} {count} | owed | on main at {BASE[:9]}; inventory E-L21, E-L26 and the sweep\n")
+    with open(os.path.join(root, HERE, "numbers.txt"), "w", encoding="utf-8") as f:
+        f.write(f"# The numbers of the simulator and the scenarios, pinned as main held them at {BASE[:9]} (decision 183): <file> <name> <literals> | base, decision <n> or new: <why>.\n")
+        for key, value in sorted(numbers(base).items()):
+            f.write(f"{key[0]} {key[1]} {value} | base\n")
+
+
+def main():
+    if len(sys.argv) != 3:
+        fail("usage: guards.py copies|fault-free|numbers|write <root>")
+    mode, root = sys.argv[1], sys.argv[2]
+    if mode == "write":
+        write_lists(root)
+        sys.exit(0)
+    runs = {"copies": run_copies, "fault-free": run_fault_free, "numbers": run_numbers}
+    if mode not in runs:
+        fail(f"no mode {mode}")
+    sys.exit(runs[mode](root))
+
+
+if __name__ == "__main__":
+    main()

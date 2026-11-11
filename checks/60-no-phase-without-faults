@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# No scenario or phase draws no faults unless a row says why (C-07, C-09; decision 183). In scenarios/ and
+# crates/temper-scenarios, each call that ends a run's faults (quiet, faults_end, end_seeded_faults), each run made with
+# none, each hand-kept or filtered list of fault kinds, and each wait the simulator runs with no fault drawn (drive,
+# pass, pass_where, pass_at_the_stores_pace), by file, function and kind, is a row of
+# checks/dst-guards/fault-free.txt: a SPEC ID and why, or `owed` for what main held at 065bd1af4, which may only shrink.
+# A site with no row fails, a count that differs fails, and so does a row whose site is gone.
+# Exit 1 is a phase with no row, and exit 2 that this could not read what it reads.
+# covers = ["C-07", "C-09"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["scenarios", "crates/temper-scenarios", "promises/ids.txt", "checks/dst-guards", "version:python3"]
+set -uo pipefail
+python3 -I checks/dst-guards/guards.py fault-free .
