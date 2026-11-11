@@ -339,11 +339,12 @@ which would wait for the deploy's answer, went back to D (inventory row B3-17, t
 since its 240 waits of 1 s are the world's number, not the bundle route's. What `under_faults` leaves is main's racing
 loop (`round`/`run_out`), the world's own client still (inventory row B-23). Seeds 0-19 once at this commit (run dst-rai-a00558a8e, ws-9, 14:48-14:50 UTC, 11 Nov, with main e172d4153 in, whose
 `Sim::drive` draws faults): 331 of 440 red, by cause below (rows of run/unit-notes/dst-pathologies.md), main's
-a_spawn_makes_only_its_own_records_child among them (9, each a setup request or a log's read under the faults). No
+a_spawn_makes_only_its_own_records_child among them (9, each a setup request, the script's own first move or a log's
+read under the faults). No
 assertion of a script changed. The red this move shows: a planted door that answers an actor with files as one with none
 (scratch, never committed) fails every seed 0-2 here with "a tenant, under the platform's credential should have gone
 through, and got 401 {"code":"unknown_issuer"}" (66 of 66, run plant-rai-a00558a8e at a00558a8e, ws-9, 14:49-14:50 UTC,
-11 Nov; of the other seeds that run tried, those this section named at b831b2098, 300 more fail the same way), and passes
+11 Nov; of the other seeds that run tried, those this file's lines named then, 300 more fail the same way), and passes
 at main 8c72881f6 on the world's own client, whose asks went past the door.
 
 The world's setup and the script under default faults (row B3-9; stream F traced a red of this kind, typed-status's
