@@ -12,8 +12,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::invariant::{Broken, Invariant, Observed, SpecId};
+use temper_egress::effects::KEY_HEADER;
+use temper_ir::kinds::door::{Door, Reach};
+use temper_ir::kinds::module::ModuleForm;
+use temper_ir::values::Name;
 use temper_kernel::commit::CommitRecord;
-use temper_kernel::module_call::DoorEntry;
+use temper_kernel::module_call::{DoorEntry, door_call_key};
 
 /// Each door call a run makes is journaled as started at most once and ended at most once, its end after its start, and
 /// no start comes after its end: a run replayed from its journal is handed what the journal holds, and never sends again.
@@ -21,6 +25,12 @@ pub struct DoorCallsJournaledOnce;
 
 /// Each module call comes to at most one outcome in its log: a run that ends twice, on two holders, journals the first.
 pub struct EachCallEndsOnce;
+
+/// The outside world hears each door call of a calling module's run at most once, by the key it goes out under
+/// (`temper_kernel::module_call::door_call_key`), and only a call some log journaled as started: a destination that does
+/// not honour keys would see a second request as a second effect. It reads only requests to a destination a calling
+/// module of a held actor's app declares, as that app's bundle names its host.
+pub struct SendsOnceAJournaledStart;
 
 impl Invariant for DoorCallsJournaledOnce {
     fn name(&self) -> &'static str {
@@ -52,6 +62,81 @@ impl Invariant for EachCallEndsOnce {
         }
         Ok(())
     }
+}
+
+impl Invariant for SendsOnceAJournaledStart {
+    fn name(&self) -> &'static str {
+        "sends_once_a_journaled_start"
+    }
+    fn covers(&self) -> &'static [SpecId] {
+        &[]
+    }
+    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+        let (logs, deferred) = served(seen).map_err(|what| broken(self.name(), what))?;
+        let mut started: BTreeSet<String> = BTreeSet::new();
+        let mut hosts: BTreeSet<String> = BTreeSet::new();
+        for Log { actor, commits, .. } in &logs {
+            hosts.extend(calling_hosts(seen, actor));
+            for commit in commits {
+                for entry in &commit.door_journal {
+                    if let DoorEntry::Started { key, place, .. } = entry {
+                        let sent = door_call_key(key, *place)
+                            .map_err(|why| broken(self.name(), format!("{actor}: run {key} names no key: {why:?}")))?;
+                        started.insert(sent);
+                    }
+                }
+            }
+        }
+        let mut heard: BTreeMap<String, usize> = BTreeMap::new();
+        for request in seen.outside_heard() {
+            let to_a_calling_module = request.tls_name.as_ref().is_some_and(|host| hosts.contains(host));
+            if !to_a_calling_module {
+                continue;
+            }
+            for key in request.header(KEY_HEADER) {
+                *heard.entry(key.to_owned()).or_default() += 1;
+            }
+        }
+        for (key, times) in &heard {
+            if *times > 1 {
+                return Err(broken(self.name(), format!("the outside world heard door call {key} {times} times")));
+            }
+            // A start not read at this step, its log's read deferred, may hold it: that waits for a step that reads all.
+            if !deferred && !started.contains(key) {
+                return Err(broken(
+                    self.name(),
+                    format!("the outside world heard door call {key}, which no log journals as started"),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The hosts of the destinations a calling module of this actor's app declares, as its bundle names them.
+fn calling_hosts(seen: &Observed<'_>, actor: &str) -> Vec<String> {
+    let Some(app) = seen.app_served(actor) else {
+        return vec![];
+    };
+    let named: BTreeSet<&str> = app
+        .module_contracts
+        .iter()
+        .filter_map(|contract| match &contract.form {
+            ModuleForm::Calling { destinations } => Some(destinations.iter().map(Name::as_str)),
+            ModuleForm::Pure => None,
+        })
+        .flatten()
+        .collect();
+    app.doors
+        .iter()
+        .filter_map(|door| match door {
+            Door::Destination(destination) if named.contains(destination.name.as_str()) => match &destination.reach {
+                Reach::Endpoint(endpoint) => Some(endpoint.host.as_str().to_owned()),
+                Reach::ConnectionService { .. } => None,
+            },
+            _ => None,
+        })
+        .collect()
 }
 
 /// What broke, as this invariant names it.

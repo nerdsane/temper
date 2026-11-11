@@ -52,6 +52,7 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_tenant::NoTenantCrossed),
         Box::new(super::inv_modules::DoorCallsJournaledOnce),
         Box::new(super::inv_modules::EachCallEndsOnce),
+        Box::new(super::inv_modules::SendsOnceAJournaledStart),
     ]
 }
 
