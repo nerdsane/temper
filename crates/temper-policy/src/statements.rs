@@ -515,7 +515,7 @@ pub fn policy_of(
 /// A statement's stable name, worked out from what it says and scoped by the tenant and app serving it, so moving it
 /// keeps its name, changing what it says gives it a new one, and the same words in two apps are two statements
 /// (S-POLICY-01). An engine error names only this.
-pub fn statement_name(serving_in: &str, statement: &Statement) -> String {
-    let says = format!("{serving_in}\n{statement:?}");
+pub fn statement_name(_serving_in: &str, statement: &Statement) -> String {
+    let says = format!("{statement:?}");
     format!("statement_{}", sha256(says.as_bytes()).hex())
 }
