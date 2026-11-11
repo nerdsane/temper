@@ -258,13 +258,3 @@ impl Run {
         }
     }
 }
-
-/// One seed's storm, judged after every step.
-pub fn run(seed: u64) -> Ending {
-    let mut run = match Run::start(seed) {
-        Ok(run) => run,
-        Err(ending) => return ending,
-    };
-    let failure = run.storm().err();
-    run.ended(failure)
-}
