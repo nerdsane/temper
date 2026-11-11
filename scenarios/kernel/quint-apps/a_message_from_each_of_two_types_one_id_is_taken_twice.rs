@@ -1,0 +1,104 @@
+//! covers = ["S-WORK-05", "S-COMMIT-03"]
+//! route = "dst"
+//!
+//! One id may name records of several types, each in an actor of its own (decision 164 (s)). Here a runner and a courier
+//! share the id `x`, and each sends the desk a message from its first move. Both moves come under one caller's key, which
+//! is a key of each actor's own log, and each commit sits at the same place in its log. A message is told apart from any
+//! other actor's by its key, so the desk takes each once: two takes, one from each sender, and each sender lands.
+use super::held_logs::{held_log, last_of, up};
+use super::running::{Run, STEPS, ask, committed, ended, started_as_a_node_runs, stopped};
+use super::table_workload::scripted_on;
+use super::texts::MESSENGERS;
+use crate::Ending;
+use temper_ir::values::{Name, OpaqueId, Value};
+use temper_kernel::served::ServedMachine;
+use temper_sim::{Failure, Sim};
+
+const DESK: &str = "d1";
+const DESK_ACTOR: &str = "Desk-d1";
+/// The id the runner and the courier share.
+const SHARED: &str = "x";
+/// The one key both first moves come under.
+const ONE_KEY: &str = "one-key-for-both";
+/// Past a lease, a scan and a resend, with nothing asking.
+const WATCHED_MS: u64 = 5 * 60_000;
+
+fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), Failure> {
+    let open = scripted_on(DESK_ACTOR, DESK, "open_desk", vec![], "script-open");
+    let reply = ask(sim, run, seed, &open)?;
+    committed(sim, seed, "open_desk", &reply)?;
+    let to_desk = Value::Id {
+        record: Name::parse("Desk").expect("a script names a record"),
+        id: OpaqueId::new(DESK.to_owned()),
+    };
+    let senders = [
+        ("Runner", "send_run", "run_landed"),
+        ("Courier", "send_post", "post_landed"),
+    ];
+    let mut at = Vec::new();
+    for (record, action, _) in senders {
+        let send = scripted_on(
+            &format!("{record}-{SHARED}"),
+            SHARED,
+            action,
+            vec![("desk".to_owned(), to_desk.clone())],
+            ONE_KEY,
+        );
+        let reply = ask(sim, run, seed, &send)?;
+        at.push(committed(sim, seed, action, &reply)?);
+    }
+    if at.first() != at.last() {
+        return Err(stopped(
+            sim,
+            seed,
+            format!("the two first moves came at {at:?} in their logs, so this tests no two commits at one place"),
+        ));
+    }
+    let up_now = up(sim);
+    sim.pass(WATCHED_MS, &up_now, run)?;
+
+    let log = held_log(sim, run, seed, DESK_ACTOR, &open)?;
+    let takes: Vec<String> = log
+        .iter()
+        .filter(|commit| commit.action.as_str() == "take")
+        .map(|commit| {
+            let from = commit
+                .written
+                .iter()
+                .find_map(|written| written.fields.get(&Name::parse("last_from").ok()?));
+            format!("{}:{from:?}", commit.position)
+        })
+        .collect();
+    if takes.len() != 2 {
+        return Err(stopped(
+            sim,
+            seed,
+            format!(
+                "a runner and a courier sharing the id {SHARED} each sent {DESK_ACTOR} a message, and it took {takes:?}"
+            ),
+        ));
+    }
+    for (record, _, landed) in senders {
+        let actor = format!("{record}-{SHARED}");
+        let wake = scripted_on(&actor, SHARED, landed, vec![], &format!("script-wake-{record}"));
+        let log = held_log(sim, run, seed, &actor, &wake)?;
+        let status = last_of(&log, record, SHARED).and_then(|fields| fields.get(&Name::parse("status").ok()?).cloned());
+        if !matches!(&status, Some(Value::Sum { variant, .. }) if variant.as_str() == "Landed") {
+            return Err(stopped(
+                sim,
+                seed,
+                format!("{actor}'s message was taken, and {actor} reads {status:?}"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn run(seed: u64) -> Ending {
+    let (mut sim, mut run) = match started_as_a_node_runs(seed, MESSENGERS, STEPS) {
+        Ok(started) => started,
+        Err(ending) => return ending,
+    };
+    let went = script(&mut sim, &mut run, seed).and_then(|()| sim.run(&mut run));
+    ended(&sim, went.err(), Ok(()))
+}
