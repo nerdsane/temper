@@ -4744,7 +4744,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
     /// grammar lists going on first.
     fn goes_on(&mut self, at: usize, owes_body: bool) -> bool /*@ named goes @*/
 /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), !owes_body ==> goes, final(self).position == old(self).position,
-        final(self).taken@ == old(self).taken@, !old(self).taken@.dom().contains(at) ==> goes, @*/ {
+        final(self).taken@ == old(self).taken@, !old(self).taken@.dom().contains(at) ==> goes,
+        goes == goes_on_under(old(self).taken@, owes_body, at as int), @*/ {
         !owes_body || self.reading(at, 1) == 0
     }
 
@@ -5804,6 +5805,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             tail ==> (read matches Ok(one) ==> (nothing_taken(old(self).taken@, old(self).position as int,
                 final(self).position as int) ==> owed_type_read(old(self).tokens@, floor, old(self).position as int,
                 final(self).position as int, one))),
+            tail ==> (read matches Ok(one) ==> owed_type_read_under(old(self).tokens@, old(self).taken@, floor,
+                old(self).position as int, final(self).position as int, one)),
         decreases
             depth.levels(), 0nat,
     @*/ {
@@ -5828,15 +5831,15 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         let token = self.token();
         let kind = if token.kind == TokenKind::IntType {
             self.advance();
-            /*@ proof { one_token_type(tokens, from, TypeKind::Int); if tail { owed_like_unowed(tokens, from, from + 1, TypeKind::Int); } } @*/
+            /*@ proof { one_token_type(tokens, from, TypeKind::Int); if tail { under_like_unowed(tokens, taken0, from, from + 1, TypeKind::Int); } } @*/
             TypeKind::Int
         } else if token.kind == TokenKind::StrType {
             self.advance();
-            /*@ proof { one_token_type(tokens, from, TypeKind::Str); if tail { owed_like_unowed(tokens, from, from + 1, TypeKind::Str); } } @*/
+            /*@ proof { one_token_type(tokens, from, TypeKind::Str); if tail { under_like_unowed(tokens, taken0, from, from + 1, TypeKind::Str); } } @*/
             TypeKind::Str
         } else if token.kind == TokenKind::BoolType {
             self.advance();
-            /*@ proof { one_token_type(tokens, from, TypeKind::Bool); if tail { owed_like_unowed(tokens, from, from + 1, TypeKind::Bool); } } @*/
+            /*@ proof { one_token_type(tokens, from, TypeKind::Bool); if tail { under_like_unowed(tokens, taken0, from, from + 1, TypeKind::Bool); } } @*/
             TypeKind::Bool
         } else if token.kind == TokenKind::LeftParen {
             let names_operator = match token.group.close {
@@ -5880,22 +5883,22 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         assert(kind_in(tokens, close + 1) == TokenKind::FatArrow);
                         operator_type(tokens, from, close, self.position as int, TypeKind::Operator { arguments, result });
                     }
-                    if tail && nothing_taken(taken0, from, self.position as int) {
+                    if tail {
                         assert(kind_in(tokens, close + 1) == TokenKind::FatArrow);
-                        nothing_taken_within(taken0, from, self.position as int, close + 2, self.position as int);
-                        owed_operator_type(tokens, from, close, self.position as int, TypeKind::Operator { arguments, result });
+                        under_operator_type(tokens, taken0, from, close, self.position as int,
+                            TypeKind::Operator { arguments, result });
                     }
                 }
                 @*/
                 TypeKind::Operator { arguments, result }
             } else if self.accept(TokenKind::RightParen) {
-                /*@ proof { assert(kind_in(tokens, from + 1) == TokenKind::RightParen); unit_type(tokens, from); if tail { owed_unit(tokens, from); } } @*/
+                /*@ proof { assert(kind_in(tokens, from + 1) == TokenKind::RightParen); unit_type(tokens, from); if tail { owed_unit(tokens, from); under_alone(tokens, taken0, from, from + 2, TypeKind::Unit); } } @*/
                 TypeKind::Unit
             } else {
                 let first = self.type_expression(TypeBinding::Any, false, below.child())?;
                 /*@ let ghost middle = self.position as int; @*/
                 if self.accept(TokenKind::RightParen) {
-                    /*@ proof { assert(kind_in(tokens, middle) == TokenKind::RightParen); type_in_parentheses(tokens, from, middle, first); if tail { owed_in_parentheses(tokens, from, middle, first); } } @*/
+                    /*@ proof { assert(kind_in(tokens, middle) == TokenKind::RightParen); type_in_parentheses(tokens, from, middle, first); if tail { owed_in_parentheses(tokens, from, middle, first); under_alone(tokens, taken0, from, middle + 1, first.kind); } } @*/
                     first.kind
                 } else {
                     self.require(TokenKind::Comma)?;
@@ -5912,6 +5915,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         tuple_type(tokens, from, middle, close, first, later, TypeKind::Tuple(items));
                         if tail {
                             owed_tuple(tokens, from, middle, close, first, later, TypeKind::Tuple(items));
+                            under_alone(tokens, taken0, from, close + 1, TypeKind::Tuple(items));
                         }
                     }
                     @*/
@@ -6032,7 +6036,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 }
                 record_type(tokens, from, self.position - 1, TypeKind::Record(Row { fields, rest }));
                 if tail {
-                    owed_like_unowed(tokens, from, self.position as int, TypeKind::Record(Row { fields, rest }));
+                    under_like_unowed(tokens, taken0, from, self.position as int, TypeKind::Record(Row { fields, rest }));
                 }
             }
             @*/
@@ -6065,6 +6069,12 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         assert(kind_in(tokens, open as int) == TokenKind::LeftParen);
                         types_listed_from_items(types, tokens, open as int, close, _arguments@, false);
                         wrongly_applied(tokens, from, name, close, _arguments@);
+                    }
+                    if tail {
+                        let close = self.position - 1;
+                        assert(kind_in(tokens, open as int) == TokenKind::LeftParen);
+                        types_listed_from_items(types, tokens, open as int, close, _arguments@, false);
+                        under_wrongly_applied(tokens, taken0, from, name, close, _arguments@);
                     }
                 }
                 @*/
@@ -6120,18 +6130,19 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                                 },
                             }
                         }
-                        if tail && holds_one {
+                        if tail {
+                            assert(holds_one == holds_one_at(tokens, from, open as int));
                             match element {
                                 Some(ref one) => {
                                     assert(read_arguments[0] == *one);
                                     if token.kind == TokenKind::SetWord {
-                                        owed_applied(tokens, from, name, close, read_arguments, TypeKind::Set(Box::new(*one)));
+                                        under_applied(tokens, taken0, from, name, close, read_arguments, TypeKind::Set(Box::new(*one)));
                                     } else {
-                                        owed_applied(tokens, from, name, close, read_arguments, TypeKind::List(Box::new(*one)));
+                                        under_applied(tokens, taken0, from, name, close, read_arguments, TypeKind::List(Box::new(*one)));
                                     }
                                 },
                                 None => {
-                                    owed_applied(tokens, from, name, close, read_arguments,
+                                    under_applied(tokens, taken0, from, name, close, read_arguments,
                                         TypeKind::Application { constructor: name, arguments });
                                 },
                             }
@@ -6149,8 +6160,9 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 } else {
                     /*@
                     proof {
-                        if tail && !holds_one {
-                            owed_named_alone(tokens, from, name, if token.kind == TokenKind::LowerName && name.rest@.len() == 0 {
+                        if tail {
+                            assert(holds_one == holds_one_at(tokens, from, open as int));
+                            under_named_alone(tokens, taken0, from, name, if token.kind == TokenKind::LowerName && name.rest@.len() == 0 {
                                 TypeKind::Variable(name.first)
                             } else {
                                 TypeKind::Named(name)
@@ -6171,7 +6183,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         });
                     }
                     if tail {
-                        owed_named_alone(tokens, from, name, if token.kind == TokenKind::LowerName && name.rest@.len() == 0 {
+                        under_named_alone(tokens, taken0, from, name, if token.kind == TokenKind::LowerName && name.rest@.len() == 0 {
                             TypeKind::Variable(name.first)
                         } else {
                             TypeKind::Named(name)
@@ -6191,8 +6203,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         /*@ proof { if !tail { primary_starts_chain(tokens, floor, from, self.position as int, left); } } @*/
         /*@
         proof {
-            if tail && nothing_taken(taken0, from, self.position as int) {
-                owed_primary_starts_chain(tokens, floor, from, self.position as int, left);
+            if tail {
+                under_primary_starts_chain(tokens, taken0, floor, from, self.position as int, left);
             }
         }
         @*/
@@ -6210,9 +6222,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 !tail ==> well_bracketed(kinds_of(tokens), from, self.position as int),
                 self.taken@ == old(self).taken@,
                 taken0 == old(self).taken@,
-                tail ==> (nothing_taken(taken0, from, self.position as int)
-                    ==> owed_type_chain_reads(tokens, floor, from, self.position as int, left)
-                    && well_bracketed(kinds_of(tokens), from, self.position as int)),
+                tail ==> owed_chain_reads_under(tokens, taken0, floor, from, self.position as int, left)
+                    && well_bracketed(kinds_of(tokens), from, self.position as int),
             ensures
                 keeps_on(*old(self), *self),
                 tokens == self.tokens@,
@@ -6220,9 +6231,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 !tail ==> type_chain_reads(tokens, floor, from, self.position as int, left),
                 !tail ==> well_bracketed(kinds_of(tokens), from, self.position as int),
                 !type_goes_on_at(tokens, floor, self.position as int),
-                tail ==> (nothing_taken(taken0, from, self.position as int)
-                    ==> owed_type_chain_reads(tokens, floor, from, self.position as int, left)
-                    && well_bracketed(kinds_of(tokens), from, self.position as int)),
+                tail ==> owed_chain_reads_under(tokens, taken0, floor, from, self.position as int, left)
+                    && well_bracketed(kinds_of(tokens), from, self.position as int),
             decreases
                 spine.levels(),
         @*/
@@ -6266,11 +6276,9 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     assert(kind_in(tokens, link) == if is_function { TokenKind::Arrow } else { TokenKind::FatArrow });
                     linked(tokens, floor, from, link, end, before, *right, holds, left);
                 }
-                if tail && nothing_taken(taken0, from, end) {
-                    nothing_taken_within(taken0, from, end, from, link);
-                    nothing_taken_within(taken0, from, end, link + 1, end);
+                if tail {
                     assert(kind_in(tokens, link) == if is_function { TokenKind::Arrow } else { TokenKind::FatArrow });
-                    owed_linked(tokens, floor, from, link, end, before, *right, holds, left);
+                    under_linked(tokens, taken0, floor, from, link, end, before, *right, holds, left);
                 }
             }
             @*/
@@ -6280,6 +6288,13 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             };
         }
         /*@ proof { if !tail { read_one_way(tokens, floor, from, self.position as int, left); } } @*/
+        /*@
+        proof {
+            if tail && nothing_taken(taken0, from, self.position as int) {
+                under_owed_type_read(tokens, taken0, floor, from, self.position as int, left);
+            }
+        }
+        @*/
         Ok(left)
     }
 
@@ -6296,6 +6311,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             final(self).position == old(self).position,
             final(self).taken@ == old(self).taken@,
             tail && !old(self).taken@.dom().contains(open) ==> takes == arguments_first,
+            tail ==> takes == ((reading_at(old(self).taken@, open as int) == 0) == arguments_first),
     @*/ {
         !tail || (self.reading(open, 1) == 0) == arguments_first
     }
@@ -6362,9 +6378,13 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 old(self).position as int, final(self).position as int) ==> final(self).readings_left == old(self).readings_left
                 ==> definition_reads(old(self).tokens@, old(self).position as int, final(self).position as int,
                     definition, true))),
+            follow.owes_body ==> (defined matches Ok(definition) ==> (final(self).readings_left == old(self).readings_left
+                ==> definition_under(old(self).tokens@, old(self).taken@, old(self).position as int,
+                    final(self).position as int, definition))),
         decreases
             depth.levels(), 0nat,
     @*/ {
+        /*@ hide(no_other_expr); @*/
         let below = match depth.deeper() {
             Ok(below) => below,
             Err(reached) => return Err(self.too_deep(reached)),
@@ -6415,6 +6435,19 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         value,
                         span: span_over(tokens, from, self.position as int),
                     }), follow.owes_body);
+                }
+                if follow.owes_body && self.readings_left == old(self).readings_left {
+                    under_takes_a_token(tokens, taken0, true, Binding::Any, equal + 1, value_ends, value);
+                    assert(then_semicolon(tokens, value_ends, self.position as int));
+                    assert(value_then_end_under(tokens, taken0, equal + 1, self.position as int, value));
+                    assert(pattern_reads(tokens, after, equal, pattern));
+                    under_destructuring_read(tokens, taken0, from, equal, self.position as int,
+                        Definition::Destructuring(Destructuring {
+                            pure: qualifier == Qualifier::PureVal,
+                            pattern,
+                            value,
+                            span: span_over(tokens, from, self.position as int),
+                        }));
                 }
             }
             @*/
@@ -6489,6 +6522,29 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     body,
                     span: span_over(tokens, from, self.position as int),
                 }), true);
+            }
+            if follow.owes_body && self.readings_left == old(self).readings_left {
+                if kind_in(tokens, signed) == TokenKind::Equal {
+                    assert(then_semicolon(tokens, value_ends, self.position as int));
+                    match body {
+                        Some(ref value) => under_takes_a_token(tokens, taken0, true, Binding::Any, signed + 1, value_ends,
+                            *value),
+                        None => {},
+                    }
+                }
+                assert(signature_under(tokens, taken0, signs, signed, signature));
+                if !operator_word(kind_in(tokens, after)) {
+                    qualified_name_well_bracketed(tokens, after, name);
+                }
+                under_signature_in_file(tokens, taken0, signs, signed, signature);
+                under_operator_read(tokens, taken0, from, signed, self.position as int,
+                    Definition::Operator(OperatorDefinition {
+                        qualifier,
+                        name,
+                        signature,
+                        body,
+                        span: span_over(tokens, from, self.position as int),
+                    }));
             }
         }
         @*/
@@ -6642,6 +6698,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             read matches Ok(signature) ==> (owes_body ==> nothing_taken(old(self).taken@, old(self).position as int,
                 final(self).position as int)) ==> signature_reads(old(self).tokens@, old(self).position as int,
                 final(self).position as int, signature, owes_body),
+            owes_body ==> (read matches Ok(signature) ==> signature_under(old(self).tokens@, old(self).taken@,
+                old(self).position as int, final(self).position as int, signature)),
         decreases
             below.levels(), 2nat,
      @*/ {
@@ -6688,6 +6746,12 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 plain_signature_read(tokens, open as int, after_parameters, self.position as int,
                     Signature::Plain { parameters, annotation }, owes_body);
             }
+            if owes_body {
+                assert(plain_parameters_under(tokens, taken0, open as int, after_parameters, parameters@));
+                assert(annotation_under(tokens, taken0, after_parameters, self.position as int, annotation));
+                under_plain_signature_read(tokens, taken0, open as int, after_parameters, self.position as int,
+                    Signature::Plain { parameters, annotation });
+            }
         }
         @*/
         Ok(Signature::Plain { parameters, annotation })
@@ -6703,6 +6767,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             read matches Ok(signature) ==> (owes_body ==> nothing_taken(old(self).taken@, old(self).position as int,
                 final(self).position as int)) ==> annotated_signature_reads(old(self).tokens@, old(self).position as int,
                 final(self).position as int, signature, owes_body),
+            owes_body ==> (read matches Ok(signature) ==> annotated_signature_under(old(self).tokens@, old(self).taken@,
+                old(self).position as int, final(self).position as int, signature)),
         decreases
             below.levels(), 1nat,
      @*/ {
@@ -6749,6 +6815,10 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 annotated_signature_read(tokens, open, close, self.position as int,
                     Signature::Annotated { parameters, result }, owes_body);
             }
+            if owes_body {
+                under_annotated_signature_read(tokens, taken0, open, close, self.position as int,
+                    Signature::Annotated { parameters, result });
+            }
         }
         @*/
         Ok(Signature::Annotated { parameters, result })
@@ -6769,9 +6839,13 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 final(self).position as int) ==> final(self).readings_left == old(self).readings_left
                 ==> let_reads(old(self).tokens@, old(self).position as int, final(self).position as int, kind)
                 && final(self).position <= old(self).tokens@.len()),
+            read matches Ok(kind) ==> (final(self).readings_left == old(self).readings_left ==> let_under(
+                old(self).tokens@, old(self).taken@, follow.owes_body, old(self).position as int,
+                final(self).position as int, kind) && final(self).position <= old(self).tokens@.len()),
         decreases
             depth.levels(), 0nat,
     @*/ {
+        /*@ hide(no_other_expr); @*/
         /*@ let ghost levels = depth.levels(); @*/
         /*@ let ghost tokens = self.tokens@; @*/
         /*@ let ghost taken0 = self.taken@; @*/
@@ -6800,6 +6874,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 owing.owes_body,
                 self.readings_left == old(self).readings_left ==> (unread_stretch(tokens, taken0, entered_at as int,
                     self.position as int) ==> definitions_listed(tokens, entered_at as int, self.position as int, definitions@)),
+                self.readings_left == old(self).readings_left ==> definitions_under(tokens, taken0, entered_at as int,
+                    self.position as int, definitions@),
                 below.levels() + 1 == levels,
                 levels == depth.levels(),
             decreases
@@ -6835,6 +6911,15 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                             definition_starts(tokens, at_definition, self.position as int, definitions@.last(), true);
                             assert(definition_word(kind_in(tokens, at_definition)));
                         }
+                        if self.readings_left == old(self).readings_left {
+                            assert(left_here == old(self).readings_left);
+                            assert(taken_here == taken0);
+                            assert(definition_under(tokens, taken0, at_definition, self.position as int, the_definition));
+                            assert(definitions@.drop_last() =~= listed);
+                            assert(definitions_under(tokens, taken0, entered_at as int, at_definition, definitions@.drop_last()));
+                            under_definition_starts(tokens, taken0, at_definition, self.position as int, definitions@.last());
+                            assert(definition_word(kind_in(tokens, at_definition)));
+                        }
                     }
                     @*/
                     if starts_definition(self.kind()) {
@@ -6859,6 +6944,12 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                                         self.position as int);
                                     expr_takes_a_token(tokens, Binding::Any, mid, self.position as int, body);
                                     assert(definitions_listed(tokens, entered_at as int, mid, definitions@));
+                                    assert(!definition_word(kind_in(tokens, mid)));
+                                }
+                                if self.readings_left == old(self).readings_left {
+                                    under_takes_a_token(tokens, taken0, follow.owes_body, Binding::Any, mid,
+                                        self.position as int, body);
+                                    assert(definitions_under(tokens, taken0, entered_at as int, mid, definitions@));
                                     assert(!definition_word(kind_in(tokens, mid)));
                                 }
                             }
@@ -6943,6 +7034,9 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 old(self).position as int, final(self).position as int)
                 ==> final(self).readings_left == old(self).readings_left ==> no_other_expr(old(self).tokens@, floor,
                 old(self).position as int, final(self).position as int, one))),
+            read matches Ok(one) ==> (final(self).readings_left == old(self).readings_left ==> expr_reads_under(
+                old(self).tokens@, old(self).taken@, follow.owes_body, floor, old(self).position as int,
+                final(self).position as int, one)),
         decreases
             depth.levels(), 0nat,
     @*/ {
@@ -6970,6 +7064,9 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             if unread_stretch(tokens, taken0, from, self.position as int) && self.readings_left == old(self).readings_left {
                 primary_spanned(tokens, floor, from, self.position as int, left);
             }
+            if self.readings_left == old(self).readings_left {
+                under_primary_spanned(tokens, taken0, follow.owes_body, floor, from, self.position as int, left);
+            }
         }
         @*/
         let mut spine = below;
@@ -6990,6 +7087,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 unread_stretch(tokens, taken0, from, self.position as int)
                     ==> self.readings_left == old(self).readings_left
                     ==> expr_chain_reads(tokens, floor, from, self.position as int, left),
+                self.readings_left == old(self).readings_left
+                    ==> expr_chain_under(tokens, taken0, follow.owes_body, floor, from, self.position as int, left),
             ensures
                 keeps_on(*old(self), *self),
                 tokens == self.tokens@,
@@ -7003,6 +7102,10 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 unread_stretch(tokens, taken0, from, self.position as int)
                     ==> self.readings_left == old(self).readings_left
                     ==> expr_chain_reads(tokens, floor, from, self.position as int, left),
+                self.readings_left == old(self).readings_left
+                    ==> expr_chain_under(tokens, taken0, follow.owes_body, floor, from, self.position as int, left),
+                self.readings_left == old(self).readings_left
+                    ==> !expr_goes_on_under(tokens, taken0, follow.owes_body, floor, self.position as int),
             decreases
                 spine.levels(),
         @*/
@@ -7052,6 +7155,15 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                             method_linked(tokens, floor, from, link, self.position as int, before, name,
                                 ExprKind::MethodCall { receiver: Box::new(left), operator: name, arguments });
                         }
+                        if self.readings_left == old(self).readings_left {
+                            if arguments@.len() > 0 {
+                                expr_firsts_read_unspent(taken0);
+                                exprs_listed_from_under(first_reads_unspent(expr_firsts(), taken0), tokens, taken0,
+                                    open as int, self.position - 1, arguments@, false);
+                            }
+                            under_method_linked(tokens, taken0, follow.owes_body, floor, from, link, self.position as int,
+                                before, name, ExprKind::MethodCall { receiver: Box::new(left), operator: name, arguments });
+                        }
                     }
                     @*/
                     ExprKind::MethodCall {
@@ -7086,6 +7198,15 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                                     ExprKind::TupleItem { tuple: Box::new(left), item: item->Some_0 });
                             } else {
                                 field_linked(tokens, floor, from, link, before, name,
+                                    ExprKind::Field { record: Box::new(left), field: name });
+                            }
+                        }
+                        if self.readings_left == old(self).readings_left {
+                            if item is Some {
+                                under_field_linked(tokens, taken0, follow.owes_body, floor, from, link, before, name,
+                                    ExprKind::TupleItem { tuple: Box::new(left), item: item->Some_0 });
+                            } else {
+                                under_field_linked(tokens, taken0, follow.owes_body, floor, from, link, before, name,
                                     ExprKind::Field { record: Box::new(left), field: name });
                             }
                         }
@@ -7131,6 +7252,11 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         index_linked(tokens, floor, from, link, self.position as int, before, index,
                             ExprKind::Index { list: Box::new(left), index: Box::new(index) });
                     }
+                    if self.readings_left == old(self).readings_left {
+                        assert(indexes_at(tokens, link));
+                        under_index_linked(tokens, taken0, follow.owes_body, floor, from, link, self.position as int,
+                            before, index, ExprKind::Index { list: Box::new(left), index: Box::new(index) });
+                    }
                 }
                 @*/
                 ExprKind::Index {
@@ -7161,6 +7287,11 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         unread_within(tokens, taken0, from, self.position as int, link + 1, self.position as int);
                         binary_linked(tokens, floor, from, link, self.position as int, before, right,
                             ExprKind::Binary { operator: BinaryOperator::Equal, left: Box::new(left), right: Box::new(right) });
+                    }
+                    if self.readings_left == old(self).readings_left {
+                        under_binary_linked(tokens, taken0, follow.owes_body, floor, from, link, self.position as int,
+                            before, right, ExprKind::Binary {
+                                operator: BinaryOperator::Equal, left: Box::new(left), right: Box::new(right) });
                     }
                 }
                 @*/
@@ -7209,6 +7340,10 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         binary_linked(tokens, floor, from, link, self.position as int, before, right,
                             ExprKind::Binary { operator, left: Box::new(left), right: Box::new(right) });
                     }
+                    if self.readings_left == old(self).readings_left {
+                        under_binary_linked(tokens, taken0, follow.owes_body, floor, from, link, self.position as int,
+                            before, right, ExprKind::Binary { operator, left: Box::new(left), right: Box::new(right) });
+                    }
                 }
                 @*/
                 ExprKind::Binary {
@@ -7228,6 +7363,9 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 }
                 if unread_stretch(tokens, taken0, from, self.position as int) && self.readings_left == old(self).readings_left {
                     chain_spanned(tokens, floor, from, self.position as int, left);
+                }
+                if self.readings_left == old(self).readings_left {
+                    under_chain_spanned(tokens, taken0, follow.owes_body, floor, from, self.position as int, left);
                 }
             }
             @*/
@@ -7345,9 +7483,13 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 old(self).position as int, final(self).position as int)
                 ==> final(self).readings_left == old(self).readings_left ==> expr_reads(old(self).tokens@, Binding::Any,
                 old(self).position + 1, final(self).position as int, *body))),
+            read matches Ok(body) ==> (final(self).readings_left == old(self).readings_left ==> expr_reads_under(
+                old(self).tokens@, old(self).taken@, follow.owes_body, Binding::Any, old(self).position + 1,
+                final(self).position as int, *body)),
         decreases
             depth.levels(), 0nat,
     @*/ {
+        /*@ hide(no_other_expr); @*/
         /*@ let ghost tokens = self.tokens@; @*/
         /*@ let ghost from = self.position as int; @*/
         /*@ let ghost taken0 = self.taken@; @*/
@@ -7388,9 +7530,15 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 old(self).position as int, final(self).position as int)
                 ==> final(self).readings_left == old(self).readings_left ==> primary_expr_kind_reads(old(self).tokens@,
                 old(self).position as int, final(self).position as int, kind) && final(self).position <= old(self).tokens@.len())),
+            read matches Ok(kind) ==> (final(self).readings_left == old(self).readings_left ==> primary_kind_under(
+                old(self).tokens@, old(self).taken@, follow.owes_body, old(self).position as int,
+                final(self).position as int, kind) && final(self).position <= old(self).tokens@.len()),
         decreases
             depth.levels(), 0nat,
     @*/ {
+        /*@ hide(no_other_expr); @*/
+        /*@ hide(primary_expr_kind_reads); @*/
+        /*@ hide(primary_kind_under); @*/
         /*@ let ghost tokens = self.tokens@; @*/
         /*@ let ghost from = self.position as int; @*/
         /*@ let ghost taken0 = self.taken@; @*/
@@ -7421,6 +7569,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 if follow.owes_body && match_reads_alike_at(tokens, from) {
                     assert(call_first == match_calls_at(tokens, from));
                 }
+                assert(call_first == match_call_first(tokens, follow.owes_body, from));
             }
             @*/
             let readings_before: usize = if call_first { 1 } else { 0 };
@@ -7428,17 +7577,27 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             reads_match = taken == readings_before;
             may_call = call_first && taken == 0;
             /*@ proof { first_at_match(tokens, taken0, self.position); } @*/
+            /*@
+            proof {
+                assert(reads_match == reads_match_under(tokens, taken0, follow.owes_body, from));
+                assert(may_call == may_call_under(tokens, taken0, follow.owes_body, from));
+            }
+            @*/
         }
         if here == TokenKind::Integer {
+            /*@ proof { primary_literal(tokens, taken0, follow.owes_body, from); } @*/
             self.advance();
             Ok(ExprKind::Integer(self.integer(token)))
         } else if here == TokenKind::Boolean {
+            /*@ proof { primary_literal(tokens, taken0, follow.owes_body, from); } @*/
             self.advance();
             Ok(ExprKind::Boolean(self.text_of(token) == "true"))
         } else if here == TokenKind::Text {
+            /*@ proof { primary_literal(tokens, taken0, follow.owes_body, from); } @*/
             self.advance();
             Ok(ExprKind::Text(self.string_literal(token)))
         } else if here == TokenKind::Minus {
+            /*@ proof { primary_negate(tokens, taken0, follow.owes_body, from); } @*/
             self.advance();
             let operand = self.expression(Binding::Negation, follow, below.child())?;
             /*@
@@ -7454,6 +7613,10 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     unread_within(tokens, taken0, from, self.position as int, from + 1, self.position as int);
                     expr_takes_a_token(tokens, Binding::Negation, from + 1, self.position as int, operand);
                 }
+                if self.readings_left == old(self).readings_left {
+                    under_takes_a_token(tokens, taken0, follow.owes_body, Binding::Negation, from + 1, self.position as int,
+                        operand);
+                }
             }
             @*/
             Ok(ExprKind::Negate(Box::new(operand)))
@@ -7461,29 +7624,35 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             /*@ proof { not_plain_past(tokens, from, from); first_from(tokens, taken0, from, from + 2); unread_from(tokens, taken0, from, from + 2); once_from(tokens, from, from + 2); } @*/
             self.advance();
             self.require(TokenKind::LeftBrace)?;
+            /*@ proof { primary_block(tokens, taken0, follow.owes_body, from); } @*/
             self.block(here, below)
         } else if matches!(here, TokenKind::And | TokenKind::Or)
             && next == TokenKind::LeftBrace
             && self.goes_on(after(self.position), follow.owes_body)
         {
             /*@ proof { not_plain_past(tokens, from, from + 1); first_from(tokens, taken0, from, from + 2); unread_from(tokens, taken0, from, from + 2); once_from(tokens, from, from + 2); } @*/
+            /*@ proof { primary_block(tokens, taken0, follow.owes_body, from); } @*/
             self.advance();
             self.advance();
             self.block(here, below)
         } else if here == TokenKind::If {
-            /*@ proof { not_plain_past(tokens, from, from); } @*/
+            /*@ proof { not_plain_past(tokens, from, from); primary_if(tokens, taken0, follow.owes_body, from); } @*/
             self.if_chain(follow, below)
         } else if reads_match {
             /*@ proof { not_plain_past(tokens, from, from); not_decided_past(tokens, from, from); first_from(tokens, taken0, from, from + 1); unread_from(tokens, taken0, from, from + 1); } @*/
+            /*@ proof { primary_match(tokens, taken0, follow.owes_body, from); } @*/
             self.match_expression(below)
         } else if here == TokenKind::LeftParen {
+            /*@ proof { primary_paren(tokens, taken0, follow.owes_body, from); } @*/
             self.parenthesized(follow, below)
         } else if here == TokenKind::LeftBrace {
-            /*@ proof { not_plain_past(tokens, from, from); } @*/
+            /*@ proof { not_plain_past(tokens, from, from); primary_braced(tokens, taken0, follow.owes_body, from); } @*/
             self.braced(below)
         } else if here == TokenKind::LeftBracket {
+            /*@ proof { primary_list(tokens, taken0, follow.owes_body, from); } @*/
             self.list(below)
         } else if here == TokenKind::Hole && next == TokenKind::FatArrow {
+            /*@ proof { primary_hole(tokens, taken0, follow.owes_body, from); } @*/
             let parameter = self.binder()?;
             /*@ let ghost arrow = self.position as int; @*/
             let body = self.lambda_body(follow, below.child())?;
@@ -7504,6 +7673,10 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     expr_takes_a_token(tokens, Binding::Any, arrow + 1, end, *body);
                     assert(arrow == from + 1);
                 }
+                if self.readings_left == old(self).readings_left {
+                    under_takes_a_token(tokens, taken0, follow.owes_body, Binding::Any, arrow + 1, end, *body);
+                    assert(arrow == from + 1);
+                }
             }
             @*/
             Ok(ExprKind::Lambda {
@@ -7512,9 +7685,11 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             })
         } else if starts_definition(here) {
             /*@ proof { not_plain_past(tokens, from, from); not_decided_past(tokens, from, from); not_once_past(tokens, taken0, from, from); } @*/
+            /*@ proof { primary_let(tokens, taken0, follow.owes_body, from); } @*/
             self.definitions_then_body(follow, below.child())
         } else if is_name(here) || is_reserved(here) {
             /*@ proof { if here == TokenKind::Match { not_plain_past(tokens, from, from); not_decided_past(tokens, from, from); } first_from(tokens, taken0, from, from + 1); unread_from(tokens, taken0, from, from + 1); } @*/
+            /*@ proof { primary_name(tokens, taken0, follow.owes_body, from); } @*/
             self.named(follow, below, may_call)
         } else {
             Err(self.unexpected(Wanted::Expression))
@@ -7540,9 +7715,13 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 final(self).position as int)
                 ==> final(self).readings_left == old(self).readings_left ==> (block_word(word) ==> block_after_brace(old(self).tokens@, word,
                 old(self).position - 1, final(self).position as int, kind) && final(self).position <= old(self).tokens@.len())),
+            read matches Ok(kind) ==> (final(self).readings_left == old(self).readings_left ==> (block_word(word)
+                ==> block_after_brace_under(old(self).tokens@, old(self).taken@, word, old(self).position - 1,
+                final(self).position as int, kind) && final(self).position <= old(self).tokens@.len())),
         decreases
             below.levels(), 1nat,
     @*/ {
+        /*@ hide(no_other_expr); @*/
         /*@ let ghost tokens = self.tokens@; @*/
         /*@ let ghost from = self.position as int; @*/
         /*@ let ghost taken0 = self.taken@; @*/
@@ -7584,6 +7763,11 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 exprs_listed_from_open(first_reads_unspent(expr_firsts(), taken0), tokens, taken0, from - 1, self.position - 1,
                     items@, true);
             }
+            if self.readings_left == old(self).readings_left {
+                expr_firsts_read_unspent(taken0);
+                exprs_listed_from_under(first_reads_unspent(expr_firsts(), taken0), tokens, taken0, from - 1,
+                    self.position - 1, items@, true);
+            }
         }
         @*/
         Ok(if word == TokenKind::All {
@@ -7616,9 +7800,13 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 old(self).position as int, final(self).position as int)
                 ==> final(self).readings_left == old(self).readings_left ==> if_reads(old(self).tokens@,
                 old(self).position as int, final(self).position as int, kind) && final(self).position <= old(self).tokens@.len())),
+            read matches Ok(kind) ==> (final(self).readings_left == old(self).readings_left ==> if_under(old(self).tokens@,
+                old(self).taken@, follow.owes_body, old(self).position as int, final(self).position as int, kind)
+                && final(self).position <= old(self).tokens@.len()),
         decreases
             below.levels(), 1nat,
     @*/ {
+        /*@ hide(no_other_expr); @*/
         /*@ hide(let_reads); @*/
         /*@ let ghost levels = below.levels(); @*/
         /*@ let ghost tokens = self.tokens@; @*/
@@ -7642,6 +7830,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 branches@.len() > 0 ==> (unread_stretch(tokens, taken0, from, self.position - 1)
                     ==> self.readings_left == old(self).readings_left
                     ==> if_branches_between(tokens, from, self.position as int, branches@)),
+                branches@.len() > 0 ==> (self.readings_left == old(self).readings_left
+                    ==> if_branches_under(tokens, taken0, from, self.position as int, branches@)),
             ensures
                 keeps_on(*old(self), *self),
                 tokens == self.tokens@,
@@ -7654,6 +7844,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 unread_stretch(tokens, taken0, from, self.position - 1)
                     ==> self.readings_left == old(self).readings_left
                     ==> if_branches_between(tokens, from, self.position as int, branches@),
+                self.readings_left == old(self).readings_left
+                    ==> if_branches_under(tokens, taken0, from, self.position as int, branches@),
                 kind_in(tokens, self.position as int) != TokenKind::If,
             decreases
                 self.left(),
@@ -7712,6 +7904,19 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         assert(branches@[0] == branch);
                     }
                 }
+                if self.readings_left == old(self).readings_left {
+                    under_takes_a_token(tokens, taken0, false, Binding::Any, at + 2, close, branch.condition);
+                    under_takes_a_token(tokens, taken0, false, Binding::Any, close + 1, else_at, branch.then);
+                    assert(condition_closes_at(tokens, close));
+                    assert(if_branch_under(tokens, taken0, at, end, branch));
+                    if before.len() > 0 {
+                        assert(branches@.drop_last() =~= before);
+                        assert(branches@.last() == branch);
+                        assert(branch_at(tokens, at));
+                    } else {
+                        assert(branches@[0] == branch);
+                    }
+                }
             }
             @*/
             if self.kind() != TokenKind::If {
@@ -7742,6 +7947,11 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 assert(branches_end_at(tokens, after));
                 assert(if_branches_between(tokens, from, after, branches@));
             }
+            if self.readings_left == old(self).readings_left {
+                under_takes_a_token(tokens, taken0, follow.owes_body, Binding::Any, after, end, *otherwise);
+                assert(branches_end_at(tokens, after));
+                assert(if_branches_under(tokens, taken0, from, after, branches@));
+            }
         }
         @*/
         Ok(ExprKind::If { branches, otherwise })
@@ -7766,9 +7976,13 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 final(self).position as int)
                 ==> final(self).readings_left == old(self).readings_left ==> (old(self).here() == TokenKind::Match ==> match_reads(old(self).tokens@,
                 old(self).position as int, final(self).position as int, kind) && final(self).position <= old(self).tokens@.len())),
+            read matches Ok(kind) ==> (final(self).readings_left == old(self).readings_left ==> (old(self).here()
+                == TokenKind::Match ==> match_under(old(self).tokens@, old(self).taken@, old(self).position as int,
+                final(self).position as int, kind) && final(self).position <= old(self).tokens@.len())),
         decreases
             below.levels(), 1nat,
     @*/ {
+        /*@ hide(no_other_expr); @*/
         /*@ hide(let_reads); @*/
         /*@ let ghost levels = below.levels(); @*/
         /*@ let ghost tokens = self.tokens@; @*/
@@ -7801,6 +8015,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     && (unread_stretch(tokens, taken0, from + 1, self.position - 1)
                         ==> self.readings_left == old(self).readings_left
                         ==> arms_between(tokens, first_arm, self.position - 1, arms@)),
+                arms@.len() > 0 ==> (self.readings_left == old(self).readings_left
+                    ==> arms_under(tokens, taken0, first_arm, self.position - 1, arms@)),
             invariant
                 keeps_on(*old(self), *self),
                 levels == below.levels(),
@@ -7825,6 +8041,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 unread_stretch(tokens, taken0, from + 1, self.position as int)
                     ==> self.readings_left == old(self).readings_left
                     ==> arms_between(tokens, first_arm, self.position as int, arms@),
+                self.readings_left == old(self).readings_left
+                    ==> arms_under(tokens, taken0, first_arm, self.position as int, arms@),
             decreases
                 self.left(),
         @*/
@@ -7875,6 +8093,18 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     }
                     assert(arms_between(tokens, first_arm, end, arms@));
                 }
+                if self.readings_left == old(self).readings_left {
+                    under_takes_a_token(tokens, taken0, false, Binding::Any, arrow + 1, end, arm.body);
+                    assert(arm_under(tokens, taken0, at, end, arm));
+                    if before.len() > 0 {
+                        assert(arms@.drop_last() =~= before);
+                        assert(arms@.last() == arm);
+                        assert(arm_pipe_at(tokens, at - 1));
+                    } else {
+                        assert(arms@[0] == arm);
+                    }
+                    assert(arms_under(tokens, taken0, first_arm, end, arms@));
+                }
             }
             @*/
             /*@ let ghost arm_end = self.position as int; @*/
@@ -7915,6 +8145,12 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 assert(arms_from(tokens, brace) == first_arm);
                 match_read(tokens, from, brace, end, ExprKind::Match { scrutinee, arms });
             }
+            if self.readings_left == old(self).readings_left && kind_in(tokens, from) == TokenKind::Match {
+                under_takes_a_token(tokens, taken0, false, Binding::Any, from + 1, brace, *scrutinee);
+                assert(scrutinee_ends_at(tokens, brace));
+                assert(arms_from(tokens, brace) == first_arm);
+                under_match_read(tokens, taken0, from, brace, end, ExprKind::Match { scrutinee, arms });
+            }
         }
         @*/
         Ok(ExprKind::Match { scrutinee, arms })
@@ -7945,9 +8181,14 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 ==> final(self).readings_left == old(self).readings_left ==> (old(self).here() == TokenKind::LeftParen
                 ==> paren_kind_reads(old(self).tokens@, old(self).position as int, final(self).position as int, kind)
                 && final(self).position <= old(self).tokens@.len()))),
+            read matches Ok(kind) ==> (final(self).readings_left == old(self).readings_left ==> (old(self).here()
+                == TokenKind::LeftParen ==> paren_kind_under(old(self).tokens@, old(self).taken@, follow.owes_body,
+                old(self).position as int, final(self).position as int, kind)
+                && final(self).position <= old(self).tokens@.len())),
         decreases
             below.levels(), 1nat,
     @*/ {
+        /*@ hide(no_other_expr); @*/
         /*@ hide(let_reads); @*/
         /*@ let ghost tokens = self.tokens@; @*/
         /*@ let ghost from = self.position as int; @*/
@@ -7991,6 +8232,15 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         expr_takes_a_token(tokens, Binding::Any, arrow + 1, end, *body);
                         assert(kind_in(tokens, arrow - 1) == TokenKind::RightParen);
                         lambda_read(tokens, from, arrow - 1, end, ExprKind::Lambda { parameters, body });
+                    }
+                    if self.readings_left == old(self).readings_left {
+                        let first = items_uncons(binder_items(), tokens, from + 1, arrow - 1, parameters@);
+                        assert(binder_reads(tokens, from + 1, first, parameters@[0]));
+                        binder_ends(tokens, from + 1, first, parameters@[0]);
+                        under_takes_a_token(tokens, taken0, follow.owes_body, Binding::Any, arrow + 1, end, *body);
+                        assert(kind_in(tokens, arrow - 1) == TokenKind::RightParen);
+                        under_lambda_read(tokens, taken0, follow.owes_body, from, arrow - 1, end,
+                            ExprKind::Lambda { parameters, body });
                     }
                 }
                 @*/
@@ -8039,6 +8289,15 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         assert(kind_in(tokens, inner_close) == TokenKind::RightParen);
                         tuple_lambda_read(tokens, from, inner_close, end, ExprKind::TupleLambda { parameters, body });
                     }
+                    if self.readings_left == old(self).readings_left {
+                        let first = items_uncons(binder_items(), tokens, from + 2, inner_close, parameters@);
+                        assert(binder_reads(tokens, from + 2, first, parameters@[0]));
+                        binder_ends(tokens, from + 2, first, parameters@[0]);
+                        under_takes_a_token(tokens, taken0, follow.owes_body, Binding::Any, arrow + 1, end, *body);
+                        assert(kind_in(tokens, inner_close) == TokenKind::RightParen);
+                        under_tuple_lambda_read(tokens, taken0, follow.owes_body, from, inner_close, end,
+                            ExprKind::TupleLambda { parameters, body });
+                    }
                 }
                 @*/
                 return Ok(ExprKind::TupleLambda { parameters, body });
@@ -8086,6 +8345,10 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     expr_takes_a_token(tokens, Binding::Any, inner, middle, first);
                     paren_one_read(tokens, from, middle, first);
                 }
+                if self.readings_left == old(self).readings_left {
+                    under_takes_a_token(tokens, taken0, false, Binding::Any, inner, middle, first);
+                    under_paren_one_read(tokens, taken0, from, middle, first);
+                }
             }
             @*/
             return Ok(first.kind);
@@ -8126,6 +8389,14 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 assert(items@ =~= seq![first] + later);
                 tuple_read(tokens, from, middle, close, first, later, ExprKind::Tuple(items));
             }
+            if self.readings_left == old(self).readings_left {
+                under_takes_a_token(tokens, taken0, false, Binding::Any, inner, middle, first);
+                expr_firsts_read_unspent(taken0);
+                exprs_listed_from_under(first_reads_unspent(expr_firsts(), taken0), tokens, taken0, middle, close, later,
+                    true);
+                assert(items@ =~= seq![first] + later);
+                under_tuple_read(tokens, taken0, from, middle, close, first, later, ExprKind::Tuple(items));
+            }
         }
         @*/
         Ok(ExprKind::Tuple(items))
@@ -8150,9 +8421,13 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 final(self).position as int)
                 ==> final(self).readings_left == old(self).readings_left ==> braced_reads(old(self).tokens@, old(self).position as int,
                 final(self).position as int, kind) && final(self).position <= old(self).tokens@.len()),
+            read matches Ok(kind) ==> (final(self).readings_left == old(self).readings_left ==> braced_under(
+                old(self).tokens@, old(self).taken@, old(self).position as int, final(self).position as int, kind)
+                && final(self).position <= old(self).tokens@.len()),
         decreases
             below.levels(), 1nat,
     @*/ {
+        /*@ hide(no_other_expr); @*/
         /*@ hide(let_reads); @*/
         /*@ let ghost levels = below.levels(); @*/
         /*@ let ghost tokens = self.tokens@; @*/
@@ -8187,6 +8462,13 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     assert(!record_opens(tokens, from));
                     assert(braced_reads(tokens, from, close + 1, inner.kind));
                 }
+                if self.readings_left == old(self).readings_left {
+                    under_takes_a_token(tokens, taken0, false, Binding::Any, inside, close, inner);
+                    assert(inside == from + 1);
+                    assert(Expr { kind: inner.kind, span: span_over(tokens, from + 1, close) } == inner);
+                    assert(!record_opens(tokens, from));
+                    assert(braced_under(tokens, taken0, from, close + 1, inner.kind));
+                }
             }
             @*/
             return Ok(inner.kind);
@@ -8208,6 +8490,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     && (unread_stretch(tokens, taken0, inside, self.position - 1)
                         ==> self.readings_left == old(self).readings_left
                         ==> record_items_between(tokens, inside, self.position - 1, labels, values)),
+                labels.len() > 0 ==> (self.readings_left == old(self).readings_left
+                    ==> record_items_between_under(tokens, taken0, inside, self.position - 1, labels, values)),
             invariant
                 keeps_on(*old(self), *self),
                 levels == below.levels(),
@@ -8237,6 +8521,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 unread_stretch(tokens, taken0, inside, self.position - 1)
                     ==> self.readings_left == old(self).readings_left
                     ==> record_items_listed(tokens, inside - 1, self.position - 1, labels, values),
+                self.readings_left == old(self).readings_left
+                    ==> record_items_listed_under(tokens, taken0, inside - 1, self.position - 1, labels, values),
                 once_stretch(tokens, inside, self.position as int) ==> self.taken@ == taken0,
                 self.readings_left == old(self).readings_left ==> self.taken@ == old(self).taken@,
             decreases
@@ -8277,6 +8563,11 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                             unread_within(tokens, taken0, inside, end, inside, comma);
                         }
                         record_items_grow(tokens, inside, comma, end, labels, values, None, value);
+                    }
+                    if self.readings_left == old(self).readings_left {
+                        under_takes_a_token(tokens, taken0, false, Binding::Any, at + 1, end, value);
+                        assert(record_item_under(tokens, taken0, at as int, end, None, value));
+                        under_record_items_grow(tokens, taken0, inside, comma, end, labels, values, None, value);
                     }
                     labels = labels.push(None);
                     values = values.push(value);
@@ -8326,6 +8617,15 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                             unread_within(tokens, taken0, inside, end, inside, comma);
                         }
                         record_items_grow(tokens, inside, comma, end, labels, values, Some(label), value);
+                    }
+                    if self.readings_left == old(self).readings_left {
+                        let name = choose|name: QualifiedName| #[trigger] the_qualified_name(tokens, at as int, name)
+                            && name.first == label && colon == qualified_end(at as int, name);
+                        pairs_reach(tokens, at as int, name, 0);
+                        assert(identifier_reads(tokens, at as int, name.first));
+                        under_takes_a_token(tokens, taken0, false, Binding::Any, colon + 1, end, value);
+                        assert(record_item_under(tokens, taken0, at as int, end, Some(label), value));
+                        under_record_items_grow(tokens, taken0, inside, comma, end, labels, values, Some(label), value);
                     }
                     labels = labels.push(Some(label));
                     values = values.push(value);
@@ -8397,6 +8697,13 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 assert(from + 1 < end - 1);
                 record_read(tokens, from, end, labels, values, ExprKind::Record { spread, fields });
             }
+            if self.readings_left == old(self).readings_left {
+                assert(record_items_listed_under(tokens, taken0, from, end - 1, labels, values));
+                assert(record_built(labels, values, spread, fields@));
+                assert(record_opens(tokens, from));
+                assert(from + 1 < end - 1);
+                under_record_read(tokens, taken0, from, end, labels, values, ExprKind::Record { spread, fields });
+            }
         }
         @*/
         Ok(ExprKind::Record { spread, fields })
@@ -8424,9 +8731,13 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 final(self).position as int)
                 ==> final(self).readings_left == old(self).readings_left ==> list_expr_reads(old(self).tokens@, old(self).position as int,
                 final(self).position as int, kind) && final(self).position <= old(self).tokens@.len()),
+            read matches Ok(kind) ==> (final(self).readings_left == old(self).readings_left ==> list_under(
+                old(self).tokens@, old(self).taken@, old(self).position as int, final(self).position as int, kind)
+                && final(self).position <= old(self).tokens@.len()),
         decreases
             below.levels(), 1nat,
     @*/ {
+        /*@ hide(no_other_expr); @*/
         /*@ let ghost tokens = self.tokens@; @*/
         /*@ let ghost from = self.position as int; @*/
         /*@ let ghost taken0 = self.taken@; @*/
@@ -8451,6 +8762,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             list_items_first(first_reads(expr_firsts(), taken0), tokens, taken0, from, self.position as int);
             expr_firsts_read_unspent(taken0);
             list_items_open(first_reads_unspent(expr_firsts(), taken0), tokens, taken0, from, self.position as int);
+            list_items_under(first_reads_unspent(expr_firsts(), taken0), tokens, taken0, from, self.position as int);
             expr_firsts_keep();
             first_from(tokens, taken0, from, self.position as int); unread_from(tokens, taken0, from, self.position as int);
             once_from(tokens, from, self.position as int);
@@ -8496,9 +8808,14 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 old(self).position as int, final(self).position as int)
                 ==> final(self).readings_left == old(self).readings_left ==> named_expr_reads(old(self).tokens@,
                 old(self).position as int, final(self).position as int, kind) && final(self).position <= old(self).tokens@.len()))),
+            read matches Ok(kind) ==> (final(self).readings_left == old(self).readings_left ==> ((may_call
+                || !operator_word(kind_in(old(self).tokens@, old(self).position as int))) ==> named_under(old(self).tokens@,
+                old(self).taken@, follow.owes_body, old(self).position as int, final(self).position as int, kind, may_call)
+                && final(self).position <= old(self).tokens@.len())),
         decreases
             below.levels(), 1nat,
     @*/ {
+        /*@ hide(no_other_expr); @*/
         /*@ let ghost tokens = self.tokens@; @*/
         /*@ let ghost from = self.position as int; @*/
         /*@ let ghost taken0 = self.taken@; @*/
@@ -8551,6 +8868,9 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     unread_within(tokens, taken0, from, end, arrow, end);
                     expr_takes_a_token(tokens, Binding::Any, arrow + 1, end, *body);
                 }
+                if self.readings_left == old(self).readings_left {
+                    under_takes_a_token(tokens, taken0, follow.owes_body, Binding::Any, arrow + 1, end, *body);
+                }
             }
             @*/
             Ok(ExprKind::Lambda {
@@ -8578,6 +8898,9 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                     unread_within(tokens, taken0, from + 1, end, prime + 2, end);
                     unread_within(tokens, taken0, from, end, prime + 2, end);
                     expr_takes_a_token(tokens, Binding::Comparison, prime + 2, end, *value);
+                }
+                if self.readings_left == old(self).readings_left {
+                    under_takes_a_token(tokens, taken0, follow.owes_body, Binding::Comparison, prime + 2, end, *value);
                 }
             }
             @*/
@@ -8631,7 +8954,13 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 ==> final(self).readings_left == old(self).readings_left
                     ==> old(self).position + 1 < final(self).position
                         && expressions_in(old(self).tokens@, old(self).position as int, final(self).position - 1, arguments@))),
+            read matches Ok(kind) ==> (kind matches ExprKind::Call { operator: called, arguments }
+                && (final(self).readings_left == old(self).readings_left
+                    ==> old(self).position + 1 < final(self).position
+                        && expressions_in_under(old(self).tokens@, old(self).taken@, old(self).position as int,
+                            final(self).position - 1, arguments@))),
     @*/ {
+        /*@ hide(no_other_expr); @*/
         /*@ let ghost tokens = self.tokens@; @*/
         /*@ let ghost open = self.position as int; @*/
         /*@ let ghost taken0 = self.taken@; @*/
@@ -8660,6 +8989,11 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 unread_within(tokens, taken0, open, self.position as int, open + 1, self.position - 1);
                 expr_firsts_read_unspent(taken0);
                 exprs_listed_from_open(first_reads_unspent(expr_firsts(), taken0), tokens, taken0, open, self.position - 1,
+                    arguments@, true);
+            }
+            if arguments@.len() > 0 && self.readings_left == old(self).readings_left {
+                expr_firsts_read_unspent(taken0);
+                exprs_listed_from_under(first_reads_unspent(expr_firsts(), taken0), tokens, taken0, open, self.position - 1,
                     arguments@, true);
             }
         }
@@ -11218,6 +11552,7 @@ proof fn list_items_first(reads: spec_fn(Seq<Token>, int, int, Expr) -> bool, to
 spec fn expr_open_item(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, read: Expr) -> bool {
     expr_item(tokens, start, end, read)
         && (unread_stretch(tokens, taken, start, end) ==> expr_reads(tokens, Binding::Any, start, end, read))
+        && expr_reads_under(tokens, taken, false, Binding::Any, start, end, read)
 }
 
 /// The items an item reading reads where the call spends no reading again, under the readings taken where their list
@@ -11629,6 +11964,7 @@ proof fn owed_unit(tokens: Seq<Token>, from: int)
         tokens.len() <= usize::MAX,
     ensures
         owed_primary_type_kind_reads(tokens, from, from + 2, TypeKind::Unit),
+        parenthesized_alone(tokens, from, from + 2, TypeKind::Unit),
 {
     nothing_bracketed(kinds_of(tokens), from + 1);
     no_fat_arrow_after(tokens, from, from + 1);
@@ -11648,6 +11984,7 @@ proof fn owed_in_parentheses(tokens: Seq<Token>, from: int, middle: int, first: 
         tokens.len() <= usize::MAX,
     ensures
         owed_primary_type_kind_reads(tokens, from, middle + 1, first.kind),
+        parenthesized_alone(tokens, from, middle + 1, first.kind),
 {
     type_takes_a_token(tokens, TypeBinding::Any, from + 1, middle, first);
     no_fat_arrow_after(tokens, from, middle);
@@ -11672,6 +12009,7 @@ proof fn owed_tuple(tokens: Seq<Token>, from: int, middle: int, close: int, firs
         kind matches TypeKind::Tuple(items) && items@ == seq![first] + later,
     ensures
         owed_primary_type_kind_reads(tokens, from, close + 1, kind),
+        parenthesized_alone(tokens, from, close + 1, kind),
 {
     let kinds = kinds_of(tokens);
     let items = match kind {
@@ -13071,6 +13409,2731 @@ proof fn let_alike(tokens: Seq<Token>, start: int, end1: int, one: Expr, end2: i
         },
         _ => {},
     }
+}
+
+@*/
+
+/*@
+
+// ---- types where a body is owed, under the readings taken ----
+
+// After a dead end the parser reads again with later readings taken. At a `(` or a `[` after a name in a type that ends
+// a signature owing a body, the reading taken there says which: at a `(` the first reading leaves the name alone and a
+// later one takes the arguments; at a `[` the first takes them only as `Set` or `List` take one type, and a later one the
+// other way round. So a type where a body is owed reads under the readings taken as below, and with none taken as
+// `owed_type_reads` says.
+
+/// The reading taken at token `at`: the first, 0, where none is.
+spec fn reading_at(taken: Map<usize, usize>, at: int) -> int {
+    if 0 <= at && taken.dom().contains(at as usize) {
+        taken[at as usize] as int
+    } else {
+        0
+    }
+}
+
+/// The token at `at` is of this kind: a term for a reading's choice of a link or a bracket to trigger on, so that the
+/// tokens around it do not.
+spec fn link_at(tokens: Seq<Token>, at: int, kind: TokenKind) -> bool {
+    kind_in(tokens, at) == kind
+}
+
+/// `Set` or `List`, plain, from `start`, with the `[` at `open` holding no comma right inside: one type between its
+/// brackets.
+spec fn holds_one_at(tokens: Seq<Token>, start: int, open: int) -> bool {
+    &&& kind_in(tokens, start) == TokenKind::SetWord || kind_in(tokens, start) == TokenKind::ListWord
+    &&& open == start + 1
+    &&& 0 <= open < tokens.len()
+    &&& tokens[open].group.commas == 0
+}
+
+/// A name read from `start` stays alone where it ends, at `end`, under the readings taken: no `(` after it that a later
+/// reading takes, and no `[` that its reading there takes.
+spec fn stays_alone(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int) -> bool {
+    &&& !(kind_in(tokens, end) == TokenKind::LeftParen && reading_at(taken, end) != 0)
+    &&& !(kind_in(tokens, end) == TokenKind::LeftBracket && (reading_at(taken, end) == 0) == holds_one_at(tokens, start, end))
+}
+
+/// `type` where a body is owed, under the readings taken, asked for `floor`, read from `start` to `end`, stopping where
+/// the grammar does.
+spec fn owed_type_reads_under(tokens: Seq<Token>, taken: Map<usize, usize>, floor: TypeBinding, start: int, end: int,
+    read: Type) -> bool
+    decreases end - start, 4nat,
+{
+    owed_chain_reads_under(tokens, taken, floor, start, end, read) && !type_goes_on_at(tokens, floor, end)
+}
+
+/// Such a type and the links after it as far as `end`.
+spec fn owed_chain_reads_under(tokens: Seq<Token>, taken: Map<usize, usize>, floor: TypeBinding, start: int, end: int,
+    read: Type) -> bool
+    decreases end - start, 3nat,
+{
+    ||| owed_primary_reads_under(tokens, taken, start, end, read)
+    ||| 0 <= start < end <= tokens.len() && read.span == span_over(tokens, start, end) && match read.kind {
+        TypeKind::Function { argument, result } => exists|link: int| start < link < end
+            && #[trigger] link_at(tokens, link, TokenKind::Arrow)
+            && type_tightness(TypeBinding::Function) >= type_tightness(floor)
+            && owed_chain_reads_under(tokens, taken, floor, start, link, *argument)
+            && owed_type_reads_under(tokens, taken, TypeBinding::Function, link + 1, end, *result),
+        TypeKind::Operator { arguments, result } => arguments@.len() == 1 && exists|link: int| start < link < end
+            && #[trigger] link_at(tokens, link, TokenKind::FatArrow)
+            && type_tightness(TypeBinding::Operator) >= type_tightness(floor)
+            && owed_chain_reads_under(tokens, taken, floor, start, link, arguments@[0])
+            && owed_type_reads_under(tokens, taken, TypeBinding::Operator, link + 1, end, *result),
+        _ => false,
+    }
+}
+
+/// One of the readings before any link, where a body is owed, under the readings taken.
+spec fn owed_primary_reads_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, read: Type) -> bool
+    decreases end - start, 2nat,
+{
+    &&& 0 <= start < end <= tokens.len()
+    &&& read.span == span_over(tokens, start, end)
+    &&& owed_primary_kind_reads_under(tokens, taken, start, end, read.kind)
+}
+
+/// `int`, `str`, `bool` and a record read as where no body is owed; a `(` and a name as below.
+spec fn owed_primary_kind_reads_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, kind: TypeKind)
+    -> bool
+    decreases end - start, 1nat,
+{
+    let first = kind_in(tokens, start);
+    if !(0 <= start < end) {
+        false
+    } else {
+        ||| (first == TokenKind::IntType || first == TokenKind::StrType || first == TokenKind::BoolType
+            || first == TokenKind::LeftBrace) && primary_type_kind_reads(tokens, start, end, kind)
+        ||| first == TokenKind::LeftParen && owed_parenthesized_reads_under(tokens, taken, start, end, kind)
+        ||| (name_kind(first) || reserved_kind(first)) && owed_named_reads_under(tokens, taken, start, end, kind)
+    }
+}
+
+/// What a `(` at `start` opens where a body is owed: an operator type, whose result owes the body too, or `()`, a tuple
+/// or one type in parentheses, as where none is.
+spec fn owed_parenthesized_reads_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, kind: TypeKind)
+    -> bool
+    decreases end - start, 0nat,
+{
+    if !(0 <= start && start + 1 < end) {
+        false
+    } else {
+        ||| match kind {
+            TypeKind::Operator { arguments, result } => exists|close: int| start < close && close + 1 < end
+                && #[trigger] link_at(tokens, close, TokenKind::RightParen)
+                && kind_in(tokens, close + 1) == TokenKind::FatArrow
+                && operator_arguments_read(tokens, start, close, arguments@)
+                && owed_type_reads_under(tokens, taken, TypeBinding::Any, close + 2, end, *result),
+            _ => false,
+        }
+        ||| parenthesized_alone(tokens, start, end, kind)
+    }
+}
+
+/// A type that starts with a name, where a body is owed, under the readings taken: a type variable or a qualified name
+/// alone where it stays alone; the name with `(...)` after it, read and complained of as the name, where a later
+/// reading takes the `(`; or what `[...]` makes of it where its reading there takes the `[`, as where no body is owed.
+spec fn owed_named_reads_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, kind: TypeKind) -> bool
+    decreases end - start, 0nat,
+{
+    if !(0 <= start < end) {
+        false
+    } else {
+        ||| match kind {
+            TypeKind::Variable(variable) => end == start + 1 && kind_in(tokens, start) == TokenKind::LowerName
+                && identifier_reads(tokens, start, variable) && kind_in(tokens, end) != TokenKind::DoubleColon
+                && stays_alone(tokens, taken, start, end),
+            TypeKind::Named(name) => the_qualified_name(tokens, start, name) && end == qualified_end(start, name)
+                && !(kind_in(tokens, start) == TokenKind::LowerName && name.rest@.len() == 0)
+                && stays_alone(tokens, taken, start, end),
+            _ => false,
+        }
+        ||| match kind {
+            TypeKind::Named(name) => kind_in(tokens, qualified_end(start, name)) == TokenKind::LeftParen
+                && reading_at(taken, qualified_end(start, name)) != 0 && named_type_reads(tokens, start, end, kind),
+            _ => false,
+        }
+        ||| match kind {
+            TypeKind::Set(_) | TypeKind::List(_) => kind_in(tokens, start + 1) == TokenKind::LeftBracket
+                && (reading_at(taken, start + 1) == 0) == holds_one_at(tokens, start, start + 1)
+                && named_type_reads(tokens, start, end, kind),
+            TypeKind::Application { constructor, arguments: _ } =>
+                kind_in(tokens, qualified_end(start, constructor)) == TokenKind::LeftBracket
+                && (reading_at(taken, qualified_end(start, constructor)) == 0)
+                    == holds_one_at(tokens, start, qualified_end(start, constructor))
+                && named_type_reads(tokens, start, end, kind),
+            _ => false,
+        }
+    }
+}
+
+/// What the parser promises of a type it reads where a body is owed, under the readings taken: that reading, well
+/// bracketed.
+spec fn owed_type_read_under(tokens: Seq<Token>, taken: Map<usize, usize>, floor: TypeBinding, start: int, end: int,
+    read: Type) -> bool {
+    owed_type_reads_under(tokens, taken, floor, start, end, read) && well_bracketed(kinds_of(tokens), start, end)
+}
+
+/// Such a type is at least one token.
+proof fn owed_under_takes_a_token(tokens: Seq<Token>, taken: Map<usize, usize>, floor: TypeBinding, start: int, end: int,
+    read: Type)
+    requires
+        owed_type_reads_under(tokens, taken, floor, start, end, read),
+    ensures
+        0 <= start < end <= tokens.len(),
+        read.span == span_over(tokens, start, end),
+{
+    assert(owed_chain_reads_under(tokens, taken, floor, start, end, read));
+    if owed_primary_reads_under(tokens, taken, start, end, read) {
+    }
+}
+
+/// `int`, `str`, `bool` or a record reads the same under the readings taken.
+proof fn under_like_unowed(tokens: Seq<Token>, taken: Map<usize, usize>, from: int, end: int, kind: TypeKind)
+    requires
+        0 <= from < end,
+        kind_in(tokens, from) == TokenKind::IntType || kind_in(tokens, from) == TokenKind::StrType
+            || kind_in(tokens, from) == TokenKind::BoolType || kind_in(tokens, from) == TokenKind::LeftBrace,
+        primary_type_kind_reads(tokens, from, end, kind),
+    ensures
+        owed_primary_kind_reads_under(tokens, taken, from, end, kind),
+{
+}
+
+/// `()`, a tuple or a type in parentheses reads the same under the readings taken as where none is owed.
+proof fn under_alone(tokens: Seq<Token>, taken: Map<usize, usize>, from: int, end: int, kind: TypeKind)
+    requires
+        0 <= from,
+        from + 1 < end,
+        kind_in(tokens, from) == TokenKind::LeftParen,
+        parenthesized_alone(tokens, from, end, kind),
+    ensures
+        owed_primary_kind_reads_under(tokens, taken, from, end, kind),
+{
+    assert(owed_parenthesized_reads_under(tokens, taken, from, end, kind));
+}
+
+/// `'(' arguments ')' '=>' type`, the type after `=>` owing the body, under the readings taken.
+proof fn under_operator_type(tokens: Seq<Token>, taken: Map<usize, usize>, from: int, close: int, end: int, kind: TypeKind)
+    requires
+        0 <= from < close,
+        kind_in(tokens, from) == TokenKind::LeftParen,
+        kind_in(tokens, close) == TokenKind::RightParen,
+        kind_in(tokens, close + 1) == TokenKind::FatArrow,
+        well_bracketed(kinds_of(tokens), from + 1, close),
+        kind matches TypeKind::Operator { arguments, result } && operator_arguments_read(tokens, from, close, arguments@)
+            && owed_type_read_under(tokens, taken, TypeBinding::Any, close + 2, end, *result),
+    ensures
+        owed_primary_kind_reads_under(tokens, taken, from, end, kind),
+        well_bracketed(kinds_of(tokens), from, end),
+        end <= tokens.len(),
+{
+    let kinds = kinds_of(tokens);
+    match kind {
+        TypeKind::Operator { arguments: _, result } => {
+            owed_under_takes_a_token(tokens, taken, TypeBinding::Any, close + 2, end, *result);
+        },
+        _ => {},
+    }
+    assert(link_at(tokens, close, TokenKind::RightParen));
+    assert(owed_parenthesized_reads_under(tokens, taken, from, end, kind));
+    assert(kinds[from] == TokenKind::LeftParen);
+    assert(kinds[close] == TokenKind::RightParen);
+    assert(kinds[close + 1] == TokenKind::FatArrow);
+    wrapped(kinds, from, close);
+    no_bracket(kinds, close + 1);
+    joined(kinds, from, close + 1, close + 2);
+    joined(kinds, from, close + 2, end);
+}
+
+/// A type variable, or a qualified name alone, where it stays alone under the readings taken.
+proof fn under_named_alone(tokens: Seq<Token>, taken: Map<usize, usize>, from: int, name: QualifiedName, kind: TypeKind)
+    requires
+        the_qualified_name(tokens, from, name),
+        stays_alone(tokens, taken, from, qualified_end(from, name)),
+        kind == if kind_in(tokens, from) == TokenKind::LowerName && name.rest@.len() == 0 {
+            TypeKind::Variable(name.first)
+        } else {
+            TypeKind::Named(name)
+        },
+    ensures
+        owed_primary_kind_reads_under(tokens, taken, from, qualified_end(from, name), kind),
+        well_bracketed(kinds_of(tokens), from, qualified_end(from, name)),
+        qualified_end(from, name) <= tokens.len(),
+{
+    qualified_name_well_bracketed(tokens, from, name);
+    assert(identifier_reads(tokens, from, name.first));
+    assert(owed_named_reads_under(tokens, taken, from, qualified_end(from, name), kind));
+}
+
+/// `T(...)`, read and complained of as `T`, where a later reading takes the `(`.
+proof fn under_wrongly_applied(tokens: Seq<Token>, taken: Map<usize, usize>, from: int, name: QualifiedName, close: int,
+    arguments: Seq<Type>)
+    requires
+        the_qualified_name(tokens, from, name),
+        kind_in(tokens, qualified_end(from, name)) == TokenKind::LeftParen,
+        reading_at(taken, qualified_end(from, name)) != 0,
+        types_listed(tokens, qualified_end(from, name), close, arguments, false),
+        arguments.len() > 0,
+        well_bracketed(kinds_of(tokens), qualified_end(from, name) + 1, close),
+        kind_in(tokens, close) == TokenKind::RightParen,
+    ensures
+        owed_primary_kind_reads_under(tokens, taken, from, close + 1, TypeKind::Named(name)),
+        well_bracketed(kinds_of(tokens), from, close + 1),
+        close + 1 <= tokens.len(),
+{
+    wrongly_applied(tokens, from, name, close, arguments);
+    assert(named_type_reads(tokens, from, close + 1, TypeKind::Named(name)));
+    assert(owed_named_reads_under(tokens, taken, from, close + 1, TypeKind::Named(name)));
+}
+
+/// `Set[T]`, `List[T]`, or `T[...]` for the rest, where the reading at the `[` takes it.
+proof fn under_applied(tokens: Seq<Token>, taken: Map<usize, usize>, from: int, name: QualifiedName, close: int,
+    arguments: Seq<Type>, kind: TypeKind)
+    requires
+        the_qualified_name(tokens, from, name),
+        kind_in(tokens, qualified_end(from, name)) == TokenKind::LeftBracket,
+        (reading_at(taken, qualified_end(from, name)) == 0) == holds_one_at(tokens, from, qualified_end(from, name)),
+        types_listed(tokens, qualified_end(from, name), close, arguments, false),
+        well_bracketed(kinds_of(tokens), qualified_end(from, name) + 1, close),
+        kind_in(tokens, close) == TokenKind::RightBracket,
+        arguments.len() == 1 && name.rest@.len() == 0 && kind_in(tokens, from) == TokenKind::SetWord
+            && kind == TypeKind::Set(Box::new(arguments[0]))
+            || arguments.len() == 1 && name.rest@.len() == 0 && kind_in(tokens, from) == TokenKind::ListWord
+                && kind == TypeKind::List(Box::new(arguments[0]))
+            || !(arguments.len() == 1 && name.rest@.len() == 0 && (kind_in(tokens, from) == TokenKind::SetWord
+                || kind_in(tokens, from) == TokenKind::ListWord))
+                && (kind matches TypeKind::Application { constructor, arguments: listed } && constructor == name
+                    && listed@ == arguments),
+    ensures
+        owed_primary_kind_reads_under(tokens, taken, from, close + 1, kind),
+        well_bracketed(kinds_of(tokens), from, close + 1),
+        close + 1 <= tokens.len(),
+{
+    applied(tokens, from, name, close, arguments, kind);
+    assert(named_type_reads(tokens, from, close + 1, kind));
+    if kind is Set || kind is List {
+        assert(qualified_end(from, name) == from + 1);
+    }
+    assert(owed_named_reads_under(tokens, taken, from, close + 1, kind));
+}
+
+/// A reading before any link starts a chain, under the readings taken.
+proof fn under_primary_starts_chain(tokens: Seq<Token>, taken: Map<usize, usize>, floor: TypeBinding, from: int, end: int,
+    read: Type)
+    requires
+        0 <= from < end <= tokens.len(),
+        read.span == span_over(tokens, from, end),
+        owed_primary_kind_reads_under(tokens, taken, from, end, read.kind),
+    ensures
+        owed_chain_reads_under(tokens, taken, floor, from, end, read),
+{
+    assert(owed_primary_reads_under(tokens, taken, from, end, read));
+}
+
+/// A chain goes on by a link to the type after it, under the readings taken.
+proof fn under_linked(tokens: Seq<Token>, taken: Map<usize, usize>, floor: TypeBinding, from: int, link: int, end: int,
+    before: Type, right: Type, holds: TypeBinding, read: Type)
+    requires
+        owed_chain_reads_under(tokens, taken, floor, from, link, before),
+        well_bracketed(kinds_of(tokens), from, link),
+        from < link,
+        holds == TypeBinding::Function && kind_in(tokens, link) == TokenKind::Arrow
+            || holds == TypeBinding::Operator && kind_in(tokens, link) == TokenKind::FatArrow,
+        type_tightness(holds) >= type_tightness(floor),
+        owed_type_read_under(tokens, taken, holds, link + 1, end, right),
+        read.span == span_over(tokens, from, end),
+        match read.kind {
+            TypeKind::Function { argument, result } => holds == TypeBinding::Function && *argument == before && *result == right,
+            TypeKind::Operator { arguments, result } => holds == TypeBinding::Operator && arguments@.len() == 1
+                && arguments@[0] == before && *result == right,
+            _ => false,
+        },
+    ensures
+        owed_chain_reads_under(tokens, taken, floor, from, end, read),
+        well_bracketed(kinds_of(tokens), from, end),
+        end <= tokens.len(),
+{
+    let kinds = kinds_of(tokens);
+    owed_under_takes_a_token(tokens, taken, holds, link + 1, end, right);
+    assert(link_at(tokens, link, TokenKind::Arrow) || link_at(tokens, link, TokenKind::FatArrow));
+    assert(owed_chain_reads_under(tokens, taken, floor, from, end, read));
+    assert(kinds[link] == tokens[link].kind);
+    no_bracket(kinds, link);
+    joined(kinds, from, link, link + 1);
+    joined(kinds, from, link + 1, end);
+}
+
+@*/
+
+/*@
+
+/// Where the readings taken hold nothing from `start` to `end`, a type read under them where a body is owed is the one
+/// read at the first reading.
+proof fn under_owed_type(tokens: Seq<Token>, taken: Map<usize, usize>, floor: TypeBinding, start: int, end: int, read: Type)
+    requires
+        owed_type_reads_under(tokens, taken, floor, start, end, read),
+        nothing_taken(taken, start, end),
+        end <= usize::MAX,
+    ensures
+        owed_type_reads(tokens, floor, start, end, read),
+    decreases end - start, 2nat,
+{
+    under_owed_chain(tokens, taken, floor, start, end, read);
+}
+
+/// So is such a chain.
+proof fn under_owed_chain(tokens: Seq<Token>, taken: Map<usize, usize>, floor: TypeBinding, start: int, end: int,
+    read: Type)
+    requires
+        owed_chain_reads_under(tokens, taken, floor, start, end, read),
+        nothing_taken(taken, start, end),
+        end <= usize::MAX,
+    ensures
+        owed_type_chain_reads(tokens, floor, start, end, read),
+    decreases end - start, 1nat,
+{
+    if owed_primary_reads_under(tokens, taken, start, end, read) {
+        under_owed_primary(tokens, taken, start, end, read);
+    } else {
+        match read.kind {
+            TypeKind::Function { argument, result } => {
+                let link = choose|link: int| start < link < end
+                    && #[trigger] link_at(tokens, link, TokenKind::Arrow)
+                    && type_tightness(TypeBinding::Function) >= type_tightness(floor)
+                    && owed_chain_reads_under(tokens, taken, floor, start, link, *argument)
+                    && owed_type_reads_under(tokens, taken, TypeBinding::Function, link + 1, end, *result);
+                nothing_taken_within(taken, start, end, start, link);
+                nothing_taken_within(taken, start, end, link + 1, end);
+                under_owed_chain(tokens, taken, floor, start, link, *argument);
+                under_owed_type(tokens, taken, TypeBinding::Function, link + 1, end, *result);
+                assert(kind_in(tokens, link) == TokenKind::Arrow);
+            },
+            TypeKind::Operator { arguments, result } => {
+                let link = choose|link: int| start < link < end
+                    && #[trigger] link_at(tokens, link, TokenKind::FatArrow)
+                    && type_tightness(TypeBinding::Operator) >= type_tightness(floor)
+                    && owed_chain_reads_under(tokens, taken, floor, start, link, arguments@[0])
+                    && owed_type_reads_under(tokens, taken, TypeBinding::Operator, link + 1, end, *result);
+                nothing_taken_within(taken, start, end, start, link);
+                nothing_taken_within(taken, start, end, link + 1, end);
+                under_owed_chain(tokens, taken, floor, start, link, arguments@[0]);
+                under_owed_type(tokens, taken, TypeBinding::Operator, link + 1, end, *result);
+                assert(kind_in(tokens, link) == TokenKind::FatArrow);
+            },
+            _ => {},
+        }
+    }
+}
+
+/// So is such a reading before any link.
+proof fn under_owed_primary(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, read: Type)
+    requires
+        owed_primary_reads_under(tokens, taken, start, end, read),
+        nothing_taken(taken, start, end),
+        end <= usize::MAX,
+    ensures
+        owed_primary_type_reads(tokens, start, end, read),
+    decreases end - start, 0nat,
+{
+    let first = kind_in(tokens, start);
+    let kind = read.kind;
+    if first == TokenKind::LeftParen && owed_parenthesized_reads_under(tokens, taken, start, end, kind) {
+        if !parenthesized_alone(tokens, start, end, kind) {
+            match kind {
+                TypeKind::Operator { arguments, result } => {
+                    let close = choose|close: int| start < close && close + 1 < end
+                        && #[trigger] link_at(tokens, close, TokenKind::RightParen)
+                        && kind_in(tokens, close + 1) == TokenKind::FatArrow
+                        && operator_arguments_read(tokens, start, close, arguments@)
+                        && owed_type_reads_under(tokens, taken, TypeBinding::Any, close + 2, end, *result);
+                    nothing_taken_within(taken, start, end, close + 2, end);
+                    under_owed_type(tokens, taken, TypeBinding::Any, close + 2, end, *result);
+                    assert(kind_in(tokens, close) == TokenKind::RightParen);
+                },
+                _ => {},
+            }
+        }
+        assert(owed_parenthesized_type_reads(tokens, start, end, kind));
+    } else if (name_kind(first) || reserved_kind(first)) && owed_named_reads_under(tokens, taken, start, end, kind) {
+        under_owed_named(tokens, taken, start, end, kind);
+    }
+}
+
+/// So is what a name opens.
+proof fn under_owed_named(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, kind: TypeKind)
+    requires
+        owed_named_reads_under(tokens, taken, start, end, kind),
+        nothing_taken(taken, start, end),
+        end <= usize::MAX,
+    ensures
+        owed_named_type_reads(tokens, start, end, kind),
+{
+    if start + 1 <= end {
+        assert(!taken.dom().contains((start + 1) as usize));
+        assert(reading_at(taken, start + 1) == 0);
+    }
+    match kind {
+        TypeKind::Named(name) => {
+            let open = qualified_end(start, name);
+            if start <= open <= end {
+                assert(!taken.dom().contains(open as usize));
+                assert(reading_at(taken, open) == 0);
+            }
+            if name.rest@.len() == 0 {
+                assert(open == start + 1);
+            }
+        },
+        TypeKind::Application { constructor, arguments: _ } => {
+            let open = qualified_end(start, constructor);
+            if start <= open <= end {
+                assert(!taken.dom().contains(open as usize));
+                assert(reading_at(taken, open) == 0);
+            }
+        },
+        _ => {},
+    }
+}
+
+/// The same for what the parser promises of such a type.
+proof fn under_owed_type_read(tokens: Seq<Token>, taken: Map<usize, usize>, floor: TypeBinding, start: int, end: int,
+    read: Type)
+    requires
+        owed_type_read_under(tokens, taken, floor, start, end, read),
+        nothing_taken(taken, start, end),
+        end <= usize::MAX,
+    ensures
+        owed_type_read(tokens, floor, start, end, read),
+{
+    under_owed_type(tokens, taken, floor, start, end, read);
+}
+
+@*/
+
+/*@
+
+// ---- the readings again, part (1): an expression under the readings taken ----
+//
+// At each token where the parser decides between readings, the readings taken say which one it takes, the first where
+// they hold none. Where a body is owed, at each place one could open, what stands goes on at its first reading and stops
+// at any other. At `match`, the call is first where a `(` comes next and a body is owed or no `{` comes after the bracket
+// that closes it, then the match, then the name. At an owed type's `(` or `[`, as `owed_type_reads_under` says. These
+// read an expression that way, `owes` saying whether a body is owed after it, and say nothing of a dead end: where the
+// parser reads again, the readings taken change, and what they hold after that is part (2)'s.
+
+/// Where a body is owed, what stands goes on at `at` only where the readings taken hold its first reading there.
+spec fn goes_on_under(taken: Map<usize, usize>, owes: bool, at: int) -> bool {
+    !owes || reading_at(taken, at) == 0
+}
+
+/// An operator a body could also open with: `-`, `and`, `or`, `iff`, `implies` and `leadsTo`.
+spec fn opens_a_body_too(kind: TokenKind) -> bool {
+    kind == TokenKind::Minus || kind == TokenKind::And || kind == TokenKind::Or || kind == TokenKind::Iff
+        || kind == TokenKind::Implies || kind == TokenKind::LeadsTo
+}
+
+/// An expression asked for `floor` goes on at this token under the readings taken: at a `.`, at a `[` that indexes where
+/// it goes on, or at an operator between two expressions where its precedence lets it, and it goes on if a body could
+/// open there too.
+spec fn expr_goes_on_under(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, at: int) -> bool {
+    ||| kind_in(tokens, at) == TokenKind::Dot
+    ||| indexes_at(tokens, at) && goes_on_under(taken, owes, at)
+    ||| binary_at(kind_in(tokens, at)) is Some && tightness(binary_at(kind_in(tokens, at))->Some_0.1) >= tightness(floor)
+        && (opens_a_body_too(kind_in(tokens, at)) ==> goes_on_under(taken, owes, at))
+}
+
+/// `expr`, asked for `floor`, read from `start` to `end` under the readings taken, and stopping where it does.
+spec fn expr_reads_under(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, start: int, end: int,
+    read: Expr) -> bool
+    decreases end - start, 5nat,
+{
+    expr_chain_under(tokens, taken, owes, floor, start, end, read) && !expr_goes_on_under(tokens, taken, owes, floor, end)
+}
+
+/// An expression and the links after it as far as `end`, under the readings taken.
+spec fn expr_chain_under(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, start: int, end: int,
+    read: Expr) -> bool
+    decreases end - start, 4nat,
+{
+    ||| primary_expr_under(tokens, taken, owes, start, end, read)
+    ||| 0 <= start < end <= tokens.len() && read.span == span_over(tokens, start, end) && match read.kind {
+        ExprKind::Binary { operator, left, right } => exists|link: int| start < link < end
+            && #[trigger] binary_at(kind_in(tokens, link)) is Some
+            && binary_at(kind_in(tokens, link))->Some_0.0 == operator
+            && tightness(binary_at(kind_in(tokens, link))->Some_0.1) >= tightness(floor)
+            && (opens_a_body_too(kind_in(tokens, link)) ==> goes_on_under(taken, owes, link))
+            && expr_chain_under(tokens, taken, owes, floor, start, link, *left)
+            && expr_reads_under(tokens, taken, owes, binary_at(kind_in(tokens, link))->Some_0.2, link + 1, end, *right),
+        ExprKind::Field { record, field } => exists|dot: int| start < dot < end
+            && #[trigger] link_at(tokens, dot, TokenKind::Dot)
+            && expr_chain_under(tokens, taken, owes, floor, start, dot, *record)
+            && after_dot_reads(tokens, dot + 1, field) && end == qualified_end(dot + 1, field)
+            && !(kind_in(tokens, end) == TokenKind::LeftParen && goes_on_under(taken, owes, end)),
+        ExprKind::TupleItem { tuple, item: _ } => start < end - 2 && kind_in(tokens, end - 2) == TokenKind::Dot
+            && expr_chain_under(tokens, taken, owes, floor, start, end - 2, *tuple)
+            && (exists|name: QualifiedName| #[trigger] after_dot_reads(tokens, end - 1, name) && name.rest@.len() == 0)
+            && !(kind_in(tokens, end) == TokenKind::LeftParen && goes_on_under(taken, owes, end)),
+        ExprKind::MethodCall { receiver, operator, arguments } => exists|dot: int| start < dot < end
+            && #[trigger] link_at(tokens, dot, TokenKind::Dot)
+            && expr_chain_under(tokens, taken, owes, floor, start, dot, *receiver)
+            && after_dot_reads(tokens, dot + 1, operator)
+            && kind_in(tokens, qualified_end(dot + 1, operator)) == TokenKind::LeftParen
+            && goes_on_under(taken, owes, qualified_end(dot + 1, operator))
+            && kind_in(tokens, end - 1) == TokenKind::RightParen && qualified_end(dot + 1, operator) < end - 1
+            && (arguments@.len() == 0 && end == qualified_end(dot + 1, operator) + 2
+                || arguments@.len() > 0 && exprs_listed_under(tokens, taken, qualified_end(dot + 1, operator), end - 1,
+                    arguments@, false)),
+        ExprKind::Index { list, index } => exists|open: int| start < open && open + 1 < end - 1
+            && #[trigger] indexes_at(tokens, open) && goes_on_under(taken, owes, open)
+            && expr_chain_under(tokens, taken, owes, floor, start, open, *list)
+            && kind_in(tokens, end - 1) == TokenKind::RightBracket
+            && expr_reads_under(tokens, taken, false, Binding::Any, open + 1, end - 1, *index),
+        _ => false,
+    }
+}
+
+/// One of the readings before any link, under the readings taken.
+spec fn primary_expr_under(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int, end: int, read: Expr)
+    -> bool
+    decreases end - start, 3nat,
+{
+    &&& 0 <= start < end <= tokens.len()
+    &&& read.span == span_over(tokens, start, end)
+    &&& primary_kind_under(tokens, taken, owes, start, end, read.kind)
+}
+
+/// At a `match` at `start`, the parser takes the call first: a `(` comes next, and a body is owed or no `{` comes after
+/// the bracket that closes it.
+spec fn match_call_first(tokens: Seq<Token>, owes: bool, start: int) -> bool {
+    kind_in(tokens, start + 1) == TokenKind::LeftParen && (owes || match_calls_at(tokens, start))
+}
+
+/// At a `match` at `start`, the readings taken hold the match: its second reading where the call is first, else its
+/// first.
+spec fn reads_match_under(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int) -> bool {
+    reading_at(taken, start) == if match_call_first(tokens, owes, start) { 1int } else { 0int }
+}
+
+/// A name at `start` may be called under the readings taken: any but a `match`, which may where the call is first and
+/// the readings taken hold it.
+spec fn may_call_under(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int) -> bool {
+    kind_in(tokens, start) == TokenKind::Match ==> match_call_first(tokens, owes, start) && reading_at(taken, start) == 0
+}
+
+/// A word that opens a block here under the readings taken: `all` or `any`, or `and` or `or` with a `{` right after it
+/// where what stands goes on there.
+spec fn block_word_under(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int) -> bool {
+    ||| kind_in(tokens, start) == TokenKind::All
+    ||| kind_in(tokens, start) == TokenKind::Any
+    ||| (kind_in(tokens, start) == TokenKind::And || kind_in(tokens, start) == TokenKind::Or)
+        && kind_in(tokens, start + 1) == TokenKind::LeftBrace && goes_on_under(taken, owes, start + 1)
+}
+
+spec fn primary_kind_under(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int, end: int, kind: ExprKind)
+    -> bool
+    decreases end - start, 2nat,
+{
+    let first = kind_in(tokens, start);
+    if !(0 <= start < end) {
+        false
+    } else {
+        ||| first == TokenKind::Integer && end == start + 1 && kind is Integer
+        ||| first == TokenKind::Boolean && end == start + 1 && kind is Boolean
+        ||| first == TokenKind::Text && end == start + 1 && kind is Text
+        ||| first == TokenKind::Minus && (kind matches ExprKind::Negate(operand)
+            && expr_reads_under(tokens, taken, owes, Binding::Negation, start + 1, end, *operand))
+        ||| first == TokenKind::LeftParen && parenthesized_under(tokens, taken, start, end, kind)
+            && opens_no_lambda(tokens, start)
+        ||| first == TokenKind::LeftParen && lambda_in_parens_under(tokens, taken, owes, start, end, kind)
+        ||| first == TokenKind::LeftBracket && list_under(tokens, taken, start, end, kind)
+        ||| (name_kind(first) || reserved_kind(first)) && !block_word_under(tokens, taken, owes, start)
+            && !(first == TokenKind::Match && reads_match_under(tokens, taken, owes, start))
+            && named_under(tokens, taken, owes, start, end, kind, may_call_under(tokens, taken, owes, start))
+        ||| first == TokenKind::Match && reads_match_under(tokens, taken, owes, start)
+            && match_under(tokens, taken, start, end, kind)
+        ||| block_word_under(tokens, taken, owes, start) && block_under(tokens, taken, start, end, kind)
+        ||| first == TokenKind::If && if_under(tokens, taken, owes, start, end, kind)
+        ||| first == TokenKind::LeftBrace && braced_under(tokens, taken, start, end, kind)
+        ||| first == TokenKind::Hole && hole_lambda_under(tokens, taken, owes, start, end, kind)
+        ||| definition_word(first) && let_under(tokens, taken, owes, start, end, kind)
+    }
+}
+
+/// What a `(` at `start` opens under the readings taken where no `=>` comes after its `)`: `()`, a tuple, or one
+/// expression in parentheses; or where one does, the same forms.
+spec fn parenthesized_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, kind: ExprKind) -> bool
+    decreases end - start, 1nat,
+{
+    0 <= start && start + 1 < end && kind_in(tokens, end - 1) == TokenKind::RightParen && {
+        ||| kind is Unit && end == start + 2
+        ||| kind matches ExprKind::Tuple(items) && items@.len() >= 2 && exprs_listed_under(tokens, taken, start, end - 1,
+            items@, true)
+        ||| expr_reads_under(tokens, taken, false, Binding::Any, start + 1, end - 1,
+            Expr { kind, span: span_over(tokens, start + 1, end - 1) })
+    }
+}
+
+/// `'[' (expr (',' expr)*)? ','? ']'` from the `[` at `start`, under the readings taken.
+spec fn list_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, kind: ExprKind) -> bool
+    decreases end - start, 1nat,
+{
+    0 <= start && start + 1 < end && kind_in(tokens, end - 1) == TokenKind::RightBracket && match kind {
+        ExprKind::List(items) => expressions_in_under(tokens, taken, start, end - 1, items@),
+        _ => false,
+    }
+}
+
+/// What starts with a name under the readings taken: `x => e`, `x' = e`, a call where the name may be called, a `(`
+/// comes after it and what stands goes on there, or else the name.
+spec fn named_under(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int, end: int, kind: ExprKind,
+    may_call: bool) -> bool
+    decreases end - start, 1nat,
+{
+    match kind {
+        ExprKind::Name(name) => the_qualified_name(tokens, start, name) && end == qualified_end(start, name)
+            && kind_in(tokens, end) != TokenKind::FatArrow && kind_in(tokens, end) != TokenKind::Prime
+            && !(may_call && kind_in(tokens, end) == TokenKind::LeftParen && goes_on_under(taken, owes, end)),
+        ExprKind::Call { operator, arguments } => may_call && the_qualified_name(tokens, start, operator)
+            && kind_in(tokens, qualified_end(start, operator)) == TokenKind::LeftParen
+            && goes_on_under(taken, owes, qualified_end(start, operator))
+            && kind_in(tokens, end - 1) == TokenKind::RightParen && qualified_end(start, operator) < end - 1
+            && expressions_in_under(tokens, taken, qualified_end(start, operator), end - 1, arguments@),
+        ExprKind::Lambda { parameters, body } => parameters@.len() == 1 && (parameters@[0] matches Binder::Named(name)
+            && the_qualified_name(tokens, start, name) && kind_in(tokens, qualified_end(start, name)) == TokenKind::FatArrow
+            && qualified_end(start, name) + 1 < end
+            && expr_reads_under(tokens, taken, owes, Binding::Any, qualified_end(start, name) + 1, end, *body)),
+        ExprKind::Assign { variable, value } => the_qualified_name(tokens, start, variable)
+            && kind_in(tokens, qualified_end(start, variable)) == TokenKind::Prime
+            && kind_in(tokens, qualified_end(start, variable) + 1) == TokenKind::Equal
+            && qualified_end(start, variable) + 2 < end
+            && expr_reads_under(tokens, taken, owes, Binding::Comparison, qualified_end(start, variable) + 2, end, *value),
+        _ => false,
+    }
+}
+
+/// Between the brackets at `open` and `close`, under the readings taken: nothing, a comma alone, or expressions with
+/// commas between them and perhaps one after the last.
+spec fn expressions_in_under(tokens: Seq<Token>, taken: Map<usize, usize>, open: int, close: int, items: Seq<Expr>) -> bool
+    decreases close - open, 8nat,
+{
+    ||| items.len() == 0 && (close == open + 1 || close == open + 2 && kind_in(tokens, open + 1) == TokenKind::Comma)
+    ||| items.len() > 0 && exprs_listed_under(tokens, taken, open, close, items, true)
+}
+
+/// Between the brackets at `open` and `close`, expressions with commas between them under the readings taken, and if
+/// `trailing` says so perhaps a comma after the last.
+spec fn exprs_listed_under(tokens: Seq<Token>, taken: Map<usize, usize>, open: int, close: int, items: Seq<Expr>,
+    trailing: bool) -> bool
+    decreases close - open, 7nat,
+{
+    ||| open < close && exprs_between_under(tokens, taken, open + 1, close, items)
+    ||| trailing && open + 1 < close && kind_in(tokens, close - 1) == TokenKind::Comma
+        && exprs_between_under(tokens, taken, open + 1, close - 1, items)
+}
+
+/// Expressions with commas between them from `start` to `end`, under the readings taken.
+spec fn exprs_between_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, items: Seq<Expr>) -> bool
+    decreases end - start, 6nat,
+{
+    if items.len() == 0 || !(start < end) {
+        false
+    } else if items.len() == 1 {
+        expr_reads_under(tokens, taken, false, Binding::Any, start, end, items[0])
+    } else {
+        exists|comma: int| start < comma < end && #[trigger] element_comma_at(tokens, comma)
+            && exprs_between_under(tokens, taken, start, comma, items.drop_last())
+            && expr_reads_under(tokens, taken, false, Binding::Any, comma + 1, end, items.last())
+    }
+}
+
+/// A block's items after its `{` at `open`, under the readings taken.
+spec fn block_after_brace_under(tokens: Seq<Token>, taken: Map<usize, usize>, word: TokenKind, open: int, end: int,
+    kind: ExprKind) -> bool
+    decreases end - open, 0nat,
+{
+    open + 1 < end && kind_in(tokens, end - 1) == TokenKind::RightBrace && match kind {
+        ExprKind::AndBlock(items) => word == TokenKind::And && exprs_listed_under(tokens, taken, open, end - 1, items@, true),
+        ExprKind::OrBlock(items) => word == TokenKind::Or && exprs_listed_under(tokens, taken, open, end - 1, items@, true),
+        ExprKind::All(items) => word == TokenKind::All && exprs_listed_under(tokens, taken, open, end - 1, items@, true),
+        ExprKind::Any(items) => word == TokenKind::Any && exprs_listed_under(tokens, taken, open, end - 1, items@, true),
+        _ => false,
+    }
+}
+
+/// A block from its word at `start`, under the readings taken.
+spec fn block_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, kind: ExprKind) -> bool
+    decreases end - start, 1nat,
+{
+    0 <= start && start + 1 < end && kind_in(tokens, start + 1) == TokenKind::LeftBrace
+        && block_after_brace_under(tokens, taken, kind_in(tokens, start), start + 1, end, kind)
+}
+
+/// `if (a) b else`, under the readings taken.
+spec fn if_branch_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, branch: IfBranch) -> bool
+    decreases end - start, 0nat,
+{
+    kind_in(tokens, start) == TokenKind::If && kind_in(tokens, start + 1) == TokenKind::LeftParen
+        && kind_in(tokens, end - 1) == TokenKind::Else
+        && exists|close: int| start + 2 < close < end - 1 && #[trigger] condition_closes_at(tokens, close)
+            && expr_reads_under(tokens, taken, false, Binding::Any, start + 2, close, branch.condition)
+            && expr_reads_under(tokens, taken, false, Binding::Any, close + 1, end - 1, branch.then)
+}
+
+/// Branches one after another from `start` to `end`, under the readings taken.
+spec fn if_branches_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, branches: Seq<IfBranch>)
+    -> bool
+    decreases end - start, 1nat,
+{
+    if branches.len() == 0 || !(start < end) {
+        false
+    } else if branches.len() == 1 {
+        if_branch_under(tokens, taken, start, end, branches[0])
+    } else {
+        exists|next: int| start < next < end && #[trigger] branch_at(tokens, next)
+            && if_branches_under(tokens, taken, start, next, branches.drop_last())
+            && if_branch_under(tokens, taken, next, end, branches.last())
+    }
+}
+
+/// `if (a) b else if (c) d else e` under the readings taken, the last `else` owing what the whole does.
+spec fn if_under(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int, end: int, kind: ExprKind) -> bool
+    decreases end - start, 1nat,
+{
+    match kind {
+        ExprKind::If { branches, otherwise } => exists|after: int| start < after < end
+            && #[trigger] branches_end_at(tokens, after)
+            && if_branches_under(tokens, taken, start, after, branches@)
+            && expr_reads_under(tokens, taken, owes, Binding::Any, after, end, *otherwise),
+        _ => false,
+    }
+}
+
+/// A record's item from `start` to `end`, under the readings taken.
+spec fn record_item_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, label: Option<Name>,
+    value: Expr) -> bool
+    decreases end - start, 0nat,
+{
+    start < end && match label {
+        None => kind_in(tokens, start) == TokenKind::Spread
+            && expr_reads_under(tokens, taken, false, Binding::Any, start + 1, end, value),
+        Some(label) => identifier_reads(tokens, start, label) && start < name_pairs_end(tokens, start + 1)
+            && name_pairs_end(tokens, start + 1) < end
+            && kind_in(tokens, name_pairs_end(tokens, start + 1)) == TokenKind::Colon
+            && expr_reads_under(tokens, taken, false, Binding::Any, name_pairs_end(tokens, start + 1) + 1, end, value),
+    }
+}
+
+/// A record's items with commas between them from `start` to `end`, under the readings taken.
+spec fn record_items_between_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int,
+    labels: Seq<Option<Name>>, values: Seq<Expr>) -> bool
+    decreases end - start, 1nat,
+{
+    if labels.len() == 0 || labels.len() != values.len() || !(start < end) {
+        false
+    } else if labels.len() == 1 {
+        record_item_under(tokens, taken, start, end, labels[0], values[0])
+    } else {
+        exists|comma: int| start < comma < end && #[trigger] element_comma_at(tokens, comma)
+            && record_items_between_under(tokens, taken, start, comma, labels.drop_last(), values.drop_last())
+            && record_item_under(tokens, taken, comma + 1, end, labels.last(), values.last())
+    }
+}
+
+/// A record's items between its braces, perhaps with a comma after the last, under the readings taken.
+spec fn record_items_listed_under(tokens: Seq<Token>, taken: Map<usize, usize>, open: int, close: int,
+    labels: Seq<Option<Name>>, values: Seq<Expr>) -> bool
+    decreases close - open, 2nat,
+{
+    ||| open < close && record_items_between_under(tokens, taken, open + 1, close, labels, values)
+    ||| open + 1 < close && kind_in(tokens, close - 1) == TokenKind::Comma
+        && record_items_between_under(tokens, taken, open + 1, close - 1, labels, values)
+}
+
+/// A record from its `{` at `start`, under the readings taken.
+spec fn record_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, kind: ExprKind) -> bool
+    decreases end - start, 0nat,
+{
+    0 <= start && start + 1 < end - 1 && kind_in(tokens, end - 1) == TokenKind::RightBrace && match kind {
+        ExprKind::Record { spread, fields } => exists|labels: Seq<Option<Name>>, values: Seq<Expr>|
+            #[trigger] record_built(labels, values, spread, fields@)
+            && record_items_listed_under(tokens, taken, start, end - 1, labels, values),
+        _ => false,
+    }
+}
+
+/// What a `{` opens under the readings taken: a record where one opens, else one expression in braces.
+spec fn braced_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, kind: ExprKind) -> bool
+    decreases end - start, 1nat,
+{
+    ||| record_opens(tokens, start) && record_under(tokens, taken, start, end, kind)
+    ||| !record_opens(tokens, start) && 0 <= start && start + 1 < end && kind_in(tokens, end - 1) == TokenKind::RightBrace
+        && expr_reads_under(tokens, taken, false, Binding::Any, start + 1, end - 1,
+            Expr { kind, span: span_over(tokens, start + 1, end - 1) })
+}
+
+/// A lambda from its `(` at `start` under the readings taken, its body owing what the lambda does.
+spec fn lambda_in_parens_under(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int, end: int,
+    kind: ExprKind) -> bool
+    decreases end - start, 1nat,
+{
+    0 <= start && match kind {
+        ExprKind::Lambda { parameters, body } => exists|close: int| start < close
+            && kind_in(tokens, close) == TokenKind::RightParen
+            && #[trigger] comma_list(binder_items(), tokens, start + 1, close, parameters@)
+            && kind_in(tokens, close + 1) == TokenKind::FatArrow && close + 2 < end
+            && expr_reads_under(tokens, taken, owes, Binding::Any, close + 2, end, *body),
+        ExprKind::TupleLambda { parameters, body } => kind_in(tokens, start + 1) == TokenKind::LeftParen
+            && tokens[start + 1].group.commas > 0 && exists|close: int| start + 1 < close
+            && kind_in(tokens, close) == TokenKind::RightParen
+            && #[trigger] comma_list(binder_items(), tokens, start + 2, close, parameters@)
+            && kind_in(tokens, close + 1) == TokenKind::RightParen && kind_in(tokens, close + 2) == TokenKind::FatArrow
+            && close + 3 < end && expr_reads_under(tokens, taken, owes, Binding::Any, close + 3, end, *body),
+        _ => false,
+    }
+}
+
+/// `_ => e` under the readings taken, its body owing what the lambda does.
+spec fn hole_lambda_under(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int, end: int, kind: ExprKind)
+    -> bool
+    decreases end - start, 1nat,
+{
+    0 <= start < tokens.len() && start + 2 < end && kind_in(tokens, start) == TokenKind::Hole
+        && kind_in(tokens, start + 1) == TokenKind::FatArrow && match kind {
+        ExprKind::Lambda { parameters, body } => parameters@.len() == 1
+            && parameters@[0] == Binder::Hole(span_of(tokens[start]))
+            && expr_reads_under(tokens, taken, owes, Binding::Any, start + 2, end, *body),
+        _ => false,
+    }
+}
+
+/// An arm from its pattern at `start`, under the readings taken.
+spec fn arm_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, arm: MatchArm) -> bool
+    decreases end - start, 0nat,
+{
+    arm_pattern_reads(tokens, start, arm.pattern) && start < arm_pattern_end(tokens, start, arm.pattern)
+        && arm_pattern_end(tokens, start, arm.pattern) + 1 < end
+        && kind_in(tokens, arm_pattern_end(tokens, start, arm.pattern)) == TokenKind::FatArrow
+        && expr_reads_under(tokens, taken, false, Binding::Any, arm_pattern_end(tokens, start, arm.pattern) + 1, end,
+            arm.body)
+}
+
+/// Arms with `|` between them from `start` to `end`, under the readings taken.
+spec fn arms_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, arms: Seq<MatchArm>) -> bool
+    decreases end - start, 1nat,
+{
+    if arms.len() == 0 || !(start < end) {
+        false
+    } else if arms.len() == 1 {
+        arm_under(tokens, taken, start, end, arms[0])
+    } else {
+        exists|pipe: int| start < pipe < end && #[trigger] arm_pipe_at(tokens, pipe)
+            && arms_under(tokens, taken, start, pipe, arms.drop_last())
+            && arm_under(tokens, taken, pipe + 1, end, arms.last())
+    }
+}
+
+/// `'match' expr '{' '|'? arm ('|' arm)* '}'` from `start`, under the readings taken.
+spec fn match_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, kind: ExprKind) -> bool
+    decreases end - start, 1nat,
+{
+    match kind {
+        ExprKind::Match { scrutinee, arms } => exists|brace: int| start + 1 < brace && brace + 1 < end - 1
+            && #[trigger] scrutinee_ends_at(tokens, brace)
+            && expr_reads_under(tokens, taken, false, Binding::Any, start + 1, brace, *scrutinee)
+            && kind_in(tokens, end - 1) == TokenKind::RightBrace
+            && arms_under(tokens, taken, arms_from(tokens, brace), end - 1, arms@),
+        _ => false,
+    }
+}
+
+/// The expression a definition before a body gives, from `start`, owing the body, and perhaps a `;` after it, up to
+/// `end`, under the readings taken.
+spec fn value_then_end_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, value: Expr) -> bool
+    decreases end - start, 6nat,
+{
+    exists|value_ends: int| #[trigger] then_semicolon(tokens, value_ends, end) && start <= value_ends
+        && expr_reads_under(tokens, taken, true, Binding::Any, start, value_ends, value)
+}
+
+/// Plain parameters from `start` up to `after` where a body is owed, under the readings taken: in parentheses where
+/// `parameter_shape` finds them plain and the readings taken hold the first reading at the `(`, else none.
+spec fn plain_parameters_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, after: int,
+    parameters: Seq<Binder>) -> bool {
+    if kind_in(tokens, start) == TokenKind::LeftParen && parameter_shape_at(tokens, start) == ParameterShape::Plain
+        && reading_at(taken, start) == 0 {
+        ||| kind_in(tokens, start + 1) == TokenKind::RightParen && parameters.len() == 0 && after == start + 2
+        ||| kind_in(tokens, start + 1) != TokenKind::RightParen && start + 1 < after
+            && kind_in(tokens, after - 1) == TokenKind::RightParen
+            && listed_up_to(binder_items(), tokens, start + 1, after - 1, parameters, true)
+    } else {
+        parameters.len() == 0 && after == start
+    }
+}
+
+/// `':' type` from `at` to `end` owing the body, under the readings taken, or no annotation where no `:` stands at `at`.
+spec fn annotation_under(tokens: Seq<Token>, taken: Map<usize, usize>, at: int, end: int, annotation: Option<Type>) -> bool {
+    if kind_in(tokens, at) == TokenKind::Colon {
+        annotation matches Some(read) && owed_type_read_under(tokens, taken, TypeBinding::Any, at + 1, end, read)
+    } else {
+        annotation is None && end == at
+    }
+}
+
+/// `'(' annotated parameters ')' ':' type` from `start` to `end`, the result owing the body, under the readings taken.
+spec fn annotated_signature_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int,
+    signature: Signature) -> bool {
+    kind_in(tokens, start) == TokenKind::LeftParen && match signature {
+        Signature::Annotated { parameters, result } => exists|close: int| start < close
+            && #[trigger] kind_in(tokens, close) == TokenKind::RightParen
+            && listed_up_to(annotated_parameter_items(), tokens, start + 1, close, parameters@, true)
+            && kind_in(tokens, close + 1) == TokenKind::Colon
+            && owed_type_read_under(tokens, taken, TypeBinding::Any, close + 2, end, result),
+        _ => false,
+    }
+}
+
+/// The parameters and annotation after a definition's name from `start` to `end`, where a body is owed, under the
+/// readings taken.
+spec fn signature_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, signature: Signature) -> bool {
+    if kind_in(tokens, start) == TokenKind::LeftParen && parameter_shape_at(tokens, start) == ParameterShape::Annotated {
+        annotated_signature_under(tokens, taken, start, end, signature)
+    } else {
+        signature matches Signature::Plain { parameters, annotation } && exists|after: int|
+            #[trigger] plain_parameters_under(tokens, taken, start, after, parameters@)
+            && annotation_under(tokens, taken, after, end, annotation)
+    }
+}
+
+/// A definition before a body from `start` to `end`, under the readings taken.
+spec fn definition_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, definition: Definition) -> bool
+    decreases end - start, 0nat,
+{
+    &&& 0 <= start < end
+    &&& match definition {
+        Definition::Destructuring(apart) => apart.span == span_over(tokens, start, end)
+            && qualifier_reads(tokens, start, qualifier_end(tokens, start),
+                if apart.pure { Qualifier::PureVal } else { Qualifier::Val })
+            && (kind_in(tokens, qualifier_end(tokens, start)) == TokenKind::LeftParen
+                || kind_in(tokens, qualifier_end(tokens, start)) == TokenKind::LeftBrace)
+            && exists|equal: int| #[trigger] pattern_reads(tokens, qualifier_end(tokens, start), equal, apart.pattern)
+                && qualifier_end(tokens, start) < equal && equal < end && kind_in(tokens, equal) == TokenKind::Equal
+                && value_then_end_under(tokens, taken, equal + 1, end, apart.value),
+        Definition::Operator(operator) => operator.span == span_over(tokens, start, end)
+            && qualifier_reads(tokens, start, qualifier_end(tokens, start), operator.qualifier)
+            && !((operator.qualifier == Qualifier::Val || operator.qualifier == Qualifier::PureVal)
+                && (kind_in(tokens, qualifier_end(tokens, start)) == TokenKind::LeftParen
+                    || kind_in(tokens, qualifier_end(tokens, start)) == TokenKind::LeftBrace))
+            && after_dot_reads(tokens, qualifier_end(tokens, start), operator.name)
+            && exists|signed: int| #[trigger] signature_under(tokens, taken, qualified_end(qualifier_end(tokens, start),
+                operator.name), signed, operator.signature)
+                && qualified_end(qualifier_end(tokens, start), operator.name) <= signed
+                && match operator.body {
+                    Some(value) => kind_in(tokens, signed) == TokenKind::Equal && signed < end
+                        && value_then_end_under(tokens, taken, signed + 1, end, value),
+                    None => kind_in(tokens, signed) != TokenKind::Equal && then_semicolon(tokens, signed, end),
+                },
+    }
+}
+
+/// Definitions one after another from `start` to `end`, each owing a body, under the readings taken.
+spec fn definitions_under(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int,
+    definitions: Seq<Definition>) -> bool
+    decreases end - start, 1nat,
+{
+    if definitions.len() == 0 {
+        end == start
+    } else {
+        exists|at: int| start <= at < end && definition_word(#[trigger] kind_in(tokens, at))
+            && definitions_under(tokens, taken, start, at, definitions.drop_last())
+            && definition_under(tokens, taken, at, end, definitions.last())
+    }
+}
+
+/// Definitions and then the body they owe, from `start` to `end`, under the readings taken, the body owing what the
+/// whole does.
+spec fn let_under(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int, end: int, kind: ExprKind) -> bool
+    decreases end - start, 1nat,
+{
+    match kind {
+        ExprKind::Let { definitions, body } => definitions@.len() > 0 && exists|mid: int| start < mid < end
+            && !definition_word(#[trigger] kind_in(tokens, mid)) && definitions_under(tokens, taken, start, mid, definitions@)
+            && expr_reads_under(tokens, taken, owes, Binding::Any, mid, end, *body),
+        _ => false,
+    }
+}
+
+@*/
+
+/*@
+
+/// Such a chain is at least one token, and its tree spans its tokens.
+proof fn under_chain_spans(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, start: int, end: int,
+    read: Expr)
+    requires
+        expr_chain_under(tokens, taken, owes, floor, start, end, read),
+    ensures
+        0 <= start < end <= tokens.len(),
+        read.span == span_over(tokens, start, end),
+{
+    if primary_expr_under(tokens, taken, owes, start, end, read) {
+    }
+}
+
+/// So is such an expression.
+proof fn under_takes_a_token(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, start: int,
+    end: int, read: Expr)
+    requires
+        expr_reads_under(tokens, taken, owes, floor, start, end, read),
+    ensures
+        0 <= start < end <= tokens.len(),
+        read.span == span_over(tokens, start, end),
+{
+    under_chain_spans(tokens, taken, owes, floor, start, end, read);
+}
+
+/// A chain read to `end` under the readings taken, as a tree of this kind spanning its tokens.
+spec fn chain_under_to(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, start: int, end: int,
+    kind: ExprKind) -> bool {
+    expr_chain_under(tokens, taken, owes, floor, start, end, Expr { kind, span: span_over(tokens, start, end) })
+}
+
+/// A reading before any link, its tree spanning its tokens, is a chain.
+proof fn under_primary_spanned(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, from: int,
+    end: int, read: Expr)
+    requires
+        primary_kind_under(tokens, taken, owes, from, end, read.kind),
+        end <= tokens.len(),
+        from < tokens.len() ==> read.span.start == tokens[from].start,
+        0 < end <= tokens.len() ==> read.span.end == tokens[end - 1].end,
+    ensures
+        expr_chain_under(tokens, taken, owes, floor, from, end, read),
+{
+    assert(read.span == span_over(tokens, from, end));
+    assert(primary_expr_under(tokens, taken, owes, from, end, read));
+}
+
+/// A chain of this kind whose tree spans its tokens.
+proof fn under_chain_spanned(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, from: int,
+    end: int, read: Expr)
+    requires
+        chain_under_to(tokens, taken, owes, floor, from, end, read.kind),
+        from < tokens.len() ==> read.span.start == tokens[from].start,
+        0 < end <= tokens.len() ==> read.span.end == tokens[end - 1].end,
+    ensures
+        expr_chain_under(tokens, taken, owes, floor, from, end, read),
+{
+    let spanned = Expr { kind: read.kind, span: span_over(tokens, from, end) };
+    under_chain_spans(tokens, taken, owes, floor, from, end, spanned);
+    assert(read.span == spanned.span);
+    assert(read == spanned);
+}
+
+/// An operator link under the readings taken.
+proof fn under_binary_linked<'t>(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, from: int,
+    link: int, end: int, before: Expr<'t>, right: Expr<'t>, kind: ExprKind<'t>)
+    requires
+        expr_chain_under(tokens, taken, owes, floor, from, link, before),
+        binary_at(kind_in(tokens, link)) is Some,
+        tightness(binary_at(kind_in(tokens, link))->Some_0.1) >= tightness(floor),
+        opens_a_body_too(kind_in(tokens, link)) ==> goes_on_under(taken, owes, link),
+        expr_reads_under(tokens, taken, owes, binary_at(kind_in(tokens, link))->Some_0.2, link + 1, end, right),
+        kind matches ExprKind::Binary { operator, left, right: after } && operator == binary_at(kind_in(tokens, link))->Some_0.0
+            && *left == before && *after == right,
+    ensures
+        chain_under_to(tokens, taken, owes, floor, from, end, kind),
+{
+    under_chain_spans(tokens, taken, owes, floor, from, link, before);
+    under_takes_a_token(tokens, taken, owes, binary_at(kind_in(tokens, link))->Some_0.2, link + 1, end, right);
+    assert(binary_at(kind_in(tokens, link)) is Some);
+}
+
+/// A field or a tuple's item under the readings taken.
+proof fn under_field_linked<'t>(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, from: int,
+    dot: int, before: Expr<'t>, name: QualifiedName<'t>, kind: ExprKind<'t>)
+    requires
+        expr_chain_under(tokens, taken, owes, floor, from, dot, before),
+        kind_in(tokens, dot) == TokenKind::Dot,
+        after_dot_reads(tokens, dot + 1, name),
+        !(kind_in(tokens, qualified_end(dot + 1, name)) == TokenKind::LeftParen
+            && goes_on_under(taken, owes, qualified_end(dot + 1, name))),
+        kind == (ExprKind::Field { record: Box::new(before), field: name })
+            || name.rest@.len() == 0 && (kind matches ExprKind::TupleItem { tuple, item: _ } && *tuple == before),
+    ensures
+        chain_under_to(tokens, taken, owes, floor, from, qualified_end(dot + 1, name), kind),
+{
+    let end = qualified_end(dot + 1, name);
+    under_chain_spans(tokens, taken, owes, floor, from, dot, before);
+    if !operator_word(kind_in(tokens, dot + 1)) {
+        qualified_name_well_bracketed(tokens, dot + 1, name);
+    }
+    assert(link_at(tokens, dot, TokenKind::Dot));
+    if kind is TupleItem {
+        assert(end - 2 == dot);
+        assert(after_dot_reads(tokens, end - 1, name));
+    }
+    assert(expr_chain_under(tokens, taken, owes, floor, from, end, Expr { kind, span: span_over(tokens, from, end) }));
+}
+
+/// A method call under the readings taken.
+proof fn under_method_linked<'t>(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, from: int,
+    dot: int, end: int, before: Expr<'t>, name: QualifiedName<'t>, kind: ExprKind<'t>)
+    requires
+        expr_chain_under(tokens, taken, owes, floor, from, dot, before),
+        kind_in(tokens, dot) == TokenKind::Dot,
+        after_dot_reads(tokens, dot + 1, name),
+        kind_in(tokens, qualified_end(dot + 1, name)) == TokenKind::LeftParen,
+        goes_on_under(taken, owes, qualified_end(dot + 1, name)),
+        kind_in(tokens, end - 1) == TokenKind::RightParen,
+        kind matches ExprKind::MethodCall { receiver, operator, arguments } && *receiver == before && operator == name
+            && (arguments@.len() == 0 && end == qualified_end(dot + 1, name) + 2
+                || arguments@.len() > 0 && exprs_listed_under(tokens, taken, qualified_end(dot + 1, name), end - 1,
+                    arguments@, false)),
+    ensures
+        chain_under_to(tokens, taken, owes, floor, from, end, kind),
+{
+    let open = qualified_end(dot + 1, name);
+    under_chain_spans(tokens, taken, owes, floor, from, dot, before);
+    if !operator_word(kind_in(tokens, dot + 1)) {
+        qualified_name_well_bracketed(tokens, dot + 1, name);
+    }
+    match kind {
+        ExprKind::MethodCall { receiver: _, operator: _, arguments } => {
+            if arguments@.len() > 0 {
+                assert(open < end - 1);
+            }
+        },
+        _ => {},
+    }
+    assert(link_at(tokens, dot, TokenKind::Dot));
+}
+
+/// An index under the readings taken.
+proof fn under_index_linked<'t>(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, from: int,
+    open: int, end: int, before: Expr<'t>, index: Expr<'t>, kind: ExprKind<'t>)
+    requires
+        expr_chain_under(tokens, taken, owes, floor, from, open, before),
+        indexes_at(tokens, open),
+        goes_on_under(taken, owes, open),
+        expr_reads_under(tokens, taken, false, Binding::Any, open + 1, end - 1, index),
+        kind_in(tokens, end - 1) == TokenKind::RightBracket,
+        kind matches ExprKind::Index { list, index: at } && *list == before && *at == index,
+    ensures
+        chain_under_to(tokens, taken, owes, floor, from, end, kind),
+{
+    under_chain_spans(tokens, taken, owes, floor, from, open, before);
+    under_takes_a_token(tokens, taken, false, Binding::Any, open + 1, end - 1, index);
+    assert(indexes_at(tokens, open));
+}
+
+/// Items an item reading reads, each under the readings taken where it starts, are expressions with commas between them
+/// under those readings.
+proof fn exprs_from_under(reads: spec_fn(Seq<Token>, int, int, Expr) -> bool, tokens: Seq<Token>,
+    taken: Map<usize, usize>, start: int, end: int, items: Seq<Expr>)
+    requires
+        forall|from: int, to: int, one: Expr| #[trigger] reads(tokens, from, to, one)
+            ==> expr_open_item(tokens, taken, from, to, one),
+        comma_list(reads, tokens, start, end, items),
+    ensures
+        exprs_between_under(tokens, taken, start, end, items),
+    decreases items.len(),
+{
+    if items.len() == 1 {
+        assert(reads(tokens, start, end, items[0]));
+        under_takes_a_token(tokens, taken, false, Binding::Any, start, end, items[0]);
+    } else {
+        let comma = choose|comma: int| #[trigger] kind_in(tokens, comma) == TokenKind::Comma
+            && comma_list(reads, tokens, start, comma, items.drop_last()) && reads(tokens, comma + 1, end, items.last());
+        assert(reads(tokens, comma + 1, end, items.last()));
+        under_takes_a_token(tokens, taken, false, Binding::Any, comma + 1, end, items.last());
+        exprs_from_under(reads, tokens, taken, start, comma, items.drop_last());
+        exprs_under_in_order(tokens, taken, start, comma, items.drop_last());
+        assert(element_comma_at(tokens, comma));
+    }
+}
+
+/// Expressions with commas between them under the readings taken end after they start.
+proof fn exprs_under_in_order(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, items: Seq<Expr>)
+    requires
+        exprs_between_under(tokens, taken, start, end, items),
+    ensures
+        start < end,
+{
+}
+
+/// So between brackets, perhaps with a comma after the last.
+proof fn exprs_listed_from_under(reads: spec_fn(Seq<Token>, int, int, Expr) -> bool, tokens: Seq<Token>,
+    taken: Map<usize, usize>, open: int, close: int, items: Seq<Expr>, trailing: bool)
+    requires
+        forall|from: int, to: int, one: Expr| #[trigger] reads(tokens, from, to, one)
+            ==> expr_open_item(tokens, taken, from, to, one),
+        listed_up_to(reads, tokens, open + 1, close, items, trailing),
+    ensures
+        exprs_listed_under(tokens, taken, open, close, items, trailing),
+        items.len() > 0,
+{
+    if comma_list(reads, tokens, open + 1, close, items) {
+        exprs_from_under(reads, tokens, taken, open + 1, close, items);
+        exprs_under_in_order(tokens, taken, open + 1, close, items);
+    } else {
+        exprs_from_under(reads, tokens, taken, open + 1, close - 1, items);
+        exprs_under_in_order(tokens, taken, open + 1, close - 1, items);
+    }
+}
+
+@*/
+
+/*@
+
+/// What the parser reads a `(` as under the readings taken: a parenthesis where no lambda opens, or a lambda.
+spec fn paren_kind_under(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int, end: int, kind: ExprKind)
+    -> bool {
+    ||| parenthesized_under(tokens, taken, start, end, kind) && opens_no_lambda(tokens, start)
+    ||| lambda_in_parens_under(tokens, taken, owes, start, end, kind)
+}
+
+/// `(x, y) => e` under the readings taken.
+proof fn under_lambda_read<'t>(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int, close: int, end: int,
+    kind: ExprKind<'t>)
+    requires
+        0 <= start < close,
+        kind_in(tokens, close) == TokenKind::RightParen,
+        kind_in(tokens, close + 1) == TokenKind::FatArrow,
+        close + 2 < end,
+        kind matches ExprKind::Lambda { parameters, body } && comma_list(binder_items(), tokens, start + 1, close, parameters@)
+            && expr_reads_under(tokens, taken, owes, Binding::Any, close + 2, end, *body),
+    ensures
+        lambda_in_parens_under(tokens, taken, owes, start, end, kind),
+{
+}
+
+/// `((x, y)) => e` under the readings taken.
+proof fn under_tuple_lambda_read<'t>(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int, close: int,
+    end: int, kind: ExprKind<'t>)
+    requires
+        0 <= start,
+        start + 1 < close,
+        kind_in(tokens, start + 1) == TokenKind::LeftParen,
+        tokens[start + 1].group.commas > 0,
+        kind_in(tokens, close) == TokenKind::RightParen,
+        kind_in(tokens, close + 1) == TokenKind::RightParen,
+        kind_in(tokens, close + 2) == TokenKind::FatArrow,
+        close + 3 < end,
+        kind matches ExprKind::TupleLambda { parameters, body } && comma_list(binder_items(), tokens, start + 2, close,
+            parameters@) && expr_reads_under(tokens, taken, owes, Binding::Any, close + 3, end, *body),
+    ensures
+        lambda_in_parens_under(tokens, taken, owes, start, end, kind),
+{
+}
+
+/// `'(' expr ')'` under the readings taken, which is that expression.
+proof fn under_paren_one_read(tokens: Seq<Token>, taken: Map<usize, usize>, from: int, middle: int, first: Expr)
+    requires
+        0 <= from,
+        expr_reads_under(tokens, taken, false, Binding::Any, from + 1, middle, first),
+        kind_in(tokens, middle) == TokenKind::RightParen,
+    ensures
+        parenthesized_under(tokens, taken, from, middle + 1, first.kind),
+        middle + 1 <= tokens.len(),
+{
+    under_takes_a_token(tokens, taken, false, Binding::Any, from + 1, middle, first);
+    assert(Expr { kind: first.kind, span: span_over(tokens, from + 1, middle) } == first);
+}
+
+/// An expression, a comma and more expressions with commas between them, under the readings taken.
+proof fn under_after_first<'t>(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, comma: int, end: int,
+    first: Expr<'t>, rest: Seq<Expr<'t>>)
+    requires
+        expr_reads_under(tokens, taken, false, Binding::Any, start, comma, first),
+        kind_in(tokens, comma) == TokenKind::Comma,
+        exprs_between_under(tokens, taken, comma + 1, end, rest),
+    ensures
+        exprs_between_under(tokens, taken, start, end, seq![first] + rest),
+    decreases rest.len(),
+{
+    under_takes_a_token(tokens, taken, false, Binding::Any, start, comma, first);
+    assert(element_comma_at(tokens, comma));
+    let all = seq![first] + rest;
+    if rest.len() == 1 {
+        under_takes_a_token(tokens, taken, false, Binding::Any, comma + 1, end, rest[0]);
+        assert(all.drop_last() =~= seq![first]);
+        assert(all.last() == rest[0]);
+        assert(exprs_between_under(tokens, taken, start, comma, all.drop_last()));
+    } else {
+        let later = choose|later: int| comma + 1 < later < end && #[trigger] element_comma_at(tokens, later)
+            && exprs_between_under(tokens, taken, comma + 1, later, rest.drop_last())
+            && expr_reads_under(tokens, taken, false, Binding::Any, later + 1, end, rest.last());
+        under_after_first(tokens, taken, start, comma, later, first, rest.drop_last());
+        assert(all.drop_last() =~= seq![first] + rest.drop_last());
+        assert(all.last() == rest.last());
+        assert(element_comma_at(tokens, later));
+    }
+}
+
+/// `'(' expr ',' expr (',' expr)* ','? ')'` under the readings taken.
+proof fn under_tuple_read<'t>(tokens: Seq<Token>, taken: Map<usize, usize>, from: int, middle: int, close: int,
+    first: Expr<'t>, later: Seq<Expr<'t>>, kind: ExprKind<'t>)
+    requires
+        0 <= from,
+        expr_reads_under(tokens, taken, false, Binding::Any, from + 1, middle, first),
+        kind_in(tokens, middle) == TokenKind::Comma,
+        exprs_listed_under(tokens, taken, middle, close, later, true),
+        kind_in(tokens, close) == TokenKind::RightParen,
+        kind matches ExprKind::Tuple(items) && items@ == seq![first] + later,
+    ensures
+        parenthesized_under(tokens, taken, from, close + 1, kind),
+        close + 1 <= tokens.len(),
+{
+    let items = match kind {
+        ExprKind::Tuple(items) => items@,
+        _ => seq![],
+    };
+    under_takes_a_token(tokens, taken, false, Binding::Any, from + 1, middle, first);
+    if exprs_between_under(tokens, taken, middle + 1, close, later) {
+        under_after_first(tokens, taken, from + 1, middle, close, first, later);
+        exprs_under_in_order(tokens, taken, middle + 1, close, later);
+    } else {
+        under_after_first(tokens, taken, from + 1, middle, close - 1, first, later);
+        exprs_under_in_order(tokens, taken, middle + 1, close - 1, later);
+    }
+    assert(exprs_listed_under(tokens, taken, from, close, items, true));
+}
+
+/// `'match' expr '{' '|'? arm ('|' arm)* '}'` under the readings taken.
+proof fn under_match_read<'t>(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, brace: int, end: int,
+    kind: ExprKind<'t>)
+    requires
+        kind matches ExprKind::Match { scrutinee, arms } && start + 1 < brace && brace + 1 < end - 1
+            && scrutinee_ends_at(tokens, brace)
+            && expr_reads_under(tokens, taken, false, Binding::Any, start + 1, brace, *scrutinee)
+            && kind_in(tokens, end - 1) == TokenKind::RightBrace
+            && arms_under(tokens, taken, arms_from(tokens, brace), end - 1, arms@),
+    ensures
+        match_under(tokens, taken, start, end, kind),
+{
+}
+
+/// A record from its items under the readings taken.
+proof fn under_record_read<'t>(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int,
+    labels: Seq<Option<Name<'t>>>, values: Seq<Expr<'t>>, kind: ExprKind<'t>)
+    requires
+        0 <= start,
+        start + 1 < end - 1,
+        kind_in(tokens, end - 1) == TokenKind::RightBrace,
+        record_items_listed_under(tokens, taken, start, end - 1, labels, values),
+        kind matches ExprKind::Record { spread, fields } && record_built(labels, values, spread, fields@),
+    ensures
+        record_under(tokens, taken, start, end, kind),
+{
+}
+
+/// A record's items so far, and one more after a comma, under the readings taken.
+proof fn under_record_items_grow<'t>(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, comma: int, end: int,
+    labels: Seq<Option<Name<'t>>>, values: Seq<Expr<'t>>, label: Option<Name<'t>>, value: Expr<'t>)
+    requires
+        labels.len() == 0 ==> comma + 1 == start,
+        labels.len() > 0 ==> start < comma && kind_in(tokens, comma) == TokenKind::Comma
+            && record_items_between_under(tokens, taken, start, comma, labels, values),
+        labels.len() == values.len(),
+        record_item_under(tokens, taken, comma + 1, end, label, value),
+    ensures
+        record_items_between_under(tokens, taken, start, end, labels.push(label), values.push(value)),
+        start < end,
+{
+    let grown = labels.push(label);
+    let worth = values.push(value);
+    assert(grown.drop_last() =~= labels);
+    assert(worth.drop_last() =~= values);
+    assert(grown.last() == label);
+    assert(worth.last() == value);
+    if labels.len() == 0 {
+        assert(grown[0] == label);
+        assert(worth[0] == value);
+    } else {
+        assert(element_comma_at(tokens, comma));
+    }
+}
+
+@*/
+
+/*@
+
+/// A definition under the readings taken opens with a word a definition opens with.
+proof fn under_definition_starts(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int,
+    definition: Definition)
+    requires
+        definition_under(tokens, taken, start, end, definition),
+    ensures
+        definition_word(kind_in(tokens, start)),
+        0 <= start < end,
+{
+}
+
+/// Plain parameters and an annotation under the readings taken: so the signature reads.
+proof fn under_plain_signature_read(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, after: int, end: int,
+    signature: Signature)
+    requires
+        !(kind_in(tokens, start) == TokenKind::LeftParen && parameter_shape_at(tokens, start) == ParameterShape::Annotated),
+        signature matches Signature::Plain { parameters, annotation }
+            && plain_parameters_under(tokens, taken, start, after, parameters@)
+            && annotation_under(tokens, taken, after, end, annotation),
+    ensures
+        signature_under(tokens, taken, start, end, signature),
+{
+}
+
+/// An annotated signature's parts under the readings taken: so the signature reads.
+proof fn under_annotated_signature_read(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, close: int, end: int,
+    signature: Signature)
+    requires
+        kind_in(tokens, start) == TokenKind::LeftParen,
+        signature matches Signature::Annotated { parameters, result } && start < close
+            && kind_in(tokens, close) == TokenKind::RightParen
+            && listed_up_to(annotated_parameter_items(), tokens, start + 1, close, parameters@, true)
+            && kind_in(tokens, close + 1) == TokenKind::Colon
+            && owed_type_read_under(tokens, taken, TypeBinding::Any, close + 2, end, result),
+    ensures
+        annotated_signature_under(tokens, taken, start, end, signature),
+{
+}
+
+/// A signature read under the readings taken ends in the file.
+proof fn under_signature_in_file(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int,
+    signature: Signature)
+    requires
+        signature_under(tokens, taken, start, end, signature),
+        start <= tokens.len(),
+    ensures
+        end <= tokens.len(),
+{
+    if kind_in(tokens, start) == TokenKind::LeftParen && parameter_shape_at(tokens, start) == ParameterShape::Annotated {
+        match signature {
+            Signature::Annotated { parameters, result } => {
+                let close = choose|close: int| start < close && #[trigger] kind_in(tokens, close) == TokenKind::RightParen
+                    && listed_up_to(annotated_parameter_items(), tokens, start + 1, close, parameters@, true)
+                    && kind_in(tokens, close + 1) == TokenKind::Colon
+                    && owed_type_read_under(tokens, taken, TypeBinding::Any, close + 2, end, result);
+                owed_under_takes_a_token(tokens, taken, TypeBinding::Any, close + 2, end, result);
+            },
+            _ => {},
+        }
+    } else {
+        match signature {
+            Signature::Plain { parameters, annotation } => {
+                let after = choose|after: int| #[trigger] plain_parameters_under(tokens, taken, start, after, parameters@)
+                    && annotation_under(tokens, taken, after, end, annotation);
+                match annotation {
+                    Some(read) => {
+                        owed_under_takes_a_token(tokens, taken, TypeBinding::Any, after + 1, end, read);
+                    },
+                    None => {},
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
+/// A pattern taken apart under the readings taken: so the definition reads.
+proof fn under_destructuring_read(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, equal: int, end: int,
+    definition: Definition)
+    requires
+        0 <= start < end,
+        definition matches Definition::Destructuring(apart) && apart.span == span_over(tokens, start, end)
+            && qualifier_reads(tokens, start, qualifier_end(tokens, start),
+                if apart.pure { Qualifier::PureVal } else { Qualifier::Val })
+            && (kind_in(tokens, qualifier_end(tokens, start)) == TokenKind::LeftParen
+                || kind_in(tokens, qualifier_end(tokens, start)) == TokenKind::LeftBrace)
+            && pattern_reads(tokens, qualifier_end(tokens, start), equal, apart.pattern)
+            && qualifier_end(tokens, start) < equal && equal < end && kind_in(tokens, equal) == TokenKind::Equal
+            && value_then_end_under(tokens, taken, equal + 1, end, apart.value),
+    ensures
+        definition_under(tokens, taken, start, end, definition),
+{
+}
+
+/// An operator's definition under the readings taken: so the definition reads.
+proof fn under_operator_read(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, signed: int, end: int,
+    definition: Definition)
+    requires
+        0 <= start < end,
+        definition matches Definition::Operator(operator) && operator.span == span_over(tokens, start, end)
+            && qualifier_reads(tokens, start, qualifier_end(tokens, start), operator.qualifier)
+            && !((operator.qualifier == Qualifier::Val || operator.qualifier == Qualifier::PureVal)
+                && (kind_in(tokens, qualifier_end(tokens, start)) == TokenKind::LeftParen
+                    || kind_in(tokens, qualifier_end(tokens, start)) == TokenKind::LeftBrace))
+            && after_dot_reads(tokens, qualifier_end(tokens, start), operator.name)
+            && signature_under(tokens, taken, qualified_end(qualifier_end(tokens, start), operator.name), signed,
+                operator.signature)
+            && qualified_end(qualifier_end(tokens, start), operator.name) <= signed
+            && match operator.body {
+                Some(value) => kind_in(tokens, signed) == TokenKind::Equal && signed < end
+                    && value_then_end_under(tokens, taken, signed + 1, end, value),
+                None => kind_in(tokens, signed) != TokenKind::Equal && then_semicolon(tokens, signed, end),
+            },
+    ensures
+        definition_under(tokens, taken, start, end, definition),
+{
+}
+
+/// A list's items from its `[` under the readings taken, each an item an item reading reads.
+proof fn list_items_under(reads: spec_fn(Seq<Token>, int, int, Expr) -> bool, tokens: Seq<Token>,
+    taken: Map<usize, usize>, open: int, inner: int)
+    requires
+        forall|from: int, to: int, one: Expr| #[trigger] reads(tokens, from, to, one)
+            ==> expr_open_item(tokens, taken, from, to, one),
+        0 <= open <= inner,
+        open < tokens.len() ==> inner == open + 1,
+    ensures
+        forall|close: int, items: Seq<Expr>| #[trigger] listed_up_to(reads, tokens, inner, close, items, true)
+            && kind_in(tokens, close) == TokenKind::RightBracket
+            ==> open < close && expressions_in_under(tokens, taken, open, close, items),
+{
+    assert forall|from: int, to: int, one: Expr| #[trigger] reads(tokens, from, to, one)
+        implies expr_item(tokens, from, to, one) by {
+        assert(expr_open_item(tokens, taken, from, to, one));
+    }
+    assert forall|close: int, items: Seq<Expr>| #[trigger] listed_up_to(reads, tokens, inner, close, items, true)
+        && kind_in(tokens, close) == TokenKind::RightBracket
+        implies open < close && expressions_in_under(tokens, taken, open, close, items) by {
+        if comma_list(reads, tokens, inner, close, items) {
+            items_in_order(reads, tokens, inner, close, items);
+        } else {
+            items_in_order(reads, tokens, inner, close - 1, items);
+        }
+        assert(inner == open + 1);
+        exprs_listed_from_under(reads, tokens, taken, open, close, items, true);
+    }
+}
+
+@*/
+
+/*@
+
+// ---- with nothing taken, an expression under the readings taken is the first reading ----
+//
+// Where the readings taken hold nothing from an expression's first token to the one after it, and at each `match` with a
+// `(` next no `{` comes after the bracket that closes it, every decision there takes its first reading: what stands goes
+// on, and a `match` reads as where no body is owed. So the reading under the map is the one `expr_reads` says.
+
+/// At a token of such a stretch, the readings taken hold the first reading, and a `match` reads alike.
+proof fn unread_at(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, at: int)
+    requires
+        unread_stretch(tokens, taken, start, end),
+        0 <= start <= at <= end,
+        end <= usize::MAX,
+    ensures
+        reading_at(taken, at) == 0,
+        match_reads_alike_at(tokens, at),
+{
+    assert(!taken.dom().contains(at as usize));
+}
+
+/// `expr` under the readings taken, over such a stretch, is `expr`.
+proof fn unread_expr(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, start: int, end: int,
+    read: Expr)
+    requires
+        expr_reads_under(tokens, taken, owes, floor, start, end, read),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        expr_reads(tokens, floor, start, end, read),
+    decreases end - start, 5nat,
+{
+    under_takes_a_token(tokens, taken, owes, floor, start, end, read);
+    unread_at(tokens, taken, start, end, end);
+    unread_chain(tokens, taken, owes, floor, start, end, read);
+}
+
+/// So is a chain.
+proof fn unread_chain(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, start: int, end: int,
+    read: Expr)
+    requires
+        expr_chain_under(tokens, taken, owes, floor, start, end, read),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        expr_chain_reads(tokens, floor, start, end, read),
+    decreases end - start, 4nat,
+{
+    under_chain_spans(tokens, taken, owes, floor, start, end, read);
+    if primary_expr_under(tokens, taken, owes, start, end, read) {
+        unread_primary_kind(tokens, taken, owes, start, end, read.kind);
+        assert(primary_expr_reads(tokens, start, end, read));
+    } else if read.kind is Binary {
+        unread_binary(tokens, taken, owes, floor, start, end, read);
+    } else if read.kind is Field || read.kind is TupleItem {
+        unread_field(tokens, taken, owes, floor, start, end, read);
+    } else if read.kind is MethodCall {
+        unread_method(tokens, taken, owes, floor, start, end, read);
+    } else if read.kind is Index {
+        unread_index(tokens, taken, owes, floor, start, end, read);
+    }
+}
+
+/// So is an operator link.
+proof fn unread_binary(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, start: int, end: int,
+    read: Expr)
+    requires
+        expr_chain_under(tokens, taken, owes, floor, start, end, read),
+        !primary_expr_under(tokens, taken, owes, start, end, read),
+        read.kind is Binary,
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        expr_chain_reads(tokens, floor, start, end, read),
+    decreases end - start, 3nat,
+{
+    match read.kind {
+        ExprKind::Binary { operator, left, right } => {
+            let link = choose|link: int| start < link < end
+                && #[trigger] binary_at(kind_in(tokens, link)) is Some
+                && binary_at(kind_in(tokens, link))->Some_0.0 == operator
+                && tightness(binary_at(kind_in(tokens, link))->Some_0.1) >= tightness(floor)
+                && (opens_a_body_too(kind_in(tokens, link)) ==> goes_on_under(taken, owes, link))
+                && expr_chain_under(tokens, taken, owes, floor, start, link, *left)
+                && expr_reads_under(tokens, taken, owes, binary_at(kind_in(tokens, link))->Some_0.2, link + 1, end,
+                    *right);
+            unread_within(tokens, taken, start, end, start, link);
+            unread_within(tokens, taken, start, end, link + 1, end);
+            unread_chain(tokens, taken, owes, floor, start, link, *left);
+            unread_expr(tokens, taken, owes, binary_at(kind_in(tokens, link))->Some_0.2, link + 1, end, *right);
+            binary_linked(tokens, floor, start, link, end, *left, *right, read.kind);
+            assert(read == Expr { kind: read.kind, span: span_over(tokens, start, end) });
+        },
+        _ => {},
+    }
+}
+
+/// So is a field or a tuple's item.
+proof fn unread_field(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, start: int, end: int,
+    read: Expr)
+    requires
+        expr_chain_under(tokens, taken, owes, floor, start, end, read),
+        !primary_expr_under(tokens, taken, owes, start, end, read),
+        read.kind is Field || read.kind is TupleItem,
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        expr_chain_reads(tokens, floor, start, end, read),
+    decreases end - start, 3nat,
+{
+    unread_at(tokens, taken, start, end, end);
+    match read.kind {
+        ExprKind::Field { record, field } => {
+            let dot = choose|dot: int| start < dot < end && #[trigger] link_at(tokens, dot, TokenKind::Dot)
+                && expr_chain_under(tokens, taken, owes, floor, start, dot, *record)
+                && after_dot_reads(tokens, dot + 1, field) && end == qualified_end(dot + 1, field)
+                && !(kind_in(tokens, end) == TokenKind::LeftParen && goes_on_under(taken, owes, end));
+            unread_within(tokens, taken, start, end, start, dot);
+            unread_chain(tokens, taken, owes, floor, start, dot, *record);
+            field_linked(tokens, floor, start, dot, *record, field, read.kind);
+            assert(read == Expr { kind: read.kind, span: span_over(tokens, start, end) });
+        },
+        ExprKind::TupleItem { tuple, item: _ } => {
+            unread_within(tokens, taken, start, end, start, end - 2);
+            unread_chain(tokens, taken, owes, floor, start, end - 2, *tuple);
+            let name = choose|name: QualifiedName| #[trigger] after_dot_reads(tokens, end - 1, name) && name.rest@.len() == 0;
+            field_linked(tokens, floor, start, end - 2, *tuple, name, read.kind);
+            assert(read == Expr { kind: read.kind, span: span_over(tokens, start, end) });
+        },
+        _ => {},
+    }
+}
+
+/// So is a method call.
+proof fn unread_method(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, start: int, end: int,
+    read: Expr)
+    requires
+        expr_chain_under(tokens, taken, owes, floor, start, end, read),
+        !primary_expr_under(tokens, taken, owes, start, end, read),
+        read.kind is MethodCall,
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        expr_chain_reads(tokens, floor, start, end, read),
+    decreases end - start, 3nat,
+{
+    match read.kind {
+        ExprKind::MethodCall { receiver, operator, arguments } => {
+            let dot = choose|dot: int| start < dot < end && #[trigger] link_at(tokens, dot, TokenKind::Dot)
+                && expr_chain_under(tokens, taken, owes, floor, start, dot, *receiver)
+                && after_dot_reads(tokens, dot + 1, operator)
+                && kind_in(tokens, qualified_end(dot + 1, operator)) == TokenKind::LeftParen
+                && goes_on_under(taken, owes, qualified_end(dot + 1, operator))
+                && kind_in(tokens, end - 1) == TokenKind::RightParen && qualified_end(dot + 1, operator) < end - 1
+                && (arguments@.len() == 0 && end == qualified_end(dot + 1, operator) + 2
+                    || arguments@.len() > 0 && exprs_listed_under(tokens, taken, qualified_end(dot + 1, operator),
+                        end - 1, arguments@, false));
+            unread_within(tokens, taken, start, end, start, dot);
+            unread_chain(tokens, taken, owes, floor, start, dot, *receiver);
+            if arguments@.len() > 0 {
+                unread_within(tokens, taken, start, end, qualified_end(dot + 1, operator), end - 1);
+                unread_listed(tokens, taken, qualified_end(dot + 1, operator), end - 1, arguments@, false);
+            }
+            method_linked(tokens, floor, start, dot, end, *receiver, operator, read.kind);
+            assert(read == Expr { kind: read.kind, span: span_over(tokens, start, end) });
+        },
+        _ => {},
+    }
+}
+
+/// So is an index.
+proof fn unread_index(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, floor: Binding, start: int, end: int,
+    read: Expr)
+    requires
+        expr_chain_under(tokens, taken, owes, floor, start, end, read),
+        !primary_expr_under(tokens, taken, owes, start, end, read),
+        read.kind is Index,
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        expr_chain_reads(tokens, floor, start, end, read),
+    decreases end - start, 3nat,
+{
+    match read.kind {
+        ExprKind::Index { list, index } => {
+            let open = choose|open: int| start < open && open + 1 < end - 1
+                && #[trigger] indexes_at(tokens, open) && goes_on_under(taken, owes, open)
+                && expr_chain_under(tokens, taken, owes, floor, start, open, *list)
+                && kind_in(tokens, end - 1) == TokenKind::RightBracket
+                && expr_reads_under(tokens, taken, false, Binding::Any, open + 1, end - 1, *index);
+            unread_within(tokens, taken, start, end, start, open);
+            unread_within(tokens, taken, start, end, open + 1, end - 1);
+            unread_chain(tokens, taken, owes, floor, start, open, *list);
+            unread_expr(tokens, taken, false, Binding::Any, open + 1, end - 1, *index);
+            index_linked(tokens, floor, start, open, end, *list, *index, read.kind);
+            assert(read == Expr { kind: read.kind, span: span_over(tokens, start, end) });
+        },
+        _ => {},
+    }
+}
+
+/// So is a reading before any link.
+proof fn unread_primary_kind(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int, end: int,
+    kind: ExprKind)
+    requires
+        primary_kind_under(tokens, taken, owes, start, end, kind),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        primary_expr_kind_reads(tokens, start, end, kind),
+    decreases end - start, 2nat,
+{
+    let first = kind_in(tokens, start);
+    unread_at(tokens, taken, start, end, start);
+    if start + 1 <= end {
+        unread_at(tokens, taken, start, end, start + 1);
+    }
+    assert(block_word_under(tokens, taken, owes, start) == block_word_at(tokens, start));
+    if first == TokenKind::Match {
+        assert(match_call_first(tokens, owes, start) == match_calls_at(tokens, start));
+    }
+    if first == TokenKind::Minus && (kind matches ExprKind::Negate(operand)
+        && expr_reads_under(tokens, taken, owes, Binding::Negation, start + 1, end, *operand)) {
+        match kind {
+            ExprKind::Negate(operand) => {
+                unread_within(tokens, taken, start, end, start + 1, end);
+                unread_expr(tokens, taken, owes, Binding::Negation, start + 1, end, *operand);
+            },
+            _ => {},
+        }
+    } else if first == TokenKind::LeftParen && parenthesized_under(tokens, taken, start, end, kind)
+        && opens_no_lambda(tokens, start) {
+        unread_parenthesized(tokens, taken, start, end, kind);
+    } else if first == TokenKind::LeftParen && lambda_in_parens_under(tokens, taken, owes, start, end, kind) {
+        unread_lambda(tokens, taken, owes, start, end, kind);
+    } else if first == TokenKind::LeftBracket && list_under(tokens, taken, start, end, kind) {
+        match kind {
+            ExprKind::List(items) => {
+                unread_within(tokens, taken, start, end, start, end - 1);
+                unread_in(tokens, taken, start, end - 1, items@);
+            },
+            _ => {},
+        }
+    } else if (name_kind(first) || reserved_kind(first)) && !block_word_under(tokens, taken, owes, start)
+        && !(first == TokenKind::Match && reads_match_under(tokens, taken, owes, start))
+        && named_under(tokens, taken, owes, start, end, kind, may_call_under(tokens, taken, owes, start)) {
+        unread_named(tokens, taken, owes, start, end, kind);
+    } else if first == TokenKind::Match && reads_match_under(tokens, taken, owes, start)
+        && match_under(tokens, taken, start, end, kind) {
+        unread_match(tokens, taken, start, end, kind);
+    } else if block_word_under(tokens, taken, owes, start) && block_under(tokens, taken, start, end, kind) {
+        unread_within(tokens, taken, start, end, start + 1, end);
+        unread_block(tokens, taken, kind_in(tokens, start), start + 1, end, kind);
+    } else if first == TokenKind::If && if_under(tokens, taken, owes, start, end, kind) {
+        unread_if(tokens, taken, owes, start, end, kind);
+    } else if first == TokenKind::LeftBrace && braced_under(tokens, taken, start, end, kind) {
+        unread_braced(tokens, taken, start, end, kind);
+    } else if first == TokenKind::Hole && hole_lambda_under(tokens, taken, owes, start, end, kind) {
+        match kind {
+            ExprKind::Lambda { parameters: _, body } => {
+                unread_within(tokens, taken, start, end, start + 2, end);
+                unread_expr(tokens, taken, owes, Binding::Any, start + 2, end, *body);
+            },
+            _ => {},
+        }
+    } else if definition_word(first) && let_under(tokens, taken, owes, start, end, kind) {
+        unread_let(tokens, taken, owes, start, end, kind);
+    }
+}
+
+/// So is what a `(` opens where no lambda does.
+proof fn unread_parenthesized(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, kind: ExprKind)
+    requires
+        parenthesized_under(tokens, taken, start, end, kind),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        parenthesized_expr_reads(tokens, start, end, kind),
+    decreases end - start, 1nat,
+{
+    if kind matches ExprKind::Tuple(items) && items@.len() >= 2
+        && exprs_listed_under(tokens, taken, start, end - 1, items@, true) {
+        match kind {
+            ExprKind::Tuple(items) => {
+                unread_within(tokens, taken, start, end, start, end - 1);
+                unread_listed(tokens, taken, start, end - 1, items@, true);
+            },
+            _ => {},
+        }
+    } else if !(kind is Unit && end == start + 2) {
+        unread_within(tokens, taken, start, end, start + 1, end - 1);
+        unread_expr(tokens, taken, false, Binding::Any, start + 1, end - 1,
+            Expr { kind, span: span_over(tokens, start + 1, end - 1) });
+    }
+    if kind_in(tokens, end) == TokenKind::FatArrow {
+        assert(paren_before_arrow(tokens, start, end, kind));
+    }
+}
+
+/// So is a lambda in parentheses.
+proof fn unread_lambda(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int, end: int, kind: ExprKind)
+    requires
+        lambda_in_parens_under(tokens, taken, owes, start, end, kind),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        lambda_in_parens_reads(tokens, start, end, kind),
+    decreases end - start, 1nat,
+{
+    match kind {
+        ExprKind::Lambda { parameters, body } => {
+            let close = choose|close: int| start < close
+                && kind_in(tokens, close) == TokenKind::RightParen
+                && #[trigger] comma_list(binder_items(), tokens, start + 1, close, parameters@)
+                && kind_in(tokens, close + 1) == TokenKind::FatArrow && close + 2 < end
+                && expr_reads_under(tokens, taken, owes, Binding::Any, close + 2, end, *body);
+            unread_within(tokens, taken, start, end, close + 2, end);
+            unread_expr(tokens, taken, owes, Binding::Any, close + 2, end, *body);
+            lambda_read(tokens, start, close, end, kind);
+        },
+        ExprKind::TupleLambda { parameters, body } => {
+            let close = choose|close: int| start + 1 < close
+                && kind_in(tokens, close) == TokenKind::RightParen
+                && #[trigger] comma_list(binder_items(), tokens, start + 2, close, parameters@)
+                && kind_in(tokens, close + 1) == TokenKind::RightParen && kind_in(tokens, close + 2) == TokenKind::FatArrow
+                && close + 3 < end && expr_reads_under(tokens, taken, owes, Binding::Any, close + 3, end, *body);
+            unread_within(tokens, taken, start, end, close + 3, end);
+            unread_expr(tokens, taken, owes, Binding::Any, close + 3, end, *body);
+            tuple_lambda_read(tokens, start, close, end, kind);
+        },
+        _ => {},
+    }
+}
+
+/// So is what starts with a name, where the name may be called if it is a `match`, as a match reads where it calls.
+proof fn unread_named(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int, end: int, kind: ExprKind)
+    requires
+        named_under(tokens, taken, owes, start, end, kind, may_call_under(tokens, taken, owes, start)),
+        !(kind_in(tokens, start) == TokenKind::Match && reads_match_under(tokens, taken, owes, start)),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start < end,
+        end <= usize::MAX,
+    ensures
+        named_expr_reads(tokens, start, end, kind),
+        kind_in(tokens, start) == TokenKind::Match ==> match_calls_at(tokens, start),
+    decreases end - start, 1nat,
+{
+    unread_at(tokens, taken, start, end, start);
+    unread_at(tokens, taken, start, end, end);
+    if kind_in(tokens, start) == TokenKind::Match {
+        assert(match_call_first(tokens, owes, start) == match_calls_at(tokens, start));
+    }
+    match kind {
+        ExprKind::Call { operator, arguments } => {
+            unread_within(tokens, taken, start, end, qualified_end(start, operator), end - 1);
+            unread_in(tokens, taken, qualified_end(start, operator), end - 1, arguments@);
+        },
+        ExprKind::Lambda { parameters, body } => {
+            match parameters@[0] {
+                Binder::Named(name) => {
+                    unread_within(tokens, taken, start, end, qualified_end(start, name) + 1, end);
+                    unread_expr(tokens, taken, owes, Binding::Any, qualified_end(start, name) + 1, end, *body);
+                },
+                _ => {},
+            }
+        },
+        ExprKind::Assign { variable, value } => {
+            unread_within(tokens, taken, start, end, qualified_end(start, variable) + 2, end);
+            unread_expr(tokens, taken, owes, Binding::Comparison, qualified_end(start, variable) + 2, end, *value);
+        },
+        _ => {},
+    }
+}
+
+/// So are expressions between brackets.
+proof fn unread_in(tokens: Seq<Token>, taken: Map<usize, usize>, open: int, close: int, items: Seq<Expr>)
+    requires
+        expressions_in_under(tokens, taken, open, close, items),
+        unread_stretch(tokens, taken, open, close),
+        0 <= open,
+        close <= usize::MAX,
+    ensures
+        expressions_in(tokens, open, close, items),
+    decreases close - open, 8nat,
+{
+    if items.len() > 0 {
+        unread_listed(tokens, taken, open, close, items, true);
+    }
+}
+
+/// So are expressions with commas between them between brackets.
+proof fn unread_listed(tokens: Seq<Token>, taken: Map<usize, usize>, open: int, close: int, items: Seq<Expr>,
+    trailing: bool)
+    requires
+        exprs_listed_under(tokens, taken, open, close, items, trailing),
+        unread_stretch(tokens, taken, open, close),
+        0 <= open,
+        close <= usize::MAX,
+    ensures
+        exprs_listed(tokens, open, close, items, trailing),
+    decreases close - open, 7nat,
+{
+    if open < close && exprs_between_under(tokens, taken, open + 1, close, items) {
+        unread_within(tokens, taken, open, close, open + 1, close);
+        unread_between(tokens, taken, open + 1, close, items);
+    } else {
+        unread_within(tokens, taken, open, close, open + 1, close - 1);
+        unread_between(tokens, taken, open + 1, close - 1, items);
+    }
+}
+
+/// So are expressions with commas between them.
+proof fn unread_between(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, items: Seq<Expr>)
+    requires
+        exprs_between_under(tokens, taken, start, end, items),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        exprs_between(tokens, start, end, items),
+    decreases end - start, 6nat,
+{
+    if items.len() == 1 {
+        unread_expr(tokens, taken, false, Binding::Any, start, end, items[0]);
+    } else {
+        let comma = choose|comma: int| start < comma < end && #[trigger] element_comma_at(tokens, comma)
+            && exprs_between_under(tokens, taken, start, comma, items.drop_last())
+            && expr_reads_under(tokens, taken, false, Binding::Any, comma + 1, end, items.last());
+        unread_within(tokens, taken, start, end, start, comma);
+        unread_within(tokens, taken, start, end, comma + 1, end);
+        unread_between(tokens, taken, start, comma, items.drop_last());
+        unread_expr(tokens, taken, false, Binding::Any, comma + 1, end, items.last());
+        assert(kind_in(tokens, comma) == TokenKind::Comma);
+    }
+}
+
+/// So is a block's body after its `{`.
+proof fn unread_block(tokens: Seq<Token>, taken: Map<usize, usize>, word: TokenKind, open: int, end: int, kind: ExprKind)
+    requires
+        block_after_brace_under(tokens, taken, word, open, end, kind),
+        unread_stretch(tokens, taken, open, end),
+        0 <= open,
+        end <= usize::MAX,
+    ensures
+        block_after_brace(tokens, word, open, end, kind),
+    decreases end - open, 0nat,
+{
+    unread_within(tokens, taken, open, end, open, end - 1);
+    match kind {
+        ExprKind::AndBlock(items) => unread_listed(tokens, taken, open, end - 1, items@, true),
+        ExprKind::OrBlock(items) => unread_listed(tokens, taken, open, end - 1, items@, true),
+        ExprKind::All(items) => unread_listed(tokens, taken, open, end - 1, items@, true),
+        ExprKind::Any(items) => unread_listed(tokens, taken, open, end - 1, items@, true),
+        _ => {},
+    }
+}
+
+/// So is a branch `if (a) b else`.
+proof fn unread_branch(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, branch: IfBranch)
+    requires
+        if_branch_under(tokens, taken, start, end, branch),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        if_branch_reads(tokens, start, end, branch),
+    decreases end - start, 0nat,
+{
+    let close = choose|close: int| start + 2 < close < end - 1 && #[trigger] condition_closes_at(tokens, close)
+        && expr_reads_under(tokens, taken, false, Binding::Any, start + 2, close, branch.condition)
+        && expr_reads_under(tokens, taken, false, Binding::Any, close + 1, end - 1, branch.then);
+    unread_within(tokens, taken, start, end, start + 2, close);
+    unread_within(tokens, taken, start, end, close + 1, end - 1);
+    unread_expr(tokens, taken, false, Binding::Any, start + 2, close, branch.condition);
+    unread_expr(tokens, taken, false, Binding::Any, close + 1, end - 1, branch.then);
+    assert(condition_closes_at(tokens, close));
+}
+
+/// So are branches one after another.
+proof fn unread_branches(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, branches: Seq<IfBranch>)
+    requires
+        if_branches_under(tokens, taken, start, end, branches),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        if_branches_between(tokens, start, end, branches),
+    decreases end - start, 1nat,
+{
+    if branches.len() == 1 {
+        unread_branch(tokens, taken, start, end, branches[0]);
+    } else {
+        let next = choose|next: int| start < next < end && #[trigger] branch_at(tokens, next)
+            && if_branches_under(tokens, taken, start, next, branches.drop_last())
+            && if_branch_under(tokens, taken, next, end, branches.last());
+        unread_within(tokens, taken, start, end, start, next);
+        unread_within(tokens, taken, start, end, next, end);
+        unread_branches(tokens, taken, start, next, branches.drop_last());
+        unread_branch(tokens, taken, next, end, branches.last());
+        assert(branch_at(tokens, next));
+    }
+}
+
+/// So is `if`.
+proof fn unread_if(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int, end: int, kind: ExprKind)
+    requires
+        if_under(tokens, taken, owes, start, end, kind),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        if_reads(tokens, start, end, kind),
+    decreases end - start, 1nat,
+{
+    match kind {
+        ExprKind::If { branches, otherwise } => {
+            let after = choose|after: int| start < after < end && #[trigger] branches_end_at(tokens, after)
+                && if_branches_under(tokens, taken, start, after, branches@)
+                && expr_reads_under(tokens, taken, owes, Binding::Any, after, end, *otherwise);
+            unread_within(tokens, taken, start, end, start, after);
+            unread_within(tokens, taken, start, end, after, end);
+            unread_branches(tokens, taken, start, after, branches@);
+            unread_expr(tokens, taken, owes, Binding::Any, after, end, *otherwise);
+            assert(branches_end_at(tokens, after));
+        },
+        _ => {},
+    }
+}
+
+/// So is a record's item.
+proof fn unread_record_item(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, label: Option<Name>,
+    value: Expr)
+    requires
+        record_item_under(tokens, taken, start, end, label, value),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        record_item_reads(tokens, start, end, label, value),
+    decreases end - start, 0nat,
+{
+    match label {
+        None => {
+            unread_within(tokens, taken, start, end, start + 1, end);
+            unread_expr(tokens, taken, false, Binding::Any, start + 1, end, value);
+        },
+        Some(_) => {
+            unread_within(tokens, taken, start, end, name_pairs_end(tokens, start + 1) + 1, end);
+            unread_expr(tokens, taken, false, Binding::Any, name_pairs_end(tokens, start + 1) + 1, end, value);
+        },
+    }
+}
+
+/// So are a record's items with commas between them.
+proof fn unread_record_items(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int,
+    labels: Seq<Option<Name>>, values: Seq<Expr>)
+    requires
+        record_items_between_under(tokens, taken, start, end, labels, values),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        record_items_between(tokens, start, end, labels, values),
+    decreases end - start, 1nat,
+{
+    if labels.len() == 1 {
+        unread_record_item(tokens, taken, start, end, labels[0], values[0]);
+    } else {
+        let comma = choose|comma: int| start < comma < end && #[trigger] element_comma_at(tokens, comma)
+            && record_items_between_under(tokens, taken, start, comma, labels.drop_last(), values.drop_last())
+            && record_item_under(tokens, taken, comma + 1, end, labels.last(), values.last());
+        unread_within(tokens, taken, start, end, start, comma);
+        unread_within(tokens, taken, start, end, comma + 1, end);
+        unread_record_items(tokens, taken, start, comma, labels.drop_last(), values.drop_last());
+        unread_record_item(tokens, taken, comma + 1, end, labels.last(), values.last());
+        assert(element_comma_at(tokens, comma));
+    }
+}
+
+/// So is what a `{` opens.
+proof fn unread_braced(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, kind: ExprKind)
+    requires
+        braced_under(tokens, taken, start, end, kind),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        braced_reads(tokens, start, end, kind),
+    decreases end - start, 1nat,
+{
+    if record_opens(tokens, start) && record_under(tokens, taken, start, end, kind) {
+        match kind {
+            ExprKind::Record { spread, fields } => {
+                let (labels, values) = choose|labels: Seq<Option<Name>>, values: Seq<Expr>|
+                    #[trigger] record_built(labels, values, spread, fields@)
+                    && record_items_listed_under(tokens, taken, start, end - 1, labels, values);
+                if start < end - 1 && record_items_between_under(tokens, taken, start + 1, end - 1, labels, values) {
+                    unread_within(tokens, taken, start, end, start + 1, end - 1);
+                    unread_record_items(tokens, taken, start + 1, end - 1, labels, values);
+                } else {
+                    unread_within(tokens, taken, start, end, start + 1, end - 2);
+                    unread_record_items(tokens, taken, start + 1, end - 2, labels, values);
+                }
+                assert(record_items_listed(tokens, start, end - 1, labels, values));
+                record_read(tokens, start, end, labels, values, kind);
+            },
+            _ => {},
+        }
+    } else {
+        unread_within(tokens, taken, start, end, start + 1, end - 1);
+        unread_expr(tokens, taken, false, Binding::Any, start + 1, end - 1,
+            Expr { kind, span: span_over(tokens, start + 1, end - 1) });
+    }
+}
+
+/// So is an arm.
+proof fn unread_arm(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, arm: MatchArm)
+    requires
+        arm_under(tokens, taken, start, end, arm),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        arm_reads(tokens, start, end, arm),
+    decreases end - start, 0nat,
+{
+    unread_within(tokens, taken, start, end, arm_pattern_end(tokens, start, arm.pattern) + 1, end);
+    unread_expr(tokens, taken, false, Binding::Any, arm_pattern_end(tokens, start, arm.pattern) + 1, end, arm.body);
+}
+
+/// So are arms with `|` between them.
+proof fn unread_arms(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, arms: Seq<MatchArm>)
+    requires
+        arms_under(tokens, taken, start, end, arms),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        arms_between(tokens, start, end, arms),
+    decreases end - start, 1nat,
+{
+    if arms.len() == 1 {
+        unread_arm(tokens, taken, start, end, arms[0]);
+    } else {
+        let pipe = choose|pipe: int| start < pipe < end && #[trigger] arm_pipe_at(tokens, pipe)
+            && arms_under(tokens, taken, start, pipe, arms.drop_last())
+            && arm_under(tokens, taken, pipe + 1, end, arms.last());
+        unread_within(tokens, taken, start, end, start, pipe);
+        unread_within(tokens, taken, start, end, pipe + 1, end);
+        unread_arms(tokens, taken, start, pipe, arms.drop_last());
+        unread_arm(tokens, taken, pipe + 1, end, arms.last());
+        assert(arm_pipe_at(tokens, pipe));
+    }
+}
+
+/// So is a match.
+proof fn unread_match(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, kind: ExprKind)
+    requires
+        match_under(tokens, taken, start, end, kind),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        match_reads(tokens, start, end, kind),
+    decreases end - start, 1nat,
+{
+    match kind {
+        ExprKind::Match { scrutinee, arms } => {
+            let brace = choose|brace: int| start + 1 < brace && brace + 1 < end - 1
+                && #[trigger] scrutinee_ends_at(tokens, brace)
+                && expr_reads_under(tokens, taken, false, Binding::Any, start + 1, brace, *scrutinee)
+                && kind_in(tokens, end - 1) == TokenKind::RightBrace
+                && arms_under(tokens, taken, arms_from(tokens, brace), end - 1, arms@);
+            unread_within(tokens, taken, start, end, start + 1, brace);
+            unread_within(tokens, taken, start, end, arms_from(tokens, brace), end - 1);
+            unread_expr(tokens, taken, false, Binding::Any, start + 1, brace, *scrutinee);
+            unread_arms(tokens, taken, arms_from(tokens, brace), end - 1, arms@);
+            match_read(tokens, start, brace, end, kind);
+        },
+        _ => {},
+    }
+}
+
+/// So is a definition's value and the `;` after it.
+proof fn unread_value(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, value: Expr)
+    requires
+        value_then_end_under(tokens, taken, start, end, value),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        value_then_end(tokens, start, end, value),
+    decreases end - start, 6nat,
+{
+    let value_ends = choose|value_ends: int| #[trigger] then_semicolon(tokens, value_ends, end) && start <= value_ends
+        && expr_reads_under(tokens, taken, true, Binding::Any, start, value_ends, value);
+    unread_within(tokens, taken, start, end, start, value_ends);
+    unread_expr(tokens, taken, true, Binding::Any, start, value_ends, value);
+    assert(then_semicolon(tokens, value_ends, end));
+}
+
+/// So is a signature where a body is owed.
+proof fn unread_signature(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, signature: Signature)
+    requires
+        signature_under(tokens, taken, start, end, signature),
+        nothing_taken(taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        signature_reads(tokens, start, end, signature, true),
+{
+    if kind_in(tokens, start) == TokenKind::LeftParen && parameter_shape_at(tokens, start) == ParameterShape::Annotated {
+        match signature {
+            Signature::Annotated { parameters, result } => {
+                let close = choose|close: int| start < close && #[trigger] kind_in(tokens, close) == TokenKind::RightParen
+                    && listed_up_to(annotated_parameter_items(), tokens, start + 1, close, parameters@, true)
+                    && kind_in(tokens, close + 1) == TokenKind::Colon
+                    && owed_type_read_under(tokens, taken, TypeBinding::Any, close + 2, end, result);
+                nothing_taken_within(taken, start, end, close + 2, end);
+                under_owed_type_read(tokens, taken, TypeBinding::Any, close + 2, end, result);
+                annotated_signature_read(tokens, start, close, end, signature, true);
+            },
+            _ => {},
+        }
+    } else {
+        match signature {
+            Signature::Plain { parameters, annotation } => {
+                let after = choose|after: int| #[trigger] plain_parameters_under(tokens, taken, start, after, parameters@)
+                    && annotation_under(tokens, taken, after, end, annotation);
+                assert(!taken.dom().contains(start as usize));
+                assert(plain_parameters_read(tokens, start, after, parameters@));
+                match annotation {
+                    Some(read) => {
+                        if kind_in(tokens, after) == TokenKind::Colon {
+                            owed_under_takes_a_token(tokens, taken, TypeBinding::Any, after + 1, end, read);
+                            nothing_taken_within(taken, start, end, after + 1, end);
+                            under_owed_type_read(tokens, taken, TypeBinding::Any, after + 1, end, read);
+                        }
+                    },
+                    None => {},
+                }
+                assert(annotation_read(tokens, after, end, annotation, true));
+                plain_signature_read(tokens, start, after, end, signature, true);
+            },
+            _ => {},
+        }
+    }
+}
+
+/// So is a definition before a body.
+proof fn unread_definition(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int, definition: Definition)
+    requires
+        definition_under(tokens, taken, start, end, definition),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        definition_reads(tokens, start, end, definition, true),
+    decreases end - start, 0nat,
+{
+    match definition {
+        Definition::Destructuring(apart) => {
+            let equal = choose|equal: int| #[trigger] pattern_reads(tokens, qualifier_end(tokens, start), equal, apart.pattern)
+                && qualifier_end(tokens, start) < equal && equal < end && kind_in(tokens, equal) == TokenKind::Equal
+                && value_then_end_under(tokens, taken, equal + 1, end, apart.value);
+            unread_within(tokens, taken, start, end, equal + 1, end);
+            unread_value(tokens, taken, equal + 1, end, apart.value);
+            destructuring_read(tokens, start, equal, end, definition, true);
+        },
+        Definition::Operator(operator) => {
+            let signs = qualified_end(qualifier_end(tokens, start), operator.name);
+            let signed = choose|signed: int| #[trigger] signature_under(tokens, taken, signs, signed, operator.signature)
+                && signs <= signed
+                && match operator.body {
+                    Some(value) => kind_in(tokens, signed) == TokenKind::Equal && signed < end
+                        && value_then_end_under(tokens, taken, signed + 1, end, value),
+                    None => kind_in(tokens, signed) != TokenKind::Equal && then_semicolon(tokens, signed, end),
+                };
+            assert(signs >= start) by {
+                if !operator_word(kind_in(tokens, qualifier_end(tokens, start))) {
+                    qualified_name_well_bracketed(tokens, qualifier_end(tokens, start), operator.name);
+                }
+            }
+            unread_within(tokens, taken, start, end, signs, signed);
+            unread_signature(tokens, taken, signs, signed, operator.signature);
+            match operator.body {
+                Some(value) => {
+                    unread_within(tokens, taken, start, end, signed + 1, end);
+                    unread_value(tokens, taken, signed + 1, end, value);
+                },
+                None => {},
+            }
+            operator_read(tokens, start, signed, end, definition, true);
+        },
+    }
+}
+
+/// So are definitions one after another.
+proof fn unread_definitions(tokens: Seq<Token>, taken: Map<usize, usize>, start: int, end: int,
+    definitions: Seq<Definition>)
+    requires
+        definitions_under(tokens, taken, start, end, definitions),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        definitions_listed(tokens, start, end, definitions),
+    decreases end - start, 1nat,
+{
+    if definitions.len() > 0 {
+        let at = choose|at: int| start <= at < end && definition_word(#[trigger] kind_in(tokens, at))
+            && definitions_under(tokens, taken, start, at, definitions.drop_last())
+            && definition_under(tokens, taken, at, end, definitions.last());
+        unread_within(tokens, taken, start, end, start, at);
+        unread_within(tokens, taken, start, end, at, end);
+        unread_definitions(tokens, taken, start, at, definitions.drop_last());
+        unread_definition(tokens, taken, at, end, definitions.last());
+        assert(definition_word(kind_in(tokens, at)));
+    }
+}
+
+/// So is a let.
+proof fn unread_let(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, start: int, end: int, kind: ExprKind)
+    requires
+        let_under(tokens, taken, owes, start, end, kind),
+        unread_stretch(tokens, taken, start, end),
+        0 <= start,
+        end <= usize::MAX,
+    ensures
+        let_reads(tokens, start, end, kind),
+    decreases end - start, 1nat,
+{
+    match kind {
+        ExprKind::Let { definitions, body } => {
+            let mid = choose|mid: int| start < mid < end && !definition_word(#[trigger] kind_in(tokens, mid))
+                && definitions_under(tokens, taken, start, mid, definitions@)
+                && expr_reads_under(tokens, taken, owes, Binding::Any, mid, end, *body);
+            unread_within(tokens, taken, start, end, start, mid);
+            unread_within(tokens, taken, start, end, mid, end);
+            unread_definitions(tokens, taken, start, mid, definitions@);
+            unread_expr(tokens, taken, owes, Binding::Any, mid, end, *body);
+            assert(!definition_word(kind_in(tokens, mid)));
+        },
+        _ => {},
+    }
+}
+
+@*/
+
+/*@
+
+// ---- what primary reads, form by form ----
+//
+// `primary` reads each form by a call of its own and ends with that call, so its claims must follow from what each call
+// says. Each lemma below says, for one form, that what the call says of the tokens from where the form starts is a
+// reading before any link, both at the first reading and under the readings taken. `primary` hides the two relations
+// and calls the lemma of the form it reads, so its own query only matches these against its claims.
+
+/// An integer, a boolean or a text.
+proof fn primary_literal(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, from: int)
+    requires
+        0 <= from,
+    ensures
+        forall|end: int, kind: ExprKind| end == from + 1 && (kind_in(tokens, from) == TokenKind::Integer && kind is Integer
+            || kind_in(tokens, from) == TokenKind::Boolean && kind is Boolean
+            || kind_in(tokens, from) == TokenKind::Text && kind is Text)
+            ==> #[trigger] primary_expr_kind_reads(tokens, from, end, kind),
+        forall|end: int, kind: ExprKind| end == from + 1 && (kind_in(tokens, from) == TokenKind::Integer && kind is Integer
+            || kind_in(tokens, from) == TokenKind::Boolean && kind is Boolean
+            || kind_in(tokens, from) == TokenKind::Text && kind is Text)
+            ==> #[trigger] primary_kind_under(tokens, taken, owes, from, end, kind),
+{
+}
+
+/// `-e`.
+proof fn primary_negate(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, from: int)
+    requires
+        0 <= from,
+        kind_in(tokens, from) == TokenKind::Minus,
+    ensures
+        forall|end: int, kind: ExprKind| (kind matches ExprKind::Negate(operand)
+            && expr_reads(tokens, Binding::Negation, from + 1, end, *operand))
+            ==> #[trigger] primary_expr_kind_reads(tokens, from, end, kind),
+        forall|end: int, kind: ExprKind| (kind matches ExprKind::Negate(operand)
+            && expr_reads_under(tokens, taken, owes, Binding::Negation, from + 1, end, *operand))
+            ==> #[trigger] primary_kind_under(tokens, taken, owes, from, end, kind),
+{
+    assert forall|end: int, kind: ExprKind| (kind matches ExprKind::Negate(operand)
+        && expr_reads(tokens, Binding::Negation, from + 1, end, *operand))
+        implies #[trigger] primary_expr_kind_reads(tokens, from, end, kind) by {
+        match kind {
+            ExprKind::Negate(operand) => expr_takes_a_token(tokens, Binding::Negation, from + 1, end, *operand),
+            _ => {},
+        }
+    }
+    assert forall|end: int, kind: ExprKind| (kind matches ExprKind::Negate(operand)
+        && expr_reads_under(tokens, taken, owes, Binding::Negation, from + 1, end, *operand))
+        implies #[trigger] primary_kind_under(tokens, taken, owes, from, end, kind) by {
+        match kind {
+            ExprKind::Negate(operand) => under_takes_a_token(tokens, taken, owes, Binding::Negation, from + 1, end,
+                *operand),
+            _ => {},
+        }
+    }
+}
+
+/// A block from its word.
+proof fn primary_block(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, from: int)
+    requires
+        0 <= from,
+        kind_in(tokens, from + 1) == TokenKind::LeftBrace,
+        block_word_at(tokens, from),
+        block_word_under(tokens, taken, owes, from),
+    ensures
+        forall|end: int, kind: ExprKind| block_after_brace(tokens, kind_in(tokens, from), from + 1, end, kind)
+            ==> #[trigger] primary_expr_kind_reads(tokens, from, end, kind),
+        forall|end: int, kind: ExprKind| block_after_brace_under(tokens, taken, kind_in(tokens, from), from + 1, end, kind)
+            ==> #[trigger] primary_kind_under(tokens, taken, owes, from, end, kind),
+{
+    assert forall|end: int, kind: ExprKind| block_after_brace(tokens, kind_in(tokens, from), from + 1, end, kind)
+        implies #[trigger] primary_expr_kind_reads(tokens, from, end, kind) by {
+        assert(block_reads(tokens, from, end, kind));
+    }
+    assert forall|end: int, kind: ExprKind| block_after_brace_under(tokens, taken, kind_in(tokens, from), from + 1, end, kind)
+        implies #[trigger] primary_kind_under(tokens, taken, owes, from, end, kind) by {
+        assert(block_under(tokens, taken, from, end, kind));
+    }
+}
+
+/// `if`.
+proof fn primary_if(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, from: int)
+    requires
+        0 <= from,
+        kind_in(tokens, from) == TokenKind::If,
+    ensures
+        forall|end: int, kind: ExprKind| if_reads(tokens, from, end, kind)
+            ==> #[trigger] primary_expr_kind_reads(tokens, from, end, kind),
+        forall|end: int, kind: ExprKind| if_under(tokens, taken, owes, from, end, kind)
+            ==> #[trigger] primary_kind_under(tokens, taken, owes, from, end, kind),
+{
+}
+
+/// A match.
+proof fn primary_match(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, from: int)
+    requires
+        0 <= from,
+        kind_in(tokens, from) == TokenKind::Match,
+    ensures
+        forall|end: int, kind: ExprKind| match_reads(tokens, from, end, kind) && !match_calls_at(tokens, from)
+            ==> #[trigger] primary_expr_kind_reads(tokens, from, end, kind),
+        forall|end: int, kind: ExprKind| match_under(tokens, taken, from, end, kind)
+            && reads_match_under(tokens, taken, owes, from)
+            ==> #[trigger] primary_kind_under(tokens, taken, owes, from, end, kind),
+{
+}
+
+/// What a `(` opens.
+proof fn primary_paren(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, from: int)
+    requires
+        0 <= from,
+        kind_in(tokens, from) == TokenKind::LeftParen,
+    ensures
+        forall|end: int, kind: ExprKind| paren_kind_reads(tokens, from, end, kind)
+            ==> #[trigger] primary_expr_kind_reads(tokens, from, end, kind),
+        forall|end: int, kind: ExprKind| paren_kind_under(tokens, taken, owes, from, end, kind)
+            ==> #[trigger] primary_kind_under(tokens, taken, owes, from, end, kind),
+{
+}
+
+/// What a `{` opens.
+proof fn primary_braced(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, from: int)
+    requires
+        0 <= from,
+        kind_in(tokens, from) == TokenKind::LeftBrace,
+    ensures
+        forall|end: int, kind: ExprKind| braced_reads(tokens, from, end, kind)
+            ==> #[trigger] primary_expr_kind_reads(tokens, from, end, kind),
+        forall|end: int, kind: ExprKind| braced_under(tokens, taken, from, end, kind)
+            ==> #[trigger] primary_kind_under(tokens, taken, owes, from, end, kind),
+{
+}
+
+/// A list.
+proof fn primary_list(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, from: int)
+    requires
+        0 <= from,
+        kind_in(tokens, from) == TokenKind::LeftBracket,
+    ensures
+        forall|end: int, kind: ExprKind| list_expr_reads(tokens, from, end, kind)
+            ==> #[trigger] primary_expr_kind_reads(tokens, from, end, kind),
+        forall|end: int, kind: ExprKind| list_under(tokens, taken, from, end, kind)
+            ==> #[trigger] primary_kind_under(tokens, taken, owes, from, end, kind),
+{
+}
+
+/// `_ => e`.
+proof fn primary_hole(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, from: int)
+    requires
+        0 <= from < tokens.len(),
+        kind_in(tokens, from) == TokenKind::Hole,
+        kind_in(tokens, from + 1) == TokenKind::FatArrow,
+    ensures
+        forall|end: int, kind: ExprKind| (kind matches ExprKind::Lambda { parameters, body } && parameters@.len() == 1
+            && parameters@[0] == Binder::Hole(span_of(tokens[from]))
+            && expr_reads(tokens, Binding::Any, from + 2, end, *body))
+            ==> #[trigger] primary_expr_kind_reads(tokens, from, end, kind),
+        forall|end: int, kind: ExprKind| (kind matches ExprKind::Lambda { parameters, body } && parameters@.len() == 1
+            && parameters@[0] == Binder::Hole(span_of(tokens[from]))
+            && expr_reads_under(tokens, taken, owes, Binding::Any, from + 2, end, *body))
+            ==> #[trigger] primary_kind_under(tokens, taken, owes, from, end, kind),
+{
+    assert forall|end: int, kind: ExprKind| (kind matches ExprKind::Lambda { parameters, body } && parameters@.len() == 1
+        && parameters@[0] == Binder::Hole(span_of(tokens[from]))
+        && expr_reads(tokens, Binding::Any, from + 2, end, *body))
+        implies #[trigger] primary_expr_kind_reads(tokens, from, end, kind) by {
+        match kind {
+            ExprKind::Lambda { parameters: _, body } => expr_takes_a_token(tokens, Binding::Any, from + 2, end, *body),
+            _ => {},
+        }
+        assert(hole_lambda_reads(tokens, from, end, kind));
+    }
+    assert forall|end: int, kind: ExprKind| (kind matches ExprKind::Lambda { parameters, body } && parameters@.len() == 1
+        && parameters@[0] == Binder::Hole(span_of(tokens[from]))
+        && expr_reads_under(tokens, taken, owes, Binding::Any, from + 2, end, *body))
+        implies #[trigger] primary_kind_under(tokens, taken, owes, from, end, kind) by {
+        match kind {
+            ExprKind::Lambda { parameters: _, body } => under_takes_a_token(tokens, taken, owes, Binding::Any, from + 2,
+                end, *body),
+            _ => {},
+        }
+        assert(hole_lambda_under(tokens, taken, owes, from, end, kind));
+    }
+}
+
+/// Definitions and the body they owe.
+proof fn primary_let(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, from: int)
+    requires
+        0 <= from,
+        definition_word(kind_in(tokens, from)),
+    ensures
+        forall|end: int, kind: ExprKind| let_reads(tokens, from, end, kind)
+            ==> #[trigger] primary_expr_kind_reads(tokens, from, end, kind),
+        forall|end: int, kind: ExprKind| let_under(tokens, taken, owes, from, end, kind)
+            ==> #[trigger] primary_kind_under(tokens, taken, owes, from, end, kind),
+{
+}
+
+/// What starts with a name.
+proof fn primary_name(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, from: int)
+    requires
+        0 <= from,
+        name_kind(kind_in(tokens, from)) || reserved_kind(kind_in(tokens, from)),
+    ensures
+        forall|end: int, kind: ExprKind| named_expr_reads(tokens, from, end, kind) && !block_word_at(tokens, from)
+            && (kind_in(tokens, from) == TokenKind::Match ==> match_calls_at(tokens, from))
+            ==> #[trigger] primary_expr_kind_reads(tokens, from, end, kind),
+        forall|end: int, kind: ExprKind| named_under(tokens, taken, owes, from, end, kind,
+            may_call_under(tokens, taken, owes, from)) && !block_word_under(tokens, taken, owes, from)
+            && !(kind_in(tokens, from) == TokenKind::Match && reads_match_under(tokens, taken, owes, from))
+            ==> #[trigger] primary_kind_under(tokens, taken, owes, from, end, kind),
+{
+    assert forall|end: int, kind: ExprKind| named_expr_reads(tokens, from, end, kind) && !block_word_at(tokens, from)
+        && (kind_in(tokens, from) == TokenKind::Match ==> match_calls_at(tokens, from))
+        implies #[trigger] primary_expr_kind_reads(tokens, from, end, kind) by {
+        named_takes_a_token(tokens, from, end, kind);
+    }
+    assert forall|end: int, kind: ExprKind| named_under(tokens, taken, owes, from, end, kind,
+        may_call_under(tokens, taken, owes, from)) && !block_word_under(tokens, taken, owes, from)
+        && !(kind_in(tokens, from) == TokenKind::Match && reads_match_under(tokens, taken, owes, from))
+        implies #[trigger] primary_kind_under(tokens, taken, owes, from, end, kind) by {
+        named_under_takes_a_token(tokens, taken, owes, from, end, kind, may_call_under(tokens, taken, owes, from));
+    }
+}
+
+/// What starts with a name ends after it starts.
+proof fn named_takes_a_token(tokens: Seq<Token>, from: int, end: int, kind: ExprKind)
+    requires
+        named_expr_reads(tokens, from, end, kind),
+    ensures
+        from < end,
+{
+    match kind {
+        ExprKind::Name(name) => qualified_after(from, name),
+        ExprKind::Call { operator, arguments: _ } => qualified_after(from, operator),
+        ExprKind::Lambda { parameters, body: _ } => match parameters@[0] {
+            Binder::Named(name) => qualified_after(from, name),
+            _ => {},
+        },
+        ExprKind::Assign { variable, value: _ } => qualified_after(from, variable),
+        _ => {},
+    }
+}
+
+/// So under the readings taken.
+proof fn named_under_takes_a_token(tokens: Seq<Token>, taken: Map<usize, usize>, owes: bool, from: int, end: int,
+    kind: ExprKind, may_call: bool)
+    requires
+        named_under(tokens, taken, owes, from, end, kind, may_call),
+    ensures
+        from < end,
+{
+    match kind {
+        ExprKind::Name(name) => qualified_after(from, name),
+        ExprKind::Call { operator, arguments: _ } => qualified_after(from, operator),
+        ExprKind::Lambda { parameters, body: _ } => match parameters@[0] {
+            Binder::Named(name) => qualified_after(from, name),
+            _ => {},
+        },
+        ExprKind::Assign { variable, value: _ } => qualified_after(from, variable),
+        _ => {},
+    }
+}
+
+/// A qualified name ends after it starts.
+proof fn qualified_after(at: int, name: QualifiedName)
+    ensures
+        at < qualified_end(at, name),
+{
 }
 
 @*/
