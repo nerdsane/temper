@@ -1285,14 +1285,15 @@ impl<'p, 'a> Lowering<'p, 'a> {
             if !self.own_id_readable {
                 return self.refuse_named(module, span, Reason::OwnIdRead, named);
             }
-            // The id's own text, as the format function writes an id: what a make's id holds.
-            let own = self.node(module, span, Ir::OwnId, Shape::Plain, &[])?;
-            let made = Ir::Format {
-                template: "{}".into(),
-                values: vec![own.expr.clone()],
-            };
-            let text = self.node(module, span, made, Shape::Text(String::new()), &[&own])?;
-            return Ok(Some(Held::Value(text)));
+            // The move's own record's id, typed as an id of its own type, as the kernel hands it. A make's id is text
+            // until it is typed, so a make takes its text by `format`.
+            return Ok(Some(Held::Value(self.node(
+                module,
+                span,
+                Ir::OwnId,
+                Shape::Plain,
+                &[],
+            )?)));
         }
         if named == "sender" {
             let [of] = arguments else {

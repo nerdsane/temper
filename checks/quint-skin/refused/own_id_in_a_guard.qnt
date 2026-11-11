@@ -29,7 +29,7 @@ module note_record {
   pure val moves: List[MoveDecl[Status]] = [{ name: "add", from: FirstMove }, { name: "touch", from: Statuses([Current]) }]
   pure def add_guard(i: NoInput, c: Ctx): bool = true
   pure def add_apply(i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { status: Current, said: "" }, follow: [] }
-  pure def touch_guard(t: Row, i: NoInput, c: Ctx): bool = require(own_id(c) != t.said, "It holds.") // here 68 naming own_id
+  pure def touch_guard(t: Row, i: NoInput, c: Ctx): bool = require(format("{}", [as_text(own_id(c))]) != t.said, "It holds.") // here 90 naming own_id
   pure def touch_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: t, follow: [] }
 }
 

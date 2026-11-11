@@ -150,11 +150,12 @@ module temper {
     | _ => UserOf("")
   }
   pure def acting_for(c: Ctx): User = person_of(c.principal)
-  /// The text of the id of the move's own record: the record a first move makes, or the one a later move is on. Only a make's
-  /// `id` may read it, so a record of another type is made under the sender's own id (S-IR-02, S-WORK-05, decision 164 (s)).
-  /// A message's input never holds it: its receiver reads `sender(c)` (decision 191 (j)). The kernel knows the id, and in
-  /// Quint this is a stand-in, opaque as `format` is (S-VERIFY-05).
-  pure def own_id(c: Ctx): str = "r0"
+  /// The id of the move's own record, typed as an id of its type: the record a first move makes, or the one a later move is
+  /// on. Only a make's `id` may read it, so a record of another type is made under the sender's own id (S-IR-02, S-WORK-05,
+  /// decision 164 (s)); a make's id being text, it takes it as `format("{}", [as_text(own_id(c))])`. A message's input never
+  /// holds it: its receiver reads `sender(c)` (decision 191 (j)). The kernel knows the id, and in Quint this is a stand-in,
+  /// opaque as `format` is (S-VERIFY-05).
+  pure def own_id(c: Ctx): Id = IdOf(["r0"])
   /// The record whose message the move takes, as an id it can send its answer to: the kernel hands it from the message it
   /// delivered, as it hands `now`, so the sender writes nothing and nobody can forge it (S-WORK-05, decision 191 (j)). Only
   /// a move a message caused has one, and the loader lets only such a move read it: one of an action some message or make

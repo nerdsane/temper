@@ -34,7 +34,7 @@ module note_record {
   pure def touch_guard(t: Row, i: TouchIn, c: Ctx): bool = true
   pure def touch_apply(t: Row, i: TouchIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: t,
-    follow: [SendToRecord({ to: i.entry, msg: DoAgain({ note: own_id(c) }), paths: no_paths })], // here 63 naming own_id
+    follow: [SendToRecord({ to: i.entry, msg: DoAgain({ note: format("{}", [as_text(own_id(c))]) }), paths: no_paths })], // here 85 naming own_id
   }
 }
 

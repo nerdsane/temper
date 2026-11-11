@@ -30,7 +30,7 @@ module note_record {
   pure def add_guard(i: NoInput, c: Ctx): bool = true
   pure def add_apply(i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { status: Current, said: "" }, follow: [] }
   pure def touch_guard(t: Row, i: NoInput, c: Ctx): bool = true
-  pure def touch_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, said: own_id(c) }, follow: [] } // here 101 naming own_id
+  pure def touch_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, said: format("{}", [as_text(own_id(c))]) }, follow: [] } // here 123 naming own_id
 }
 
 module app {
