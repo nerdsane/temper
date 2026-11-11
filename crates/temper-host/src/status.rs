@@ -3,7 +3,7 @@
 
 use temper_kernel::commit::Serving;
 use temper_kernel::control::ControlReply;
-use temper_kernel::start::{Holding, NodeStarts, StoreSaid};
+use temper_kernel::start::{Holding, StartEnded, StoreSaid};
 use temper_kernel::status::{AppServed, Placed};
 use temper_kernel::{NodeRow, Row};
 
@@ -31,8 +31,8 @@ pub fn placed(
     }
 }
 
-/// Each app this node's program serves, and what under: the pointer it adopted, as the reply that named it, which the
-/// board keeps under the app's own prefix. A row that doesn't read as a pointer says nothing.
+/// Each app this node's program serves a bundle of, and what under: the pointer it adopted, as the reply that named it,
+/// which the board keeps under the app's own prefix. A row that doesn't read as a pointer says nothing.
 #[must_use]
 pub fn served_on_board(board: &[Row]) -> Vec<AppServed> {
     board
@@ -42,6 +42,10 @@ pub fn served_on_board(board: &[Row]) -> Vec<AppServed> {
             let Ok(ControlReply::Pointer { bundle, position }) = ControlReply::from_bytes(value) else {
                 return None;
             };
+            // Nothing is deployed at position zero: the app serves no bundle yet.
+            if position == 0 {
+                return None;
+            }
             Some(AppServed {
                 actors: app.prefix().to_owned(),
                 serving: Serving {
@@ -53,14 +57,14 @@ pub fn served_on_board(board: &[Row]) -> Vec<AppServed> {
         .collect()
 }
 
-/// How one start ended, as the runtime tells a node's program, told to this life's starts. A failure the store reports
-/// as its own is the store's, and any other the hook's.
-pub fn start_ended(starts: &mut NodeStarts, (actor, epoch): (&str, u64), ended: Result<&[u8], (StoreSaid, &str)>) {
+/// How one start ended, as the runtime tells a node's program: what its hook said, or a failure the store reports as its
+/// own, which is the store's, or any other, which is the hook's.
+#[must_use]
+pub fn start_ended(epoch: u64, ended: Result<&[u8], (StoreSaid, &str)>) -> StartEnded {
     match ended {
-        Ok(said) => starts.hook_said(actor, epoch, said),
-        Err((StoreSaid::Other, said)) => starts.hook_failed(actor, epoch, said),
-        Err((said @ (StoreSaid::FileUnreadable | StoreSaid::DiskRefused), _)) => {
-            starts.store_failed(actor, epoch, said);
-        }
+        Ok(said) => StartEnded::of_hook(epoch, said),
+        Err((StoreSaid::Other, said)) => StartEnded::hook_failed(epoch, said),
+        Err((said @ (StoreSaid::FileUnreadable | StoreSaid::DiskRefused), _)) => StartEnded::store_failed(epoch, said),
     }
 }
+

@@ -49,11 +49,11 @@ use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine};
-use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle, Scoped, ScopedMap, mint_running};
+use temper_kernel::scope::{ActorScope, AppScope, InputError, RunningScope, ScopeHandle, Scoped, ScopedMap, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::{HeldBundle, NodeBundles};
-use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport, StoreSaid};
-use temper_kernel::status::{AppServed, Durability, KernelCommit, NodeReport, Placed};
+use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartReport, StoreSaid, status_of};
+use temper_kernel::status::{ActorReport, AppServed, Durability, KernelCommit, NodeReport, Placed};
 use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
     Asked, Confirmed, FailedAs, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, StartHeard, file_under,
@@ -541,20 +541,20 @@ const fn said_by(kind: FailedAs) -> StoreSaid {
     }
 }
 
-/// How each start of one app's actors ended on this node, kept under the app's own scope (S-TENANT-01).
-struct AppStarts(NodeStarts);
+/// How the latest start of one actor ended on this node, kept under that actor's own scope (S-TENANT-01).
+struct ActorEnded(StartEnded);
 
-impl Scoped for AppStarts {
-    type Scope = AppScope;
+impl Scoped for ActorEnded {
+    type Scope = ActorScope;
 }
 
-/// How each start here ended, by app.
-type StartsByApp = Arc<Mutex<ScopedMap<AppStarts>>>;
+/// How the latest start of each actor here ended, each under its own scope.
+type StartsHere = Arc<Mutex<ScopedMap<ActorEnded>>>;
 
-/// The app an actor's runtime name is of, if it is an app's.
-fn app_of(actor: &str) -> Option<ScopeHandle<AppScope>> {
+/// The scope of an app's actor, by the name the runtime holds it under, if it is an app's.
+fn actor_of(actor: &str) -> Option<ScopeHandle<ActorScope>> {
     match mint_running(actor) {
-        Ok(RunningScope::Actor(handle)) => Some(handle.app()),
+        Ok(RunningScope::Actor(handle)) => Some(handle),
         _ => None,
     }
 }
@@ -565,7 +565,7 @@ struct Shell {
     node: Node<Hosted<PlatformMachine>>,
     /// What it says of itself in a status: its kernel's commit, what its starts have said, and what it has heard.
     kernel_commit: Option<KernelCommit>,
-    starts: StartsByApp,
+    starts: StartsHere,
     status: Arc<StatusHearing>,
     apps: Vec<NamedApp>,
     /// Where admission keeps each app's store, by the app's key prefix.
@@ -745,24 +745,25 @@ impl ShellsNode for Shell {
             .into_iter()
             .map(|held| placed(held.actor, held.epoch, (held.serving, held.in_its_hook), None))
             .collect();
-        // Each app's actors by what its own starts say, each app read by its own scope.
+        // Each actor of an app the status reads that this node has a place for, by how its latest start here ended,
+        // each read by its own scope. One the runtime has no place for any more isn't listed, since nothing here walks
+        // every scope (docs/NOT-WIRED.md).
         let starts = self.starts.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut actors = Vec::new();
-        for prefix in apps {
-            let Some(app) = app_of(&format!("{prefix}{CONTROL_ACTOR}")) else {
-                continue;
-            };
-            let of_this_app: Vec<Placed> = placed
-                .iter()
-                .filter(|one: &&Placed| one.actor.starts_with(prefix.as_str()))
-                .cloned()
-                .collect();
-            let reported = match starts.get(&app) {
-                Some(AppStarts(app_starts)) => app_starts.actor_reports(of_this_app),
-                None => NodeStarts::booted_on(&OperatorConfig::default()).actor_reports(of_this_app),
-            };
-            actors.extend(reported);
-        }
+        let of_an_app = |one: &&Placed| apps.iter().any(|prefix| one.actor.starts_with(prefix.as_str()));
+        let actors = placed
+            .iter()
+            .filter(of_an_app)
+            .map(|one| {
+                let ended = actor_of(&one.actor).and_then(|actor| starts.get(&actor).map(|ActorEnded(ended)| *ended));
+                ActorReport {
+                    actor: one.actor.clone(),
+                    holding: one.holding,
+                    start: status_of(ended, one.holding),
+                    epoch: one.epoch.or_else(|| ended.map(|ended| ended.epoch())),
+                    next_due_ms: one.next_due_ms,
+                }
+            })
+            .collect();
         drop(starts);
         // One node knows only itself: the node transport carries no status between nodes yet (docs/NOT-WIRED.md).
         Some(vec![NodeReport {
@@ -1041,7 +1042,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         api.find_others_in(Box::new(AdmissionStores(stores.clone())));
     }
     // How each start here ends and each unload, for a status (S-CLUSTER-07): told from the node's first start on.
-    let starts: StartsByApp = Arc::new(Mutex::new(ScopedMap::new()));
+    let starts: StartsHere = Arc::new(Mutex::new(ScopedMap::new()));
     let status = Arc::new(StatusHearing::default());
     let (heard_starts, told) = (starts.clone(), status.clone());
     let hear = move |heard: StartHeard| {
@@ -1051,25 +1052,19 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             | StartHeard::Unloaded { actor, .. } => actor.clone(),
         };
         // A platform log's start is no app's, and a status names apps alone.
-        if let Some(app) = app_of(&actor) {
-            let mut by_app = heard_starts.lock().unwrap_or_else(PoisonError::into_inner);
-            if by_app.get(&app).is_none() {
-                by_app.insert(&app, AppStarts(NodeStarts::booted_on(&OperatorConfig::default())));
-            }
-            if let Some(AppStarts(starts)) = by_app.get_mut(&app) {
-                match heard {
-                    StartHeard::Ended { epoch, ended, .. } => {
-                        let ended = ended
-                            .as_deref()
-                            .map_err(|failure| (said_by(failure.kind), failure.said.as_str()));
-                        start_ended(starts, (&actor, epoch), ended);
-                    }
-                    StartHeard::StoreFailed { epoch, reason, .. } => {
-                        starts.store_failed(&actor, epoch, said_by(reason.kind));
-                    }
-                    StartHeard::Unloaded { .. } => {}
-                }
-            }
+        let ended = match &heard {
+            StartHeard::Ended { epoch, ended, .. } => Some(start_ended(
+                *epoch,
+                ended
+                    .as_deref()
+                    .map_err(|failure| (said_by(failure.kind), failure.said.as_str())),
+            )),
+            StartHeard::StoreFailed { epoch, reason, .. } => Some(StartEnded::store_failed(*epoch, said_by(reason.kind))),
+            StartHeard::Unloaded { .. } => None,
+        };
+        if let (Some(scope), Some(ended)) = (actor_of(&actor), ended) {
+            let mut starts = heard_starts.lock().unwrap_or_else(PoisonError::into_inner);
+            starts.insert(&scope, ActorEnded(ended));
         }
         told.tell(StatusMoved::Start(actor));
     };
