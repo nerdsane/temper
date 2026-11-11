@@ -27,11 +27,9 @@ use tokio::runtime::Handle;
 
 use crate::{Event, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
 
-/// How long one ask waits, its goes again included. A taken-over actor's lease has to run out first. Public, so a
-/// simulator of a node holds its asks to this number and keeps no copy of it.
-pub const ASK_WITHIN_MS: u64 = 60_000;
-/// How long past that an ask's caller waits to hear so, for the core to end what is out. Public for the same reason.
-pub const HEAR_ITS_END_MS: u64 = 5_000;
+/// How long one ask waits, its goes again included, and how long past that its caller waits to hear so: the budget its
+/// send goes with, defined beside that send in `temperd_messaging::retry`, so there is one of each.
+pub use temperd_messaging::retry::{ASK_WITHIN_MS, HEAR_ITS_END_MS};
 /// How long a thread that holds a wait's steps waits before it looks again.
 const TURN_AGAIN_MS: u64 = 200;
 
