@@ -532,6 +532,15 @@ impl StatusHearing {
     }
 }
 
+/// What the kernel hears of a failure the runtime's node part names the kind of.
+const fn said_by(kind: FailedAs) -> StoreSaid {
+    match kind {
+        FailedAs::FileUnreadable => StoreSaid::FileUnreadable,
+        FailedAs::DiskRefused => StoreSaid::DiskRefused,
+        FailedAs::Other => StoreSaid::Other,
+    }
+}
+
 /// How each start of one app's actors ended on this node, kept under the app's own scope (S-TENANT-01).
 struct AppStarts(NodeStarts);
 
