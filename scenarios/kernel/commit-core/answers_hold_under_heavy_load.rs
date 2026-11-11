@@ -21,12 +21,12 @@ use temper_sim::{Failure, Options, Request, Schedule, Sim};
 
 const ORDERS: usize = 16;
 const CLIENTS: usize = 16;
-const STEPS: usize = 24_000;
+const STEPS: usize = 28_000;
 /// How many ordinary moves come between two draws for a fault. A request takes about 17 transitions with no fault at
 /// all, and as it is a node dies about every 90.
 const WORK_BETWEEN_FAULTS: usize = 7;
 /// How many asks are made once more when the faults have ended.
-const ASKS_AGAIN: usize = 64;
+const ASKS_AGAIN: usize = 128;
 
 /// What a look must reach per run. A seed below one takes another seed, and a real fall fails. These don't move to fit a
 /// seed: when a look falls short, the workload does more, or something is wrong.
