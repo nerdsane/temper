@@ -164,11 +164,67 @@ pub fn to_json(value: &Value, depth: DepthLeft) -> Result<Json, LimitReached> {
 /// The `Some` of the library's optional type and what it holds, if this is that type.
 fn held_by_option(ty: &Type) -> Option<(&Name, &Type)> {
     ty.left_out_value()?;
-    let Type::Sum(variants) = ty else {
-        return None;
+    let variants = match ty {
+        Type::Sum(variants) => variants,
+        Type::Bool
+        | Type::Int
+        | Type::Text
+        | Type::Time
+        | Type::Milliseconds
+        | Type::Blob
+        | Type::Record(_)
+        | Type::List(_)
+        | Type::Set(_)
+        | Type::Map(..)
+        | Type::Id(_)
+        | Type::ForeignId(_)
+        | Type::User
+        | Type::Principal => return None,
     };
     let (some, held) = variants.iter().find(|(name, _)| name.as_str() == "Some")?;
     Some((some, held.as_ref()?))
+}
+
+/// The fields a value holds, if it is a record.
+fn fields_of(value: &Value) -> Option<&SortedMap<Name, Value>> {
+    match value {
+        Value::Record(fields) => Some(fields),
+        Value::Bool(_)
+        | Value::Int(_)
+        | Value::Text(_)
+        | Value::Time(_)
+        | Value::Milliseconds(_)
+        | Value::Blob(_)
+        | Value::List(_)
+        | Value::Set(_)
+        | Value::Map(_)
+        | Value::Sum { .. }
+        | Value::Id { .. }
+        | Value::ForeignId { .. }
+        | Value::User(_)
+        | Value::Principal(_) => None,
+    }
+}
+
+/// The entries a value holds, if it is a map.
+fn entries_of(value: &Value) -> Option<&SortedMap<Value, Value>> {
+    match value {
+        Value::Map(entries) => Some(entries),
+        Value::Bool(_)
+        | Value::Int(_)
+        | Value::Text(_)
+        | Value::Time(_)
+        | Value::Milliseconds(_)
+        | Value::Blob(_)
+        | Value::Record(_)
+        | Value::List(_)
+        | Value::Set(_)
+        | Value::Sum { .. }
+        | Value::Id { .. }
+        | Value::ForeignId { .. }
+        | Value::User(_)
+        | Value::Principal(_) => None,
+    }
 }
 
 /// What a key holding this value of this type writes (S-IR-06): nothing for an option's `None`, and for its `Some` what
@@ -206,7 +262,7 @@ pub fn to_json_as(value: &Value, ty: &Type, depth: DepthLeft) -> Result<Json, Li
     let below = depth.deeper()?;
     Ok(match ty {
         Type::Record(types) => {
-            let Value::Record(fields) = value else {
+            let Some(fields) = fields_of(value) else {
                 return to_json(value, below.child());
             };
             let mut made = Vec::new();
@@ -245,7 +301,7 @@ pub fn to_json_as(value: &Value, ty: &Type, depth: DepthLeft) -> Result<Json, Li
             Json::Array(made)
         }
         Type::Map(key_type, value_type) => {
-            let Value::Map(entries) = value else {
+            let Some(entries) = entries_of(value) else {
                 return to_json(value, below.child());
             };
             let mut made = Vec::new();
