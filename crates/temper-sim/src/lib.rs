@@ -235,7 +235,7 @@ pub enum FaultKind {
     StoreRequestTimedOut,
     /// A read of the bucket reaches its process with only the first part of what it holds (`Step::TearRead`).
     TornRead,
-    /// A node's disk fails its reads for a while, or refuses one (`Step::FailReads`, `Step::RefuseNextRead`).
+    /// A node's disk fails its reads for one poll of a handler at work there (`Step::FailReads`), then reads again.
     DiskReadsFail,
     /// The next timer entries a node writes meet another write at the bucket, which answers S3's 409
     /// (`Step::ContendEntries`).
@@ -1500,6 +1500,10 @@ pub struct Sim<M: MakesMachine> {
     unheard_by_their_limit: Vec<usize>,
     /// Nodes whose disks fail their reads now because a DiskReadsFail drew it, until its end is taken.
     reads_failing: BTreeSet<u64>,
+    /// For each node DiskReadsFail could fail now, the handler whose next poll its reads fail for.
+    read_fail_polls: BTreeMap<u64, u64>,
+    /// The node and handler a drawn DiskReadsFail fails the reads of, for that handler's next poll.
+    read_fail_wanted: Option<(u64, u64)>,
     /// The harness's harm records, by place in its list, that a drawn DiskReadsFail did: a read failure a script set
     /// counts as DiskError, as it always has.
     read_failures_drawn: BTreeSet<usize>,
@@ -1666,6 +1670,8 @@ impl<M: MakesMachine> Sim<M> {
             unheard_by_their_limit: vec![],
             reads_failing: BTreeSet::new(),
             read_failures_drawn: BTreeSet::new(),
+            read_fail_polls: BTreeMap::new(),
+            read_fail_wanted: None,
             block_calls: BTreeMap::new(),
             slow: BTreeSet::new(),
             slow_frames_seen: 0,
@@ -1814,12 +1820,26 @@ impl<M: MakesMachine> Sim<M> {
         if let Some((node, holder)) = self.creep_wanted.take() {
             self.creep(node, holder, scenario)?;
         }
+        if let Some((node, work)) = self.read_fail_wanted.take() {
+            self.poll_with_reads_failing(node, work, scenario)?;
+        }
         if let Some(call) = self.ask_to_wait_out.take() {
             self.wait_out_an_ask(call, scenario)?;
         }
         Ok(())
     }
 
+    /// The handler's next poll runs with its node's disk failing reads, and then the disk reads again. The harness's
+    /// harm record of the reads that failed comes with the step that ends it.
+    fn poll_with_reads_failing(&mut self, node: u64, work: u64, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        if self.executor_steps(node).contains(&Step::Poll(node, work)) {
+            self.take(Step::Poll(node, work), scenario)?;
+        }
+        if self.reads_failing.contains(&node) {
+            self.take(Step::FailReads(node, false), scenario)?;
+        }
+        Ok(())
+    }
     /// The handler this node's ask waits on holds its thread past its asker's limit, by a fault at the boundary. Time
     /// passes, a tick at a time with every node's timers running, its work done and a supervisor bringing back what is
     /// down, and the seed's faults drawn on each transition of it as the schedule draws them, until the ask ends: the
@@ -1894,6 +1914,9 @@ impl<M: MakesMachine> Sim<M> {
             self.take(fault, scenario)?;
             if let Some((creeping, holder)) = self.creep_wanted.take() {
                 self.creep(creeping, holder, scenario)?;
+            }
+            if let Some((node, work)) = self.read_fail_wanted.take() {
+                self.poll_with_reads_failing(node, work, scenario)?;
             }
             if let Some(other) = self.ask_to_wait_out.take() {
                 self.wait_out_an_ask(other, scenario)?;
@@ -2886,8 +2909,9 @@ impl<M: MakesMachine> Sim<M> {
                 }
             }
             (FaultKind::StoreConflict, Step::ContendEntries(node, _)) => self.contended_node = Some(*node),
-            (FaultKind::DiskReadsFail, Step::FailReads(node, true) | Step::RefuseNextRead(node, true)) => {
+            (FaultKind::DiskReadsFail, Step::FailReads(node, true)) => {
                 self.reads_failing.insert(*node);
+                self.read_fail_wanted = self.read_fail_polls.get(node).map(|work| (*node, *work));
             }
             (FaultKind::SlowStore | FaultKind::SlowNetwork, _) => {
                 self.slow.insert(kind);
@@ -3207,27 +3231,25 @@ impl<M: MakesMachine> Sim<M> {
                 steps.retain(|step| !matches!(step, Step::TearRead(id) if self.crosses(&Step::Deliver(*id))));
                 steps
             }
+            // A node's disk fails its reads while one of its handlers runs: the reads fail for one poll of a handler at
+            // work there, and then read again. Only for that long, since the harness's own audit reads an actor's rows
+            // through the same disk after each commit, and a read it makes failing would end the run on the observer.
             FaultKind::DiskReadsFail => {
-                let failing = |n: &u64| {
-                    let its = |step: &Step| matches!(step, Step::FailReads(on, false) | Step::RefuseNextRead(on, false) if on == n);
-                    self.later.iter().any(|(_, step)| its(step))
-                };
-                let chosen: Vec<u64> = up.into_iter().filter(|n| !failing(n)).collect();
-                if chosen.is_empty() {
-                    return vec![];
+                self.read_fail_polls.clear();
+                for node in &up {
+                    let polls = self.cluster.executor_steps(*node).into_iter();
+                    let work = polls.filter_map(|step| match step {
+                        Step::Poll(_, work) => Some(work),
+                        _ => None,
+                    });
+                    if let Some(work) = work.last() {
+                        self.read_fail_polls.insert(*node, work);
+                    }
                 }
-                let node = chosen[self.fault.choose(chosen.len())];
-                let lease = self.lease_ms();
-                let lasts = lease / 2 + self.fault.choose(usize::try_from(2 * lease).unwrap_or(1)) as u64;
-                let until = self.cluster.elapsed_ms() + lasts;
-                // Half the time the disk fails every read for a while, half the time it refuses one read.
-                if self.fault.choose(2) == 0 {
-                    self.later.push((until, Step::FailReads(node, false)));
-                    vec![Step::FailReads(node, true)]
-                } else {
-                    self.later.push((until, Step::RefuseNextRead(node, false)));
-                    vec![Step::RefuseNextRead(node, true)]
-                }
+                self.read_fail_polls
+                    .keys()
+                    .map(|node| Step::FailReads(*node, true))
+                    .collect()
             }
             FaultKind::StoreConflict => {
                 let count = 1 + u32::try_from(self.fault.choose(3)).unwrap_or(0);
