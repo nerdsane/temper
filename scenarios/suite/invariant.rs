@@ -34,11 +34,12 @@ pub trait Invariant {
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken>;
 }
 
-/// Every invariant the suite holds a run to. Each invariant's file adds its one line here.
+/// Every invariant the suite holds a run to, beside the simulator's own assertion library, which judges every run on
+/// every step already. Each invariant's file adds its one line here.
 #[must_use]
 pub fn every() -> Vec<Box<dyn Invariant>> {
     vec![
-        Box::new(super::inv_one_log::OneOrderedLog),
+        Box::new(super::inv_no_gap::NoGap),
         Box::new(super::inv_holder::OneHolderAtAPosition),
         Box::new(super::inv_timers_messages::EachArmingEndsOnce),
         Box::new(super::inv_timers_messages::MessagesInTheirSendersOrder),
@@ -117,10 +118,22 @@ impl<'a> Observed<'a> {
         self.world.nodes().iter().map(temper_sim::NodeView::id).collect()
     }
 
-    /// Each actor a client has asked of.
+    /// Each actor a client has asked of, by its runtime name: its tenant's and app's scope, then the name its app's door
+    /// gives it (`t<tenant>-a<app>-<Set>-<id>`), as `temper_kernel::scope::mint_running` reads it.
     #[must_use]
     pub const fn actors(&self) -> &[String] {
         self.actors
+    }
+
+    /// Each actor this node has a place for now, by its runtime name: a message's receiver among them, which no client
+    /// may have asked of.
+    #[must_use]
+    pub fn held(&self, node: u64) -> Vec<String> {
+        let nodes = self.world.nodes();
+        nodes
+            .iter()
+            .find(|view| view.id() == node)
+            .map_or_else(Vec::new, temper_sim::NodeView::actors)
     }
 
     /// Each ask the one client has finished, and how its last try ended.
@@ -165,6 +178,23 @@ impl<'a> Observed<'a> {
             log.push((key, commit));
         }
         Ok(Some(log))
+    }
+
+    /// This node's rows of this actor's log as it serves them, undecoded: `Err` if the node's read of them fails, and
+    /// `None` if the node holds no such log now.
+    pub fn served_rows(&self, node: u64, actor: &str) -> temper_sim::Rows {
+        let nodes = self.world.nodes();
+        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
+            return Ok(None);
+        };
+        view.rows(actor, LOG_PREFIX)
+    }
+
+    /// A fault has changed this node's own disk where it lay, so what its database shows says nothing of what a commit
+    /// left (the simulator's assertion library reads no rows from it either).
+    #[must_use]
+    pub fn disk_damaged(&self, node: u64) -> bool {
+        self.world.disk_damaged(node)
     }
 
     /// The key a log keeps the commit at this position under.
