@@ -430,7 +430,10 @@ fn nodes_of(condition: Option<&Expr>) -> u64 {
 /// withholds, and reading every field is said by the statement and known from the record's own declaration.
 fn covers(types: &Types, app: &App, statement: &Statement) -> Vec<cedar::EntityUID> {
     match &statement.what {
-        What::Moves { record, actions } => actions.iter().map(|action| types.action(&record.0, &action.0)).collect(),
+        What::Moves { record, actions } => actions
+            .iter()
+            .map(|action| types.action(&record.0, &action.0))
+            .collect(),
         What::Reads {
             record,
             fields: ReadFields::Only(fields),

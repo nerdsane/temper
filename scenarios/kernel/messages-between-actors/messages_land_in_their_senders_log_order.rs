@@ -299,8 +299,7 @@ fn moved_on(
     called: &str,
 ) -> Result<u64, Failure> {
     let key = checks.next_key();
-    let set = set_of(&app(), called)
-        .ok_or_else(|| stopped(sim, seed, format!("{called} is not this app's action")))?;
+    let set = set_of(&app(), called).ok_or_else(|| stopped(sim, seed, format!("{called} is not this app's action")))?;
     sim.send(1, actor, &move_of_type(set.as_str(), called, id, &key), checks)?;
     sim.drive(checks, |_| true, |_| false)?;
     let wanted = CommitKey::Caller(key);

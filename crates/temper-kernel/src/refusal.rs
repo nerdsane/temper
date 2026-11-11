@@ -925,9 +925,9 @@ pub(crate) fn of_move(
         RefusedFor::PolicyRefused if said == Some(&DecidedBy::Permit) => {
             on_policy(who_may_read_its_guard(app, declared))
         }
-        RefusedFor::PolicyRefused => {
-            on_policy(who_it_lets_through(app, |what| permits_this_move(what, (&asked.set, action))))
-        }
+        RefusedFor::PolicyRefused => on_policy(who_it_lets_through(app, |what| {
+            permits_this_move(what, (&asked.set, action))
+        })),
         RefusedFor::UndeclaredAction => by_a_declaration(
             RefusedBy::Undeclared { action: action.clone() },
             WouldLetThrough::Nothing,

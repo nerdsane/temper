@@ -255,7 +255,13 @@ fn no_repeats<'a>(kind: Kind, names: impl Iterator<Item = &'a Name>) -> Result<(
 
 /// The action this record type declares under this name. An action is named by its record type and its name, so a name
 /// no type declares is undeclared, and one only other types declare is an action of another record (S-IR-05).
-fn action_of<'a>(app: &'a App, kind: Kind, within: &Name, record: &Name, name: &Name) -> Result<&'a Action, LoaderRefusal> {
+fn action_of<'a>(
+    app: &'a App,
+    kind: Kind,
+    within: &Name,
+    record: &Name,
+    name: &Name,
+) -> Result<&'a Action, LoaderRefusal> {
     if let Some(declared) = app.action(record, name) {
         return Ok(declared);
     }
@@ -926,7 +932,13 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
             return refuse(kind, &action.name, Problem::Repeated(action.name.clone()));
         }
     }
-    no_repeats(kind, app.actions.iter().filter(|action| action.published).map(|action| &action.name))?;
+    no_repeats(
+        kind,
+        app.actions
+            .iter()
+            .filter(|action| action.published)
+            .map(|action| &action.name),
+    )?;
     for action in &app.actions {
         let Some(record) = app.record(&action.record) else {
             return refuse(kind, &action.name, Problem::Undeclared(action.record.clone()));
@@ -982,10 +994,19 @@ fn link_saying_a_message_caused_it(app: &App, action: &Action) -> Option<usize> 
         return None;
     }
     let mut messaged = false;
-    for (sender, one) in app.actions.iter().flat_map(|sender| sender.follow_ons.iter().map(move |one| (sender, one))) {
+    for (sender, one) in app
+        .actions
+        .iter()
+        .flat_map(|sender| sender.follow_ons.iter().map(move |one| (sender, one)))
+    {
         match one {
             // An action is named by its record type and its name (S-IR-05).
-            FollowOn::Message { record, action: target, .. } | FollowOn::Make { record, action: target, .. } => {
+            FollowOn::Message {
+                record, action: target, ..
+            }
+            | FollowOn::Make {
+                record, action: target, ..
+            } => {
                 messaged |= *record == action.record && *target == action.name;
             }
             FollowOn::Intent { .. }
@@ -1046,9 +1067,12 @@ fn reads_the_sender(expr: &Expr) -> bool {
 fn sender_types<'a>(app: &'a App, action: &'a Action) -> impl Iterator<Item = &'a Name> {
     app.actions.iter().filter_map(move |sender| {
         let sends = sender.follow_ons.iter().any(|one| match one {
-            FollowOn::Message { record, action: target, .. } | FollowOn::Make { record, action: target, .. } => {
-                *record == action.record && *target == action.name
+            FollowOn::Message {
+                record, action: target, ..
             }
+            | FollowOn::Make {
+                record, action: target, ..
+            } => *record == action.record && *target == action.name,
             FollowOn::Intent { .. }
             | FollowOn::ToOtherApp(_)
             | FollowOn::ArmTimer { .. }
@@ -1818,7 +1842,12 @@ fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
         Problem::ClaimsReservedRoute(route.name.clone()),
     )?;
     must_declare(app.record(&route.record).is_some(), kind, &route.name, &route.record)?;
-    must_declare(app.action(&route.record, &route.action).is_some(), kind, &route.name, &route.action)?;
+    must_declare(
+        app.action(&route.record, &route.action).is_some(),
+        kind,
+        &route.name,
+        &route.action,
+    )?;
     refuse_if(
         !is_plain_path(&route.path),
         kind,

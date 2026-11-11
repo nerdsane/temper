@@ -1235,7 +1235,12 @@ fn caller_keys(input: &InputSchema) -> impl Iterator<Item = (&Name, &Type)> {
 }
 
 /// The search's reading of the app, worked out once.
-fn facts_of(app: &App, principal: &Principal, one_value: &BTreeSet<(Name, Name, Name)>, widened: bool) -> AppFacts<Pick> {
+fn facts_of(
+    app: &App,
+    principal: &Principal,
+    one_value: &BTreeSet<(Name, Name, Name)>,
+    widened: bool,
+) -> AppFacts<Pick> {
     let compared = if widened {
         Compared::widened(app)
     } else {
@@ -1571,7 +1576,13 @@ impl AppOnTheStep {
         if let Some(ran) = kept_under(&self.tries, &key) {
             return ran;
         }
-        let ran = self.run_step(state, (&declared.record, &declared.name), record, input, (cause, sent_by));
+        let ran = self.run_step(
+            state,
+            (&declared.record, &declared.name),
+            record,
+            input,
+            (cause, sent_by),
+        );
         keep_under(&self.tries, &key, ran.clone(), working_kept());
         ran
     }

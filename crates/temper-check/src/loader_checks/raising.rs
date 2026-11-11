@@ -34,8 +34,14 @@ use temper_ir::values::Name;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Power {
     /// A move, by its record type and its name (S-IR-05).
-    Move { record: Name, action: Name },
-    Read { record: Name, field: Name },
+    Move {
+        record: Name,
+        action: Name,
+    },
+    Read {
+        record: Name,
+        field: Name,
+    },
     ReadOfApp(AppPart),
 }
 

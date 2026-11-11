@@ -2653,7 +2653,8 @@ impl MoveMachine {
 
     /// The same of a move, whose record's actor has its id's name or the one the door gives it.
     fn move_is_for_me(&self, request: &MoveRequest, what: &str) -> Result<(), MachineError> {
-        let (Some(me), Some(declared)) = (&self.own_name, self.table.app().action(&request.set, &request.action)) else {
+        let (Some(me), Some(declared)) = (&self.own_name, self.table.app().action(&request.set, &request.action))
+        else {
             return Ok(());
         };
         if is_actor_of(me, self.table.app(), &declared.record, &request.record) {
@@ -3099,7 +3100,11 @@ impl MoveMachine {
         let retry_at = effect.retry_time(now_ms, declared, jitter);
         let (end, come_to, input) = match heard {
             AttemptHeard::Answered(body) => {
-                let applied = effect.paths.applied.as_ref().and_then(|path| app.action(&effect.set, path));
+                let applied = effect
+                    .paths
+                    .applied
+                    .as_ref()
+                    .and_then(|path| app.action(&effect.set, path));
                 match decode_answer(applied, &body) {
                     Some(input) => (AttemptEnd::Answered, Some(EffectOutcome::Answered), input),
                     None => (AttemptEnd::Failed, Some(EffectOutcome::Failed), Vec::new()),
@@ -3171,7 +3176,11 @@ impl MoveMachine {
         };
         if let Some(body) = done {
             let entries = alloc::vec![queried(true, None)];
-            let applied = effect.paths.applied.as_ref().and_then(|path| app.action(&effect.set, path));
+            let applied = effect
+                .paths
+                .applied
+                .as_ref()
+                .and_then(|path| app.action(&effect.set, path));
             return match decode_answer(applied, &body) {
                 Some(input) => {
                     self.finish_effect(position, log, &effect, entries, (EffectOutcome::Answered, input), txn)

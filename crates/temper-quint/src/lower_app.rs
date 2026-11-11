@@ -304,7 +304,10 @@ impl<'p, 'a> Reading<'p, 'a> {
             };
             for one in moves {
                 let wire = self.lowering.wire(index, one.name, one.span)?;
-                self.moves.entry(move_value(one.name)).or_default().push((index, wire.clone()));
+                self.moves
+                    .entry(move_value(one.name))
+                    .or_default()
+                    .push((index, wire.clone()));
                 self.quint_moves.entry(one.name).or_default().push((index, wire));
             }
         }

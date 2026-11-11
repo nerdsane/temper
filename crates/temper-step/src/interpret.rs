@@ -3794,5 +3794,9 @@ pub fn names_of_a_follow_on<'a>(sender: &'a Action, follow_on: &'a FollowOn) -> 
 /// The actions an outcome's paths go to: applied, failed, unknown, refused, each of the sender's record type.
 fn name_the_paths<'a>(record: &'a Name, paths: &'a OutcomePaths, named: &mut Vec<FollowOnName<'a>>) {
     let each = [&paths.applied, &paths.failed, &paths.unknown, &paths.refused];
-    named.extend(each.into_iter().flatten().map(|path| FollowOnName::Action(record, path)));
+    named.extend(
+        each.into_iter()
+            .flatten()
+            .map(|path| FollowOnName::Action(record, path)),
+    );
 }

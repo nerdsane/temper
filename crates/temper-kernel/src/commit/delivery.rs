@@ -544,7 +544,11 @@ impl MoveMachine {
         let position = log.next_position;
         if let Some(path) = path {
             let no_input = BTreeMap::new();
-            let request = message.move_of((message.of_type.clone(), path.clone()), message.record.clone(), &no_input);
+            let request = message.move_of(
+                (message.of_type.clone(), path.clone()),
+                message.record.clone(),
+                &no_input,
+            );
             // How a message ended came from no record's move, so this move has no sender.
             let carried = Carried {
                 key,
