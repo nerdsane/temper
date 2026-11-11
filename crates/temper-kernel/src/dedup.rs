@@ -262,9 +262,10 @@ pub fn minted_id(make_key: &CommitKey) -> Result<OpaqueId, InputError> {
 /// first move under one is refused, so a minted id names no record but its make's (decision 191 (p)).
 pub fn is_minted_form(id: &OpaqueId) -> bool {
     let digest_text = sha256(&[]).hex().len();
-    id.as_str().strip_prefix(MINTED_MARK).is_some_and(|hex| {
-        hex.len() == digest_text && hex.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-    })
+    let mut written = id.as_str().chars();
+    let marked = written.next() == Some(MINTED_MARK);
+    let rest: Vec<char> = written.collect();
+    marked && rest.len() == digest_text && rest.iter().all(|one| one.is_ascii_hexdigit() && !one.is_ascii_uppercase())
 }
 
 /// The key of the commit that journals how the message under this key ended: a fixed-size digest of that key, so one
