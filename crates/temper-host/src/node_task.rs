@@ -434,8 +434,8 @@ struct KeyNotRead;
 
 /// This call with the value of the key it asks for, if it asks for one (decision 173): its app's own key under that handle,
 /// at the version its tenant's log names, read from this node's vault (S-DOOR-03), for the door to attach only where the
-/// app's bundle binds that handle to the call's destination (S-DOOR-10). The app's deployed bundle is the permission: its
-/// declared destination and that binding. Only a key scoped to the app is read, never a user's. A call whose key the log
+/// app's bundle binds that handle to the call's destination (S-DOOR-10). The app's deployed bundle is the only permission:
+/// its declared destination and that binding (decision 191 (q)). Only a key scoped to the app is read, never a user's. A call whose key the log
 /// or the vault holds no value for, or none that opens, goes on with none, which the door refuses `no_key` with nothing
 /// sent; a call that asks for none goes as it is.
 async fn keyed(seam: &dyn NodeSeam, actor: &str, call: DoorCall) -> Result<DoorCall, KeyNotRead> {
