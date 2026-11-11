@@ -52,7 +52,7 @@ import re
 import subprocess
 import sys
 
-BASE = "065bd1af4fef309a0b70e2624d259c6cd9c45444"
+BASE = "40cbc331a11cd53460844e61c0e319c8bb45f86d"
 HERE = "checks/dst-guards"
 SIM = "crates/temper-sim/src"
 SCENARIO_CODE = ("scenarios", "crates/temper-scenarios/src")
