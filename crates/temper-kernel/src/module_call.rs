@@ -353,7 +353,8 @@ impl CallsSoFar {
             | Planned::CancelTimer { .. }
             | Planned::OutsideCall { .. }
             | Planned::Grant { .. }
-            | Planned::GiveUp { .. } => None,
+            | Planned::GiveUp { .. }
+            | Planned::Make { .. } => None,
         });
         for (asked, (module, input, paths)) in asked.iter().zip(calls) {
             self.waiting.push(WaitingCall {

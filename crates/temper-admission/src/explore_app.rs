@@ -301,6 +301,8 @@ pub struct QueuedRow {
     pub sender: OpaqueId,
     pub on_applied: Option<Name>,
     pub on_refused: Option<Name>,
+    /// A make if missing's path when its record is there already, which is its applied one (decision 146).
+    pub on_there: Option<Name>,
     /// Which of two armings it is, when a delivery leaves a copy of what it delivered.
     pub arming: bool,
 }
@@ -1700,7 +1702,14 @@ impl AppOnTheStep {
                         self.plan_rows(&mut next, moved, &row.action, &row.record, Delivered::Queued(row));
                         self.go_back(&mut next, lane, row, row.on_applied.as_ref());
                     }
-                    Some(Ran::Refused) => self.go_back(&mut next, lane, row, row.on_refused.as_ref()),
+                    Some(Ran::Refused) => {
+                        let path = if self.finds_its_record(state, row) {
+                            row.on_there.as_ref()
+                        } else {
+                            row.on_refused.as_ref()
+                        };
+                        self.go_back(&mut next, lane, row, path);
+                    }
                     Some(Ran::BrokeRule(_)) | None => {}
                 }
             }
@@ -1770,6 +1779,7 @@ impl AppOnTheStep {
                     sender: record.clone(),
                     on_applied: None,
                     on_refused: None,
+                    on_there: None,
                     arming: false,
                 };
                 let lane = Lane {
@@ -1803,6 +1813,38 @@ impl AppOnTheStep {
                     sender: record.clone(),
                     on_applied: paths.applied.clone(),
                     on_refused: paths.refused.clone(),
+                    on_there: None,
+                    arming: false,
+                };
+                push_queued(state, lane, row, delivered);
+            }
+            // A make is a message to the actor its type and id name, whoever sends it, as the kernel sends it.
+            Planned::Make {
+                action: target,
+                to,
+                input,
+                paths,
+                if_missing,
+            } => {
+                let to_id = if let Value::Id { id, .. } = to {
+                    id.clone()
+                } else {
+                    OpaqueId::new(format!("{to:?}"))
+                };
+                let receiver = self.record_of(target).unwrap_or(&actor.record);
+                let lane = Lane {
+                    from: actor.clone(),
+                    to: self.actor_of(receiver, &to_id),
+                };
+                let row = QueuedRow {
+                    action: target.clone(),
+                    record: to_id,
+                    input: input.clone(),
+                    cause: Cause::Message,
+                    sender: record.clone(),
+                    on_applied: paths.applied.clone(),
+                    on_refused: paths.refused.clone(),
+                    on_there: if *if_missing { paths.applied.clone() } else { None },
                     arming: false,
                 };
                 push_queued(state, lane, row, delivered);
@@ -1842,6 +1884,16 @@ impl AppOnTheStep {
         }
     }
 
+    /// Whether this row is a make if missing that finds the record it names there, which the step refuses as it refuses
+    /// any first move there, and which goes back by its applied path.
+    fn finds_its_record(&self, state: &AppState, row: &QueuedRow) -> bool {
+        row.on_there.is_some()
+            && self
+                .record_of(&row.action)
+                .and_then(|record| state.records.get(record))
+                .is_some_and(|rows| rows.get(&row.record).is_some())
+    }
+
     /// An outcome's own move, on the sender's record and behind whatever else the receiver sent it.
     fn go_back(&self, next: &mut AppState, lane: &Lane, row: &QueuedRow, path: Option<&Name>) {
         let Some(path) = path else {
@@ -1855,6 +1907,7 @@ impl AppOnTheStep {
             sender: row.record.clone(),
             on_applied: None,
             on_refused: None,
+            on_there: None,
             arming: false,
         };
         let lane = Lane {
@@ -2138,8 +2191,9 @@ impl ExploreStep for AppOnTheStep {
                     AppMove::Request { .. } => return None,
                     AppMove::Deliver { row, .. } => {
                         taken.refuse_action();
-                        // A send with no path for a refusal claims there will be none (S-WORK-12).
-                        if row.on_refused.is_none() {
+                        // A send with no path for a refusal claims there will be none (S-WORK-12). A make if missing
+                        // that finds its record there was not refused what it asked for.
+                        if row.on_refused.is_none() && !self.finds_its_record(state, row) {
                             taken.refuse_send();
                         }
                     }
@@ -2504,6 +2558,7 @@ fn put_queued(row: &QueuedRow, out: &mut Vec<u8>) {
     put_id(&row.sender, out);
     put_optional_name(row.on_applied.as_ref(), out);
     put_optional_name(row.on_refused.as_ref(), out);
+    put_optional_name(row.on_there.as_ref(), out);
     out.push(u8::from(row.arming));
 }
 
@@ -2582,6 +2637,7 @@ fn put_queued_renamed(met: &Met, row: &QueuedRow, renaming: &Renaming, out: &mut
     put_renamed_id(met, &row.sender, renaming, out);
     put_optional_name(row.on_applied.as_ref(), out);
     put_optional_name(row.on_refused.as_ref(), out);
+    put_optional_name(row.on_there.as_ref(), out);
     out.push(u8::from(row.arming));
 }
 
@@ -2996,6 +3052,7 @@ impl<'a> Reader<'a> {
             sender: self.id()?,
             on_applied: self.optional_name()?,
             on_refused: self.optional_name()?,
+            on_there: self.optional_name()?,
             arming: self.flag()?,
         })
     }

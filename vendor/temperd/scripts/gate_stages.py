@@ -6,7 +6,7 @@ Writes OUTDIR/<stage>.log and appends a line per stage to OUTDIR/stages.jsonl.
 """
 import json, os, subprocess, sys, time
 ROOT = os.getcwd()
-CR = "-p temperd-probe -p temperd-ownership -p temperd-storage -p temperd-simdisk -p temperd-timers -p temperd-execution -p temperd-dst -p temperd-s3 -p temperd-loopback -p temperd-runtime -p temperd-messaging"
+CR = "-p temperd-probe -p temperd-ownership -p temperd-storage -p temperd-simdisk -p temperd-timers -p temperd-execution -p temperd-dst -p temperd-s3 -p temperd-postgres -p temperd-loopback -p temperd-runtime -p temperd-messaging"
 ACTOR = "-p temperd -p temperd-testing -p temperd-macros"
 STAGES = [
  ("fmt", f"cargo fmt {CR} {ACTOR} -- --check"),

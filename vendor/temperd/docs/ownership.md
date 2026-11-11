@@ -8,9 +8,35 @@ scripts/check.sh
 
 | Crate | Contents |
 | --- | --- |
-| `crates/ownership` | The protocol. `Ownership::step(now, event) -> Vec<Effect>`. No I/O, clock reads or tasks. `Now::sample` reads time through the SDK. |
+| `crates/ownership` | The protocol. `Ownership::step(now, event) -> Vec<Effect>`. No I/O, clock reads or tasks. `Now::sample` reads time through the SDK. `store.rs` holds `Operation`, `Response` and `ObjectStore`, the trait every store implements. |
 | `crates/dst` | The simulation harness, the audit, the Quint driver and the observation journal. |
-| `crates/s3` | `Bucket`, which runs `Operation`s with the AWS SDK. |
+| `crates/s3` | `Bucket`, which runs `Operation`s with the AWS SDK. A deployment can use it or `PostgresStore`. |
+| `crates/postgres` | `PostgresStore`, which runs `Operation`s as SQL on one table. `docs/postgres.md` describes it. |
+
+## The store interface
+
+A node calls its store in two places: the runtime carries out each `Operation` an engine sends, and a start raises the boot counter. Both go through `ObjectStore`, defined beside `Operation` in `crates/ownership/src/store.rs`:
+
+```rust
+pub trait ObjectStore: fmt::Debug + Send + Sync {
+    fn execute<'a>(&'a self, op: &'a Operation) -> Answer<'a>; // a boxed future of `Response`
+}
+```
+
+It is called as `store.execute(&op).await`. A node holds its store as an `Arc<dyn ObjectStore>`. `Runtime::start`, `Runtime::start_with_messaging` and `temperd`'s `Builder::bucket` take any type that implements it, so a caller that passes a `Bucket` writes what it wrote before. An `Arc` of a store is a store too. What the trait asks of a store is what the layers above already assume of S3: each call is one indivisible step with nothing held open between calls, and any failure answers `Response::Failed`, an unknown outcome.
+
+The simulator doesn't use the trait. Its store, `MemoryBucket`, answers synchronously inside `Cluster`, and stays as it was.
+
+Results, measured on 5dfe059:
+
+- `crates/temperd/tests/memory_store.rs` runs a node on a map written in the test that implements `ObjectStore`, with no S3 client or server in the run. It gets its boot number, takes deposits, and a second start under the same number, on an empty folder, gets boot 2 from the same map and finds the balance there. It does not compile without the trait.
+- Every existing test and both example apps compile with no edit, because the signatures are generic.
+
+What the tests leave out:
+
+- The contract scripts in `crates/s3/tests/contract.rs` still compare `Bucket` with `MemoryBucket` directly. They don't run through `ObjectStore`.
+- The in-memory store in the test doesn't check checksums, so a refused upload isn't exercised on it.
+- `Bucket` and `PostgresStore` are the stores behind the trait that do real I/O. The test's map answers at once, so slow answers and the request limit are exercised only on S3 and Postgres.
 
 ## Determinism
 

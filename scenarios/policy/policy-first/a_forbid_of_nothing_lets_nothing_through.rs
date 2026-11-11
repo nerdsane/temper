@@ -15,7 +15,7 @@ use crate::Ending;
 use temper_ir::values::Value;
 use temper_kernel::commit::RefusedFor;
 use temper_kernel::outcome::{ReadOutcome, Reflects};
-use temper_kernel::refusal::{RefusedBy, WouldPass};
+use temper_kernel::refusal::{RefusedBy, WouldLetThrough};
 use temper_sim::{Failure, Schedule};
 
 /// Bob may read, so he can say whether anything came of it.
@@ -74,7 +74,7 @@ fn a_first_move_still_meets_it(run: &mut Script<Desk>, case: &str) -> Result<(),
     );
     let may_stop = matches!(
         refused.told.as_ref().map(|told| &told.would_pass),
-        Some(WouldPass::ForbidNoLongerHolding)
+        Some(WouldLetThrough::ForbidNoLongerHolding)
     );
     if refused.reason != RefusedFor::PolicyRefused || !named || !may_stop || position.is_some() {
         return run.fail(format!(

@@ -17,11 +17,11 @@ use temper_ir::kinds::policy::Who;
 use temper_ir::kinds::principal::CallerKind;
 use temper_kernel::commit::RefusedFor;
 use temper_kernel::outcome::{FailureCode, ReadOutcome, Reflects};
-use temper_kernel::refusal::{Asked, HowToAsk, Passes, RefusedBy, TypedRefusal, WouldPass};
+use temper_kernel::refusal::{Asked, HowToAsk, LetThrough, RefusedBy, TypedRefusal, WouldLetThrough};
 use temper_sim::{Failure, Schedule};
 
-fn on_its_condition() -> Passes {
-    Passes {
+fn on_its_condition() -> LetThrough {
+    LetThrough {
         who: Who::Caller(CallerKind::Person),
         on_condition: true,
     }
@@ -35,7 +35,7 @@ fn what_the_policy_says(asked: Asked, case: &str, on_condition: bool) -> TypedRe
     }
     TypedRefusal {
         refused_by: RefusedBy::NoStatement,
-        would_pass: WouldPass::Callers { who },
+        would_pass: WouldLetThrough::Callers { who },
         how_to_ask: HowToAsk::FileDecision {
             asked,
             record: id(case),
