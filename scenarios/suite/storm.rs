@@ -393,7 +393,11 @@ impl Run {
             ),
             (Install::App(_, app), Some(_), Some(person)) => {
                 let readable = APP_NAMES.get(app).copied().unwrap_or_default();
-                ("/apps".to_owned(), person, format!(r#"{{"readable_name":"{readable}"}}"#))
+                (
+                    "/apps".to_owned(),
+                    person,
+                    format!(r#"{{"readable_name":"{readable}"}}"#),
+                )
             }
             (Install::Deploy(tenant, app), Some(made), Some(person)) => {
                 let Some(place) = self.place_of(tenant, app)? else {
@@ -457,7 +461,9 @@ impl Run {
                     return Ok(());
                 };
                 let at = self.places.iter().position(|one| {
-                    one.counter.or(one.relay).is_some_and(|known| known.tenant == place.tenant)
+                    one.counter
+                        .or(one.relay)
+                        .is_some_and(|known| known.tenant == place.tenant)
                 });
                 let at = at.unwrap_or_else(|| {
                     self.places.push(Tenant {
@@ -515,9 +521,7 @@ impl Run {
             .get(self.draw.choose(self.swarm.nodes.len().max(1)))
             .copied()
             .map_or(To::Any, To::Prefer);
-        let Self {
-            sim, judge, front, ..
-        } = self;
+        let Self { sim, judge, front, .. } = self;
         let heard = client::tries(
             sim,
             judge,
@@ -607,9 +611,12 @@ impl Run {
     #[must_use]
     pub fn open(&self) -> Vec<Heard> {
         let by_a_shell = &self.judge.by_a_shell;
-        let open = self.judge.heard.iter().enumerate().filter(|(at, heard)| {
-            heard.is == Asks::UnderItsKey && !heard.answered() && !by_a_shell.contains(at)
-        });
+        let open = self
+            .judge
+            .heard
+            .iter()
+            .enumerate()
+            .filter(|(at, heard)| heard.is == Asks::UnderItsKey && !heard.answered() && !by_a_shell.contains(at));
         open.map(|(_, heard)| heard.clone()).collect()
     }
 
