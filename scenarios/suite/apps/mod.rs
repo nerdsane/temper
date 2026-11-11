@@ -1,26 +1,26 @@
-//! The apps a storm loads, each through production's one loader as an author's file is: the suite's own fixtures, the
-//! counter checks/admission-binary runs through admission (a keyed write on one record, `bump`, among its moves) and a
-//! relay (relay.qnt: a message to the record its input names). Each tenant of a storm holds one of each, under its own
-//! app's scope, as a node is started with an app's bundles.
-use temper_check::loader::{BundleFile, generate_marked_part, load};
-use temper_check::loader_checks::Ceilings;
+//! The apps a storm loads, each through production's one loader as an author's file is: the suite's own fixtures, a
+//! counter (counter.qnt: a keyed write on one record, `bump`, among its moves) and a relay (relay.qnt: a message to the
+//! record its input names). Neither holds a rule, which the install's gate, naming no solver, would stop at. Each of a
+//! storm's tenants installs one of each through the front.
 use std::sync::OnceLock;
 use temper_check::gate::bundle_hash;
+use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader_checks::Ceilings;
 use temper_ir::encoding::value_to_ir_bytes;
-use temper_ir::limits::{DepthLeft, RECURSION};
-use temper_kernel::scope::{AppScope, ScopeHandle};
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
+use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::control::CONTROL_ACTOR;
+use temper_kernel::scope::{AppScope, ScopeHandle};
 use temper_kernel::served::HeldBundle;
 use temper_sim::Request;
 
 /// The counter's text, as its author's file has it, its marked part left for the generator.
-const COUNTER: &str = include_str!("../../../checks/admission-binary/app.qnt");
+const COUNTER: &str = include_str!("counter.qnt");
 /// The relay's text.
 const RELAY: &str = include_str!("relay.qnt");
 
@@ -83,7 +83,9 @@ pub fn stored(_at: &str, _app: &ScopeHandle<AppScope>, bundle: &str) -> Option<V
             })
             .collect()
     });
-    held.iter().find(|(hash, _)| hash == bundle).map(|(_, bytes)| bytes.clone())
+    held.iter()
+        .find(|(hash, _)| hash == bundle)
+        .map(|(_, bytes)| bytes.clone())
 }
 
 /// An app's place: the tenant and the app it is, as a node's runtime names scope its actors.
