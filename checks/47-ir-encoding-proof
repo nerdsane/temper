@@ -1436,14 +1436,15 @@ pub mod encoding_theorems {
 
     proof fn pins_of_TimerWhen()
         ensures
-            forall|one: TimerWhen| #[trigger] one.encoded() == match one { TimerWhen::Wait { after } => seq![0u8] + (after.encoded()), TimerWhen::Cron { schedule, zone } => seq![1u8] + (schedule.encoded() + zone.encoded()) },
-            forall|one: TimerWhen, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { TimerWhen::Wait { after } => levels > 0 && after.is_value((levels - 1) as nat), TimerWhen::Cron { schedule, zone } => levels > 1 && schedule.is_value((levels - 2) as nat) && zone.is_value((levels - 2) as nat) }),
-            forall|one: TimerWhen, other: TimerWhen| #[trigger] one.same_as(&other) == match (one, other) { (TimerWhen::Wait { after }, TimerWhen::Wait { after: after_b }) => after.same_as(&after_b), (TimerWhen::Cron { schedule, zone }, TimerWhen::Cron { schedule: schedule_b, zone: zone_b }) => schedule.same_as(&schedule_b) && zone.same_as(&zone_b), _ => false },
+            forall|one: TimerWhen| #[trigger] one.encoded() == match one { TimerWhen::Wait { after } => seq![0u8] + (after.encoded()), TimerWhen::Cron { schedule, zone } => seq![1u8] + (schedule.encoded() + zone.encoded()), TimerWhen::WhileIn { status, after } => seq![2u8] + (status.encoded() + after.encoded()) },
+            forall|one: TimerWhen, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { TimerWhen::Wait { after } => levels > 0 && after.is_value((levels - 1) as nat), TimerWhen::Cron { schedule, zone } => levels > 1 && schedule.is_value((levels - 2) as nat) && zone.is_value((levels - 2) as nat), TimerWhen::WhileIn { status, after } => levels > 1 && status.is_value((levels - 2) as nat) && after.is_value((levels - 2) as nat) }),
+            forall|one: TimerWhen, other: TimerWhen| #[trigger] one.same_as(&other) == match (one, other) { (TimerWhen::Wait { after }, TimerWhen::Wait { after: after_b }) => after.same_as(&after_b), (TimerWhen::Cron { schedule, zone }, TimerWhen::Cron { schedule: schedule_b, zone: zone_b }) => schedule.same_as(&schedule_b) && zone.same_as(&zone_b), (TimerWhen::WhileIn { status, after }, TimerWhen::WhileIn { status: status_b, after: after_b }) => status.same_as(&status_b) && after.same_as(&after_b), _ => false },
     {
-        assert forall|one: TimerWhen| #[trigger] one.encoded() == match one { TimerWhen::Wait { after } => seq![0u8] + (after.encoded()), TimerWhen::Cron { schedule, zone } => seq![1u8] + (schedule.encoded() + zone.encoded()) } by {
+        assert forall|one: TimerWhen| #[trigger] one.encoded() == match one { TimerWhen::Wait { after } => seq![0u8] + (after.encoded()), TimerWhen::Cron { schedule, zone } => seq![1u8] + (schedule.encoded() + zone.encoded()), TimerWhen::WhileIn { status, after } => seq![2u8] + (status.encoded() + after.encoded()) } by {
             match one {
                 TimerWhen::Wait { after } => { lemma_fields1(after); }
                 TimerWhen::Cron { schedule, zone } => { lemma_fields2(schedule, zone); }
+                TimerWhen::WhileIn { status, after } => { lemma_fields2(status, after); }
             }
         }
     }
