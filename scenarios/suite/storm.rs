@@ -14,13 +14,13 @@ use temper_sim::{Failure, Options, Request, Scenario, Schedule, Sim, Step, World
 use super::apps::{self, Place};
 use super::caller::{Claims, Issuer};
 use super::front::{self, Front};
-use temper_ir::kinds::principal::Principal;
-use temper_ir::values::{OpaqueId, Value};
-use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformRequest, field};
 use super::invariant::{self, Heard, Invariant, Observed};
 use crate::Ending;
 use crate::client::{self, Ask, Asked, Asks, To, Way};
 use temper_ir::kinds::principal::CallerKind;
+use temper_ir::kinds::principal::Principal;
+use temper_ir::values::{OpaqueId, Value};
+use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformRequest, field};
 
 /// How many nodes a seed's cluster has, each as likely: a storm draw.
 const NODES: [u64; 3] = [3, 4, 5];
@@ -220,7 +220,8 @@ impl Run {
             written: vec![],
             swarm,
         };
-        run.found().map_err(|failure| Ending::failed(failure.trace, failure.message))?;
+        run.found()
+            .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
         Ok(run)
     }
 
@@ -239,7 +240,10 @@ impl Run {
             key: self.asked,
             action: PlatformAction::RecordPlatformIssuer,
             input: vec![
-                (field::ISSUER.to_owned(), Value::Text(self.platform.name.as_str().into())),
+                (
+                    field::ISSUER.to_owned(),
+                    Value::Text(self.platform.name.as_str().into()),
+                ),
                 (field::KEYS.to_owned(), self.platform.keys_value()),
             ],
             principal: Principal::verified(CallerKind::Platform, OpaqueId::new("platform".to_owned()), None),
