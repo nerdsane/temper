@@ -152,18 +152,18 @@ impl Types {
 
     /// The read of one part of the app, as an action of its own.
     pub fn read_of_part(&self, part: AppPart) -> cedar::EntityUID {
-        uid(&self.read_part, part_id(part))
+        uid(&self.read_part, part.name().as_str())
     }
 
     /// One part of the app, as what a read of it is about.
     pub fn part(&self, part: AppPart) -> cedar::EntityUID {
-        uid(&self.part, part_id(part))
+        uid(&self.part, part.name().as_str())
     }
 
     /// One change to the app, as an action of its own. Its type is its own, so no app's action, read or part has its
     /// id, whatever the app names them.
     pub fn change_of_app(&self, change: AppChange) -> cedar::EntityUID {
-        uid(&self.change_of_app, change_id(change))
+        uid(&self.change_of_app, change.name().as_str())
     }
 
     /// The app itself, as what a change of it is about.
@@ -182,34 +182,6 @@ impl Types {
 
     pub fn role(&self, role: &Name) -> cedar::EntityUID {
         uid(&self.role, role.as_str())
-    }
-}
-
-const fn part_id(part: AppPart) -> &'static str {
-    match part {
-        AppPart::Grants => "grants",
-        AppPart::EventStream => "event_stream",
-        AppPart::PendingWork => "pending_work",
-        AppPart::VaultKeys => "vault_keys",
-        AppPart::Status => "status",
-        AppPart::Commits => "commits",
-    }
-}
-
-const fn change_id(change: AppChange) -> &'static str {
-    match change {
-        AppChange::Propose => "propose",
-        AppChange::Deploy => "deploy",
-        AppChange::GiveGrant => "give_grant",
-        AppChange::TakeGrant => "take_grant",
-        AppChange::ReadProposals => "read_proposals",
-        AppChange::SetApprover => "set_approver",
-        AppChange::SetEnvelope => "set_envelope",
-        AppChange::SetStandingPolicy => "set_standing_policy",
-        AppChange::Hold => "hold",
-        AppChange::Rename => "rename",
-        AppChange::Delete => "delete",
-        AppChange::WriteVaultKey => "write_vault_key",
     }
 }
 

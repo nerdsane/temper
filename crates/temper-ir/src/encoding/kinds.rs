@@ -3390,6 +3390,22 @@ impl Canonical for Grantable {
     }
 }
 
+/// Every enum whose one form is one tag byte has it through the one encoder (`encode_tag`, `decode_tag`).
+impl<T: FromTag> Canonical for T {
+    //@ open spec fn encoded(&self) -> Seq<u8> { seq![self.tag_of()] }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
+
+    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
+        encode_tag(*self, out);
+        Ok(())
+    }
+
+    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        decode_tag(input, at, T::READING)
+    }
+}
+
 impl Tag for Context {
     //@ open spec fn tag_of(self) -> u8 { match self { Context::Now => 0u8, Context::Principal => 1u8, Context::ActingFor => 2u8 } }
 
@@ -3403,25 +3419,12 @@ impl Tag for Context {
 }
 
 impl FromTag for Context {
+    const READING: &'static str = "a context";
+
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [Self::Now, Self::Principal, Self::ActingFor];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
-    }
-}
-
-impl Canonical for Context {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![self.tag_of()] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        encode_tag(*self, out);
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_tag(input, at, "a context")
     }
 }
 
@@ -3442,6 +3445,8 @@ impl Tag for CalendarPart {
 }
 
 impl FromTag for CalendarPart {
+    const READING: &'static str = "a calendar part";
+
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [
             Self::Year,
@@ -3454,21 +3459,6 @@ impl FromTag for CalendarPart {
         ];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
-    }
-}
-
-impl Canonical for CalendarPart {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![self.tag_of()] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        encode_tag(*self, out);
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_tag(input, at, "a calendar part")
     }
 }
 
@@ -3488,6 +3478,8 @@ impl Tag for AppPart {
 }
 
 impl FromTag for AppPart {
+    const READING: &'static str = "a part of what the kernel keeps for an app";
+
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [
             Self::Grants,
@@ -3499,21 +3491,6 @@ impl FromTag for AppPart {
         ];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
-    }
-}
-
-impl Canonical for AppPart {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![self.tag_of()] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        encode_tag(*self, out);
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_tag(input, at, "a part of what the kernel keeps for an app")
     }
 }
 
@@ -3539,6 +3516,8 @@ impl Tag for AppChange {
 }
 
 impl FromTag for AppChange {
+    const READING: &'static str = "a change to an app";
+
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [
             Self::Propose,
@@ -3556,21 +3535,6 @@ impl FromTag for AppChange {
         ];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
-    }
-}
-
-impl Canonical for AppChange {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![self.tag_of()] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        encode_tag(*self, out);
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_tag(input, at, "a change to an app")
     }
 }
 
@@ -3592,6 +3556,8 @@ impl Tag for UnaryOp {
 }
 
 impl FromTag for UnaryOp {
+    const READING: &'static str = "a unary operator";
+
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [
             Self::Not,
@@ -3605,21 +3571,6 @@ impl FromTag for UnaryOp {
         ];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
-    }
-}
-
-impl Canonical for UnaryOp {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![self.tag_of()] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        encode_tag(*self, out);
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_tag(input, at, "a unary operator")
     }
 }
 
@@ -3658,6 +3609,8 @@ impl Tag for BinaryOp {
 }
 
 impl FromTag for BinaryOp {
+    const READING: &'static str = "a binary operator";
+
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [
             Self::Implies,
@@ -3691,21 +3644,6 @@ impl FromTag for BinaryOp {
     }
 }
 
-impl Canonical for BinaryOp {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![self.tag_of()] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        encode_tag(*self, out);
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_tag(input, at, "a binary operator")
-    }
-}
-
 impl Tag for ManyOp {
     //@ open spec fn tag_of(self) -> u8 { match self { ManyOp::And => 0u8, ManyOp::Or => 1u8, ManyOp::MakeSet => 2u8, ManyOp::MakeList => 3u8 } }
 
@@ -3720,25 +3658,12 @@ impl Tag for ManyOp {
 }
 
 impl FromTag for ManyOp {
+    const READING: &'static str = "an operator";
+
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [Self::And, Self::Or, Self::MakeSet, Self::MakeList];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
-    }
-}
-
-impl Canonical for ManyOp {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![self.tag_of()] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        encode_tag(*self, out);
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_tag(input, at, "an operator")
     }
 }
 
@@ -3756,25 +3681,12 @@ impl Tag for BindOp {
 }
 
 impl FromTag for BindOp {
+    const READING: &'static str = "a binder";
+
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [Self::ForAll, Self::Exists, Self::Filter, Self::Transform];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
-    }
-}
-
-impl Canonical for BindOp {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![self.tag_of()] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        encode_tag(*self, out);
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_tag(input, at, "a binder")
     }
 }
 
@@ -3790,25 +3702,12 @@ impl Tag for Stamp {
 }
 
 impl FromTag for Stamp {
+    const READING: &'static str = "a stamp";
+
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [Self::Created, Self::Updated];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
-    }
-}
-
-impl Canonical for Stamp {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![self.tag_of()] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        encode_tag(*self, out);
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_tag(input, at, "a stamp")
     }
 }
 
@@ -3827,6 +3726,8 @@ impl Tag for CallerKind {
 }
 
 impl FromTag for CallerKind {
+    const READING: &'static str = "a caller kind";
+
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [
             Self::Person,
@@ -3837,21 +3738,6 @@ impl FromTag for CallerKind {
         ];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
-    }
-}
-
-impl Canonical for CallerKind {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![self.tag_of()] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        encode_tag(*self, out);
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_tag(input, at, "a caller kind")
     }
 }
 
@@ -3871,6 +3757,8 @@ impl Tag for Cause {
 }
 
 impl FromTag for Cause {
+    const READING: &'static str = "a cause";
+
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [
             Self::Request,
@@ -3882,21 +3770,6 @@ impl FromTag for Cause {
         ];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
-    }
-}
-
-impl Canonical for Cause {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![self.tag_of()] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        encode_tag(*self, out);
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_tag(input, at, "a cause")
     }
 }
 
@@ -3912,25 +3785,12 @@ impl Tag for Decision {
 }
 
 impl FromTag for Decision {
+    const READING: &'static str = "a decision";
+
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [Self::Permit, Self::Forbid];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
-    }
-}
-
-impl Canonical for Decision {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![self.tag_of()] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        encode_tag(*self, out);
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_tag(input, at, "a decision")
     }
 }
 
@@ -3946,25 +3806,12 @@ impl Tag for Scheme {
 }
 
 impl FromTag for Scheme {
+    const READING: &'static str = "a scheme";
+
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [Self::Http, Self::Https];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
-    }
-}
-
-impl Canonical for Scheme {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![self.tag_of()] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        encode_tag(*self, out);
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_tag(input, at, "a scheme")
     }
 }
 
@@ -3979,25 +3826,12 @@ impl Tag for VerifierKind {
 }
 
 impl FromTag for VerifierKind {
+    const READING: &'static str = "a verifier";
+
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [Self::RequestSignature];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
-    }
-}
-
-impl Canonical for VerifierKind {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![self.tag_of()] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        encode_tag(*self, out);
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_tag(input, at, "a verifier")
     }
 }
 
@@ -4013,6 +3847,8 @@ impl Tag for StreamDecoder {
 }
 
 impl FromTag for StreamDecoder {
+    const READING: &'static str = "a stream decoder";
+
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [
             Self::TextDeltasInServerSentEvents,
@@ -4020,21 +3856,6 @@ impl FromTag for StreamDecoder {
         ];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
-    }
-}
-
-impl Canonical for StreamDecoder {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![self.tag_of()] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        encode_tag(*self, out);
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        decode_tag(input, at, "a stream decoder")
     }
 }
 

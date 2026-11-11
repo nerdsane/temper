@@ -722,6 +722,14 @@ pub mod encoding_theorems {
     {
     }
 
+    proof fn pins_of_T<T: FromTag>()
+        ensures
+            forall|one: T| #[trigger] one.encoded() == seq![one.tag_of()],
+            forall|one: T, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: T, other: T| #[trigger] one.same_as(&other) == (one == other),
+    {
+    }
+
     proof fn pins_of_Option<T: Canonical>()
         ensures
             forall|one: Option<T>| #[trigger] one.encoded() == match one { None => seq![0u8], Some(item) => seq![1u8] + item.encoded() },

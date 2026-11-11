@@ -31,10 +31,23 @@ const CLOSED: [(&str, &[&str]); 6] = [
     ("Who", &["Caller", "AgentOfKind", "Group", "Role", "ImportedApp", "Owners"]),
     ("What", &["Moves", "Reads", "ReadsOfApp", "ChangesOfApp"]),
     ("ReadFields", &["All", "Only"]),
-    ("AppPart", &["Grants", "EventStream", "PendingWork", "VaultKeys"]),
+    ("AppPart", &["Grants", "EventStream", "PendingWork", "VaultKeys", "Status", "Commits"]),
     (
         "AppChange",
-        &["Propose", "Deploy", "GiveGrant", "TakeGrant", "ReadProposals", "Rename", "Delete", "WriteVaultKey"],
+        &[
+            "Propose",
+            "Deploy",
+            "GiveGrant",
+            "TakeGrant",
+            "ReadProposals",
+            "SetApprover",
+            "SetEnvelope",
+            "SetStandingPolicy",
+            "Hold",
+            "Rename",
+            "Delete",
+            "WriteVaultKey",
+        ],
     ),
 ];
 

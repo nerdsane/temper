@@ -209,7 +209,7 @@ pub(crate) fn read_byte(input: &[u8], at: usize) -> Result<(u8, usize), InputErr
 }
 
 /// An enum whose one form is one byte, the byte this says each variant writes as. [`FromTag`] reads it back, and
-/// [`encode_tag`] and [`decode_tag`] are the one encoder every such enum's form goes through.
+/// [`encode_tag`] and [`decode_tag`] are the one encoder every such enum's form goes through, as its one `Canonical`.
 pub trait Tag: Sized + Copy {
     //@ /// The byte this variant writes as.
     //@ spec fn tag_of(self) -> u8;
@@ -222,6 +222,9 @@ pub trait Tag: Sized + Copy {
 
 /// An enum read back from the byte [`Tag`] says each variant writes as.
 pub trait FromTag: Tag {
+    /// What a byte no variant writes as is refused as a malformed reading of.
+    const READING: &'static str;
+
     /// The variant this byte names, if one does.
     fn of_tag(tag: u8) -> Option<Self>
 //@ ensures
