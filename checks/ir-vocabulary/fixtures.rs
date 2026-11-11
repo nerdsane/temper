@@ -5323,22 +5323,22 @@ fn json_table(broken: &mut Vec<String>) {
             other => unreachable!("{other:?} is a number here"),
         };
         match field_to_json(&marked, &order, &number, &value) {
-            Ok(said) if said == text(&digits) => {}
+            Ok(Some(said)) if said == text(&digits) => {}
             other => broken.push(format!("{value:?} that keeps a text form must be {digits:?}, and is {other:?}")),
         }
         match field_from_json(&marked, &order, &number, &text(&digits)) {
             Ok(said) if said == value => {}
             other => broken.push(format!("{digits:?} must read as {value:?}, and gives {other:?}")),
         }
-        if let Ok(Json::Text(_)) = field_to_json(&plain, &order, &number, &value) {
+        if let Ok(Some(Json::Text(_))) = field_to_json(&plain, &order, &number, &value) {
             broken.push(format!("{value:?} with no mark must have the table's form, and has text"));
         }
-        if let Ok(form) = field_to_json(&marked, &order, &number, &value)
+        if let Ok(Some(form)) = field_to_json(&marked, &order, &number, &value)
             && field_from_json(&plain, &order, &number, &form).is_ok()
         {
             broken.push(format!("{form:?} read as {ty:?} with no mark, and it holds a number's digits"));
         }
-        if let Ok(form) = field_to_json(&plain, &order, &number, &value)
+        if let Ok(Some(form)) = field_to_json(&plain, &order, &number, &value)
             && field_from_json(&marked, &order, &number, &form).is_ok()
         {
             broken.push(format!("{form:?} read as a field that keeps a text form, and it is a number"));

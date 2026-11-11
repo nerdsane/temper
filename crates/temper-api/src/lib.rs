@@ -40,7 +40,7 @@ use std::collections::BTreeMap;
 
 use temper_ir::encoding::write_u64;
 use temper_ir::hash::{bundle_hash, sha256};
-use temper_ir::json::{Json, field_to_json, from_json, to_json};
+use temper_ir::json::{Json, fields_to_json, from_json, to_json};
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Principal};
@@ -1045,21 +1045,11 @@ fn control_key(key: &str, what: &str, attempt: u64) -> String {
     sha256(&framed).hex()
 }
 
-/// A record's fields as an answer writes them, or `None` if a value goes deeper than a value may: by the table, but a
-/// field that the IR serving it says keeps a text form by that field's rule, so what a read gives a move takes as it is
-/// (S-IR-06). With no IR held, by the table alone. The record spends one level of the limit, as its value would.
+/// A record's fields as an answer writes them, or `None` if a value goes deeper than a value may: by the IR serving it,
+/// an optional field as what it holds or left out and a field that keeps a text form by that field's rule, so what a read
+/// gives a move takes as it is (S-IR-06, `temper_ir::json::fields_to_json`). With no IR held, by the table alone.
 fn fields_form(app: Option<&App>, record: &Name, fields: &BTreeMap<Name, Value>) -> Option<String> {
-    let declared = app.and_then(|app| Some((app, app.record(record)?)));
-    let mut made = Vec::new();
-    for (name, value) in fields {
-        let field = declared.and_then(|(app, held)| Some((app, held.fields.iter().find(|field| &field.name == name)?)));
-        let form = match field {
-            Some((app, field)) => field_to_json(app, record, field, value),
-            None => to_json(value, DepthLeft::of(RECURSION)),
-        };
-        made.push((name.as_str().to_owned(), form.ok()?));
-    }
-    written(&Json::Object(made), DepthLeft::of(RECURSION))
+    written(&fields_to_json(app, record, fields).ok()?, DepthLeft::of(RECURSION))
 }
 
 /// A page of history as its answer says it, or `None` if a value goes deeper than a value may. Each value is written

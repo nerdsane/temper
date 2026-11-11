@@ -159,6 +159,102 @@ pub fn to_json(value: &Value, depth: DepthLeft) -> Result<Json, LimitReached> {
     })
 }
 
+/// A value's JSON form, given its type: the table's, which its type reads back (S-IR-06). What is not of its type, which
+/// no checked value is, is written by the table alone.
+pub fn to_json_as(value: &Value, ty: &Type, depth: DepthLeft) -> Result<Json, LimitReached> {
+    let below = depth.deeper()?;
+    Ok(match ty {
+        Type::Record(types) => {
+            let Value::Record(fields) = value else {
+                return to_json(value, below.child());
+            };
+            let mut made = Vec::new();
+            for (name, held) in fields {
+                let Some(field_type) = types.get(name) else {
+                    return to_json(value, below.child());
+                };
+                made.push((name.as_str().to_string(), to_json_as(held, field_type, below.child())?));
+            }
+            Json::Object(made)
+        }
+        Type::List(item) | Type::Set(item) => {
+            let items: Vec<&Value> = match value {
+                Value::List(items) => items.iter().collect(),
+                Value::Set(items) => items.iter().collect(),
+                Value::Bool(_)
+                | Value::Int(_)
+                | Value::Text(_)
+                | Value::Time(_)
+                | Value::Milliseconds(_)
+                | Value::Blob(_)
+                | Value::Record(_)
+                | Value::Map(_)
+                | Value::Sum { .. }
+                | Value::Id { .. }
+                | Value::ForeignId { .. }
+                | Value::User(_)
+                | Value::Principal(_) => return to_json(value, below.child()),
+            };
+            let mut made = Vec::new();
+            for one in items {
+                made.push(to_json_as(one, item, below.child())?);
+            }
+            Json::Array(made)
+        }
+        Type::Map(key_type, value_type) => {
+            let Value::Map(entries) = value else {
+                return to_json(value, below.child());
+            };
+            let mut made = Vec::new();
+            for (key, held) in entries {
+                let pair = vec![
+                    to_json_as(key, key_type, below.child())?,
+                    to_json_as(held, value_type, below.child())?,
+                ];
+                made.push(Json::Array(pair));
+            }
+            Json::Array(made)
+        }
+        Type::Sum(variants) => match value {
+            Value::Sum {
+                variant,
+                payload: Some(held),
+            } => match variants.get(variant) {
+                Some(Some(payload_type)) => Json::Object(vec![(
+                    variant.as_str().to_string(),
+                    to_json_as(held, payload_type, below.child())?,
+                )]),
+                Some(None) | None => to_json(value, below.child())?,
+            },
+            Value::Bool(_)
+            | Value::Int(_)
+            | Value::Text(_)
+            | Value::Time(_)
+            | Value::Milliseconds(_)
+            | Value::Blob(_)
+            | Value::Record(_)
+            | Value::List(_)
+            | Value::Set(_)
+            | Value::Map(_)
+            | Value::Sum { .. }
+            | Value::Id { .. }
+            | Value::ForeignId { .. }
+            | Value::User(_)
+            | Value::Principal(_) => to_json(value, below.child())?,
+        },
+        Type::Bool
+        | Type::Int
+        | Type::Text
+        | Type::Time
+        | Type::Milliseconds
+        | Type::Blob
+        | Type::Id(_)
+        | Type::ForeignId(_)
+        | Type::User
+        | Type::Principal => to_json(value, below.child())?,
+    })
+}
+
 fn items_of(json: &Json) -> Result<&[Json], JsonRefusal> {
     match json {
         Json::Array(items) => Ok(items),
@@ -305,6 +401,11 @@ pub fn from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value
     })
 }
 
+/// The value a key's JSON form is, given the key's type (S-IR-06), by the table.
+pub fn key_from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value, JsonRefusal> {
+    from_json(json, expected, depth)
+}
+
 /// The `Some` of the library's optional type and what it holds, unless that is optional too, whose forms only the table's
 /// can tell apart.
 fn some_of_an_option(ty: &Type) -> Option<(&Name, &Type)> {
@@ -382,12 +483,32 @@ pub fn key_as_its_type(app: &App, action: &Action, key: &InputKey, value: Value)
     read.unwrap_or(value)
 }
 
-/// A field's JSON form: the table's, or for a field that keeps a text form, its number's digits.
-pub fn field_to_json(app: &App, record: &Name, field: &Field, value: &Value) -> Result<Json, LimitReached> {
+/// A record's fields as an answer writes them (S-IR-06, S-READ-03): each by [`field_to_json`], so a read gives each field
+/// the form a move takes. A field the IR serving it does not declare, or any field when no IR is held, is written by the
+/// table alone.
+pub fn fields_to_json(app: Option<&App>, record: &Name, fields: &BTreeMap<Name, Value>) -> Result<Json, LimitReached> {
+    let declared = app.and_then(|app| Some((app, app.record(record)?)));
+    let mut made = Vec::new();
+    for (name, value) in fields {
+        let field = declared.and_then(|(app, held)| Some((app, held.fields.iter().find(|field| &field.name == name)?)));
+        let form = match field {
+            Some((app, field)) => field_to_json(app, record, field, value)?,
+            None => Some(to_json(value, DepthLeft::of(RECURSION))?),
+        };
+        if let Some(form) = form {
+            made.push((name.as_str().to_string(), form));
+        }
+    }
+    Ok(Json::Object(made))
+}
+
+/// A field's JSON form where a key holds it, or `None` for no key: the table's, or for a field that keeps a text form,
+/// its number's digits.
+pub fn field_to_json(app: &App, record: &Name, field: &Field, value: &Value) -> Result<Option<Json>, LimitReached> {
     if app.keeps_text_form(record, &field.name) {
         match value {
             Value::Int(number) | Value::Milliseconds(number) | Value::Time(Time(number)) => {
-                return Ok(Json::Text(number.to_decimal()));
+                return Ok(Some(Json::Text(number.to_decimal())));
             }
             Value::Bool(_)
             | Value::Text(_)
@@ -403,7 +524,7 @@ pub fn field_to_json(app: &App, record: &Name, field: &Field, value: &Value) -> 
             | Value::Principal(_) => {}
         }
     }
-    to_json(value, DepthLeft::of(RECURSION))
+    to_json_as(value, &field.ty, DepthLeft::of(RECURSION)).map(Some)
 }
 
 /// The value of a field a JSON form is, by [`field_to_json`]'s rule, or why it is none.
