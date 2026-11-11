@@ -604,9 +604,61 @@ impl<R: Rule> Script<'_, R> {
         Err(self.failed(format!("{request:?} was asked {SENDS} times and never answered")))
     }
 
-    /// The deploy, through the app's control actor as far as its answer, and every node starts again. The verdict is
-    /// what admission's tools wrote of it, made beforehand and read as a store holds it.
+    /// The deploy, through the app's control actor as far as its commit, and every node starts again. Its answer waits on a
+    /// barrier across nodes, which this cluster of three doesn't have yet (`docs/NOT-WIRED.md`). The verdict is what
+    /// admission's tools wrote of it, made beforehand and read as a store holds it.
     pub fn deploy(&mut self) -> Result<(), Failure> {
+        let person = Principal::verified(
+            CallerKind::Person,
+            OpaqueId::new("the-deployer".to_owned()),
+            Some(OpaqueId::new("the-deployer".to_owned())),
+        );
+        let versions = THIS_RELEASE;
+        let propose = ControlRequest::Propose {
+            bundle: BUNDLE_AFTER.to_owned(),
+            parent: BUNDLE_BEFORE.to_owned(),
+            principal: person.clone(),
+            key: "propose-the-version-after".to_owned(),
+        };
+        let ControlReply::Proposed { position: proposal } = self.of_control(&propose)? else {
+            return Err(self.failed("a proposal of the version after was not journaled".to_owned()));
+        };
+        let bundle = BUNDLE_AFTER;
+        let verdict = format!(
+            "temper-verdict\nbundle {bundle}\nkernel {}\nverifier {}\nproof-checker {}\nreviewer {}\nbudget {}\n\
+         tool z3 4.13.0 0000000000000000000000000000000000000000000000000000000000000000\ntrusted-base rustc\nnot-yet-proven the-step\nend\n",
+            versions.kernel, versions.verifier, versions.proof_checker, versions.reviewer, versions.calibration
+        );
+        let end = ControlRequest::EndAdmission { proposal, verdict };
+        if !matches!(
+            self.of_control(&end)?,
+            ControlReply::Admission {
+                outcome: AdmissionOutcome::Admitted
+            }
+        ) {
+            return Err(
+                self.failed("a verdict that admits the version after did not end its admission Admitted".to_owned())
+            );
+        }
+        let deploy = ControlRequest::Deploy {
+            proposal,
+            principal: person,
+            key: "deploy-the-version-after".to_owned(),
+        };
+        let ControlReply::Committed { .. } = self.of_control(&deploy)? else {
+            return Err(self.failed("a deploy of an admitted version did not commit".to_owned()));
+        };
+        for node in self.nodes_up() {
+            self.sim.apply(Step::Crash(node), self.checks)?;
+        }
+        self.sim.quiet(self.checks)
+    }
+
+    /// The deploy as [`Self::deploy`] makes it, but waited for as far as its answer before every node starts again, as
+    /// it was before dd406550b: the barrier answers a deploy once each node serving the app has adopted it or lost its
+    /// lease (S-EVOLVE-03). On a cluster of three it is not answered on some seeds, DST finding 166, so only a
+    /// known-failing scenario asks for it.
+    pub fn deploy_answered(&mut self) -> Result<(), Failure> {
         let person = Principal::verified(
             CallerKind::Person,
             OpaqueId::new("the-deployer".to_owned()),
