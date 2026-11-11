@@ -1036,12 +1036,11 @@ mod outside {
     use temper_egress::door::{EgressDoor, Outcome};
     use temper_egress::effects::{DoorCall, DoorCalling};
     use temper_host::Hosted;
-    use temper_host::node_task::{AskFailed, Asking, NodeSeam, NodeWork, Running, Waiting};
+    use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting, asks_outside};
     use temper_ir::hash::sha256;
     use temper_ir::kinds::door::Door;
     use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
     use temper_ir::values::{Name, Value};
-    use temper_kernel::control::CONTROL_ACTOR;
     use temper_kernel::module_call::{FailedCall, ModuleEnded};
     use temper_kernel::platform::PlatformMachine;
     use temper_kernel::scope::{AppScope, ScopeHandle, ScopedMap};
@@ -1159,13 +1158,6 @@ mod outside {
         }
     }
 
-    /// One app's outside work: every name of it starts with its prefix.
-    struct AppsWork {
-        prefix: String,
-        control: String,
-        work: NodeWork<OnThisHost>,
-    }
-
     /// What this node's outside work holds of one app: its key prefix and handle, its doors and its modules.
     pub struct AppHeld {
         pub prefix: String,
@@ -1189,7 +1181,7 @@ mod outside {
         // What each app's bundle declares of its doors is copied whole, and nothing here writes one (S-EVOLVE-08).
         let asking: Vec<(String, Vec<Door>)> = apps
             .iter()
-            .filter(|app| !app.modules.is_empty() || app.doors.iter().any(|door| matches!(door, Door::Destination(..))))
+            .filter(|app| asks_outside(&app.doors, !app.modules.is_empty()))
             .map(|app| (app.prefix.clone(), app.doors.clone()))
             .collect();
         let mut held = ScopedMap::new();
@@ -1200,19 +1192,10 @@ mod outside {
             held: Arc::new(held),
             app_of,
         };
-        let mut works: Vec<AppsWork> = asking
-            .into_iter()
-            .map(|(prefix, doors)| AppsWork {
-                control: format!("{prefix}{CONTROL_ACTOR}"),
-                work: NodeWork::new(OnThisHost::of(
-                    node.clone(),
-                    &doors,
-                    modules.clone(),
-                    (seed, trusted.clone()),
-                )),
-                prefix,
-            })
-            .collect();
+        let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
+            let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted.clone()));
+            (prefix, seam)
+        }));
         // A module call stops at its deadline only if this goes on (S-MODULE-09). It never ends, and dies with the process.
         let mut ticking: Pin<Box<dyn Future<Output = ()> + Send>> = Box::pin(on_a_thread(move || {
             loop {
@@ -1224,15 +1207,9 @@ mod outside {
             let _started = ticking.as_mut().poll(turn).is_ready();
             if let Some(commit) = commit {
                 hear_commit(&commit);
-                let Confirmed { actor, epoch, .. } = commit;
-                let its_app = works.iter_mut().find(|app| actor.starts_with(&app.prefix));
-                if let Some(app) = its_app.filter(|app| actor != app.control) {
-                    app.work.heard(&actor, epoch);
-                }
+                works.heard(&commit.actor, commit.epoch);
             }
-            for app in &mut works {
-                app.work.turn(turn);
-            }
+            works.turn(turn);
         })
         .map_err(node_failed("running off its handlers"))
     }

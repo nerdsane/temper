@@ -48,6 +48,7 @@ use temper_host::pointers::{
 };
 use temper_host::store_said;
 use temper_host::{FollowsGrants, Given};
+use temper_ir::kinds::door::Door;
 use temper_ir::limits::{ACTOR_IDLE_PERIOD, WAKE_SCAN_EVERY};
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::control::position_on_board;
@@ -1464,6 +1465,9 @@ pub struct Sim<M: MakesMachine> {
     log: Vec<String>,
     /// Every node's outside work, if this run gives it any (`Options::outside`).
     outside_work: node_work::NodesWork,
+    /// Each app of the run with outside work on a node, by its key prefix, and the doors it declares: as a node's program
+    /// starts it, an app it is started with that declares a destination or has modules (`node_task::asks_outside`).
+    outside_apps: Vec<(String, Vec<Door>)>,
     /// The commits each node has heard are confirmed and has yet to tell its work of.
     confirmed_heard: Vec<(u64, String, u64)>,
     taking_outside_turns: bool,
@@ -1565,6 +1569,7 @@ impl<M: MakesMachine> Sim<M> {
             plant_fired: false,
             log: vec![],
             outside_work: node_work::NodesWork::default(),
+            outside_apps: vec![],
             confirmed_heard: vec![],
             taking_outside_turns: false,
             bundles: Arc::new(Given::default()),
@@ -1637,6 +1642,7 @@ impl<M: MakesMachine> Sim<M> {
                 }
             }
         }
+        sim.outside_apps = sim.apps_with_outside_work(&modules);
         sim.modules = Arc::new(node_work::HeldModules(modules));
         let mut held = Given::from(held);
         if let Some(store) = sim.options.store.clone() {
@@ -1689,6 +1695,54 @@ impl<M: MakesMachine> Sim<M> {
         }
         sim.drive(scenario, |_| true, |_| false)?;
         Ok(sim)
+    }
+
+    /// Each app the run's nodes are started with that has outside work on a node, as `temper-serve` starts it: each with
+    /// the doors its bundle declares and whether its verdict named modules a node loaded, and only those that declare a
+    /// destination or have a module (`node_task::asks_outside`). An app whose modules no node can load serves nothing, so
+    /// it has none. An app with modules declares the doors its decoded bundle does, as serve reads them, and any other the
+    /// doors `Options::outside` says the run's app declares.
+    fn apps_with_outside_work(&self, modules: &ScopedMap<AppModules>) -> Vec<(String, Vec<Door>)> {
+        let Some(outside) = &self.options.outside else {
+            return vec![];
+        };
+        let app_of = |named: &str| match mint_running(named) {
+            Ok(RunningScope::Actor(actor)) => Some(actor.app()),
+            _ => None,
+        };
+        let with_modules = self
+            .options
+            .modules
+            .iter()
+            .map(|of| (of.of.clone(), Some(of.app.doors.clone())));
+        let others = std::iter::once(runtime_name("the-one-app"))
+            .chain(self.options.apps.iter().map(|(named, _)| named.clone()))
+            .chain(self.options.stored_apps.iter().map(|(named, ..)| named.clone()))
+            .map(|named| (named, None));
+        let mut apps: Vec<(ScopeHandle<AppScope>, Option<Vec<Door>>)> = vec![];
+        for (named, doors) in with_modules.chain(others) {
+            let Some(app) = app_of(&named) else {
+                continue;
+            };
+            if !apps
+                .iter()
+                .any(|(seen, _)| seen.app_key_prefix() == app.app_key_prefix())
+            {
+                apps.push((app, doors));
+            }
+        }
+        apps.into_iter()
+            .filter_map(|(app, doors)| {
+                let loaded = modules.get(&app);
+                let has_modules = loaded.is_some_and(|held| !held.is_empty());
+                // Named modules none loaded: the app serves nothing, and so asks nothing.
+                let doors = match doors {
+                    Some(declared) => loaded.map(|_| declared)?,
+                    None => outside.doors.clone(),
+                };
+                node_task::asks_outside(&doors, has_modules).then(|| (app.app_key_prefix(), doors))
+            })
+            .collect()
     }
 
     /// Run the seed's schedule under this scenario, until it is done or its steps are used.
@@ -3242,9 +3296,12 @@ impl<M: MakesMachine> Sim<M> {
             }
             for (node, actor, epoch) in std::mem::take(&mut self.confirmed_heard) {
                 if self.cluster.booted(node) {
-                    let modules = Arc::clone(&self.modules);
-                    self.outside_work
-                        .heard((node, self.seed), (outside, &modules), &actor, epoch);
+                    let reach = node_work::Reach {
+                        world: &outside.world,
+                        apps: &self.outside_apps,
+                        modules: &self.modules,
+                    };
+                    self.outside_work.heard((node, self.seed), &reach, &actor, epoch);
                 }
             }
             let mut asked = vec![];
@@ -3254,15 +3311,6 @@ impl<M: MakesMachine> Sim<M> {
                     let (cluster, work) = (&self.cluster, &mut self.outside_work);
                     let asks = cluster.on_its_clock(node, || work.turn(node, cluster.elapsed_ms()));
                     asked.extend(asks.into_iter().map(|ask| (node, ask)));
-                    for (actor, keep) in self.outside_work.kept(node) {
-                        let actor = runtime_name(&actor);
-                        let step = if keep {
-                            Step::Pin(node, actor)
-                        } else {
-                            Step::Unpin(node, actor)
-                        };
-                        self.take_alone(step, scenario)?;
-                    }
                 }
             }
             if asked.is_empty() {
@@ -3338,7 +3386,7 @@ impl<M: MakesMachine> Sim<M> {
             self.trace.absorb(output);
             if let (node, Output::Engine(EngineOutput::Confirmed { activation, .. })) = output {
                 self.confirmed_heard
-                    .push((*node, scenario_name(&activation.actor), activation.epoch));
+                    .push((*node, activation.actor.clone(), activation.epoch));
             }
         }
         self.runs.after_step(&outputs, &self.cluster);
