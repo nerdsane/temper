@@ -3222,6 +3222,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             Some(("AppEventStream", None)) => Ok(AppPart::EventStream),
             Some(("AppPendingWork", None)) => Ok(AppPart::PendingWork),
             Some(("AppVaultKeys", None)) => Ok(AppPart::VaultKeys),
+            Some(("AppStatus", None)) => Ok(AppPart::Status),
             _ => self.not_literal(index, part.span, "ReadsOfApp"),
         }
     }
@@ -3233,6 +3234,10 @@ impl<'p, 'a> Reading<'p, 'a> {
             Some(("AppGiveGrant", None)) => Ok(AppChange::GiveGrant),
             Some(("AppTakeGrant", None)) => Ok(AppChange::TakeGrant),
             Some(("AppReadProposals", None)) => Ok(AppChange::ReadProposals),
+            Some(("AppSetApprover", None)) => Ok(AppChange::SetApprover),
+            Some(("AppSetEnvelope", None)) => Ok(AppChange::SetEnvelope),
+            Some(("AppSetStandingPolicy", None)) => Ok(AppChange::SetStandingPolicy),
+            Some(("AppHold", None)) => Ok(AppChange::Hold),
             Some(("AppRename", None)) => Ok(AppChange::Rename),
             Some(("AppDelete", None)) => Ok(AppChange::Delete),
             Some(("AppWriteVaultKey", None)) => Ok(AppChange::WriteVaultKey),

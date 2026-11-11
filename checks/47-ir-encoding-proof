@@ -1625,33 +1625,38 @@ pub mod encoding_theorems {
 
     proof fn pins_of_AppPart()
         ensures
-            forall|one: AppPart| #[trigger] one.encoded() == match one { AppPart::Grants => seq![0u8], AppPart::EventStream => seq![1u8], AppPart::PendingWork => seq![2u8], AppPart::VaultKeys => seq![3u8] },
+            forall|one: AppPart| #[trigger] one.encoded() == match one { AppPart::Grants => seq![0u8], AppPart::EventStream => seq![1u8], AppPart::PendingWork => seq![2u8], AppPart::VaultKeys => seq![3u8], AppPart::Status => seq![4u8] },
             forall|one: AppPart, levels: nat| #[trigger] one.is_value(levels),
             forall|one: AppPart, other: AppPart| #[trigger] one.same_as(&other) == (one == other),
     {
-        assert forall|one: AppPart| #[trigger] one.encoded() == match one { AppPart::Grants => seq![0u8], AppPart::EventStream => seq![1u8], AppPart::PendingWork => seq![2u8], AppPart::VaultKeys => seq![3u8] } by {
+        assert forall|one: AppPart| #[trigger] one.encoded() == match one { AppPart::Grants => seq![0u8], AppPart::EventStream => seq![1u8], AppPart::PendingWork => seq![2u8], AppPart::VaultKeys => seq![3u8], AppPart::Status => seq![4u8] } by {
             match one {
                 AppPart::Grants => {}
                 AppPart::EventStream => {}
                 AppPart::PendingWork => {}
                 AppPart::VaultKeys => {}
+                AppPart::Status => {}
             }
         }
     }
 
     proof fn pins_of_AppChange()
         ensures
-            forall|one: AppChange| #[trigger] one.encoded() == match one { AppChange::Propose => seq![0u8], AppChange::Deploy => seq![1u8], AppChange::GiveGrant => seq![2u8], AppChange::TakeGrant => seq![3u8], AppChange::ReadProposals => seq![4u8], AppChange::Rename => seq![5u8], AppChange::Delete => seq![6u8], AppChange::WriteVaultKey => seq![7u8] },
+            forall|one: AppChange| #[trigger] one.encoded() == match one { AppChange::Propose => seq![0u8], AppChange::Deploy => seq![1u8], AppChange::GiveGrant => seq![2u8], AppChange::TakeGrant => seq![3u8], AppChange::ReadProposals => seq![4u8], AppChange::SetApprover => seq![5u8], AppChange::SetEnvelope => seq![6u8], AppChange::SetStandingPolicy => seq![7u8], AppChange::Hold => seq![8u8], AppChange::Rename => seq![9u8], AppChange::Delete => seq![10u8], AppChange::WriteVaultKey => seq![11u8] },
             forall|one: AppChange, levels: nat| #[trigger] one.is_value(levels),
             forall|one: AppChange, other: AppChange| #[trigger] one.same_as(&other) == (one == other),
     {
-        assert forall|one: AppChange| #[trigger] one.encoded() == match one { AppChange::Propose => seq![0u8], AppChange::Deploy => seq![1u8], AppChange::GiveGrant => seq![2u8], AppChange::TakeGrant => seq![3u8], AppChange::ReadProposals => seq![4u8], AppChange::Rename => seq![5u8], AppChange::Delete => seq![6u8], AppChange::WriteVaultKey => seq![7u8] } by {
+        assert forall|one: AppChange| #[trigger] one.encoded() == match one { AppChange::Propose => seq![0u8], AppChange::Deploy => seq![1u8], AppChange::GiveGrant => seq![2u8], AppChange::TakeGrant => seq![3u8], AppChange::ReadProposals => seq![4u8], AppChange::SetApprover => seq![5u8], AppChange::SetEnvelope => seq![6u8], AppChange::SetStandingPolicy => seq![7u8], AppChange::Hold => seq![8u8], AppChange::Rename => seq![9u8], AppChange::Delete => seq![10u8], AppChange::WriteVaultKey => seq![11u8] } by {
             match one {
                 AppChange::Propose => {}
                 AppChange::Deploy => {}
                 AppChange::GiveGrant => {}
                 AppChange::TakeGrant => {}
                 AppChange::ReadProposals => {}
+                AppChange::SetApprover => {}
+                AppChange::SetEnvelope => {}
+                AppChange::SetStandingPolicy => {}
+                AppChange::Hold => {}
                 AppChange::Rename => {}
                 AppChange::Delete => {}
                 AppChange::WriteVaultKey => {}

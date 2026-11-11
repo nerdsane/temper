@@ -52,14 +52,27 @@ const PARTNER: &str = "partner";
 const PARTNER_ID: &str = "partner-app";
 const OWNED: &str = "NoteOwned";
 /// What the library names of what the kernel keeps for an app.
-const PARTS: [AppPart; 4] = [AppPart::Grants, AppPart::EventStream, AppPart::PendingWork, AppPart::VaultKeys];
+const PARTS: [AppPart; 5] = [
+    AppPart::Grants,
+    AppPart::EventStream,
+    AppPart::PendingWork,
+    AppPart::VaultKeys,
+    AppPart::Status,
+];
+/// What the library names of what the kernel keeps for an app that the whole-form fixture names no statement on, each by
+/// the word a spec writes it with: a statement on each is written into its policy, as on each change.
+const WRITTEN_PARTS: [(&str, AppPart); 1] = [("AppStatus", AppPart::Status)];
 /// What the library names of the changes to an app, each by the word a spec writes it with.
-const CHANGES: [(&str, AppChange); 8] = [
+const CHANGES: [(&str, AppChange); 12] = [
     ("AppPropose", AppChange::Propose),
     ("AppDeploy", AppChange::Deploy),
     ("AppGiveGrant", AppChange::GiveGrant),
     ("AppTakeGrant", AppChange::TakeGrant),
     ("AppReadProposals", AppChange::ReadProposals),
+    ("AppSetApprover", AppChange::SetApprover),
+    ("AppSetEnvelope", AppChange::SetEnvelope),
+    ("AppSetStandingPolicy", AppChange::SetStandingPolicy),
+    ("AppHold", AppChange::Hold),
     ("AppRename", AppChange::Rename),
     ("AppDelete", AppChange::Delete),
     ("AppWriteVaultKey", AppChange::WriteVaultKey),
@@ -397,7 +410,8 @@ fn the_library(broken: &mut Vec<String>) {
             return;
         }
     };
-    for of in PARTS {
+    let in_the_fixture = PARTS.into_iter().filter(|of| !WRITTEN_PARTS.iter().any(|(_, written)| written == of));
+    for of in in_the_fixture {
         if !policy.statements.iter().any(|one| one.what == What::ReadsOfApp(of)) {
             broken.push(format!("a spec's statement on the app's {of:?} does not reach the IR"));
         }
@@ -405,12 +419,16 @@ fn the_library(broken: &mut Vec<String>) {
     if !policy.statements.iter().any(|one| one.who == Who::Owners) {
         broken.push("a spec's statement for the app's owners does not reach the IR".to_owned());
     }
-    // The whole-form fixture names no change to the app, so a statement on each is written into its policy here.
+    // The whole-form fixture names no change to the app, nor some parts of it, so a statement on each is written into its
+    // policy here.
     let last = "    { decide: Permit, who: AppOwners, what: ReadsOfApp(AppVaultKeys), when: Always },\n";
     let statement = |word: &str| {
         format!("    {{ decide: Permit, who: HasRole(\"manager\"), what: ChangesOfApp({word}), when: Always }},\n")
     };
-    let written: String = CHANGES.iter().map(|(word, _)| statement(word)).collect();
+    let part_statement =
+        |word: &str| format!("    {{ decide: Permit, who: HasRole(\"manager\"), what: ReadsOfApp({word}), when: Always }},\n");
+    let mut written: String = CHANGES.iter().map(|(word, _)| statement(word)).collect();
+    written.extend(WRITTEN_PARTS.iter().map(|(word, _)| part_statement(word)));
     if spec.matches(last).count() != 1 {
         broken.push("the whole-form fixture's last statement is not where this writes the changes".to_owned());
         return;
@@ -432,6 +450,15 @@ fn the_library(broken: &mut Vec<String>) {
             .any(|one| one.what == What::ChangesOfApp(of) && one.who == manager && one.condition.is_none());
         if !reached {
             broken.push(format!("a spec's statement on the change {word} does not reach the IR as {of:?}"));
+        }
+    }
+    for (word, of) in WRITTEN_PARTS {
+        let reached = policy
+            .statements
+            .iter()
+            .any(|one| one.what == What::ReadsOfApp(of) && one.who == manager && one.condition.is_none());
+        if !reached {
+            broken.push(format!("a spec's statement on the app's {word} does not reach the IR as {of:?}"));
         }
     }
 }

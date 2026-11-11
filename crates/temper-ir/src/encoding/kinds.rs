@@ -3473,7 +3473,7 @@ impl Canonical for CalendarPart {
 }
 
 impl Tag for AppPart {
-    //@ open spec fn tag_of(self) -> u8 { match self { AppPart::Grants => 0u8, AppPart::EventStream => 1u8, AppPart::PendingWork => 2u8, AppPart::VaultKeys => 3u8 } }
+    //@ open spec fn tag_of(self) -> u8 { match self { AppPart::Grants => 0u8, AppPart::EventStream => 1u8, AppPart::PendingWork => 2u8, AppPart::VaultKeys => 3u8, AppPart::Status => 4u8 } }
 
     fn tag(self) -> u8 {
         match self {
@@ -3481,13 +3481,20 @@ impl Tag for AppPart {
             Self::EventStream => 1,
             Self::PendingWork => 2,
             Self::VaultKeys => 3,
+            Self::Status => 4,
         }
     }
 }
 
 impl FromTag for AppPart {
     fn of_tag(tag: u8) -> Option<Self> {
-        let variants = [Self::Grants, Self::EventStream, Self::PendingWork, Self::VaultKeys];
+        let variants = [
+            Self::Grants,
+            Self::EventStream,
+            Self::PendingWork,
+            Self::VaultKeys,
+            Self::Status,
+        ];
         let at = usize::from(tag);
         if at < variants.len() { Some(variants[at]) } else { None }
     }
@@ -3509,7 +3516,7 @@ impl Canonical for AppPart {
 }
 
 impl Tag for AppChange {
-    //@ open spec fn tag_of(self) -> u8 { match self { AppChange::Propose => 0u8, AppChange::Deploy => 1u8, AppChange::GiveGrant => 2u8, AppChange::TakeGrant => 3u8, AppChange::ReadProposals => 4u8, AppChange::Rename => 5u8, AppChange::Delete => 6u8, AppChange::WriteVaultKey => 7u8 } }
+    //@ open spec fn tag_of(self) -> u8 { match self { AppChange::Propose => 0u8, AppChange::Deploy => 1u8, AppChange::GiveGrant => 2u8, AppChange::TakeGrant => 3u8, AppChange::ReadProposals => 4u8, AppChange::SetApprover => 5u8, AppChange::SetEnvelope => 6u8, AppChange::SetStandingPolicy => 7u8, AppChange::Hold => 8u8, AppChange::Rename => 9u8, AppChange::Delete => 10u8, AppChange::WriteVaultKey => 11u8 } }
 
     fn tag(self) -> u8 {
         match self {
@@ -3518,9 +3525,13 @@ impl Tag for AppChange {
             Self::GiveGrant => 2,
             Self::TakeGrant => 3,
             Self::ReadProposals => 4,
-            Self::Rename => 5,
-            Self::Delete => 6,
-            Self::WriteVaultKey => 7,
+            Self::SetApprover => 5,
+            Self::SetEnvelope => 6,
+            Self::SetStandingPolicy => 7,
+            Self::Hold => 8,
+            Self::Rename => 9,
+            Self::Delete => 10,
+            Self::WriteVaultKey => 11,
         }
     }
 }
@@ -3533,6 +3544,10 @@ impl FromTag for AppChange {
             Self::GiveGrant,
             Self::TakeGrant,
             Self::ReadProposals,
+            Self::SetApprover,
+            Self::SetEnvelope,
+            Self::SetStandingPolicy,
+            Self::Hold,
             Self::Rename,
             Self::Delete,
             Self::WriteVaultKey,

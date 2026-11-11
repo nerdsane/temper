@@ -184,6 +184,7 @@ const fn part_id(part: AppPart) -> &'static str {
         AppPart::EventStream => "event_stream",
         AppPart::PendingWork => "pending_work",
         AppPart::VaultKeys => "vault_keys",
+        AppPart::Status => "status",
     }
 }
 
@@ -194,6 +195,10 @@ const fn change_id(change: AppChange) -> &'static str {
         AppChange::GiveGrant => "give_grant",
         AppChange::TakeGrant => "take_grant",
         AppChange::ReadProposals => "read_proposals",
+        AppChange::SetApprover => "set_approver",
+        AppChange::SetEnvelope => "set_envelope",
+        AppChange::SetStandingPolicy => "set_standing_policy",
+        AppChange::Hold => "hold",
         AppChange::Rename => "rename",
         AppChange::Delete => "delete",
         AppChange::WriteVaultKey => "write_vault_key",

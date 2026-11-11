@@ -114,9 +114,12 @@ pub enum AppPart {
     EventStream,
     PendingWork,
     VaultKeys,
+    /// What its status says (S-CLUSTER-07): the latest deploy every node holding its actors has adopted.
+    Status,
 }
 
-/// A change to an app, each a journaled move of its control actor, which the library names and no bundle declares.
+/// A change to an app, each a journaled move of its control actor, which the library names and no bundle declares
+/// (S-POLICY-02, S-POLICY-09).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppChange {
     Propose,
@@ -124,6 +127,11 @@ pub enum AppChange {
     GiveGrant,
     TakeGrant,
     ReadProposals,
+    SetApprover,
+    SetEnvelope,
+    SetStandingPolicy,
+    /// Holding the app (S-EVOLVE-15).
+    Hold,
     Rename,
     Delete,
     WriteVaultKey,
@@ -141,6 +149,7 @@ impl AppPart {
             Self::EventStream => "event_stream",
             Self::PendingWork => "pending_work",
             Self::VaultKeys => "vault_keys",
+            Self::Status => "status",
         })
     }
 }
@@ -154,6 +163,10 @@ impl AppChange {
             Self::GiveGrant => "give_grant",
             Self::TakeGrant => "take_grant",
             Self::ReadProposals => "read_proposals",
+            Self::SetApprover => "set_approver",
+            Self::SetEnvelope => "set_envelope",
+            Self::SetStandingPolicy => "set_standing_policy",
+            Self::Hold => "hold",
             Self::Rename => "rename",
             Self::Delete => "delete",
             Self::WriteVaultKey => "write_vault_key",
