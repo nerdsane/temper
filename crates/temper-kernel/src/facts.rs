@@ -69,7 +69,7 @@ pub(crate) struct CallerKey(OpaqueId);
 
 impl CallerKey {
     pub(crate) fn parse(text: &str) -> Option<Self> {
-        let bytes = u64::try_from(text.chars().count()).ok()?;
+        let bytes = u64::try_from(text.len()).ok()?;
         if bytes > IDEMPOTENCY_KEY.value().0 || text.trim().is_empty() {
             return None;
         }
@@ -93,11 +93,12 @@ fn is_a_traceparent(text: &str) -> bool {
             letter == shape
         }
     };
+    let all_zeros = |part: &str| part.chars().all(|letter| letter == '0');
     let mut parts = text.split('-');
     let ids = (parts.nth(1), parts.next());
     text.len() == TRACEPARENT.len()
         && text.chars().zip(TRACEPARENT.chars()).all(fits)
-        && matches!(ids, (Some(_), Some(_)))
+        && matches!(ids, (Some(trace), Some(parent)) if !all_zeros(trace) && !all_zeros(parent))
 }
 
 /// The W3C trace context of the request behind a commit: nothing a commit holds of one has not been read by this.

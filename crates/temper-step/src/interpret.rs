@@ -2653,9 +2653,11 @@ pub fn transition<S: ValueSide>(
     {
         /*@ let ghost before = writes.written@; @*/
         let applied = apply_effect(side, &on, effect, &mut writes);
-        // An effect that can't go on leaves its field as it was, and the rest go on.
         let Ok(applied) = applied else {
-            continue;
+            return Err(cannot_apply(match effect {
+                Effect::Set { field, .. } => field,
+                Effect::Spawn { record, .. } => record,
+            }));
         };
         /*@ proof { assert(action.effects@[it.index@ as int] == *effect); } @*/
         if let Some(refusal) = applied {

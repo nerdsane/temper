@@ -177,7 +177,7 @@ impl DedupEntry {
     /// Whether a move at this time is inside the entry's window. Stored times decide it, and no clock does: past
     /// the window (S-LOG-10) a repeat is treated as new, and may apply again.
     pub(crate) fn answers_at(&self, now: &Time) -> Result<bool, MachineError> {
-        Ok(inside_the_window(now, HISTORY_WINDOW.value().0, &self.time)?)
+        Ok(inside_the_window(&self.time, HISTORY_WINDOW.value().0, now)?)
     }
 
     /// The one answer a commit's key ever gets: the first answer and every repeat are this, a mark aside.
@@ -209,8 +209,9 @@ pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Res
 }
 
 /// What a repeat is compared by: the action, the digest of the params and the principal.
-pub(crate) fn fingerprint(_action: &Name, params: &[u8], principal: &Principal) -> Result<Vec<u8>, MachineError> {
+pub(crate) fn fingerprint(action: &Name, params: &[u8], principal: &Principal) -> Result<Vec<u8>, MachineError> {
     let mut fed = Vec::new();
+    write(action, &mut fed)?;
     put_bytes(params, &mut fed)?;
     write(principal, &mut fed)?;
     Ok(sha256(&fed).0.to_vec())
@@ -218,9 +219,10 @@ pub(crate) fn fingerprint(_action: &Name, params: &[u8], principal: &Principal) 
 
 /// The key of a commit's follow-on at this step: a fixed-size digest of the sending actor, the commit's own key
 /// and its position in that actor's log, and the step. A commit stores it, and nothing derives it again.
-pub fn follow_on_key(_sender: &str, parent: &CommitKey, _position: u64, step: u64) -> CommitKey {
+pub fn follow_on_key(sender: &str, parent: &CommitKey, position: u64, step: u64) -> CommitKey {
     // A kernel move's digest starts with its own form's kind, and this kind is not it, so the two never meet.
     let mut fed = alloc::vec![b'f'];
+    feed(sender.as_bytes(), &mut fed);
     match parent {
         CommitKey::Caller(key) => {
             fed.push(b'c');
@@ -231,6 +233,7 @@ pub fn follow_on_key(_sender: &str, parent: &CommitKey, _position: u64, step: u6
             feed(key, &mut fed);
         }
     }
+    write_u64(position, &mut fed);
     write_u64(step, &mut fed);
     CommitKey::Kernel(sha256(&fed).0.to_vec())
 }
