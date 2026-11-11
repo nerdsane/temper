@@ -739,7 +739,7 @@ pub(crate) struct EffectsSoFar {
 
 /// The longest a key may be kept for by what a destination declares, or the window all effects share.
 fn resend_window(destination: Option<&Destination>) -> u64 {
-    let window = EFFECT_RETRY_WINDOW.value().0 * 10 / 3;
+    let window = EFFECT_RETRY_WINDOW.value().0;
     let kept = destination.and_then(|one| one.keeps_keys_for);
     kept.map_or(window, |kept| kept.0.min(window))
 }
