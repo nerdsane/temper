@@ -89,10 +89,9 @@ pub use watch::{
 const DELAYED_MS: u64 = 200;
 /// What an app's control actor is called, under its prefix.
 const CONTROL_ACTOR: &str = "control";
-/// How far a skew puts one wall clock from the others, either way: the skew the pinned runtime's lease rule states
-/// (`temperd_ownership::STATED_SKEW_MS`), read from it, not copied. It is the tighter of the two a node runs under:
-/// v2's own `ALLOWED_CLOCK_SKEW` (30 s, S-WORK-05) is wider, and a skew past the runtime's would break its lease rule,
-/// so a deployment's clocks must keep within this one (C-09: "a clock per node skewed within the stated skew").
+/// How far a skew puts one wall clock from the others, either way: the skew the pinned runtime's barrier rule states
+/// (`temperd_ownership::STATED_SKEW_MS`), read from it, not copied. v2's own `ALLOWED_CLOCK_SKEW` (30 s, S-WORK-05) is
+/// wider; which of the two C-09's "stated skew" means is an open question, and the simulator has drawn within this one.
 pub const WIDEST_SKEW_MS: u64 = temperd_ownership::STATED_SKEW_MS;
 /// A scripted drive that takes more steps than this has wedged.
 const DRIVE_STEPS: usize = 20_000;
@@ -2353,7 +2352,8 @@ impl<M: MakesMachine> Sim<M> {
     }
     /// What this run's faults did, as one line: each kind that did harm, how often and how often to a node in its own
     /// recovery; each kind the run had on that did none; how many landed during each window; the outside world's failed
-    /// steps; and every recovery path the real code took, by the names the runtime's cores and harness give them. A
+    /// steps; and every path the real code and the harness recorded taking (the cores' probes, among them their recovery
+    /// paths, and the harness's own coverage names). A
     /// scenario's coverage is the lines of every run it made (C-09: a seed set reports the fault kinds it reached).
     #[must_use]
     pub fn fault_coverage(&self) -> String {
@@ -2373,7 +2373,7 @@ impl<M: MakesMachine> Sim<M> {
         if let Some(outside) = &self.options.outside {
             let _ = write!(line, " outside_failed={}", outside.world.faults());
         }
-        let _ = write!(line, " recovery_paths={}:", self.cluster.coverage.len());
+        let _ = write!(line, " paths_reached={}:", self.cluster.coverage.len());
         for path in &self.cluster.coverage {
             let _ = write!(line, "{path};");
         }
