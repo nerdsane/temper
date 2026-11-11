@@ -17,8 +17,9 @@ use temper_sim::{Failure, NodeView, Sim};
 const FUSE: &str = "scripted-fuse";
 /// Past the year 9999, the furthest a host will set a timer.
 const PAST_ANY_DEADLINE_MS: i128 = 400_000_000_000_000;
-/// How many of the elected scanner's periods the host may go on with its retries for, at a worst backoff of two minutes:
-/// an actor that is not loaded waits a scan (`WAKE_SCAN_EVERY`, as every node is started with) for each.
+/// How many of the elected scanner's periods the host may go on with its retries for, at a worst backoff of two minutes.
+/// The wait looks once a period (`WAKE_SCAN_EVERY`, which a run's nodes scan by): the host's backoff paces the retries
+/// themselves, inside it.
 const MOST_MINUTES: u64 = 180;
 
 fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), Failure> {
