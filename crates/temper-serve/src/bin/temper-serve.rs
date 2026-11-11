@@ -39,7 +39,7 @@ use temper_ir::kinds::App;
 use temper_ir::limits::{Count, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
-use temper_kernel::admitted::{Load, decide_load, verdicts_among};
+use temper_kernel::admitted::{Load, decide_load, serving_verdict, verdicts_among};
 use temper_kernel::commit::{MoveReply, Serving};
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::keys::{KeyTable, RootKey};
@@ -325,12 +325,7 @@ fn verdicts_of(stores: &str, prefix: &str, bundle: &str) -> String {
 /// The verdict that lets this node load this bundle of this app and holds what it serves, if one does (C-15, S-EVOLVE-08).
 fn verdict_in(stores: &str, prefix: &str, bundle: &str) -> Option<VerdictRecord> {
     let records = verdicts_on(bundle, &verdicts_of(stores, prefix, bundle)).ok()?;
-    let Load::Serve { under, .. } = decide_load(bundle, &THIS_RELEASE, &records) else {
-        return None;
-    };
-    records
-        .into_iter()
-        .find(|record| record.key == under && record.stored.is_some())
+    serving_verdict(bundle, &THIS_RELEASE, records)
 }
 
 /// What a node's bundle store reads, for a bundle this node was not started with.

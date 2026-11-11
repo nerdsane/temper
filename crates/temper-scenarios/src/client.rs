@@ -172,6 +172,58 @@ pub fn ask_once<M: MakesMachine, S: Scenario>(
     Ok(Asked { ended: hearing.ended })
 }
 
+/// A caller's tries of one request under its key at a node's front, by this module's rule for a write under a key: its
+/// first try to the node `to` names if that node takes work, each next one to the next node round that does, after the
+/// waits [`ask_to`] waits between tries, with the same key, for as long as a node promises its caller of an ask
+/// (`ASK_WITHIN_MS` from the first try). It tries again only while `again` says what the last try heard may be asked
+/// again, as an HTTP caller hears a `503` from a front whose ask may have run. `at` makes one try at one node and says
+/// what it heard. What it gives is the last try's answer, or none if no node took work in all that time.
+pub fn tries<M: MakesMachine, S: Scenario, A>(
+    sim: &mut Sim<M>,
+    checks: &mut S,
+    to: To,
+    mut at: impl FnMut(&mut Sim<M>, &mut S, u64) -> Result<A, Failure>,
+    again: impl Fn(&A) -> bool,
+) -> Result<Option<A>, Failure> {
+    let asking_until = sim.world().elapsed_ms().saturating_add(ASK_WITHIN_MS);
+    let mut delay_ms = FIRST_DELAY_MS;
+    let mut tried = None;
+    let mut last = None;
+    loop {
+        let mut hearing = Hearing {
+            checks: &mut *checks,
+            actor: "",
+            awaited: &[],
+            ended: None,
+        };
+        run_until(sim, &mut hearing, asking_until, |world, _| {
+            next_node(world, to, tried).is_some()
+        })?;
+        // Past a node's ask time a caller sends nothing more.
+        let in_time = sim.world().elapsed_ms() < asking_until;
+        let Some(node) = next_node(&sim.world(), to, tried).filter(|_| in_time) else {
+            return Ok(last);
+        };
+        tried = Some(node);
+        let heard = at(sim, checks, node)?;
+        if !again(&heard) {
+            return Ok(Some(heard));
+        }
+        last = Some(heard);
+        let now_ms = sim.world().elapsed_ms();
+        if now_ms >= asking_until {
+            return Ok(last);
+        }
+        let again_ms = now_ms.saturating_add(delay_ms).min(asking_until);
+        delay_ms = delay_ms.saturating_mul(2).min(MOST_DELAY_MS);
+        wait(sim, checks, again_ms.saturating_sub(now_ms))?;
+        // A schedule with nothing more to do lets no time pass, and a try then only asks into the same moment.
+        if sim.world().elapsed_ms() == now_ms {
+            return Ok(last);
+        }
+    }
+}
+
 /// A caller waits this long before it asks, as temper-serve's shell waits out a turn's `Asking::wait_ms`, or as a caller
 /// lets time pass before it sends again: the seed's schedule runs meanwhile, faults and all, as it does while a client
 /// waits for an answer. A schedule with nothing more to do lets no more time pass.

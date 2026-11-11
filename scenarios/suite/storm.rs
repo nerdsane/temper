@@ -1,8 +1,12 @@
 //! The storm runner, after temperd's own DST storms (vendor/temperd/crates/dst/src/scenarios/swarm.rs). A seed draws
 //! its run: how many nodes, which apps are loaded, the mix of steps and how many there are. Each step is one draw: a
 //! caller's request through the one client (crates/temper-scenarios/src/client.rs) at a node's real door, or a step of
-//! the seed's own schedule, which draws the faults of the simulator's fault model by its weights. Every invariant
-//! (`invariant::every`) is checked after every transition of the run, whatever took it.
+//! the seed's own schedule, which draws the faults of the simulator's fault model by its weights, or a request of the
+//! install path the storm has not yet heard go through: the platform making a tenant or binding its issuer, a person
+//! making an app, or proposing its bundle, each by a caller who sends it again under its key after a `503`, as a real
+//! operator does, for as long as a node promises its caller of an ask. What a fault kept from going through at the
+//! start is drawn again later. Every invariant (`invariant::every`) is checked after every transition of the run,
+//! whatever took it.
 #![expect(
     dead_code,
     reason = "the storm's calls for quiet.rs and schedules.rs, which come next (run/unit-notes/new-dst-design.md)"
@@ -11,7 +15,7 @@ use temper_ir::kinds::App;
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::{BundleStore, Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
 
-use super::apps::{self, Place};
+use super::apps::{self, Loaded, Place};
 use super::caller::{Claims, Issuer};
 use super::front::{self, Front};
 use super::invariant::{self, Heard, Invariant, Observed};
@@ -50,10 +54,21 @@ enum Kind {
     Request,
     /// One step of the seed's own schedule, the faults it draws among them.
     Schedule,
+    /// The next request of the install path, but a bundle's, that has not yet gone through: the platform making a
+    /// tenant or binding its issuer, or a person making an app. With none left it is a step of the seed's schedule.
+    Install,
+    /// The next proposal of a made app's bundle that has not yet gone through. With none left it is a step of the
+    /// seed's schedule.
+    Deploy,
 }
 
-/// How often a storm draws each kind, out of 10,000, before its seed scales the mix: a storm draw.
-const KINDS: [(Kind, u32); 2] = [(Kind::Request, 2_000), (Kind::Schedule, 8_000)];
+/// How often a storm draws each kind, out of 11,000, before its seed scales the mix: a storm draw.
+const KINDS: [(Kind, u32); 4] = [
+    (Kind::Request, 2_000),
+    (Kind::Schedule, 8_000),
+    (Kind::Install, 500),
+    (Kind::Deploy, 500),
+];
 /// What a seed multiplies a kind's weight by, each as likely: a storm draw.
 const SCALES: [u32; 3] = [1, 2, 4];
 
@@ -153,13 +168,34 @@ impl Scenario for Judge {
 }
 
 /// What a storm made through the front for one tenant: the tenant and its platform log as its answer named them, the
-/// issuer bound to it that signs its people in, and each app made in it, by its readable name and its id.
+/// issuer it binds to it that signs its people in, and each app made in it, by the storm's app it is and its id.
 #[derive(Clone, Debug)]
 pub struct Made {
     pub tenant: String,
     pub log: String,
     pub issuer: Issuer,
-    pub apps: Vec<(String, String)>,
+    pub apps: Vec<(usize, String)>,
+}
+
+/// A request of the install path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Install {
+    /// The platform makes a tenant.
+    Tenant,
+    /// The platform binds this made tenant's issuer to it.
+    Issuer(usize),
+    /// One of this made tenant's people makes this one of the storm's apps (`APP_NAMES`) in it.
+    App(usize, usize),
+    /// One of its people proposes the bundle of this one of its made apps, which the operator ran admission on first.
+    Deploy(usize, usize),
+}
+
+/// A request of the install path the storm has not yet heard go through, under the key it was first sent with, which
+/// each later try of it carries, as a real operator's does.
+#[derive(Clone, Debug)]
+struct Pending {
+    is: Install,
+    key: String,
 }
 
 /// The audience a tenant's people's credentials are for.
@@ -184,6 +220,10 @@ pub struct Run {
     written: Vec<(String, (Place, String, String))>,
     /// Each tenant's installed apps, which the storm's callers ask of.
     pub places: Vec<Tenant>,
+    /// The storm's apps, by `APP_NAMES`, as the one loader made them, with what admission journals on each.
+    fixtures: Vec<Loaded>,
+    /// What of the install path has not yet gone through.
+    pending: Vec<Pending>,
 }
 
 impl Run {
@@ -213,9 +253,12 @@ impl Run {
                 keys: platform.keys_value(),
             }),
         };
-        // A node finds a bundle it was not started with where admission writes, as temper-serve's program does.
+        // A node finds a bundle it was not started with where admission journals, as temper-serve's program does: in
+        // a store of this storm's own, which holds what its operator admitted for each app and nothing else.
+        let at = format!("admission's store of the storm of seed {seed}");
+        apps::a_new_store(&at);
         let store = BundleStore {
-            at: "where admission writes".to_owned(),
+            at: at.clone(),
             read: apps::stored,
         };
         let options = Options {
@@ -225,16 +268,15 @@ impl Run {
             store: Some(store),
             ..Options::default()
         };
-        let texts = [
-            (APP_NAMES[0], counter.written.clone()),
-            (APP_NAMES[1], relay.written.clone()),
-        ];
         let mut judge = Judge {
             invariants: invariant::every(),
             heard: vec![],
             asking: None,
             actors: vec![],
-            apps: vec![(counter.hash, counter.app), (relay.hash, relay.app)],
+            apps: vec![
+                (counter.hash.clone(), counter.app.clone()),
+                (relay.hash.clone(), relay.app.clone()),
+            ],
             served,
         };
         let sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
@@ -242,23 +284,28 @@ impl Run {
         let mut run = Self {
             sim,
             judge,
-            front: Front::of(seed),
+            front: Front::of(seed, &at),
             platform,
             made: vec![],
             draw: Schedule::stream(seed, "suite storm steps"),
             asked: 0,
             written: vec![],
             places: vec![],
+            fixtures: vec![counter, relay],
+            pending: vec![],
             swarm,
         };
-        run.found(&texts)
-            .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
         if run.swarm.run_scope {
             run.places.push(Tenant {
                 counter: Some(RUN_SCOPE),
                 relay: None,
             });
         }
+        for _ in 0..run.swarm.tenants {
+            run.to_install(Install::Tenant);
+        }
+        run.found()
+            .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
         Ok(run)
     }
 
@@ -268,21 +315,100 @@ impl Run {
         self.sim.world().elapsed_ms()
     }
 
-    /// The platform makes each of the storm's tenants through a node's front, under the seed's faults; then it binds each
-    /// tenant's issuer, and one of that tenant's people makes each of the storm's apps in it. What a fault keeps from
-    /// being made is not made, and the storm goes on with what was; a well-formed request refused ends the run.
-    fn found(&mut self, texts: &[(&str, String)]) -> Result<(), Failure> {
-        for _ in 0..self.swarm.tenants {
-            let credential = self.platform.signed(&Claims::of("platform", "operator", self.now_ms()));
-            let key = self.a_key();
-            let answer = self.at_a_door(&front::post("/tenants", &key, Some(&credential), "{}"))?;
-            if !front::goes_through(&answer) {
-                continue;
+    /// The install path, each of its requests tried once, in its order, under the seed's faults: the platform makes each
+    /// of the storm's tenants and binds its issuer, and one of that tenant's people makes each of the storm's apps in it
+    /// and proposes its bundle. What a fault keeps from going through stays to be drawn again (`Kind::Install`,
+    /// `Kind::Deploy`), and the storm goes on with what was made.
+    fn found(&mut self) -> Result<(), Failure> {
+        let mut at = 0;
+        while at < self.pending.len() {
+            if !self.install(at)? {
+                at = at.saturating_add(1);
             }
-            let (Some(tenant), Some(log)) = (front::said(&answer, "tenant"), front::said(&answer, "log")) else {
-                return Err(self.failed(format!("a made tenant's answer names no tenant or log: {answer:?}")));
-            };
-            {
+        }
+        Ok(())
+    }
+
+    /// A request of the install path, to be sent under a key of its own.
+    fn to_install(&mut self, is: Install) {
+        let key = self.a_key();
+        self.pending.push(Pending { is, key });
+    }
+
+    /// The first request of the install path not yet gone through that `this` takes, tried; with none, a step of the
+    /// seed's own schedule.
+    fn install_next(&mut self, this: impl Fn(Install) -> bool) -> Result<(), Failure> {
+        match self.pending.iter().position(|pending| this(pending.is)) {
+            Some(at) => self.install(at).map(drop),
+            None => self.steps(1),
+        }
+    }
+
+    /// One request of the install path, by its tries at a node's front under its key (`at_a_door`), and what it made if
+    /// it went through: then it is done, and what comes next of the install path is to be sent. Says whether it went.
+    fn install(&mut self, at: usize) -> Result<bool, Failure> {
+        let Some(Pending { is, key }) = self.pending.get(at).cloned() else {
+            return Ok(false);
+        };
+        let platform = (self.platform.clone(), "platform".to_owned(), "operator".to_owned());
+        let made = match is {
+            Install::Tenant => None,
+            Install::Issuer(tenant) | Install::App(tenant, _) | Install::Deploy(tenant, _) => {
+                let Some(made) = self.made.get(tenant).cloned() else {
+                    return Ok(false);
+                };
+                Some(made)
+            }
+        };
+        let person = made.as_ref().map(|made| {
+            let subject = format!("person-of-{}", made.tenant);
+            (made.issuer.clone(), AUDIENCE.to_owned(), subject)
+        });
+        let (path, signer, body) = match (is, made.as_ref(), person) {
+            (Install::Tenant, _, _) => ("/tenants".to_owned(), platform, "{}".to_owned()),
+            (Install::Issuer(_), Some(made), _) => (
+                format!("/tenants/{}/issuers", made.tenant),
+                platform,
+                made.issuer.binding(AUDIENCE),
+            ),
+            (Install::App(_, app), Some(_), Some(person)) => {
+                let readable = APP_NAMES.get(app).copied().unwrap_or_default();
+                ("/apps".to_owned(), person, format!(r#"{{"readable_name":"{readable}"}}"#))
+            }
+            (Install::Deploy(tenant, app), Some(made), Some(person)) => {
+                let Some(place) = self.place_of(tenant, app)? else {
+                    return Ok(false);
+                };
+                let Some(id) = made.apps.iter().find(|(made, _)| *made == app).map(|(_, id)| id) else {
+                    return Ok(false);
+                };
+                let Some(fixture) = self.fixtures.get(app) else {
+                    return Ok(false);
+                };
+                // The operator runs admission on the bundle for this app before its people propose it.
+                apps::admit(&self.front.store, &place.actor(""), fixture);
+                (format!("/apps/{id}/bundles"), person, fixture.written.clone())
+            }
+            _ => return Ok(false),
+        };
+        let Some(answer) = self.at_a_door(&path, &key, &signer, &body)? else {
+            return Ok(false);
+        };
+        if !front::done(&answer) {
+            return Ok(false);
+        }
+        self.pending.remove(at);
+        self.made_by(is, &answer)?;
+        Ok(true)
+    }
+
+    /// What a request of the install path that went through made, and what of the install path comes after it.
+    fn made_by(&mut self, is: Install, answer: &temper_api::ApiAnswer) -> Result<(), Failure> {
+        match is {
+            Install::Tenant => {
+                let (Some(tenant), Some(log)) = (front::said(answer, "tenant"), front::said(answer, "log")) else {
+                    return Err(self.failed(format!("a made tenant's answer names no tenant or log: {answer:?}")));
+                };
                 let issuer = Issuer::drawn(self.swarm.seed, &format!("https://t{tenant}.example/site"), 1);
                 self.made.push(Made {
                     tenant,
@@ -290,121 +416,111 @@ impl Run {
                     issuer,
                     apps: vec![],
                 });
+                self.to_install(Install::Issuer(self.made.len().saturating_sub(1)));
             }
-        }
-        for at in 0..self.made.len() {
-            self.make_its_apps(at)?;
-            self.install_its_apps(at, texts)?;
+            Install::Issuer(tenant) => {
+                for app in 0..APP_NAMES.len() {
+                    self.to_install(Install::App(tenant, app));
+                }
+            }
+            Install::App(tenant, app) => {
+                let Some(id) = front::said(answer, "app") else {
+                    return Err(self.failed(format!("a made app's answer names no app: {answer:?}")));
+                };
+                if let Some(made) = self.made.get_mut(tenant) {
+                    made.apps.push((app, id));
+                }
+                self.to_install(Install::Deploy(tenant, app));
+            }
+            Install::Deploy(tenant, app) => {
+                let Some(place) = self.place_of(tenant, app)? else {
+                    return Ok(());
+                };
+                let at = self.places.iter().position(|one| {
+                    one.counter.or(one.relay).is_some_and(|known| known.tenant == place.tenant)
+                });
+                let at = at.unwrap_or_else(|| {
+                    self.places.push(Tenant {
+                        counter: None,
+                        relay: None,
+                    });
+                    self.places.len().saturating_sub(1)
+                });
+                if let (Some(installed), Some(fixture)) = (self.places.get_mut(at), self.fixtures.get(app)) {
+                    if app == 0 {
+                        installed.counter = Some(place);
+                    } else {
+                        installed.relay = Some(place);
+                    }
+                    self.judge.served.push((place.control(), fixture.hash.clone()));
+                }
+            }
         }
         Ok(())
     }
 
-    /// One of a tenant's people proposes each of its apps' bundles through a node's front (`POST /apps/<app>/bundles`),
-    /// which admission's gate decides and its control actor deploys, under the seed's faults. An app whose bundle a fault
-    /// kept from being deployed is not asked of.
-    fn install_its_apps(&mut self, at: usize, texts: &[(&str, String)]) -> Result<(), Failure> {
-        let Some(made) = self.made.get(at).cloned() else {
-            return Ok(());
+    /// The place the kernel minted for this made tenant's app, read from the ids its answers named.
+    fn place_of(&self, tenant: usize, app: usize) -> Result<Option<Place>, Failure> {
+        let Some(made) = self.made.get(tenant) else {
+            return Ok(None);
+        };
+        let Some((_, id)) = made.apps.iter().find(|(made, _)| *made == app) else {
+            return Ok(None);
         };
         let Ok(tenant) = u128::from_str_radix(&made.tenant, 16) else {
             return Err(self.failed(format!("a made tenant's id {} is no hex", made.tenant)));
         };
-        let mut place = Tenant {
-            counter: None,
-            relay: None,
+        let Ok(app) = u128::from_str_radix(id, 16) else {
+            return Err(self.failed(format!("a made app's id {id} is no hex")));
         };
-        for (readable, app) in &made.apps {
-            let Some((_, text)) = texts.iter().find(|(name, _)| name == readable) else {
-                continue;
-            };
-            let Ok(app_id) = u128::from_str_radix(app, 16) else {
-                return Err(self.failed(format!("a made app's id {app} is no hex")));
-            };
-            let person = made.issuer.signed(&Claims::of(
-                AUDIENCE,
-                &format!("person-of-{}", made.tenant),
-                self.now_ms(),
-            ));
-            let key = self.a_key();
-            let path = format!("/apps/{app}/bundles");
-            let answer = self.at_a_door(&front::post(&path, &key, Some(&person), text))?;
-            if front::goes_through(&answer) {
-                let installed = Some(Place { tenant, app: app_id });
-                if *readable == APP_NAMES[0] {
-                    place.counter = installed;
-                } else {
-                    place.relay = installed;
-                }
-            }
-        }
-        if place.counter.is_some() || place.relay.is_some() {
-            self.places.push(place);
-        }
-        Ok(())
+        Ok(Some(Place { tenant, app }))
     }
 
-    /// The platform binds a tenant's issuer to it, and one of its people makes each of the storm's apps in it, through a
-    /// node's front, under the seed's faults.
-    fn make_its_apps(&mut self, at: usize) -> Result<(), Failure> {
-        let Some(made) = self.made.get(at).cloned() else {
-            return Ok(());
-        };
-        let credential = self.platform.signed(&Claims::of("platform", "operator", self.now_ms()));
-        let key = self.a_key();
-        let path = format!("/tenants/{}/issuers", made.tenant);
-        let binding = front::post(&path, &key, Some(&credential), &made.issuer.binding(AUDIENCE));
-        if !front::goes_through(&self.at_a_door(&binding)?) {
-            return Ok(());
-        }
-        for readable in APP_NAMES {
-            let person = made.issuer.signed(&Claims::of(
-                AUDIENCE,
-                &format!("person-of-{}", made.tenant),
-                self.now_ms(),
-            ));
-            let key = self.a_key();
-            let body = format!(r#"{{"readable_name":"{readable}"}}"#);
-            let answer = self.at_a_door(&front::post("/apps", &key, Some(&person), &body))?;
-            if !front::goes_through(&answer) {
-                continue;
-            }
-            let Some(app) = front::said(&answer, "app") else {
-                return Err(self.failed(format!("a made app's answer names no app: {answer:?}")));
-            };
-            if let Some(made) = self.made.get_mut(at) {
-                made.apps.push((readable.to_owned(), app));
-            }
-        }
-        Ok(())
-    }
-
-    /// One request at the front of a node that takes work, by production's shell loop: an answer that neither goes
-    /// through nor says the node is unavailable ends the run, since the storm's own requests are well formed and under
-    /// faults the API answers only 503.
-    fn at_a_door(&mut self, request: &temper_api::ApiRequest) -> Result<temper_api::ApiAnswer, Failure> {
-        let taking: Vec<u64> = {
-            let world = self.sim.world();
-            let nodes = world.nodes();
-            nodes
-                .iter()
-                .filter(|node| node.admitting() && !node.stalled())
-                .map(temper_sim::NodeView::id)
-                .collect()
-        };
-        // A caller's request goes in by whichever node takes work that the seed draws, as the storm's own do.
-        let drawn = taking.get(self.draw.choose(taking.len().max(1))).copied();
-        let node = drawn.or_else(|| self.swarm.nodes.first().copied()).unwrap_or(1);
-        let answer = front::http(self, node, request)?;
-        if !front::goes_through(&answer) && !front::unavailable(&answer) {
+    /// One request at the front of a node, by production's shell loop, under its key, its first try at a node the seed
+    /// draws and each try signed by its caller then: sent again under the same key after a `503`, by the one client's
+    /// rule for a write under a key (`client::tries`), for as long as a node promises its caller of an ask. An answer
+    /// that neither goes through, nor says admission is under way, nor says the node is unavailable ends the run, since
+    /// the storm's own requests are well formed and under faults the API answers only 503. None is what a caller hears
+    /// when no node took work in all that time.
+    fn at_a_door(
+        &mut self,
+        path: &str,
+        key: &str,
+        (issuer, audience, subject): &(Issuer, String, String),
+        body: &str,
+    ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
+        let first = self
+            .swarm
+            .nodes
+            .get(self.draw.choose(self.swarm.nodes.len().max(1)))
+            .copied()
+            .map_or(To::Any, To::Prefer);
+        let Self {
+            sim, judge, front, ..
+        } = self;
+        let heard = client::tries(
+            sim,
+            judge,
+            first,
+            |sim, judge, node| {
+                let claims = Claims::of(audience, subject, sim.world().elapsed_ms());
+                let request = front::post(path, key, Some(&issuer.signed(&claims)), body);
+                front::http((sim, judge), front, node, &request)
+            },
+            front::unavailable,
+        )?;
+        if let Some(answer) = heard.as_ref()
+            && !front::done(answer)
+            && !front::under_way(answer)
+            && !front::unavailable(answer)
+        {
             return Err(self.failed(format!(
-                "{} {} was refused: {} {}",
-                request.method,
-                request.path,
+                "POST {path} was refused: {} {}",
                 answer.status,
                 String::from_utf8_lossy(&answer.body)
             )));
         }
-        Ok(answer)
+        Ok(heard)
     }
 
     /// The run stops here, on this.
@@ -518,6 +634,8 @@ impl Run {
                     }
                 }
                 Kind::Schedule => self.steps(1)?,
+                Kind::Install => self.install_next(|is| !matches!(is, Install::Deploy(..)))?,
+                Kind::Deploy => self.install_next(|is| matches!(is, Install::Deploy(..)))?,
             }
         }
         Ok(())
