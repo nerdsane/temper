@@ -1,10 +1,13 @@
 //! What this unit's scenarios share: one real app, written in Quint and read by the one loader, real nodes running the one
 //! machine, the production API holding the IR its program would hold, and a shell that moves the bytes that API asks it to
-//! and nothing else. A script's requests run one at a time with no fault but the holder deaths the seed draws, and its last
-//! part runs under the seed's faults.
+//! and nothing else. A script's requests run one at a time, each actor their turns name asked through a node's door by the
+//! scenarios' one client, which waits under the seed's faults as a real caller does, the holder deaths the seed draws
+//! besides; and its last part runs under the seed's faults.
 use crate::Ending;
+use crate::client::{self, Ask, Asks, Way};
 use crate::read_first_path::{Claims, Issuer, Marks, bind_body};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::mem;
 use temper_api::{Api, ApiAnswer, ApiRequest, Asking, Turn};
 use temper_check::gate::{bundle_hash, verdict_on};
 use temper_check::loader::{BundleFile, generate_marked_part, load};
@@ -17,6 +20,7 @@ use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::chain::Link;
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveTable, Serving};
 use temper_kernel::log::LOG_PREFIX;
+use temper_kernel::outcome::CallEnded;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, field};
 use temper_kernel::seal::{KeyMaterial, Nonce};
 use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World as SimWorld};
@@ -196,7 +200,6 @@ pub struct Shell {
     draws: Schedule,
     work: VecDeque<Work>,
     out: Option<Out>,
-    raw: BTreeMap<Vec<u8>, Vec<u8>>,
     broken: Option<String>,
     /// What no row of an actor whose name holds the first of these may hold, for as long as the run lasts.
     pub never_kept: Vec<(String, String)>,
@@ -222,7 +225,6 @@ impl Shell {
             draws: Schedule::stream(seed, "api-nonces"),
             work: VecDeque::new(),
             out: None,
-            raw: BTreeMap::new(),
             broken: None,
             never_kept: Vec::new(),
             unread: BTreeSet::new(),
@@ -349,7 +351,6 @@ impl Scenario for Shell {
         self.clock_ms = world.elapsed_ms();
         match event {
             Event::Answered { actor, body, reply, .. } => {
-                self.raw.insert(body.clone(), reply.clone());
                 if self.is_for_out(actor, body) {
                     self.goes_on(Some(reply));
                 }
@@ -476,10 +477,11 @@ impl World {
         let body = recorded
             .to_bytes()
             .map_err(|why| format!("a request's form: {}", why.0))?;
-        let reply = world
-            .ask_now(CLUSTER_LOG, &body)?
-            .ok_or("the cluster's first start got no answer")?;
-        match PlatformReply::from_bytes(&reply) {
+        let ended = world.ask(CLUSTER_LOG, &body)?;
+        let Some((_, CallEnded::Replied(reply))) = ended.as_ref().and_then(Event::call_ended) else {
+            return Err("the cluster's first start got no answer".into());
+        };
+        match PlatformReply::from_bytes(reply) {
             Ok(PlatformReply::Applied { .. }) => Ok(world),
             other => Err(format!("the cluster's first start did not record its issuer: {other:?}").into()),
         }
@@ -525,23 +527,27 @@ impl World {
         }
     }
 
-    fn ask_now(&mut self, actor: &str, body: &[u8]) -> Result<Option<Vec<u8>>, Stop> {
-        self.shell.raw.remove(body);
-        for _ in 0..ATTEMPTS {
-            let up = self.up();
-            if let Some(from) = up.get(self.turns.choose(up.len().max(1))).copied() {
-                self.sim.send(from, actor, body, &mut self.shell)?;
-            }
-            self.sim.drive(&mut self.shell, |_| true, |_| false)?;
-            if let Some(reply) = self.shell.raw.remove(body) {
-                return Ok(Some(reply));
-            }
-            self.sim.pass(LEASE_PASSED_MS, &up, &mut self.shell)?;
-            if let Some(reply) = self.shell.raw.remove(body) {
-                return Ok(Some(reply));
-            }
-        }
-        Ok(None)
+    /// One ask of an actor, through a node's door as a node's shell asks it, by the scenarios' one client (decision
+    /// 164 (h)), and how its last try ended, if anything was heard of it.
+    fn ask(&mut self, actor: &str, body: &[u8]) -> Result<Option<Event>, Stop> {
+        let ask = Ask {
+            way: Way::Door,
+            is: Asks::of(body),
+            actor,
+            body,
+        };
+        Ok(client::ask(&mut self.sim, &mut self.shell, ask)?.ended)
+    }
+
+    /// The API hears how this ask of the turn it made ended, as a node's shell tells it, at the time it ended: nothing
+    /// heard may have run.
+    fn heard(&mut self, asking: Asking) -> Result<Turn, Stop> {
+        let ended = self.ask(&asking.actor, &asking.body)?;
+        let ended = ended
+            .as_ref()
+            .and_then(Event::call_ended)
+            .map_or(CallEnded::MayHaveRun, |(_, ended)| ended);
+        Ok(self.shell.api.heard(asking, ended, self.now_ms()))
     }
 
     /// The node that holds this actor, whose copy of its log is the longest.
@@ -595,9 +601,7 @@ impl World {
             if self.turns.choose(REPLACED_ONE_IN) == 0 {
                 self.holder_dies(&asking.actor)?;
             }
-            let reply = self.ask_now(&asking.actor, &asking.body)?;
-            let now_ms = self.now_ms();
-            turn = self.shell.api.heard(asking, reply.as_deref(), now_ms);
+            turn = self.heard(asking)?;
         }
         Err("a request asked more than any takes".into())
     }
@@ -616,11 +620,7 @@ impl World {
             match turn {
                 Turn::Admit(asked) => return Ok(Ok(asked)),
                 Turn::Done(answer) => return Ok(Err(answer)),
-                Turn::Ask(asking) => {
-                    let reply = self.ask_now(&asking.actor, &asking.body)?;
-                    let now_ms = self.now_ms();
-                    turn = self.shell.api.heard(asking, reply.as_deref(), now_ms);
-                }
+                Turn::Ask(asking) => turn = self.heard(asking)?,
             }
         }
         Err("a request asked more than any takes".into())
@@ -720,14 +720,16 @@ impl World {
         self.shell.work = work.into();
         self.sim.run(&mut self.shell)?;
         self.sim.quiet(&mut self.shell)?;
+        // What is left goes one at a time by the one client, out of the workload's reach: the client's waits run the
+        // schedule, which would otherwise hand the workload's next request out, and a request it took up then would
+        // still be out, and never judged, when this ends.
+        let rest = mem::take(&mut self.shell.work);
         if let Some(out) = self.shell.out.take() {
-            let reply = self.ask_now(&out.asking.actor, &out.asking.body)?;
-            let now_ms = self.now_ms();
-            let turn = self.shell.api.heard(out.asking, reply.as_deref(), now_ms);
+            let turn = self.heard(out.asking)?;
             let answer = self.run_out(turn)?;
             self.shell.judge(&out.holds, &answer);
         }
-        while let Some(next) = self.shell.work.pop_front() {
+        for next in rest {
             let answer = self.http(&next.request)?;
             self.shell.judge(&next.holds, &answer);
         }

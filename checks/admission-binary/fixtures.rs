@@ -37,12 +37,13 @@ use temper_quint::library::TEXT as LIBRARY;
 /// new values take a new version, in `THIS_RELEASE` or `IR_VERSION`, which re-admits every app (S-EVOLVE-12),
 /// and a new row here, so a new hash under an old version fails. A checker whose code moved with its table
 /// unchanged takes a new version too, under the same hash.
-const CHECKER_RELEASES: [(u64, &str); 5] = [
+const CHECKER_RELEASES: [(u64, &str); 6] = [
     (1, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
     (2, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
     (3, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
     (5, "fe9f90dd8cee07771ba78ef20f6b554fc84025300e942d4ba97e2d10e4e6401c"),
     (6, "363e1314370811d4779b3235f60ddb65f7e7cf2c2d549899ee579cf5a389122b"),
+    (7, "7c2ba60acd52e35f33315badf2463079e9b8d7a07d781f858fe0cff45a11aee6"),
 ];
 const BUDGET_RELEASES: [(u64, &str); 4] = [
     (1, "4fa25804a24e8ffe9e6c878d0a36ff51401a07d0f9eefd8d63c5417f2ce98da5"),
@@ -50,13 +51,14 @@ const BUDGET_RELEASES: [(u64, &str); 4] = [
     (3, "39a0561c18674dab6541966a42eaa3144628652ec6ef671c77078b458e4a93ad"),
     (4, "8fc18c4bef0932dd1767b00939396a606ca8222956f6077931377a470358ab6f"),
 ];
-const LIBRARY_RELEASES: [(u64, &str); 6] = [
+const LIBRARY_RELEASES: [(u64, &str); 7] = [
     (1, "348ffe7917708aef8232bca2f45c7cdf87d71738c945b33f88cb23d8d0848dda"),
     (2, "678d1ea8de980c313b0aa0e307b9db077892f20b41b9a06ff2ee0fd4ba0e7623"),
     (3, "1c39fdf0ef6a551c3d0e0e6dc046a788a456843acff44b1a3df1e21c8592c8a6"),
     (4, "aad05b17881369472e3044476cc26470ed76367a434b73bde429a399e8db1974"),
     (5, "05b22dd724db50395d656ecac67af32ea6c39cc5490b554bd44fd0a659562cb1"),
     (6, "2c9071b6a8c579d5dbf20ee9a407dbd38daf11014731c00601595598a11a1a9c"),
+    (7, "4aadc7d8aca5558999ec5bb8e631bd08c19572ce968657099101292683aa2f03"),
 ];
 
 /// An app the one loader takes, before the real generator writes its marked part.

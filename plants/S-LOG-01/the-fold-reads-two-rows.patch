@@ -2,15 +2,15 @@ check: 49-log-checked-at-its-position
 why: S-LOG-01: the fold reads two rows, so every later move is checked against old state and fills the position after them, over a row that already stands. From RED.md's table in scenarios/kernel/commit-core: the fold reads two rows.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index e6e39ebc..5d1c461b 100644
+index e3dd1149c..d85b2ca64 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -1032,7 +1032,7 @@ impl LogSoFar {
+@@ -1503,7 +1503,7 @@ impl LogSoFar {
      /// is said from the rows before it.
      fn read(app: &App, txn: &mut impl Txn) -> Result<Self, MachineError> {
          let mut log = Self::default();
 -        for (_, row) in commit_rows(txn)? {
 +        for (_, row) in txn.list(crate::log::LOG_PREFIX, b"", 2)? {
              let commit = CommitRecord::from_row(&row)?;
-             log.next_position = commit
-                 .position
+             log.fold_commit(app, &commit)?;
+         }

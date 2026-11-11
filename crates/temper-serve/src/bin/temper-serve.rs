@@ -22,9 +22,10 @@ use temper_api::http::{Framing, frame, framed};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, Turn};
 use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
-use temper_egress::vault::Vault;
+use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
-use temper_host::pointers::{Asked as AskedOfActor, NodeFacts, NodeWork, OpenWork, Pointers, Standing};
+use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
+use temper_host::start::{AtTheLog, StartWork, Starting};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
 use temper_io::listen::{Reading, take_requests};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
@@ -32,24 +33,24 @@ use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::{Hash, bundle_hash, bytes_of_hex, sha256};
 use temper_ir::kinds::App;
-use temper_ir::limits::{BOOT_ASK_AGAIN, Count, DepthLeft, POINTER_TURN_EVERY, RECURSION, WAKE_SCAN_EVERY};
+use temper_ir::limits::{Count, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load, verdicts_among};
+use temper_kernel::asks::Asks;
 use temper_kernel::commit::{MoveReply, Serving};
 use temper_kernel::control::{CONTROL_ACTOR, ControlRequest};
 use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
 use temper_kernel::keys::{KeyTable, RootKey};
-use temper_kernel::outcome::{CallEnded, ReadRequest};
+use temper_kernel::outcome::CallEnded;
 use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{
-    CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, a_start_told_on_nothing,
-    changes_in_commit, commit_ask,
+    CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, changes_in_commit, commit_ask,
 };
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::{HeldBundle, NodeBundles};
-use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport};
+use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartReport};
 use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
     Asked, Confirmed, Latest, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, file_under, run_here,
@@ -68,7 +69,9 @@ enum WillNotServe {
     Usage(&'static str),
     File(&'static str, IoFailure),
     Malformed(&'static str),
-    Node,
+    /// The node did not start or run: what it was doing, and the kind of failure the system said.
+    Node(IoFailure),
+    ModuleHost,
     Listener(IoFailure),
 }
 
@@ -79,9 +82,21 @@ impl WillNotServe {
             Self::Usage(what) => format!("usage: {what}"),
             Self::File(what, failure) => format!("{what}: {} ({})", failure.doing, failure.kind),
             Self::Malformed(what) => String::from(*what),
-            Self::Node => String::from("the node did not start"),
+            Self::Node(failure) => format!("the node did not start: {} ({})", failure.doing, failure.kind),
+            Self::ModuleHost => String::from("the module host did not start"),
             Self::Listener(failure) => format!("the listener: {} ({})", failure.doing, failure.kind),
         }
+    }
+}
+
+/// Why the node did not start or run, while it was doing this: the kind of failure the system said, as it came, and
+/// nothing else of it.
+fn node_failed(doing: &'static str) -> impl Fn(std::io::Error) -> WillNotServe {
+    move |failure| {
+        WillNotServe::Node(IoFailure {
+            doing,
+            kind: failure.kind(),
+        })
     }
 }
 
@@ -533,7 +548,7 @@ struct Shell {
     apps: Vec<NamedApp>,
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
-    vault: Option<Arc<Vault<RootKey>>>,
+    vault: Option<Arc<Vault<RootKey, ShellDraws>>>,
     /// What this node holds of each app's grants that a machine may be waiting on.
     followed: Vec<FollowedGrants>,
     /// What it follows of the grants of each app it found as it ran.
@@ -564,30 +579,6 @@ impl Shell {
 
     /// One ask of an actor, through this node's door: on an actor with no files, what leaves nothing gets its answer
     /// with no claim, and a listing that failed is no answer, so nothing is said to be absent (S-CLUSTER-02).
-    /// One ask of a start, of the cluster's log. On a log with no files, its read is told what it finds with no claim,
-    /// as a caller's is at the door, and nothing of the log's moves is on its way (S-CLUSTER-02). Its record writes, so
-    /// it goes to the log, as the door would send it, and so does an ask of a log with files. A listing that failed is
-    /// no answer.
-    fn ask_at_start(&self, body: &[u8], now_ms: u64) -> Option<Vec<u8>> {
-        match self.node.has_files(CLUSTER_LOG) {
-            None => {
-                say(&format!("serve: a listing of {CLUSTER_LOG} failed"));
-                None
-            }
-            Some(true) => reply_of(self.node.ask(CLUSTER_LOG, body)),
-            Some(false) => match a_start_told_on_nothing(mint_running(CLUSTER_LOG), body, now_ms) {
-                Ok(Some(reply)) => Some(reply),
-                Ok(None) => reply_of(self.node.ask(CLUSTER_LOG, body)),
-                Err(why) => {
-                    say(&format!(
-                        "serve: the cluster's log could not read what a start asked: {why:?}"
-                    ));
-                    None
-                }
-            },
-        }
-    }
-
     fn ask(&self, actor: &str, body: &[u8]) -> Asked {
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
         let listed = self.node.has_files(actor);
@@ -710,15 +701,39 @@ fn may_seal(asked: &[u8]) -> bool {
     PlatformRequest::from_bytes(asked).is_ok_and(|request| request.action == PlatformAction::WriteVaultKey)
 }
 
-/// The vault this node keeps on the operator's store, if it was told of one: under the root key, in the bucket's name.
-/// Its randomness is a digest of the root key's file, this node, this boot and how many came before it, since a program
-/// of ours reads no other source, and only who holds the root can work it out.
+/// The vault's randomness on this node: a digest of the root key's file, this node, this boot and how many came before
+/// it, since a program of ours reads no other source, and only who holds the root can work it out.
+struct ShellDraws {
+    seed: KeyBytes,
+    node: u64,
+    boot: u64,
+    count: AtomicU64,
+}
+
+impl Draws for ShellDraws {
+    fn draw(&self) -> u64 {
+        let count = self.count.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+        let mut framed = b"vault".to_vec();
+        framed.extend_from_slice(&self.seed);
+        framed.extend_from_slice(&self.node.to_be_bytes());
+        framed.extend_from_slice(&self.boot.to_be_bytes());
+        framed.extend_from_slice(&count.to_be_bytes());
+        let mut drawn = [0; size_of::<u64>()];
+        for (to, from) in drawn.iter_mut().zip(sha256(&framed).0) {
+            *to = from;
+        }
+        u64::from_be_bytes(drawn)
+    }
+}
+
+/// The vault this node keeps on the operator's store, if it was told of one: under the root key, in the bucket's name,
+/// with [`ShellDraws`] for its randomness.
 fn vault_of(
     settings: &Settings,
     seed: KeyBytes,
     (node, boot): (u64, u64),
     trusted: &Authorities,
-) -> Result<Option<Arc<Vault<RootKey>>>, WillNotServe> {
+) -> Result<Option<Arc<Vault<RootKey, ShellDraws>>>, WillNotServe> {
     let Some(store) = &settings.vault_store else {
         return Ok(None);
     };
@@ -727,31 +742,24 @@ fn vault_of(
         RootKey::from_configuration(KeyMaterial::from_bytes(seed)),
     )
     .map_err(|_| WillNotServe::Malformed("--bucket is no one segment"))?;
-    let mut count = 0_u64;
-    let draw = Box::new(move || {
-        count = count.saturating_add(1);
-        let mut framed = b"vault".to_vec();
-        framed.extend_from_slice(&seed);
-        framed.extend_from_slice(&node.to_be_bytes());
-        framed.extend_from_slice(&boot.to_be_bytes());
-        framed.extend_from_slice(&count.to_be_bytes());
-        let mut drawn = [0; size_of::<u64>()];
-        for (to, from) in drawn.iter_mut().zip(sha256(&framed).0) {
-            *to = from;
-        }
-        u64::from_be_bytes(drawn)
-    });
+    let draw = ShellDraws {
+        seed,
+        node,
+        boot,
+        count: AtomicU64::new(0),
+    };
     let client = Client::on_this_host(trusted);
     let vault = Vault::new(client, store, table, draw)
         .map_err(|_| WillNotServe::Malformed("--vault-store is no URL the one parse takes"))?;
     Ok(Some(Arc::new(vault)))
 }
 
-/// Whether this ask is of a move's: none of what else an actor is asked, by the forms those are in.
+/// Whether this ask is of a move's: one that may change its record, as the kernel reads what a request asks
+/// ([`Asks::of`]), and no platform log's or control actor's.
 fn is_of_a_move(body: &[u8]) -> bool {
-    PlatformRequest::from_bytes(body).is_err()
+    Asks::of(body) != Asks::Nothing
+        && PlatformRequest::from_bytes(body).is_err()
         && ControlRequest::from_bytes(body).is_err()
-        && ReadRequest::from_bytes(body).is_err()
 }
 
 /// What a move came to, in the kernel's own terms, for whoever runs this node: only that, as its reply holds no
@@ -810,58 +818,58 @@ impl NodeFacts for OnThisNode<'_> {
     }
 }
 
-/// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs. A
-/// deploy reaches this node here, with no restart.
+/// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs, as
+/// `temper_host::pointers::PointerTurns` takes them. A deploy reaches this node here, with no restart.
 fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>) -> Result<(), WillNotServe> {
-    let mut pointers = Pointers::default();
-    let mut replies: Vec<(AskedOfActor, Option<Vec<u8>>)> = Vec::new();
-    node.keep_running(POINTER_TURN_EVERY.value().0, move |node| {
-        let board = node.board_rows();
-        if board.is_empty() && replies.is_empty() {
+    let mut turns = PointerTurns::default();
+    node.keep_running(PointerTurns::every_ms(), move |node| {
+        if let Err(why) = turns.begin(&node.board_rows(), &OnThisNode(node)) {
+            say(&format!("serve: a turn at this node's pointers said {}", why.0));
             return;
         }
-        let heard = core::mem::take(&mut replies);
-        let work = match pointers.turn(&board, heard, &OnThisNode(node)) {
-            Ok(work) => work,
-            Err(why) => {
-                say(&format!("serve: a turn at this node's pointers said {}", why.0));
-                return;
-            }
-        };
-        for one in work {
+        while let Some(one) = turns.next_work() {
             match one {
                 NodeWork::Put { key, value } => node.board_put(&key, &value),
                 NodeWork::Remove { key } => node.board_remove(&key),
                 NodeWork::Load { actor } => node.load(&actor),
-                NodeWork::Ask { asked, actor, body } => {
-                    replies.push((asked, reply_of(node.ask(&actor, &body))));
-                }
+                NodeWork::Ask { actor, body, .. } => turns.heard(reply_of(node.ask(&actor, &body))),
             }
         }
     })
-    .map_err(|_| WillNotServe::Node)
+    .map_err(node_failed("keeping its pointers"))
 }
 
 /// A cluster's first start: what the node asks its log when it boots, which records the issuer the operator named if
-/// none is recorded (S-CLUSTER-02).
+/// none is recorded (S-CLUSTER-02), each ask through the log's door, as `temper_host::start` says.
 fn first_start(shell: &Shell, config: &OperatorConfig) {
-    let mut starts = NodeStarts::booted_on(config);
-    // Nothing to ask now may be an ask's wait to go again, and nothing to ask past that wait is the end of it.
-    let mut waited = false;
+    let mut starting = Starting::booted_on(config);
+    let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
     loop {
-        let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
-        if let Some(ask) = starts.next_ask(now_ms) {
-            waited = false;
-            let reply = shell.ask_at_start(&ask, now_ms);
-            starts.heard(reply.as_deref(), Node::<Hosted<PlatformMachine>>::now_ms());
-        } else if waited {
-            break;
-        } else {
-            waited = true;
-            Node::<Hosted<PlatformMachine>>::wait_ms(BOOT_ASK_AGAIN.value().0);
+        let at_ms = now_ms();
+        match starting.next(at_ms) {
+            None | Some(StartWork::Done) => break,
+            Some(StartWork::Wait(ms)) => Node::<Hosted<PlatformMachine>>::wait_ms(ms),
+            Some(StartWork::List) => {
+                let reply = match starting.listed(mint_running(CLUSTER_LOG), shell.node.has_files(CLUSTER_LOG), at_ms) {
+                    Some(AtTheLog::Ask(ask)) => reply_of(shell.node.ask(CLUSTER_LOG, &ask)),
+                    Some(AtTheLog::Told(reply)) => Some(reply),
+                    Some(AtTheLog::ListingFailed) => {
+                        say(&format!("serve: a listing of {CLUSTER_LOG} failed"));
+                        None
+                    }
+                    Some(AtTheLog::Unreadable(why)) => {
+                        say(&format!(
+                            "serve: the cluster's log could not read what a start asked: {why:?}"
+                        ));
+                        None
+                    }
+                    None => None,
+                };
+                starting.heard(reply.as_deref(), now_ms());
+            }
         }
     }
-    for report in starts.reports() {
+    for report in starting.starts().reports() {
         match report {
             StartReport::PlatformIssuerDiffers { stored, configured } => say(&format!(
                 "serve: the log's platform issuer is {}, and it stands over the configured {}",
@@ -888,7 +896,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         key: read("the node's key", &settings.node_key)?.into_bytes(),
     };
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
-    let host = ModuleHost::new().map_err(|_| WillNotServe::Node)?;
+    let host = ModuleHost::new().map_err(|_| WillNotServe::ModuleHost)?;
     let (bundles, followed, outside_work) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api, &host)?;
     let mut given = Given::from(bundles);
     let mut learned = None;
@@ -915,7 +923,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         },
         given,
     )
-    .map_err(|_| WillNotServe::Node)?;
+    .map_err(node_failed("starting the node"))?;
     keep_the_pointers(&node)?;
     let boot = Node::<Hosted<PlatformMachine>>::now_ms();
     // The authorities every https call of this node trusts, read once (decision 143, item 12).
@@ -968,7 +976,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         say(&format!("serve: {} {} {}", request.method, request.path, answer.status));
         framed(&answer)
     };
-    take_requests(&settings.listen, reading, answering).map_err(WillNotServe::Listener)
+    take_requests(&settings.listen, temper_api::http::busy(), reading, answering).map_err(WillNotServe::Listener)
 }
 
 fn main() -> ExitCode {
@@ -1006,12 +1014,11 @@ mod outside {
     use temper_egress::door::{EgressDoor, Outcome};
     use temper_egress::effects::{DoorCall, DoorCalling};
     use temper_host::Hosted;
-    use temper_host::node_task::{AskFailed, Asking, NodeSeam, NodeWork, Running, Waiting};
+    use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting, asks_outside};
     use temper_ir::hash::sha256;
     use temper_ir::kinds::door::Door;
     use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
     use temper_ir::values::{Name, Value};
-    use temper_kernel::control::CONTROL_ACTOR;
     use temper_kernel::module_call::{FailedCall, ModuleEnded};
     use temper_kernel::platform::PlatformMachine;
     use temper_kernel::scope::{AppScope, ScopeHandle, ScopedMap};
@@ -1019,7 +1026,7 @@ mod outside {
     use temper_wasm::{AppModules, DeadlineClock};
     use temperd_runtime::node::{Asked, Confirmed, Node, on_a_thread, run_here};
 
-    use super::WillNotServe;
+    use super::{WillNotServe, node_failed};
 
     type ThisNode = Node<Hosted<PlatformMachine>>;
 
@@ -1038,11 +1045,13 @@ mod outside {
     }
 
     impl OnThisHost {
-        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (seed, trusted): (KeyBytes, &Authorities)) -> Self {
+        /// It takes its authorities whole and copies nothing, so `clone` calls this and this never calls back: a copy is the
+        /// caller's to make.
+        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (seed, trusted): (KeyBytes, Authorities)) -> Self {
             Self {
                 node,
-                door: EgressDoor::new(Client::on_this_host(trusted), doors, &[]),
-                trusted: trusted.clone(),
+                door: EgressDoor::new(Client::on_this_host(&trusted), doors, &[]),
+                trusted,
                 doors: doors.to_vec(),
                 modules,
                 seed,
@@ -1063,7 +1072,7 @@ mod outside {
                 self.node.clone(),
                 &self.doors,
                 self.modules.clone(),
-                (self.drawn(), &self.trusted),
+                (self.drawn(), self.trusted.clone()),
             )
         }
     }
@@ -1127,13 +1136,6 @@ mod outside {
         }
     }
 
-    /// One app's outside work: every name of it starts with its prefix.
-    struct AppsWork {
-        prefix: String,
-        control: String,
-        work: NodeWork<OnThisHost>,
-    }
-
     /// What this node's outside work holds of one app: its key prefix and handle, its doors and its modules.
     pub struct AppHeld {
         pub prefix: String,
@@ -1157,7 +1159,7 @@ mod outside {
         // What each app's bundle declares of its doors is copied whole, and nothing here writes one (S-EVOLVE-08).
         let asking: Vec<(String, Vec<Door>)> = apps
             .iter()
-            .filter(|app| !app.modules.is_empty() || app.doors.iter().any(|door| matches!(door, Door::Destination(..))))
+            .filter(|app| asks_outside(&app.doors, !app.modules.is_empty()))
             .map(|app| (app.prefix.clone(), app.doors.clone()))
             .collect();
         let mut held = ScopedMap::new();
@@ -1168,14 +1170,10 @@ mod outside {
             held: Arc::new(held),
             app_of,
         };
-        let mut works: Vec<AppsWork> = asking
-            .into_iter()
-            .map(|(prefix, doors)| AppsWork {
-                control: format!("{prefix}{CONTROL_ACTOR}"),
-                work: NodeWork::new(OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted))),
-                prefix,
-            })
-            .collect();
+        let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
+            let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted.clone()));
+            (prefix, seam)
+        }));
         // A module call stops at its deadline only if this goes on (S-MODULE-09). It never ends, and dies with the process.
         let mut ticking: Pin<Box<dyn Future<Output = ()> + Send>> = Box::pin(on_a_thread(move || {
             loop {
@@ -1187,16 +1185,10 @@ mod outside {
             let _started = ticking.as_mut().poll(turn).is_ready();
             if let Some(commit) = commit {
                 hear_commit(&commit);
-                let Confirmed { actor, epoch, .. } = commit;
-                let its_app = works.iter_mut().find(|app| actor.starts_with(&app.prefix));
-                if let Some(app) = its_app.filter(|app| actor != app.control) {
-                    app.work.heard(&actor, epoch);
-                }
+                works.heard(&commit.actor, commit.epoch);
             }
-            for app in &mut works {
-                app.work.turn(turn);
-            }
+            works.turn(turn);
         })
-        .map_err(|_| WillNotServe::Node)
+        .map_err(node_failed("running off its handlers"))
     }
 }

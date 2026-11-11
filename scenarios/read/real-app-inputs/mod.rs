@@ -5,6 +5,8 @@
 use crate::Entry;
 
 mod a_binding_lists_its_agents_kinds;
+mod a_body_past_its_cap_is_heard_refused;
+mod a_caller_past_the_cap_is_told_the_node_is_busy;
 mod a_child_is_reached_after_a_live_deploy;
 mod a_child_is_reached_by_its_id;
 mod a_conflict_names_the_child_that_holds_a_value;
@@ -19,6 +21,7 @@ mod a_program_id_that_is_no_text_is_no_person;
 mod a_read_gives_what_a_move_takes;
 mod a_refused_page_says_why;
 mod a_repeat_is_read_as_it_was_sent;
+mod a_spawn_makes_only_its_own_records_child;
 mod a_value_is_claimed_through_the_route;
 mod a_wrong_value_moves_nothing;
 mod an_input_option_takes_what_it_holds;
@@ -101,7 +104,19 @@ pub const SCENARIOS: &[Entry] = &[
         run: a_program_id_that_is_no_text_is_no_person::run,
     },
     Entry {
+        name: "a_caller_past_the_cap_is_told_the_node_is_busy",
+        run: a_caller_past_the_cap_is_told_the_node_is_busy::run,
+    },
+    Entry {
+        name: "a_body_past_its_cap_is_heard_refused",
+        run: a_body_past_its_cap_is_heard_refused::run,
+    },
+    Entry {
         name: "any_valid_id_reaches_its_record",
         run: any_valid_id_reaches_its_record::run,
+    },
+    Entry {
+        name: "a_spawn_makes_only_its_own_records_child",
+        run: a_spawn_makes_only_its_own_records_child::run,
     },
 ];

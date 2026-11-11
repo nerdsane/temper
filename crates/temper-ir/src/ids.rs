@@ -17,6 +17,8 @@ use crate::encoding::{Canonical, read_byte, read_bytes, utf8, write_bytes};
 use crate::errors::InputError;
 use crate::limits::{DepthLeft, fits_a_record_id};
 //@ use crate::limits::record_id_most;
+/*~ use crate::encoding::is_utf8; ~*/
+/*~ use crate::limits::record_id_most; ~*/
 //@ use vstd::prelude::*;
 
 //@ verus! {
@@ -64,6 +66,8 @@ pub(crate) fn name_text(text: &[u8], reading: &'static str) -> Result<Vec<u8>, I
     Ok(copy)
 }
 
+/*~ verus! { ~*/
+
 //@ /// Does a control character (Unicode's Cc: U+0000 to U+001F and U+007F to U+009F) start at `at` of this text?
 //@ pub open spec fn control_at(text: Seq<u8>, at: int) -> bool {
 //@     text[at] < 0x20 || text[at] == 0x7f || (text[at] == 0xc2 && at + 1 < text.len() && text[at + 1] < 0xa0)
@@ -76,9 +80,24 @@ pub(crate) fn name_text(text: &[u8], reading: &'static str) -> Result<Vec<u8>, I
 //@         && forall|i: int| 0 <= i < text.len() ==> !#[trigger] control_at(text, i)
 //@ }
 
+/*~
+/// Does a control character (Unicode's Cc: U+0000 to U+001F and U+007F to U+009F) start at `at` of this text?
+pub open spec fn control_at(text: Seq<u8>, at: int) -> bool {
+    text[at] < 0x20 || text[at] == 0x7f || (text[at] == 0xc2 && at + 1 < text.len() && text[at + 1] < 0xa0)
+}
+
+/// The text of an id: not empty, within its bound, and text with no control character. The same rule as the
+/// encoding's proof states above, for the core's proof (checks/49-core-proofs).
+pub open spec fn is_id_text(text: Seq<u8>) -> bool {
+    text.len() > 0 && text.len() <= record_id_most() && is_utf8(text)
+        && forall|i: int| 0 <= i < text.len() ==> !#[trigger] control_at(text, i)
+}
+~*/
+
 /// The one rule of an id's text, for `OpaqueId::parse`, its encoder and its decoder (S-IR-05).
-pub(crate) fn id_text(text: &[u8]) -> bool
+pub(crate) fn id_text(text: &[u8]) -> bool /*~ named holds ~*/
 //@ ensures result == is_id_text(text@),
+/*~ ensures holds == is_id_text(text@), ~*/
 {
     //@ reveal(is_id_text);
     let length = text.len();
@@ -92,6 +111,13 @@ pub(crate) fn id_text(text: &[u8]) -> bool
     //@     done <= length,
     //@     forall|i: int| 0 <= i < done ==> !#[trigger] control_at(text@, i),
     //@ decreases length - done,
+    /*~
+        invariant
+            length == text@.len(),
+            done <= length,
+            forall|i: int| 0 <= i < done ==> !#[trigger] control_at(text@, i),
+        decreases length - done,
+    ~*/
     {
         let next = done.saturating_add(1);
         let (byte, after) = match (text.get(done), text.get(next)) {
@@ -102,12 +128,15 @@ pub(crate) fn id_text(text: &[u8]) -> bool
         if byte < b' ' || byte == b'\x7f' || opens_a_control {
             //@ assert(control_at(text@, done as int));
             //@ proof { reveal(is_id_text); }
+            /*~ proof { assert(control_at(text@, done as int)); } ~*/
             return false;
         }
         done = next;
     }
     true
 }
+
+/*~ } ~*/
 
 /// The name of an action, which the loader keeps unique in its app. The app comes from the scope it is
 /// read in, so this is the action's one identity there.

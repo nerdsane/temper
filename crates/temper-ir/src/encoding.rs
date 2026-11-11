@@ -413,6 +413,11 @@ pub(crate) fn forms_ascend(input: &[u8], one_from: usize, one_to: usize, two_fro
     }
 }
 
+/*~ verus! { ~*/
+
+// What is text, for the core's proof (checks/49-core-proofs), in the same words as the encoding's own proof above:
+// each `/*~` clause here says what the `//@` one beside it says.
+
 //@ /// May this byte go on a character?
 //@ pub open spec fn goes_on(byte: u8) -> bool {
 //@     0x80 <= byte <= 0xbf
@@ -458,12 +463,66 @@ pub(crate) fn forms_ascend(input: &[u8], one_from: usize, one_to: usize, two_fro
 //@     utf8_from(text, 0)
 //@ }
 
+/*~
+/// May this byte go on a character?
+pub open spec fn goes_on(byte: u8) -> bool {
+    0x80 <= byte <= 0xbf
+}
+
+/// How long the UTF-8 character at `at` is, or 0 if none starts there (RFC 3629, section 4).
+pub open spec fn character_at(text: Seq<u8>, at: int) -> int {
+    let left = text.len() - at;
+    if left <= 0 {
+        0
+    } else {
+        let first = text[at];
+        if first <= 0x7f {
+            1
+        } else if 0xc2 <= first <= 0xdf {
+            if left >= 2 && goes_on(text[at + 1]) { 2 } else { 0 }
+        } else if 0xe0 <= first <= 0xef {
+            let (low, high) = if first == 0xe0 { (0xa0u8, 0xbfu8) } else if first == 0xed { (0x80u8, 0x9fu8) } else { (0x80u8, 0xbfu8) };
+            if left >= 3 && low <= text[at + 1] <= high && goes_on(text[at + 2]) { 3 } else { 0 }
+        } else if 0xf0 <= first <= 0xf4 {
+            let (low, high) = if first == 0xf0 { (0x90u8, 0xbfu8) } else if first == 0xf4 { (0x80u8, 0x8fu8) } else { (0x80u8, 0xbfu8) };
+            if left >= 4 && low <= text[at + 1] <= high && goes_on(text[at + 2]) && goes_on(text[at + 3]) { 4 } else { 0 }
+        } else {
+            0
+        }
+    }
+}
+
+/// Is `text` UTF-8 from `at` on?
+pub open spec fn utf8_from(text: Seq<u8>, at: int) -> bool
+    decreases text.len() - at,
+{
+    if at >= text.len() {
+        true
+    } else {
+        let length = character_at(text, at);
+        length > 0 && utf8_from(text, at + length)
+    }
+}
+
+/// Is this text?
+pub open spec fn is_utf8(text: Seq<u8>) -> bool {
+    utf8_from(text, 0)
+}
+~*/
+
 /// Where the next byte is, if the one at `at` lies from `low` to `high`.
-fn past_byte(text: &[u8], at: usize, low: u8, high: u8) -> Option<usize>
+fn past_byte(text: &[u8], at: usize, low: u8, high: u8) -> Option<usize> /*~ named past ~*/
 //@ requires text@.len() <= usize::MAX,
 //@ ensures
 //@     result matches Some(next) ==> at < text@.len() && low <= text@[at as int] <= high && next == at + 1,
 //@     at < text@.len() && low <= text@[at as int] <= high ==> result is Some,
+/*~
+    requires
+        text@.len() <= usize::MAX,
+    ensures
+        past matches Some(next) ==> at < text@.len() && low <= text@[at as int] <= high && next == at + 1,
+        at < text@.len() && low <= text@[at as int] <= high ==> past is Some,
+~*/
 {
     match (text.get(at), at.checked_add(1)) {
         (Some(byte), Some(next)) if low <= *byte && *byte <= high => Some(next),
@@ -472,36 +531,60 @@ fn past_byte(text: &[u8], at: usize, low: u8, high: u8) -> Option<usize>
 }
 
 /// Where the next character is, past its second byte and one more.
-fn past_two(text: &[u8], at: usize, low: u8, high: u8) -> Option<usize>
+fn past_two(text: &[u8], at: usize, low: u8, high: u8) -> Option<usize> /*~ named past ~*/
 //@ requires text@.len() <= usize::MAX,
 //@ ensures
 //@     result matches Some(next) ==> at + 1 < text@.len() && low <= text@[at as int] <= high
 //@         && goes_on(text@[at + 1]) && next == at + 2,
 //@     at + 1 < text@.len() && low <= text@[at as int] <= high && goes_on(text@[at + 1]) ==> result is Some,
+/*~
+    requires
+        text@.len() <= usize::MAX,
+    ensures
+        past matches Some(next) ==> at + 1 < text@.len() && low <= text@[at as int] <= high
+            && goes_on(text@[at + 1]) && next == at + 2,
+        at + 1 < text@.len() && low <= text@[at as int] <= high && goes_on(text@[at + 1]) ==> past is Some,
+~*/
 {
     let after = past_byte(text, at, low, high)?;
     past_byte(text, after, b'\x80', b'\xbf')
 }
 
 /// Where the next character is, past its second byte and two more.
-fn past_three(text: &[u8], at: usize, low: u8, high: u8) -> Option<usize>
+fn past_three(text: &[u8], at: usize, low: u8, high: u8) -> Option<usize> /*~ named past ~*/
 //@ requires text@.len() <= usize::MAX,
 //@ ensures
 //@     result matches Some(next) ==> at + 2 < text@.len() && low <= text@[at as int] <= high
 //@         && goes_on(text@[at + 1]) && goes_on(text@[at + 2]) && next == at + 3,
 //@     at + 2 < text@.len() && low <= text@[at as int] <= high && goes_on(text@[at + 1]) && goes_on(text@[at + 2])
 //@         ==> result is Some,
+/*~
+    requires
+        text@.len() <= usize::MAX,
+    ensures
+        past matches Some(next) ==> at + 2 < text@.len() && low <= text@[at as int] <= high
+            && goes_on(text@[at + 1]) && goes_on(text@[at + 2]) && next == at + 3,
+        at + 2 < text@.len() && low <= text@[at as int] <= high && goes_on(text@[at + 1]) && goes_on(text@[at + 2])
+            ==> past is Some,
+~*/
 {
     let after = past_two(text, at, low, high)?;
     past_byte(text, after, b'\x80', b'\xbf')
 }
 
 /// Where the next character is, if one starts at `at`.
-fn past_character(text: &[u8], at: usize) -> Option<usize>
+fn past_character(text: &[u8], at: usize) -> Option<usize> /*~ named past ~*/
 //@ requires at < text@.len() <= usize::MAX,
 //@ ensures
 //@     result matches Some(next) ==> next == at + character_at(text@, at as int) && character_at(text@, at as int) > 0,
 //@     character_at(text@, at as int) > 0 ==> result is Some,
+/*~
+    requires
+        at < text@.len() <= usize::MAX,
+    ensures
+        past matches Some(next) ==> next == at + character_at(text@, at as int) && character_at(text@, at as int) > 0,
+        character_at(text@, at as int) > 0 ==> past is Some,
+~*/
 {
     let first = *text.get(at)?;
     let next = at.checked_add(1)?;
@@ -519,8 +602,9 @@ fn past_character(text: &[u8], at: usize) -> Option<usize>
 }
 
 /// Is this text?
-pub(crate) fn utf8(text: &[u8]) -> bool
+pub(crate) fn utf8(text: &[u8]) -> bool /*~ named holds ~*/
 //@ ensures result == is_utf8(text@),
+/*~ ensures holds == is_utf8(text@), ~*/
 {
     let length = text.len();
     let mut at: usize = 0;
@@ -530,6 +614,13 @@ pub(crate) fn utf8(text: &[u8]) -> bool
     //@     at <= text@.len(),
     //@     is_utf8(text@) == utf8_from(text@, at as int),
     //@ decreases text@.len() - at,
+    /*~
+        invariant
+            length == text@.len(),
+            at <= text@.len(),
+            is_utf8(text@) == utf8_from(text@, at as int),
+        decreases text@.len() - at,
+    ~*/
     {
         at = match past_character(text, at) {
             Some(next) => next,
@@ -538,6 +629,8 @@ pub(crate) fn utf8(text: &[u8]) -> bool
     }
     true
 }
+
+/*~ } ~*/
 
 impl Canonical for u8 {
     //@ open spec fn encoded(&self) -> Seq<u8> { seq![*self] }

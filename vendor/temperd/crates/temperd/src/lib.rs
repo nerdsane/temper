@@ -11,7 +11,8 @@
 //! [`System`] starts a node and calls its actors from outside. Under it, [`Dispatch`] is the one type Execution runs, which routes
 //! each frame to a handler, and [`requests::Requests`] turns a finished request into a [`Response`].
 //!
-//! A node needs a number, a bucket, a port with certificates, and a directory. The other settings have production's defaults.
+//! A node needs a number, a store (an S3 [`Bucket`] or any other [`ObjectStore`]), a port with certificates, and a directory.
+//! The other settings have production's defaults.
 //!
 //! ```text
 //! let system = System::builder()
@@ -50,6 +51,8 @@ pub use system::{Builder, Call, StartError, Stopped, Storage, System, TimerScan,
 pub use temperd_execution::RefuseReason;
 pub use temperd_macros::actor;
 pub use temperd_messaging::NeverRan;
+pub use temperd_ownership::store::{self, ObjectStore};
+pub use temperd_runtime::store_choice::{PostgresCommit, STARTUP_LIMIT, StoreChoice, open_store};
 pub use temperd_runtime::{MessagingOptions, TLS_NAME, Threads, Tls};
 pub use temperd_s3::Bucket;
 

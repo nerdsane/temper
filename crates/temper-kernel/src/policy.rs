@@ -19,6 +19,7 @@ use temper_ir::verdict_record::VerdictRecord;
 use temper_step::authorized::{Authorized, NotAuthorized, WriteAsked, WriteRecord};
 use temper_step::{ActorRecords, Move, Moved};
 
+use crate::commit::DoorOfNothing;
 use crate::scope::{AppScope, ScopeHandle};
 
 /// The keys of a policy request, and whatever else the evaluator's own form of a request names beside them.
@@ -101,7 +102,8 @@ impl Authority {
 /// ownership, and none by its own id, so no agent borrows a grant whose holder shares its id (Sesh, decision 134: "I think
 /// it gets the person's roles."). A policy still tells the two apart by kind, so it can reserve a move for a person
 /// (S-AUTH-08), and a move keeps the agent as its principal and the person as who it acts for. Anyone else holds its own.
-fn holds_the_grants_of(who: &Principal) -> Option<&OpaqueId> {
+/// The app's control actor reads an owner by this too, so an agent for an owner does what that owner does (decision 164).
+pub(crate) fn holds_the_grants_of(who: &Principal) -> Option<&OpaqueId> {
     match who.kind() {
         CallerKind::AgentForPerson => who.person(),
         CallerKind::Person | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => Some(who.id()),
@@ -310,7 +312,8 @@ pub trait PolicyDoor: Debug + Send {
     /// and holds nothing, so it fails closed: a permit of that kind lets no one through and a forbid stops no one, and
     /// neither is an engine error, so its caller hears what a caller it doesn't hold of would. A read asks of each field
     /// the record's type declares. This door can write nothing: a move's records go through the door itself (S-AUTH-04).
-    fn of_nothing(&self) -> &dyn PolicyDoor;
+    /// It comes as a machine holds its door, in `commit.rs` (decision 99).
+    fn of_nothing(&self) -> DoorOfNothing<'_>;
 }
 
 /// What a host hands every machine it starts, so that each app's actors answer to that app's own policy and no

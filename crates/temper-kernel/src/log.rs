@@ -21,7 +21,7 @@ use crate::{MachineError, Row, Txn};
 /// The version of the log's one schema (S-LOG-04), the first thing in every commit row. A row of any other
 /// version is refused, never read as this one. Every actor's log holds this form, a kernel-run actor's and a
 /// platform log's too, and what else a change needs goes in it, so there is never a second format to replay.
-pub const LOG_SCHEMA_VERSION: &[u8] = b"1";
+pub const LOG_SCHEMA_VERSION: &[u8] = b"2";
 
 /// Every commit row's key starts with this, and sorts by position after it. It is not `log/`, since
 /// the pinned runtime's replay, which the simulator reads a stored file with, takes a row under `log/`
@@ -272,6 +272,15 @@ pub fn log_key(position: u64) -> Vec<u8> {
 /// Every commit row of this actor's log, in position order, as this transaction sees them.
 pub(crate) fn commit_rows(txn: &mut impl Txn) -> Result<Vec<Row>, MachineError> {
     txn.list(LOG_PREFIX, b"", usize::MAX)
+}
+
+/// The commit row at this position of this actor's log, if the log holds it. It reads the log from that position, as the
+/// log's other reads do, so what it reads is what the log writes (S-EVOLVE-14), and it takes the row only if it is that
+/// position's.
+pub(crate) fn commit_row_at(position: u64, txn: &mut impl Txn) -> Result<Option<Vec<u8>>, MachineError> {
+    let at = log_key(position);
+    let first = txn.list(LOG_PREFIX, &at, 1)?.into_iter().next();
+    Ok(first.and_then(|(key, row)| (key == at).then_some(row)))
 }
 
 /// The commit rows of this actor's log from this position to its end, in position order.
@@ -599,6 +608,19 @@ pub(crate) fn write_follow_on(follow_on: &Planned<Value>, out: &mut Vec<u8>) -> 
             write_value(to, out)?;
             put_bytes(slot, out)?;
         }
+        Planned::Make {
+            action,
+            to,
+            input,
+            paths: outcomes,
+            if_missing,
+        } => {
+            out.extend([b'k', u8::from(*if_missing)]);
+            write(action, out)?;
+            write_value(to, out)?;
+            fields(input, out)?;
+            paths(outcomes, out)?;
+        }
     }
     Ok(())
 }
@@ -677,6 +699,13 @@ pub(crate) fn read_follow_on(reader: &mut Reader<'_>) -> Result<Planned<Value>, 
         b'u' => Planned::GiveUp {
             to: read_value(reader)?,
             slot: reader.bytes()?,
+        },
+        b'k' => Planned::Make {
+            if_missing: reader.present()?,
+            action: reader.name()?,
+            to: read_value(reader)?,
+            input: fields(reader)?,
+            paths: paths(reader)?,
         },
         _ => return Err(malformed("a follow-on's kind")),
     })

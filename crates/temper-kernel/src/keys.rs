@@ -20,6 +20,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 use core::mem::size_of;
 
 use temper_ir::errors::InputError;
@@ -214,10 +215,10 @@ impl KeyId {
 /// alone would be every app's. Its scope comes from its app's data key, which only that app's handle makes, so an
 /// app's id in a request finds that key and never becomes a scope. Otherwise it is read back from what the kernel
 /// wrote.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VaultKey {
-    /// The key prefix of the app it is named in, as its data key holds it.
-    prefix: String,
+    /// The data key of the app it is named in, which seals its value.
+    app: KeyId,
     /// The one user it is scoped to. With none it is scoped to the app.
     user: Option<OpaqueId>,
     name: Name,
@@ -227,7 +228,7 @@ impl VaultKey {
     /// A key in the app this data key is of, and no other key has an app to give.
     fn in_app(app: &KeyId, user: Option<OpaqueId>, name: Name) -> Option<Self> {
         matches!(app.kind, KeyKind::App).then(|| Self {
-            prefix: app.scope.clone(),
+            app: app.clone(),
             user,
             name,
         })
@@ -243,14 +244,6 @@ impl VaultKey {
         Self::in_app(app, Some(user), name)
     }
 
-    /// The app's data key, which seals this key's value (S-DOOR-03).
-    pub fn data_key(&self) -> KeyId {
-        KeyId {
-            scope: self.prefix.clone(),
-            kind: KeyKind::App,
-        }
-    }
-
     /// The name it goes by, which is the only thing anything but the vault and the door ever holds of it.
     pub const fn name(&self) -> &Name {
         &self.name
@@ -261,33 +254,44 @@ impl VaultKey {
     pub fn text(&self) -> String {
         let name = self.name.as_str();
         match &self.user {
-            None => format!("{}/app/{name}", self.prefix),
-            Some(user) => format!("{}/user/{}/{name}", self.prefix, hex_of_opaque(user)),
+            None => format!("{}/app/{name}", self.app.scope),
+            Some(user) => format!("{}/user/{}/{name}", self.app.scope, hex_of_opaque(user)),
         }
     }
 
     /// Reads what [`VaultKey::text`] writes, and refuses any other text, so one key has one text. How many parts
     /// there are says which scope it is, and writing it back holds every word to that. Only what the kernel wrote
-    /// comes here, so nothing a caller sends picks a key.
-    pub(crate) fn parse(text: &str) -> Result<Self, InputError> {
+    /// comes here, so nothing a caller sends picks a key. Its app's data key is read back by `read_back`, which is
+    /// [`KeyId::parse`] as one of the kernel's readers of what it wrote hands it on, from the text a data key of that
+    /// app has, so no id is made here.
+    pub(crate) fn parse(text: &str, read_back: impl Fn(&str) -> Result<KeyId, InputError>) -> Result<Self, InputError> {
         let misread = InputError::Malformed { reading: "a vault key" };
         let (prefix, tail) = text.split_once('/').ok_or(misread)?;
+        let app = read_back(&format!("{prefix}/app")).map_err(|_| misread)?;
         let parts: Vec<&str> = tail.split('/').collect();
         let (user, name) = match parts.as_slice() {
             [_, name] => (None, *name),
             [_, user, name] => (Some(opaque_of_hex(user).ok_or(misread)?), *name),
             _ => return Err(misread),
         };
-        let key = Self {
-            prefix: String::from(prefix),
-            user,
-            name: Name::parse(name)?,
+        let Some(key) = Self::in_app(&app, user, Name::parse(name)?) else {
+            return Err(misread);
         };
-        if is_scope_prefix(prefix, true) && key.text() == text {
-            Ok(key)
-        } else {
-            Err(misread)
-        }
+        if key.text() == text { Ok(key) } else { Err(misread) }
+    }
+}
+
+/// In the order of its app's key prefix, then its user, then its name, as it was when it held the prefix itself:
+/// every vault key's data key is an app's, so the prefix says which.
+impl PartialOrd for VaultKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for VaultKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (&self.app.scope, &self.user, &self.name).cmp(&(&other.app.scope, &other.user, &other.name))
     }
 }
 
@@ -413,5 +417,16 @@ impl<W: KeyWrapper> KeyTable<W> {
     /// The key an object holds, which the shell read from where [`KeyTable::object_of`] says.
     pub fn open(&self, key: &KeyId, object: &[u8]) -> Result<KeyMaterial, KeyTableError> {
         self.wrapper.unwrap_key(key, object)
+    }
+
+    /// The object that holds the data key this vault key's value is sealed under, which is its app's (S-DOOR-03).
+    pub fn object_of_sealing(&self, key: &VaultKey) -> String {
+        self.object_of(&key.app)
+    }
+
+    /// The data key this vault key's value is sealed under, which the shell read from where
+    /// [`KeyTable::object_of_sealing`] says.
+    pub fn open_sealing(&self, key: &VaultKey, object: &[u8]) -> Result<KeyMaterial, KeyTableError> {
+        self.open(&key.app, object)
     }
 }

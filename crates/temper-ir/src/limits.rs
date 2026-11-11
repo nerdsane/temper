@@ -158,19 +158,29 @@ pub const RECORD_ID: Limit<Bytes> = Limit::new(
 
 //@ verus! {
 
+/*~ verus! { ~*/
+
 //@ /// `RECORD_ID`, where a proof can read it.
 //@ pub open spec fn record_id_most() -> nat { 1024 }
 
+/*~
+/// `RECORD_ID`, where the core's proof can read it, as the encoding's proof reads it above.
+pub open spec fn record_id_most() -> nat { 1024 }
+~*/
+
 /// Does this many bytes fit `RECORD_ID`? A proof can't read a `Limit`'s value, so this says it in a form a
 /// proof can read, and `checks/48-typed-ids` holds the two to one number.
-pub const fn fits_a_record_id(length: usize) -> Option<usize>
+pub const fn fits_a_record_id(length: usize) -> Option<usize> /*~ named fits ~*/
 //@ ensures result is Some == (length <= record_id_most()),
+/*~ ensures fits is Some == (length <= record_id_most()), ~*/
 {
     match length {
         0x0..=0x400 => Some(length),
         _ => None,
     }
 }
+
+/*~ } ~*/
 
 //@ } // verus!
 
@@ -664,6 +674,20 @@ pub const BYTES_PER_EXPLORED_STATE: Limit<Bytes> = Limit::new(
     Reason::Spec("B-04: bytes per explored state below v1's 12.7 KB"),
 );
 
+/// The room a search's key for one tried move starts with, so that most keys write without growing.
+pub const MOVE_KEY_ROOM: Limit<Bytes> = Limit::new(
+    "bytes a search's key for one tried move starts with room for",
+    Bytes(96),
+    Reason::Resource("an action's place, a records number, an id and an input fit; a longer key grows"),
+);
+
+/// The room a part of a search's state starts with as it is written, so that writing most parts grows them once at most.
+pub const PART_BYTES_ROOM: Limit<Bytes> = Limit::new(
+    "bytes a part of a search's state starts with room for as it is written",
+    Bytes(512),
+    Reason::Resource("most parts fit; what is kept is cut to fit after"),
+);
+
 /// How many things of one kind a search keeps of its own working before it forgets them and starts again: what it read,
 /// and what a rule or the step said. Forgetting one costs only the time to work it out again, so this is only what a
 /// search may hold of the machine it runs on.
@@ -844,7 +868,7 @@ pub const VERIFIER_VERSION: Limit<Count> = Limit::new(
 /// accepts, and `small-checker-` with this number is what the checker calls itself.
 pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     "version of the proof checker",
-    Count(6),
+    Count(7),
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
 );
 
@@ -855,7 +879,7 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
 /// `checks/44-admission-no-modes` holds the whole table's hash to the key.
 pub const PROOF_CHECKER_ROWS: Limit<Count> = Limit::new(
     "rows in the rule table of this release's proof checker",
-    Count(160),
+    Count(154),
     Reason::Spec("S-EVOLVE-12: a changed rule table is a new proof checker, which a verdict's key names"),
 );
 
@@ -864,7 +888,7 @@ pub const PROOF_CHECKER_ROWS: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(6),
+    Count(7),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 
@@ -949,7 +973,8 @@ pub const CHAIN_RANGE_COMMITS: Limit<Count> = Limit::new(
     Reason::Resource("a reply stays one message's size, and the next range starts where this one stops"),
 );
 
-/// How long a caller's idempotency key may be. A longer one is refused like a missing one (S-COMMIT-03).
+/// How long a caller's idempotency key may be. A route refuses a longer one as past this limit, naming it
+/// (S-TENANT-04), and the kernel, which a route never hands one to, takes it for no key (S-COMMIT-03).
 pub const IDEMPOTENCY_KEY: Limit<Bytes> = Limit::new(
     "a caller's idempotency key",
     Bytes(255),

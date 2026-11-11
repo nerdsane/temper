@@ -8,8 +8,8 @@
 //! a person the grant names nothing of is still refused. It holds with the seed's faults going on around it, and every
 //! answer here is held on every transition to what the policy says of a stranger.
 use super::world::{
-    Ear, NODE, Script, amount, anonymous, app_of_persons, carols_agent, could_not_start, id, n, name, person, reply_of,
-    served, under_faults, with_faults,
+    Script, amount, anonymous, app_of_persons, carols_agent, could_not_start, id, n, name, person, reply_of, served,
+    under_faults, with_faults,
 };
 use crate::Ending;
 use temper_ir::kinds::App;
@@ -18,42 +18,15 @@ use temper_ir::kinds::principal::CallerKind;
 use temper_kernel::commit::{MoveReply, RefusedFor};
 use temper_kernel::control::{ControlReply, ControlRequest, GrantAsked};
 use temper_kernel::served::{HeldBundle, ServedMachine};
-use temper_sim::{Event, Failure, Options, Request, Scenario, Schedule, World};
+use temper_sim::{Event, Failure, Options, Schedule};
 
 const TENANT: u128 = 9;
 const APP: u128 = 91;
 const FILER: &str = "filer";
 const OWNER: &str = "olga";
 const ZOE: &str = "zoe";
-/// Past the longest wait a node takes to ask its app's control actor again what its log holds of its grants.
-const PAST_A_GRANTS_ASK_MS: u64 = 25_000;
-/// How many times a move is asked again while the node has not yet heard what the log holds of its grants.
-const TRIES: usize = 8;
 
 type Node = Script<ServedMachine>;
-
-/// The world's ear, holding every answer to what the policy says of a stranger, and how this one call ended.
-struct Watch<'a> {
-    ear: &'a mut Ear,
-    awaited: Vec<u8>,
-    ended: Option<Event>,
-}
-
-impl Scenario for Watch<'_> {
-    fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
-        self.ear.next_request(rng)
-    }
-
-    fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
-        self.ear.heard(event, world)?;
-        if let Event::Answered { body, .. } | Event::NotAnswered { body, .. } = event
-            && *body == self.awaited
-        {
-            self.ended = Some(event.clone());
-        }
-        Ok(())
-    }
-}
 
 fn actor_of(called: &str) -> String {
     format!("t{TENANT:032x}-a{APP:032x}-{called}")
@@ -124,38 +97,24 @@ fn owner_gives_the_role(run: &mut Node) -> Result<(), Failure> {
     }
 }
 
-/// What this move ends as at the node's door, asked again while the node has not yet heard its app's grants, which is no
-/// refusal: a caller asks again. A refusal or a receipt ends it.
+/// What this move ends as at the node's door, as the world's caller asks it: a refusal or a receipt.
 fn at_the_door_until_decided(
     run: &mut Node,
     who: &temper_ir::kinds::principal::Principal,
     (action, case, given): (&str, &str, &[(&str, temper_ir::values::Value)]),
 ) -> Result<MoveReply, Failure> {
-    let actor = actor_of(case);
-    for _ in 0..TRIES {
-        let request = run.move_request(who, action, case, given);
-        let body = request
-            .to_bytes()
-            .or_else(|why| run.fail(format!("no form: {why:?}")))?;
-        let mut watch = Watch {
-            ear: &mut run.ear,
-            awaited: body.clone(),
-            ended: None,
-        };
-        run.sim.call(NODE, &actor, &body, &mut watch)?;
-        run.sim.drive(&mut watch, |_| true, |_| false)?;
-        if let Some(reply) = watch.ended.as_ref().and_then(reply_of) {
-            return Ok(reply);
-        }
-        run.sim.pass(PAST_A_GRANTS_ASK_MS, &[NODE], &mut watch)?;
-        if let Some(reply) = watch.ended.as_ref().and_then(reply_of) {
-            return Ok(reply);
-        }
+    let request = run.move_request(who, action, case, given);
+    let body = request
+        .to_bytes()
+        .or_else(|why| run.fail(format!("no form: {why:?}")))?;
+    let answered = run.at_the_door(&actor_of(case), &body)?;
+    match reply_of(&answered) {
+        Some(reply) => Ok(reply),
+        None => run.fail(format!(
+            "{} moving {action} on {case} was never decided: {answered:?}",
+            who.id().as_str()
+        )),
     }
-    run.fail(format!(
-        "{} moving {action} on {case} was never decided in {TRIES} tries",
-        who.id().as_str()
-    ))
 }
 
 fn applies(

@@ -124,7 +124,10 @@ fn grants_of(action: &Action) -> impl Iterator<Item = &GrantChange> {
         | FollowOn::ArmTimer { .. }
         | FollowOn::CancelTimer { .. }
         | FollowOn::OutsideCall { .. }
-        | FollowOn::ModuleCall { .. } => None,
+        | FollowOn::ModuleCall { .. }
+        | FollowOn::Make { .. }
+        | FollowOn::WhenLeft { .. }
+        | FollowOn::WhenHolds { .. } => None,
     })
 }
 

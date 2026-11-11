@@ -145,7 +145,7 @@ impl<M: MakesMachine> Sim<M> {
             .iter()
             .filter(|step| self.crosses(step) && self.of_a_later_boot(step));
         self.sustained.held_after_boot += late.count() as u64;
-        steps.retain(|step| !self.crosses(step));
+        steps.retain(|step| !self.crosses(step) && !self.held_for_its_drop(step));
         steps
     }
 
@@ -284,10 +284,20 @@ impl<M: MakesMachine> Sim<M> {
         }
     }
 
-    /// When the last of what lasts is due to end.
+    /// When the last of what lasts is due to end, on the run's clock. An answer lost to its asker lasts until that asker
+    /// has waited as long as its ask says, on its node's own clock.
     pub(super) fn lasting_until(&self) -> u64 {
         let cut = self.partition.iter().map(|cut| cut.until_ms);
-        cut.chain(self.full.values().copied()).max().unwrap_or(0)
+        let now_ms = self.cluster.elapsed_ms();
+        let late = self
+            .asks_out
+            .values()
+            .filter(|out| out.late && self.cluster.booted(out.node));
+        let waits = late.map(|out| {
+            let until = out.asked_at_ms.saturating_add(super::ASK_HEARD_WITHIN_MS);
+            now_ms.saturating_add(until.saturating_sub(self.cluster.mono_ms(out.node)))
+        });
+        cut.chain(self.full.values().copied()).chain(waits).max().unwrap_or(0)
     }
 
     pub(super) fn open_windows(&self) -> Vec<Window> {

@@ -70,37 +70,41 @@ pub(crate) enum Minted {
 }
 
 impl AuthorizedRead {
-    /// The one constructor. A machine under no door has no statements to ask, which only a machine no node runs is:
-    /// `checks/49-read-door` holds that what a node's crates make has one.
+    /// The one constructor. A machine under no door has no statements to ask, so nothing has let this caller through and
+    /// it reads nothing, as it moves nothing (S-POLICY-01). `checks/49-read-door` holds that what a node's crates make
+    /// has one.
     pub(crate) fn mint(
         stored: StoredRecord,
         caller: &Principal,
         at: ReadAt<'_>,
         under: Option<&UnderPolicy>,
     ) -> Minted {
+        let Some(under) = under else {
+            return Minted::Undecided {
+                why: String::from("no host has handed this machine a policy door"),
+            };
+        };
         let StoredRecord {
             record,
             id,
             position,
-            mut fields,
+            fields,
         } = stored;
-        if let Some(under) = under {
-            let resource = RequestResource {
-                record: record.clone(),
-                id: id.clone(),
-                fields,
-            };
-            let asked = ReadRequest::for_record(caller, at.cause, at.now.clone(), resource, &under.authority);
-            let readable = match under.door.readable(&asked) {
-                ReadAnswer::Fields(readable) => readable,
-                ReadAnswer::EngineError { why } => return Minted::Undecided { why },
-            };
-            if readable.is_empty() {
-                return Minted::Refused;
-            }
-            fields = asked.resource.fields;
-            fields.retain(|field, _| readable.contains(field));
+        let resource = RequestResource {
+            record: record.clone(),
+            id: id.clone(),
+            fields,
+        };
+        let asked = ReadRequest::for_record(caller, at.cause, at.now.clone(), resource, &under.authority);
+        let readable = match under.door.readable(&asked) {
+            ReadAnswer::Fields(readable) => readable,
+            ReadAnswer::EngineError { why } => return Minted::Undecided { why },
+        };
+        if readable.is_empty() {
+            return Minted::Refused;
         }
+        let mut fields = asked.resource.fields;
+        fields.retain(|field, _| readable.contains(field));
         Minted::Read(Self {
             caller: caller.clone(),
             record,
@@ -185,7 +189,7 @@ pub(crate) fn read_of_nothing(
         return ReadOfNothing::MayHear;
     };
     let asked = request_of_nothing(record, id, caller, at, under);
-    match under.door.of_nothing().readable(&asked) {
+    match under.door.of_nothing().door().readable(&asked) {
         ReadAnswer::Fields(readable) if readable.is_empty() => ReadOfNothing::Refused,
         ReadAnswer::Fields(_) => ReadOfNothing::MayHear,
         ReadAnswer::EngineError { .. } => ReadOfNothing::Undecided,
@@ -200,7 +204,7 @@ pub(crate) fn decided_read_of_nothing(
     under: &UnderPolicy,
 ) -> DecidedBy {
     let asked = request_of_nothing(record, id, caller, at, under);
-    under.door.of_nothing().read_decided_by(&asked)
+    under.door.of_nothing().door().read_decided_by(&asked)
 }
 
 /// What the door says of a guard's reads.

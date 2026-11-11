@@ -19,7 +19,7 @@ Six words first.
 | --- | --- |
 | **Actor** | A piece of state and the code that changes it, reached by an address such as `account/1`. It handles one message at a time, and it runs on one node at a time. |
 | **Node** | A process running this library. Your application is that process. |
-| **Bucket** | One S3 bucket. It holds everything that lasts, and it is the only thing nodes share. |
+| **Bucket** | The store: one S3 bucket, or one Postgres table (`docs/postgres.md`). It holds everything that lasts, and it is the only thing nodes share. |
 | **Message** | A protobuf value sent to an actor. Its type says what type its reply has. |
 | **Handler** | The code that runs for one message. |
 | **Saved** | In the bucket, with this node's right to the actor confirmed. A reply and any messages a handler sent leave only once its changes are saved. |
@@ -285,7 +285,7 @@ pub struct Timer<P: Payload> {
 | Setting | Default | What it is |
 | --- | --- | --- |
 | `.node(u64)` | Required | This node's number, which the operator chooses and which stays with it across restarts. Each running node needs its own. |
-| `.bucket(Bucket)` | Required | `Bucket::new(aws_config, name, endpoint)`. |
+| `.bucket(store)` | Required | The store: `Bucket::new(aws_config, name, endpoint)` for S3, or any other `ObjectStore`, an `Arc<dyn ObjectStore>` among them. |
 | `.messaging(MessagingOptions::new(listener, tls))` | Required | The port other nodes reach this one on, and its certificates. There is no plain-text path. `Tls` holds PEM bytes for the authority, the certificate and the key, with the certificate's name set to `TLS_NAME`. |
 | `.data_dir(path)` | Required | Each actor's local files. They are a cache: the bucket is what counts. |
 | `.register::<A>()` | | An actor type this node runs. |

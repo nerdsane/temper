@@ -15,7 +15,7 @@ use temper_ir::kinds::policy::Who;
 use temper_ir::kinds::principal::CallerKind;
 use temper_kernel::commit::{MoveReply, RefusedFor};
 use temper_kernel::outcome::{FailureCode, ReadOutcome, WriteOutcome};
-use temper_kernel::refusal::{Passes, RefusedBy, WouldPass};
+use temper_kernel::refusal::{LetThrough, RefusedBy, WouldLetThrough};
 use temper_kernel::served::{HeldBundle, ServedMachine};
 use temper_sim::{Failure, Options, Schedule};
 
@@ -31,9 +31,9 @@ fn actor_of(called: &str) -> String {
 
 type Node = Script<ServedMachine>;
 
-fn persons_pass() -> WouldPass {
-    WouldPass::Callers {
-        who: vec![Passes {
+fn persons_pass() -> WouldLetThrough {
+    WouldLetThrough::Callers {
+        who: vec![LetThrough {
             who: Who::Caller(CallerKind::Person),
             on_condition: false,
         }],

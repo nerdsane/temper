@@ -15,14 +15,20 @@ fn was_an_owner(held: &Authority, who: Who) -> bool {
     who.is_a_person() && held.owners.contains(&who) && !held.erased.contains(&who)
 }
 
-/// S-POLICY-09: a move that changes the owners is a current owner's own, or the platform's while there is no owner to ask. An
-/// answer that gives ownership counts as such a change.
+/// A current owner's move, made by them or by the agent acting for them, which holds their grants at the door (decision 134)
+/// and may do everything they may (Sesh, decision 164 (d): "Everything an owner can"). An approval stays a person's own.
+fn by_an_owner(held: &Authority, by: Who) -> bool {
+    by.holds_the_grants_of().is_some_and(|person| was_an_owner(held, person))
+}
+
+/// S-POLICY-09: a move that changes the owners is a current owner's, their own or their agent's, or the platform's while there
+/// is no owner to ask. An answer that gives ownership counts as such a change, and an approval is a person's own (S-POLICY-05).
 fn each_change_of_owners_was_a_current_owners(_: &Grants, s: &State) -> bool {
     s.log.iter().enumerate().all(|(i, entry)| {
         let held = fold(&s.log[..i]);
         match *entry {
             Entry::GiveOwner { by: Who::Platform, .. } => held.live_owners() == 0,
-            Entry::GiveOwner { by, .. } | Entry::TakeOwner { by, .. } => was_an_owner(&held, by),
+            Entry::GiveOwner { by, .. } | Entry::TakeOwner { by, .. } => by_an_owner(&held, by),
             Entry::Answer { by, decision, .. } => match s.log.get(decision as usize) {
                 Some(Entry::Ask(Asked::Ownership(_))) => was_an_owner(&held, by),
                 _ => true,
@@ -41,10 +47,11 @@ fn a_live_app_has_an_owner_unless_its_last_was_erased(_: &Grants, s: &State) -> 
     })
 }
 
-/// S-POLICY-03: each giving of the role was by someone policy lets give it: an owner here, or the approver's or an owner's answer.
+/// S-POLICY-03: each giving of the role was by someone policy lets give it: an owner here, or their agent, or the approver's or
+/// an owner's answer.
 fn no_one_gave_what_they_may_not_give(_: &Grants, s: &State) -> bool {
     each_entry(s, |held, entry| match entry {
-        Entry::GiveRole { by, .. } => was_an_owner(held, by),
+        Entry::GiveRole { by, .. } => by_an_owner(held, by),
         _ => true,
     })
 }
