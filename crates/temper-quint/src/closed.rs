@@ -91,9 +91,10 @@ pub const OPERATORS: [&str; 85] = [
 ];
 
 /// More of the library's: the causes left, and the forms of guards and rules.
-pub const FORMS: [&str; 9] = [
+pub const FORMS: [&str; 10] = [
     "by_module_answer",
     "by_effect_answer",
+    "minted_id",
     "require",
     "rule",
     "rule_proved",

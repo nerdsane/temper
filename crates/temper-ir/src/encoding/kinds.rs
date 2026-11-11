@@ -2213,7 +2213,8 @@ impl Canonical for FollowOn {
                 Ok((FollowOn::Grant(got_p0), next))
             }
             b'\x08' => {
-                let ((got_record, got_id, got_action), n1) = read3::<Name, Expr, Name>(input, n0, below.child())?;
+                let ((got_record, got_id, got_action), n1) =
+                    read3::<Name, Option<Expr>, Name>(input, n0, below.child())?;
                 let ((got_input, got_paths, got_if_missing), next) =
                     read3::<SortedMap<Name, Expr>, OutcomePaths, bool>(input, n1, below.child())?;
                 //@ proof {

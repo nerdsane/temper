@@ -84,7 +84,9 @@ use crate::claims::{
     GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_at_the_door, actor_of_record, claim_commit_key, claim_id,
     give_up_message, is_actor_of, key_changes, names_a_registry,
 };
-use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
+use crate::dedup::{
+    DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, is_minted_form, kernel_move_key, params_digest,
+};
 use crate::effects::{
     AskedEffect, AttemptEnd, AttemptHeard, EffectAsk, EffectEntry, EffectOutcome, EffectWork, EffectsSoFar, GoAhead,
     WAKE_TIMER, WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text,
@@ -2339,6 +2341,12 @@ impl MoveMachine {
         // (S-COMMIT-04).
         if !self.may_hold(declared, request, log) {
             return Err(RefusedFor::NoSuchRecord);
+        }
+        // An id of the form the kernel mints is the kernel's: a caller's first move under one is refused as an id no record
+        // of a caller's can have, so a minted id names no record but its make's (decisions 174 and 191 (p)).
+        if cause == Cause::Request && is_minted_form(&request.record) && records.record(&declared.record, &request.record).is_none()
+        {
+            return Err(RefusedFor::InvalidId);
         }
         self.guard_reads(declared, &one, log)?;
         // A move a message caused reads the record that sent it, as the delivery handed it (decision 191 (j)).

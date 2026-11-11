@@ -2011,18 +2011,24 @@ impl<'p, 'a> Reading<'p, 'a> {
             },
             "Make" | "MakeIfMissing" => {
                 let record = self.literal_name(module, payload, "record")?;
-                let id = self.reading_own_id(|reading| value_of_field(reading, "id"))?;
-                // A make's id is typed: the maker's own id, as it is, and no other id, text or value (decision 191 (p)).
-                if !matches!(id.expr, Ir::OwnId) {
-                    let span = self.literal_field(module, payload, "id")?.span;
-                    return self.lowering.refuse(module, span, Reason::MadeIdNotOwnOrMinted);
-                }
+                // A make's id is typed: one the kernel mints, of which nothing is lowered, or the maker's own id as it is,
+                // and no other id, text or value (decisions 174 and 191 (p)).
+                let given = self.literal_field(module, payload, "id")?;
+                let id = if self.lowering.says_minted_id(module, given, env, below.child())? {
+                    None
+                } else {
+                    let own = self.reading_own_id(|reading| value_of_field(reading, "id"))?;
+                    if !matches!(own.expr, Ir::OwnId) {
+                        return self.lowering.refuse(module, given.span, Reason::MadeIdNotOwnOrMinted);
+                    }
+                    Some(own.expr)
+                };
                 let (action, input, _) =
                     self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
                 let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
                 FollowOn::Make {
                     record,
-                    id: id.expr,
+                    id,
                     action,
                     input: input.into(),
                     paths,

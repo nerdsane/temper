@@ -8,7 +8,7 @@ Run on workspace-temper-v2-8 at commit `818e1c5f2` on `work/lang-red`, 10 Novemb
 |---|---:|---:|---:|---:|---|---|
 | `--size=default` | 1,086,828 | 6,527,319 | 29 | 9.5 | 7 hold | `a_make_is_decided_after_its_senders_holder_died`, which needs a crash, and this size has none |
 | `--size=crash` | 2,173,656 | 14,141,465 | 30 | 19.5 | 7 hold | none |
-| `--size=losses` | 2,793,530 | 18,027,758 | 29 | 31.9 | 7 hold | the same as `default`, for the same reason |
+| `--size=losses` | 2,793,530 | 18,027,758 | 29 | 31.9 | 7 hold | the same as `default`, for the same reason (run before the minted ids came; it is not pinned and was not run again) |
 
 Makes under ids the kernel mints (decisions 174, 191 (p) 8), run on workspace-temper-v2-3 at commit `c77c5b31c` on `work/made-ids-minted`, 11 November 2026 about 22:33 UTC, with 4 threads. Every search ran to its end, and every size now reports the three properties and three witnesses added with them: `default` and `crash` give the same state counts as above, all ten properties hold, `two_makes_of_one_commit_make_two` is reached and the two minted witnesses are not, since those sizes mint nothing.
 

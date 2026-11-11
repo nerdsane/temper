@@ -116,6 +116,19 @@ fn read_follow_on(reader: &mut Evaluator<'_>, planned: &Planned<TermId>) -> Resu
             paths: paths.clone(),
             if_missing: *if_missing,
         },
+        Planned::MakeMinted {
+            record,
+            action,
+            input,
+            paths,
+            if_missing,
+        } => Planned::MakeMinted {
+            record: record.clone(),
+            action: action.clone(),
+            input: read_all(reader, input)?,
+            paths: paths.clone(),
+            if_missing: *if_missing,
+        },
         Planned::Grant {
             gives,
             holder,
