@@ -86,6 +86,22 @@ pub async fn node_program<S: ProgramSeam>(
     (reports, began)
 }
 
+/// What a node's shell asks before it answers a request (S-POLICY-03, S-POLICY-04), as serve's does, so a request finds
+/// its app's grants heard where they can be: the control actor of each app the node was started with whose grants a
+/// machine here has needed and whose time to ask has come, and of each app it found as it ran and has heard nothing from
+/// yet, whatever the time; with what to ask each.
+pub fn asks_before_a_request<'a>(
+    started_with: impl IntoIterator<Item = &'a FollowedGrants>,
+    found_unheard: impl IntoIterator<Item = &'a FollowedGrants>,
+    now_ms: u64,
+) -> Vec<(&'a FollowedGrants, Vec<u8>)> {
+    let due = started_with
+        .into_iter()
+        .filter_map(|one| Some((one, one.next_ask(now_ms)?)));
+    let unheard = found_unheard.into_iter().filter_map(|one| Some((one, one.ask()?)));
+    due.chain(unheard).collect()
+}
+
 /// What a node asks again on hearing that this actor's log confirmed a commit, once its program runs off its handlers
 /// (S-POLICY-03, S-POLICY-04): each of these followings whose control actor that is, with what to ask it, whatever the
 /// time, so a grant given after the node's start is decided under from the commit that gave it.
