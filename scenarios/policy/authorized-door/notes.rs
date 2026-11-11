@@ -25,6 +25,8 @@ use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule,
 use temper_step::TransitionTable;
 
 use crate::Ending;
+pub use crate::client::Way;
+use crate::client::{self, Ask, Asks, To};
 
 const BUNDLE: &str = "bundle-of-notes";
 /// How long after the move that arms it a note's `reminder` comes due.
@@ -292,8 +294,6 @@ pub struct Watching {
     keys: u64,
     pub refused_fires: BTreeSet<String>,
     unread: BTreeSet<(u64, String)>,
-    reply: Option<Vec<u8>>,
-    not_answered: Option<String>,
 }
 
 /// By hand, since a function's address is no part of a trace.
@@ -304,8 +304,6 @@ impl core::fmt::Debug for Watching {
             .field("keys", &self.keys)
             .field("refused_fires", &self.refused_fires)
             .field("unread", &self.unread)
-            .field("reply", &self.reply)
-            .field("not_answered", &self.not_answered)
             .finish_non_exhaustive()
     }
 }
@@ -318,8 +316,6 @@ impl Watching {
             keys: 0,
             refused_fires: BTreeSet::new(),
             unread: BTreeSet::new(),
-            reply: None,
-            not_answered: None,
         }
     }
 
@@ -391,11 +387,7 @@ impl Scenario for Watching {
             Event::Finished { node, actor, .. } | Event::Restored { node, actor, .. } => {
                 self.unread.insert((*node, actor.clone()));
             }
-            Event::Answered { actor, body, reply, .. } => {
-                self.hold_answer(actor, body, reply)?;
-                self.reply = Some(reply.clone());
-            }
-            Event::NotAnswered { error, .. } => self.not_answered = Some(error.clone()),
+            Event::Answered { actor, body, reply, .. } => self.hold_answer(actor, body, reply)?,
             _ => {}
         }
         Ok(())
@@ -420,8 +412,46 @@ pub fn stopped<M: MakesMachine>(sim: &Sim<M>, seed: u64, message: String) -> Fai
     }
 }
 
-/// Nodes up, with no faults drawn and no time passing unless the work needs it: a request is answered, and what it
-/// answered comes back. A script's moves go this way, so what it sets out to test is always there.
+/// How one ask's last try ended, if anything was heard of it, by the scenarios' one client (decision 164 (h)), sent as
+/// `way` says and first to node `from`. The seed's faults go on while it waits, and it asks again only where production
+/// tells a caller that is safe: after an answer that the request never ran, as a node shutting down or a door's failed
+/// listing gives, and for a write under its key after one that it may have run, which S-COMMIT-03 answers with its first
+/// receipt. Neither says anything of policy.
+pub fn ended_of<M: MakesMachine>(
+    sim: &mut Sim<M>,
+    checks: &mut impl Scenario,
+    (way, from): (Way, u64),
+    actor: &str,
+    body: &[u8],
+) -> Result<Option<Event>, Failure> {
+    let ask = Ask {
+        way,
+        is: Asks::of(body),
+        actor,
+        body,
+    };
+    Ok(client::ask_to(sim, checks, To::Prefer(from), ask)?.ended)
+}
+
+/// What a script's caller heard of one ask ([`ended_of`]): the reply its last try got, or what that try was told
+/// instead, `nothing` if it heard no end.
+pub fn reply_to<M: MakesMachine>(
+    sim: &mut Sim<M>,
+    checks: &mut impl Scenario,
+    sent: (Way, u64),
+    actor: &str,
+    body: &[u8],
+) -> Result<Result<Vec<u8>, String>, Failure> {
+    Ok(match ended_of(sim, checks, sent, actor, body)? {
+        Some(Event::Answered { reply, .. }) => Ok(reply),
+        Some(Event::NotAnswered { error, .. }) => Err(error),
+        Some(other) => Err(format!("{other:?}")),
+        None => Err("nothing".to_owned()),
+    })
+}
+
+/// One move, past the door as a node's shell sends it, from the node a script asks from ([`reply_to`]), and what its
+/// last try was answered.
 fn ask<M: MakesMachine>(
     sim: &mut Sim<M>,
     checks: &mut Watching,
@@ -430,29 +460,20 @@ fn ask<M: MakesMachine>(
 ) -> Result<MoveReply, Failure> {
     let key = checks.key();
     let body = move_body(called, record, kind, &key);
-    checks.reply = None;
-    checks.not_answered = None;
-    sim.send(ASKS_FROM, record, &body, checks)?;
-    sim.drive(checks, |_| true, |_| false)?;
-    if checks.reply.is_none() && checks.not_answered.is_none() {
-        let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
-        sim.pass(PAST_ANY_LEASE_MS, &up, checks)?;
-    }
-    if let Some(reply) = checks.reply.take() {
-        return MoveReply::from_bytes(&reply).map_err(|why| {
+    match reply_to(sim, checks, (Way::Shell, ASKS_FROM), record, &body)? {
+        Ok(reply) => MoveReply::from_bytes(&reply).map_err(|why| {
             stopped(
                 sim,
                 seed,
                 format!("{called} on {record} got a reply that does not read: {why:?}"),
             )
-        });
+        }),
+        Err(said) => Err(stopped(
+            sim,
+            seed,
+            format!("{kind:?} moving {called} on {record} was asked and said {said}"),
+        )),
     }
-    let said = checks.not_answered.take().unwrap_or_else(|| "nothing".to_owned());
-    Err(stopped(
-        sim,
-        seed,
-        format!("{kind:?} moving {called} on {record} was asked and said {said}"),
-    ))
 }
 
 /// This move must commit. It proves the policy is not refusing everything.
