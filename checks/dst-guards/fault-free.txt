@@ -435,8 +435,6 @@ scenarios/read/api-and-install/world.rs holder_dies drive 1 | owed | on main at 
 scenarios/read/api-and-install/world.rs holder_dies pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/api-and-install/world.rs under_faults quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/first-path/history_route_walks_a_records_pages.rs script quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/read/first-path/world.rs ask_now drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/read/first-path/world.rs ask_now pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/first-path/world.rs disks_are_freed pass 2 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/first-path/world.rs holder_dies drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/first-path/world.rs holder_dies pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
