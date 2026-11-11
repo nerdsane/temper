@@ -464,7 +464,9 @@ impl<A: Actor> Node<A> {
     #[must_use]
     pub fn actors_held(&self) -> Option<Vec<ActorHeld>> {
         let hears = held(&self.0.runtime).look();
-        let views = hears.recv_timeout(Duration::from_millis(ASK_WITHIN_MS)).ok()?;
+        let views = hears
+            .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
+            .ok()?;
         Some(
             views
                 .into_iter()
