@@ -120,7 +120,8 @@ PHASE_KINDS = {"quiet", "faults-end", "end-seeded-faults", "no-faults", "kinds-p
 # The run options that can thin a run's faults or turn them off. Under the suite any touch of one is a phase site: a field
 # written by name or by shorthand, read, set, set by `op=`, or called on (`.rates.push(..)`), and any call that names one
 # (`mem::take(&mut o.faults)`). A storm that keeps the simulator's own faults writes none (`..Options::default()`).
-FAULT_FIELDS = {"faults", "rates", "plant", "plant_illegal_steps", "work_between_faults", "cut_shapes"}
+FAULT_FIELDS = {"faults", "rates", "plant", "plant_illegal_steps", "work_between_faults", "cut_shapes",
+                "bucket_cuts_take_a_minority"}
 
 
 def fail(message):

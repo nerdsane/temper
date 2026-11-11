@@ -63,7 +63,7 @@ impl<M: MakesMachine> Sim<M> {
         let mut side = BTreeSet::from([first]);
         let shape = if self.options.bucket_cuts_take_a_minority {
             // The shape first, since a side that loses the bucket is a minority of the nodes (the lead's ruling, 11
-            // November): at most half of the others join it. A cut between peers alone, or of every node from the
+            // November): it is at most half of the others. A cut between peers alone, or of every node from the
             // bucket, takes its side as before.
             let shape = self.next_cut_shape();
             let others = nodes.len().saturating_sub(1);
