@@ -273,6 +273,15 @@ prints in notes.rs's `ended_of`, never committed.
 
 Since be84d450e, which lands with this section, a node whose runtime stops ends that life, as a real node's `std::process::exit(1)` does on `Event::Stopped`. A run then takes one more crash step after each stop, so every later draw of its seed moves, and which seeds fail, and how, moves with it. The lead read the change by failure kind, not seed by seed (about 6:08 pm, 11 November). These scenarios are frozen under decision 189, so this is a record, not a fix: no scenario, assertion or bound here changed.
 
-What ran: each scenario pre-push found changed at the tip, by `temper-v2 dst` at seeds 0 to 2 and at each seed its folder's RED.md names, on ws-10, at 663229585 (the exit on main) and at its base, main fd0748d24 (run/logs/sc2-q2/frozen-pairs-at-663229585-and-fd0748d24.log). Each pair whose words changed, with numbers set aside, is below:
+What ran: each scenario of this folder that pre-push found moved at the tip (run/logs/sc2-q2/prepush-at-79b0da5dc.log), by `temper-v2 dst` at seeds 0 to 2 and at each seed its folder's RED.md names. It ran on ws-10, at 79b0da5dc (the exit on main, with this section's first cut) and at its base, main fd0748d24 (run/logs/sc2-q2/moved-at-79b0da5dc-and-fd0748d24.log). Each pair at seeds 0 to 2 whose words changed, with numbers set aside, is below:
 
 - `a_commit_writes_what_the_door_let_through_there` seed 0, red another way. Now: "transition 1200: OrderTellAllowed on order-script is permitted, and it answered Ok(Replayed { position: 13 })". At the base: "transition 589: OrderOpen on order-script is permitted, and it answered Ok(Replayed { position: 0 })".
+- `a_door_is_over_the_bundle_its_actor_loads` seed 0, newly red: "transition 309: Person moving NotePin on note-loaded is permitted, and it answered Replayed { position: 1 }".
+- `another_apps_statements_decide_nothing` seed 0, newly red: "transition 641: NoteOpen on t00000000000000000000000000000009-a00000000000000000000000000000002-note-script was asked and said nothing".
+- `no_statement_permits_no_move` seed 0, newly red: "transition 562: AgentForPerson moving NotePin on note-script was asked and said no end was heard within the ask's limit, so a handler may have run".
+
+Each pair newly red at seeds 0 to 2, as `dst` printed it at 79b0da5dc:
+
+scenario=a_door_is_over_the_bundle_its_actor_loads seed=0 commit=79b0da5dc52112fc7cb90766a0cef1f7be1c594c assertion=transition 309: Person moving NotePin on note-loaded is permitted, and it answered Replayed { position: 1 }
+scenario=another_apps_statements_decide_nothing seed=0 commit=79b0da5dc52112fc7cb90766a0cef1f7be1c594c assertion=transition 641: NoteOpen on t00000000000000000000000000000009-a00000000000000000000000000000002-note-script was asked and said nothing
+scenario=no_statement_permits_no_move seed=0 commit=79b0da5dc52112fc7cb90766a0cef1f7be1c594c assertion=transition 562: AgentForPerson moving NotePin on note-script was asked and said no end was heard within the ask's limit, so a handler may have run
