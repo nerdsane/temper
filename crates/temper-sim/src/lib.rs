@@ -287,8 +287,9 @@ impl FaultKind {
             Self::StalledHolder | Self::LostFsync | Self::ClockSkew => 8,
             Self::Takeover => 12,
             Self::MessageLost | Self::MessageDelayed | Self::StoreReplyLost => 30,
-            // A held handler's asker waits out its 65 s, which costs a run far more than a lost frame.
-            Self::AskAnswerLost => 10,
+            // It needs an answer on its way or a handler an ask waits on at the moment it is drawn, and a held handler's
+            // asker waits out its 65 s.
+            Self::AskAnswerLost => 30,
             Self::UploadCorrupted | Self::DiskError => 30,
             Self::DiskCorrupted => 8,
             Self::CrashBetweenWrites => 30,
@@ -296,7 +297,8 @@ impl FaultKind {
             Self::RollingUpgrade => 2,
             Self::StoreRequestTimedOut | Self::TornRead => 30,
             Self::DiskReadsFail | Self::StoreConflict => 8,
-            Self::HandlerStalled => 12,
+            // It needs a handler at work at the moment it is drawn, which few transitions have.
+            Self::HandlerStalled => 60,
             // Each lasts the rest of the run once it begins.
             Self::SlowStore | Self::SlowNetwork => 1,
         }
@@ -309,14 +311,15 @@ impl FaultKind {
             Self::ClockSkew | Self::StalledHolder | Self::DiskCorrupted => 8,
             Self::LostFsync | Self::DiskFull | Self::Partition | Self::Takeover => 30,
             Self::StoreReplyLost | Self::MessageLost => 60,
-            Self::AskAnswerLost => 20,
+            Self::AskAnswerLost => 300,
             Self::MessageDelayed | Self::MessageDuplicated | Self::MessageReordered => 300,
             Self::CrashInCommit | Self::CrashBetweenWrites | Self::UploadCorrupted | Self::DiskError => 300,
             // A roll is no fault, and has no business going for a recovering node.
             Self::RollingUpgrade => 0,
             Self::StoreRequestTimedOut => 60,
             Self::TornRead => 300,
-            Self::DiskReadsFail | Self::StoreConflict | Self::HandlerStalled => 30,
+            Self::DiskReadsFail | Self::StoreConflict => 30,
+            Self::HandlerStalled => 300,
             Self::SlowStore | Self::SlowNetwork => 2,
         }
     }
@@ -326,6 +329,7 @@ impl FaultKind {
         matches!(
             self,
             Self::AskAnswerLost
+                | Self::DiskReadsFail
                 | Self::StoreRequestTimedOut
                 | Self::TornRead
                 | Self::StoreConflict
@@ -357,7 +361,7 @@ impl FaultKind {
             Harm::DiskError => Self::DiskError,
             Harm::DiskFull => Self::DiskFull,
             Harm::DiskCorrupted => Self::DiskCorrupted,
-            Harm::ReadFailed => Self::DiskReadsFail,
+            Harm::ReadFailed => Self::DiskError,
             Harm::Skewed => Self::ClockSkew,
         })
     }
@@ -1492,6 +1496,11 @@ pub struct Sim<M: MakesMachine> {
     contended_seen: u64,
     /// The node whose timer entries a fault set to meet contention last.
     contended_node: u64,
+    /// Nodes whose disks fail their reads now because a DiskReadsFail drew it, until its end is taken.
+    reads_failing: BTreeSet<u64>,
+    /// The harness's harm records, by place in its list, that a drawn DiskReadsFail did: a read failure a script set
+    /// counts as DiskError, as it always has.
+    read_failures_drawn: BTreeSet<usize>,
     /// For each handler AskAnswerLost could hold now, by node and work, the ask that waits on it.
     block_calls: BTreeMap<(u64, u64), u64>,
     /// A slow store or network began, which lasts the run.
@@ -1652,6 +1661,8 @@ impl<M: MakesMachine> Sim<M> {
             torn_seen: 0,
             contended_seen: 0,
             contended_node: 0,
+            reads_failing: BTreeSet::new(),
+            read_failures_drawn: BTreeSet::new(),
             block_calls: BTreeMap::new(),
             slow: BTreeSet::new(),
             slow_frames_seen: 0,
@@ -2327,8 +2338,13 @@ impl<M: MakesMachine> Sim<M> {
     #[must_use]
     pub fn landed(&self) -> BTreeMap<FaultKind, Landings> {
         let mut landed = BTreeMap::<FaultKind, Landings>::new();
-        for record in &self.cluster.landed {
-            if let Some(kind) = FaultKind::of(record.harm) {
+        for (at, record) in self.cluster.landed.iter().enumerate() {
+            let kind = if self.read_failures_drawn.contains(&at) {
+                Some(FaultKind::DiskReadsFail)
+            } else {
+                FaultKind::of(record.harm)
+            };
+            if let Some(kind) = kind {
                 let landings = landed.entry(kind).or_default();
                 landings.times += 1;
                 landings.in_recovery += u64::from(record.recovering);
@@ -2795,6 +2811,9 @@ impl<M: MakesMachine> Sim<M> {
                 }
             }
             (FaultKind::StoreConflict, Step::ContendEntries(node, _)) => self.contended_node = *node,
+            (FaultKind::DiskReadsFail, Step::FailReads(node, true) | Step::RefuseNextRead(node, true)) => {
+                self.reads_failing.insert(*node);
+            }
             (FaultKind::SlowStore | FaultKind::SlowNetwork, _) => {
                 self.slow.insert(kind);
             }
@@ -2804,6 +2823,10 @@ impl<M: MakesMachine> Sim<M> {
     /// What lasts once a fault began, as the harness counts it: a timer entry that met a 409, a slow frame, a slow trip.
     /// Each is a landing in the windows open now; the first of a slow store's or network's is its landing in the run.
     fn note_lasting_bites(&mut self, step: &Step, slow_trip: bool) {
+        // A drawn read failure's end has been taken, and what it did is now in the harness's records.
+        if let Step::FailReads(node, false) | Step::RefuseNextRead(node, false) = step {
+            self.reads_failing.remove(node);
+        }
         let bitten = self.cluster.bitten();
         self.torn_seen = bitten.torn_reads;
         let contended = self.cluster.entries_contended();
@@ -3258,10 +3281,20 @@ impl<M: MakesMachine> Sim<M> {
     }
     /// What the harness saw a fault do since it last looked, in the windows open now.
     fn note_landed(&mut self) {
-        let new = self.cluster.landed[self.landed_seen..].to_vec();
+        let from = self.landed_seen;
+        let new = self.cluster.landed[from..].to_vec();
         self.landed_seen = self.cluster.landed.len();
-        for record in new {
-            if let Some(kind) = FaultKind::of(record.harm) {
+        for (at, record) in new.into_iter().enumerate() {
+            let drawn_read = record.harm == Harm::ReadFailed && self.reads_failing.contains(&record.node);
+            if drawn_read {
+                self.read_failures_drawn.insert(from + at);
+            }
+            let kind = if drawn_read {
+                Some(FaultKind::DiskReadsFail)
+            } else {
+                FaultKind::of(record.harm)
+            };
+            if let Some(kind) = kind {
                 if kind == FaultKind::DiskCorrupted {
                     self.disks_damaged.insert(record.node);
                 }
