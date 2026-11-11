@@ -101,6 +101,17 @@ pub async fn node_program<S: ProgramSeam>(
     (reports, began)
 }
 
+/// What a node asks again on hearing that this actor's log confirmed a commit, once its program runs off its handlers
+/// (S-POLICY-03, S-POLICY-04): each of these followings whose control actor that is, with what to ask it, whatever the
+/// time, so a grant given after the node's start is decided under from the commit that gave it.
+pub fn asks_on_a_commit<'a>(
+    followed: impl IntoIterator<Item = &'a FollowedGrants>,
+    actor: &str,
+) -> Vec<(&'a FollowedGrants, Vec<u8>)> {
+    let of_this_actor = followed.into_iter().filter(|one| one.control() == actor);
+    of_this_actor.filter_map(|one| Some((one, one.ask()?))).collect()
+}
+
 /// A cluster's first start: what the node asks its log when it boots, which records the issuer the operator named if
 /// none is recorded (S-CLUSTER-02), each ask through the log's door, as [`Starting`] says.
 pub async fn first_start(seam: &impl ProgramSeam, config: &OperatorConfig) -> Vec<StartReport> {

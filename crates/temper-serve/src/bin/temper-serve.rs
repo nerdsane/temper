@@ -25,7 +25,7 @@ use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
-use temper_host::program::{Asking, Listing, ProgramSeam, Waiting, node_program};
+use temper_host::program::{Asking, Listing, ProgramSeam, Waiting, asks_on_a_commit, node_program};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
@@ -502,10 +502,8 @@ fn hear_grants(
 ) -> impl FnMut(&Confirmed) + Send + 'static {
     let on_this_node = node.clone();
     move |commit: &Confirmed| {
-        for one in told.iter().filter(|one| one.control() == commit.actor) {
-            if let Some(body) = one.ask() {
-                adopt_grants(&on_this_node, one, &body);
-            }
+        for (one, body) in asks_on_a_commit(&told, &commit.actor) {
+            adopt_grants(&on_this_node, one, &body);
         }
         // An app this node finds as it runs: what its control actor commits is what it decides under, from the first.
         let started_with = told.iter().any(|one| one.control() == commit.actor);
@@ -514,10 +512,8 @@ fn hear_grants(
             .filter(|_| !started_with && is_a_control_actor(&commit.actor))
         {
             learned.of_control(&commit.actor);
-            for one in learned.followed().iter().filter(|one| one.control() == commit.actor) {
-                if let Some(body) = one.ask() {
-                    adopt_grants(&on_this_node, one, &body);
-                }
+            for (one, body) in asks_on_a_commit(&learned.followed(), &commit.actor) {
+                adopt_grants(&on_this_node, one, &body);
             }
         }
     }

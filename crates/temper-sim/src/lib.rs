@@ -46,6 +46,7 @@ use temper_host::node_task;
 use temper_host::pointers::{
     BoardApp, NodeFacts, NodeWork, OpenWork, PointerTurns, Standing, barrier_key, waiting_key,
 };
+use temper_host::program;
 use temper_host::store_said;
 use temper_host::{FollowsGrants, Given};
 use temper_ir::encoding::from_ir_bytes;
@@ -1592,6 +1593,9 @@ pub struct Sim<M: MakesMachine> {
     grant_calls: BTreeMap<u64, (u64, u64, String)>,
     /// What came of those asks, for that life's next turn.
     grant_replies: Vec<(u64, String, Option<Vec<u8>>)>,
+    /// The commits each node has heard are confirmed since its grants' following last looked, by actor: one of a control
+    /// actor it follows is asked of again (`temper_host::program::asks_on_a_commit`), as serve's `hear_grants` asks.
+    grants_commits: Vec<(u64, String)>,
     /// What each node runs of each app's modules, as a verdict named them.
     modules: Arc<node_work::HeldModules>,
     /// What each life of each node keeps of how its actors' starts ended. A boot starts its node's over.
@@ -1787,6 +1791,7 @@ impl<M: MakesMachine> Sim<M> {
             followed: BTreeMap::new(),
             learned: BTreeMap::new(),
             grant_calls: BTreeMap::new(),
+            grants_commits: vec![],
             grant_replies: vec![],
             modules: Arc::default(),
             kinds_on: vec![],
@@ -4054,6 +4059,7 @@ impl<M: MakesMachine> Sim<M> {
             {
                 self.confirmed_heard
                     .push((*node, activation.actor.clone(), activation.epoch));
+                self.grants_commits.push((*node, activation.actor.clone()));
             }
         }
         self.runs.after_step(&outputs, &self.cluster);
@@ -4176,6 +4182,7 @@ impl<M: MakesMachine> Sim<M> {
     fn a_life_follows_its_grants(&mut self, node: u64) {
         self.grant_calls.retain(|_, (on, ..)| *on != node);
         self.grant_replies.retain(|(on, ..)| *on != node);
+        self.grants_commits.retain(|(on, _)| *on != node);
         if !self.served.iter().any(|(_, bundle)| bundle.reads_grants()) && self.options.store.is_none() {
             return;
         }
@@ -4227,6 +4234,7 @@ impl<M: MakesMachine> Sim<M> {
     /// Each node's turn at following its apps' grants, by the same steps as a caller's.
     fn a_grants_turn_on_each_node(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         if self.followed.is_empty() && self.learned.is_empty() {
+            self.grants_commits.clear();
             return Ok(());
         }
         for (node, control, reply) in std::mem::take(&mut self.grant_replies) {
@@ -4239,6 +4247,30 @@ impl<M: MakesMachine> Sim<M> {
                     one.heard(reply.as_deref());
                 }
             }
+        }
+        // What each node heard of a control actor's commit, asked of again as serve's hear_grants asks, the same code.
+        let mut on_a_commit: Vec<(u64, String, Vec<u8>)> = vec![];
+        for (node, actor) in std::mem::take(&mut self.grants_commits) {
+            let followed = self.followed.get(&node).into_iter().flatten();
+            for (one, body) in program::asks_on_a_commit(followed, &actor) {
+                on_a_commit.push((node, one.control().to_owned(), body));
+            }
+            if let Some(learned) = self.learned.get(&node) {
+                let held = learned.held();
+                for (one, body) in program::asks_on_a_commit(held.iter().map(|(_, one)| one), &actor) {
+                    on_a_commit.push((node, one.control().to_owned(), body));
+                }
+            }
+        }
+        for (node, control, body) in on_a_commit {
+            if !self.cluster.booted(node) {
+                continue;
+            }
+            self.next_call += 1;
+            self.grant_calls
+                .insert(self.next_call, (node, self.cluster.boots(node), control.clone()));
+            let step = self.node_ask(node, self.next_call, (runtime_name(&control), body));
+            self.take(step, scenario)?;
         }
         for node in self.admitting() {
             if self.cluster.paused(node) {
