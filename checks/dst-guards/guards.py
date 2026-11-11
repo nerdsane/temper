@@ -942,9 +942,10 @@ def last_name(toks):
 
 def end_look_rules(tree, suite_files):
     """The look after the quiet phase holds no handle that could step the run (END_LOOK): by its functions' receivers and
-    parameters, and by the shape of every type it holds."""
+    parameters, and by the shape of every type it holds, read through every definition of each name the suite has,
+    behind every trait object of a suite trait to each type that implements it, with nothing outside the suite trusted."""
     broken = []
-    types, traits, implementors = {}, set(), {}
+    types, traits, impls, outside_names, outside_globs = {}, set(), [], {}, set()
     for path in suite_files:
         toks = tokens_of(tree.read(path))
         for i in range(len(toks) - 2):
@@ -968,6 +969,20 @@ def end_look_rules(tree, suite_files):
             # A second name for a handle of the simulator would pass the type rules below under it.
             if t in SIM_HANDLES and toks[i][0] == "id" and toks[i + 1][1] == "as":
                 broken.append(f"{path} gives the simulator's {t} a second name, at token {i}")
+            # What a file takes in from outside the suite by `use`: each name, and whether it takes a whole module in.
+            if t == "use" and (i == 0 or toks[i - 1][1] != "::"):
+                j = i + 1
+                root = toks[j][1] if j < len(toks) else ""
+                while j < len(toks) and toks[j][1] != ";":
+                    j += 1
+                if root not in ("super", "crate", "self"):
+                    for k in range(i + 1, j):
+                        if toks[k][0] == "id" and (toks[k + 1][1] in (",", "}", ";")) and toks[k - 1][1] != "as":
+                            outside_names.setdefault(path, set()).add(toks[k][1])
+                        if toks[k][1] == "as" and toks[k + 1][0] == "id":
+                            outside_names.setdefault(path, set()).add(toks[k + 1][1])
+                        if toks[k][1] == "*":
+                            outside_globs.add(path)
             # Each type the suite defines, with what its shape holds: its generics and where clause, and its body.
             if t in ("struct", "enum", "type", "union") and toks[i + 1][0] == "id" and (i == 0 or toks[i - 1][1] != "::"):
                 name = toks[i + 1][1]
@@ -982,39 +997,39 @@ def end_look_rules(tree, suite_files):
                     end = match_close(toks, j, toks[j][1], "}" if toks[j][1] == "{" else ")")
                 else:
                     end = j
-                types.setdefault(name, []).append((path, i, toks[i + 2 : end + 1]))
-            # Each trait the suite defines, and each type of the suite that implements one: what a `dyn` of it can hold.
+                types.setdefault(name, []).append((path, i, toks[i + 2 : end + 1], t))
+            # Each trait the suite defines.
             if t == "trait" and toks[i + 1][0] == "id":
                 traits.add(toks[i + 1][1])
-            if t == "impl" and (i == 0 or toks[i - 1][1] != "::"):
-                j = i + 1
-                if toks[j][1] == "<":
-                    j = match_close(toks, j, "<", ">") + 1
-                head = []
-                while j < len(toks) and toks[j][1] not in ("{", ";"):
-                    head.append(toks[j])
-                    j += 1
-                words = [x[1] for x in head]
-                if "for" in words:
-                    at_for = words.index("for")
-                    trait, implementor = last_name(head[:at_for]), last_name(head[at_for + 1 :])
-                    if trait and implementor:
-                        implementors.setdefault(trait, []).append((implementor, path))
+    # Every `impl .. for ..` the scenarios' crate compiles, in the suite or out of it, with its generics and its target.
+    for path in tree.files(SCENARIO_CODE[0], ".rs") + tree.files(SCENARIO_CODE[1], ".rs"):
+        toks = tokens_of(tree.read(path))
+        for i in range(len(toks) - 1):
+            if toks[i][1] != "impl" or (i > 0 and toks[i - 1][1] == "::"):
+                continue
+            generic = toks[i + 1][1] == "<"
+            j = match_close(toks, i + 1, "<", ">") + 1 if generic else i + 1
+            head = []
+            while j < len(toks) and toks[j][1] not in ("{", ";", "where"):
+                head.append(toks[j])
+                j += 1
+            words = [x[1] for x in head]
+            if "for" in words:
+                at_for = words.index("for")
+                impls.append((path, i, generic, head[:at_for], head[at_for + 1 :]))
     for root in sorted(END_LOOK_TYPES):
         if len(types.get(root, [])) != 1:
             broken.append(f"the look after the quiet phase holds {root}, which the suite must define once, as a type of its own, and defines {len(types.get(root, []))} times")
-    # The walk, from the look's own types to every type of the suite they hold, a name read as its own file defines it
-    # where it does: behind a `dyn` of a trait of the suite, every type of the suite that implements it, and a `dyn` of
-    # any other trait refused, since what it holds can't be read here.
-    seen = set()
-    todo = [(root, types[root][0][0]) for root in sorted(END_LOOK_TYPES) if len(types.get(root, [])) == 1]
+    # The walk, from the look's own types to every type of the suite they name, through every definition the suite has
+    # of each name. Behind a `dyn` of the suite's own trait, every type that implements it, which may only be a struct or
+    # enum of the suite, by a plain impl in a suite file; a `dyn` of any other trait is refused.
+    seen_types, seen_traits, todo = set(), set(), sorted(END_LOOK_TYPES)
     while todo:
-        name, near = todo.pop()
-        defs = [d for d in types.get(name, []) if d[0] == near] or types.get(name, [])
-        for path, at, shape in defs:
-            if (path, at) in seen:
-                continue
-            seen.add((path, at))
+        name = todo.pop()
+        if name in seen_types:
+            continue
+        seen_types.add(name)
+        for path, at, shape, kind_of in types.get(name, []):
             for k, (kind, t, _) in enumerate(shape):
                 # A lifetime is a token of its own here (`'a`, `'static`, `'_`), as `tokens_of` reads one.
                 if (kind == "p" and t.startswith("'")) or t in ("&", "*"):
@@ -1028,17 +1043,56 @@ def end_look_rules(tree, suite_files):
                     broken.append(f"{path}: {name}, which the look after the quiet phase holds, takes a type parameter at token {at}")
                     break
                 if kind == "id" and t == "dyn":
-                    trait = last_name(shape[k + 1 :])
-                    if trait not in traits:
-                        broken.append(f"{path}: {name}, which the look after the quiet phase holds, holds a dyn {trait}, a trait the suite does not define, so what it holds can't be read here, at token {at}")
+                    trait, why = suite_trait_of(shape[k + 1 :], traits, outside_names.get(path, set()), path in outside_globs)
+                    if why:
+                        broken.append(f"{path}: {name}, which the look after the quiet phase holds, holds a dyn {why}, so what it holds can't be read here, at token {at}")
                         break
-                    for implementor, where in implementors.get(trait, []):
-                        todo.append((implementor, where))
+                    if trait not in seen_traits:
+                        seen_traits.add(trait)
+                        for where, i, generic, of, target in impls:
+                            # An impl of a trait by this name, wherever its path starts: the suite's, or one that
+                            # shares its name, which is refused below as well unless it is a plain suite one.
+                            if last_name(of) != trait:
+                                continue
+                            plain = (len(target) >= 1 and all(x[0] == "id" or x[1] == "::" for x in target)
+                                     and target[-1][0] == "id")
+                            named = target[-1][1] if target else ""
+                            defined = [d for d in types.get(named, []) if d[3] in ("struct", "enum")]
+                            if not where.startswith(SUITE + "/"):
+                                broken.append(f"{where} implements the suite's {trait}, whose trait objects the look holds, outside the suite, at token {i}")
+                            elif generic:
+                                broken.append(f"{where} implements the suite's {trait} for every type of a kind (a blanket impl), at token {i}")
+                            elif not plain or not defined:
+                                shown = " ".join(x[1] for x in target)
+                                broken.append(f"{where} implements the suite's {trait} for {shown}, which is no struct or enum of the suite, at token {i}")
+                            else:
+                                todo.append(named)
                     continue
                 if kind == "id" and t in types:
-                    todo.append((t, path))
+                    todo.append(t)
     return broken
 
+
+def suite_trait_of(toks, traits, outside, globbed):
+    """The suite trait a `dyn` names, by its whole path, or why it names none: a path that leaves the suite, a name the
+    file takes in from outside, or one the suite does not define."""
+    path, k = [], 0
+    while k < len(toks) and toks[k][0] == "id":
+        path.append(toks[k][1])
+        if k + 1 < len(toks) and toks[k + 1][1] == "::":
+            k += 2
+        else:
+            break
+    if not path:
+        return "", "with no trait named"
+    name = path[-1]
+    if len(path) > 1 and path[0] not in ("super", "crate", "self"):
+        return name, f"{'::'.join(path)}, a trait from outside the suite"
+    if len(path) == 1 and (name in outside or globbed):
+        return name, f"{name}, a name its file takes in from outside the suite"
+    if name not in traits:
+        return name, f"{name}, a trait the suite does not define"
+    return name, ""
 
 def run_fault_free(root):
     disk, base = Disk(root), AtBase(root)
