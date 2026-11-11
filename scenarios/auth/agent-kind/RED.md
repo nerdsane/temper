@@ -33,3 +33,84 @@ scenario=a_kind_on_the_list_is_read_and_no_other seed=0 commit=7b1344c741d9bc9fe
 scenario=a_kind_on_the_list_is_read_and_no_other seed=1 commit=7b1344c741d9bc9fed725ab9be91e46681e96bbb assertion=the one loader refused the app: Spec(Refusal { location: Location { line: 24, column: 47 }, reason: UnknownName, naming: Some(Name("agent_kind_is")) })
 scenario=the_cap_and_the_forbid_through_the_real_door seed=0 commit=7b1344c741d9bc9fed725ab9be91e46681e96bbb assertion=the one loader refused the app: Spec(Refusal { location: Location { line: 24, column: 47 }, reason: UnknownName, naming: Some(Name("agent_kind_is")) })
 scenario=the_cap_and_the_forbid_through_the_real_door seed=1 commit=7b1344c741d9bc9fed725ab9be91e46681e96bbb assertion=the one loader refused the app: Spec(Refusal { location: Location { line: 24, column: 47 }, reason: UnknownName, naming: Some(Name("agent_kind_is")) })
+
+## On the one client
+
+The world's own caller (Sesh, decision 164 (h); FOR-SESH-SHORT 46): `answered` sent each move from a node round the
+seed's list, moved work along with no time passing, let 25 s pass with no fault drawn, and took the last `Answered` it
+had heard, of any body, as this move's answer; and every node's restart let its leases run out with no fault drawn. At
+the base, main 8c72881f6, the four scenarios passed seeds 0-19 each once with that caller (stream B2's run
+B2-base-main, ws-4, 10 Nov), so it left no red line here.
+
+On the scenarios' one client (faults drawn while it waits, asked again only as production lets a caller, an end heard
+by its actor and bytes) and the restart's lease wait under the seed's schedule, at the commit below, seeds 0-19 twice
+(B2-land-ak-642dfcc33, ws-3, 07:26-07:33 UTC, 11 Nov): a_kind_on_the_list_is_read_and_no_other and
+a_forged_claim_changes_nothing pass every seed, and a_guard_reads_an_agents_kind and
+the_cap_and_the_forbid_through_the_real_door fail every seed, the same both times. Every answer behind those 40 is one
+production may give, and none is production's by its message; four seeds read step by step (a_guard 0, 8, 18; the_cap
+6) agree. Both kinds are the world's (stream B2's row B2-10 in run/unit-notes/dst-pathologies.md):
+
+- The Judge's workload (`next_request`) is drawn while the script walks, since the client waits under the seed's whole
+  schedule, where the old caller's `drive` drew no request. A workload move on the-note sent before the opening's
+  `open` has committed answers `NoSuchRecord`, where the Judge's table expects its guard's or its policy's end: 4 seeds.
+- The walk's own ask to the-note, the one record every workload move goes to, waits behind dozens of workload calls on
+  it (54 and 70 in the two such seeds read step by step), and under the seed's faults each try ends before its turn
+  comes, so within its 65 s it hears only
+  `Unknown("the connection broke")`, "the caller's node died", "may have run", `NeverRan(NoConnection)`, "this node
+  stopped", "this node lost the actor", or nothing: 36 seeds.
+
+The fix is the world's: keep the walk's record apart from the workload's, or pause the workload while the script
+walks. No assertion changed.
+
+S-COMMIT-03's repeat, planted (`heard_again`'s first receipt made a KeyConflict; scratch, never committed), seeds 0-19
+once each: with the world's own caller, at the base, none of the four caught it (80 of 80 passed). On the client (the
+same scenario code on `work/real-client-pf` @ aeb90268e, stream B2's run B2-w3-1) the client's keyed resends after a
+"may have run" reach it: a_guard 2, 6, 8, 9 and the_cap 2, 3, 4, 8, 9, 12, 17 end on its KeyConflict instead (for
+instance "ann moving open on the-note must end as Applied, and it answered Refused { reason: KeyConflict }"). Those
+seeds are red without it, so here it is reached, not caught cleanly.
+
+The workload before the opening's `open`:
+
+scenario=a_guard_reads_an_agents_kind seed=4 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 875: Principal { kind: AgentForPerson, id: OpaqueId(agent-reviewer, 14), acting_for: Some(OpaqueId(ann, 3)), agent_kind: Some(Name("reviewer")) } moving capped on the-note must end as Guarded, and it answered Refused { reason: NoSuchRecord }
+scenario=a_guard_reads_an_agents_kind seed=18 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 158: Principal { kind: AgentForPerson, id: OpaqueId(agent-of-no-kind, 16), acting_for: Some(OpaqueId(ann, 3)), agent_kind: None } moving person_or_helper on the-note must end as Guarded, and it answered Refused { reason: NoSuchRecord }
+scenario=the_cap_and_the_forbid_through_the_real_door seed=6 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 689: Principal { kind: AgentForPerson, id: OpaqueId(agent-reviewer, 14), acting_for: Some(OpaqueId(ann, 3)), agent_kind: Some(Name("reviewer")) } moving forbids_on_a_condition on the-note must end as PolicyRefused, and it answered Refused { reason: NoSuchRecord }
+scenario=the_cap_and_the_forbid_through_the_real_door seed=15 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 530: Principal { kind: AgentForPerson, id: OpaqueId(agent-service, 13), acting_for: Some(OpaqueId(ann, 3)), agent_kind: Some(Name("service")) } moving capped_by_forbid on the-note must end as Applied, and it answered Refused { reason: NoSuchRecord }
+
+The walk's own ask, behind the workload:
+
+scenario=a_guard_reads_an_agents_kind seed=0 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1128: the-note was asked from node 2, and said Unknown("the connection broke")
+scenario=a_guard_reads_an_agents_kind seed=1 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 2368: the-note was asked from node 3, and said the caller's node died
+scenario=a_guard_reads_an_agents_kind seed=2 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1777: the-note was asked from node 1, and said Unknown("the connection broke")
+scenario=a_guard_reads_an_agents_kind seed=3 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 939: the-note was asked from node 3, and said Unknown("the connection broke")
+scenario=a_guard_reads_an_agents_kind seed=5 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1265: the-note was asked from node 2, and said nothing
+scenario=a_guard_reads_an_agents_kind seed=6 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1819: the-note was asked from node 2, and said no end was heard within the ask's limit, so a handler may have run
+scenario=a_guard_reads_an_agents_kind seed=7 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 549: the-note was asked from node 2, and said NeverRan(NoConnection)
+scenario=a_guard_reads_an_agents_kind seed=8 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1739: the-note was asked from node 3, and said nothing
+scenario=a_guard_reads_an_agents_kind seed=9 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 7432: armed-8 was asked from node 3, and said nothing
+scenario=a_guard_reads_an_agents_kind seed=10 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 9204: the-note was asked from node 2, and said the caller's node died
+scenario=a_guard_reads_an_agents_kind seed=11 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1045: the-note was asked from node 1, and said no end was heard within the ask's limit, so a handler may have run
+scenario=a_guard_reads_an_agents_kind seed=12 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 2264: the-note was asked from node 3, and said Unknown("the connection broke")
+scenario=a_guard_reads_an_agents_kind seed=13 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1343: the-note was asked from node 2, and said nothing
+scenario=a_guard_reads_an_agents_kind seed=14 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1177: the-note was asked from node 1, and said Unknown("the connection broke")
+scenario=a_guard_reads_an_agents_kind seed=15 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1830: the-note was asked from node 1, and said the caller's node died
+scenario=a_guard_reads_an_agents_kind seed=16 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 767: the-note was asked from node 1, and said Unknown("the connection broke")
+scenario=a_guard_reads_an_agents_kind seed=17 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 2735: the-note was asked from node 2, and said the caller's node died
+scenario=a_guard_reads_an_agents_kind seed=19 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1255: the-note was asked from node 1, and said the caller's node died
+scenario=the_cap_and_the_forbid_through_the_real_door seed=0 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 540: the-note was asked from node 1, and said Unknown("the connection broke")
+scenario=the_cap_and_the_forbid_through_the_real_door seed=1 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 743: the-note was asked from node 1, and said Unknown("the connection broke")
+scenario=the_cap_and_the_forbid_through_the_real_door seed=2 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 2347: the-note was asked from node 1, and said nothing
+scenario=the_cap_and_the_forbid_through_the_real_door seed=3 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 2552: the-note was asked from node 1, and said nothing
+scenario=the_cap_and_the_forbid_through_the_real_door seed=4 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 2339: the-note was asked from node 2, and said nothing
+scenario=the_cap_and_the_forbid_through_the_real_door seed=5 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 839: the-note was asked from node 1, and said Unknown("the connection broke")
+scenario=the_cap_and_the_forbid_through_the_real_door seed=7 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 899: the-note was asked from node 3, and said no end was heard within the ask's limit, so a handler may have run
+scenario=the_cap_and_the_forbid_through_the_real_door seed=8 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1282: the-note was asked from node 3, and said NeverRan(NoConnection)
+scenario=the_cap_and_the_forbid_through_the_real_door seed=9 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 5481: the-note was asked from node 2, and said Unknown("the connection broke")
+scenario=the_cap_and_the_forbid_through_the_real_door seed=10 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1169: the-note was asked from node 1, and said Unknown("this node stopped")
+scenario=the_cap_and_the_forbid_through_the_real_door seed=11 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 2450: the-note was asked from node 1, and said Unknown("this node stopped")
+scenario=the_cap_and_the_forbid_through_the_real_door seed=12 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 2933: the-note was asked from node 2, and said Unknown("the connection broke")
+scenario=the_cap_and_the_forbid_through_the_real_door seed=13 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 937: the-note was asked from node 3, and said Unknown("the connection broke")
+scenario=the_cap_and_the_forbid_through_the_real_door seed=14 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1931: the-note was asked from node 1, and said nothing
+scenario=the_cap_and_the_forbid_through_the_real_door seed=16 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 550: the-note was asked from node 1, and said Unknown("this node lost the actor")
+scenario=the_cap_and_the_forbid_through_the_real_door seed=17 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1270: the-note was asked from node 3, and said nothing
+scenario=the_cap_and_the_forbid_through_the_real_door seed=18 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1844: the-note was asked from node 1, and said nothing
+scenario=the_cap_and_the_forbid_through_the_real_door seed=19 commit=642dfcc33771236e86da2d40a7a4888bc92d21ee assertion=transition 1691: the-note was asked from node 3, and said Unknown("the connection broke")
