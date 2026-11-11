@@ -147,6 +147,20 @@ pub fn ask_to<M: MakesMachine, S: Scenario>(
     Ok(asked)
 }
 
+/// A caller waits this long before it asks, as temper-serve's shell waits out a turn's `Asking::wait_ms`, or as a caller
+/// lets time pass before it sends again: the seed's schedule runs meanwhile, faults and all, as it does while a client
+/// waits for an answer. A schedule with nothing more to do lets no more time pass.
+pub fn wait<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ms: u64) -> Result<(), Failure> {
+    let until_ms = sim.world().elapsed_ms().saturating_add(ms);
+    let mut hearing = Hearing {
+        checks,
+        actor: "",
+        awaited: &[],
+        ended: None,
+    };
+    run_until(sim, &mut hearing, until_ms, |_, _| false)
+}
+
 /// One try of exactly this node, sent now, and nothing waited for: what comes of it comes under what runs next, as a
 /// script that means to see it says.
 pub fn send_now<M: MakesMachine>(

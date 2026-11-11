@@ -25,7 +25,7 @@ use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
-use temper_host::start::{AtTheLog, StartWork, Starting};
+use temper_host::program::{Asking, Listing, ProgramSeam, Waiting, asks_on_a_commit, node_program};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
@@ -47,11 +47,11 @@ use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{
     CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, changes_in_commit, commit_ask,
 };
-use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
+use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartReport};
-use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
+use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
     Asked, Confirmed, Latest, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, file_under, run_here,
 };
@@ -492,25 +492,18 @@ fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, one: &FollowedGrants, body
     one.heard(ended_of(&node.ask(one.control(), body)).reply());
 }
 
-/// A node decides under what each app's control actor's log holds (S-POLICY-03, S-POLICY-04), so it hears it before it
-/// takes a request, and again each time that log confirms a commit, which on one node is every commit it has. What a
-/// request finds still unread is the shell's to ask, as `Shell::answer` does.
-fn follow_grants(
+/// A node decides under what each app's control actor's log holds (S-POLICY-03, S-POLICY-04), so its program hears it
+/// before it answers a request (`temper_host::program`), and this hears it again each time that log confirms a commit,
+/// which on one node is every commit it has. What a request finds still unread is the shell's to ask, as
+/// `Shell::answer` does.
+fn hear_grants(
     node: &Node<Hosted<PlatformMachine>>,
-    followed: &[FollowedGrants],
     (told, learned): (Vec<FollowedGrants>, Option<LearnedGrants>),
 ) -> impl FnMut(&Confirmed) + Send + 'static {
-    for one in followed {
-        if let Some(body) = one.ask() {
-            adopt_grants(node, one, &body);
-        }
-    }
     let on_this_node = node.clone();
     move |commit: &Confirmed| {
-        for one in told.iter().filter(|one| one.control() == commit.actor) {
-            if let Some(body) = one.ask() {
-                adopt_grants(&on_this_node, one, &body);
-            }
+        for (one, body) in asks_on_a_commit(&told, &commit.actor) {
+            adopt_grants(&on_this_node, one, &body);
         }
         // An app this node finds as it runs: what its control actor commits is what it decides under, from the first.
         let started_with = told.iter().any(|one| one.control() == commit.actor);
@@ -519,10 +512,8 @@ fn follow_grants(
             .filter(|_| !started_with && is_a_control_actor(&commit.actor))
         {
             learned.of_control(&commit.actor);
-            for one in learned.followed().iter().filter(|one| one.control() == commit.actor) {
-                if let Some(body) = one.ask() {
-                    adopt_grants(&on_this_node, one, &body);
-                }
+            for (one, body) in asks_on_a_commit(&learned.followed(), &commit.actor) {
+                adopt_grants(&on_this_node, one, &body);
             }
         }
     }
@@ -831,43 +822,57 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>) -> Result<(), WillNot
     .map_err(node_failed("keeping its pointers"))
 }
 
-/// A cluster's first start: what the node asks its log when it boots, which records the issuer the operator named if
-/// none is recorded (S-CLUSTER-02), each ask through the log's door, as `temper_host::start` says.
-fn first_start(node: &Node<Hosted<PlatformMachine>>, config: &OperatorConfig) {
-    let mut starting = Starting::booted_on(config);
-    let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
-    loop {
-        let at_ms = now_ms();
-        match starting.next(at_ms) {
-            None | Some(StartWork::Done) => break,
-            Some(StartWork::Wait(ms)) => Node::<Hosted<PlatformMachine>>::wait_ms(ms),
-            Some(StartWork::List) => {
-                let reply = match starting.listed(mint_running(CLUSTER_LOG), node.has_files(CLUSTER_LOG), at_ms) {
-                    Some(AtTheLog::Ask(ask)) => reply_of(node.ask(CLUSTER_LOG, &ask)),
-                    Some(AtTheLog::Told(reply)) => Some(reply),
-                    Some(AtTheLog::ListingFailed) => {
-                        say(&format!("serve: a listing of {CLUSTER_LOG} failed"));
-                        None
-                    }
-                    Some(AtTheLog::Unreadable(why)) => {
-                        say(&format!(
-                            "serve: the cluster's log could not read what a start asked: {why:?}"
-                        ));
-                        None
-                    }
-                    None => None,
-                };
-                starting.heard(reply.as_deref(), now_ms());
-            }
-        }
+/// What this node's outside work begins with, once its program's start has ended.
+struct OutsideBegins {
+    apps: Vec<AppHeld>,
+    clock: DeadlineClock,
+    jitter: KeyBytes,
+    trusted: Authorities,
+    /// What it follows of each app's grants from then on: those it was started with, and those it finds as it runs.
+    told: Vec<FollowedGrants>,
+    learned: Option<LearnedGrants>,
+}
+
+/// What this node's program meets of its node as it starts (`temper_host::program`): this host's I/O, each call holding
+/// its thread as the node's own calls do, and its long-running parts begun on threads of their own.
+struct ServeSeam(Node<Hosted<PlatformMachine>>);
+
+impl ProgramSeam for ServeSeam {
+    type Parts = OutsideBegins;
+    type Failed = WillNotServe;
+    fn now_ms(&self) -> u64 {
+        Node::<Hosted<PlatformMachine>>::now_ms()
     }
-    for report in starting.starts().reports() {
-        match report {
-            StartReport::PlatformIssuerDiffers { stored, configured } => say(&format!(
-                "serve: the log's platform issuer is {}, and it stands over the configured {}",
-                stored.issuer, configured.issuer
-            )),
-        }
+    fn cluster_log(&self) -> Result<RunningScope, InputError> {
+        mint_running(CLUSTER_LOG)
+    }
+    fn wait(&self, ms: u64) -> Waiting<'_> {
+        Node::<Hosted<PlatformMachine>>::wait_ms(ms);
+        Box::pin(core::future::ready(()))
+    }
+    fn has_files<'a>(&'a self, actor: &'a str) -> Listing<'a> {
+        Box::pin(core::future::ready(self.0.has_files(actor)))
+    }
+    fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a> {
+        Box::pin(core::future::ready(reply_of(self.0.ask(actor, &body))))
+    }
+    fn say(&self, said: &str) {
+        say(&format!("serve: {said}"));
+    }
+    fn keep_the_pointers(&self) -> Result<(), WillNotServe> {
+        keep_the_pointers(&self.0)
+    }
+    fn run_off_handlers(&self, begins: OutsideBegins) -> Result<(), WillNotServe> {
+        let OutsideBegins {
+            apps,
+            clock,
+            jitter,
+            trusted,
+            told,
+            learned,
+        } = begins;
+        let hear_grants = hear_grants(&self.0, (told, learned));
+        outside::start(&self.0, apps, clock, (jitter, &trusted), hear_grants)
     }
 }
 
@@ -916,7 +921,6 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         given,
     )
     .map_err(node_failed("starting the node"))?;
-    keep_the_pointers(&node)?;
     let boot = Node::<Hosted<PlatformMachine>>::now_ms();
     // The authorities every https call of this node trusts, read once (decision 143, item 12).
     let trusted = match &settings.egress_authorities {
@@ -939,14 +943,14 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         boot,
         requests: AtomicU64::new(0),
     };
-    // What the start below reads of the node and of each app's following, its own handles on the same, so the shell
+    // What the program below reads of the node and of each app's following, its own handles on the same, so the shell
     // goes to the listener now.
     let node = shell.node.clone();
     let following: Vec<FollowedGrants> = shell.followed.iter().map(FollowedGrants::again).collect();
     let told = shell.followed.iter().map(FollowedGrants::again).collect();
-    // The node takes connections from now, and answers each request once its start below has ended (S-CLUSTER-03): one
-    // that comes before then waits for its answer, held under the listener's cap, and is told it never ran if that start
-    // has not ended by the time a whole request is given (DST-FINDINGS 169).
+    // The node takes connections from now, and answers each request once its program below has ended its start
+    // (S-CLUSTER-03): one that comes before then waits for its answer, held under the listener's cap, and is told it
+    // never ran if that start has not ended by the time a whole request is given (DST-FINDINGS 169).
     let reading = |held: &[u8]| match frame(held) {
         Framing::More => Reading::More,
         Framing::Whole(request) => Reading::Whole(request),
@@ -962,22 +966,33 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let listening =
         listen_from_now(&settings.listen, said, reading, answering, ready.clone()).map_err(WillNotServe::Listener)?;
     say(&format!("serve: listening on {}", settings.listen));
-    first_start(
-        &node,
-        &OperatorConfig {
-            platform_issuer: Some(issuer),
-        },
-    );
-    let hear_grants = follow_grants(&node, &following, (told, learned));
     // What each effect's jitter draws from: this boot, under what only this operator's root key says.
     let jitter = sha256(&[seed.as_slice(), boot.to_be_bytes().as_slice()].concat()).0;
-    outside::start(
-        &node,
-        outside_work,
-        host.deadline_clock(),
-        (jitter, &trusted),
-        hear_grants,
-    )?;
+    let seam = ServeSeam(node);
+    let parts = OutsideBegins {
+        apps: outside_work,
+        clock: host.deadline_clock(),
+        jitter,
+        trusted,
+        told,
+        learned,
+    };
+    let config = OperatorConfig {
+        platform_issuer: Some(issuer),
+    };
+    // The node's program as it starts, the one the simulator runs on each of its nodes: its pointers, its first start,
+    // its apps' grants, then its outside work and its hearing of commits.
+    let program = async move { node_program(&seam, config, following, parts).await };
+    let (reports, began) = run_here(Box::pin(program));
+    for report in reports {
+        match report {
+            StartReport::PlatformIssuerDiffers { stored, configured } => say(&format!(
+                "serve: the log's platform issuer is {}, and it stands over the configured {}",
+                stored.issuer, configured.issuer
+            )),
+        }
+    }
+    began?;
     ready.open();
     listening.until_it_stops().map_err(WillNotServe::Listener)
 }

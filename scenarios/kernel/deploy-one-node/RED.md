@@ -208,3 +208,31 @@ run/unit-notes/dst-pathologies.md):
 - `one_apps_move_cant_reach_anothers_pointer` seeds 0,1,2: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
 - `refused_admission_leaves_every_app_as_it_was` seeds 0: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
 - `the_pointer_moves_from_its_head_under_faults` seeds 6: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_control_key_stops_at_its_type` seeds 0: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_deploy_answers_after_moves_already_sent` seeds 0,1,2: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_deploy_is_one_small_move` seeds 0,1,2: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_deploy_on_an_old_base_is_a_conflict` seeds 1,2: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_deploy_survives_a_restart` seeds 1: "cc4c87747cbd4a3f1ac366c7937cbd35f8fbce09f871bec25141a4653b01". Cause: under faults in waits (F: reproduce and triage).
+- `a_handler_between_a_turn_and_its_row_is_in_the_drain` seeds 1: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_key_on_the_control_actor_answers_only_its_move` seeds 0,1,2: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_node_serves_a_bundle_it_was_not_started_with` seeds 1,2: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_node_with_no_bundle_serves_only_the_control_actor` seeds 0,1,2: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_proposal_holds_only_bundle_hashes` seeds 0,1,3: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_refused_admission_moves_no_pointer` seeds 1: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_second_proposal_on_one_base_is_a_conflict` seeds 1,2: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_start_with_no_end_ends_unknown` seeds 2: "the node has no log of t00000000000000000000000000000007-a00". Cause: under faults in waits (F: reproduce and triage).
+- `converted_records_move_by_their_own_commits` seeds 1: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `crashed_admission_ends_refused_and_unknown` seeds 2: "the node has no log of t00000000000000000000000000000007-a00". Cause: under faults in waits (F: reproduce and triage).
+- `moves_run_under_the_hash_their_position_named` seeds 0,1,2: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `refused_admission_leaves_every_app_as_it_was` seeds 1: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `the_old_hash_serves_through_admission_and_the_flip` seeds 0,1,2: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `the_pointer_moves_from_its_head_under_faults` seeds 0,1,2,11: "t00000000000000000000000000000007-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).

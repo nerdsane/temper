@@ -373,3 +373,38 @@ run/unit-notes/dst-pathologies.md):
 - `a_first_ask_that_fails_is_asked_again` seeds 0,1,2,3,4: "every disk is full and the nodes were told to ask the cluste". Cause: under faults in waits (F: reproduce and triage).
 - `a_stored_bundle_that_reads_serves_beside_one_that_does_not` seeds 0: "app 61 stands as Starting, and should stand as Ready, with i". Cause: under faults in waits (F: reproduce and triage).
 - `no_later_start_adds_a_move` seeds 0,3: "node paused". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 3).
+
+## History rows 27, 36 and 92 restored (stream D, decision 183)
+
+first_start_records_the_platform_issuer_once holds its restored floor with one more scripted restart (row 27), a_stored_file_that_does_not_read_ends_its_start checks the hook's error again (row 36), and a_door_judges_by_its_nodes_own_clock waits no more for the door to be ready (row 92). At the commit below, with plant writers p7's and p4's plants in, they fail as below; the next commit takes the plants out.
+
+scenario=a_door_judges_by_its_nodes_own_clock seed=0 commit=ddb83da53facc7474b18ae4705f5c5901911d2b6 assertion=transition 564: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=1 commit=ddb83da53facc7474b18ae4705f5c5901911d2b6 assertion=transition 564: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=2 commit=ddb83da53facc7474b18ae4705f5c5901911d2b6 assertion=transition 753: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=3 commit=ddb83da53facc7474b18ae4705f5c5901911d2b6 assertion=transition 559: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_stored_file_that_does_not_read_ends_its_start seed=0 commit=ddb83da53facc7474b18ae4705f5c5901911d2b6 assertion=transition 2843: rotted's stored files do not read, and the nodes say [(1, Failed { why: StoreCannotWrite }), (2, Starting), (3, Starting)]
+scenario=a_stored_file_that_does_not_read_ends_its_start seed=1 commit=ddb83da53facc7474b18ae4705f5c5901911d2b6 assertion=transition 1944: rotted's stored files do not read, and the nodes say [(1, Failed { why: StoreCannotWrite }), (2, Starting), (3, Starting)]
+scenario=a_stored_file_that_does_not_read_ends_its_start seed=2 commit=ddb83da53facc7474b18ae4705f5c5901911d2b6 assertion=transition 1980: rotted's stored files do not read, and the nodes say [(1, Failed { why: StoreCannotWrite }), (2, Starting), (3, Starting)]
+scenario=first_start_records_the_platform_issuer_once seed=0 commit=ddb83da53facc7474b18ae4705f5c5901911d2b6 assertion=transition 1761: the operator's configuration names a platform issuer, and the cluster's log holds none
+scenario=first_start_records_the_platform_issuer_once seed=1 commit=ddb83da53facc7474b18ae4705f5c5901911d2b6 assertion=transition 1782: the operator's configuration names a platform issuer, and the cluster's log holds none
+scenario=first_start_records_the_platform_issuer_once seed=2 commit=ddb83da53facc7474b18ae4705f5c5901911d2b6 assertion=transition 1784: the operator's configuration names a platform issuer, and the cluster's log holds none
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_bad_row_fails_its_own_start` seeds 0,1,2: "a note on t00000000000000000000000000000003-a000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_configured_value_that_differs_is_reported_not_applied` seeds 1,3: "node 3 booted on a configured issuer that differs from the s". Cause: under faults in waits (F: reproduce and triage).
+- `a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there` seeds 0,2: "node 3 is cut off from the bucket, so no listing of nothing-". Cause: under faults in waits (F: reproduce and triage).
+- `a_door_lists_its_own_actors_files_alone` seeds 0,1,2: "alone-1-next was asked through the door and said nothing". Cause: under faults in waits (F: reproduce and triage).
+- `a_full_store_reports_failed_and_delays_no_one` seeds 0: "beside-it took 126408 ms to serve, beside a node whose disk". Cause: under faults in waits (F: reproduce and triage).
+- `a_read_of_no_control_actor_claims_nothing` seeds 0,2: "t00000000000000000000000000000003-a0000000000000000000000000". Cause: under faults in waits (F: reproduce and triage).
+- `a_read_of_no_platform_log_claims_nothing` seeds 331,408: "create_tenant on cluster-platform through the door ended as". Cause: under faults in waits (F: reproduce and triage).
+- `a_read_of_nothing_claims_nothing` seeds 0,3: "a first move was told Some(Unknown { reflects: Reflects { ac". Cause: under faults in waits (F: reproduce and triage).
+- `a_stored_bundle_that_reads_serves_beside_one_that_does_not` seeds 1,2: "app 63 stands as Starting, and should stand as Failed { why:". Cause: under faults in waits (F: reproduce and triage).
+- `no_later_start_adds_a_move` seeds 1,2: "node paused". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 1); under faults in waits (F: reproduce and triage) (seeds 2).
+- `the_door_answers_under_the_apps_own_bundle` seeds 2: "Hold is a first move of t00000000000000000000000000000003-a0". Cause: under faults in waits (F: reproduce and triage).

@@ -273,3 +273,13 @@ scenario=wake_to_a_node_that_just_died seed=2 commit=ae22277df065b329cf5f46c01e4
 scenario=wake_to_a_stopped_owner seed=0 commit=ae22277df065b329cf5f46c01e4f827deba56cab assertion=reply 1 not eligible at the start of its passing check
 scenario=wake_to_a_stopped_owner seed=1 commit=ae22277df065b329cf5f46c01e4f827deba56cab assertion=trace check: G-RECHECK is broken: Hold { holder: Holder { node: 2, boot: 1 }, actor: "t00000000000000000000000000000001-a00000000000000000000000000000001-woken", epoch: 1 } let ticket 1 go, in file Some(2), on a read that reached the store before it
 scenario=wake_to_a_stopped_owner seed=2 commit=ae22277df065b329cf5f46c01e4f827deba56cab assertion=reply 1 not eligible at the start of its passing check
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `timer_is_delivered_through_network_faults` seeds 0,1: "only {"t1", "t3"} had a timer's setting answered: nothing te". Cause: a floor or a window the faults in waits now keep from being met (D: more workload; C: the weight).

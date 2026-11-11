@@ -387,3 +387,15 @@ scenario=kit_start_hook_runs_before_an_actor_serves seed=0 commit=ae22277df065b3
 scenario=kit_start_hook_runs_before_an_actor_serves seed=1 commit=ae22277df065b329cf5f46c01e4f827deba56cab assertion=transition 86: under CrashesMidAppend: trace check: G-RECHECK is broken: Hold { holder: Holder { node: 1, boot: 1 }, actor: "t00000000000000000000000000000001-a00000000000000000000000000000001-hooked-app__control", epoch: 1 } let ticket 1 go, in file Some(2), on a read that reached the store before it
 scenario=kit_start_hook_runs_before_an_actor_serves seed=2 commit=ae22277df065b329cf5f46c01e4f827deba56cab assertion=transition 245: under FaultsThroughRecovery: reply 5 not eligible at the start of its passing check
 scenario=kit_start_hook_runs_before_an_actor_serves seed=4 commit=ae22277df065b329cf5f46c01e4f827deba56cab assertion=transition 220: under SlowStore: trace check: G-RECHECK is broken: Hold { holder: Holder { node: 1, boot: 1 }, actor: "t00000000000000000000000000000001-a00000000000000000000000000000001-a", epoch: 1 } let ticket 4 go, in file Some(2), on a read that reached the store before it
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `kit_lost_node_actors_are_taken_over` seeds 2: "under FaultsThroughRecovery: node 1 died and in 18262022 ms". Cause: under faults in waits (F: reproduce and triage).
+- `kit_task_hears_a_timer_runs_commit` seeds 2: "under FaultsThroughRecovery: task 1 heard commit 3 after [3]". Cause: under faults in waits (F: reproduce and triage).
+- `kit_task_hears_each_confirmed_commit` seeds 2: "under FaultsThroughRecovery: a write on a quiet holder was n". Cause: a floor or a window the faults in waits now keep from being met (D: more workload; C: the weight).

@@ -250,3 +250,19 @@ scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=0 commit=6f
 scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=1 commit=6fc0ad59a9f696ebd2bc8f9d100ce17ee241187f assertion=transition 40558: Desk-d1's history went to the client 4 times under the seed's faults, and the last it was told is Some(Unavailable { code: Runtime, reflects: Reflects { actor: "Desk-d1", position: None } })
 scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=2 commit=6fc0ad59a9f696ebd2bc8f9d100ce17ee241187f assertion=transition 31864: a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]
 scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=3 commit=6fc0ad59a9f696ebd2bc8f9d100ce17ee241187f assertion=transition 31532: a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]
+
+## Red with faults drawn in drive and in every tick of a pass (decision 187, stream C, 11 November)
+
+Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
+with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
+one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+Each line says what it said and why, as far as that is known:
+
+- `a_message_from_each_of_two_types_one_id_is_taken_twice` seeds 2: "Desk-d1's history went to the client 4 times under the seed'". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).
+- `a_quint_app_does_what_its_text_says` seeds 0: "guards was asked and said the caller's node died". Cause: under faults in waits (F: reproduce and triage).
+- `a_quint_follow_on_goes_by_the_status_its_move_left` seeds 0: "Pager-q was asked and said the caller's node died". Cause: under faults in waits (F: reproduce and triage).
+- `a_quint_make_if_missing_on_a_record_there_changes_nothing` seeds 0,1: "Tour-c was asked and said the caller's node died". Cause: under faults in waits (F: reproduce and triage) (seeds 0); a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 1).
+- `a_quint_message_if_any_goes_to_the_desk_its_field_names` seeds 0: "Ticket-t-alone was asked and said the caller's node died". Cause: under faults in waits (F: reproduce and triage).
+- `a_quint_timer_fires_on_its_own` seeds 0: "two attempts were due and 1 fired". Cause: a timer promise under faults in waits (F: reproduce and triage).
+- `a_stopped_rule_refuses_every_move` seeds 0,305: "Tally-edge-tally was asked 8 times and said NeverRan(NoConne". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).

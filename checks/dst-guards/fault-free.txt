@@ -315,7 +315,6 @@ scenarios/kernel/start-path/a_bad_row_fails_its_own_start.rs script drive 3 | ow
 scenarios/kernel/start-path/a_bad_row_fails_its_own_start.rs script pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/start-path/a_configured_value_that_differs_is_reported_not_applied.rs boots_on pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/start-path/a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there.rs script quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/kernel/start-path/a_door_judges_by_its_nodes_own_clock.rs door_answers_itself pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/start-path/a_door_judges_by_its_nodes_own_clock.rs script quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/start-path/a_door_lists_its_own_actors_files_alone.rs script quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/start-path/a_drawn_fault_reaches_a_doors_listing.rs run kinds-picked 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
@@ -458,12 +457,9 @@ scenarios/read/read-door/a_read_is_decided_for_who_asks.rs fires_read_as_fires p
 scenarios/read/read-door/a_read_is_decided_for_who_asks.rs fires_read_as_fires quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/read-door/a_read_is_decided_for_who_asks.rs run quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/read-door/a_read_is_decided_for_who_asks.rs script pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/read/real-app-inputs/world.rs ask_now drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/read/real-app-inputs/world.rs ask_now pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/real-app-inputs/world.rs every_node_restarts pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/real-app-inputs/world.rs holder_dies drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/real-app-inputs/world.rs holder_dies pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
-scenarios/read/real-app-inputs/world.rs http_until_told pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/real-app-inputs/world.rs round drive 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/real-app-inputs/world.rs round pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/read/real-app-inputs/world.rs run_out pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
