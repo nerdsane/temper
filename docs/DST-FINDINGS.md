@@ -890,6 +890,38 @@ This record starts from what was written down by 9 November, so some details are
   - **An ask with no answer.** `due()` moves the time when the ask goes out, so an ask that finds no answer leaves its node on the older grants for another 10 s. Under message loss the bound is not kept.
   - **Apps found as the node runs.** Once one has been heard, it is asked before a request no more, the same fault as this one. In serve its mark of a confirmed commit is lost too, since a new following is made each call.
 
+## 186. Admission's records of one bundle differed by operator: the seed program it runs was built with its tree's paths in its bytes
+
+- **Scenario:** none; checks/85-suite-verdicts-are-admissions, new on `work/dstp-B-suite-install`, which holds the
+  suite's two held verdict records (`scenarios/suite/apps/{counter,relay}.verdict`) to what the real temper-admission
+  journals now.
+- **Found at:** d434de99c (`work/dstp-B-suite-install`, on main 81c29172d). The code is older: every check and operator
+  that builds the seed program for admission builds it with a plain `cargo build -p temper-sim`.
+- **Found by:** (e), the suite-verdict refresh script (run/refresh-suite-verdicts.sh). Its first run, from the ws-8 tree
+  (`~/wt/dstp-B-w8`), rewrote both records the ws-9 tree (`~/wt/dstp-B-w9`) had made, on the same sources: their `tool
+  seeds development-build <sha256>` line and the policy sheet's row of it (30698bb8… against 71f64236…).
+- **Wrong:** admission writes the seed program's sha256 in every verdict it journals (its pinned tools, and the sheet a
+  node hands an app's owner, S-POLICY-08). A development build of `temper-seeds` carries the paths of the tree that built
+  it (debug info, the build directory), so two operators admitting one bundle with the same tools journal different
+  records, against the sameness checks/44-admission-no-modes holds admission to ("the same bytes for the same bundle
+  bytes at any path"). A release build was already path-free (checks/release-integrity builds `temper-seeds` with its
+  paths remapped).
+- **Where:** our code: how the seed program is built for admission's development runs (the checks that run admission,
+  and tools/first-run). Admission's tool lock pins it by the release's stamp, not by a sha256
+  (`crates/temper-admission/src/tool_lock.rs`), so the lock is unchanged.
+- **Fixed, in part:** this push. tools/seeds/pinned.sh builds the seed program as tools/module-compile/pinned.sh builds
+  the module compiler: the tree, the registry and the build directory remapped, one codegen unit, no debug info, symbols
+  stripped, no incremental build, `SOURCE_DATE_EPOCH=0`, under `env -i`. As a testing tool it keeps its debug assertions
+  on in that release build (the lead, 11 November); production's nodes keep their own release build. Check 85 runs
+  admission with it first on the search path, and the held records were refreshed from it: only the seed program's
+  sha256 changed, in its tool line and its sheet row, and no seed's trace, commits or faults landed. The records made in
+  the ws-9 tree pass check 85 in the ws-8 tree, whose refresh then changes nothing (run/logs/dstp-B/refresh-ws9-49b5617fc.log,
+  refresh-ws8-a227a756a.log).
+- **Still open:** the other places that build the seed program for admission (checks/44-serve-*, 85-vacuity-and-seeds,
+  authoring-pilot/admit, admission-binary/structure.rs, tools/first-run) still build it with their tree's paths; and
+  checks/44-admission-no-modes does not yet show two trees' builds to be one set of bytes. Both are this finding's own
+  commit, after this push.
+
 # Part 2: bugs in the DST harness itself
 
 ## 178. The assertion library saw a reply under its caller's name for the actor and its release under the simulator's, so a reply a current holder let go broke a_reply_comes_only_from_a_current_holder
