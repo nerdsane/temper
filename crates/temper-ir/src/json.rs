@@ -285,7 +285,9 @@ pub fn from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value
         Type::Set(item) => {
             let mut made = BTreeSet::new();
             for held in items_of(json)? {
-                made.insert(from_json(held, item, below.child())?);
+                if !made.insert(from_json(held, item, below.child())?) {
+                    return Err(JsonRefusal::Repeated);
+                }
             }
             Value::Set(SortedSet::of_within(made, &below))
         }

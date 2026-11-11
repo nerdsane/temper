@@ -56,7 +56,7 @@ pub struct HeadNamed {
 /// Says after this answer where its log stands.
 pub(crate) fn naming_head_at(position: u64, answer: &mut Vec<u8>, txn: &mut impl Txn) -> Result<(), MachineError> {
     write_u64(position, answer);
-    put_bytes(&head_before(position, txn)?, answer)?;
+    put_bytes(&head_at(position, txn)?.unwrap_or_default(), answer)?;
     Ok(())
 }
 

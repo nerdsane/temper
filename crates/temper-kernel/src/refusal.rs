@@ -940,7 +940,7 @@ pub(crate) fn of_move(
         },
         RefusedFor::RecordExists => by_a_declaration(sources(), WouldLetThrough::AnAbsentRecord),
         RefusedFor::NoSuchRecord => by_a_declaration(sources(), WouldLetThrough::ARecordThatExists),
-        RefusedFor::WrongStatus => by_a_declaration(sources(), WouldLetThrough::AnotherState),
+        RefusedFor::WrongStatus => by_a_declaration(sources(), WouldLetThrough::Statuses { statuses: statuses() }),
         RefusedFor::Guard { sentence } => {
             let links = declared.into_iter().flat_map(|one| &one.guard);
             let link = links.into_iter().find(|link| link.sentence == *sentence);
