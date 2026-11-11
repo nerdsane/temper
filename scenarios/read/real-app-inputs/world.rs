@@ -1334,9 +1334,10 @@ impl<N: MakesMachine> World<N> {
 
     /// Each exchange still going, one at a time to its answer by the one client. The asks still out are first given
     /// the rest of a node's promise to their caller, from when each was sent, as the one client gives an ask
-    /// (`client::hear_ends`), the seed's schedule running; each exchange's API then hears its ask's end, at the time it
-    /// came, or that it may have run if none came in its time. Meanwhile every exchange is out of the workload's
-    /// reach, so none is sent but by the one client.
+    /// (`client::hear_ends`), the seed's schedule running; one the one client would ask again after that end (a read
+    /// after any failure, a write after it never ran, a write under its key after it may have) it asks again, by
+    /// `client::ask`. Each exchange's API then hears its ask's last end, at the time it came, or that it may have run
+    /// if none came. Meanwhile every exchange is out of the workload's reach, so none is sent but by the one client.
     fn finish_what_is_out(&mut self) -> Result<(), Stop> {
         let mut going = vec![];
         for index in 0..self.shell.out.len() {
@@ -1363,7 +1364,13 @@ impl<N: MakesMachine> World<N> {
                 continue;
             };
             if out {
-                let ended = ends.next().flatten();
+                let mut ended = ends.next().flatten();
+                // What the one client would ask again, having heard that of its own try, it asks again.
+                if client::may_ask_again(Asks::of(&asking.body), ended.as_ref().map(|(event, _)| event)) {
+                    let again = self.ask(&asking.actor, &asking.body)?;
+                    let now_ms = self.now_ms();
+                    ended = again.map(|event| (event, now_ms));
+                }
                 let at_ms = ended.as_ref().map_or_else(|| self.now_ms(), |(_, at_ms)| *at_ms);
                 let how = ended
                     .as_ref()
