@@ -44,6 +44,89 @@ module wait_record {
     next: { ...t, status: Lapsed, lapses: t.lapses + 1 },
     follow: [],
   }
+  // temper:generated begin
+  type Do =
+    | DoOpen(NoInput)
+    | DoPoke(NoInput)
+    | DoSettle(NoInput)
+    | DoReopen(NoInput)
+    | DoClose(NoInput)
+    | DoLapse(NoInput)
+  var wait_record_rows: WaitId -> Row
+  var wait_record_out: List[Follow[Do, Msg, Ask]]
+  action wait_record_init: bool = all {
+    wait_record_rows' = Map(),
+    wait_record_out' = [],
+  }
+  action wait_record_keep: bool = all {
+    wait_record_rows' = wait_record_rows,
+    wait_record_out' = [],
+  }
+  action do_open(id: WaitId, i: NoInput, c: Ctx): bool = {
+    all {
+      not(wait_record_rows.keys().contains(id)),
+      open_guard(i, c),
+      wait_record_rows' = wait_record_rows.put(id, open_apply(i, c).next),
+      wait_record_out' = open_apply(i, c).follow.concat(if (open_apply(i, c).next.status == Waiting) [ArmTimer({ timer: "lapsing", input: DoLapse(Nothing) })] else []),
+    }
+  }
+  action do_poke(id: WaitId, i: NoInput, c: Ctx): bool = {
+    all {
+      wait_record_rows.keys().contains(id),
+      Set(Waiting).contains(wait_record_rows.get(id).status),
+      poke_guard(wait_record_rows.get(id), i, c),
+      wait_record_rows' = wait_record_rows.put(id, poke_apply(wait_record_rows.get(id), i, c).next),
+      wait_record_out' = poke_apply(wait_record_rows.get(id), i, c).follow.concat(if (not(wait_record_rows.get(id).status == Waiting) and poke_apply(wait_record_rows.get(id), i, c).next.status == Waiting) [ArmTimer({ timer: "lapsing", input: DoLapse(Nothing) })] else []).concat(if (wait_record_rows.get(id).status == Waiting and not(poke_apply(wait_record_rows.get(id), i, c).next.status == Waiting)) [CancelTimer("lapsing")] else []),
+    }
+  }
+  action do_settle(id: WaitId, i: NoInput, c: Ctx): bool = {
+    all {
+      wait_record_rows.keys().contains(id),
+      Set(Waiting).contains(wait_record_rows.get(id).status),
+      settle_guard(wait_record_rows.get(id), i, c),
+      wait_record_rows' = wait_record_rows.put(id, settle_apply(wait_record_rows.get(id), i, c).next),
+      wait_record_out' = settle_apply(wait_record_rows.get(id), i, c).follow.concat(if (not(wait_record_rows.get(id).status == Waiting) and settle_apply(wait_record_rows.get(id), i, c).next.status == Waiting) [ArmTimer({ timer: "lapsing", input: DoLapse(Nothing) })] else []).concat(if (wait_record_rows.get(id).status == Waiting and not(settle_apply(wait_record_rows.get(id), i, c).next.status == Waiting)) [CancelTimer("lapsing")] else []),
+    }
+  }
+  action do_reopen(id: WaitId, i: NoInput, c: Ctx): bool = {
+    all {
+      wait_record_rows.keys().contains(id),
+      Set(Settled).contains(wait_record_rows.get(id).status),
+      reopen_guard(wait_record_rows.get(id), i, c),
+      wait_record_rows' = wait_record_rows.put(id, reopen_apply(wait_record_rows.get(id), i, c).next),
+      wait_record_out' = reopen_apply(wait_record_rows.get(id), i, c).follow.concat(if (not(wait_record_rows.get(id).status == Waiting) and reopen_apply(wait_record_rows.get(id), i, c).next.status == Waiting) [ArmTimer({ timer: "lapsing", input: DoLapse(Nothing) })] else []).concat(if (wait_record_rows.get(id).status == Waiting and not(reopen_apply(wait_record_rows.get(id), i, c).next.status == Waiting)) [CancelTimer("lapsing")] else []),
+    }
+  }
+  action do_close(id: WaitId, i: NoInput, c: Ctx): bool = {
+    all {
+      wait_record_rows.keys().contains(id),
+      Set(Settled).contains(wait_record_rows.get(id).status),
+      close_guard(wait_record_rows.get(id), i, c),
+      wait_record_rows' = wait_record_rows.put(id, close_apply(wait_record_rows.get(id), i, c).next),
+      wait_record_out' = close_apply(wait_record_rows.get(id), i, c).follow.concat(if (not(wait_record_rows.get(id).status == Waiting) and close_apply(wait_record_rows.get(id), i, c).next.status == Waiting) [ArmTimer({ timer: "lapsing", input: DoLapse(Nothing) })] else []).concat(if (wait_record_rows.get(id).status == Waiting and not(close_apply(wait_record_rows.get(id), i, c).next.status == Waiting)) [CancelTimer("lapsing")] else []),
+    }
+  }
+  action do_lapse(id: WaitId, i: NoInput, c: Ctx): bool = {
+    all {
+      wait_record_rows.keys().contains(id),
+      Set(Waiting).contains(wait_record_rows.get(id).status),
+      lapse_guard(wait_record_rows.get(id), i, c),
+      wait_record_rows' = wait_record_rows.put(id, lapse_apply(wait_record_rows.get(id), i, c).next),
+      wait_record_out' = lapse_apply(wait_record_rows.get(id), i, c).follow.concat(if (not(wait_record_rows.get(id).status == Waiting) and lapse_apply(wait_record_rows.get(id), i, c).next.status == Waiting) [ArmTimer({ timer: "lapsing", input: DoLapse(Nothing) })] else []).concat(if (wait_record_rows.get(id).status == Waiting and not(lapse_apply(wait_record_rows.get(id), i, c).next.status == Waiting)) [CancelTimer("lapsing")] else []),
+    }
+  }
+  action wait_record_step(c: Ctx): bool = {
+    nondet id = oneOf(wrapper_ids)
+    any {
+      { do_open(id, Nothing, c) },
+      { do_poke(id, Nothing, c) },
+      { do_settle(id, Nothing, c) },
+      { do_reopen(id, Nothing, c) },
+      { do_close(id, Nothing, c) },
+      { do_lapse(id, Nothing, c) },
+    }
+  }
+  // temper:generated end
 }
 
 module waits {
@@ -59,4 +142,23 @@ module waits {
     },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Wait", fields: AllFields }), when: Always },
   ]
+  // temper:generated begin
+  var now: Time
+  action init: bool = all {
+    now' = wrapper_start,
+    wait_record::wait_record_init,
+  }
+  action step: bool = {
+    nondet principal = oneOf(wrapper_people)
+    val c: Ctx = { now: now, principal: principal, cause: ByRequest }
+    all {
+      now' = after(now, seconds(1)),
+      any {
+        all {
+          wait_record::wait_record_step(c),
+        },
+      },
+    }
+  }
+  // temper:generated end
 }
