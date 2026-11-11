@@ -124,6 +124,7 @@ fn arm(timer: &str) -> FollowOn {
 /// The message `Tell` and `Everything` leave in their commit.
 fn tell() -> FollowOn {
     FollowOn::Message {
+        record: name("Account"),
         action: name("Touch"),
         to: Expr::Literal(Value::Id {
             record: name("Account"),
@@ -337,6 +338,7 @@ pub fn bob() -> Principal {
 /// A move of this action on this account under this key, with no params.
 pub fn plain(called: &str, account: &str, key: &str) -> MoveRequest {
     MoveRequest {
+        set: name("Account"),
         action: name(called),
         record: OpaqueId::new(account.to_owned()),
         input: vec![],

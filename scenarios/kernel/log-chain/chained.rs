@@ -353,6 +353,7 @@ impl Chained {
             "Open"
         };
         let request = MoveRequest {
+            set: name("Item"),
             action: name(action),
             record: opaque(item),
             input: vec![],

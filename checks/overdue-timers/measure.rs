@@ -238,6 +238,7 @@ type Machine = MachineFrom<Fixture>;
 /// A move of this action on this record, under this key.
 fn move_of(called: &str, record: &str, key: &str) -> Vec<u8> {
     MoveRequest {
+        set: name("Ticket"),
         action: name(called),
         record: OpaqueId::new(record.to_owned()),
         input: vec![],

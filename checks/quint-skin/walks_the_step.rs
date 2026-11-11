@@ -670,6 +670,7 @@ fn one_move(spec: &Spec, before: &Json, after: &Json, count: &mut Count) -> Resu
         records = records.with_stored(record, id, fields.clone());
     }
     let one = Move {
+        set: action.record.clone(),
         action: action.name.clone(),
         record: record.clone(),
         input: checked,

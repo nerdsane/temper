@@ -9,7 +9,7 @@ index a648fa2f..0fd4b98d 100644
              let reason = RefusedFor::NoKey;
              return Ok((MoveReply::Refused { reason }, told));
          }
-+        if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.action)) {
++        if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.set, &request.action)) {
 +            let record = (declared.record.clone(), request.record.clone());
 +            if log.wrote.get(&record).is_some_and(|wrote_at| *wrote_at > seen_at) {
 +                let first = self.refused_first(request, &now, &log);
@@ -23,7 +23,7 @@ index a648fa2f..0fd4b98d 100644
              }
              return Ok((reply, decided_on));
          }
--        if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.action)) {
+-        if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.set, &request.action)) {
 -            let record = (declared.record.clone(), request.record.clone());
 -            if log.wrote.get(&record).is_some_and(|wrote_at| *wrote_at > seen_at) {
 -                let first = self.refused_first(request, &now, &log);

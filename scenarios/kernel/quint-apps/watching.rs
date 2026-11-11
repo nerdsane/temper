@@ -194,7 +194,7 @@ impl Watching {
         now: &Time,
         records: &ActorRecords,
     ) -> Result<Moved, RefusedFor> {
-        let Some(declared) = self.table.app().action(&request.action) else {
+        let Some(declared) = self.table.app().action(&request.set, &request.action) else {
             return Err(RefusedFor::UndeclaredAction);
         };
         let server = ServerValues {
@@ -209,6 +209,7 @@ impl Watching {
                 why: format!("{why:?}"),
             })?;
         let one = Move {
+            set: declared.record.clone(),
             action: request.action.clone(),
             record: request.record.clone(),
             input,
@@ -263,7 +264,7 @@ impl Watching {
             }
             Cause::TimerFire => {
                 self.seen.fires += 1;
-                fire_behind(commit, fold).map(|fire| Some((fire, cause)))
+                fire_behind(self.table.app(), commit, fold).map(|fire| Some((fire, cause)))
             }
             Cause::IntentDelivery | Cause::Message | Cause::ModuleAnswer | Cause::EffectAnswer => {
                 self.seen.delivered += 1;
@@ -457,7 +458,9 @@ impl Watching {
                 };
                 Ok(self.sent.get(key).map(|sent| sent.record.clone()))
             }
-            CommitCause::Move(Cause::TimerFire) => fire_behind(commit, fold).map(|fire| Some(fire.record)),
+            CommitCause::Move(Cause::TimerFire) => {
+                fire_behind(self.table.app(), commit, fold).map(|fire| Some(fire.record))
+            }
             _ => Ok(None),
         }
     }
@@ -554,8 +557,8 @@ impl Watching {
         Ok(())
     }
 
-    fn guard_reads_a_table(&self, action: &Name) -> bool {
-        self.table.app().action(action).is_some_and(|declared| {
+    fn guard_reads_a_table(&self, set: &Name, action: &Name) -> bool {
+        self.table.app().action(set, action).is_some_and(|declared| {
             declared
                 .guard
                 .iter()
@@ -595,7 +598,9 @@ impl Watching {
                 continue;
             }
             // The read door decides a guard's reads before the guard runs, on rows the step does not ask about.
-            if matches!(one.reason, RefusedFor::PolicyRefused) && self.guard_reads_a_table(&one.asked.action) {
+            if matches!(one.reason, RefusedFor::PolicyRefused)
+                && self.guard_reads_a_table(&one.asked.set, &one.asked.action)
+            {
                 continue;
             }
             self.seen.refusals_compared += 1;
@@ -622,9 +627,12 @@ impl Watching {
 }
 
 /// The move a timer fired, which its arming commit stored.
-fn fire_behind(commit: &CommitRecord, fold: &Fold) -> Result<MoveRequest, String> {
+fn fire_behind(app: &App, commit: &CommitRecord, fold: &Fold) -> Result<MoveRequest, String> {
     let (Some(timer), Some(armed_at)) = (&commit.fired, commit.caused_by) else {
         return Err("a fire names no timer or no arming".to_owned());
+    };
+    let Some(declared) = app.timer(timer) else {
+        return Err(format!("{} is not a declared timer", timer.as_str()));
     };
     let Some((arming, Some(record))) = fold.commits.get(&armed_at) else {
         return Err(format!(
@@ -642,6 +650,7 @@ fn fire_behind(commit: &CommitRecord, fold: &Fold) -> Result<MoveRequest, String
         return Err(format!("the commit at {armed_at} armed no {}", timer.as_str()));
     };
     Ok(MoveRequest {
+        set: declared.record.clone(),
         action: commit.action.clone(),
         record: record.clone(),
         input: input

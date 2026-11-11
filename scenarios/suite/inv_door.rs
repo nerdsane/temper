@@ -109,7 +109,7 @@ pub fn door_holds<'a>(
             && let (Some(Cause::Request), CommitKey::Caller(key), Some(its)) =
                 (commit.cause.of_move(), &commit.key, app_of(&commit.bundle))
             && let Some(request) = sent(key).filter(|request| request.action == commit.action)
-            && let Some(declared) = its.app.action(&commit.action)
+            && let Some(declared) = its.app.action(&request.set, &commit.action)
             && let Ok(mut one) = move_of(its.app, &request, declared, Cause::Request, &commit.commit_time)
         {
             // The door is asked of what committed: its principal, as its row has it, beside the request's input.
@@ -309,7 +309,7 @@ impl<'a> Asked<'a> {
         log: &[CommitRecord],
         now_ms: u64,
     ) -> Option<Self> {
-        let declared = app.action(&request.action)?;
+        let declared = app.action(&request.set, &request.action)?;
         let now = Time(Int::from_i128(i128::from(now_ms)));
         let one = move_of(app, request, declared, Cause::Request, &now).ok()?;
         let mut stood: BTreeMap<(Name, OpaqueId), BTreeMap<Name, Value>> = BTreeMap::new();

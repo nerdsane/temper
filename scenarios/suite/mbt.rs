@@ -485,6 +485,7 @@ type ThingsMachine = MachineFrom<Things>;
 /// A client's keyed move on the one actor, as `request(n, key, move)` asks it.
 fn asked(key: &str, move_name: &str) -> Vec<u8> {
     let request = MoveRequest {
+        set: name(RECORD),
         action: name(move_name),
         record: OpaqueId::new(ID.to_owned()),
         input: vec![],

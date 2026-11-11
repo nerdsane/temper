@@ -332,6 +332,7 @@ impl Run {
     fn moved(&mut self, from: u64, actor: &str, action: &str, input: Vec<(String, Value)>) -> Done<u64> {
         self.next_key += 1;
         let request = MoveRequest {
+            set: name("Order"),
             action: name(action),
             record: OpaqueId::new(actor.to_owned()),
             input,
@@ -679,6 +680,7 @@ fn kept_after(held: &HeldBundle, lines: u64) -> Done<u64> {
     machine.start(&mut rows).map_err(|why| why.0)?;
     machine.recovered(Some(&running), &mut rows).map_err(|why| why.word().to_owned())?;
     let asked = |action: &str, key: String, input: Vec<(String, Value)>| MoveRequest {
+        set: name("Order"),
         action: name(action),
         record: OpaqueId::new(ORDER.to_owned()),
         input,
@@ -907,6 +909,7 @@ fn pending_keeps_it_loaded(seed: u64, broken: &mut Vec<String>) -> Done<()> {
     let mut heard = Heard::default();
     let mut sim = Sim::<MachineFrom<PaymentsApp>>::start(seed, options, &mut heard).map_err(said)?;
     let body = MoveRequest {
+        set: name("Payment"),
         action: name("Pay"),
         record: OpaqueId::new(PAYMENT.to_owned()),
         input: vec![],

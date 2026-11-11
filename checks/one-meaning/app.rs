@@ -521,6 +521,7 @@ fn following() -> Vec<(&'static str, FollowOn)> {
         (
             "message",
             FollowOn::Message {
+                record: name(RECORD),
                 action: name("add"),
                 to: lit(Value::Id {
                     record: name(RECORD),
@@ -673,6 +674,7 @@ pub fn the_app() -> App {
     // A message to the record an optional id names, as the skin writes a message if any: read only while it holds one.
     for (called, holds) in IF_ANY {
         let message = FollowOn::Message {
+            record: name(RECORD),
             action: name("add"),
             to: match_sum(optional_id(holds), "Some"),
             input: input_of_one().into(),
@@ -843,6 +845,7 @@ pub fn a_move(action: &str, id: &str, principal: Principal, cause: Cause, schema
         .check_request(&[("by".to_owned(), int(3))], &server)
         .expect("a fixture's input has its form");
     Move {
+        set: name(RECORD),
         action: name(action),
         record: OpaqueId::new(id.to_owned()),
         input,

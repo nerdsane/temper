@@ -1053,6 +1053,7 @@ pub fn note_touch(note: &str) -> Vec<u8> {
 /// A move on a note, as a request gives it.
 pub fn asked_move(action: &str, note: &str, key: &str, input: Vec<(String, Value)>) -> AskedMove {
     AskedMove {
+        set: name("Note"),
         action: name(action),
         record: OpaqueId::new(note.to_owned()),
         input,

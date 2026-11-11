@@ -56,8 +56,15 @@ fn file(path: &str, text: &str) -> BundleFile {
     }
 }
 
+/// The record type that declares the action of this name. These fixtures loaded when an action was named by its name
+/// alone, so one type declares each name.
+fn type_declaring<'a>(table: &'a TransitionTable, action: &str) -> &'a Name {
+    let declared = table.app().actions.iter().find(|one| one.name.as_str() == action);
+    &declared.expect("a fixture's action is declared").record
+}
+
 fn a_move(table: &TransitionTable, action: &str, keys: &[(&str, Value)]) -> Move {
-    let action = table.app().action(&name(action)).expect("a fixture's action is declared");
+    let action = table.app().action(type_declaring(table, action), &name(action)).expect("a fixture's action is declared");
     let request: Vec<(String, Value)> = keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect();
     let principal = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
     let now = Time(Int::from_i128(0));
@@ -67,6 +74,7 @@ fn a_move(table: &TransitionTable, action: &str, keys: &[(&str, Value)]) -> Move
         stored_bytes: None,
     };
     Move {
+        set: action.record.clone(),
         action: action.name.clone(),
         record: OpaqueId::new("t".to_string()),
         input: action.input.check_request(&request, &server).expect("a fixture's request fits"),
@@ -168,7 +176,7 @@ fn sums_id(id: &str) -> Value {
 }
 
 fn sums_move(table: &TransitionTable, action: &str, keys: &[(&str, Value)], now: i128, principal: &Principal, cause: Cause) -> Move {
-    let action = table.app().action(&name(action)).expect("a fixture's action is declared");
+    let action = table.app().action(&name("Sums"), &name(action)).expect("a fixture's action is declared");
     let request: Vec<(String, Value)> = keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect();
     let now = Time(Int::from_i128(now));
     let server = ServerValues {
@@ -177,6 +185,7 @@ fn sums_move(table: &TransitionTable, action: &str, keys: &[(&str, Value)], now:
         stored_bytes: None,
     };
     Move {
+        set: action.record.clone(),
         action: action.name.clone(),
         record: OpaqueId::new("r".to_string()),
         input: action.input.check_request(&request, &server).expect("a fixture's request fits"),
@@ -846,7 +855,7 @@ fn main() -> ExitCode {
             let mut answered = the_operators(&TransitionTable::new(admitted.ir.clone()), &mut broken);
             the_rules(&admitted.ir, &mut answered, &mut broken);
             // The step has no cron function yet, so this can only hold what the skin makes of one, on the whole form.
-            let settled = shop_ir.as_ref().and_then(|app| app.action(&name("settled")));
+            let settled = shop_ir.as_ref().and_then(|app| app.action(&name("Order"), &name("settled")));
             if settled.is_some_and(|action| format!("{action:?}").contains("CronNext { timer: Name(\"nightly\")")) {
                 answered.insert("cron_next");
             }

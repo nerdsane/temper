@@ -475,6 +475,7 @@ fn walk_over(app: &App) -> Result<Vec<Step>, String> {
         steps.push(Step {
             cause,
             request: MoveRequest {
+                set: action.record.clone(),
                 action: action.name.clone(),
                 record: OpaqueId::new(format!("r{}", walker.below(3))),
                 input,
@@ -499,6 +500,7 @@ fn renamed_walk(steps: &[Step], renaming: &Renaming) -> Result<Vec<Step>, String
         renamed.push(Step {
             cause: step.cause,
             request: MoveRequest {
+                set: renaming.name(&step.request.set)?,
                 action: renaming.name(&step.request.action)?,
                 record: step.request.record.clone(),
                 input,

@@ -371,6 +371,7 @@ impl Called {
 
 fn move_on(record: &OpaqueId, action: Name, input: Vec<(String, Value)>) -> MoveRequest {
     MoveRequest {
+        set: name(RECORD),
         key: format!("{}-{}", action.as_str(), record.as_str()),
         action,
         record: record.clone(),

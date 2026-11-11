@@ -199,7 +199,7 @@ struct Asking<'a> {
 impl Asking<'_> {
     /// The record the request moves, as a follow-on names it.
     fn target(&self) -> Result<(Name, Value), MachineError> {
-        let Some(action) = self.app.action(&self.request.action) else {
+        let Some(action) = self.app.action(&self.request.set, &self.request.action) else {
             return Err(MachineError("a follow-on names an action its app declares".to_string()));
         };
         let id = Value::Id {

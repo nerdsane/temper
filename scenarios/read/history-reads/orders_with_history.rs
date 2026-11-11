@@ -282,6 +282,7 @@ fn person(called: &str) -> Principal {
 
 fn a_move(action: &str, order: &str, key: &str, input: Vec<(&str, Value)>) -> Vec<u8> {
     let asked = MoveRequest {
+        set: name(ORDER),
         action: name(action),
         record: id(order),
         input: input.into_iter().map(|(key, value)| (key.to_owned(), value)).collect(),

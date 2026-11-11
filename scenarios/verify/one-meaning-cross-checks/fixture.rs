@@ -173,6 +173,7 @@ pub fn ending_of<T: MoveTable + Debug>(
 /// A request's bytes. Its record is its actor, and its key is new.
 pub fn body_of(action: &str, record: &str, input: Vec<(String, Value)>, key: String) -> Vec<u8> {
     let request = MoveRequest {
+        set: name("Counter"),
         action: name(action),
         record: OpaqueId::new(record.to_owned()),
         input,

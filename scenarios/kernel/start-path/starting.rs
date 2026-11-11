@@ -245,6 +245,7 @@ pub fn id_held_by(actor: &str) -> OpaqueId {
 /// This move on this order, under this key.
 pub fn move_of(called: &str, order: &str, key: &str) -> Vec<u8> {
     let request = MoveRequest {
+        set: name("Order"),
         action: name(called),
         record: id_held_by(order),
         input: vec![],

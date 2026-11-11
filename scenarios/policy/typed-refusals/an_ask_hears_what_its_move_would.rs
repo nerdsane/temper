@@ -51,6 +51,7 @@ const fn a_stranger_may_hear(reason: &RefusedFor) -> bool {
 
 fn asked_about(ticket: &str, action: &str, who: &Principal) -> Result<Vec<u8>, String> {
     let request = MoveRequest {
+        set: name("Ticket"),
         action: name(action),
         record: id(ticket),
         input: vec![],
