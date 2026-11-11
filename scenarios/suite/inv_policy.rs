@@ -114,7 +114,8 @@ const NO_PERSON: &str = "no statement names a person for this move (S-POLICY-01'
 /// The counter's moves.
 const COUNTER_MOVES: &[&str] = &["start", "bump", "stop"];
 /// The counter's one statement, in `checks/admission-binary/app.qnt`'s module `counter`.
-const COUNTER_STATEMENT: &str = "counter's one statement: Permit CallerPerson MovesOf Counter [start, bump, stop] when Always";
+const COUNTER_STATEMENT: &str =
+    "counter's one statement: Permit CallerPerson MovesOf Counter [start, bump, stop] when Always";
 
 /// The counter (`checks/admission-binary/app.qnt`).
 const COUNTER: Table = Table {
@@ -162,7 +163,10 @@ const COUNTER: Table = Table {
             because: NO_ONE,
         },
     ],
-    guards: &[("start", "A count starts at zero or more."), ("bump", "A bump adds something.")],
+    guards: &[
+        ("start", "A count starts at zero or more."),
+        ("bump", "A bump adds something."),
+    ],
 };
 
 /// The relay's desk's moves, and its runner's.
@@ -449,7 +453,10 @@ impl PolicyHolds {
     /// One look: each log each node holds, and each one no look could read before, read now and judged where it reads;
     /// then each ask the client finished since the last look.
     fn look(&self, seen: &Observed<'_>) -> Result<(), String> {
-        let mut kept = self.kept.lock().map_err(|_| "a check before this one panicked".to_owned())?;
+        let mut kept = self
+            .kept
+            .lock()
+            .map_err(|_| "a check before this one panicked".to_owned())?;
         if kept.bundles.is_none() {
             kept.bundles = Some(bundles()?);
         }
@@ -652,7 +659,10 @@ fn judge_heard(seen: &Observed<'_>, bundles: &[Bundle], heard: &Heard) -> Result
             reason: RefusedFor::PolicyRefused,
         } => {
             let Some(told) = told else {
-                return Err(format!("{}: {who:?}'s {action} was refused by the policy, naming nothing", at()));
+                return Err(format!(
+                    "{}: {who:?}'s {action} was refused by the policy, naming nothing",
+                    at()
+                ));
             };
             if told.refused_by != RefusedBy::NoStatement {
                 return Err(format!(
