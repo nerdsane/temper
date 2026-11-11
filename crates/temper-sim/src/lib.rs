@@ -1526,8 +1526,9 @@ pub struct Sim<M: MakesMachine> {
     waiting_out_an_ask: bool,
     /// Asks whose handler a fault held past their asker's limit, not yet heard to end.
     asks_held: BTreeSet<u64>,
-    /// Nodes a script's own step took down and that have not booted since. A script's crash of one again is the script's
-    /// mistake, which the harness refuses ("node not booted"); a crash of a node down by anything else is nothing.
+    /// Nodes a script's own step took down or drained and that have not booted since. A script's crash of one again is
+    /// the script's mistake, which the harness refuses ("node not booted"), as it does a crash of a node not in the run
+    /// or never booted; a crash of a node of the run that was up and went down by anything else is nothing.
     scripted_down: BTreeSet<u64>,
     /// Asks out from a node when a drawn AskAnswerLost broke its connection and lost answers on their way to it. Each
     /// lands as AskAnswerLost only once its asker has heard nothing by its limit, as a held one does, so a lost answer
@@ -2319,9 +2320,9 @@ impl<M: MakesMachine> Sim<M> {
         self.deaths
     }
 
-    /// Take one step exactly as written, a bare actor's name in it as the runtime holds that actor. A crash of a node that
-    /// is down already, and not by this script's own step, is nothing: a fault took it down first, and there is no
-    /// process left to kill, as a down node's send is a connection refused (`Self::send`).
+    /// Take one step exactly as written, a bare actor's name in it as the runtime holds that actor. A crash of a node of
+    /// the run that has booted and is down already, and not by this script's own step, is nothing: a fault took it down
+    /// first, and there is no process left to kill, as a down node's send is a connection refused (`Self::send`).
     pub fn apply(&mut self, step: Step, scenario: &mut impl Scenario) -> Result<(), Failure> {
         let step = match step {
             Step::DeliverTimer { actor, timer, again } => Step::DeliverTimer {
@@ -2332,13 +2333,15 @@ impl<M: MakesMachine> Sim<M> {
             step => step,
         };
         if let Step::Crash(node) = step
+            && self.options.nodes.contains(&node)
+            && self.cluster.boots(node) > 0
             && !self.cluster.booted(node)
             && !self.scripted_down.contains(&node)
         {
             return Ok(());
         }
         let downs = match step {
-            Step::Crash(node) | Step::PowerLoss(node, _) | Step::LoseNode(node) => Some(node),
+            Step::Crash(node) | Step::PowerLoss(node, _) | Step::LoseNode(node) | Step::Shutdown(node) => Some(node),
             _ => None,
         };
         self.take(step, scenario)?;
