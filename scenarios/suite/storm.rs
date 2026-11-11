@@ -24,14 +24,11 @@ const STEPS: [usize; 3] = [40, 80, 160];
 /// How many records of each app a storm's callers ask of, each as likely: a storm draw.
 const RECORDS: [usize; 3] = [2, 4, 8];
 /// How many tenants a seed's cluster serves, each holding one counter and one relay: a storm draw.
-const TENANTS: [u128; 2] = [2, 3];
+const TENANTS: [usize; 2] = [2, 3];
 /// One caller in this many is of a kind the apps' policies refuse (an app or no one), and one relay in this many names
 /// a desk of another tenant's: a storm draw.
 const ONE_IN: usize = 4;
 
-/// Each tenant's apps, by their place in it.
-const COUNTER: u128 = 1;
-const RELAY: u128 = 2;
 /// The record types the storm's moves name.
 const COUNTER_SET: &str = "Counter";
 const DESK_SET: &str = "Desk";
@@ -57,8 +54,22 @@ pub struct Swarm {
     pub nodes: Vec<u64>,
     pub steps: usize,
     pub records: usize,
-    pub tenants: u128,
+    /// Each tenant's counter and relay, each app under an id the seed draws, as the kernel mints a tenant's and an
+    /// app's ids: none is a fixed name.
+    pub tenants: Vec<Tenant>,
     kinds: Vec<(Kind, u32)>,
+}
+
+/// One tenant of a storm: its counter's place and its relay's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tenant {
+    pub counter: Place,
+    pub relay: Place,
+}
+
+/// An id the seed draws, past the simulator's own run scope's (tenant 1's app 1), which a storm's apps never take.
+fn an_id(draw: &mut Schedule) -> u128 {
+    u128::try_from(draw.choose(usize::MAX)).unwrap_or(0).saturating_add(2)
 }
 
 impl Swarm {
@@ -69,7 +80,22 @@ impl Swarm {
         let count = NODES[draw.choose(NODES.len())];
         let steps = STEPS[draw.choose(STEPS.len())];
         let records = RECORDS[draw.choose(RECORDS.len())];
-        let tenants = TENANTS[draw.choose(TENANTS.len())];
+        let count = TENANTS[draw.choose(TENANTS.len())];
+        let tenants = (0..count)
+            .map(|_| {
+                let tenant = an_id(&mut draw);
+                Tenant {
+                    counter: Place {
+                        tenant,
+                        app: an_id(&mut draw),
+                    },
+                    relay: Place {
+                        tenant,
+                        app: an_id(&mut draw),
+                    },
+                }
+            })
+            .collect();
         let kinds = KINDS
             .iter()
             .map(|(kind, weight)| (*kind, weight.saturating_mul(SCALES[draw.choose(SCALES.len())])))
@@ -143,9 +169,9 @@ impl Run {
         let (counter, relay) = (apps::counter().map_err(refused)?, apps::relay().map_err(refused)?);
         // Each tenant holds a counter and a relay, as each node is started with every app's bundles.
         let mut held = vec![];
-        for tenant in 1..=swarm.tenants {
-            held.push((Place { tenant, app: COUNTER }.control(), counter.bundle.clone()));
-            held.push((Place { tenant, app: RELAY }.control(), relay.bundle.clone()));
+        for tenant in &swarm.tenants {
+            held.push((tenant.counter.control(), counter.bundle.clone()));
+            held.push((tenant.relay.control(), relay.bundle.clone()));
         }
         let options = Options {
             nodes: swarm.nodes.clone(),
@@ -275,46 +301,45 @@ impl Run {
     fn a_request(&mut self) -> Option<Request> {
         self.asked = self.asked.saturating_add(1);
         let key = format!("storm-{}", self.asked);
-        let tenant = self.one_of(self.swarm.tenants);
+        let tenant = self.a_tenant()?;
         let record = format!("r{}", self.draw.choose(self.swarm.records.max(1)));
         let kind = if self.draw.choose(ONE_IN) == 0 {
             [CallerKind::App, CallerKind::Anonymous][self.draw.choose(2)]
         } else {
             CallerKind::Person
         };
-        let principal = apps::caller(tenant, kind);
-        let (app, set, action, input) = match self.draw.choose(5) {
+        let principal = apps::caller(tenant.counter.tenant, kind);
+        let (place, set, action, input) = match self.draw.choose(5) {
             0 => (
-                COUNTER,
+                tenant.counter,
                 COUNTER_SET,
                 "start",
                 vec![("from_count".to_owned(), apps::int(0))],
             ),
-            1 => (COUNTER, COUNTER_SET, "bump", vec![("amount".to_owned(), apps::int(1))]),
-            2 => (COUNTER, COUNTER_SET, "stop", vec![]),
-            3 => (RELAY, DESK_SET, "open_desk", vec![]),
+            1 => (
+                tenant.counter,
+                COUNTER_SET,
+                "bump",
+                vec![("amount".to_owned(), apps::int(1))],
+            ),
+            2 => (tenant.counter, COUNTER_SET, "stop", vec![]),
+            3 => (tenant.relay, DESK_SET, "open_desk", vec![]),
             _ => {
                 // A runner's desk is one of its own app's, or now and then another tenant's, by its whole name.
                 let desk = format!("r{}", self.draw.choose(self.swarm.records.max(1)));
                 let desk = if self.draw.choose(ONE_IN) == 0 {
-                    let other = self.one_of(self.swarm.tenants);
-                    Place {
-                        tenant: other,
-                        app: RELAY,
-                    }
-                    .record(DESK_SET, &desk)
+                    self.a_tenant()?.relay.record(DESK_SET, &desk)
                 } else {
                     desk
                 };
                 (
-                    RELAY,
+                    tenant.relay,
                     RUNNER_SET,
                     "send_run",
                     vec![("desk".to_owned(), apps::id(DESK_SET, &desk)?)],
                 )
             }
         };
-        let place = Place { tenant, app };
         let request = apps::a_move(place, (set, &record), (action, input), principal, &key).ok()?;
         if !self.written.iter().any(|(name, _)| *name == request.actor) {
             self.written
@@ -323,10 +348,10 @@ impl Run {
         Some(request)
     }
 
-    /// One of 1 to `count`, each as likely.
-    fn one_of(&mut self, count: u128) -> u128 {
-        let at = self.draw.choose(usize::try_from(count).unwrap_or(1).max(1));
-        u128::try_from(at).unwrap_or(0).saturating_add(1)
+    /// One of the storm's tenants, each as likely.
+    fn a_tenant(&mut self) -> Option<Tenant> {
+        let at = self.draw.choose(self.swarm.tenants.len().max(1));
+        self.swarm.tenants.get(at).copied()
     }
 
     /// How the run ended: what broke, if anything did.

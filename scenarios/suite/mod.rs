@@ -3,6 +3,7 @@
 use crate::{Ending, Entry};
 
 pub mod apps;
+mod inv_no_gap;
 pub mod invariant;
 pub mod storm;
 
