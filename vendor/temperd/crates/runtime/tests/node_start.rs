@@ -171,7 +171,7 @@ impl Node {
                 actor,
                 ended: ended.map_err(String::from),
             }),
-            Event::StoreFailed { actor, reason } => {
+            Event::StoreFailed { actor, reason, .. } => {
                 panic!("the store gave up on {actor}: {reason}")
             }
             Event::Stopped(reason) => panic!("the node stopped: {reason}"),

@@ -27,7 +27,7 @@ use temperd_s3::{Bucket, PlainSettings};
 use temperd_storage::names::{Listed, Listing};
 use tokio::runtime::Handle;
 
-use crate::{Event, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
+use crate::{Event, Failure, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
 
 /// How long one ask waits, its goes again included, and how long past that its caller waits to hear so: the budget its
 /// send goes with, defined beside that send in `temperd_messaging::retry`, so there is one of each.
@@ -133,6 +133,40 @@ pub struct Confirmed {
     pub epoch: u64,
 }
 
+/// How one start of an actor on this node ended, as a node's program hears it: what its activation hook said, or why
+/// there is no instance, or that the store gave up on it under that epoch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartHeard {
+    Ended {
+        actor: String,
+        epoch: u64,
+        ended: Result<Vec<u8>, Failure>,
+    },
+    StoreFailed {
+        actor: String,
+        epoch: u64,
+        reason: Failure,
+    },
+}
+
+impl StartHeard {
+    fn actor(&self) -> &str {
+        match self {
+            Self::Ended { actor, .. } | Self::StoreFailed { actor, .. } => actor,
+        }
+    }
+}
+
+/// Who hears how each start ended, once someone has asked to, and until then the latest end of each actor's start, which
+/// is told first: a node's first starts end before its program can ask.
+#[derive(Default)]
+struct Starts {
+    hear: Option<Box<dyn FnMut(StartHeard) + Send>>,
+    before: BTreeMap<String, StartHeard>,
+}
+
+type StartHearing = Arc<Mutex<Starts>>;
+
 /// What a node's work off any handler is told.
 enum Told {
     Commit(Confirmed),
@@ -174,6 +208,8 @@ struct Running<A: Actor> {
     runtime: Mutex<Runtime<A>>,
     waiting: Waiting,
     telling: Telling,
+    /// Who hears how each start here ended, if anyone has asked to.
+    starts: StartHearing,
     next: AtomicU64,
     /// What its actors' code starts with, which a door reads as well.
     given: Arc<A::Given>,
@@ -189,7 +225,16 @@ struct Running<A: Actor> {
 
 /// A node that stopped holds nothing and never will again, so its process goes, for whatever
 /// restarts it to start a new one.
-fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
+fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling, starts: &StartHearing) {
+    let tell_start = |heard: StartHeard| {
+        let mut starts = held(starts);
+        match starts.hear.as_mut() {
+            Some(hear) => hear(heard),
+            None => {
+                starts.before.insert(heard.actor().to_owned(), heard);
+            }
+        }
+    };
     while let Ok(event) = events.recv() {
         match event {
             Event::Confirmed { actor, epoch } => {
@@ -212,16 +257,21 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
                 eprintln!("node: stopped: {reason}");
                 std::process::exit(1);
             }
-            Event::StoreFailed { actor, reason } => {
-                eprintln!("node: the store gave up on {actor}: {reason}");
-            }
-            Event::StartEnded {
+            Event::StoreFailed {
                 actor,
-                ended: Err(why),
-                ..
-            } => eprintln!("node: the start of {actor} failed: {why}"),
-            Event::StartEnded { .. }
-            | Event::LeaseReady
+                epoch,
+                reason,
+            } => {
+                eprintln!("node: the store gave up on {actor}: {reason}");
+                tell_start(StartHeard::StoreFailed { actor, epoch, reason });
+            }
+            Event::StartEnded { actor, epoch, ended } => {
+                if let Err(why) = &ended {
+                    eprintln!("node: the start of {actor} failed: {why}");
+                }
+                tell_start(StartHeard::Ended { actor, epoch, ended });
+            }
+            Event::LeaseReady
             | Event::HandedOff(_)
             | Event::Reply { .. }
             | Event::Refuse { .. }
@@ -301,14 +351,16 @@ impl<A: Actor> Node<A> {
             .ok_or_else(|| io::Error::other("a new node's events were taken"))?;
         let waiting = Waiting::default();
         let telling = Telling::default();
-        let (hearing, tells) = (waiting.clone(), telling.clone());
+        let starts = StartHearing::default();
+        let (hearing, tells, ended) = (waiting.clone(), telling.clone(), starts.clone());
         spawn::thread("node-events".to_owned(), move || {
-            hear_events(&events, &hearing, &tells);
+            hear_events(&events, &hearing, &tells, &ended);
         })?;
         Ok(Self(Arc::new(Running {
             runtime: Mutex::new(runtime),
             waiting,
             telling,
+            starts,
             next: AtomicU64::new(1),
             given,
             store,
@@ -351,6 +403,17 @@ impl<A: Actor> Node<A> {
             with_files.insert(actor.to_owned());
         }
         Some(any)
+    }
+
+    /// Tells `hear` how each start of an actor on this node ends from now on, on the thread that hears the runtime's
+    /// events, so it must not wait: first the latest end of each start that ended before this was asked, then each as it
+    /// comes. One hearer at a time; a later one takes the place of an earlier.
+    pub fn hear_starts(&self, mut hear: impl FnMut(StartHeard) + Send + 'static) {
+        let mut starts = held(&self.0.starts);
+        for (_, heard) in std::mem::take(&mut starts.before) {
+            hear(heard);
+        }
+        starts.hear = Some(Box::new(hear));
     }
 
     /// Runs `work` off any handler, on a thread of its own, one call at a time: with each commit this node confirms

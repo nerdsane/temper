@@ -125,9 +125,10 @@ pub enum Event {
         epoch: u64,
         ended: Result<Vec<u8>, Failure>,
     },
-    /// Storage gave up on this actor here, for this reason.
+    /// Storage gave up on this actor here, under this epoch, for this reason.
     StoreFailed {
         actor: String,
+        epoch: u64,
         reason: Failure,
     },
     /// A commit of this actor, which this node holds under this epoch, passed its ownership check with its files in
@@ -928,6 +929,7 @@ impl<A: Actor> Executor<A> {
             Output::Notice(Notice::Failed { activation, reason }) => {
                 let _ = self.to_owner.send(Event::StoreFailed {
                     actor: activation.actor,
+                    epoch: activation.epoch,
                     reason,
                 });
             }
