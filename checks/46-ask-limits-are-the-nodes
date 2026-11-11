@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# The simulator holds every simulated node's asks to the numbers a real node's `Node::ask` holds its own to, and those
-# are private to the pinned runtime (`ASK_WITHIN_MS` and `HEAR_ITS_END_MS` in vendor/temperd/crates/runtime/src/node.rs),
-# which v2 does not change (decision 169), so temper-sim states them again (`ASK_WITHIN_MS` and `ASK_HEAR_ITS_END_MS` in
-# crates/temper-sim/src/lib.rs). This holds the two copies the same, so a change on either side fails here, and never
-# moves a scenario's bound on its own (DST-FINDINGS 151). Exit 1 means they differ, and exit 2 that one was not found.
+# The simulator holds every simulated node's asks to the numbers a real node's `Node::ask` holds its own to:
+# `ASK_WITHIN_MS` and `HEAR_ITS_END_MS` in vendor/temperd/crates/runtime/src/node.rs, public by v2's own patch (decision
+# 188). temper-sim names both and states no number of its own for either: in crates/temper-sim/src/lib.rs, each is one
+# line, `pub const ASK_WITHIN_MS: u64 = temperd_runtime::node::ASK_WITHIN_MS;` and `pub const ASK_HEAR_ITS_END_MS: u64 =
+# temperd_runtime::node::HEAR_ITS_END_MS;`, and nothing else there defines either name. So a run's ask bound is the
+# node's own (DST-FINDINGS 151). A change to either runtime number moves every scenario's ask bound, so the two are
+# pinned here, at what the runtime has held since that finding (60000 ms and 5000 ms): a change to one comes with a change
+# to this file, under rule 11. Exit 1 means temper-sim states one itself or doesn't name the runtime's, or a runtime
+# number differs from its pin; exit 2 that a file can't be read or the runtime gives no one public value of one.
 # covers = ["C-04"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
@@ -12,26 +16,30 @@ set -uo pipefail
 node=vendor/temperd/crates/runtime/src/node.rs
 sim=crates/temper-sim/src/lib.rs
 
-# The one number a `const NAME: u64 = <number>;` line of this file gives, or nothing.
-value_of() {
-    sed -n "s/^\(pub \)\{0,1\}const $2: u64 = \([0-9_]*\);.*/\2/p" "$1" | tr -d _
-}
+for file in "$node" "$sim"; do
+    if [ ! -r "$file" ]; then
+        echo "ask limits: $file can't be read"
+        exit 2
+    fi
+done
 
 ok=0
-for pair in "ASK_WITHIN_MS ASK_WITHIN_MS" "HEAR_ITS_END_MS ASK_HEAR_ITS_END_MS"; do
-    set -- $pair
-    theirs=$(value_of "$node" "$1")
-    ours=$(value_of "$sim" "$2")
-    if [ -z "$theirs" ] || [ "$(printf '%s\n' "$theirs" | wc -l)" -ne 1 ]; then
-        echo "ask limits: $node gives no one value of $1"
+for row in "ASK_WITHIN_MS ASK_WITHIN_MS 60000" "HEAR_ITS_END_MS ASK_HEAR_ITS_END_MS 5000"; do
+    set -- $row
+    found=$(grep -cE "^pub const $1: u64 = [0-9_]+;" "$node")
+    if [ "${found:-0}" -ne 1 ]; then
+        echo "ask limits: $node gives no one public value of $1"
         exit 2
     fi
-    if [ -z "$ours" ] || [ "$(printf '%s\n' "$ours" | wc -l)" -ne 1 ]; then
-        echo "ask limits: $sim gives no one value of $2"
-        exit 2
+    theirs=$(sed -n "s/^pub const $1: u64 = \([0-9_]*\);.*/\1/p" "$node" | tr -d _)
+    if [ "$theirs" != "$3" ]; then
+        echo "ask limits: a real node's Node::ask holds $1 at $theirs ms ($node), and its pin here is $3 ms: a change to it moves every scenario's ask bound, so it comes with its pin"
+        ok=1
     fi
-    if [ "$theirs" != "$ours" ]; then
-        echo "ask limits: a real node's Node::ask holds $1 at $theirs ms ($node), and the simulator's $2 is $ours ms ($sim)"
+    named="pub const $2: u64 = temperd_runtime::node::$1;"
+    defined=$(grep -cE "^[[:space:]]*(pub(\([a-z]+\))? )?(const|static) $2\b" "$sim")
+    if [ "${defined:-0}" -ne 1 ] || ! grep -qxF "$named" "$sim"; then
+        echo "ask limits: $sim must define $2 once, as \`$named\`, and states it otherwise or not at all"
         ok=1
     fi
 done

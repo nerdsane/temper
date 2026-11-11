@@ -157,9 +157,11 @@ production code run in DST, and none copies temperd's logic into v2. Each is dro
   3 attempts with its effect pending".
 - **`Node::ask`'s two limits are public**: `ASK_WITHIN_MS` and `HEAR_ITS_END_MS` (crates/runtime/src/node.rs), with
   the determinism linter's `SIMULATOR` rows for them, so v2's simulator holds a node's asks to these numbers and keeps
-  no copy (inventory A1-9, E-L7). No behaviour changes, so no scenario can be red without it. What it removes is the
-  two rows `checks/dst-guards/copies.txt` owes for `crates/temper-sim/src/lib.rs`'s `ASK_WITHIN_MS` and
-  `ASK_HEAR_ITS_END_MS`, which go once the simulator reads these.
+  no copy (inventory A1-9, E-L7). No behaviour changes, so no scenario can be red without it. What it removed are the
+  two rows `checks/dst-guards/copies.txt` owed for `crates/temper-sim/src/lib.rs`'s `ASK_WITHIN_MS` and
+  `ASK_HEAR_ITS_END_MS`. They went at f258f6ed9, where the simulator names these two
+  (`pub const ASK_WITHIN_MS: u64 = temperd_runtime::node::ASK_WITHIN_MS;`), and `checks/46-ask-limits-are-the-nodes`
+  now holds that it states neither number itself.
 - **The determinism linter's `SIMULATOR` rows for the listener a node runs, and for the vault**
   (determinism/linter/src/structure.rs). The listener rows are `temper_io::listen`'s seam traits, `take_connections`,
   `held_for_its_node`, `deadline_from`, `Held` and `Ready`, which the simulator's doorway and its callers run over

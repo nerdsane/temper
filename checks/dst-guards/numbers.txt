@@ -30,8 +30,6 @@ crates/temper-sim/src/conformance/mod.rs POWER_LOSS_ODDS 60 | base
 crates/temper-sim/src/conformance/mod.rs TEAR_BUCKET_READ_ODDS 120 | base
 crates/temper-sim/src/conformance/mod.rs TEAR_DISK_READ_ODDS 40 | base
 crates/temper-sim/src/doorway.rs LARGEST_PIECE 512 | base
-crates/temper-sim/src/lib.rs ASK_HEAR_ITS_END_MS 5_000 | base
-crates/temper-sim/src/lib.rs ASK_WITHIN_MS 60_000 | base
 crates/temper-sim/src/lib.rs CALLS_OUT 6 | base
 crates/temper-sim/src/lib.rs CLAIM_STEPS 40 | base
 crates/temper-sim/src/lib.rs CREEPS 4 | base
@@ -1159,6 +1157,7 @@ scenarios/sim/trace_check/rare_steps_are_judged.rs IDLE_MS 1_000 | base
 scenarios/sim/trace_check/rare_steps_are_judged.rs LEASE_SPENT_MS 25_000 | base
 scenarios/sim/trace_check/rare_steps_are_judged.rs RENEWED_MS 7_000 | base
 scenarios/sim/trace_check/rare_steps_are_judged.rs run.faults vec![] | base
+scenarios/suite/inv_door.rs WINDOW_MS sha256:7f4a3c9c00ebb1e9 | new: no number of its own: S-POLICY-04's 10 s window for a node not holding the control actor (decision 178), production's GRANTS_ASK_AGAIN, read on a clock with no skew, so with twice production's ALLOWED_CLOCK_SKEW added, since the node reads it on its own clock, which runs within the stated skew either side of true time
 scenarios/suite/mbt.rs STEPS_TO_A_BOUNDARY 64 | new: the bound temperd's own model-trace replay holds the same drive to (vendor/temperd/crates/dst/src/mbt.rs, advance_node_until's 64); the longest drive a model step took, over the 13 traces at seeds 0 to 7 on ws-5 (11 Nov), was 16 of these steps, a quarter of it
 scenarios/suite/mbt.rs replay.faults vec![] | new: decision 189, a model-trace replay's faults are its model's own steps (its row in fault-free.txt)
 scenarios/suite/storm.rs KINDS [(Kind::Request,2_000),(Kind::Schedule,8_000)] | new: storm draw (decision 189): how often a storm draws each kind of step, out of 10,000, before its seed scales the mix, as temperd's swarm.rs weighs its kinds

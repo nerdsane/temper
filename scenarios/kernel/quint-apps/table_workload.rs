@@ -13,6 +13,7 @@ use temper_ir::limits::Bytes;
 use temper_ir::schema::{InputKey, InputSource};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
+use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{CommitRecord, MoveRequest};
 use temper_sim::clients::Asks;
 use temper_sim::{Request, Schedule};
@@ -35,7 +36,9 @@ const INTS: [i128; 12] = [-1, 0, 1, 2, 3, 5, 10, 100, 500, 501, 1000, 1001];
 const TEXTS: [&str; 6] = ["", "a", "b", "lost", "a longer text", "first"];
 const MILLIS: [i128; 4] = [0, 1, 1_000, 60_000];
 
-/// One record a commit has shown, as far as a client needs: the actor it sits in, and its id.
+/// One record a commit has shown, as far as a client needs: the actor it sits in, and its id. A record of a type with an
+/// actor of its own sits in the actor the door names for its type and id, as a real request reaches it (DST findings
+/// 171): admission's seed check runs these asks, so a name no real request gives would be refused there.
 type Place = (String, OpaqueId);
 
 /// The records commits have shown, by type, each with the status its last commit shown left it in, so that a client can
@@ -171,7 +174,8 @@ impl TableAsks {
                 self.next_record += 1;
                 let id = format!("{}-{}", action.record.as_str().to_lowercase(), self.next_record);
                 self.roots.entry(action.record.clone()).or_default().push(id.clone());
-                return (action, (id.clone(), OpaqueId::new(id)));
+                let actor = name_at_the_door(&action.record, &id);
+                return (action, (actor, OpaqueId::new(id)));
             }
         }
         let action = self.app.actions[rng.choose(self.app.actions.len())].clone();
@@ -200,7 +204,7 @@ impl TableAsks {
         } else {
             known[rng.choose(known.len())].clone()
         };
-        (id.clone(), OpaqueId::new(id))
+        (name_at_the_door(&action.record, &id), OpaqueId::new(id))
     }
 
     /// A child commits have shown, or one no commit has, in an actor of its parent's type.
@@ -215,9 +219,9 @@ impl TableAsks {
             self.next_record += 1;
             parents.push(format!("{}-{}", parent.as_str().to_lowercase(), self.next_record));
         }
-        let actor = parents[rng.choose(parents.len())].clone();
-        let parent = OpaqueId::new(actor.clone());
-        (actor, OpaqueId::of_child(&parent, "no-such-child"))
+        let root = parents[rng.choose(parents.len())].clone();
+        let actor = name_at_the_door(parent, &root);
+        (actor, OpaqueId::of_child(&OpaqueId::new(root), "no-such-child"))
     }
 
     fn input_for(&mut self, action: &Action, rng: &mut Schedule) -> Vec<(String, Value)> {
