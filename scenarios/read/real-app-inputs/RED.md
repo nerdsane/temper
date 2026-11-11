@@ -340,7 +340,8 @@ Nov; no trace differed between the two): 378 of 420 red, by cause below (rows of
 seed reached the restored deploy wait: a_repeat_is_read_as_it_was_sent's 20 stop earlier, at its setup. No assertion
 changed.
 
-Under triage, stream F (row B3-9): a script's request answered 503 "unavailable" or "unknown", or heard a listener's 503,
+The world's setup and the script under default faults (row B3-9; stream F traced a red of this kind, typed-status's
+seed 5, F-10: a full disk, then a partition from the bucket that nothing could answer through; not production's): a script's request answered 503 "unavailable" or "unknown", or heard a listener's 503,
 the cluster's first start unanswered, a log's read that reached no handler, and one key_held refusal that named no line
 holding the value (a_conflict_names_the_child_that_holds_a_value seed 17). The world runs three nodes under
 `Options::default()`'s faults, which every wait now meets.
