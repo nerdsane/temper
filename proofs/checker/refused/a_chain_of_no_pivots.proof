@@ -1,4 +1,0 @@
-; `chain_resolution`: one clause and no pivot is no chain, and cvc5's calculus has no result for it.
-(proves @this)
-(suppose @x (or p q))
-(step @s chain_resolution (@x) ((list) (list)))

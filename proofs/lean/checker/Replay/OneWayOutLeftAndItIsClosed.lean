@@ -27,13 +27,13 @@ def t9 : Term := (.app .or [t5, t8])
 def t10 : Term := (.app .not [t4])
 def t11 : Term := (.app .not [t3])
 def t12 : Term := (.app .or [t10, t11])
-def t13 : Term := (.app .eq [(.int (1)), (.int (3))])
-def t14 : Term := (.app .and [t6, t4, t13])
-def t15 : Term := (.app .or [t5, .false_])
-def t16 : Term := (.app .eq [t15, t5])
-def t17 : Term := (.app .and [t6, t4, .false_])
-def t18 : Term := (.app .eq [t17, .false_])
-def t19 : Term := (.app .or [t5, t14])
+def t13 : Term := (.app .and [t6, t4, .false_])
+def t14 : Term := (.app .eq [(.int (1)), (.int (3))])
+def t15 : Term := (.app .and [t6, t4, t14])
+def t16 : Term := (.app .or [t5, .false_])
+def t17 : Term := (.app .eq [t16, t5])
+def t18 : Term := (.app .and [t6, t4])
+def t19 : Term := (.app .or [t5, t15])
 def facts : List Term := [t1, t9, t12]
 def commands : List Command := [
   .read t7,
@@ -44,28 +44,35 @@ def commands : List Command := [
   .read t9,
   .read t13,
   .read t14,
+  .read t15,
   .assume t1,
   .assume t9,
   .assume t12,
-  .step .aciNorm [] [t16] none,
-  .step .absorb [] [t18] none,
-  .step .evaluate [] [t13] none,
+  .step .aciNorm [] [t17] none,
+  .suppose t13,
+  .step .cnfAndPos [] [t18, .false_, .true_] none,
+  .step .resolution [13, 14] [.true_, t13] none,
+  .discharge 15,
+  .step .boolImplFalse1 [] [t13] none,
+  .step .eqResolve [16, 17] [] none,
+  .step .falseIntro [18] [] none,
+  .step .evaluate [] [t14] none,
   .step .refl [] [t4] none,
   .step .refl [] [t6] none,
-  .step .naryCong [15, 14, 13] [t14] none,
-  .step .trans [16, 12] [] none,
+  .step .naryCong [22, 21, 20] [t15] none,
+  .step .trans [23, 19] [] none,
   .step .refl [] [t5] none,
-  .step .naryCong [18, 17] [t19] none,
-  .step .trans [19, 11] [] none,
+  .step .naryCong [25, 24] [t19] none,
+  .step .trans [26, 12] [] none,
   .step .refl [] [(.int (3))] none,
-  .step .cong [8, 21] [t7] none,
-  .step .naryCong [15, 14, 22] [t8] none,
-  .step .naryCong [18, 23] [t9] none,
-  .step .trans [24, 20] [] none,
-  .step .eqResolve [9, 25] [] none,
-  .step .andElim [26] [(.int (1))] none,
-  .step .andElim [26] [(.int (0))] none,
-  .step .chainMResolution [10, 28, 27] [.false_, (.list [.false_, .false_]), (.list [t3, t4])] (some .false_)]
+  .step .cong [9, 28] [t7] none,
+  .step .naryCong [22, 21, 29] [t8] none,
+  .step .naryCong [25, 30] [t9] none,
+  .step .trans [31, 27] [] none,
+  .step .eqResolve [10, 32] [] none,
+  .step .andElim [33] [(.int (1))] none,
+  .step .andElim [33] [(.int (0))] none,
+  .step .chainMResolution [11, 35, 34] [.false_, (.list [.false_, .false_]), (.list [t3, t4])] (some .false_)]
 
 /-- Both checkers accept this proof. -/
 theorem accepted : accepts signature [] facts commands = true := by

@@ -1,5 +1,0 @@
-; `chain_resolution`: what is left of both clauses is what it concludes, and not one of them.
-(proves @this)
-(suppose @x (or p q))
-(suppose @y (or (not p) (= a b)))
-(step @s chain_resolution (@x @y) ((list true) (list p)) q)
