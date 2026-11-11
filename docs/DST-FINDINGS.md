@@ -751,6 +751,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `ServedMachine::can_serve` in `crates/temper-kernel/src/served.rs`.
 - **Fixed:** this push. A holder whose log's end names a later deploy (each commit's `control_position`) than its node's pointer row serves nothing yet: it tells its node it waits, and that it wants that position adopted (the board's `Waiting` and `Wants` rows, as it already did with no pointer row at all), and the host's start goes on once the node has adopted it. A log no later deploy wrote to serves at once, as before.
 
+## 173. Two records of two types under one id, each sending a message at one place in its log under one key, minted one follow-on key
+
+- **Scenario:** `a_message_from_each_of_two_types_one_id_is_taken_twice` seeds 0 to 3 at 7d054bdc5 (main 0ba8c4d16 with the scenario and its app, `texts/messengers.qnt`), each "a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]", again at ccb5825cc with the scenario judging the desk after the seed's run and its faults, and again at 6fc0ad59a with the desk and its senders read through the shared client under the seed's faults (seeds 0, 2 and 3 on the takes; seed 1 found no read of the desk served in four tries). Its lines are in quint-apps' `RED.md`.
+- **Found at:** 7d054bdc5.
+- **Found by:** (e) reading: the port-gaps reviewer read that `commit.rs` keys every follow-on by its sender's record id; the scenario was written after, and was red at once.
+- **Wrong:** one id may name records of several types, each in an actor of its own (decision 164 (s)), and a caller's key is a key of each actor's own log. A commit's follow-on key was `follow_on_key(request.record, the commit's own key, its position, the step)`, the record's id alone. So Runner('x') and Courier('x'), each sending the desk a message from its first move under one caller key, at one position in their two logs, sent two messages under one key, and the desk took the second as the first's repeat: the courier's message was never taken, and the courier landed as if it had been (S-WORK-05, S-COMMIT-03).
+- **Where:** our code: `MoveMachine::commit_journaling` in `crates/temper-kernel/src/commit.rs`, at a commit's follow-ons and at a give-up's message.
+- **Fixed:** this push. A move's follow-ons, a give-up's message among them, are keyed by the sending actor's own name (`MoveMachine::sender_of`), which for an app's record is the door's `<Set>-<id>` of its type and id, and, on a machine with no host behind it, `actor_at_the_door` of its record. So two actors never mint one key at one place. A commit stores its keys and nothing derives them again, so commits already written keep theirs. The scenario reads the desk's history and each sender as a caller reads them, through the shared client (`client::ask`) with the seed's faults still on, each read asked again while what it is told may change by asking, so it has no phase without faults and no row in `checks/dst-guards/fault-free.txt`.
+
 ## 174. A node unloaded an actor whose outside work was still pending
 
 - **Scenario:** none; the DST measure of `checks/83-start-read-idle` (`checks/start-read-idle/measure.rs`), seeds 11 and 12: "broken: S-CLUSTER-06: seed 11: a node unloaded an actor after 3 attempts with its effect pending", and the same at seed 12.
@@ -760,7 +769,25 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, by temperd's: `temperd_runtime::node::Node` has no call that keeps an actor loaded, and temperd is not v2's to change (decision 169). The ask is in `run/for-arun.md`.
 - **Fixed:** not yet. `checks/83-start-read-idle` stays red on main with this finding named (`run/reds.md`), the lead's ruling under decision 183.
 
+## 169. A node that came back took no connection until its start had ended
+
+- **Scenario:** `a_held_request_is_answered_by_its_deadline` seeds 0 to 2 (start-path), on the listener a node runs; first met as `a_request_before_ready_waits_for_its_answer` seeds 0 and 1 on `work/dstp-a1-l3b` 2175ce85f, where a simulated node ran serve's start in serve's order.
+- **Found at:** `work/dstp-a1-l3b` 2175ce85f (decision 183, A1), then shown on main's listener at e10f1a038.
+- **Found by:** (b) DST, with no fault needed.
+- **Wrong:** `temper-serve`'s `run` bound its listener only after its start (the first start's asks of the cluster's log and its wait, its apps' grants asks, its outside work), so a caller of a node coming back had its connection refused and heard that its request never ran, against S-CLUSTER-03: "requests that arrive before then wait for the ready actor's answer or its typed failure". On the listener itself, a request that came was answered at once, whether or not its node was ready.
+- **Where:** our code: `crates/temper-serve/src/bin/temper-serve.rs` `run`, and `crates/temper-io/src/listen.rs` `take_connections`.
+- **Fixed:** this push. Serve binds and takes connections before its start (`listen_from_now`) and opens a `Ready` once it has ended. `take_connections` holds each whole request until its node is ready, counted under `REQUESTS_AT_ONCE`, and one still held at `REQUEST_READ_WITHIN` hears `not_ready`, a 503 `unavailable` that nothing of it committed, which a caller may ask again under its key (the lead's design, 11 November). What still says nothing of a node's readiness is NOT-WIRED's row "A node's readiness".
+
 # Part 2: bugs in the DST harness itself
+
+## 167. A drawn fault handed a restore torn bytes as if whole, which no real node's bucket client does
+
+- **Scenario:** start-path and kernel scenarios, green on main, red under the TornRead kind stream C drew for a night: `a_start_reads_through_its_door` 0, `a_stored_file_that_does_not_read_ends_its_start` 1, `first_start_records_the_platform_issuer_once` 2, `a_door_lists_its_own_actors_files_alone` 0, `ready_means_recovered` 1, `boot_with_a_corrupt_record_and_a_malformed_bundle` 0, `a_start_that_panics_stays_in_its_app` 0, `a_bad_row_fails_its_own_start` 1 and 2, `a_configured_value_that_differs_is_reported_not_applied` 0, `a_first_ask_that_fails_is_asked_again` 4: "<actor> on node <n> reports Failed CorruptRecord, and nothing the script did to it says so".
+- **Found at:** a3b3738a5 (`work/dstp-c-waits`) and 2a43d7c6c (`work/dstp-c-kinds-main`), landing runs at the gate's seeds; read as a fault no real system has by the temperd hunt (upstream ede7e3153) and by stream C, 11 November.
+- **Found by:** (e) reading: stream C first took it for a runtime bug (a torn read of an actor's file in a restore becomes `FileUnreadable` in `vendor/temperd/crates/storage/src/local.rs`, which v2's kernel makes a final `StartFailure::CorruptRecord`). The temperd hunt then read upstream, which unloads the actor and restores it afresh on its next message, and whose bucket client fails a cut body.
+- **Wrong:** the simulator, not the node. The harness's `Step::TearRead` hands a restore's GET back as `Found` with half its bytes. A real node reads the bucket through `temperd_s3`, whose `get` takes the body with `object.body.collect().await` (aws-sdk-s3): a body cut short of its length fails there, and the storage core hears `Response::Failed`, never torn bytes as data. A restore reads its files from the bucket, not the local disk, and a local disk's torn data is a torn write after a power loss (TornWrite) or a changed byte (DiskCorrupted), both drawn already. So TornRead drew a failure no real node meets, and its reds said nothing about one.
+- **Where:** the simulator: the TornRead kind on `work/dstp-c-kinds-main` and `work/dstp-c-waits`, never on main.
+- **Fixed:** in the push that adds this line: TornRead is gone from the kinds before either branch lands. A GET whose body is cut is a failed read, which StoreReplyLost's lost and dropped requests already draw. The host-conformance kit's own TornRead condition (S-LOG-06, `KitFault::TornRead`) draws the same `TearRead`; whether the kit should keep it is Sesh's question, in stream C's morning notes.
 
 ## 103. A scenario of the API's routes fills no `{handle}`, so it has failed since the vault's route was listed
 

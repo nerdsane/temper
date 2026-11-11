@@ -446,3 +446,17 @@ scenario=replay_folds_under_the_seeds_faults seed=50 commit=e0069c0fb7e2e1a9566f
 scenario=replay_folds_under_the_seeds_faults seed=51 commit=e0069c0fb7e2e1a9566f81d524298976b838440b assertion=seed 53, transition 7780: a read of o1 at 7 said Name("copied") is None, and its commit stored Int(Int { negative: false, magnitude: [] })
 scenario=replay_folds_under_the_seeds_faults seed=52 commit=e0069c0fb7e2e1a9566f81d524298976b838440b assertion=seed 53, transition 7780: a read of o1 at 7 said Name("copied") is None, and its commit stored Int(Int { negative: false, magnitude: [] })
 scenario=replay_folds_under_the_seeds_faults seed=53 commit=e0069c0fb7e2e1a9566f81d524298976b838440b assertion=seed 53, transition 7780: a read of o1 at 7 said Name("copied") is None, and its commit stored Int(Int { negative: false, magnitude: [] })
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `answers_name_their_actor_and_position` seeds 18: "a read of a record on one was told Some(Failed { code: Runti". Cause: under faults in waits (F: reproduce and triage).
+- `missing_value_reads_one_way_under_a_newer_bundle` seeds 0,1: "a read of a record on stored was told Some(Failed { code: Ru". Cause: under faults in waits (F: reproduce and triage).
+- `replay_folds_under_the_seeds_faults` seeds 1,2: "seed 4, transition 187: a move on timed that commits was tol". Cause: under faults in waits (F: reproduce and triage).
+- `replay_folds_what_was_stored_under_a_newer_bundle` seeds 0,1: "a fire on a closed order is one commit that holds its refusa". Cause: a timer promise under faults in waits (F: reproduce and triage) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 1).

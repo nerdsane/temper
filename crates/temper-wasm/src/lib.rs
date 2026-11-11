@@ -26,7 +26,7 @@ use temper_ir::limits::{
 use temper_ir::values::{Name, Type, Value};
 pub use temper_kernel::module_call::FailedCall;
 use temper_kernel::module_call::{CallLimits, DeclaredInputs, ModuleEnded};
-use temper_kernel::scope::{AppScope, Scoped};
+use temper_kernel::scope::{AppScope, InputError, RunningScope, Scoped, ScopedMap};
 pub use temper_module_engine::ENGINE_PIN;
 use temper_module_load::{NotLoaded, load_what_was_named};
 use wasmtime::component::{InstancePre, Linker, Val, WasmList};
@@ -394,4 +394,24 @@ fn most_an_answer_holds() -> usize {
 fn deadline_in_ticks() -> u64 {
     let (Milliseconds(deadline), Milliseconds(tick)) = (MODULE_CALL_DEADLINE.value(), MODULE_DEADLINE_TICK.value());
     deadline.checked_div(tick).unwrap_or(0)
+}
+
+/// A call of a module of this actor's own app (S-MODULE-04): the modules of the app the actor is of, its name read by the
+/// one door (`mint_running`, which the caller makes), so a call reaches only its own app's modules, or none, and then fails
+/// as a call that could not be made. A node's program and the simulator's node each call this.
+#[must_use]
+pub fn run_in_its_app(
+    held: &ScopedMap<AppModules>,
+    actor: Result<RunningScope, InputError>,
+    module: &Name,
+    stored: &Value,
+) -> (ModuleEnded, Count) {
+    let app = match actor {
+        Ok(RunningScope::Actor(running)) => Some(running.app()),
+        Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
+    };
+    match app.and_then(|app| held.get(&app)) {
+        Some(modules) => modules.run(module, stored),
+        None => (ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0)),
+    }
 }

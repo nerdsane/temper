@@ -65,3 +65,29 @@ scenario=a_first_create_through_the_door_claims_its_value_once seed=1 commit=b5f
 
 scenario=a_first_create_through_the_door_claims_its_value_once seed=0 commit=298741c52d8034fe69277d00e72cd4824543f171 assertion=transition 433: a create with nobody else asking abandoned claims of its own: [Abandoned { claim: ClaimId("cc71b9d81b989edd6c7c2489b547e16a81b64c2d61eeccc3a2c23767e5c6d30d") }], after 7 asks
 scenario=a_first_create_through_the_door_claims_its_value_once seed=1 commit=298741c52d8034fe69277d00e72cd4824543f171 assertion=transition 433: a create with nobody else asking abandoned claims of its own: [Abandoned { claim: ClaimId("cc71b9d81b989edd6c7c2489b547e16a81b64c2d61eeccc3a2c23767e5c6d30d") }], after 7 asks
+
+Stream D's restorer r3 (decision 183) put back three loosenings the history audit found with no words of Sesh's (scratchpad/history/loosenings.md rows 29, 30 and 83): `each_value_stays_with_one_record_under_faults` draws every default fault kind, a full disk among them, as decision 104 ordered ("taking the `DiskFull` filter off"), and judges its log rules after each look whether or not every actor answered it, and `a_value_given_up_goes_by_the_kernels_own_follow_on` draws every default fault kind too; both ran at the commit below with thirteen plants applied together (plant writer p1's two, plant writer p9's nine, and two of the repo's; the commit's message lists them) and failed on plant writer p9's `S-WORK-03--restarted-node-never-elects.patch` (a node's core rule on scanner election), and the commit after these lines takes every plant out, production back to 8c72881f6 byte for byte.
+
+scenario=each_value_stays_with_one_record_under_faults seed=0 commit=9617eaacaddbf001136594a7bcbdb04d5df1efd2 assertion=transition 188: node 3 broke a core rule: elect is true, with next read None
+scenario=each_value_stays_with_one_record_under_faults seed=1 commit=9617eaacaddbf001136594a7bcbdb04d5df1efd2 assertion=transition 148: node 2 broke a core rule: elect is true, with next read None
+scenario=each_value_stays_with_one_record_under_faults seed=2 commit=9617eaacaddbf001136594a7bcbdb04d5df1efd2 assertion=transition 116: node 1 broke a core rule: elect is true, with next read None
+scenario=a_value_given_up_goes_by_the_kernels_own_follow_on seed=0 commit=9617eaacaddbf001136594a7bcbdb04d5df1efd2 assertion=transition 346: node 1 broke a core rule: elect is true, with next read None
+scenario=a_value_given_up_goes_by_the_kernels_own_follow_on seed=1 commit=9617eaacaddbf001136594a7bcbdb04d5df1efd2 assertion=transition 447: node 2 broke a core rule: elect is true, with next read None
+scenario=a_value_given_up_goes_by_the_kernels_own_follow_on seed=2 commit=9617eaacaddbf001136594a7bcbdb04d5df1efd2 assertion=transition 430: node 1 broke a core rule: elect is true, with next read None
+
+With the plants out, `a_value_given_up_goes_by_the_kernels_own_follow_on`'s restored text failed seed 8 of 0-19 (at 4e557be9f, twice: "transition 3522: with no fault drawn, a task could not tell how its move ended", DST-FINDINGS 165), so its file is back at main's text with its `DiskFull` filter, and the restored check, every default fault with a full disk among them as decision 104 ordered ("taking the `DiskFull` filter off"), is the known-failing `a_value_given_up_goes_by_its_follow_on_under_every_fault` in this folder's `KNOWN_FAILING`, seed 8, out of `--list` until finding 165 is fixed; the lines above for it, at 9617eaaca, are that restored text's.
+
+The known-failing variant restored above did not land with this batch: its restored text has phases that draw no faults, and checks/dst-guards/fault-free.txt may only shrink (the lead, decision 183), so it waits until those phases draw the seed's faults. The gate scenarios above landed; its lines stop counting.
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `a_claim_is_released_only_once_its_move_cannot_commit` seeds 0,1: "the dead task's claim's release had not come 1000000 ms on,". Cause: a claim release or binding under faults in waits (F: reproduce and triage).
+- `a_move_whose_position_moved_runs_again` seeds 0,1,2: "with no fault drawn, a task could not tell how its move ende". Cause: under faults in waits (F: reproduce and triage).
+- `only_the_attempt_that_asked_takes_a_taken_answer` seeds 0,1: "the lost attempt's claim's release had not come 1000000 ms o". Cause: a claim release or binding under faults in waits (F: reproduce and triage).
