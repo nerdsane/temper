@@ -392,12 +392,10 @@ impl<R: Send + 'static> Turns for SimTurns<R> {
     }
 
     /// Looked at on each of the doorway's turns, which look at all its work again at its time.
-    fn until_ready<'a>(&'a self, ready: &'a Ready, until_ms: u64) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+    fn until_ready<'a>(&'a self, ready: &'a Ready, until_ms: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(std::future::poll_fn(move |_| {
-            if ready.is_open() {
-                Poll::Ready(true)
-            } else if held(&self.door).now_ms >= until_ms {
-                Poll::Ready(false)
+            if ready.is_open() || held(&self.door).now_ms >= until_ms {
+                Poll::Ready(())
             } else {
                 Poll::Pending
             }

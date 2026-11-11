@@ -1,4 +1,4 @@
-//! What takes a connection (S-DOOR-06): the one way in. What serves calls [`take_requests`] and names no socket.
+//! What takes a connection (S-DOOR-06): the one way in. What serves calls [`listen_from_now`] and names no socket.
 //!
 //! It opens the one listener its operator's configuration names, and nothing listens unless that says so. A name with
 //! no host binds to loopback. What it hands over has its deadlines on it: each read's and each write's, and a whole
@@ -100,8 +100,9 @@ pub trait Turns: Send + Sync {
     /// Runs one connection's work beside the listener's. False if it can't, and then the work is dropped.
     fn spawn(&self, work: Pin<Box<dyn Future<Output = ()> + Send>>) -> bool;
 
-    /// Comes once this node is ready, true, or once this time on the clock has come, false if it is not ready by then.
-    fn until_ready<'a>(&'a self, ready: &'a Ready, until_ms: u64) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>>;
+    /// Comes once this node is ready or this time on the clock has come, whichever is first. What the listener does
+    /// then is the listener's: this only waits.
+    fn until_ready<'a>(&'a self, ready: &'a Ready, until_ms: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 }
 
 /// What the bytes of a connection come to so far, as whoever reads them says.
@@ -150,14 +151,11 @@ impl Ready {
         *self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Waits on this thread until it is opened, true, or for this long at most, false if it is not open by then.
-    fn opened_within(&self, within: Duration) -> bool {
+    /// Waits on this thread until it is opened, or for this long at most.
+    fn wait_within(&self, within: Duration) {
         let (open, opened) = &*self.0;
         let held = open.lock().unwrap_or_else(PoisonError::into_inner);
-        let (held, _) = opened
-            .wait_timeout_while(held, within, |open| !*open)
-            .unwrap_or_else(PoisonError::into_inner);
-        *held
+        drop(opened.wait_timeout_while(held, within, |open| !*open));
     }
 }
 
@@ -181,7 +179,8 @@ async fn one_request<R>(
         match reading(&held) {
             Reading::More => {}
             Reading::Whole(request) => {
-                if !turns.until_ready(ready, read_until).await {
+                turns.until_ready(ready, read_until).await;
+                if !ready.is_open() {
                     let _sent = connection.send(not_ready, REQUEST_ANSWER_WITHIN.value()).await;
                     connection.finish_writing();
                     let _taken = connection.take_what_came();
@@ -469,9 +468,9 @@ impl Turns for OsTurns {
     }
 
     /// On the connection's own thread, which waits for its node and nothing else.
-    fn until_ready<'a>(&'a self, ready: &'a Ready, until_ms: u64) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
-        let within = Duration::from_millis(until_ms.saturating_sub(self.now_ms()));
-        Box::pin(ready_now(ready.opened_within(within)))
+    fn until_ready<'a>(&'a self, ready: &'a Ready, until_ms: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        ready.wait_within(Duration::from_millis(until_ms.saturating_sub(self.now_ms())));
+        Box::pin(ready_now(()))
     }
 }
 
