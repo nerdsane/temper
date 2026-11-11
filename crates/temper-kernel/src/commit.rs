@@ -488,6 +488,11 @@ pub enum RefusedFor {
     ChildExists {
         record: Name,
     },
+    /// The move would write a record of this type whose id names another actor, as a spawn under another record's id
+    /// does: a record is committed in the actor its id names, so it writes nothing (S-COMMIT-04, DST findings 155).
+    ChildOfAnother {
+        record: Name,
+    },
     /// The next records would break this rule (S-VERIFY-06).
     RuleBroken {
         rule: Name,
@@ -596,6 +601,7 @@ impl RefusedFor {
             Self::Guard { sentence } => (b'g', None, None, Some(sentence)),
             Self::NoSuchChild { record } => (b'c', Some(record), None, None),
             Self::ChildExists { record } => (b'x', Some(record), None, None),
+            Self::ChildOfAnother { record } => (b'o', Some(record), None, None),
             Self::RuleBroken { rule, sentence } => (b'r', Some(rule), None, Some(sentence)),
             Self::RuleUnreadable { rule, why } => (b'R', Some(rule), Some(why), None),
             Self::EffectCannotApply { effect } => (b'E', Some(effect), None, None),
@@ -664,6 +670,7 @@ impl RefusedFor {
             },
             b'c' => Self::NoSuchChild { record: reader.name()? },
             b'x' => Self::ChildExists { record: reader.name()? },
+            b'o' => Self::ChildOfAnother { record: reader.name()? },
             b'r' => Self::RuleBroken {
                 rule: reader.name()?,
                 sentence: Sentence(reader.read()?),
@@ -2598,6 +2605,17 @@ impl MoveMachine {
         })
     }
 
+    /// The type of the first of these records that this actor doesn't hold by its id, if one is: a record is committed in
+    /// the actor its id names (S-COMMIT-04), so a move that would write a child under another record's id, or under the id
+    /// of a record nobody made, writes nothing here, where no request naming that id would find it (DST findings 155).
+    /// A transaction with no host behind it has no name to compare, as in `may_hold`.
+    fn held_by_another(&self, written: &[WrittenRecord]) -> Option<Name> {
+        let me = self.own_name.as_deref()?;
+        let app = self.table.app();
+        let stray = written.iter().find(|one| !is_actor_of(me, app, &one.record, &one.id));
+        stray.map(|one| one.record.clone())
+    }
+
     /// The same of a move, whose record's actor has its id's name or the one the door gives it.
     fn move_is_for_me(&self, request: &MoveRequest, what: &str) -> Result<(), MachineError> {
         let (Some(me), Some(declared)) = (&self.own_name, self.table.app().action(&request.action)) else {
@@ -2709,7 +2727,9 @@ impl MoveMachine {
                 let changed = written_records(&moved)?;
                 let values = key_changes(self.table.app(), |record, id| log.stored(record, id), &changed)?;
                 let claims = self.claims_needed(request, &values, txn.epoch(), position);
-                let unheld = if let Some((key, by)) = values.twice.clone() {
+                let unheld = if let Some(record) = self.held_by_another(&changed) {
+                    Some(RefusedFor::ChildOfAnother { record })
+                } else if let Some((key, by)) = values.twice.clone() {
                     Some(RefusedFor::KeyHeld { key, by: Some(by) })
                 } else if claims.iter().all(|one| log.claims.may_carry(&log.grants, &one.claim)) {
                     None
