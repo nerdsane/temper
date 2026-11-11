@@ -198,7 +198,9 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "--stores" => settings.stores = Some(next("--stores takes a directory")?),
             "--vault-store" => settings.vault_store = Some(next("--vault-store takes a URL")?),
             "--egress-authorities" => settings.egress_authorities = Some(next("--egress-authorities takes a file")?),
-            "--api-name" => settings.api_names.push(api_name_of(&next("--api-name takes a host's name")?)?),
+            "--api-name" => settings
+                .api_names
+                .push(api_name_of(&next("--api-name takes a host's name")?)?),
             "--app" => settings.apps.push(NamedApp {
                 prefix: next("--app takes the app's key prefix")?,
                 bundle: next("--app takes a bundle's hash")?,
@@ -1140,7 +1142,12 @@ mod outside {
         }
         let modules = ModulesHere { held: Arc::new(held) };
         let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
-            let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted.clone(), api_names.to_vec()));
+            let seam = OnThisHost::of(
+                node.clone(),
+                &doors,
+                modules.clone(),
+                (seed, trusted.clone(), api_names.to_vec()),
+            );
             (prefix, seam)
         }));
         // A module call stops at its deadline only if this goes on (S-MODULE-09). It never ends, and dies with the process.
