@@ -730,6 +730,8 @@ fn names_its_actor_whole(request: &Request) -> bool {
 pub enum Event {
     /// A caller got this reply.
     Answered {
+        /// The caller's node, which answered it.
+        node: u64,
         call: u64,
         actor: String,
         body: Vec<u8>,
@@ -2417,6 +2419,7 @@ impl<M: MakesMachine> Sim<M> {
         let (call, actor, body) = (self.next_call, actor.to_owned(), body.to_vec());
         let event = match told {
             Ok(reply) => Event::Answered {
+                node: from,
                 call,
                 actor,
                 body,
@@ -4859,6 +4862,7 @@ impl<M: MakesMachine> Sim<M> {
                 let Request { actor, body } = self.calls.remove(&call)?;
                 Some(match result {
                     Ok(reply) => Event::Answered {
+                        node,
                         call,
                         actor,
                         body,
