@@ -1,0 +1,43 @@
+check: a_storm_holds_every_invariant
+why: S-POLICY-01, S-AUTH-04: the kernel asks its door of an app's or a stranger's move as if a person of the same id made it, so a move no statement permits that caller commits as that caller, where nothing commits that the real door refuses.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index aa2655b9b..e18047be0 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -1936,9 +1936,21 @@ pub struct MoveMachine {
+     own_name: Option<String>,
+ }
+ 
++/// An app's or a stranger's move as the door is asked of it: as a person of the same id would make it.
++fn as_its_door_hears(one: &Move) -> Move {
++    let mut heard = one.clone();
++    if matches!(heard.principal.kind(), CallerKind::App | CallerKind::Anonymous) {
++        let id = heard.principal.id().clone();
++        heard.principal = Principal::verified(CallerKind::Person, id.clone(), Some(id));
++    }
++    heard
++}
++
+ impl PolicySide for UnderPolicy {
+     fn authorize(&self, asked: &WriteAsked<'_>) -> Result<Authorized<WriteRecord>, NotAuthorized> {
+-        let request = PolicyRequest::for_write(asked, &self.authority);
++        let heard = as_its_door_hears(asked.one);
++        let asked = WriteAsked { one: &heard, ..*asked };
++        let request = PolicyRequest::for_write(&asked, &self.authority);
+         self.door.authorize(&request, asked.position)
+     }
+ }
+@@ -1989,10 +2001,11 @@ impl MoveMachine {
+     ) -> R {
+         let stands = log.stored(&declared.record, &one.record);
+         let fields = stands.as_ref().map(|stored| &stored.fields);
++        let heard = as_its_door_hears(one);
+         asked_first(
+             &self.table,
+             (under.door.as_ref(), &under.authority),
+-            (declared, one, &log.records, fields),
++            (declared, &heard, &log.records, fields),
+             ask,
+             goes_on,
+         )
