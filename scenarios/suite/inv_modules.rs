@@ -159,3 +159,31 @@ fn calls_end_once(log: &[CommitRecord]) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Whether every module call that the log of an actor a node holds now asked has its outcome journaled there, as what
+/// S-WORK-09 says comes in the end: a call's outcome, answered, failed or refused, is a commit of its log. It reads what
+/// an observer sees at this one step and takes no time, so the quiet phase asks it again as its bound allows. A read the
+/// storm's own disk fault failed is "not yet", never skipped; any other failed read, or a row that does not decode, is
+/// an error.
+pub fn every_call_has_an_outcome(seen: &Observed<'_>) -> Result<bool, String> {
+    for node in seen.nodes() {
+        for actor in seen.holding(node) {
+            let Some(rows) = seen.log_rows(node, &actor)? else {
+                return Ok(false);
+            };
+            let mut asked: BTreeSet<String> = BTreeSet::new();
+            for (at, (_, row)) in rows.iter().enumerate() {
+                let commit = CommitRecord::from_row(row)
+                    .map_err(|why| format!("{actor} on node {node}: row {at} does not decode: {why:?}"))?;
+                asked.extend(commit.asked_modules.iter().map(|call| call.key.clone()));
+                for entry in &commit.module_journal {
+                    asked.remove(&entry.key);
+                }
+            }
+            if !asked.is_empty() {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
