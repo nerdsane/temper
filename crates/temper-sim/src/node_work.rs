@@ -16,7 +16,7 @@ use temper_egress::client::Client;
 use temper_egress::door::EgressDoor;
 use temper_egress::effects::{DoorCall, DoorCalling};
 use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting};
-use temper_host::program::{self, Listing, ProgramSeam};
+use temper_host::program::{self, ProgramSeam};
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::Milliseconds;
 use temper_ir::values::{Name, Value};
@@ -287,10 +287,71 @@ impl ProgramSeamHere {
     }
 }
 
+/// A wait of a node's program, until this time on its node's monotonic clock, as a real node's thread sleeps.
+pub(crate) struct ProgramWait<'a> {
+    seam: &'a ProgramSeamHere,
+    until: u64,
+}
+
+impl Future for ProgramWait<'_> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+        let mut desk = self.seam.desk();
+        if desk.mono_ms >= self.until {
+            desk.waits_until = None;
+            Poll::Ready(())
+        } else {
+            desk.waits_until = Some(self.until);
+            Poll::Pending
+        }
+    }
+}
+
+/// A listing a node's program asked for, under way until the run says what it found.
+pub(crate) struct ProgramListing<'a> {
+    seam: &'a ProgramSeamHere,
+    ticket: u64,
+}
+
+impl Future for ProgramListing<'_> {
+    type Output = Option<bool>;
+
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<bool>> {
+        self.seam
+            .desk()
+            .listed
+            .remove(&self.ticket)
+            .map_or(Poll::Pending, Poll::Ready)
+    }
+}
+
+/// An ask a node's program made, under way until the run says what came of it.
+pub(crate) struct ProgramAsk<'a> {
+    seam: &'a ProgramSeamHere,
+    ticket: u64,
+}
+
+impl Future for ProgramAsk<'_> {
+    type Output = Option<Vec<u8>>;
+
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Vec<u8>>> {
+        self.seam
+            .desk()
+            .replies
+            .remove(&self.ticket)
+            .map_or(Poll::Pending, Poll::Ready)
+    }
+}
+
 impl ProgramSeam for ProgramSeamHere {
     /// A run's nodes begin their outside work from what the run holds, and nothing of it fails to begin.
     type Parts = ();
     type Failed = core::convert::Infallible;
+    type Listing<'a> = ProgramListing<'a>;
+    type Asking<'a> = ProgramAsk<'a>;
+    type Waiting<'a> = ProgramWait<'a>;
+    type Starting<'a> = Pin<Box<dyn Future<Output = Vec<StartReport>> + Send + 'a>>;
     fn now_ms(&self) -> u64 {
         self.desk().wall_ms
     }
@@ -299,33 +360,22 @@ impl ProgramSeam for ProgramSeamHere {
         mint_running(CLUSTER_LOG)
     }
 
-    fn wait(&self, ms: u64) -> program::Waiting<'_> {
+    fn wait(&self, ms: u64) -> ProgramWait<'_> {
         let until = self.desk().mono_ms.saturating_add(ms);
-        Box::pin(std::future::poll_fn(move |_| {
-            let mut desk = self.desk();
-            if desk.mono_ms >= until {
-                desk.waits_until = None;
-                Poll::Ready(())
-            } else {
-                desk.waits_until = Some(until);
-                Poll::Pending
-            }
-        }))
+        ProgramWait { seam: self, until }
     }
 
-    fn has_files<'a>(&'a self, actor: &'a str) -> Listing<'a> {
+    fn has_files<'a>(&'a self, actor: &'a str) -> ProgramListing<'a> {
         let ticket = {
             let mut desk = self.desk();
             let ticket = Self::ticket(&mut desk);
             desk.to_list.push((ticket, actor.to_owned()));
             ticket
         };
-        Box::pin(std::future::poll_fn(move |_| {
-            self.desk().listed.remove(&ticket).map_or(Poll::Pending, Poll::Ready)
-        }))
+        ProgramListing { seam: self, ticket }
     }
 
-    fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> program::Asking<'a> {
+    fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> ProgramAsk<'a> {
         let ticket = {
             let mut desk = self.desk();
             let ticket = Self::ticket(&mut desk);
@@ -336,13 +386,15 @@ impl ProgramSeam for ProgramSeamHere {
             });
             ticket
         };
-        Box::pin(std::future::poll_fn(move |_| {
-            self.desk().replies.remove(&ticket).map_or(Poll::Pending, Poll::Ready)
-        }))
+        ProgramAsk { seam: self, ticket }
     }
 
     /// What a node's program says goes to whoever runs it, and a run has no one there.
     fn say(&self, _said: &str) {}
+
+    fn first_start<'a>(&'a self, config: &'a OperatorConfig) -> Self::Starting<'a> {
+        Box::pin(program::asks_of_the_cluster_log(self, config))
+    }
 
     fn keep_the_pointers(&self) -> Result<(), Self::Failed> {
         self.desk().pointers_on = true;

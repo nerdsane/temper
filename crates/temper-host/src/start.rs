@@ -1,6 +1,6 @@
 //! A node's first start (S-CLUSTER-02) as a node's program runs it: what it asks the cluster's log when it boots, and how,
 //! the one `temper-serve` runs before it answers a request and the simulator runs on each of its nodes, both through
-//! [`crate::program::first_start`]. Nothing here does I/O. A node lists the log's files, asks the log and waits, each
+//! [`crate::program::asks_of_the_cluster_log`]. Nothing here does I/O. A node lists the log's files, asks the log and waits, each
 //! its own way, and tells this what came.
 //!
 //! Each ask goes as the log's door would take it: the log's files are listed first, and on a log with none, the one read

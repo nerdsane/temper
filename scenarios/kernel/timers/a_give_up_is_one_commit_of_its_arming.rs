@@ -15,6 +15,7 @@ use crate::kernel_commit_core::books::{
 use crate::kernel_commit_core::orders::{LogRule, LogView};
 use std::collections::{BTreeMap, BTreeSet};
 use temper_ir::kinds::App;
+use temper_ir::limits::WAKE_SCAN_EVERY;
 use temper_ir::values::{Name, Time, Value};
 use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, KernelCause, MachineFrom, MoveTable, Serving};
 use temper_sim::{Failure, FaultKind, Options, Request, Schedule, Step};
@@ -26,8 +27,9 @@ const ACCOUNTS: [&str; 2] = ["g0", "g1"];
 /// fails in its commit, each time, and its delivery spends its retries.
 const PAST_ANY_DEADLINE_MS: i128 = 253_402_300_800_000;
 const DUE_IN_MS: i128 = 2_000;
-const MINUTE_MS: u64 = 60_000;
-/// How long the host may go on with its retries, at a worst backoff of two minutes.
+/// How many of the elected scanner's periods the host may go on with its retries for, at a worst backoff of two minutes.
+/// The wait looks once a period (`WAKE_SCAN_EVERY`, which a run's nodes scan by): the host's backoff paces the retries
+/// themselves, inside it.
 const MOST_MINUTES: u64 = 60;
 /// The host's own record of a give-up, which names the timer until the actor's commit holds it.
 const GAVE_UP: &[u8] = b"gave-up/";
@@ -214,7 +216,7 @@ fn script(run: &mut Run) -> Result<(), Failure> {
         if give_ups(&run.log_on(1, ACCOUNT)?).len() >= 2 {
             break;
         }
-        run.pass(MINUTE_MS)?;
+        run.pass(WAKE_SCAN_EVERY.value().0)?;
     }
     let log = run.log_on(1, ACCOUNT)?;
     let of_it = give_ups(&log);
@@ -244,7 +246,7 @@ fn script(run: &mut Run) -> Result<(), Failure> {
         },
         &mut run.eyes,
     )?;
-    run.pass(MINUTE_MS)?;
+    run.pass(WAKE_SCAN_EVERY.value().0)?;
     let log = run.log_on(1, ACCOUNT)?;
     let after = give_ups(&log).len();
     if after != 2 {
