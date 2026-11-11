@@ -24,7 +24,8 @@ use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
-use temper_host::pointers::{Asked as AskedOfActor, NodeFacts, NodeWork, OpenWork, Pointers, Standing};
+use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
+use temper_host::start::{AtTheLog, StartWork, Starting};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
 use temper_io::listen::{Reading, take_requests};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
@@ -32,7 +33,7 @@ use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::{Hash, bundle_hash, bytes_of_hex, sha256};
 use temper_ir::kinds::App;
-use temper_ir::limits::{BOOT_ASK_AGAIN, Count, DepthLeft, POINTER_TURN_EVERY, RECURSION, WAKE_SCAN_EVERY};
+use temper_ir::limits::{Count, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load, verdicts_among};
@@ -44,13 +45,12 @@ use temper_kernel::keys::{KeyTable, RootKey};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{
-    CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, a_start_told_on_nothing,
-    changes_in_commit, commit_ask,
+    CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, changes_in_commit, commit_ask,
 };
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::{HeldBundle, NodeBundles};
-use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport};
+use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartReport};
 use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
     Asked, Confirmed, Latest, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, file_under, run_here,
@@ -579,30 +579,6 @@ impl Shell {
 
     /// One ask of an actor, through this node's door: on an actor with no files, what leaves nothing gets its answer
     /// with no claim, and a listing that failed is no answer, so nothing is said to be absent (S-CLUSTER-02).
-    /// One ask of a start, of the cluster's log. On a log with no files, its read is told what it finds with no claim,
-    /// as a caller's is at the door, and nothing of the log's moves is on its way (S-CLUSTER-02). Its record writes, so
-    /// it goes to the log, as the door would send it, and so does an ask of a log with files. A listing that failed is
-    /// no answer.
-    fn ask_at_start(&self, body: &[u8], now_ms: u64) -> Option<Vec<u8>> {
-        match self.node.has_files(CLUSTER_LOG) {
-            None => {
-                say(&format!("serve: a listing of {CLUSTER_LOG} failed"));
-                None
-            }
-            Some(true) => reply_of(self.node.ask(CLUSTER_LOG, body)),
-            Some(false) => match a_start_told_on_nothing(mint_running(CLUSTER_LOG), body, now_ms) {
-                Ok(Some(reply)) => Some(reply),
-                Ok(None) => reply_of(self.node.ask(CLUSTER_LOG, body)),
-                Err(why) => {
-                    say(&format!(
-                        "serve: the cluster's log could not read what a start asked: {why:?}"
-                    ));
-                    None
-                }
-            },
-        }
-    }
-
     fn ask(&self, actor: &str, body: &[u8]) -> Asked {
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
         let listed = self.node.has_files(actor);
@@ -842,32 +818,21 @@ impl NodeFacts for OnThisNode<'_> {
     }
 }
 
-/// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs. A
-/// deploy reaches this node here, with no restart.
+/// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs, as
+/// `temper_host::pointers::PointerTurns` takes them. A deploy reaches this node here, with no restart.
 fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>) -> Result<(), WillNotServe> {
-    let mut pointers = Pointers::default();
-    let mut replies: Vec<(AskedOfActor, Option<Vec<u8>>)> = Vec::new();
-    node.keep_running(POINTER_TURN_EVERY.value().0, move |node| {
-        let board = node.board_rows();
-        if board.is_empty() && replies.is_empty() {
+    let mut turns = PointerTurns::default();
+    node.keep_running(PointerTurns::every_ms(), move |node| {
+        if let Err(why) = turns.begin(&node.board_rows(), &OnThisNode(node)) {
+            say(&format!("serve: a turn at this node's pointers said {}", why.0));
             return;
         }
-        let heard = core::mem::take(&mut replies);
-        let work = match pointers.turn(&board, heard, &OnThisNode(node)) {
-            Ok(work) => work,
-            Err(why) => {
-                say(&format!("serve: a turn at this node's pointers said {}", why.0));
-                return;
-            }
-        };
-        for one in work {
+        while let Some(one) = turns.next_work() {
             match one {
                 NodeWork::Put { key, value } => node.board_put(&key, &value),
                 NodeWork::Remove { key } => node.board_remove(&key),
                 NodeWork::Load { actor } => node.load(&actor),
-                NodeWork::Ask { asked, actor, body } => {
-                    replies.push((asked, reply_of(node.ask(&actor, &body))));
-                }
+                NodeWork::Ask { actor, body, .. } => turns.heard(reply_of(node.ask(&actor, &body))),
             }
         }
     })
@@ -875,25 +840,36 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>) -> Result<(), WillNot
 }
 
 /// A cluster's first start: what the node asks its log when it boots, which records the issuer the operator named if
-/// none is recorded (S-CLUSTER-02).
+/// none is recorded (S-CLUSTER-02), each ask through the log's door, as `temper_host::start` says.
 fn first_start(shell: &Shell, config: &OperatorConfig) {
-    let mut starts = NodeStarts::booted_on(config);
-    // Nothing to ask now may be an ask's wait to go again, and nothing to ask past that wait is the end of it.
-    let mut waited = false;
+    let mut starting = Starting::booted_on(config);
+    let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
     loop {
-        let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
-        if let Some(ask) = starts.next_ask(now_ms) {
-            waited = false;
-            let reply = shell.ask_at_start(&ask, now_ms);
-            starts.heard(reply.as_deref(), Node::<Hosted<PlatformMachine>>::now_ms());
-        } else if waited {
-            break;
-        } else {
-            waited = true;
-            Node::<Hosted<PlatformMachine>>::wait_ms(BOOT_ASK_AGAIN.value().0);
+        let at_ms = now_ms();
+        match starting.next(at_ms) {
+            None | Some(StartWork::Done) => break,
+            Some(StartWork::Wait(ms)) => Node::<Hosted<PlatformMachine>>::wait_ms(ms),
+            Some(StartWork::List) => {
+                let reply = match starting.listed(mint_running(CLUSTER_LOG), shell.node.has_files(CLUSTER_LOG), at_ms) {
+                    Some(AtTheLog::Ask(ask)) => reply_of(shell.node.ask(CLUSTER_LOG, &ask)),
+                    Some(AtTheLog::Told(reply)) => Some(reply),
+                    Some(AtTheLog::ListingFailed) => {
+                        say(&format!("serve: a listing of {CLUSTER_LOG} failed"));
+                        None
+                    }
+                    Some(AtTheLog::Unreadable(why)) => {
+                        say(&format!(
+                            "serve: the cluster's log could not read what a start asked: {why:?}"
+                        ));
+                        None
+                    }
+                    None => None,
+                };
+                starting.heard(reply.as_deref(), now_ms());
+            }
         }
     }
-    for report in starts.reports() {
+    for report in starting.starts().reports() {
         match report {
             StartReport::PlatformIssuerDiffers { stored, configured } => say(&format!(
                 "serve: the log's platform issuer is {}, and it stands over the configured {}",
@@ -1038,12 +1014,11 @@ mod outside {
     use temper_egress::door::{EgressDoor, Outcome};
     use temper_egress::effects::{DoorCall, DoorCalling};
     use temper_host::Hosted;
-    use temper_host::node_task::{AskFailed, Asking, NodeSeam, NodeWork, Running, Waiting};
+    use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting, asks_outside};
     use temper_ir::hash::sha256;
     use temper_ir::kinds::door::Door;
     use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
     use temper_ir::values::{Name, Value};
-    use temper_kernel::control::CONTROL_ACTOR;
     use temper_kernel::module_call::{FailedCall, ModuleEnded};
     use temper_kernel::platform::PlatformMachine;
     use temper_kernel::scope::{AppScope, ScopeHandle, ScopedMap};
@@ -1161,13 +1136,6 @@ mod outside {
         }
     }
 
-    /// One app's outside work: every name of it starts with its prefix.
-    struct AppsWork {
-        prefix: String,
-        control: String,
-        work: NodeWork<OnThisHost>,
-    }
-
     /// What this node's outside work holds of one app: its key prefix and handle, its doors and its modules.
     pub struct AppHeld {
         pub prefix: String,
@@ -1191,7 +1159,7 @@ mod outside {
         // What each app's bundle declares of its doors is copied whole, and nothing here writes one (S-EVOLVE-08).
         let asking: Vec<(String, Vec<Door>)> = apps
             .iter()
-            .filter(|app| !app.modules.is_empty() || app.doors.iter().any(|door| matches!(door, Door::Destination(..))))
+            .filter(|app| asks_outside(&app.doors, !app.modules.is_empty()))
             .map(|app| (app.prefix.clone(), app.doors.clone()))
             .collect();
         let mut held = ScopedMap::new();
@@ -1202,19 +1170,10 @@ mod outside {
             held: Arc::new(held),
             app_of,
         };
-        let mut works: Vec<AppsWork> = asking
-            .into_iter()
-            .map(|(prefix, doors)| AppsWork {
-                control: format!("{prefix}{CONTROL_ACTOR}"),
-                work: NodeWork::new(OnThisHost::of(
-                    node.clone(),
-                    &doors,
-                    modules.clone(),
-                    (seed, trusted.clone()),
-                )),
-                prefix,
-            })
-            .collect();
+        let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
+            let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted.clone()));
+            (prefix, seam)
+        }));
         // A module call stops at its deadline only if this goes on (S-MODULE-09). It never ends, and dies with the process.
         let mut ticking: Pin<Box<dyn Future<Output = ()> + Send>> = Box::pin(on_a_thread(move || {
             loop {
@@ -1226,15 +1185,9 @@ mod outside {
             let _started = ticking.as_mut().poll(turn).is_ready();
             if let Some(commit) = commit {
                 hear_commit(&commit);
-                let Confirmed { actor, epoch, .. } = commit;
-                let its_app = works.iter_mut().find(|app| actor.starts_with(&app.prefix));
-                if let Some(app) = its_app.filter(|app| actor != app.control) {
-                    app.work.heard(&actor, epoch);
-                }
+                works.heard(&commit.actor, commit.epoch);
             }
-            for app in &mut works {
-                app.work.turn(turn);
-            }
+            works.turn(turn);
         })
         .map_err(node_failed("running off its handlers"))
     }

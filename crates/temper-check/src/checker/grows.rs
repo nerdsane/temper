@@ -46,20 +46,6 @@ proof fn chain_left_grows(sig: Sig, more: Sig, acc: Seq<Tm>, cs: Seq<Tm>, pols: 
     }
 }
 
-proof fn chain_back_grows(sig: Sig, more: Sig, cs: Seq<Tm>, pols: Seq<Tm>, ls: Seq<Tm>)
-    requires
-        sig_grows(sig, more),
-        chain_back(sig, cs, pols, ls) is Some,
-    ensures
-        chain_back(more, cs, pols, ls) == chain_back(sig, cs, pols, ls),
-    decreases cs.len(),
-{
-    if cs.len() > 0 {
-        sort_of_grows(sig, more, ls[0]);
-        chain_back_grows(sig, more, cs.drop_first(), pols.drop_first(), ls.drop_first());
-    }
-}
-
 proof fn are_distinct_grows(sig: Sig, more: Sig, a: Tm, b: Tm)
     requires
         sig_grows(sig, more),
@@ -188,11 +174,6 @@ proof fn computed_grows(
             assert(chain_m_resolution(more, ps, args) == chain_m_resolution(sig, ps, args));
             assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args));
         }
-        Computed::ChainResolution => {
-            chain_back_grows(sig, more, ps.drop_first(), args[0]->App_1, args[1]->App_1);
-            assert(chain_resolution(more, ps, args) == chain_resolution(sig, ps, args));
-            assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args));
-        }
         Computed::DistinctValues => {
             are_distinct_grows(sig, more, args[0], args[1]);
             assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args));
@@ -262,23 +243,16 @@ proof fn computed_grows(
             assert(known_more.contains_key(given[0]->Named_0));
             assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args));
         }
-        Computed::Absorb => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::QuantMergePrenex => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
-        Computed::Factoring => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::Reordering => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
-        Computed::AndElim => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::AndIntro => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
-        Computed::NotOrElim => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
-        Computed::NotAnd => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
-        Computed::CnfAndPos => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
+        Computed::AndElim => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
+        Computed::NaryCong => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
+        Computed::ProcessScope => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::CnfAndNeg => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
-        Computed::CnfOrPos => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
-        Computed::CnfOrNeg => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::Symm => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::Trans => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::Cong => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
-        Computed::NaryCong => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
-        Computed::ProcessScope => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::DistinctElim => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::Evaluate => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::ArithSumUb => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
