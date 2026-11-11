@@ -4,13 +4,15 @@
 //! One id may name records of several types, each in an actor of its own (decision 164 (s)). Here a runner and a courier
 //! share the id `x`, and each sends the desk a message from its first move. Both moves come under one caller's key, which
 //! is a key of each actor's own log, and each commit sits at the same place in its log. A message is told apart from any
-//! other actor's by its key, so the desk takes each once: two takes, one from each sender, and each sender lands.
+//! other actor's by its key, so the desk takes each once: two takes, one from each sender and no other, and each
+//! sender lands.
 use super::held_logs::{held_log, last_of, up};
 use super::running::{Run, STEPS, ask, committed, ended, started_as_a_node_runs, stopped};
 use super::table_workload::scripted_on;
 use super::texts::MESSENGERS;
 use crate::Ending;
 use temper_ir::values::{Name, OpaqueId, Value};
+use temper_kernel::commit::CommitRecord;
 use temper_kernel::served::ServedMachine;
 use temper_sim::{Failure, Sim};
 
@@ -58,18 +60,26 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     sim.pass(WATCHED_MS, &up_now, run)?;
 
     let log = held_log(sim, run, seed, DESK_ACTOR, &open)?;
-    let takes: Vec<String> = log
+    let from_of = |commit: &CommitRecord| {
+        commit
+            .written
+            .iter()
+            .find_map(|written| written.fields.get(&Name::parse("last_from").ok()?).cloned())
+    };
+    let taken: Vec<(u64, Option<Value>)> = log
         .iter()
         .filter(|commit| commit.action.as_str() == "take")
-        .map(|commit| {
-            let from = commit
-                .written
-                .iter()
-                .find_map(|written| written.fields.get(&Name::parse("last_from").ok()?));
-            format!("{}:{from:?}", commit.position)
-        })
+        .map(|commit| (commit.position, from_of(commit)))
         .collect();
-    if takes.len() != 2 {
+    let takes: Vec<String> = taken.iter().map(|(at, from)| format!("{at}:{from:?}")).collect();
+    // One take from each sender, and no other: a message taken twice and another dropped is no pass.
+    let from = |who: &str| {
+        taken
+            .iter()
+            .filter(|(_, from)| *from == Some(Value::Text(who.into())))
+            .count()
+    };
+    if taken.len() != 2 || from("a runner") != 1 || from("a courier") != 1 {
         return Err(stopped(
             sim,
             seed,
@@ -87,7 +97,7 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
             return Err(stopped(
                 sim,
                 seed,
-                format!("{actor}'s message was taken, and {actor} reads {status:?}"),
+                format!("{actor}'s message was taken once, and {actor} reads {status:?}, not landed"),
             ));
         }
     }
