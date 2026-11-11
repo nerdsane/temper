@@ -13,9 +13,12 @@
 //!
 //! What it can't judge, it counts rather than passes over: a write of a commit no request of the client's caused (a
 //! timer's fire, a delivery, a message, a module's answer, the kernel's own), or whose request the client's record
-//! doesn't hold. `door_holds` says how many of each a look found; nothing yet asks a floor of them at a run's end, which
-//! the storm's phases have no hook for, so a storm that judges no write is not yet caught (inventory row "inv_door
-//! refusal side" names it).
+//! doesn't hold. `door_holds` says how many of each a look found; nothing yet asks a floor of them at a run's end
+//! (`at_the_end` could), so a storm that judges no write is not yet caught (inventory row "inv_door write side's gaps"
+//! names it). A log read that fails, whatever failed, is no look at that log, and neither is a log on
+//! a disk a fault changed where it lay, nor a node's serving none of it: it is kept, and read again at every later look
+//! until it reads, and what it holds is judged then, since what a log was judged at keeps only the commits judged. One still unread at the run's end,
+//! after the quiet phase, breaks it (`at_the_end`).
 //!
 //! It names no SPEC promise in `covers` yet. Its plant (run/logs/triage-t3/the-door-asked-as-a-person.patch: the kernel
 //! asks its door of an App's or a stranger's move as a person's) shows it failing on S-POLICY-01's default deny for a
@@ -39,7 +42,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-use super::invariant::{Broken, Heard, Invariant, Observed, SpecId};
+use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
@@ -175,6 +178,9 @@ pub fn door_holds<'a>(
 #[derive(Debug, Default)]
 pub struct DoorHolds {
     judged: Mutex<BTreeMap<(u64, String), BTreeMap<u64, CommitRecord>>>,
+    /// Each node's log of an actor that a look could not read, with why: read again at every later look until it reads,
+    /// and at the run's end it must have.
+    unread: Mutex<BTreeMap<(u64, String), String>>,
 }
 
 impl Invariant for DoorHolds {
@@ -185,56 +191,103 @@ impl Invariant for DoorHolds {
         covers()
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        let broken = |what: String| Broken {
+        self.look(seen).map_err(|what| self.broken(what))
+    }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        self.look(seen).map_err(|what| self.broken(what))?;
+        let unread = self
+            .unread
+            .lock()
+            .map_err(|_| self.broken("a check before this one panicked".to_owned()))?;
+        match unread.iter().next() {
+            Some(((node, actor), why)) => Err(self.broken(format!(
+                "{actor} on node {node}: its log never read again before the run's end, so the writes it holds were \
+                 never asked of the door: {why} ({} log(s) unread in all)",
+                unread.len()
+            ))),
+            None => Ok(()),
+        }
+    }
+}
+
+impl DoorHolds {
+    fn broken(&self, what: String) -> Broken {
+        Broken {
             invariant: self.name(),
             what,
-        };
+        }
+    }
+
+    /// One look: each log each node holds, and each one a look could not read before, read now and judged where it reads.
+    fn look(&self, seen: &dyn Sees) -> Result<(), String> {
         let sent: Vec<MoveRequest> = seen
             .sent()
             .iter()
             .filter_map(|heard| MoveRequest::from_bytes(&heard.body).ok())
             .collect();
-        let mut judged = self
-            .judged
-            .lock()
-            .map_err(|_| broken("a check before this one panicked".to_owned()))?;
+        let poisoned = || "a check before this one panicked".to_owned();
+        let mut judged = self.judged.lock().map_err(|_| poisoned())?;
+        let mut unread = self.unread.lock().map_err(|_| poisoned())?;
+        let mut to_read: BTreeSet<(u64, String)> = unread.keys().cloned().collect();
         for node in seen.nodes() {
-            // A disk a fault changed where it lay shows nothing of what a commit left.
+            to_read.extend(seen.held(node).into_iter().map(|actor| (node, actor)));
+        }
+        for (node, actor) in to_read {
             if seen.disk_damaged(node) {
+                unread.insert((node, actor), damaged(node));
                 continue;
             }
-            for actor in seen.held(node) {
-                let Ok(RunningScope::Actor(handle)) = mint_running(&actor) else {
+            let Ok(RunningScope::Actor(handle)) = mint_running(&actor) else {
+                unread.remove(&(node, actor));
+                continue;
+            };
+            // A read that fails, whatever failed, is no look at that log: it waits for a look that reads it.
+            let control_log = match control_log_of(seen, &handle) {
+                Ok(log) => log,
+                Err(why) => {
+                    unread.insert((node, actor), why);
                     continue;
-                };
-                let control_log = control_log_of(seen, &handle).map_err(broken)?;
-                let Some(log) = seen.served_log(node, &actor).map_err(broken)? else {
+                }
+            };
+            let log = match seen.served_log(node, &actor) {
+                Ok(Some(log)) => log,
+                // A node serving no log of it now has shown none of what it held: an unread log stays unread.
+                Ok(None) => continue,
+                Err(why) => {
+                    unread.insert((node, actor), why);
                     continue;
-                };
-                let log: Vec<CommitRecord> = log.into_iter().map(|(_, commit)| commit).collect();
-                let served = Served {
-                    node,
-                    actor: &actor,
-                    log: &log,
-                };
-                let app_of = |bundle: &str| {
-                    seen.app_of(bundle).map(|app| Its {
-                        app,
-                        control_log: &control_log,
-                    })
-                };
-                let sent_as = |key: &str| sent.iter().find(|request| request.key == key).cloned();
-                let at = judged.entry((node, actor.clone())).or_default();
-                door_holds(served, (app_of, sent_as), at).map_err(broken)?;
-            }
+                }
+            };
+            unread.remove(&(node, actor.clone()));
+            let log: Vec<CommitRecord> = log.into_iter().map(|(_, commit)| commit).collect();
+            let served = Served {
+                node,
+                actor: &actor,
+                log: &log,
+            };
+            let app_of = |bundle: &str| {
+                seen.app_of(bundle).map(|app| Its {
+                    app,
+                    control_log: &control_log,
+                })
+            };
+            let sent_as = |key: &str| sent.iter().find(|request| request.key == key).cloned();
+            let at = judged.entry((node, actor.clone())).or_default();
+            door_holds(served, (app_of, sent_as), at)?;
         }
         Ok(())
     }
 }
 
+/// Why a node's log is no look at what its commits left: a fault changed its disk where it lay.
+fn damaged(node: u64) -> String {
+    format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing of what a commit left")
+}
+
 /// The longest log of this actor's app's control actor that any node serves: a node decides under grants it heard from
-/// that log, as far as it had come.
-fn control_log_of(seen: &Observed<'_>, actor: &ScopeHandle<ActorScope>) -> Result<Vec<CommitRecord>, String> {
+/// that log, as far as it had come. `Err` if one of them doesn't read now, or lies on a disk a fault damaged, so the
+/// longest isn't known.
+fn control_log_of(seen: &dyn Sees, actor: &ScopeHandle<ActorScope>) -> Result<Vec<CommitRecord>, String> {
     let app = actor.app().app_key_prefix();
     let is_its_control = |name: &String| {
         matches!(mint_running(name), Ok(RunningScope::Actor(other))
@@ -243,6 +296,9 @@ fn control_log_of(seen: &Observed<'_>, actor: &ScopeHandle<ActorScope>) -> Resul
     let mut longest = Vec::new();
     for node in seen.nodes() {
         for control in seen.held(node).into_iter().filter(is_its_control) {
+            if seen.disk_damaged(node) {
+                return Err(damaged(node));
+            }
             if let Some(log) = seen.served_log(node, &control)?
                 && log.len() > longest.len()
             {
