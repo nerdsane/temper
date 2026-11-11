@@ -344,7 +344,7 @@ setup request or a log's read under the faults). No assertion of a script change
 committed) fails every seed 0-2 here with "a tenant, under the platform's credential should have gone through, and got
 401 {"code":"unknown_issuer"}" (66 of 66, run plant-rai-5d6fba1be at 5d6fba1be, this world with only this section's
 lines after it, ws-9, 14:04-14:05 UTC, 11 Nov; of the seeds the lines below name, 294 more fail the same way and seeds 5
-and 14 fail on the first start, before any door, as unplanted), and passes at main 8c72881f6 on the world's own client,
+and 14 fail on the first start, unanswered by the platform log, as unplanted), and passes at main 8c72881f6 on the world's own client,
 whose asks went past the door.
 
 The world's setup and the script under default faults (row B3-9; stream F traced a red of this kind, typed-status's
@@ -354,8 +354,8 @@ unanswered, a log's read that reached no handler, and key_held refusals that nam
 (a_conflict_names_the_child_that_holds_a_value, row B3-16: these may be production's, are with stream F, and are
 counted here until F says). The world runs three nodes under `Options::default()`'s faults, which each ask of the one
 client and each `client::wait` meets; what checks/dst-guards/fault-free.txt still lists as owed for this world
-(`holder_dies`, `time_passes`, `every_node_restarts`, and the racing tail's `round`, `run_out` and `under_faults`)
-drives with none.
+(`holder_dies`, `time_passes`, `every_node_restarts`, the racing tail's `round` and `run_out`, and `under_faults`'
+quiet end) drives or passes with none.
 
 scenario=a_child_is_reached_after_a_live_deploy seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
 scenario=a_child_is_reached_after_a_live_deploy seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
