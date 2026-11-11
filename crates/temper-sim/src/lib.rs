@@ -1523,6 +1523,9 @@ pub struct Sim<M: MakesMachine> {
     pending_install: Option<(u64, Vec<u8>)>,
     /// When each stalled node stalled, while its lease has not been seen to run out.
     stalled_since: BTreeMap<u64, u64>,
+    /// Nodes a fault drawn in a wait has stalled, not run again since: a wait runs them again once their stall has
+    /// lasted a lease, as the schedule's own moves resume a stalled node in time. A node a script stalls stays so.
+    stalled_by_a_wait: BTreeSet<u64>,
     /// Actors another node is to load now, because their stalled holder's lease has run out.
     to_load: Vec<String>,
     /// How long each node that woke from a stall goes before its own timers get a look.
@@ -1754,6 +1757,7 @@ impl<M: MakesMachine> Sim<M> {
             lookout: watch::Lookout::default(),
             pending_install: None,
             stalled_since: BTreeMap::new(),
+            stalled_by_a_wait: BTreeSet::new(),
             to_load: vec![],
             woke_late: BTreeMap::new(),
             news: vec![],
@@ -2097,6 +2101,9 @@ impl<M: MakesMachine> Sim<M> {
     /// faults that last ending in their time, a creeping clock or a held ask going on as they do there.
     fn a_fault_between(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         if let Some(fault) = self.sustained_step().or_else(|| self.drawn_fault()) {
+            if let Step::Pause(node) = fault {
+                self.stalled_by_a_wait.insert(node);
+            }
             self.take(fault, scenario)?;
             if let Some((creeping, holder)) = self.creep_wanted.take() {
                 self.creep(creeping, holder, scenario)?;
@@ -2538,6 +2545,7 @@ impl<M: MakesMachine> Sim<M> {
                     self.work_of_a_tick(scenario, mine)?;
                 }
             }
+            self.recoveries_while_waiting(scenario)?;
             if self.options.seam {
                 self.supervise(scenario)?;
             }
@@ -2569,6 +2577,35 @@ impl<M: MakesMachine> Sim<M> {
                     self.a_fault_while_waiting(scenario)?;
                     self.work_at_the_stores_pace(scenario)?;
                 }
+            }
+            self.recoveries_while_waiting(scenario)?;
+        }
+        Ok(())
+    }
+    /// What the schedule pairs with the faults a wait draws, each in its time, while the run's faults are on (finding
+    /// 175): a node a fault took down boots again and one that has stopped is replaced, as the schedule's revives do, and
+    /// a node a fault in a wait stalled runs again once its stall has lasted a lease, as the schedule's resumes do. A node
+    /// the script itself took down, or stalled, or one that is to stay dead or is gone, is left as it is.
+    fn recoveries_while_waiting(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        if self.options.faults.is_empty() {
+            return Ok(());
+        }
+        let now_ms = self.cluster.elapsed_ms();
+        let lease_ms = self.lease_ms();
+        for node in self.options.nodes.clone() {
+            if self.options.stay_dead.contains(&node) || self.gone.contains(&node) || self.scripted_down.contains(&node)
+            {
+                continue;
+            }
+            if !self.cluster.booted(node) {
+                self.take(Step::Boot(node), scenario)?;
+            } else if self.cluster.paused(node) {
+                let stalled_for = self.stalled_since.get(&node).map(|since| now_ms.saturating_sub(*since));
+                if self.stalled_by_a_wait.contains(&node) && stalled_for.is_some_and(|ms| ms >= lease_ms) {
+                    self.take(Step::Resume(node), scenario)?;
+                }
+            } else if self.cluster.stopped(node) {
+                self.take(Step::Crash(node), scenario)?;
             }
         }
         Ok(())
@@ -3808,6 +3845,7 @@ impl<M: MakesMachine> Sim<M> {
             }
             Step::Resume(n) => {
                 self.stalled_since.remove(n);
+                self.stalled_by_a_wait.remove(n);
                 let late = self.fault.choose(WOKEN_TIMERS_LATE);
                 self.woke_late.insert(*n, self.transitions + late);
             }
