@@ -12,7 +12,7 @@ use temper_ir::values::{OpaqueId, Value};
 use temper_kernel::claims::{ClaimFact, claims_in};
 use temper_kernel::commit::{CommitRecord, MessageEnded};
 use temper_kernel::outcome::ReadRequest;
-use temper_sim::{Failure, Options, Sim};
+use temper_sim::{Failure, FaultKind, Options, Sim};
 use temper_step::Planned;
 
 const RENAMED: &str = "renamed";
@@ -24,9 +24,13 @@ const STEPS: usize = 3_000;
 const READ_ROUNDS: usize = 8;
 
 pub fn run(seed: u64) -> Ending {
+    // The seed's faults, but for a full disk, as the timers' scenarios run. A message's wake-up is a due timer, and a
+    // due timer on a full disk spends no retry and runs again with no time passing, so a drive through it never ends.
+    let on = Options::default().faults.into_iter();
     let options = Options {
         steps: STEPS,
         idle_ms: 400 * PAST_ANY_LEASE_MS,
+        faults: on.filter(|kind| *kind != FaultKind::DiskFull).collect(),
         ..Options::default()
     };
     let mut checks = Checks::default();
