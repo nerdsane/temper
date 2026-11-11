@@ -1,18 +1,19 @@
 //! covers = ["S-COMMIT-04"]
 //! route = "dst"
 //!
-//! Creates and renames from many callers, over few values, under the seed's faults but for a full disk, each through
-//! its task, whose asks a node's death can cut off and whose caller may retry under the same key or be gone. On every
-//! view of every log: a slot has one claim at a time, one bound stays held, a commit that gives a value carries a
-//! claim its actor has not abandoned, a registry actor's rows and every actor's name hold no personal value. After the
-//! faults end, at most one record holds each value, every record's claim is in its holder's log, every release has its
-//! abandon and no record carrying it, and two creates of a new value still make one record (U-1, U-3, U-4).
+//! Creates and renames from many callers, over few values, under the seed's faults, each through its task, whose
+//! asks a node's death can cut off and whose caller may retry under the same key or be gone. On every view of every
+//! log: a slot has one claim at a time, one bound stays held, a commit that gives a value carries a claim its actor
+//! has not abandoned, a registry actor's rows and every actor's name hold no personal value. After the faults end,
+//! at most one record holds each value, every record's claim is in its holder's log, every release has its abandon
+//! and no record carrying it, and two creates of a new value still make one record (U-1, U-3, U-4). Those rules are
+//! judged on the logs after every look, whether or not every actor answered it.
 use super::accounts::{Accounts, Checks, Going, Run, ended, name, register, rename};
 use crate::Ending;
 use temper_kernel::claims::{ClaimedMove, TaskStep};
 use temper_kernel::commit::MoveReply;
 use temper_kernel::outcome::ReadRequest;
-use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, World};
+use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 
 const ACCOUNTS: [&str; 4] = ["acct0", "acct1", "acct2", "acct3"];
 const EMAILS: [&str; 3] = ["u0@f", "u1@f", "u2@f"];
@@ -138,12 +139,8 @@ impl Scenario for UnderFaults {
 }
 
 pub fn run(seed: u64) -> Ending {
-    // The seed's faults, but for a full disk, as the timers' scenarios run. A claim's wake-up is a due timer, and a
-    // due timer on a full disk spends no retry and runs again with no time passing, so a drive through it never ends.
-    let on = Options::default().faults.into_iter();
     let options = Options {
         steps: STEPS,
-        faults: on.filter(|kind| *kind != FaultKind::DiskFull).collect(),
         ..Options::default()
     };
     let mut under = UnderFaults {
@@ -176,8 +173,8 @@ fn read_of(run: &Run, id: &str) -> Result<Vec<u8>, Failure> {
 /// A read brings an actor back to its holder, past the fence, so the logs read after it are the real ones, and an
 /// actor no node has loaded has no log to read. A node may stop, and stays stopped through a mere passing of time, so
 /// each round asks from one node and the next from another, with what stopped replaced between them, until every actor
-/// and the registry have answered in one round.
-fn all_read(run: &mut Run, actors: &[String]) -> Result<bool, Failure> {
+/// and the registry have answered in one round or the rounds are spent.
+fn all_read(run: &mut Run, actors: &[String]) -> Result<(), Failure> {
     let mut asks = vec![(super::accounts::the_registry(), read_of(run, "nobody")?)];
     for actor in actors {
         asks.push((actor.clone(), read_of(run, actor)?));
@@ -189,20 +186,19 @@ fn all_read(run: &mut Run, actors: &[String]) -> Result<bool, Failure> {
             answered &= run.call(up[round % up.len()], actor, bytes)?.is_some();
         }
         if answered {
-            return Ok(true);
+            return Ok(());
         }
         run.sim.quiet(&mut run.checks)?;
     }
-    Ok(false)
+    Ok(())
 }
 
 fn after_the_faults(run: &mut Run) -> Result<(), Failure> {
     let (left, right) = ("left", "right");
     let mut actors: Vec<String> = ACCOUNTS.iter().map(|one| (*one).to_owned()).collect();
     actors.extend([left.to_owned(), right.to_owned()]);
-    if all_read(run, &actors)? {
-        run.logs_hold(&actors)?;
-    }
+    all_read(run, &actors)?;
+    run.logs_hold(&actors)?;
 
     let (task, step) = run.start(left, register(left, "left-key", "fresh@f"))?;
     let one = Going { from: 1, task, step };
@@ -216,8 +212,6 @@ fn after_the_faults(run: &mut Run) -> Result<(), Failure> {
     if commits > 1 {
         return run.stop(format!("two creates of one value both committed: {replies:?}"));
     }
-    if all_read(run, &actors)? {
-        run.logs_hold(&actors)?;
-    }
-    Ok(())
+    all_read(run, &actors)?;
+    run.logs_hold(&actors)
 }

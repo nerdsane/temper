@@ -8,8 +8,7 @@
 //! even on a clock as far ahead as one can stand.
 use super::real_log::log_from_before_asking;
 use super::tickets::{
-    IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, faults_here, fired_once, is_fire, moved, scripted, settle, stopped,
-    watch,
+    IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, fired_once, is_fire, moved, scripted, settle, stopped, watch,
 };
 use crate::Ending;
 use temper_ir::values::{Int, Time};
@@ -54,7 +53,6 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
 pub fn run(seed: u64) -> Ending {
     let options = Options {
         idle_ms: IDLE_MS,
-        faults: faults_here(),
         stay_dead: vec![LOST],
         ..Options::default()
     };

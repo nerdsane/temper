@@ -5,6 +5,7 @@ use super::running::Sample;
 mod counter;
 mod errands;
 mod fuses;
+mod messengers;
 mod pagers;
 mod parcels;
 mod registry;
@@ -30,6 +31,15 @@ pub const PARCELS: Sample = Sample {
 pub const ERRANDS: Sample = Sample {
     path: "errands.qnt",
     text: errands::TEXT,
+    modules: &[],
+    leaves_its_marked_part: true,
+    permits_every_move: false,
+};
+
+/// A runner and a courier, of two types, each reaching a desk only by a message: one id may name one of each.
+pub const MESSENGERS: Sample = Sample {
+    path: "messengers.qnt",
+    text: messengers::TEXT,
     modules: &[],
     leaves_its_marked_part: true,
     permits_every_move: false,

@@ -9,9 +9,6 @@
 //! commit and every later one name the actor's next due time without that timer, and the timers set beside
 //! the log are the ones the log holds armed. A fire its action refuses commits too, writes no record and
 //! consumes its arming the same. A node that takes the actor over fires what it inherits by the same rules.
-//!
-//! What happens to a fire the runtime gives up on, and that one arming fires once, are S-WORK-02's and
-//! S-WORK-03's to hold.
 use super::orders::{
     BUNDLE, CONTROL_POSITION, LogRule, LogView, PAST_ANY_LEASE_MS, STEPS_UNDER_FAULTS, Watching, Workload, app,
     body_of, ended, millis, move_of, request_of,
@@ -35,10 +32,8 @@ const ORDERS: [&str; 3] = ["f0", "f1", "f2"];
 const ACTIONS: [&str; 7] = ["Wait", "Open", "Hold", "Release", "Remind", "Quiet", "Touch"];
 /// How soon after the move that arms it each timer of these orders comes due.
 const DUE_IN_MS: i128 = 2_000;
-/// Long enough for every timer armed before it to come due and fire, and for a lease to be taken or lost.
-const FIRES_WITHIN_MS: u64 = 2 * PAST_ANY_LEASE_MS;
-/// How much time passes before looking again.
-const LOOK_EVERY_MS: u64 = 1_000;
+/// Long enough for every timer armed before it to come due and fire.
+const ALL_DUE_MS: u64 = 5_000;
 
 /// The orders' app, with its timers due soon enough to fire in a run.
 fn app_due_soon() -> App {
@@ -231,15 +226,7 @@ impl LogRule for FireInItsCommit {
         }
         let set: BTreeSet<&str> = view.timers.iter().map(String::as_str).collect();
         let armed: BTreeSet<&str> = live.keys().map(Name::as_str).collect();
-        // A timer whose run began and left no commit may have been given up, which S-WORK-03 journals.
-        let given_up = |timer: &&&str| {
-            let of_this = (view.actor.clone(), (**timer).to_owned());
-            let began = self.runs.get(&of_this).copied().unwrap_or(0);
-            let fired = fires.iter().find(|(name, _)| name.as_str() == **timer);
-            began > fired.map_or(0, |(_, count)| *count)
-        };
-        let unset = armed.difference(&set).find(|timer| !given_up(timer));
-        if !set.is_subset(&armed) || unset.is_some() {
+        if set != armed {
             return Err(format!(
                 "{} on node {}: its log holds {armed:?} armed, and the timers set beside it are {set:?}",
                 view.actor, view.node
@@ -294,7 +281,7 @@ fn commits(
     Ok(())
 }
 
-/// Time passes on these nodes until this many fires are in the log, every timer armed by now among them.
+/// Time passes on these nodes until every timer armed by now has fired, and by then this many have.
 fn all_due_fire(
     sim: &mut Sim<FiringOrders>,
     checks: &mut Checks,
@@ -302,11 +289,7 @@ fn all_due_fire(
     nodes: &[u64],
     wanted: usize,
 ) -> Result<(), Failure> {
-    let mut waited = 0;
-    while checks.rule.fires_read.len() < wanted && waited < FIRES_WITHIN_MS {
-        sim.pass(LOOK_EVERY_MS, nodes, checks)?;
-        waited += LOOK_EVERY_MS;
-    }
+    sim.pass(ALL_DUE_MS, nodes, checks)?;
     let read = checks.rule.fires_read.len();
     if read < wanted {
         return Err(stopped(
