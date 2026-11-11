@@ -3407,7 +3407,13 @@ impl MoveMachine {
         let asked = CommitRange::from_bytes(request)?;
         let now = Time(Int::of_count(txn.now()));
         let may_read = self.door.as_ref().is_some_and(|under| {
-            let read = PartRequest::for_part(&asked.principal, Cause::Request, now, AppPart::Commits, &under.authority);
+            let read = PartRequest::for_part(
+                &asked.principal,
+                Cause::Request,
+                now,
+                AppPart::Commits,
+                &under.authority,
+            );
             under.door.part_readable(&read) == PolicyAnswer::Permit
         });
         if !may_read {

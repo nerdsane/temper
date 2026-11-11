@@ -3049,7 +3049,11 @@ impl Api {
         };
         // Who may read a proposal is the control actor's to decide, by the policy of the version its pointer names.
         let control = format!("{actors}{CONTROL_ACTOR}");
-        Self::ask_control(&control, &ControlRequest::ProposalOf { proposal, principal }, At::Proposal)
+        Self::ask_control(
+            &control,
+            &ControlRequest::ProposalOf { proposal, principal },
+            At::Proposal,
+        )
     }
 
     fn heard_proposal(reply: Option<ControlReply>, head: Option<&HeadNamed>) -> Turn {

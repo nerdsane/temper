@@ -1124,8 +1124,7 @@ fn may_change_the_app(principal: &Principal) -> bool {
 /// door as it makes any actor's ([`ByDoors`]). On an actor with no files there is none ([`NoDoor`]).
 pub(crate) trait AsksTheDoor {
     fn part_readable(&self, app: &App, serving_in: &ScopeHandle<AppScope>, request: &PartRequest) -> PolicyAnswer;
-    fn change_permitted(&self, app: &App, serving_in: &ScopeHandle<AppScope>, request: &ChangeRequest)
-    -> PolicyAnswer;
+    fn change_permitted(&self, app: &App, serving_in: &ScopeHandle<AppScope>, request: &ChangeRequest) -> PolicyAnswer;
 }
 
 /// The doors a holder makes, one for the version it is asked of.
@@ -1136,12 +1135,7 @@ impl<D: MakesDoors> AsksTheDoor for ByDoors<'_, D> {
         self.0.door_of(app, serving_in).part_readable(request)
     }
 
-    fn change_permitted(
-        &self,
-        app: &App,
-        serving_in: &ScopeHandle<AppScope>,
-        request: &ChangeRequest,
-    ) -> PolicyAnswer {
+    fn change_permitted(&self, app: &App, serving_in: &ScopeHandle<AppScope>, request: &ChangeRequest) -> PolicyAnswer {
         self.0.door_of(app, serving_in).change_permitted(request)
     }
 }
@@ -1806,12 +1800,12 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
     fn read(&self, request: &ControlRequest, txn: &mut impl OnNode) -> Result<ControlReply, MachineError> {
         match request {
             ControlRequest::AdmissionOf { proposal } => Ok(self.admission_of(*proposal, txn)),
-            ControlRequest::ProposalOf { proposal, principal } => {
-                Ok(match self.may_change(AppChange::ReadProposals, principal, &self.decided_at(txn)) {
+            ControlRequest::ProposalOf { proposal, principal } => Ok(
+                match self.may_change(AppChange::ReadProposals, principal, &self.decided_at(txn)) {
                     Ok(()) => self.admission_of(*proposal, txn),
                     Err(reason) => ControlReply::Refused { reason },
-                })
-            }
+                },
+            ),
             ControlRequest::AnswerOf { deploy } => Ok(self.answer_of(*deploy, txn)),
             ControlRequest::Pointer => Ok(self.pointer(txn)),
             ControlRequest::Grants => Ok(ControlReply::Grants {
