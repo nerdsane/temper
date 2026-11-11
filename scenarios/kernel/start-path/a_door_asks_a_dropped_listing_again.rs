@@ -8,7 +8,7 @@
 //! leave the asking node alive. A door told a failure while no node went down is a door that gave up on one dropped
 //! ask. Any other fault of the bucket's requests is not drawn here, since a second one on the same listing would say
 //! nothing of the first: the seed's other faults go on around each ask.
-use super::starting::{Heard, Orders, Run, move_of, on_the_seam, read_of, scripted};
+use super::starting::{Heard, Orders, Run, an_order, move_of, orders_on_the_seam, read_of, scripted};
 use crate::Ending;
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_sim::{Event, Failure, FaultKind, Options};
@@ -38,7 +38,7 @@ fn asked_once_dropped(run: &mut Script, actor: &str, body: &[u8]) -> Result<Opti
 fn script(run: &mut Script) -> Result<(), Failure> {
     let mut answered = 0;
     for at in 0..UNHELD_ACTORS {
-        let read = format!("dropped-read-{at}");
+        let read = an_order(&format!("dropped-read-{at}"));
         if let Some(told) = asked_once_dropped(run, &read, &read_of(&read))? {
             if !matches!(told.read_outcome(), Some(ReadOutcome::Absent { .. })) {
                 return run.fail(format!(
@@ -49,7 +49,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
             answered += 1;
         }
         run.left_no_trace(&read, "a read whose door's first ask was dropped")?;
-        let moved = format!("dropped-move-{at}");
+        let moved = an_order(&format!("dropped-move-{at}"));
         let note = format!("note-{moved}");
         if let Some(told) = asked_once_dropped(run, &moved, &move_of("Note", &moved, &note))? {
             if !matches!(told.write_outcome(), Some(WriteOutcome::Refused { .. })) {
@@ -72,7 +72,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    let options = on_the_seam();
+    let options = orders_on_the_seam();
     let faults = options
         .faults
         .iter()

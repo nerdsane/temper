@@ -778,11 +778,13 @@ scenarios/kernel/start-path/ready_means_recovered.rs DOWN_MS [1_000,90_000] | ba
 scenarios/kernel/start-path/ready_means_recovered.rs WATCHED_MS 20*60_000 | base
 scenarios/kernel/start-path/ready_means_recovered.rs WORKLOAD 40 | base
 scenarios/kernel/start-path/starting.rs ATTEMPTS 6 | base
-scenarios/kernel/start-path/starting.rs CONTROL_POSITION 1 | base
+scenarios/kernel/start-path/starting.rs CONTROL_POSITION 0 | new: the control actor's first position, as serve starts every app it holds; it was 1 with no control log behind it (inventory E-W85)
 scenarios/kernel/start-path/starting.rs DOOR_ASKS 16 | base
 scenarios/kernel/start-path/starting.rs EXPIRY_MS 60_000 | base
 scenarios/kernel/start-path/starting.rs IDLE_MS 5_000 | base
 scenarios/kernel/start-path/starting.rs NODES [1,2,3] | base
+scenarios/kernel/start-path/starting.rs ORDERS_APP 31 | new: the id of the app the orders' actors are held under, by which a node names them (inventory E-W85); no bound, a name
+scenarios/kernel/start-path/starting.rs ORDERS_TENANT 3 | new: the id of that app's tenant (inventory E-W85); no bound, a name
 scenarios/kernel/start-path/starting.rs PAST_ANY_LEASE_MS 25_000 | base
 scenarios/kernel/start-path/the_door_answers_under_the_apps_own_bundle.rs HOLDS_APP 22 | base
 scenarios/kernel/start-path/the_door_answers_under_the_apps_own_bundle.rs OPENS_APP 21 | base

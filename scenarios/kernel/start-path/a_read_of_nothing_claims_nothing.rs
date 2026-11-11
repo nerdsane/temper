@@ -6,7 +6,7 @@
 //! activation or snapshot. A first move the step refuses on the blank record gets that refusal the same way. A listing
 //! that fails is a typed failure, never absent. A first move that goes through claims as ever, and an unloaded actor
 //! with files loads as ever. The door says the same with the seed's faults going on around it.
-use super::starting::{Heard, IDLE_MS, Orders, Run, move_of, on_the_seam, read_of, scripted};
+use super::starting::{Heard, IDLE_MS, Orders, Run, an_order, move_of, orders_on_the_seam, read_of, scripted};
 use crate::Ending;
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_sim::{Failure, Options, Request};
@@ -18,21 +18,21 @@ const ROUNDS: usize = 5;
 const STEPS_A_ROUND: usize = 300;
 
 fn script(run: &mut Script) -> Result<(), Failure> {
-    let read = "nothing-read";
+    let read = &an_order("nothing-read");
     let ended = run.through_the_door(read, &read_of(read))?;
     run.left_no_trace(read, "a read")?;
     if !matches!(ended.read_outcome(), Some(ReadOutcome::Absent { .. })) {
         return run.fail(format!("a read of nothing was told {:?}", ended.read_outcome()));
     }
 
-    let moved = "nothing-moved";
+    let moved = &an_order("nothing-moved");
     let ended = run.through_the_door(moved, &move_of("Note", moved, "note-nothing"))?;
     run.left_no_trace(moved, "a move that isn't a first move")?;
     if !matches!(ended.write_outcome(), Some(WriteOutcome::Refused { .. })) {
         return run.fail(format!("a move on nothing was told {:?}", ended.write_outcome()));
     }
 
-    let refused = "nothing-refused";
+    let refused = &an_order("nothing-refused");
     let ended = run.through_the_door(refused, &move_of("Picky", refused, "picky-nothing"))?;
     run.left_no_trace(refused, "a first move the step refuses")?;
     if !matches!(ended.write_outcome(), Some(WriteOutcome::Refused { .. })) {
@@ -41,7 +41,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
 
     // A listing that fails says nothing of what is there, so nothing is said to be absent.
     run.sim.fail_listings(true);
-    let unlisted = "nothing-unlisted";
+    let unlisted = &an_order("nothing-unlisted");
     let ended = run.through_the_door(unlisted, &read_of(unlisted))?;
     run.left_no_trace(unlisted, "a read whose listing failed")?;
     if !matches!(ended.read_outcome(), Some(ReadOutcome::Failed { .. })) {
@@ -61,7 +61,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     run.sim.fail_listings(false);
 
     // A first move that goes through makes an actor, and an actor with files loads for whoever asks.
-    let real = "real";
+    let real = &an_order("real");
     let ended = run.through_the_door(real, &move_of("Open", real, "open-real"))?;
     if !matches!(ended.write_outcome(), Some(WriteOutcome::Committed { .. })) {
         return run.fail(format!("a first move was told {:?}", ended.write_outcome()));
@@ -85,7 +85,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
             body: move_of("Note", real, &format!("work-{at}")),
         });
         run.sim.run(&mut run.heard)?;
-        let read = format!("nothing-read-{at}");
+        let read = an_order(&format!("nothing-read-{at}"));
         let ended = run.through_the_door(&read, &read_of(&read))?;
         run.left_no_trace(&read, "a read under faults")?;
         if !matches!(ended.read_outcome(), Some(ReadOutcome::Absent { .. })) {
@@ -97,7 +97,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     }
     run.sim.quiet(&mut run.heard)?;
     for at in 0..ROUNDS {
-        run.left_no_trace(&format!("nothing-read-{at}"), "a read under faults")?;
+        run.left_no_trace(&an_order(&format!("nothing-read-{at}")), "a read under faults")?;
     }
     Ok(())
 }
@@ -106,7 +106,7 @@ pub fn run(seed: u64) -> Ending {
     let options = Options {
         idle_ms: IDLE_MS,
         steps: STEPS_A_ROUND,
-        ..on_the_seam()
+        ..orders_on_the_seam()
     };
     scripted::<Orders>(seed, options, Heard::holding_ready_to_its_word(), script)
 }
