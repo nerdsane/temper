@@ -352,3 +352,23 @@ scenario=a_start_reads_through_its_door seed=1 commit=dbb9d50439c4ef24903ce92595
 Main changed `starting.rs` again (a caller's asking again at a door, and a proposal naming a hash), so the line above stops counting. At the commit below, the door branch merged with main and the round's wrong changes put back, `a_start_reads_through_its_door` fails again, through `ws-run`, on seed 1.
 
 scenario=a_start_reads_through_its_door seed=1 commit=9ee24d2d465a8f17c28216ffce897724b3aa8045 assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a torn bucket read, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding
+its thread, a slow store and network, an answer lost at the I/O boundary), at the gate's seeds 0-2 on `work/dstp-c-waits`
+a3b3738a5, these scenarios fail. They stay in the gate, red where they fail; no scenario, assertion or bound here changed for
+it. Each line says what it said and why, as far as that is known (routed in run/unit-notes/dst-pathologies.md):
+
+- `a_bad_row_fails_its_own_start` seeds 2: "reports Failed CorruptRecord". Cause: DST finding 167 (temperd: a torn read in a restore taken as a corrupt record; Arun).
+- `a_door_lists_its_own_actors_files_alone` seeds 0: "reports Failed CorruptRecord". Cause: DST finding 167 (temperd: a torn read in a restore taken as a corrupt record; Arun).
+- `a_first_ask_that_fails_is_asked_again` seeds 0,1,2,3,4: "the cluster's log stored something with every disk full: not". Cause: a floor or a window the faults in waits now keep from being met (D: more workload; C: the weight).
+- `a_start_reads_through_its_door` seeds 0: "reports Failed CorruptRecord". Cause: DST finding 167 (temperd: a torn read in a restore taken as a corrupt record; Arun).
+- `a_start_that_panics_stays_in_its_app` seeds 0,1: "reports Failed CorruptRecord". Cause: DST finding 167 (temperd: a torn read in a restore taken as a corrupt record; Arun).
+- `a_stored_bundle_that_reads_serves_beside_one_that_does_not` seeds 0,1: "app 61 stands as Starting, and should stand as Ready, with i". Cause: under faults in waits (F: reproduce and triage).
+- `a_stored_file_that_does_not_read_ends_its_start` seeds 1: "reports Failed CorruptRecord". Cause: DST finding 167 (temperd: a torn read in a restore taken as a corrupt record; Arun).
+- `boot_with_a_corrupt_record_and_a_malformed_bundle` seeds 0,1,2: "reports Failed CorruptRecord". Cause: DST finding 167 (temperd: a torn read in a restore taken as a corrupt record; Arun).
+- `first_start_records_the_platform_issuer_once` seeds 2: "reports Failed CorruptRecord". Cause: DST finding 167 (temperd: a torn read in a restore taken as a corrupt record; Arun).
+- `no_later_start_adds_a_move` seeds 1,2,3: "reports Failed CorruptRecord". Cause: DST finding 167 (temperd: a torn read in a restore taken as a corrupt record; Arun).
+- `ready_means_recovered` seeds 1,2: "reports Failed CorruptRecord". Cause: DST finding 167 (temperd: a torn read in a restore taken as a corrupt record; Arun).

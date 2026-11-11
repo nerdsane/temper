@@ -138,3 +138,14 @@ scenario=a_machine_no_one_handed_a_door_reads_nothing seed=1 commit=dbb9d50439c4
 Main's drawn faults now reach a door's listing (R-7), and a caller there can be told no connection, which says nothing ran. So `a_guard_at_a_nodes_door_says_nothing_to_a_stranger` asks again when told that, up to 16 times, as `starting.rs` does, and its line above stops counting. At the commit below, the door branch merged with main and the round's wrong changes put back (`redtree2`), it fails again, through `ws-run`, on seed 1. `an_ask_at_a_nodes_door_is_its_statements_to_answer` stays off main until it passes 200 seeds: asking again the same way, it ran out on 5 of 200 at d92a5ecc4, and it waits on the branch `work/door-ask-at` with its lines. The commit after this line is the merge with the code back byte for byte.
 
 scenario=a_guard_at_a_nodes_door_says_nothing_to_a_stranger seed=1 commit=9ee24d2d465a8f17c28216ffce897724b3aa8045 assertion=transition 80: at a node's door, a stranger heard Some(Guard { action: Name("NoteGated"), sentence: Sentence(the gate is shut), printed: "false" })
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a torn bucket read, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding
+its thread, a slow store and network, an answer lost at the I/O boundary), at the gate's seeds 0-2 on `work/dstp-c-waits`
+a3b3738a5, these scenarios fail. They stay in the gate, red where they fail; no scenario, assertion or bound here changed for
+it. Each line says what it said and why, as far as that is known (routed in run/unit-notes/dst-pathologies.md):
+
+- `a_commit_writes_what_the_door_let_through_there` seeds 0,1,2: "OrderTold on order-told came due, and no view of its log hol". Cause: a timer promise under faults in waits (F: reproduce and triage).
+- `a_fire_no_statement_permits_changes_nothing` seeds 0: "note-fired's reminder came due, and no view of its log holds". Cause: a timer promise under faults in waits (F: reproduce and triage).

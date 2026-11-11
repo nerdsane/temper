@@ -78,3 +78,13 @@ scenario=holder_serves_again_once_its_disk_has_room seed=1 commit=e681db7e2274a5
 scenario=full_disk_stays_full_through_a_restart seed=1 commit=77ab99d25e62e82162eb7648fafdc5cbb08e8adc assertion=no write ever met a full disk
 scenario=full_disk_stays_full_through_a_restart seed=107 commit=77ab99d25e62e82162eb7648fafdc5cbb08e8adc assertion=no write ever met a full disk
 scenario=full_disk_stays_full_through_a_restart seed=108 commit=77ab99d25e62e82162eb7648fafdc5cbb08e8adc assertion=no write ever met a full disk
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a torn bucket read, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding
+its thread, a slow store and network, an answer lost at the I/O boundary), at the gate's seeds 0-2 on `work/dstp-c-waits`
+a3b3738a5, these scenarios fail. They stay in the gate, red where they fail; no scenario, assertion or bound here changed for
+it. Each line says what it said and why, as far as that is known (routed in run/unit-notes/dst-pathologies.md):
+
+- `faults_stay_on_through_an_install_and_a_roll` seeds 0,1,2,53: "never landed during Recovery: [DiskReadsFail]". Cause: a floor or a window the faults in waits now keep from being met (D: more workload; C: the weight).

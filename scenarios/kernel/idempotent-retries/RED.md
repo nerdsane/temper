@@ -88,3 +88,14 @@ scenario=a_platform_key_with_another_body_is_a_conflict seed=1 commit=22db727b93
 scenario=a_platform_key_with_another_body_is_a_conflict seed=2 commit=22db727b93ce41434395cc7dedbbd0f9e6f917c8 assertion=Ann's z two under k-z, the key of her z one should have been 409 key_conflict, and got 200 {"app":"ede208a4adf2cf6fe88350b08f783444","position":3,"chain_head":"746616d539007ae008f476bdfc7d76fd680fae2cc0c55489cfef3d8f3c4b59a8"}
 scenario=a_platform_key_with_another_body_is_a_conflict seed=3 commit=22db727b93ce41434395cc7dedbbd0f9e6f917c8 assertion=Ann's z two under k-z, the key of her z one should have been 409 key_conflict, and got 200 {"app":"83586b9b85ea89ccd64dbdf74efaf703","position":3,"chain_head":"bdeec8c77b52b6ef405b56ea8c897658e8e37c1ca81d2b5fbf945a855b6cb413"}
 scenario=a_platform_key_from_another_caller_is_a_conflict seed=3 commit=22db727b93ce41434395cc7dedbbd0f9e6f917c8 assertion=node 1's copy of teaca29d548843eae4646f3be4859ff31-platform made 11 apps, and its keys allow at most 5
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a torn bucket read, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding
+its thread, a slow store and network, an answer lost at the I/O boundary), at the gate's seeds 0-2 on `work/dstp-c-waits`
+a3b3738a5, these scenarios fail. They stay in the gate, red where they fail; no scenario, assertion or bound here changed for
+it. Each line says what it said and why, as far as that is known (routed in run/unit-notes/dst-pathologies.md):
+
+- `a_caller_cannot_take_a_kernel_key` seeds 0: "a fire never showed in the log of reached: Ok(LogView { node". Cause: a timer promise under faults in waits (F: reproduce and triage).
+- `follow_ons_keep_keys_of_their_own` seeds 0: "the end of a chain of fires never showed in the log of ticki". Cause: a timer promise under faults in waits (F: reproduce and triage).

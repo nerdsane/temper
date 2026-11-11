@@ -112,3 +112,16 @@ scenario=platform_names_stay_out_of_tenant_reach seed=0 commit=321957fea3caed5c4
 The gate's `60-dst` at a24e6008 failed `a_follow_on_acts_as_its_cause_stored` on seed 18, and it failed so on main from 81a1efcd, the push that brought B-10's pace (e2f2b16b), with d97cb46a before it passing. The note's overdue nudge started eight times in one millisecond, each attempt rolling back on a full disk. The ninth was turned away by its pace, and the message that went next was refused by the vendored turns audit, which predated the pace (DST-FINDINGS 72). The audit change came in d0103fb8, with this scenario's file unchanged. Seed 18 failed so at the commit below, which is an ancestor of it, through `ws-run`, and is named here so that every run of many seeds tries it.
 
 scenario=a_follow_on_acts_as_its_cause_stored seed=18 commit=56a3ae8f6216a4ab36d4d1681765e6cda2c7e6e1 assertion=transition 4036: two messages ran in a row on t00000000000000000000000000000001-a00000000000000000000000000000001-nudged-note while a timer was due
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a torn bucket read, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding
+its thread, a slow store and network, an answer lost at the I/O boundary), at the gate's seeds 0-2 on `work/dstp-c-waits`
+a3b3738a5, these scenarios fail. They stay in the gate, red where they fail; no scenario, assertion or bound here changed for
+it. Each line says what it said and why, as far as that is known (routed in run/unit-notes/dst-pathologies.md):
+
+- `a_credential_is_read_one_way` seeds 0: "another program should have verified, and got Unavailable". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_follow_on_acts_as_its_cause_stored` seeds 18: "nudged-note answered and no node holds it". Cause: under faults in waits (F: reproduce and triage).
+- `kinds_come_from_the_binding_alone` seeds 0: "a listed type should have verified, and got Unavailable". Cause: one ask under faults, none again under its key (B: the one client).
+- `marks_say_what_a_binding_yields` seeds 0: "ann, after a rotation should have verified, and got Unavaila". Cause: one ask under faults, none again under its key (B: the one client).
