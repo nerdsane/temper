@@ -1407,13 +1407,13 @@ impl<A: SimActor> NodeFacts for OnThisNode<'_, A> {
     }
 }
 
-/// How long a real node's `Node::ask` has the core go on with an ask, its goes again included: the runtime's own
-/// `temperd_runtime::node::ASK_WITHIN_MS`, public by v2's patch (decision 188), so a run holds its nodes' asks to the
+/// How long a real node's `Node::ask` has the core go on with an ask, its goes again included: the budget it sends with,
+/// `temperd_messaging::retry::ASK_WITHIN_MS`, public by v2's patch (decision 188), so a run holds its nodes' asks to the
 /// node's number and keeps no copy of it (DST-FINDINGS 151). A constant of temper-sim's that is that one, not a
 /// re-export, so what a scenario names is temper-sim's, as the determinism linter lets a scenario reach.
-pub const ASK_WITHIN_MS: u64 = temperd_runtime::node::ASK_WITHIN_MS;
-/// How long past that an ask's caller waits to hear so: the runtime's own `HEAR_ITS_END_MS`, as above.
-pub const ASK_HEAR_ITS_END_MS: u64 = temperd_runtime::node::HEAR_ITS_END_MS;
+pub const ASK_WITHIN_MS: u64 = temperd_messaging::retry::ASK_WITHIN_MS;
+/// How long past that an ask's caller waits to hear so: `temperd_messaging::retry::HEAR_ITS_END_MS`, as above.
+pub const ASK_HEAR_ITS_END_MS: u64 = temperd_messaging::retry::HEAR_ITS_END_MS;
 /// How long an ask a node makes, its own or a request's at its door, waits for its end before its asker hears that a
 /// handler may have run, as a real node's `Node::ask` waits on its channel, and every node of a run (S-WORK-07).
 pub const ASK_HEARD_WITHIN_MS: u64 = ASK_WITHIN_MS.saturating_add(ASK_HEAR_ITS_END_MS);
