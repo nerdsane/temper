@@ -299,3 +299,21 @@ scenario=a_fire_commits_its_writes_and_follow_ons seed=1 commit=9617eaacaddbf001
 scenario=a_fire_commits_its_writes_and_follow_ons seed=2 commit=9617eaacaddbf001136594a7bcbdb04d5df1efd2 assertion=transition 113: fired on node 1, Expired at position 2: its action leaves [ArmTimer { timer: Name("reminder"), at: Time(Time(Int { negative: false, magnitude: [29, 76] })), input: {} }, CancelTimer { timer: Name("deadline") }, Message { action: Name("Told"), to: Id { record: Name("Shipment"), id: OpaqueId(s1, 2) }, input: {}, paths: OutcomePaths { applied: None, failed: None, unknown: None, refused: None } }, Intent { action: Name("Settled"), on: None, input: {} }], and its commit holds []
 
 History row 37 did not land with this batch: answers_hold_under_heavy_load stays at main's text (28,000 steps, 128 asks again), and the three red lines above for it at 9617eaaca do not count. Its rule-11 review held the restored values as narrowing the faulted run; the row waits for Sesh in run/held-for-sesh.md.
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `a_fire_commits_its_writes_and_follow_ons` seeds 0,1,2: "1 timers were due by now, and the logs hold 0 fires". Cause: a timer promise under faults in waits (F: reproduce and triage).
+- `a_fire_is_checked_at_the_position_it_fills` seeds 0,1: "1 timers were due by now, and the logs hold 0 fires". Cause: a timer promise under faults in waits (F: reproduce and triage).
+- `a_fire_is_one_append_of_the_whole_move` seeds 0: "2 timers were due by now, and the log holds 0 fires". Cause: a timer promise under faults in waits (F: reproduce and triage).
+- `a_fire_takes_what_its_arming_stored` seeds 0: "node 1 has no log of takes to read". Cause: under faults in waits (F: reproduce and triage).
+- `a_fire_that_arms_itself_keeps_firing` seeds 0,1,2: "node 1 has no log of keeps to read". Cause: under faults in waits (F: reproduce and triage).
+- `a_kernel_commit_holds_its_time_due_and_bundle` seeds 0,2: "ledgered was asked from node 1 and said NeverRan(NoConnectio". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 2).
+- `a_rule_refuses_what_would_break_it` seeds 0: "node 1 has no log of ruled to read". Cause: under faults in waits (F: reproduce and triage).
+- `commit_time_never_goes_back` seeds 0: "clocked was asked from node 1 and said NeverRan(NoConnection". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).
