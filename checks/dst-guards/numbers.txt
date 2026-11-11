@@ -30,8 +30,6 @@ crates/temper-sim/src/conformance/mod.rs POWER_LOSS_ODDS 60 | base
 crates/temper-sim/src/conformance/mod.rs TEAR_BUCKET_READ_ODDS 120 | base
 crates/temper-sim/src/conformance/mod.rs TEAR_DISK_READ_ODDS 40 | base
 crates/temper-sim/src/doorway.rs LARGEST_PIECE 512 | base
-crates/temper-sim/src/lib.rs ASK_HEAR_ITS_END_MS 5_000 | base
-crates/temper-sim/src/lib.rs ASK_WITHIN_MS 60_000 | base
 crates/temper-sim/src/lib.rs CALLS_OUT 6 | base
 crates/temper-sim/src/lib.rs CLAIM_STEPS 40 | base
 crates/temper-sim/src/lib.rs CREEPS 4 | base
