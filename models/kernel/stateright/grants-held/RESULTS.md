@@ -104,3 +104,22 @@ The ties (`models/grants-tie` walks `../grants`, not this model); `races` at any
 And a reading for Sesh: `each_change_of_owners_was_a_current_owners` counts only a person's own move, while G-3 to G-5 count an agent acting for an owner (decision 134). Whether changing the owners is reserved for a person decides which is right.
 
 F3 and F4 against the code (read, not run): on `main` neither has a path, since no move answers a pending decision and nothing calls an approver (`crates/temper-kernel/src/control.rs:12-13`), and a pending decision asks only a move or a read. On the approvals unit's branch `work/approvals-build`, `route_of` sends the approver no ownership or approver ask (`approvals.rs:1310-1329`), and only a current owner answers (`approvals.rs:1541`), so the model's role-holder answer is wider than that code.
+
+## Plant round 3's findings, closed (models-round4, 10 November)
+
+F1 and F2 are in the model now (README, "From the third plant round"): F1's ghost and `each_approver_answer_answers_the_ask_it_was_sent`, F2's `a_node_holding_its_lease_can_catch_up`. F3 and F4, and round 4's `an_owner_may_always_answer_a_pending_ask`, are held for Sesh on `work/models-round4-grants-held` (the rule-11 review, `run/reviews/work-models-round4-5096a6bba.md`, found F3's and F4's guards narrow what the model reads). Runs on workspace-temper-v2-10 through `run/ws-run` (a run slot), at `work/models-round4` 192b83ac2:
+
+| Size | States | Properties | Witnesses not reached |
+|---|---:|---|---|
+| `default` | 31,637 | 22 hold | the four node witnesses, as before |
+| `two-versions` | 43,445 | 22 hold | the same four |
+| `lost-tail` | 200 | 22 hold | the same seven as before |
+| `adoption` | 1,622 | 22 hold | the same seven |
+| `lease` | 15,944 | 22 hold | the five door witnesses, as before |
+| `long` | 847,704 | 22 hold | the four node witnesses |
+| `default --set TAILS_LOST=1` | 63,274 | 22 hold | the four node witnesses |
+| `two-versions --set TAILS_LOST=1` | 86,890 | 22 hold | the four node witnesses |
+
+The counts are those before: F1's ghost adds no state. `races`: 20 races, each as required.
+
+Plant round 3's thirteen plants, rerun by its own harness: each caught where it was, and its two misses now caught: `approver-called-about-an-ask-on-its-way` by `each_approver_answer_answers_the_ask_it_was_sent` (7) at both TAILS_LOST=1 sizes, and `a-read-serves-the-nodes-own-copy` by `a_node_holding_its_lease_can_catch_up` (2) at `lost-tail`, `adoption` and `lease`. `the-barrier-asks-only-the-first-node` still holds at `lost-tail`, which has one node. This model's own 25 plants (`plants.py`, `a-lost-change-stays-in-the-doors-view` re-anchored past F1's ghost): each as the table above records, `the-approver-is-never-called` still not caught, rightly. Round 3's two readings that fail with no plant, F3 and F4, still fail here: the model allows both until Sesh decides the held change.
