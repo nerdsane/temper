@@ -29,4 +29,5 @@ temperd-dst = { path = "../../vendor/temperd/crates/dst" }
 temperd-execution = { path = "../../vendor/temperd/crates/execution" }
 temperd-messaging = { path = "../../vendor/temperd/crates/messaging" }
 temperd-ownership = { path = "../../vendor/temperd/crates/ownership" }
+temperd-runtime = { path = "../../vendor/temperd/crates/runtime" }
 temperd-storage = { path = "../../vendor/temperd/crates/storage" }

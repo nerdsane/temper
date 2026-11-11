@@ -1407,12 +1407,13 @@ impl<A: SimActor> NodeFacts for OnThisNode<'_, A> {
     }
 }
 
-/// How long a real node's `Node::ask` has the core go on with an ask, its goes again included: `temperd_runtime::node`'s
-/// `ASK_WITHIN_MS`, which that module keeps to itself. temperd is not v2's to change (decision 169), so a run holds its
-/// nodes' asks to these numbers as that module states them, and DST-FINDINGS 151 says where they come from.
-pub const ASK_WITHIN_MS: u64 = 60_000;
-/// How long past that an ask's caller waits to hear so: that module's `HEAR_ITS_END_MS`.
-pub const ASK_HEAR_ITS_END_MS: u64 = 5_000;
+/// How long a real node's `Node::ask` has the core go on with an ask, its goes again included: the runtime's own
+/// `temperd_runtime::node::ASK_WITHIN_MS`, public by v2's patch (decision 188), so a run holds its nodes' asks to the
+/// node's number and keeps no copy of it (DST-FINDINGS 151). A constant of temper-sim's that is that one, not a
+/// re-export, so what a scenario names is temper-sim's, as the determinism linter lets a scenario reach.
+pub const ASK_WITHIN_MS: u64 = temperd_runtime::node::ASK_WITHIN_MS;
+/// How long past that an ask's caller waits to hear so: the runtime's own `HEAR_ITS_END_MS`, as above.
+pub const ASK_HEAR_ITS_END_MS: u64 = temperd_runtime::node::HEAR_ITS_END_MS;
 /// How long an ask a node makes, its own or a request's at its door, waits for its end before its asker hears that a
 /// handler may have run, as a real node's `Node::ask` waits on its channel, and every node of a run (S-WORK-07).
 pub const ASK_HEARD_WITHIN_MS: u64 = ASK_WITHIN_MS.saturating_add(ASK_HEAR_ITS_END_MS);
@@ -3074,6 +3075,12 @@ impl<M: MakesMachine> Sim<M> {
     #[must_use]
     pub fn bucket_prefix(actor: &str) -> String {
         format!("{}/", temperd_ownership::actor_prefix(&runtime_name(actor)))
+    }
+    /// The name the runtime holds this actor under, as a step that names an actor whole takes it (`Step::Load`), for a
+    /// named schedule that loads an actor with no one asking, as a host does on a wake.
+    #[must_use]
+    pub fn runtime_actor(actor: &str) -> String {
+        runtime_name(actor)
     }
     /// The world as it stands.
     #[must_use]
