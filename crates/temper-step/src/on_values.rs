@@ -38,6 +38,9 @@ pub struct MoveFacts<'a> {
     pub now: &'a Time,
     pub principal: &'a Principal,
     pub cause: Cause,
+    /// The record whose message this move takes, as an id of its type, if a message caused it (decision 191 (j)): the
+    /// kernel fills it from the message it delivered.
+    pub sender: Option<&'a Value>,
 }
 
 /// The step over values, for one move.
@@ -1618,6 +1621,10 @@ impl ValueSide for OnValues<'_> {
 
     fn acting_for(&mut self) -> Step<Value> {
         person_in(self.facts.principal)
+    }
+
+    fn sender(&mut self) -> Step<Value> {
+        self.facts.sender.cloned().ok_or(StepError::NoSender)
     }
 
     fn caused_by(&mut self, cause: Cause) -> Step<Value> {

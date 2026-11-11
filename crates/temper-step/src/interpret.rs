@@ -95,6 +95,18 @@ pub closed spec fn reading_own<'a, T>(frame: Frame<'a, T>, this: &'a T, id: &'a 
         bound: frame.bound,
     }
 }
+
+/// This frame, reading this id as its own and no record: a first move's, whose record isn't there yet.
+pub closed spec fn reading_own_id<'a, T>(frame: Frame<'a, T>, id: &'a T) -> Frame<'a, T> {
+    Frame {
+        app: frame.app,
+        tables: frame.tables,
+        next_tables: frame.next_tables,
+        this: frame.this,
+        this_id: Some(id),
+        bound: frame.bound,
+    }
+}
 @*/
 
 impl<'a, T> Frame<'a, T> {
@@ -165,6 +177,23 @@ impl<'a, T> Frame<'a, T> {
     @*/ {
         Self {
             this: Some(this),
+            this_id: Some(id),
+            ..self
+        }
+    }
+
+    /// A first move's frame: no record yet for `Expr::This` to read, and the id the move makes it under, which is what
+    /// its make's id reads as its own id (S-IR-02, decision 164 (s)).
+    pub fn reading_own_id(self, id: &'a T) -> Self /*@ named it_reads @*/
+    /*@
+        ensures
+            it_reads.reads_app() == self.reads_app(),
+            it_reads.reads_tables() == self.reads_tables(),
+            it_reads.reads_next() == self.reads_next(),
+            it_reads.binds_nothing() == self.binds_nothing(),
+            it_reads == reading_own_id(self, id),
+    @*/ {
+        Self {
             this_id: Some(id),
             ..self
         }
@@ -495,6 +524,13 @@ pub closed spec fn means<S: ValueSide>(
                 Some(this) => Some(*this),
                 None => None,
             },
+            // The move's own record's id, as the frame holds it: what a make's id may read.
+            Expr::OwnId => match frame.this_id {
+                Some(id) => Some(*id),
+                None => None,
+            },
+            // The record whose message this move takes, as the kernel hands it (decision 191 (j)).
+            Expr::Sender => answers(Asked::Sender),
             Expr::Table(record) => table_in(*frame.tables, record),
             Expr::NextTable(record) => match frame.next_tables {
                 Some(tables) => table_in(*tables, record),
@@ -711,6 +747,8 @@ fn record_of_table(table: &Expr) -> Option<&Name> /*@ named found @*/
     match table {
         Expr::Table(record) | Expr::NextTable(record) => Some(record),
         Expr::This
+        | Expr::OwnId
+        | Expr::Sender
         | Expr::Literal(_)
         | Expr::Bound(_)
         | Expr::Input(_)
@@ -760,6 +798,8 @@ fn record_of_keys(keys: &Expr) -> Option<&Name> /*@ named found @*/
             _,
         )
         | Expr::This
+        | Expr::OwnId
+        | Expr::Sender
         | Expr::Literal(_)
         | Expr::Bound(_)
         | Expr::Input(_)
@@ -820,6 +860,13 @@ pub fn evaluate<S: ValueSide>(
             Some(this) => Ok(copy_of::<S>(this)),
             None => Err(StepError::NoRecordHere),
         },
+        // The move's own record's id, as the frame holds it: what a make's id may read.
+        Expr::OwnId => match frame.this_id {
+            Some(id) => Ok(copy_of::<S>(id)),
+            None => Err(StepError::NoRecordHere),
+        },
+        // The record whose message this move takes, as the kernel hands it (decision 191 (j)).
+        Expr::Sender => side.sender(),
         Expr::Table(record) => match table_of(frame.tables, record) {
             Ok(table) => Ok(copy_of::<S>(table)),
             Err(why) => Err(why),
@@ -861,6 +908,8 @@ pub fn evaluate<S: ValueSide>(
                 },
                 Expr::Literal(_)
                 | Expr::Bound(_)
+                | Expr::OwnId
+                | Expr::Sender
                 | Expr::Table(_)
                 | Expr::NextTable(_)
                 | Expr::Input(_)
@@ -2401,7 +2450,7 @@ pub closed spec fn follows_as<S: ValueSide>(
 spec fn frame_of_move<'a, T>(app: App, before: Tables<T>, this: Option<T>, id: T) -> Frame<'a, T> {
     match this {
         Some(this) => reading_own(frame_over(&app, &before), &this, &id),
-        None => frame_over(&app, &before),
+        None => reading_own_id(frame_over(&app, &before), &id),
     }
 }
 
@@ -2863,7 +2912,7 @@ pub fn transition<S: ValueSide>(
     /*@ let ghost own = this; @*/
     let frame = match &this {
         Some(this) => Frame::over(app, before).reading_this(this, &id),
-        None => Frame::over(app, before),
+        None => Frame::over(app, before).reading_own_id(&id),
     };
     /*@
     proof {
@@ -3510,6 +3559,8 @@ pub fn tables_counted(side: &Expr) -> Vec<&Name> {
             Expr::Literal(_)
             | Expr::Bound(_)
             | Expr::This
+            | Expr::OwnId
+            | Expr::Sender
             | Expr::Table(_)
             | Expr::NextTable(_)
             | Expr::Input(_)
@@ -3545,6 +3596,8 @@ fn literal_int(expr: &Expr) -> Option<&Int> {
         Expr::Literal(_)
         | Expr::Bound(_)
         | Expr::This
+        | Expr::OwnId
+        | Expr::Sender
         | Expr::Table(_)
         | Expr::NextTable(_)
         | Expr::Input(_)
