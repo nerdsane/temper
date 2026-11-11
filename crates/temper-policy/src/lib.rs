@@ -124,8 +124,8 @@ impl Compiled {
             }
             let unbuilt = |_| Undecided::StatementUnbuilt { name: name.clone() };
             let (policy, weight) = policy_of(&types, app, &name, statement).map_err(unbuilt)?;
+            weights.push(weight);
             if named.insert(name.clone()) {
-                weights.push(weight);
                 set.add_static(policy)
                     .map_err(|_| Undecided::StatementUnbuilt { name: name.clone() })?;
             }
@@ -344,26 +344,11 @@ impl CedarDoor {
     }
 
     fn decide_move(&self, request: &PolicyRequest) -> Result<bool, Undecided> {
-        // A timer's fire was decided when the move that armed it was.
-        if request.cause == Cause::TimerFire {
-            return Ok(true);
-        }
-        // The platform runs every app, so its own moves need no statement.
-        if request.principal.kind == CallerKind::Platform {
-            return Ok(true);
-        }
         Ok(self.reach_move(request)?.allowed)
     }
 
     fn reach_move(&self, request: &PolicyRequest) -> Result<Reached, Undecided> {
         let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
-        // An app that says nothing of its moves has put no limit on them.
-        if compiled.weights.is_empty() {
-            return Ok(Reached {
-                allowed: true,
-                forbids: Vec::new(),
-            });
-        }
         let asked = Asked {
             principal: &request.principal,
             acting_for: &request.acting_for,
@@ -603,20 +588,10 @@ impl PolicyDoor for CedarDoor {
 #[derive(Debug, Default)]
 pub struct CedarDoors;
 
-/// The policy set of each tenant this process serves, compiled from the first of its apps a door was made for, so a node
-/// doesn't read the same statements again for every actor it starts.
-static TENANT_POLICY: std::sync::Mutex<BTreeMap<String, temper_ir::kinds::policy::Policy>> =
-    std::sync::Mutex::new(BTreeMap::new());
-
 impl MakesDoors for CedarDoors {
     type Door = CedarDoor;
     fn door_of(&self, app: &App, serving_in: &ScopeHandle<AppScope>) -> CedarDoor {
-        let tenant = serving_in.tenant().tenant_key_prefix();
-        let held = TENANT_POLICY.lock().ok().map(|mut held| {
-            let policy = held.entry(tenant).or_insert_with(|| app.policy.clone()).clone();
-            App { policy, ..app.clone() }
-        });
-        CedarDoor::serving(held.as_ref().unwrap_or(app), POLICY_WORK.value(), serving_in)
+        CedarDoor::serving(app, POLICY_WORK.value(), serving_in)
     }
 }
 

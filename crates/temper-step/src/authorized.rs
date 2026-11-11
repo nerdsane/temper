@@ -171,7 +171,7 @@ pub fn through_the_door<Side: PolicySide>(
             fields: &fields,
             position,
         })?;
-        if value.record() != record || value.id() != id {
+        if value.record() != record || value.id() != id || value.position() != position {
             return Err(NotAuthorized::Undecided {
                 why: String::from("the door answered for another write"),
             });

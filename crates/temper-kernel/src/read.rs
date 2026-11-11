@@ -105,22 +105,17 @@ impl AuthorizedRead {
         at: ReadAt<'_>,
         under: Option<&UnderPolicy>,
     ) -> Minted {
+        let Some(under) = under else {
+            return Minted::Undecided {
+                why: String::from("no host has handed this machine a policy door"),
+            };
+        };
         let StoredRecord {
             record,
             id,
             position,
             fields,
         } = stored;
-        // A machine no host has handed a door has no statements to withhold anything with.
-        let Some(under) = under else {
-            return Minted::Read(Self {
-                caller: caller.clone(),
-                record,
-                id,
-                position,
-                fields,
-            });
-        };
         let resource = RequestResource {
             record: record.clone(),
             id: id.clone(),

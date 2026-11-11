@@ -2213,12 +2213,15 @@ impl MoveMachine {
         &mut self,
         serving: Serving,
         table: Option<TransitionTable>,
-        (_doors, _running): (&impl MakesDoors, &RunningScope),
+        (doors, running): (&impl MakesDoors, &RunningScope),
     ) {
         if let Some(table) = table {
             self.table = table;
             // What its host would load at its start is what it was started with, and the node has read past that.
             self.bundle_of = None;
+            if let (Some(under), RunningScope::Actor(actor)) = (&mut self.door, running) {
+                under.door = Box::new(doors.door_of(self.table.app(), &actor.app()));
+            }
         }
         self.serving = serving;
     }
@@ -2356,8 +2359,7 @@ impl MoveMachine {
                 .iter()
                 .map(|(key, value)| (String::from(key.as_str()), value.clone()))
                 .collect(),
-            // A timer fires on its own, with no caller behind it, so its move is the platform's.
-            principal: platform_principal().unwrap_or_else(|_| armed_by.principal.clone()),
+            principal: armed_by.principal.clone(),
             key: fire_key(armed_at, timer),
             trace_context: armed_by.trace_context.clone(),
             platform_positions: Vec::new(),
@@ -3789,11 +3791,11 @@ impl ActorMachine for MoveMachine {
     /// A machine made with its door keeps it. The door is over the bundle this actor's app serves, so what can't be
     /// loaded has no door to make, and `recovered` says why.
     fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
+        if self.load_bundle(Some(running)).is_err() {
+            return;
+        }
         if let (None, RunningScope::Actor(actor)) = (&self.door, running) {
             self.door = Some(UnderPolicy::of_the_host(doors, self.table.app(), &actor.app()));
-        }
-        if self.load_bundle(Some(running)).is_err() {
-            self.door = None;
         }
     }
 
