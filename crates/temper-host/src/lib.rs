@@ -33,6 +33,7 @@ pub mod node_task;
 pub mod pointers;
 pub mod program;
 pub mod start;
+pub mod status;
 
 /// What the kernel hears of what the runtime says a failure of a store came to.
 pub const fn store_said(kind: Option<FailureKind>) -> StoreSaid {

@@ -2013,6 +2013,11 @@ impl<'p, 'a> Reading<'p, 'a> {
             "Make" | "MakeIfMissing" => {
                 let record = self.literal_name(module, payload, "record")?;
                 let id = self.reading_own_id(|reading| value_of_field(reading, "id"))?;
+                // A make's id is typed: the maker's own id, as it is, and no other id, text or value (decision 191 (p)).
+                if !matches!(id.expr, Ir::OwnId) {
+                    let span = self.literal_field(module, payload, "id")?.span;
+                    return self.lowering.refuse(module, span, Reason::MadeIdNotOwnOrMinted);
+                }
                 let (action, input, _) =
                     self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
                 let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
