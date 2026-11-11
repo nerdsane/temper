@@ -14,6 +14,7 @@ use super::script::{
     the_platform, user,
 };
 use crate::Ending;
+use crate::client::{self, Ask, Asks, To, Way};
 use std::collections::BTreeMap;
 use temper_kernel::commit::{CommitKey, CommitRecord};
 use temper_kernel::log::LOG_PREFIX;
@@ -32,7 +33,6 @@ const FIRST_KEY_UNDER_FAULTS: u64 = 1_000_000;
 /// What a run hears and what it holds on every view of every log.
 #[derive(Debug, Default)]
 struct OneRowEach {
-    told: BTreeMap<Vec<u8>, Vec<u8>>,
     watch: Watch,
     unread: std::collections::BTreeSet<(u64, String)>,
     asks_left: u64,
@@ -75,9 +75,6 @@ impl Scenario for OneRowEach {
     }
     fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
         match event {
-            Event::Answered { body, reply, .. } => {
-                self.told.insert(body.clone(), reply.clone());
-            }
             Event::Finished { node, actor, .. } | Event::Restored { node, actor, .. } => {
                 self.unread.insert((*node, actor.clone()));
             }
@@ -120,18 +117,23 @@ impl Run {
         })
     }
 
+    /// One delivery, first from this node if it takes work, as the scenarios' one client asks (decision 164 (h)): the
+    /// seed's schedule and its faults go on while it waits, and a write told it may have run, or told nothing, is asked
+    /// again only with the same body, so under the same key, which settles what is still unknown (S-COMMIT-03).
     fn deliver(&mut self, from: u64, log: &str, request: &PlatformRequest) -> Result<PlatformReply, Failure> {
         let body = match request.to_bytes() {
             Ok(body) => body,
             Err(why) => return self.fail(format!("a request has no form: {why:?}")),
         };
-        self.heard.told.remove(&body);
-        self.sim.send(from, log, &body, &mut self.heard)?;
-        self.sim.drive(&mut self.heard, |_| true, |_| false)?;
-        if !self.heard.told.contains_key(&body) {
-            self.sim.pass(LEASE_PASSED_MS, &NODES, &mut self.heard)?;
-        }
-        let Some(reply) = self.heard.told.remove(&body) else {
+        let ask = Ask {
+            way: Way::Shell,
+            is: Asks::of(&body),
+            actor: log,
+            body: &body,
+        };
+        let Some(Event::Answered { reply, .. }) =
+            client::ask_to(&mut self.sim, &mut self.heard, To::Prefer(from), ask)?.ended
+        else {
             return self.fail(format!("{} on {log} was never answered", request.action.word()));
         };
         match PlatformReply::from_bytes(&reply) {
