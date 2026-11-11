@@ -332,7 +332,7 @@ scenario=a_body_past_its_cap_is_heard_refused seed=3 commit=8c13c1d58c09021d72f9
 
 With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
 outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
-store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` a6733a763, these
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` b86836918, these
 scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
 here changed for it. Each line says what it said and why, as far as that is known (routed in
 run/unit-notes/dst-pathologies.md):
@@ -340,7 +340,7 @@ run/unit-notes/dst-pathologies.md):
 - `a_binding_lists_its_agents_kinds` seeds 0,3: "a person's first move should have gone through, and got 503". Cause: one ask under faults, none again under its key (B: the one client).
 - `a_caller_past_the_cap_is_told_the_node_is_busy` seeds 0: "the same read once the silent connections were let go should". Cause: one ask under faults, none again under its key (B: the one client).
 - `a_child_is_reached_after_a_live_deploy` seeds 0: "a line under o1 should have gone through, and got 503 {"code". Cause: one ask under faults, none again under its key (B: the one client).
-- `a_child_is_reached_by_its_id` seeds 0,1: "a line under o1 should have gone through, and got 503 {"code". Cause: one ask under faults, none again under its key (B: the one client) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 1).
+- `a_child_is_reached_by_its_id` seeds 0: "a line under o1 should have gone through, and got 503 {"code". Cause: one ask under faults, none again under its key (B: the one client).
 - `a_conflict_names_the_child_that_holds_a_value` seeds 0: "a line under o1 should have gone through, and got 503 {"code". Cause: one ask under faults, none again under its key (B: the one client).
 - `a_create_with_no_id_gets_one_by_its_key` seeds 0: "another key should have gone through, and got 503 {"code":"u". Cause: one ask under faults, none again under its key (B: the one client).
 - `a_kind_comes_from_its_credential_alone` seeds 0: "a program of no kind, with X-Agent-Kind: reviewer should hav". Cause: one ask under faults, none again under its key (B: the one client).
@@ -349,8 +349,9 @@ run/unit-notes/dst-pathologies.md):
 - `a_move_reads_what_its_app_declares` seeds 0,2,3: "count given as "None" should have gone through, and got 503". Cause: one ask under faults, none again under its key (B: the one client).
 - `a_path_names_its_actions_record` seeds 0: "a move at /apps/6f975a03c365100fee98037f396bc42/tdata/Tag('o". Cause: one ask under faults, none again under its key (B: the one client).
 - `a_read_gives_what_a_move_takes` seeds 0: "a read of the copy should have gone through, and got 503 {"c". Cause: one ask under faults, none again under its key (B: the one client).
-- `a_repeat_is_read_as_it_was_sent` seeds 0: "another action under one key should have been refused as key". Cause: one ask under faults, none again under its key (B: the one client).
-- `a_value_is_claimed_through_the_route` seeds 0: "the first account a value could be claimed for should have g". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_repeat_is_read_as_it_was_sent` seeds 0: "a move whose input a record reads should have gone through,". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_value_is_claimed_through_the_route` seeds 0,2: "the first account a value could be claimed for should have g". Cause: one ask under faults, none again under its key (B: the one client).
 - `a_wrong_value_moves_nothing` seeds 0,3: "aside given as {} should have been refused as bad_input, and". Cause: one ask under faults, none again under its key (B: the one client).
-- `any_id_names_one_actor` seeds 0: "a read of a line under café 日本語 should have gone through, an". Cause: one ask under faults, none again under its key (B: the one client).
-- `any_valid_id_reaches_its_record` seeds 3,4: "a read of the note under the id "'" once it was amended shou". Cause: one ask under faults, none again under its key (B: the one client).
+- `an_input_option_takes_what_it_holds` seeds 1: "aside given as ["a word"] should have been refused as bad_in". Cause: one ask under faults, none again under its key (B: the one client).
+- `any_id_names_one_actor` seeds 0,2: "a line under café 日本語 should have gone through, and got 503". Cause: one ask under faults, none again under its key (B: the one client).
+- `any_valid_id_reaches_its_record` seeds 0,3,4,6: "a read of the note under the id "a'b" once it was written sh". Cause: one ask under faults, none again under its key (B: the one client).

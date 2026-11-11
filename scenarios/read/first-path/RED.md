@@ -129,7 +129,7 @@ scenario=a_key_past_its_limit_is_refused_as_past_it seed=3 commit=2e6214d32ce70f
 
 With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
 outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
-store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` a6733a763, these
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` b86836918, these
 scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
 here changed for it. Each line says what it said and why, as far as that is known (routed in
 run/unit-notes/dst-pathologies.md):
@@ -140,8 +140,7 @@ run/unit-notes/dst-pathologies.md):
 - `a_key_past_its_limit_is_refused_as_past_it` seeds 0: "a move under a key of exactly its limit should have gone thr". Cause: one ask under faults, none again under its key (B: the one client).
 - `a_quint_app_answers_its_own_tenant` seeds 0: "the owner's proposal of a bundle the gate admits should have". Cause: one ask under faults, none again under its key (B: the one client).
 - `a_route_says_what_a_refusal_says` seeds 0: "an ask about a read should have gone through, and got 503 {"". Cause: one ask under faults, none again under its key (B: the one client).
-- `a_token_acts_in_its_issuers_tenant_alone` seeds 0: "a's person moving on b's app should have been refused with a". Cause: one ask under faults, none again under its key (B: the one client).
-- `an_outage_is_no_verdict_on_a_credential` seeds 0: "a good credential after an outage should have gone through,". Cause: one ask under faults, none again under its key (B: the one client).
+- `an_outage_is_no_verdict_on_a_credential` seeds 0,1: "a good credential after an outage should have gone through,". Cause: one ask under faults, none again under its key (B: the one client) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 1).
 - `history_route_walks_a_records_pages` seeds 0: "the owner's first page should have gone through, and got 503". Cause: one ask under faults, none again under its key (B: the one client).
 - `read_route_answers_what_the_door_minted` seeds 0: "a read with an option no route takes should have been refuse". Cause: one ask under faults, none again under its key (B: the one client).
 - `the_platform_logs_run_again_once_disks_have_room` seeds 0: "a move went through with every node's disk full: 200 {"actor". Cause: under faults in waits (F: reproduce and triage).

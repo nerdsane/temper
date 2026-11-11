@@ -144,11 +144,10 @@ scenario=timers_fire_once_under_heavy_load seed=0 commit=141ddbbeba769fc61dab1fc
 
 With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
 outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
-store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` a6733a763, these
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` b86836918, these
 scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
 here changed for it. Each line says what it said and why, as far as that is known (routed in
 run/unit-notes/dst-pathologies.md):
 
-- `a_409_on_a_timers_entry_loses_no_timer` seeds 0: "node not booted". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).
-- `a_delivery_fires_only_a_live_due_arming` seeds 0,4,5,6,7,8,13: "quiet-ticket was due 2 fires of Reminded, and they never cam". Cause: a timer promise under faults in waits (F: reproduce and triage) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 4); a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 5,6,7,8,13).
+- `a_delivery_fires_only_a_live_due_arming` seeds 0,4,5,6,7,8,15: "quiet-ticket was due 2 fires of Reminded, and they never cam". Cause: a timer promise under faults in waits (F: reproduce and triage) (seeds 0,7); under faults in waits (F: reproduce and triage) (seeds 4); a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 5,6,8,15).
 - `a_give_up_is_one_commit_of_its_arming` seeds 0,1,2: "node 1 has no log of doomed to read". Cause: under faults in waits (F: reproduce and triage).

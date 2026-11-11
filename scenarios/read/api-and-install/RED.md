@@ -46,7 +46,7 @@ scenario=a_first_move_on_anothers_app_records_the_mover seed=2 commit=3b09c5e09c
 
 With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
 outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
-store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` a6733a763, these
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` b86836918, these
 scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
 here changed for it. Each line says what it said and why, as far as that is known (routed in
 run/unit-notes/dst-pathologies.md):
@@ -54,5 +54,7 @@ run/unit-notes/dst-pathologies.md):
 - `a_proposal_may_only_check` seeds 0: "the proposal's end, past its caller's wait should have gone". Cause: one ask under faults, none again under its key (B: the one client).
 - `a_read_takes_what_the_subset_lets_it` seeds 0: "a read of no set should have been refused as undeclared_set". Cause: one ask under faults, none again under its key (B: the one client).
 - `a_request_says_what_it_was_built_for` seeds 0: "a repeat under the If-Match its first attempt made stale sho". Cause: one ask under faults, none again under its key (B: the one client).
+- `an_app_is_described_from_what_it_serves` seeds 0: "the kernel's list of routes should have gone through, and go". Cause: one ask under faults, none again under its key (B: the one client).
 - `an_owner_by_grant_deploys_and_one_taken_does_not` seeds 0: "/grants/take of subject-ann's ownership should have gone thr". Cause: one ask under faults, none again under its key (B: the one client).
 - `each_log_names_its_head_on_a_receipt` seeds 0: "a read of a proposal should have gone through, and got 503 {". Cause: one ask under faults, none again under its key (B: the one client).
+- `what_is_outside_the_subset_is_refused_by_name` seeds 0: "POST /apps/a331ad2abb6ef1f5e5db4e15dbeb5a34/tdata/Depot('p')". Cause: one ask under faults, none again under its key (B: the one client).

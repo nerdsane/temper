@@ -117,11 +117,12 @@ scenario=a_follow_on_acts_as_its_cause_stored seed=18 commit=56a3ae8f6216a4ab36d
 
 With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
 outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
-store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` a6733a763, these
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` b86836918, these
 scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
 here changed for it. Each line says what it said and why, as far as that is known (routed in
 run/unit-notes/dst-pathologies.md):
 
-- `a_credential_is_read_one_way` seeds 0: "another program should have verified, and got Unavailable". Cause: one ask under faults, none again under its key (B: the one client).
 - `a_follow_on_acts_as_its_cause_stored` seeds 18: "nudged-note answered and no node holds it". Cause: under faults in waits (F: reproduce and triage).
-- `kinds_come_from_the_binding_alone` seeds 0: "a listed type should have verified, and got Unavailable". Cause: one ask under faults, none again under its key (B: the one client).
+- `a_pair_is_bound_in_one_tenant` seeds 0: "ann, on the other audience should have verified, and got Una". Cause: one ask under faults, none again under its key (B: the one client).
+- `only_a_managing_binding_lets_an_agent_touch_an_app` seeds 0: "ann under a pair of one app should have verified, and got Un". Cause: one ask under faults, none again under its key (B: the one client).
+- `verification_answers_three_ways` seeds 0: "a person of a deleted tenant should have been refused as Unk". Cause: one ask under faults, none again under its key (B: the one client).
