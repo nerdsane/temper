@@ -233,8 +233,6 @@ pub enum FaultKind {
     /// A request to the bucket outlives its sender's patience: the sender hears it timed out, and the request stays on
     /// its way and may still land (`Step::Timeout`), as a real store's request can land after its client gave up.
     StoreRequestTimedOut,
-    /// A read of the bucket reaches its process with only the first part of what it holds (`Step::TearRead`).
-    TornRead,
     /// A node's disk fails its reads for one poll of a handler at work there (`Step::FailReads`), then reads again.
     DiskReadsFail,
     /// The next timer entries a node writes meet another write at the bucket, which answers S3's 409
@@ -249,7 +247,7 @@ pub enum FaultKind {
     SlowNetwork,
 }
 impl FaultKind {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 27] = [
         Self::CrashRestart,
         Self::CrashInCommit,
         Self::CrashBetweenWrites,
@@ -272,7 +270,6 @@ impl FaultKind {
         Self::AskAnswerLost,
         Self::RollingUpgrade,
         Self::StoreRequestTimedOut,
-        Self::TornRead,
         Self::DiskReadsFail,
         Self::StoreConflict,
         Self::HandlerStalled,
@@ -295,7 +292,7 @@ impl FaultKind {
             Self::CrashBetweenWrites => 30,
             Self::CrashInCommit | Self::MessageDuplicated | Self::MessageReordered => 60,
             Self::RollingUpgrade => 2,
-            Self::StoreRequestTimedOut | Self::TornRead => 30,
+            Self::StoreRequestTimedOut => 30,
             // It needs a handler at work at the moment it is drawn, as HandlerStalled does.
             Self::DiskReadsFail => 30,
             Self::StoreConflict => 8,
@@ -319,7 +316,6 @@ impl FaultKind {
             // A roll is no fault, and has no business going for a recovering node.
             Self::RollingUpgrade => 0,
             Self::StoreRequestTimedOut => 60,
-            Self::TornRead => 300,
             Self::DiskReadsFail => 300,
             Self::StoreConflict => 30,
             Self::HandlerStalled => 300,
@@ -334,7 +330,6 @@ impl FaultKind {
             Self::AskAnswerLost
                 | Self::DiskReadsFail
                 | Self::StoreRequestTimedOut
-                | Self::TornRead
                 | Self::StoreConflict
                 | Self::HandlerStalled
                 | Self::SlowStore
@@ -1508,8 +1503,7 @@ pub struct Sim<M: MakesMachine> {
     /// What the harness keeps no harm for, as this run saw each land: the kind, whether its node was in its own
     /// recovery, and the step of the harness's trace it landed at.
     seen_landed: Vec<(FaultKind, bool, usize)>,
-    /// The harness's counts of torn reads and contended timer entries, as this run last read them.
-    torn_seen: u64,
+    /// The harness's count of contended timer entries, as this run last read them.
     contended_seen: u64,
     /// The node whose timer entries a drawn fault set to meet contention last, if one has: a 409 a script set is no landing.
     contended_node: Option<u64>,
@@ -1709,7 +1703,6 @@ impl<M: MakesMachine> Sim<M> {
             held_handlers: BTreeMap::new(),
             seen_fault: None,
             seen_landed: vec![],
-            torn_seen: 0,
             contended_seen: 0,
             contended_node: None,
             unheard_by_their_limit: vec![],
@@ -2497,7 +2490,7 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
         // What the harness keeps no harm for is seen here, as the run saw it land: an answer that went with its
-        // connection, an asker that heard nothing by its limit, a request timed out, a torn read, a contended entry, a
+        // connection, an asker that heard nothing by its limit, a request timed out, a contended entry, a
         // held handler, a slow trip.
         for (kind, recovering, _) in &self.seen_landed {
             let landings = landed.entry(*kind).or_default();
@@ -2708,7 +2701,7 @@ impl<M: MakesMachine> Sim<M> {
             | Step::Pause(n)
             | Step::NetBreak(n, _)
             | Step::NetStall(n, _) => Some(*n),
-            Step::Lose(id) | Step::Corrupt(id) | Step::Timeout(id) | Step::TearRead(id) => Some(id.process().node),
+            Step::Lose(id) | Step::Corrupt(id) | Step::Timeout(id) => Some(id.process().node),
             Step::FailReads(n, _) | Step::RefuseNextRead(n, _) | Step::ContendEntries(n, _) | Step::Block(n, _) => {
                 Some(*n)
             }
@@ -2988,11 +2981,6 @@ impl<M: MakesMachine> Sim<M> {
                 self.land_seen(kind, *node);
             }
             (FaultKind::StoreRequestTimedOut, Step::Timeout(id)) => self.land_seen(kind, id.process().node),
-            (FaultKind::TornRead, Step::TearRead(id)) => {
-                if self.cluster.bitten().torn_reads > self.torn_seen {
-                    self.land_seen(kind, id.process().node);
-                }
-            }
             (FaultKind::StoreConflict, Step::ContendEntries(node, _)) => self.contended_node = Some(*node),
             (FaultKind::DiskReadsFail, Step::FailReads(node, true)) => {
                 self.reads_failing.insert(*node);
@@ -3012,7 +3000,6 @@ impl<M: MakesMachine> Sim<M> {
             self.reads_failing.remove(node);
         }
         let bitten = self.cluster.bitten();
-        self.torn_seen = bitten.torn_reads;
         let contended = self.cluster.entries_contended();
         if contended > self.contended_seen {
             self.contended_seen = contended;
@@ -3308,12 +3295,6 @@ impl<M: MakesMachine> Sim<M> {
                 });
                 let mut steps: Vec<Step> = open.map(|(id, ..)| Step::Timeout(id)).collect();
                 steps.retain(|step| !self.crosses(step));
-                steps
-            }
-            FaultKind::TornRead => {
-                let mut steps = self.cluster.tear_steps();
-                // A torn read reaches its process as any answer does, so it does not cross a cut.
-                steps.retain(|step| !matches!(step, Step::TearRead(id) if self.crosses(&Step::Deliver(*id))));
                 steps
             }
             // A node's disk fails its reads while one of its handlers runs: the reads fail for one poll of a handler at

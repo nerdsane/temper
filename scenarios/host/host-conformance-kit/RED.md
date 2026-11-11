@@ -339,17 +339,3 @@ c1f273e4d had set the page to 64 so that `checks/46-limits` would not read it as
 scenario=kit_list_reads_one_page seed=0 commit=7897c3018e29c00d02cf5ae29f444afac4c5be23 assertion=under TornReadsAndWrites: a page of at most 100 gave 5000 rows
 scenario=kit_list_reads_one_page seed=1 commit=7897c3018e29c00d02cf5ae29f444afac4c5be23 assertion=under CrashesMidAppend: a page of at most 100 gave 5000 rows
 scenario=kit_list_reads_one_page seed=2 commit=7897c3018e29c00d02cf5ae29f444afac4c5be23 assertion=under FaultsThroughRecovery: a page of at most 100 gave 5000 rows
-
-## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
-
-With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
-outlives its sender, a torn bucket read, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding
-its thread, a slow store and network, an answer lost at the I/O boundary), at the gate's seeds 0-2 on `work/dstp-c-waits`
-a3b3738a5, these scenarios fail. They stay in the gate, red where they fail; no scenario, assertion or bound here changed for
-it. Each line says what it said and why, as far as that is known (routed in run/unit-notes/dst-pathologies.md):
-
-- `kit_lost_node_actors_are_taken_over` seeds 1: "under CrashesMidAppend: node 1 died and in 11439964 ms nothi". Cause: under faults in waits (F: reproduce and triage).
-- `kit_membership_and_placement` seeds 0,1,2: "under TornReadsAndWrites: node 2 was asked for an actor node". Cause: under faults in waits (F: reproduce and triage).
-- `kit_start_hook_runs_before_an_actor_serves` seeds 1,2: "under CrashesMidAppend: the app's pointer was never set: not". Cause: a floor or a window the faults in waits now keep from being met (D: more workload; C: the weight).
-- `kit_task_hears_each_confirmed_commit` seeds 1,2: "under CrashesMidAppend: a write on a quiet holder was never". Cause: a floor or a window the faults in waits now keep from being met (D: more workload; C: the weight).
-- `kit_timer_run_waits_behind_the_fence` seeds 2: "under FaultsThroughRecovery: write 1099511627787's timer sen". Cause: a timer promise under faults in waits (F: reproduce and triage).

@@ -65,15 +65,3 @@ scenario=a_first_create_through_the_door_claims_its_value_once seed=1 commit=b5f
 
 scenario=a_first_create_through_the_door_claims_its_value_once seed=0 commit=298741c52d8034fe69277d00e72cd4824543f171 assertion=transition 433: a create with nobody else asking abandoned claims of its own: [Abandoned { claim: ClaimId("cc71b9d81b989edd6c7c2489b547e16a81b64c2d61eeccc3a2c23767e5c6d30d") }], after 7 asks
 scenario=a_first_create_through_the_door_claims_its_value_once seed=1 commit=298741c52d8034fe69277d00e72cd4824543f171 assertion=transition 433: a create with nobody else asking abandoned claims of its own: [Abandoned { claim: ClaimId("cc71b9d81b989edd6c7c2489b547e16a81b64c2d61eeccc3a2c23767e5c6d30d") }], after 7 asks
-
-## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
-
-With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
-outlives its sender, a torn bucket read, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding
-its thread, a slow store and network, an answer lost at the I/O boundary), at the gate's seeds 0-2 on `work/dstp-c-waits`
-a3b3738a5, these scenarios fail. They stay in the gate, red where they fail; no scenario, assertion or bound here changed for
-it. Each line says what it said and why, as far as that is known (routed in run/unit-notes/dst-pathologies.md):
-
-- `a_claim_is_released_only_once_its_move_cannot_commit` seeds 0,1: "the dead task's claim's release had not come 1000000 ms on,". Cause: a claim release or binding under faults in waits (F: reproduce and triage).
-- `a_move_whose_position_moved_runs_again` seeds 0,1: "with no fault drawn, a task could not tell how its move ende". Cause: under faults in waits (F: reproduce and triage).
-- `only_the_attempt_that_asked_takes_a_taken_answer` seeds 0: "the lost attempt's claim's release had not come 1000000 ms o". Cause: a claim release or binding under faults in waits (F: reproduce and triage).

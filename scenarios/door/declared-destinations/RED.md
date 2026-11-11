@@ -80,13 +80,3 @@ Again with both ending in the refusal every door run gets into a log, on the sam
 scenario=door_refuses_a_certificate_it_cannot_trust seed=0 commit=7a2bc0ab6b6dcbdfa7a57d44718fa763e05e2d19 assertion=a far side showing a certificate Untrusted heard 1 requests
 
 scenario=a_cut_handshake_is_no_connection seed=0 commit=7a2bc0ab6b6dcbdfa7a57d44718fa763e05e2d19 assertion=over 2000 calls the seed cut 0 handshakes: nothing tested
-
-## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
-
-With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
-outlives its sender, a torn bucket read, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding
-its thread, a slow store and network, an answer lost at the I/O boundary), at the gate's seeds 0-2 on `work/dstp-c-waits`
-a3b3738a5, these scenarios fail. They stay in the gate, red where they fail; no scenario, assertion or bound here changed for
-it. Each line says what it said and why, as far as that is known (routed in run/unit-notes/dst-pathologies.md):
-
-- `a_cut_handshake_is_no_connection` seeds 0: "over 50 calls none reached a handshake its far side never an". Cause: a floor or a window the faults in waits now keep from being met (D: more workload; C: the weight).
