@@ -14,6 +14,7 @@ mod texts;
 mod touring;
 mod watching;
 
+mod a_message_from_each_of_two_types_one_id_is_taken_twice;
 mod a_personal_value_leaves_only_by_a_declared_door;
 mod a_quint_apps_answers_survive_recovery;
 mod a_quint_apps_rules_hold_on_every_commit;
@@ -98,6 +99,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_quint_message_reaches_another_actor",
         run: a_quint_message_reaches_another_actor::run,
+    },
+    Entry {
+        name: "a_message_from_each_of_two_types_one_id_is_taken_twice",
+        run: a_message_from_each_of_two_types_one_id_is_taken_twice::run,
     },
     Entry {
         name: "a_quint_rule_compares_rows_by_their_fields",

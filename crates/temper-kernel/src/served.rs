@@ -343,16 +343,23 @@ impl ActorMachine for ServedMachine {
     }
 
     /// S-EVOLVE-03's read: once it holds this actor, a holder reads the pointer from the control actor's holder and serves
-    /// nothing before it has. The node asks once for every actor of the app that waits.
+    /// nothing before it has, and then only under the deploy named there or a later one. A log a later deploy than its
+    /// node's pointer has written to waits until the node has adopted that deploy, so no move of it goes under an older
+    /// bundle than one it was already written under (DST findings 170). The node asks once for every actor of the app
+    /// that waits.
     fn can_serve(&mut self, txn: &mut impl OnNode) -> bool {
         if !self.follows || !matches!(txn.running(), Some(RunningScope::Actor(_))) || is_control_actor(txn.running()) {
             return true;
         }
-        if txn.on_node(NodeRow::Pointer).is_some() {
-            return true;
-        }
+        let wanted = match txn.on_node(NodeRow::Pointer) {
+            None => 0,
+            Some(row) => match (serving_of_row(&row), written_under(txn)) {
+                (Ok(serving), Some(later)) if later > serving.control_position => later,
+                _ => return true,
+            },
+        };
         txn.tell_node(NodeRow::Waiting, &[]);
-        txn.tell_node(NodeRow::Wants, &0_u64.to_be_bytes());
+        txn.tell_node(NodeRow::Wants, &wanted.to_be_bytes());
         false
     }
 
@@ -514,4 +521,11 @@ impl ActorMachine for ServedMachine {
         self.decide_under_the_grants(txn.now())?;
         self.moves()?.on_give_up(timer, txn)
     }
+}
+
+/// The latest deploy of its app this actor's log was written under, as the end of its log says: the control log's
+/// position each commit names. What the end of its log can't say is the move's own read to fail on.
+fn written_under(txn: &mut impl Txn) -> Option<u64> {
+    let commits = commits_of_the_tail(txn).ok()?;
+    commits.iter().map(|commit| commit.control_position).max()
 }

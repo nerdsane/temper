@@ -727,6 +727,7 @@ fn show_refusal(reason: &RefusedFor, turn: &dyn Fn(&str) -> String) -> String {
         RefusedFor::Guard { sentence } => format!("guard {:?}", sentence.0),
         RefusedFor::NoSuchChild { record } => format!("no such child {}", turn(record.as_str())),
         RefusedFor::ChildExists { record } => format!("child exists {}", turn(record.as_str())),
+        RefusedFor::ChildOfAnother { record } => format!("child of another {}", turn(record.as_str())),
         RefusedFor::RuleBroken { rule, sentence } => format!("rule {} broken: {:?}", turn(rule.as_str()), sentence.0),
         RefusedFor::RuleUnreadable { rule, why } => format!("rule {} unreadable: {}", turn(rule.as_str()), quoted_words(why, turn)),
         RefusedFor::EffectCannotApply { effect } => format!("effect {} cannot apply", turn(effect.as_str())),

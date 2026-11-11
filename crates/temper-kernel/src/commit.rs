@@ -81,8 +81,8 @@ use crate::asks::is_a_callers_key;
 use crate::chain::{CommitRange, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
-    GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_of_record, claim_commit_key, claim_id, give_up_message,
-    is_actor_of, key_changes, names_a_registry,
+    GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_at_the_door, actor_of_record, claim_commit_key, claim_id,
+    give_up_message, is_actor_of, key_changes, names_a_registry,
 };
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::effects::{
@@ -489,6 +489,11 @@ pub enum RefusedFor {
     ChildExists {
         record: Name,
     },
+    /// The move would write a record of this type whose id names another actor, as a spawn under another record's id
+    /// does: a record is committed in the actor its id names, so it writes nothing (S-COMMIT-04, DST findings 155).
+    ChildOfAnother {
+        record: Name,
+    },
     /// The next records would break this rule (S-VERIFY-06).
     RuleBroken {
         rule: Name,
@@ -597,6 +602,7 @@ impl RefusedFor {
             Self::Guard { sentence } => (b'g', None, None, Some(sentence)),
             Self::NoSuchChild { record } => (b'c', Some(record), None, None),
             Self::ChildExists { record } => (b'x', Some(record), None, None),
+            Self::ChildOfAnother { record } => (b'o', Some(record), None, None),
             Self::RuleBroken { rule, sentence } => (b'r', Some(rule), None, Some(sentence)),
             Self::RuleUnreadable { rule, why } => (b'R', Some(rule), Some(why), None),
             Self::EffectCannotApply { effect } => (b'E', Some(effect), None, None),
@@ -665,6 +671,7 @@ impl RefusedFor {
             },
             b'c' => Self::NoSuchChild { record: reader.name()? },
             b'x' => Self::ChildExists { record: reader.name()? },
+            b'o' => Self::ChildOfAnother { record: reader.name()? },
             b'r' => Self::RuleBroken {
                 rule: reader.name()?,
                 sentence: Sentence(reader.read()?),
@@ -2599,6 +2606,33 @@ impl MoveMachine {
         })
     }
 
+    /// What a move's follow-ons are keyed by: the sending actor, by its own name, which for an app's record is what the door
+    /// names it, of its type and its id. One id may name records of several types, each in an actor of its own (decision
+    /// 164 (s)), and two of them committing at one place under one key would otherwise send one key twice, which their
+    /// receiver takes as one message's repeat (DST findings 173). A machine with no host behind it has no name of its own,
+    /// so it takes the door's name of its record; a move of no action this bundle declares sends nothing.
+    fn sender_of(&self, request: &MoveRequest) -> String {
+        if let Some(me) = &self.own_name {
+            return me.clone();
+        }
+        let app = self.table.app();
+        app.action(&request.action).map_or_else(
+            || String::from(request.record.as_str()),
+            |declared| actor_at_the_door(app, &declared.record, &request.record),
+        )
+    }
+
+    /// The type of the first of these records that this actor doesn't hold by its id, if one is: a record is committed in
+    /// the actor its id names (S-COMMIT-04), so a move that would write a child under another record's id, or under the id
+    /// of a record nobody made, writes nothing here, where no request naming that id would find it (DST findings 155).
+    /// A transaction with no host behind it has no name to compare, as in `may_hold`.
+    fn held_by_another(&self, written: &[WrittenRecord]) -> Option<Name> {
+        let me = self.own_name.as_deref()?;
+        let app = self.table.app();
+        let stray = written.iter().find(|one| !is_actor_of(me, app, &one.record, &one.id));
+        stray.map(|one| one.record.clone())
+    }
+
     /// The same of a move, whose record's actor has its id's name or the one the door gives it.
     fn move_is_for_me(&self, request: &MoveRequest, what: &str) -> Result<(), MachineError> {
         let (Some(me), Some(declared)) = (&self.own_name, self.table.app().action(&request.action)) else {
@@ -2710,7 +2744,9 @@ impl MoveMachine {
                 let changed = written_records(&moved)?;
                 let values = key_changes(self.table.app(), |record, id| log.stored(record, id), &changed)?;
                 let claims = self.claims_needed(request, &values, txn.epoch(), position);
-                let unheld = if let Some((key, by)) = values.twice.clone() {
+                let unheld = if let Some(record) = self.held_by_another(&changed) {
+                    Some(RefusedFor::ChildOfAnother { record })
+                } else if let Some((key, by)) = values.twice.clone() {
                     Some(RefusedFor::KeyHeld { key, by: Some(by) })
                 } else if claims.iter().all(|one| log.claims.may_carry(&log.grants, &one.claim)) {
                     None
@@ -2737,11 +2773,12 @@ impl MoveMachine {
                 }
                 let changes = timer_changes(moved.follow_ons())
                     .map_err(|_| MachineError(format!("{} arms a timer no seam takes", request.action.as_str())))?;
-                // A record's id names its actor, so this tells apart what two actors' commits leave.
-                let sender = request.record.as_str();
+                // The door's name of this record's actor, of its type and its id, tells apart what two actors' commits
+                // leave, two records of two types under one id among them (DST findings 173).
+                let sender = self.sender_of(request);
                 let steps = (0_u64..).zip(moved.follow_ons());
                 let keys: Vec<CommitKey> = steps
-                    .map(|(step, _)| follow_on_key(sender, &stored.key, position, step))
+                    .map(|(step, _)| follow_on_key(&sender, &stored.key, position, step))
                     .collect();
                 log.follow_timers(&changes, moved.follow_ons(), position, &keys)?;
                 for change in &changes {
@@ -2783,7 +2820,7 @@ impl MoveMachine {
         // What it gives up is released by a message after this commit, the kernel's own, after what the step left.
         for given in &gives_up {
             let step = u64::try_from(stored.follow_ons.len()).unwrap_or(u64::MAX);
-            let key = follow_on_key(request.record.as_str(), &stored.key, position, step);
+            let key = follow_on_key(&self.sender_of(request), &stored.key, position, step);
             stored.follow_ons.push(give_up_message(given));
             stored.follow_on_keys.push(key);
         }
