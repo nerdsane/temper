@@ -160,8 +160,7 @@ pub fn to_json(value: &Value, depth: DepthLeft) -> Result<Json, LimitReached> {
     })
 }
 
-/// What a key holding this value writes (S-IR-06): nothing for the library option's `None`, what it holds for its
-/// `Some`, and any other value itself. The loader keeps both names to that option alone (`NO_APP_DECLARES`).
+/// What a key holds of this value (S-IR-06): none of an option's `None`, a `Some`'s payload (`NO_APP_DECLARES`).
 fn under_a_key(value: &Value) -> Option<&Value> {
     if let Value::Sum { variant, payload } = value {
         if variant.as_str() == "None" && payload.is_none() {
@@ -332,13 +331,12 @@ pub fn held_by_option(ty: &Type) -> Option<&Type> {
     held
 }
 
-/// The value a key's JSON form is, given its type (S-IR-06): of the library's option, what it holds, read as the
-/// table's `{"Some": <it>}`.
+/// A key's JSON form read by its type (S-IR-06): of the library's option, what it holds, as the table's `{"Some": it}`.
 pub fn key_from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value, JsonRefusal> {
-    let below = depth.deeper().map_err(JsonRefusal::Limit)?;
+    let depth = depth.deeper().map_err(JsonRefusal::Limit)?.child();
     match held_by_option(expected) {
-        Some(_) => from_json(&Json::Object(vec![("Some".to_string(), json.clone())]), expected, below.child()),
-        None => from_json(json, expected, below.child()),
+        Some(_) => from_json(&Json::Object(vec![("Some".into(), json.clone())]), expected, depth),
+        None => from_json(json, expected, depth),
     }
 }
 
@@ -376,16 +374,16 @@ pub fn key_as_its_type(app: &App, action: &Action, key: &InputKey, value: Value)
     read.unwrap_or(value)
 }
 
-/// A record's fields as an answer writes them (S-IR-06, S-READ-03): by [`field_to_json`] where the IR serving it
-/// declares them, else by the table, so an optional field is what it holds, or no key for `None`.
+/// A record's fields as an answer writes them (S-IR-06): by [`field_to_json`], an option as what it holds or no key.
 pub fn fields_to_json(app: Option<&App>, record: &Name, fields: &BTreeMap<Name, Value>) -> Result<Json, LimitReached> {
     let declared = app.and_then(|app| Some((app, app.record(record)?)));
     let mut made = Vec::new();
     for (name, value) in fields {
         let field = declared.and_then(|(app, held)| Some((app, held.fields.iter().find(|field| &field.name == name)?)));
-        let form = match field {
-            Some((app, field)) => field_to_json(app, record, field, value)?,
-            None => under_a_key(value).map(|held| to_json(held, DepthLeft::of(RECURSION))).transpose()?,
+        let form = match (field, under_a_key(value)) {
+            (Some((app, field)), _) => field_to_json(app, record, field, value)?,
+            (None, Some(held)) => Some(to_json(held, DepthLeft::of(RECURSION))?),
+            (None, None) => None,
         };
         made.extend(form.map(|form| (name.as_str().to_string(), form)));
     }
