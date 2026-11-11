@@ -652,8 +652,6 @@ pub struct Ledger {
     /// The epoch each node's holder of each actor last ran under, which a view takes when it is read.
     epochs: BTreeMap<(u64, String), u64>,
     views: BTreeMap<(u64, String), View>,
-    /// What each request's body was answered with, or, as `None`, that it was not.
-    replies: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
     /// The body of each run that has ended on a holder, its outcome behind the ownership check.
     finished: BTreeSet<Vec<u8>>,
     touched: BTreeSet<String>,
@@ -681,7 +679,6 @@ impl Ledger {
             unread: BTreeSet::new(),
             epochs: BTreeMap::new(),
             views: BTreeMap::new(),
-            replies: BTreeMap::new(),
             finished: BTreeSet::new(),
             touched: BTreeSet::new(),
             workload: None,
@@ -797,12 +794,6 @@ impl Scenario for Ledger {
                 self.views.retain(|(on, _), _| on != node);
                 self.epochs.retain(|(on, _), _| on != node);
                 self.unread.retain(|(on, _)| on != node);
-            }
-            Event::Answered { body, reply, .. } => {
-                self.replies.insert(body.clone(), Some(reply.clone()));
-            }
-            Event::NotAnswered { body, .. } => {
-                self.replies.entry(body.clone()).or_insert(None);
             }
             _ => {}
         }
