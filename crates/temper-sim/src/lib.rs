@@ -1901,6 +1901,9 @@ impl<M: MakesMachine> Sim<M> {
             // that doesn't, and stages a holder with its first snapshot on its way and a handler's file behind it.
             start_after_snapshot: !sim.options.seam || <M::Machine as ActorMachine>::STARTS_ON_ITS_FIRST_SNAPSHOT,
             waits_for_its_lease: sim.options.waits_for_its_lease,
+            // A node tells each commit it confirms to what its program runs off its handlers, seam or none, as a node's
+            // program is configured (`temperd_execution::Config::of_a_node`).
+            tell_commits: temperd_execution::Config::of_a_node().tell_commits,
             idle_ms: sim.options.idle_ms,
             log_limit_frames: sim.options.log_limit_frames,
             ..ExecTuning::default()
