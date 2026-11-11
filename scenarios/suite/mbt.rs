@@ -1053,6 +1053,8 @@ impl Replay {
                     let (position, repeat) = match reply {
                         MoveReply::Applied { position } => (position, false),
                         MoveReply::Replayed { position } => (position, true),
+                        // A move that stopped before its key was looked up is held as one not answered is.
+                        MoveReply::BeforeItsKey { .. } => continue,
                         MoveReply::Refused { .. } => {
                             return Err(format!(
                                 "{} under {} was refused: {reply:?}",

@@ -524,6 +524,8 @@ impl Watching {
                 });
                 Ok(())
             }
+            // A move that stopped before its key was looked up is held as one not answered is.
+            MoveReply::BeforeItsKey { .. } => Ok(()),
         }
     }
 
