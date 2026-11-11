@@ -57,7 +57,7 @@ crates/temper-sim/src/lib.rs default.faults sha256:a1d34254cd6be5fa | base
 crates/temper-sim/src/lib.rs default.rates vec![] | base
 crates/temper-sim/src/lib.rs default.steps 1_500 | base
 crates/temper-sim/src/lib.rs fn:as_a_node_runs sha256:e6c65c0c7776a357 | base
-crates/temper-sim/src/lib.rs fn:default sha256:936b358fc9f59d0c | base
+crates/temper-sim/src/lib.rs fn:default sha256:81cb37e881c75a32 | decision 183 (3bebaa025); a run's defaults for an actor's idle period and for a node holding what comes in until it has a lease are production's, temperd_execution::Config::of_a_node, where the simulator read temper-ir's ACTOR_IDLE_PERIOD and had a false of its own (landing 2b's 6488f95c6 and 9446951f7)
 crates/temper-sim/src/lib.rs fn:weight sha256:bd9a3f58bc907f2c | decision 183; the harness's steps v2 never drew, drawn as kinds of their own (StoreRequestTimedOut, DiskReadsFail, StoreConflict, HandlerStalled, SlowStore, SlowNetwork): arms added, every base arm as main had it
 crates/temper-sim/src/lib.rs fn:weight_in_recovery sha256:f26751e0c6984657 | decision 183; the same six kinds' arms added, every base arm as main had it
 crates/temper-sim/src/outside.rs A_DAY_S 86_400 | base
