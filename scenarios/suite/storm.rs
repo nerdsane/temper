@@ -306,14 +306,15 @@ impl Run {
         self.sim.run_for(steps, &mut self.judge)
     }
 
-    /// Each keyed ask whose last try ended with no answer: it may have run, or nothing was heard of it.
+    /// Each keyed ask whose last try ended with no answer, or with one that stopped before its key was looked up: it
+    /// may have run, or nothing was heard of it (DST findings 185).
     #[must_use]
     pub fn open(&self) -> Vec<Heard> {
         let open = self
             .judge
             .heard
             .iter()
-            .filter(|heard| heard.is == Asks::UnderItsKey && !heard.answered());
+            .filter(|heard| heard.is == Asks::UnderItsKey && (!heard.answered() || stopped_before_its_key(heard)));
         open.cloned().collect()
     }
 
@@ -436,4 +437,13 @@ impl Run {
             None => Ending::passed(self.sim.trace_hash()),
         }
     }
+}
+
+/// An answer that says its try stopped before its key was looked up, which settles nothing of the ask (DST findings 185).
+fn stopped_before_its_key(heard: &Heard) -> bool {
+    matches!(
+        &heard.ended,
+        Some(temper_sim::Event::Answered { reply, .. })
+            if matches!(temper_kernel::commit::MoveReply::from_bytes(reply), Ok(temper_kernel::commit::MoveReply::BeforeItsKey { .. }))
+    )
 }

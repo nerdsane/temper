@@ -734,9 +734,9 @@ pub enum MoveReply {
     /// It did not happen, and no record changed.
     Refused { reason: RefusedFor },
     /// A caller's write stopped before its key was looked up, as these words say: its node had not heard its app's
-    /// grants, held no bundle for it, or could not read its log. Nothing of it ran and nothing is decided, so it says
-    /// nothing of an earlier try under its key, which only a repeat under that key settles (S-COMMIT-02, S-COMMIT-03,
-    /// DST findings 185).
+    /// grants, held no bundle for it, or could not read its log or its key. Nothing of its move ran and nothing is
+    /// decided, so it says nothing of an earlier try under its key, which only a repeat under that key settles
+    /// (S-COMMIT-02, S-COMMIT-03, DST findings 185).
     BeforeItsKey { why: String },
 }
 
@@ -3820,9 +3820,10 @@ fn names_an_invalid_id(request: &[u8]) -> bool {
 impl MoveMachine {
     /// What a request comes to when it stopped before its key was looked up, as `why` says. A caller's write (a move, a
     /// conditional one, one asked of its record's set, or one with the claims it was granted) is answered so, which
-    /// writes nothing, decides nothing and says nothing of an earlier try under its key: its caller hears unknown, and
-    /// its repeat settles it (S-COMMIT-02, S-COMMIT-03, DST findings 185). Anything else fails as `why` says, so a
-    /// message, a timer's fire or a read comes again.
+    /// writes nothing of its move (a conversion its log took first commits, as it does under a refusal), decides
+    /// nothing and says nothing of an earlier try under its key: its caller hears unknown, and its repeat settles it
+    /// (S-COMMIT-02, S-COMMIT-03, DST findings 185). Anything else fails as `why` says, so a message, a timer's fire or
+    /// a read comes again.
     pub(crate) fn before_its_key(request: &[u8], why: MachineError) -> Result<Vec<u8>, MachineError> {
         match request.first() {
             Some(b'm' | b'c' | b'j' | b'g') => MoveReply::BeforeItsKey { why: why.0 }.to_bytes(None),

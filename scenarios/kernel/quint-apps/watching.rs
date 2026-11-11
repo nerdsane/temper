@@ -524,8 +524,12 @@ impl Watching {
                 });
                 Ok(())
             }
-            // A move that stopped before its key was looked up is held as one not answered is.
-            MoveReply::BeforeItsKey { .. } => Ok(()),
+            // A move that stopped before its key was looked up is counted as one not answered is.
+            MoveReply::BeforeItsKey { why } => {
+                *self.seen.why_not.entry(why.chars().take(60).collect()).or_default() += 1;
+                self.seen.not_answered += 1;
+                Ok(())
+            }
         }
     }
 
