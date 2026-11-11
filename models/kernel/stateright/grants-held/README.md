@@ -11,7 +11,8 @@ no owners. `../grants` is as it was until its own change, and its rows and its t
 ## What it models now
 
 **Who may change the app is the policy of the version served at the change's position.** That is S-POLICY-09 as the SPEC draft
-`work/build/SPEC-DRAFT-owners-out.md` words it, under Sesh's choices A2, B1 and C1 (decision 191 (p)). There is no owner, no
+`work/build/SPEC-DRAFT-owners-out.md` words it, under Sesh's choices A2, B1 and C1 (decision 191 (p)) and P2 (decision
+191 (q)). There is no owner, no
 ownership grant, no last owner and no platform recording one. In their place:
 
 - **Roles the app declares.** `Owner` and `Editor`, given and taken by `GiveRole` and `TakeRole`. No kernel rule reads either
@@ -19,12 +20,15 @@ ownership grant, no last owner and no platform recording one. In their place:
 - **Versions, each with its own statements.**
   - Content 0 is no bundle.
   - Content 1 is as UniKon's ports say it: the role owner may make every change.
-  - Content 2 says much: the role editor may make every change, anyone may deploy, and under P2 anyone may answer an
-    approval. The role owner may do nothing, and a forbid keeps the platform from taking the editor role.
+  - Content 2 says much: the role editor may make every change, anyone may deploy, and anyone may answer an approval it
+    may make. The role owner may do nothing, and a forbid keeps the platform from taking the editor role.
   - So the door is searched under a sheet that permits little and one that permits too much, and the kernel's own rules
     must hold under both.
-  - `permitted` (model.rs) reads the statements, one to an arm, beside `fold`. The door and the properties share it, as they
-    share `fold`.
+  - `permitted` (model.rs) reads the statements, one to an arm, beside `fold`, and the door and most properties share it.
+    So `SHEET` writes the same statements again as data, as the sheet would list them, and
+    `the_door_reads_the_sheet_as_written` holds `permitted` to it at every point of the log, for every caller and change,
+    reading roles and erasure from the log by `read_back` rather than `fold`. A mistake in `permitted`, such as erasure
+    dropped from `Authority::holds`, fails there.
 - **The library's built-in statements** name no app role (A2). The platform may give and take any role, and an app's forbid
   overrides that.
 - **An install, as UniKon does it.** The log starts with the maker deploying the first bundle and the platform giving the maker
@@ -36,20 +40,22 @@ ownership grant, no last owner and no platform recording one. In their place:
   - no role or link is given while no bundle declares one (S-POLICY-03);
   - a link never counts toward an approval (S-POLICY-11);
   - the approver answers no ask of its own (S-POLICY-05);
-  - the approver gives no role whose holders the policy lets change what the approver may do. This is S-POLICY-10's added half
-    in the draft, which replaces "a request to add an owner goes only to an owner".
-- **Who approves, in the draft's two versions.**
-  - Under P1 (the person kind, today's rule) an agent and a follow-on never approve.
-  - Under P2 (the `p2` size) the kernel keeps only that no one answers their own ask, an agent or follow-on for the asker's
-    person counting as the asker. Who may approve is the policy's: the built-ins let a person answer, and content 2 lets
-    anyone.
-  - Under both, an answer must be one the policy lets its caller make: the role it gives, or the version it deploys.
-- **Erasure.** An erased person's grants count for nothing at the door, since a pseudonym no one acts as holds nothing
+  - the approver answers only through its call, never as a caller (S-POLICY-10, G-1);
+  - no answer of the approver's gives a role whose holders the policy lets change what the approver may do, or serves a
+    version that changes which roles may. This is S-POLICY-10's added half in the draft, which replaces "a request to add an
+    owner goes only to an owner";
+  - an erased person, an agent for them or a follow-on they armed makes no move (S-LOG-08: "a pseudonym no one can act as").
+- **Who approves (P2, decision 191 (q), "person - yes dont overcomplicate").** The kernel keeps only that no one answers
+  their own ask, an agent or follow-on for the asker's person counting as the asker. Who may approve is the policy's: the
+  built-ins let a person answer, and content 2 lets anyone. An answer must also be one the policy lets its caller make: the
+  role it gives, or the version it deploys.
+- **Erasure.** An erased person makes no move, by themselves, an agent or a follow-on, and their grants count for nothing
   (S-LOG-08).
-  - Before, that held for an owner's grant only. A role holder who was erased could still answer: finding F4, held for Sesh
-    on `work/models-round4-grants-held`.
-  - With owners gone the two are one kind of grant, and this model reads the owner's rule for every grant. That narrows what
-    an erased role holder may do. A reviewer should weigh it against F4's hold.
+  - Before, that held for an owner's powers only. A role holder who was erased could still answer: finding F4, held for
+    Sesh on `work/models-round4-grants-held`, whose fix this is.
+  - With owners gone the two are one kind of grant, and the first review of this change found the owner-only reading left
+    an erased maker bringing the first bundle and an erased person deploying where a version lets anyone. So the rule is
+    read for every move. It narrows what an erased role holder may do, which is F4's question for Sesh.
 
 The nodes, the lease, the barrier, the approver's calls (G-1, F1) and the projection read back (`read_back`) are as they were.
 The three node sizes reach exactly the states they did before: 200, 1,622 and 15,944.
@@ -62,14 +68,15 @@ The three node sizes reach exactly the states they did before: 200, 1,622 and 15
 | `no_kernel_rule_keys_on_a_role_called_owner` (a role called owner gave no owner's powers) | the same name: a role called owner gives only what the version's statements give it, searched at `two-versions`, where content 2 gives it nothing |
 | `the_last_owner_is_never_taken`, `only_the_platform_records_a_new_owner_after_the_last_is_erased`, `the_platform_records_an_owner_only_then`; G-2's two properties; `a_live_app_has_an_owner_unless_its_last_was_erased` | gone with owners. The platform gives any role at any time by the built-ins (witness `the_platform_gives_a_role`) |
 | `a_widening_waits_for_an_owner_or_the_approver`; `each_approval_of_a_widening_was_an_owners_or_the_approvers` | `a_callers_approval_is_one_the_policy_permits`; `each_callers_approval_was_one_the_policy_permits` |
-| `an_ask_about_the_owners_goes_only_to_an_owner` | `the_approver_gives_no_grant_that_reaches_it`; `no_approver_answer_gave_a_grant_that_reaches_it` |
-| `each_approval_was_a_persons_or_the_approvers` (kinds, links and the approver's own ask in one) | the same name for the kinds (P1 only), with `no_link_answered` and `the_approver_answered_no_ask_of_its_own` apart |
-| none | `only_a_person_or_their_agent_deploys`, `the_maker_brings_the_first_bundle`, `a_grant_names_a_declared_role` and `no_one_answers_their_own_ask` (P2), each with its property |
+| `an_agent_never_approves`, `a_follow_on_never_approves`; `each_approval_was_a_persons_or_the_approvers` | gone with P1: who approves is the policy's (decision 191 (q)). `no_link_answered` and `the_approver_answered_no_ask_of_its_own` keep what of it the kernel keeps, and `no_one_answers_their_own_ask` is new |
+| `an_ask_about_the_owners_goes_only_to_an_owner` | `nothing_the_approver_answers_reaches_it`, `the_approver_answers_only_through_its_call`; `no_approver_answer_reached_the_approver`, `the_approver_answered_only_through_its_call` |
+| none | `only_a_person_or_their_agent_deploys`, `the_maker_brings_the_first_bundle`, `a_grant_names_a_declared_role`, `an_erased_person_makes_no_move`, each with its property, and `the_door_reads_the_sheet_as_written` |
 
 ## Promises and what fails without each rule
 
 `grants-held-model rules` lists the 21 rules, and `races` takes each out and prints the shortest run. All 21 are as required
-(`RESULTS.md`). They are the author's own: no plant round has read this version.
+(`RESULTS.md`). They are the author's own: no plant round has read this version. Its rows in
+`checks/models-of-the-rest/results.txt` change with it.
 
 ## Plants
 
@@ -86,12 +93,11 @@ walks the door instead. That change rides with step 3.
 
 ## Runs
 
-`RESULTS.md` has what each run found. No check runs this model yet. On a workspace, never on the laptop:
+`RESULTS.md` has what each run found. `checks/79-models-of-the-rest` runs its rows. On a workspace, never on the laptop:
 
 ```sh
 cargo run --release --offline --locked -- check                     # the door, every caller, an installed app
 cargo run --release --offline --locked -- check --size=two-versions # a second version that says much
-cargo run --release --offline --locked -- check --size=p2           # the same, with who approves the policy's (P2)
 cargo run --release --offline --locked -- check --size=install      # no bundle yet: the first bundle and declared roles
 cargo run --release --offline --locked -- check --size=adoption     # what two nodes do with a change
 cargo run --release --offline --locked -- check --size=lease        # and with a lapse
