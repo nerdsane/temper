@@ -88,9 +88,13 @@ scenario=a_stranger_hears_one_answer_to_a_move seed=17 commit=82acd7bec1d6ad0157
 scenario=a_stranger_hears_one_answer_to_a_move seed=18 commit=82acd7bec1d6ad015714f9a5b30b0e563e2ff655 assertion=transition 399: c617 was asked and ended in Some(NotAnswered { node: 1, call: 87, actor: "c617", body: [109, 0, 0, 0, 0, 0, 0, 0, 4, 70, 105, 108, 101, 0, 0, 0, 0, 0, 0, 0, 4, 99, 54, 49, 55, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 6, 97, 109, 111, 117, 110, 116, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 5, 99, 97, 114, 111, 108, 1, 0, 0, 0, 0, 0, 0, 0, 5, 99, 97, 114, 111, 108, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], may_have_run: true, error: "Unknown(\"this node stopped\")", told: Unknown("this node stopped") })
 scenario=a_stranger_hears_one_answer_to_a_move seed=19 commit=82acd7bec1d6ad015714f9a5b30b0e563e2ff655 assertion=transition 1685: c664 was asked and ended in Some(NotAnswered { node: 1, call: 202, actor: "c664", body: [109, 0, 0, 0, 0, 0, 0, 0, 7, 82, 101, 108, 101, 97, 115, 101, 0, 0, 0, 0, 0, 0, 0, 4, 99, 54, 54, 52, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 99, 97, 114, 111, 108, 1, 0, 0, 0, 0, 0, 0, 0, 5, 99, 97, 114, 111, 108, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], may_have_run: true, error: "Unknown(\"this node stopped\")", told: Unknown("this node stopped") })
 
-A same-key re-ask answered with the first receipt. A keyed move whose try may have run is asked again under its key, as
-164 (h) says, and hears `Replayed { position }`, S-COMMIT-03's first receipt ("receipts marked recorded or replayed"),
-where `applies` takes only `Applied`:
+A same-key re-ask answered with the first receipt. A keyed move is asked again under its key, as 164 (h) says, and hears
+`Replayed { position }`, S-COMMIT-03's first receipt ("receipts marked recorded or replayed"), where `applies` takes only
+`Applied`. Each `applies` asks under a key of its own, so `Replayed` says an earlier try of the same body committed. A
+line shows only the last answer, not how that earlier try ended: if it ended "may have run", or nothing was heard of it,
+the re-ask is 164 (h)'s; if it was told "never ran", a move that had committed was told it never ran, which S-COMMIT-02
+forbids and would be production's. Which, for each line, is not yet shown (rule-11 review of 9da09d40b, concern 1; the
+diagnostic that prints each try's end is owed, held-for-sesh.md's 10:50 pm row):
 
 scenario=a_forbid_of_nothing_lets_nothing_through seed=19 commit=82acd7bec1d6ad015714f9a5b30b0e563e2ff655 assertion=transition 419: bob moving File on filed-830 must apply, and it answered Some(Replayed { position: 0 })
 scenario=a_permit_hears_every_refusal seed=4 commit=82acd7bec1d6ad015714f9a5b30b0e563e2ff655 assertion=transition 304: carol moving FileLarge on own-230 must apply, and it answered Some(Replayed { position: 0 })
@@ -106,9 +110,12 @@ scenario=a_stranger_hears_one_answer_to_a_read seed=16 commit=82acd7bec1d6ad0157
 scenario=a_used_key_tells_a_stranger_nothing seed=7 commit=82acd7bec1d6ad015714f9a5b30b0e563e2ff655 assertion=transition 161: bob moving Log on own-527 must apply, and it answered Some(Replayed { position: 2 })
 scenario=an_agent_holds_its_persons_grants seed=18 commit=82acd7bec1d6ad015714f9a5b30b0e563e2ff655 assertion=transition 267: agent-of-fay acting for Some("fay") moving Hold on c113 must apply, and it answered Some(Replayed { position: 2 })
 
-DST-FINDINGS 73, as on main: a request reaches a node before it has heard its grants (or the app's control actor), which
-serve never allows (A1's grants turn); with the client the end is the node's handler failure, which a write is not asked
-again after, or the refusal of a role's first move:
+DST-FINDINGS 73, as on main: a request reaches a node before it has heard its grants, which serve never allows (A1's
+grants turn). Nineteen end in the node's own words, `Handler("this node has not yet heard what this app's control actor
+holds of its grants")` (served.rs `decide_under_the_grants`), a failure after which 164 (h) asks no write again, though
+served.rs's comment says a caller comes again: that answer is reachable here only because the simulator lets a request
+in before its node asks for grants. Seed 4 is this folder's first red above (b57684eea, a8f6680d9): Zoe, given the role,
+is refused her first move with `PolicyRefused`, the door deciding before the node has adopted the grant:
 
 scenario=a_role_given_lets_its_first_move_through seed=0 commit=82acd7bec1d6ad015714f9a5b30b0e563e2ff655 assertion=transition 82: t00000000000000000000000000000009-a0000000000000000000000000000005b-before-814 was asked at the door and ended in Some(NotAnswered { node: 1, call: 1, actor: "t00000000000000000000000000000009-a0000000000000000000000000000005b-before-814", body: [109, 0, 0, 0, 0, 0, 0, 0, 4, 70, 105, 108, 101, 0, 0, 0, 0, 0, 0, 0, 10, 98, 101, 102, 111, 114, 101, 45, 56, 49, 52, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 6, 97, 109, 111, 117, 110, 116, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 3, 122, 111, 101, 1, 0, 0, 0, 0, 0, 0, 0, 3, 122, 111, 101, 0, 0, 0, 0, 0, 0, 0, 0, 5, 107, 101, 121, 45, 49, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], may_have_run: false, error: "Handler(\"this node has not yet heard what this app's control actor holds of its grants\")", told: Handler("this node has not yet heard what this app's control actor holds of its grants") })
 scenario=a_role_given_lets_its_first_move_through seed=1 commit=82acd7bec1d6ad015714f9a5b30b0e563e2ff655 assertion=transition 167: t00000000000000000000000000000009-a0000000000000000000000000000005b-before-357 was asked at the door and ended in Some(NotAnswered { node: 1, call: 5, actor: "t00000000000000000000000000000009-a0000000000000000000000000000005b-before-357", body: [109, 0, 0, 0, 0, 0, 0, 0, 4, 70, 105, 108, 101, 0, 0, 0, 0, 0, 0, 0, 10, 98, 101, 102, 111, 114, 101, 45, 51, 53, 55, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 6, 97, 109, 111, 117, 110, 116, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 3, 122, 111, 101, 1, 0, 0, 0, 0, 0, 0, 0, 3, 122, 111, 101, 0, 0, 0, 0, 0, 0, 0, 0, 5, 107, 101, 121, 45, 49, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], may_have_run: false, error: "Handler(\"this node has not yet heard what this app's control actor holds of its grants\")", told: Handler("this node has not yet heard what this app's control actor holds of its grants") })
