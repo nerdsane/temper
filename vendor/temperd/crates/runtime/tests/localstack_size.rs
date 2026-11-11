@@ -5,12 +5,16 @@
 //! Times are context, and say nothing of real storage.
 mod localstack_support;
 
-use localstack_support::{Answer, Ask, Cloud, Dir, Failure, Node, noise, now_ms, options, put};
+use localstack_support::{
+    Answer, Ask, Cloud, Dir, Failure, Kind, Lose, Node, POSTGRES_URL, Rules, noise, now_ms,
+    options, postgres_store_unchecked, put, s3_only,
+};
+use std::sync::Arc;
 use std::time::Duration;
 use temper_sdk::determinism::time;
 use temperd_dst::sha256_base64;
 use temperd_execution::Outcome;
-use temperd_ownership::store::{Condition, Operation, Response};
+use temperd_ownership::store::{Condition, ObjectStore, Operation, Response};
 use temperd_ownership::{Owner, RENEW_MS, owner_key};
 use temperd_runtime::spawn;
 use temperd_s3::Bucket;
@@ -125,7 +129,13 @@ fn etags_are_the_same_quoted_string_from_a_write_and_a_read() {
     };
     let tag = stored(cloud.execute(&Operation::put("k", Condition::Absent, b"1".to_vec())));
     println!("etag {tag}");
-    assert!(tag.starts_with('"') && tag.ends_with('"'), "{tag}");
+    // The quotes are S3's form of a tag. Postgres's tag is the hex of the bytes' SHA-256, and temperd
+    // only ever hands a tag back as it got it, so the form is S3's question alone.
+    if cloud.kind == Kind::S3 {
+        assert!(tag.starts_with('"') && tag.ends_with('"'), "{tag}");
+    } else {
+        println!("ONE CHECK NOT CARRIED OVER to Postgres: that the tag is quoted, as S3 writes it");
+    }
     assert_eq!(cloud.found("k").unwrap().0, tag);
 
     // The same bytes make the same tag, as on S3 and in the fake, so a swap back to old bytes cannot
@@ -186,8 +196,10 @@ fn checksums_refuse_wrong_bytes_and_store_nothing() {
     println!("malformed checksum: {answer:?}");
     assert!(matches!(answer, Response::Failed(_)), "{answer:?}");
     assert_eq!(cloud.found("bad"), None);
-    // The way an upload would meet it: a condition is decided before the checksum, and the object stays
-    // readable. A write of a new key leaves nothing.
+    // The way an upload would meet it: the object stays readable. A write of a new key leaves nothing.
+    // S3 decides the condition before the checksum and answers Conflict. The simulated store
+    // (`crates/dst/src/bucket.rs`) and Postgres decide the checksum first and answer Failed, which says
+    // less, so the order is S3's question alone.
     let (tag, _) = cloud.found("good").unwrap();
     let wrong = Operation::put_checked(
         "good",
@@ -195,7 +207,15 @@ fn checksums_refuse_wrong_bytes_and_store_nothing() {
         b"9".to_vec(),
         sha256_base64(b"1"),
     );
-    assert_eq!(cloud.execute(&wrong), Response::Conflict);
+    let answer = cloud.execute(&wrong);
+    if cloud.kind == Kind::S3 {
+        assert_eq!(answer, Response::Conflict);
+    } else {
+        println!(
+            "ONE CHECK NOT CARRIED OVER to Postgres: that the condition is decided before the checksum; it answered {answer:?}"
+        );
+        assert!(matches!(answer, Response::Failed(_)), "{answer:?}");
+    }
     assert_eq!(cloud.found("good"), Some((tag, b"1".to_vec())));
 }
 
@@ -239,6 +259,9 @@ fn errors_map_to_responses_with_one_attempt_each() {
     let Some(cloud) = Cloud::new("errors") else {
         return;
     };
+    if !s3_only("it checks what the S3 adapter makes of S3's own HTTP statuses") {
+        return;
+    }
     let (client, recorder) = cloud.client(1);
     let table: [Mapped; 7] = [
         (412, "PreconditionFailed", |r| *r == Response::Conflict),
@@ -296,12 +319,23 @@ fn a_missing_bucket_is_a_failure_and_never_missing_or_empty() {
     let Some(cloud) = Cloud::new("nobucket") else {
         return;
     };
-    let config = aws_sdk_s3::config::Builder::new()
-        .region(aws_sdk_s3::config::Region::new("us-east-1"))
-        .credentials_provider(aws_sdk_s3::config::Credentials::new(
-            "t", "t", None, None, "dummy",
-        ));
-    let absent = Bucket::new(config, "no-such-bucket-here", Some(cloud.endpoint()));
+    // On Postgres, the same question of a database that does not exist on a server that does.
+    let absent: Arc<dyn ObjectStore> = if cloud.kind == Kind::Postgres {
+        let url = POSTGRES_URL.unwrap();
+        let server = &url[..url.rfind('/').unwrap()];
+        postgres_store_unchecked(&format!("{server}/no_such_database_here"))
+    } else {
+        let config = aws_sdk_s3::config::Builder::new()
+            .region(aws_sdk_s3::config::Region::new("us-east-1"))
+            .credentials_provider(aws_sdk_s3::config::Credentials::new(
+                "t", "t", None, None, "dummy",
+            ));
+        Arc::new(Bucket::new(
+            config,
+            "no-such-bucket-here",
+            Some(cloud.endpoint()),
+        ))
+    };
     for op in [
         Operation::get("k"),
         Operation::put("k", Condition::Absent, vec![]),
@@ -337,7 +371,7 @@ fn a_swap_on_a_missing_key_is_reported() {
 
 // ---- Atomic conditions ----
 
-async fn race(client: &Bucket, ops: Vec<Operation>) -> Vec<Response> {
+async fn race(client: &Arc<dyn ObjectStore>, ops: Vec<Operation>) -> Vec<Response> {
     let mut tasks = vec![];
     for op in ops {
         let client = client.clone();
@@ -363,7 +397,7 @@ fn winners(answers: &[Response]) -> usize {
 /// Everything in ownership rests on this: of many writes that race one condition, one wins. A store that
 /// breaks it makes two owners, so every ownership result here is only as good as this check.
 fn racing_writes_have_one_winner(
-    client: &Bucket,
+    client: &Arc<dyn ObjectStore>,
     cloud: &Cloud,
     rounds: usize,
 ) -> (usize, usize, Vec<String>) {
@@ -423,8 +457,13 @@ fn control_racing_writes_with_no_conditions_have_many_winners() {
     let Some(cloud) = Cloud::new("atomiccontrol") else {
         return;
     };
+    if !s3_only("its fault, a write with its condition taken off, can only be made below the store")
+    {
+        return;
+    }
     let (client, recorder) = cloud.client(1);
     recorder.set_rules(|r| r.strip_conditions = true);
+    let client: Arc<dyn ObjectStore> = Arc::new(client);
     let (absent, swaps, _) = racing_writes_have_one_winner(&client, &cloud, 3);
     println!("{absent} extra creates won, {swaps} extra swaps won");
     assert!(
@@ -520,10 +559,11 @@ fn an_actor_name_past_the_key_limit_is_reported() {
         .map(|r| (r.method.clone(), r.status))
         .collect();
     println!("its requests: {statuses:?}");
-    println!(
-        "owner record stored: {}",
-        cloud.found(&owner_key(&actor)).is_some()
-    );
+    // What a read of its owner record answers: LocalStack says Missing, Postgres refuses the key and
+    // says Failed. Neither is Found.
+    let record = cloud.get(&owner_key(&actor));
+    println!("a read of its owner record: {record:?}");
+    assert!(!matches!(record, Response::Found { .. }), "{record:?}");
     // The node goes on either way, for the other actors.
     node.ok("other", &put("k", b"1"));
     assert!(node.stopped.is_none(), "{:?}", node.stopped);
@@ -818,14 +858,8 @@ fn a_scan_reads_past_the_first_page_of_wake_entries() {
 
 /// A write whose upload hears this once still gets its Ok, and the row is on another node afterwards.
 fn an_upload_that_hears(status: u16, code: &str, name: &str) {
-    let Some(cloud) = Cloud::new(name) else {
-        return;
-    };
-    let dir = Dir::new(name);
-    let mut first = Node::start(&cloud, options(1, 1, dir.path("one")));
-    first.wait_for_lease();
-    first.ok("a", &put("before", b"1"));
-    first.recorder.set_rules(|r| {
+    let what = format!("hears {status} {code}");
+    an_upload_that(name, &what, |r| {
         r.fail = vec![Failure {
             matches: "PUT actors/a/e".into(),
             status,
@@ -833,11 +867,24 @@ fn an_upload_that_hears(status: u16, code: &str, name: &str) {
             left: 1,
         }];
     });
+}
+
+/// A write whose upload meets this rule once still gets its Ok, and the row is on another node
+/// afterwards. Returns the log of the upload's requests.
+fn an_upload_that(name: &str, what: &str, rule: impl FnOnce(&mut Rules)) -> Vec<String> {
+    let Some(cloud) = Cloud::new(name) else {
+        return vec![];
+    };
+    let dir = Dir::new(name);
+    let mut first = Node::start(&cloud, options(1, 1, dir.path("one")));
+    first.wait_for_lease();
+    first.ok("a", &put("before", b"1"));
+    first.recorder.set_rules(rule);
     let begun = now_ms();
     let id = first.send("a", &put("k", b"1"));
     let answer = first.answer_within(id, Duration::from_secs(30));
     println!(
-        "an upload that hears {status} {code}: {answer:?} after {} ms; stopped {:?}",
+        "an upload that {what}: {answer:?} after {} ms; stopped {:?}",
         now_ms() - begun,
         first.stopped
     );
@@ -845,7 +892,10 @@ fn an_upload_that_hears(status: u16, code: &str, name: &str) {
     let tail: Vec<_> = log
         .iter()
         .filter(|r| r.key.starts_with("actors/a/e") && r.at_ms >= begun)
-        .map(|r| format!("{} {} {:?}", r.method, r.key, r.status))
+        .map(|r| {
+            let lost = if r.lost { " answer lost" } else { "" };
+            format!("{} {} {:?}{lost}", r.method, r.key, r.status)
+        })
         .collect();
     println!("{tail:?}");
     assert_eq!(answer, Some(Answer::Reply(Outcome::Ok(vec![]))));
@@ -853,6 +903,27 @@ fn an_upload_that_hears(status: u16, code: &str, name: &str) {
     let mut second = Node::start(&cloud, options(2, 1, dir.path("two")));
     second.wait_for_lease();
     assert_eq!(second.get("a", "k"), b"1".to_vec());
+    tail
+}
+
+/// The upload lands and its answer is lost on the way back, as when a connection dies during a write:
+/// the node hears `Failed` for a file the store holds. The caller still gets Ok, and the row is on
+/// another node afterwards. The HTTP proxy could not make this fault; the store wrapper can.
+#[test]
+fn an_upload_that_landed_and_lost_its_answer_still_gets_its_ok() {
+    let tail = an_upload_that("uploadlost", "landed and lost its answer", |r| {
+        r.lose_answer = vec![Lose {
+            matches: "PUT actors/a/e".into(),
+            left: 1,
+        }];
+    });
+    if Cloud::configured() {
+        assert!(
+            tail.iter()
+                .any(|r| r.starts_with("PUT ") && r.ends_with("Some(200) answer lost")),
+            "no upload landed with its answer lost: {tail:?}"
+        );
+    }
 }
 
 #[test]
@@ -870,12 +941,18 @@ fn an_upload_survives_an_internal_error() {
 /// did not hold", and then it reads the object back. Here nothing is there to read.
 #[test]
 fn an_upload_survives_a_conditional_request_conflict() {
+    if !s3_only("409 is an answer only S3 gives; Postgres makes a second writer wait instead") {
+        return;
+    }
     an_upload_that_hears(409, "ConditionalRequestConflict", "upload409");
 }
 
 /// The same 409 on a lease renewal: the node reads its lease back and carries on.
 #[test]
 fn a_renewal_survives_a_conditional_request_conflict() {
+    if !s3_only("409 is an answer only S3 gives; Postgres makes a second writer wait instead") {
+        return;
+    }
     let Some(cloud) = Cloud::new("lease409") else {
         return;
     };
@@ -899,6 +976,9 @@ fn a_renewal_survives_a_conditional_request_conflict() {
 /// The same 409 on a first claim, which has no record to read back at the time.
 #[test]
 fn a_claim_survives_a_conditional_request_conflict() {
+    if !s3_only("409 is an answer only S3 gives; Postgres makes a second writer wait instead") {
+        return;
+    }
     let Some(cloud) = Cloud::new("claim409") else {
         return;
     };
@@ -946,6 +1026,9 @@ fn entries(cloud: &Cloud) -> Vec<String> {
 /// "while an actor has a timer, the bucket holds an entry".
 #[test]
 fn a_409_on_a_timer_entry_lands_on_the_retry_and_the_timer_fires_after_a_restart() {
+    if !s3_only("409 is an answer only S3 gives; Postgres makes a second writer wait instead") {
+        return;
+    }
     let Some(cloud) = Cloud::new("entry409") else {
         return;
     };
@@ -988,6 +1071,9 @@ fn a_409_on_a_timer_entry_lands_on_the_retry_and_the_timer_fires_after_a_restart
 /// an error rather than Ok.
 #[test]
 fn a_409_that_does_not_end_fails_the_run_at_the_entry_limit() {
+    if !s3_only("409 is an answer only S3 gives; Postgres makes a second writer wait instead") {
+        return;
+    }
     let Some(cloud) = Cloud::new("entry409always") else {
         return;
     };
@@ -1059,6 +1145,9 @@ fn control_with_no_409_the_timer_has_its_entry_and_fires() {
 /// still finish, and is the actor still reachable?
 #[test]
 fn a_409_on_a_handoff_is_reported() {
+    if !s3_only("409 is an answer only S3 gives; Postgres makes a second writer wait instead") {
+        return;
+    }
     let Some(cloud) = Cloud::new("handoff409") else {
         return;
     };

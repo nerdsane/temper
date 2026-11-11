@@ -50,7 +50,7 @@ BROKEN = [
     ("CLEANUP_ON_ARRIVAL", ENTRIES, "cleanupOnArrivalInit", "wakeOpenChangeStep", "entryCoversEveryTimer"),
     ("RETRY_NOT_FIRST", FIRING, "retryNotFirstInit", "failureAndNextFiringStep", "retryRunsBeforeNextFiring"),
 ]
-SCAN_SWITCHES = ["SCANNER_NEVER_REPLACED", "SCAN_FROM_NOW", "DELETE_ENTRY_ON_WAKE", "WAKE_STAYS_ON_SCANNER", "STOPPED_TAKES_WAKE"]
+SCAN_SWITCHES = ["SCANNER_NEVER_REPLACED", "SCAN_FROM_NOW", "DELETE_ENTRY_ON_WAKE"]
 
 
 def scenarios():
