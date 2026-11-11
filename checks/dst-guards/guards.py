@@ -81,6 +81,8 @@ SEAMS = {
     "temper_host::program::ProgramSeam": "a node's program's I/O and threads as it starts: its clock, listings, asks, waits, and its long-running parts begun",
     "temperd_execution::facts::NodeReads": "what a node's pointer turn reads of its own node: its clock, what its execution holds, and its store's answer to a read; the rules over them are temperd_execution::facts'",
 }
+# Traits `copies` counts as production's although production implements them only over a type parameter (see copies()).
+READ_OVER_A_PARAMETER = {"NodeFacts", "NodeReads"}
 # The files of temper-sim that may implement the kernel's traits: the assertion library's doctored machines, each
 # breaking one property so that the library shows it can fail (the determinism linter's SAMPLE_FOLDERS name it too).
 SAMPLES = ("crates/temper-sim/src/assertions/report.rs", "crates/temper-scenarios/src/sample.rs", "scenarios/sim/foundation/",
@@ -515,6 +517,11 @@ def copies(tree):
         for name, shape, size, _, _ in functions_of(toks):
             if size >= SHORTEST_COPY:
                 prod_bodies.setdefault(shape, []).append((path, name))
+    # Traits production implements only over a type parameter, for each side to hand over its own reads, which the
+    # simulator may implement only as a seam: a node's facts are temper_host::pointers::FactsOf over NodeReads, and a
+    # simulator that implemented NodeFacts itself would hold its own copy of the rules (A1-6), so both count as
+    # production's here even though no production impl names a type of its own.
+    implemented |= READ_OVER_A_PARAMETER
     own = set()
     for path in sim_files:
         toks = tokens_of(tree.read(path))
