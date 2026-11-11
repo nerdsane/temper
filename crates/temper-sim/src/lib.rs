@@ -96,8 +96,8 @@ const DELAYED_MS: u64 = 200;
 const CONTROL_ACTOR: &str = "control";
 /// How far a skew puts one wall clock from the others, either way.
 pub const WIDEST_SKEW_MS: u64 = 4_000;
-/// A scripted drive that takes more steps than this has wedged.
-const DRIVE_STEPS: usize = 20_000;
+/// A scripted drive that takes more steps than this has wedged, a drive of the simulator's or a written schedule's.
+pub const DRIVE_STEPS: usize = 20_000;
 /// While a disk is full, a tick of time gets this many steps. The runtime tries a commit the disk refuses again at
 /// once, with no time passing, so a drive there would never run out of steps.
 const STEPS_IN_A_TICK_ON_A_FULL_DISK: usize = 500;
@@ -880,6 +880,7 @@ trait Peek {
     fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure;
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String>;
     fn owner_epoch(&self, actor: &str) -> Option<u64>;
+    fn owner_node(&self, actor: &str) -> Option<u64>;
     fn elapsed_ms(&self) -> u64;
     fn wall_ms(&self) -> u64;
     fn entries_contended(&self) -> u64;
@@ -923,6 +924,9 @@ impl<A: SimActor> Peek for Cluster<A> {
     }
     fn owner_epoch(&self, actor: &str) -> Option<u64> {
         self.owner_of(&runtime_name(actor)).map(|owner| owner.epoch)
+    }
+    fn owner_node(&self, actor: &str) -> Option<u64> {
+        self.owner_of(&runtime_name(actor))?.holder.map(|process| process.node)
     }
     fn elapsed_ms(&self) -> u64 {
         Self::elapsed_ms(self)
@@ -1113,8 +1117,16 @@ pub struct World<'a> {
     disks_damaged: &'a BTreeSet<u64>,
     reads_failing: &'a BTreeSet<u64>,
     seam: bool,
+    outside: Option<&'a outside::Outside>,
 }
 impl World<'_> {
+    /// Every whole request the outside world's services have read so far, in order, as each service's own log would show
+    /// it: where it reached, what it named, and its headers and body. A scenario reads what a destination received, or how
+    /// many times one idempotency key came, from these (`Heard::header`). Nothing without an outside world.
+    #[must_use]
+    pub fn outside_heard(&self) -> Vec<outside::Heard> {
+        self.outside.map(outside::Outside::heard).unwrap_or_default()
+    }
     /// A drawn `DiskReadsFail` has this node's disk fail its reads now, and its end is not taken yet: the run's own record
     /// of that fault, as `disk_damaged` is of a changed disk.
     #[must_use]
@@ -1156,6 +1168,13 @@ impl World<'_> {
     #[must_use]
     pub fn owner_epoch(&self, actor: &str) -> Option<u64> {
         self.cluster.owner_epoch(actor)
+    }
+    /// What the bucket's owner record of this actor says, as anyone who reads the bucket can see it: the node it names
+    /// as holder, if any, and the epoch a claim has moved it to.
+    #[must_use]
+    pub fn owner(&self, actor: &str) -> Option<(Option<u64>, u64)> {
+        let epoch = self.cluster.owner_epoch(actor)?;
+        Some((self.cluster.owner_node(actor), epoch))
     }
     /// Simulated time since the run began.
     #[must_use]
@@ -3070,6 +3089,7 @@ impl<M: MakesMachine> Sim<M> {
             disks_damaged: &self.disks_damaged,
             reads_failing: &self.reads_failing,
             seam: self.options.seam,
+            outside: self.options.outside.as_ref().map(|work| &work.world),
         }
     }
 
@@ -4683,6 +4703,7 @@ impl<M: MakesMachine> Sim<M> {
             disks_damaged: &self.disks_damaged,
             reads_failing: &self.reads_failing,
             seam: self.options.seam,
+            outside: self.options.outside.as_ref().map(|work| &work.world),
         };
         // The library judges every event of every run, a damaged disk's included: it reads no rows from a node
         // whose disk was damaged, and the rest of what that node and every other does is held to every property.
