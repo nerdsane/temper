@@ -1392,6 +1392,10 @@ struct AskOut {
 struct HeldRequest {
     node: u64,
     life: u64,
+    /// The client ID it took as it was drawn, which its send or what its caller hears goes by: a run's IDs are taken in
+    /// the order its requests are, so none an actor has since sent under can come to one later (the harness refuses an
+    /// ID used twice, and the report's actors send under their requests' numbers).
+    call: u64,
     request: Request,
     held: doorway::HeldAtItsNode,
 }
@@ -2284,14 +2288,25 @@ impl<M: MakesMachine> Sim<M> {
         held: Option<Held>,
         scenario: &mut impl Scenario,
     ) -> Result<(), Failure> {
+        self.next_call += 1;
+        self.told_while_held_as(self.next_call, node, (actor, body), held, scenario)
+    }
+    /// The same, for a request that took its client ID as it was drawn.
+    fn told_while_held_as(
+        &mut self,
+        call: u64,
+        node: u64,
+        (actor, body): (&str, &[u8]),
+        held: Option<Held>,
+        scenario: &mut impl Scenario,
+    ) -> Result<(), Failure> {
         let (told, may_have_run) = match held {
             None => (SendError::Unknown("the caller's node died".to_owned()), true),
             Some(_) => (SendError::NeverRan(NeverRan::BudgetUsed), false),
         };
-        self.next_call += 1;
         let event = Event::NotAnswered {
             node,
-            call: self.next_call,
+            call,
             actor: actor.to_owned(),
             body: body.to_vec(),
             may_have_run,
@@ -3507,9 +3522,11 @@ impl<M: MakesMachine> Sim<M> {
             return Some(self.send_step(node, self.next_call + 1, request));
         }
         let life = self.cluster.boots(node);
+        self.next_call += 1;
         self.held_requests.push(HeldRequest {
             node,
             life,
+            call: self.next_call,
             request,
             held,
         });
@@ -3546,7 +3563,8 @@ impl<M: MakesMachine> Sim<M> {
     /// A request a caller makes of this node's door, which a real node's `Shell::ask` asks through `Node::ask`, so it has
     /// that ask's budget and its caller waits as long as that ask says before it hears that a handler may have run.
     fn send_step(&mut self, node: u64, call: u64, request: Request) -> Step {
-        self.next_call = call;
+        // A held request's ID was taken as it was drawn, so the next is never one taken already.
+        self.next_call = self.next_call.max(call);
         self.calls.insert(call, request.clone());
         self.ask_step(node, call, (runtime_name(&request.actor), request.body))
     }
@@ -4469,12 +4487,12 @@ impl<M: MakesMachine> Sim<M> {
             match ended {
                 None => self.held_requests.push(one),
                 Some(Some(Held::Goes)) => {
-                    let step = self.send_step(node, self.next_call + 1, one.request);
+                    let step = self.send_step(node, one.call, one.request);
                     self.take(step, scenario)?;
                 }
                 Some(held) => {
                     let Request { actor, body } = one.request;
-                    self.told_while_held(node, (&actor, &body), held, scenario)?;
+                    self.told_while_held_as(one.call, node, (&actor, &body), held, scenario)?;
                 }
             }
         }
