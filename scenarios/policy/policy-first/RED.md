@@ -74,3 +74,11 @@ Sesh, decision 164 (d): "Everything an owner can". `an_owners_agent_does_all_an_
 scenario=an_owners_agent_does_all_an_owner_does seed=0 commit=920fae6a2f7a9de6e295811dfd753bf842dfd875 assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
 scenario=an_owners_agent_does_all_an_owner_does seed=1 commit=920fae6a2f7a9de6e295811dfd753bf842dfd875 assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
 scenario=an_owners_agent_does_all_an_owner_does seed=2 commit=920fae6a2f7a9de6e295811dfd753bf842dfd875 assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
+
+## an_owners_agent_does_all_an_owner_does, red again after the LetThrough names
+
+`world.rs`, which `an_owners_agent_does_all_an_owner_does` shares, moved to the LetThrough names (decision 164 (t)) after its red at 920fae6a2, so those three lines stop counting. It ran again at the commit below, where the control actor's `is_owner` and the door's `holds_the_grants_of` are main's, for that one commit; the next puts them back byte for byte.
+
+scenario=an_owners_agent_does_all_an_owner_does seed=0 commit=4a6c4b15c1acf4841d70b81f3628034225ab1bac assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
+scenario=an_owners_agent_does_all_an_owner_does seed=1 commit=4a6c4b15c1acf4841d70b81f3628034225ab1bac assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
+scenario=an_owners_agent_does_all_an_owner_does seed=2 commit=4a6c4b15c1acf4841d70b81f3628034225ab1bac assertion=transition 64: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Refused { reason: NotAnOwner }
