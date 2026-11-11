@@ -175,6 +175,23 @@ impl<'a> Observed<'a> {
         Ok(Some(log))
     }
 
+    /// This node's rows of this actor's log as it serves them, undecoded: `Err` if the node's read of them fails, and
+    /// `None` if the node holds no such log now.
+    pub fn served_rows(&self, node: u64, actor: &str) -> temper_sim::Rows {
+        let nodes = self.world.nodes();
+        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
+            return Ok(None);
+        };
+        view.rows(actor, LOG_PREFIX)
+    }
+
+    /// A fault has changed this node's own disk where it lay, so what its database shows says nothing of what a commit
+    /// left (the simulator's assertion library reads no rows from it either).
+    #[must_use]
+    pub fn disk_damaged(&self, node: u64) -> bool {
+        self.world.disk_damaged(node)
+    }
+
     /// The key a log keeps the commit at this position under.
     #[must_use]
     pub fn log_key(position: u64) -> Vec<u8> {
