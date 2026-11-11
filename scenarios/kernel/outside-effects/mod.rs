@@ -2,6 +2,7 @@
 //! (S-WORK-07, S-DOOR-12), on the real machine through the simulator.
 use crate::Entry;
 
+mod a_nodes_ask_ends_at_its_limit;
 mod a_query_that_does_not_settle_lets_the_resend_go;
 mod a_stuck_call_delays_only_its_own_record;
 mod an_answer_no_statement_permits_writes_nothing;
@@ -86,5 +87,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_stuck_call_delays_only_its_own_record",
         run: a_stuck_call_delays_only_its_own_record::run,
+    },
+    Entry {
+        name: "a_nodes_ask_ends_at_its_limit",
+        run: a_nodes_ask_ends_at_its_limit::run,
     },
 ];
