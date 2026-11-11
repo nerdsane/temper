@@ -731,6 +731,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `ClaimedMove::not_heard` in `crates/temper-kernel/src/claims.rs`.
 - **Fixed:** on the branch `work/claims-rework` (3c14f86af), held for Sesh. There, a task whose ask comes to nothing asks it again until the task's deadline (`not_heard(now_ms)`, `CLAIM_ASK_AGAIN`). The same restoration, applied on that branch's text of the scenario (scratch 4a5951fee, never pushed), passes seed 8 twice and seeds 0 to 19. On 065bd1af4, the main that branch merged, seed 8 fails with these words (above), so the fix is that branch's own commits (ws-5, about 1:43 and 1:59 am, 11 November). Whichever of `work/claims-rework` and `work/dstp-d-land-comb` lands second moves the known-failing variant into its folder's list.
 
+## 173. Two records of two types under one id, each sending a message at one place in its log under one key, minted one follow-on key
+
+- **Scenario:** `a_message_from_each_of_two_types_one_id_is_taken_twice` seeds 0 to 3 at 7d054bdc5 (main 0ba8c4d16 with the scenario and its app, `texts/messengers.qnt`), each "a runner and a courier sharing the id x each sent Desk-d1 a message, and it took ["1:Some(Text(a runner))"]". Its lines are in quint-apps' `RED.md`.
+- **Found at:** 7d054bdc5.
+- **Found by:** (e) reading: the port-gaps reviewer read that `commit.rs` keys every follow-on by its sender's record id; the scenario was written after, and was red at once.
+- **Wrong:** one id may name records of several types, each in an actor of its own (decision 164 (s)), and a caller's key is a key of each actor's own log. A commit's follow-on key was `follow_on_key(request.record, the commit's own key, its position, the step)`, the record's id alone. So Runner('x') and Courier('x'), each sending the desk a message from its first move under one caller key, at one position in their two logs, sent two messages under one key, and the desk took the second as the first's repeat: the courier's message was never taken, and the courier landed as if it had been (S-WORK-05, S-COMMIT-03).
+- **Where:** our code: `MoveMachine::commit_journaling` in `crates/temper-kernel/src/commit.rs`, at a commit's follow-ons and at a give-up's message.
+- **Fixed:** this push. A move's follow-ons, a give-up's message among them, are keyed by its record's actor as the door names it (`MoveMachine::sender_of`: `actor_at_the_door` of its type and id), so two actors never mint one key at one place. A commit stores its keys and nothing derives them again, so commits already written keep theirs.
+
 # Part 2: bugs in the DST harness itself
 
 ## 103. A scenario of the API's routes fills no `{handle}`, so it has failed since the vault's route was listed
