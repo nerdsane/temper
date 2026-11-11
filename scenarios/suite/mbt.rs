@@ -548,7 +548,7 @@ impl Replay {
     fn apply(&mut self, step: Step) -> Result<(), String> {
         self.sim
             .apply(step, &mut self.hearing)
-            .map_err(|failure| failure.message)
+            .map_err(|failure| format!("{SIMULATOR}{}", failure.message))
     }
 
     fn up(&self, node: u64) -> bool {
@@ -736,7 +736,7 @@ impl Replay {
         let ours = move |step: &Step| !matches!(step, Step::Apply(id) | Step::Deliver(id) if held.contains(id));
         self.sim
             .pass_where(ms, ours, &going, &mut self.hearing)
-            .map_err(|failure| failure.message)?;
+            .map_err(|failure| format!("{SIMULATOR}{}", failure.message))?;
         Ok(paused)
     }
 
@@ -847,7 +847,7 @@ impl Replay {
         let transition = self.sim.world().transition();
         self.sim
             .send(node, &actor, &body, &mut self.hearing)
-            .map_err(|failure| failure.message)?;
+            .map_err(|failure| format!("{SIMULATOR}{}", failure.message))?;
         // A node's listener hands a request on at once once its start has ended (`boot_if_down`); a wait at the door
         // would take the seed's steps, which no model step stands for.
         let took = self.sim.world().transition() - transition;
@@ -1141,8 +1141,8 @@ fn replay(seed: u64, trace: &str, text: &[u8]) -> Result<String, (String, String
         ..Options::default()
     };
     let mut hearing = Hearing::default();
-    let sim =
-        Sim::<ThingsMachine>::start(seed, options, &mut hearing).map_err(|failure| (failure.trace, failure.message))?;
+    let sim = Sim::<ThingsMachine>::start(seed, options, &mut hearing)
+        .map_err(|failure| (failure.trace, format!("{SIMULATOR}{}", failure.message)))?;
     let actor = name_at_the_door(&name(RECORD), ID);
     let mut run = Replay {
         sim,
@@ -1214,7 +1214,17 @@ const TRACES: [(&str, &[u8]); 13] = [
     ),
 ];
 
-/// Every trace replayed, each on a cluster this seed starts. A run that fails names every trace that left the model.
+/// The scenario's name, as mod.rs registers it (the suite's guard lets mod.rs name this file only as its module and
+/// its `run`), and as its failure names what broke.
+const NAME: &str = "the_log_models_traces_replay_on_the_cluster";
+
+/// What a failure the simulator's own judges found starts with: the trace check, the core's looks, a drive that
+/// wedged. It is not this replay's comparison that broke, so a plant filed against it is not its catch.
+const SIMULATOR: &str = "the simulator's own judge: ";
+
+/// Every trace replayed, each on a cluster this seed starts. A run that fails names every trace that left the model:
+/// first those its own comparison or driver found, as `<NAME> () broke: ...` (the form a storm invariant's break
+/// takes, which the plant runner reads), and then those the simulator's own judges found.
 pub fn run(seed: u64) -> Ending {
     let mut hashes = String::new();
     let mut failed = vec![];
@@ -1229,7 +1239,13 @@ pub fn run(seed: u64) -> Ending {
     if failed.is_empty() {
         Ending::passed(hashes)
     } else {
+        let (judges, own): (Vec<String>, Vec<String>) = failed.into_iter().partition(|why| why.contains(SIMULATOR));
+        let mut said = vec![];
+        if !own.is_empty() {
+            said.push(format!("{NAME} () broke: {}", own.join(" | ")));
+        }
+        said.extend(judges);
         // One line, as a failed assertion is (`temper-v2 dst` reads the last line of stderr as what failed).
-        Ending::failed(hashes, failed.join(" | ").replace('\n', " "))
+        Ending::failed(hashes, said.join(" | ").replace('\n', " "))
     }
 }
