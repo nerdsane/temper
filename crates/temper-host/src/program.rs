@@ -13,7 +13,7 @@ use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{InputError, RunningScope};
 use temper_kernel::start::{OperatorConfig, StartReport};
 
-use crate::start::{AtTheLog, StartWork, Starting};
+use crate::start::{StartWork, Starting};
 
 /// What a node's program needs of the node it runs on, as it starts. What each listing, ask and wait is while under way
 /// is a type the seam names, not a trait object, so what the program reaches through its seam is what that seam does:
@@ -113,33 +113,27 @@ pub fn asks_on_a_commit<'a>(
     of_this_actor.filter_map(|one| Some((one, one.ask()?))).collect()
 }
 
-/// What a cluster's first start asks its log, over a node's seam: what the node asks its log when it boots, which
-/// records the issuer the operator named if none is recorded (S-CLUSTER-02), each ask through the log's door, as
-/// [`Starting`] says. Each seam's [`ProgramSeam::first_start`] runs this.
+/// A cluster's first start, driven over a node's seam: what the node asks its log when it boots, which records the issuer
+/// the operator named if none is recorded (S-CLUSTER-02), each ask through the log's door. Every decision is
+/// [`Starting`]'s, and this only does what it says, on the seam's listings, asks and waits, as serve's
+/// `ProgramSeam::first_start` drives it on its own node's calls.
 pub async fn asks_of_the_cluster_log<S: ProgramSeam>(seam: &S, config: &OperatorConfig) -> Vec<StartReport> {
     let mut starting = Starting::booted_on(config);
     loop {
-        let at_ms = seam.now_ms();
-        match starting.next(at_ms) {
+        match starting.next(seam.now_ms()) {
             None | Some(StartWork::Done) => break,
             Some(StartWork::Wait(ms)) => seam.wait(ms).await,
             Some(StartWork::List) => {
                 let listed = seam.has_files(CLUSTER_LOG).await;
-                let reply = match starting.listed(seam.cluster_log(), listed, at_ms) {
-                    Some(AtTheLog::Ask(ask)) => seam.ask(CLUSTER_LOG, ask).await,
-                    Some(AtTheLog::Told(reply)) => Some(reply),
-                    Some(AtTheLog::ListingFailed) => {
-                        seam.say(&format!("a listing of {CLUSTER_LOG} failed"));
-                        None
-                    }
-                    Some(AtTheLog::Unreadable(why)) => {
-                        seam.say(&format!("the cluster's log could not read what a start asked: {why:?}"));
-                        None
-                    }
-                    None => None,
-                };
+                starting.listed(seam.cluster_log(), listed, seam.now_ms());
+            }
+            Some(StartWork::Ask(ask)) => {
+                let reply = seam.ask(CLUSTER_LOG, ask).await;
                 starting.heard(reply.as_deref(), seam.now_ms());
             }
+        }
+        for said in starting.said() {
+            seam.say(&said);
         }
     }
     starting.starts().reports()

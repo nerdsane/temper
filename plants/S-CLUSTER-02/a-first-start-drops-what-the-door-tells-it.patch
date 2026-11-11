@@ -1,16 +1,16 @@
 check: first_start_records_the_platform_issuer_once
-why: S-CLUSTER-02: a node's program, which serve and the simulator both run (temper_host::program), drops what its first start is told at the log's door on a log with no files, so a cluster's very first start never hears that no issuer is recorded and never records the one its operator named; the simulator runs this same code, so a run's first start must fail to record it.
+why: S-CLUSTER-02: a node's first start, whose every decision temper_host::start::Starting makes and serve and the simulator both drive, drops what its first start is told at the log's door on a log with no files, so a cluster's very first start never hears that no issuer is recorded and never records the one its operator named; the simulator runs this same code, so a run's first start must fail to record it.
 
-diff --git a/crates/temper-host/src/program.rs b/crates/temper-host/src/program.rs
-index 0853f9c6e..8a92bed46 100644
---- a/crates/temper-host/src/program.rs
-+++ b/crates/temper-host/src/program.rs
-@@ -114,7 +114,7 @@ pub async fn first_start(seam: &impl ProgramSeam, config: &OperatorConfig) -> Ve
-                 let listed = seam.has_files(CLUSTER_LOG).await;
-                 let reply = match starting.listed(seam.cluster_log(), listed, at_ms) {
-                     Some(AtTheLog::Ask(ask)) => seam.ask(CLUSTER_LOG, ask).await,
--                    Some(AtTheLog::Told(reply)) => Some(reply),
-+                    Some(AtTheLog::Told(_)) => None,
-                     Some(AtTheLog::ListingFailed) => {
-                         seam.say(&format!("a listing of {CLUSTER_LOG} failed"));
-                         None
+diff --git a/crates/temper-host/src/start.rs b/crates/temper-host/src/start.rs
+index 77a31967b..38738ce37 100644
+--- a/crates/temper-host/src/start.rs
++++ b/crates/temper-host/src/start.rs
+@@ -109,7 +109,7 @@ impl Starting {
+                 return;
+             }
+             Some(false) => match a_start_told_on_nothing(log, &ask, asked_at_ms) {
+-                Ok(Some(reply)) => Some(reply),
++                Ok(Some(_)) => None,
+                 Ok(None) => {
+                     self.to_the_log = true;
+                     return;
