@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# The simulator and what scenarios share run production and hold no copy of it (C-04, C-09; decision 183). Of the
+# source of crates/temper-sim, crates/temper-scenarios and scenarios/, against every production crate's: no dependency
+# of temper-sim that is neither production nor named with its reason, no impl of a production trait but the I/O seams
+# the guard names (and the kernel's traits in the sample folders the determinism linter names), no integer constant
+# that is a production constant's value under its name, and no function whose body is a production function's token
+# shape. Each copy main held at 40cbc331a is a line of checks/dst-guards/copies.txt, which may only shrink: a copy not
+# on it fails, and so does a line whose copy is gone, so the change that removes a copy removes its line.
+# checks/dst-guards/guards.py says what it can't see. Exit 1 is a copy or a stale line, and exit 2 that this could not
+# read what it reads.
+# covers = ["C-04", "C-09"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "scenarios", "vendor/temperd/crates", "checks/dst-guards", "version:python3"]
+set -uo pipefail
+python3 -I checks/dst-guards/guards.py copies .

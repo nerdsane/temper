@@ -241,7 +241,8 @@ impl Line {
 #[derive(Debug, Default)]
 pub(super) struct Lookout {
     line: Option<Line>,
-    /// A cut was seen to have ended wrongly, between steps. The next step fails the run with this.
+    /// Something went wrong between steps: a cut was seen to have ended wrongly, or a step taken outside the schedule
+    /// failed where nothing could hear it. The next step fails the run with this.
     broken: Option<String>,
     /// When each full disk is due its room back, as it was when it filled.
     full_until: BTreeMap<u64, u64>,
@@ -651,6 +652,12 @@ impl<M: MakesMachine> Sim<M> {
     }
 
     // ---- Every step ----
+
+    /// The run's next step fails with this, which a step taken where no caller could hear its failure said. What was
+    /// said first is kept.
+    pub(super) fn fail_at_the_next_step(&mut self, why: String) {
+        self.lookout.broken.get_or_insert(why);
+    }
 
     /// Looks at a step just before it runs, against what each lasting fault was when it began.
     pub(super) fn watch_before(&mut self, step: &Step) -> Result<(), String> {
