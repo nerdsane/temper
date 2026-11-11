@@ -8,7 +8,7 @@
     reason = "the storm's calls for quiet.rs and schedules.rs, which come next (run/unit-notes/new-dst-design.md)"
 )]
 use temper_ir::kinds::App;
-use temper_kernel::served::ServedMachine;
+use temper_kernel::platform::PlatformMachine;
 use temper_sim::{Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
 
 use super::apps::{self, Place};
@@ -168,7 +168,7 @@ impl Scenario for Judge {
 
 /// One storm's run: production's nodes under the seed's faults, and the judge that watches them.
 pub struct Run {
-    pub sim: Sim<ServedMachine>,
+    pub sim: Sim<PlatformMachine>,
     pub judge: Judge,
     pub swarm: Swarm,
     /// The HTTP front each node's program runs.
@@ -207,7 +207,7 @@ impl Run {
             actors: vec![],
             apps: vec![(counter.hash, counter.app), (relay.hash, relay.app)],
         };
-        let sim = Sim::<ServedMachine>::start(seed, options, &mut judge)
+        let sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
         let mut run = Self {
             sim,
