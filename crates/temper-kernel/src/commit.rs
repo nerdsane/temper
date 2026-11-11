@@ -1526,19 +1526,7 @@ impl LogSoFar {
         self.spend_arming(commit.fired.as_ref());
         self.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
         for written in &commit.written {
-            let mut fields = under_this_bundle(app, written);
-            if let Some(action) = app.action(&commit.action) {
-                for effect in &action.effects {
-                    if let temper_ir::kinds::action::Effect::Set {
-                        field,
-                        value: temper_ir::kinds::expr::Expr::Variant { name, payload: None },
-                        ..
-                    } = effect
-                    {
-                        fields.insert(field.clone(), Value::Sum { variant: name.clone(), payload: None });
-                    }
-                }
-            }
+            let fields = under_this_bundle(app, written);
             let records = core::mem::take(&mut self.records);
             self.records = records.with_stored(&written.record, &written.id, fields);
             self.converts.remove(&(written.record.clone(), written.id.clone()));
