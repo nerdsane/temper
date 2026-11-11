@@ -731,6 +731,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `ClaimedMove::not_heard` in `crates/temper-kernel/src/claims.rs`.
 - **Fixed:** on the branch `work/claims-rework` (3c14f86af), held for Sesh. There, a task whose ask comes to nothing asks it again until the task's deadline (`not_heard(now_ms)`, `CLAIM_ASK_AGAIN`). The same restoration, applied on that branch's text of the scenario (scratch 4a5951fee, never pushed), passes seed 8 twice and seeds 0 to 19. On 065bd1af4, the main that branch merged, seed 8 fails with these words (above), so the fix is that branch's own commits (ws-5, about 1:43 and 1:59 am, 11 November). Whichever of `work/claims-rework` and `work/dstp-d-land-comb` lands second moves the known-failing variant into its folder's list.
 
+## 174. A node unloaded an actor whose outside work was still pending
+
+- **Scenario:** none; the DST measure of `checks/83-start-read-idle` (`checks/start-read-idle/measure.rs`), seeds 11 and 12: "broken: S-CLUSTER-06: seed 11: a node unloaded an actor after 3 attempts with its effect pending", and the same at seed 12.
+- **Found at:** `work/dstp-a1-sim-core` fa07480f3 (decision 183, A1's landing 1), once that landing took out the simulator's `Step::Pin` and `Step::Unpin`, which carried a seam's `keep_loaded` to the engine as no real node does.
+- **Found by:** (b) DST, with no fault needed: the measure runs with faults off, its far side answering 503 for a few turns, and the actor whose effect waits to be asked again unloads at its idle period.
+- **Wrong:** `temper-serve`'s seam does nothing with `NodeSeam::keep_loaded`, since temperd's `Node` offers no pin, so a node unloads an actor while its outside work is pending. `models/kernel/kernel-protocol.md`'s OPEN-2 says a node unloads an actor only when it has nothing pending but its armings (S-CLUSTER-06, S-WORK-03). `docs/NOT-WIRED.md`'s `NodeSeam::keep_loaded` row already listed serve's seam as doing nothing, so the gap was known as not wired; it failed no check until the simulator's stand-in came out.
+- **Where:** our code, by temperd's: `temperd_runtime::node::Node` has no call that keeps an actor loaded, and temperd is not v2's to change (decision 169). The ask is in `run/for-arun.md`.
+- **Fixed:** not yet. `checks/83-start-read-idle` stays red on main with this finding named (`run/reds.md`), the lead's ruling under decision 183.
+
 # Part 2: bugs in the DST harness itself
 
 ## 167. A drawn fault handed a restore torn bytes as if whole, which no real node's bucket client does

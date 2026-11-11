@@ -26,38 +26,47 @@ def t8 : Term := (.app .eq [t1, t2])
 def t9 : Term := (.app .not [t8])
 def t10 : Term := (.app .and [t5, t7, t9])
 def t11 : Term := (.app .eq [t3, t10])
-def t12 : Term := (.app .or [t0, t1])
-def t13 : Term := (.app .not [t0])
-def t14 : Term := (.app .not [t1])
-def t15 : Term := (.app .or [t13, t14])
-def t16 : Term := (.app .or [t0, t2])
-def t17 : Term := (.app .not [t2])
-def t18 : Term := (.app .or [t13, t17])
-def t19 : Term := (.app .or [t1, t2])
-def t20 : Term := (.app .or [t14, t17])
-def t21 : Term := (.app .or [t1, t17])
-def t22 : Term := (.app .or [t17, t17])
+def t12 : Term := (.app .and [t7, t9])
+def t13 : Term := (.app .and [t5])
+def t14 : Term := (.app .and [t9])
+def t15 : Term := (.app .and [t5, t7])
+def t16 : Term := (.app .or [t0, t1])
+def t17 : Term := (.app .not [t0])
+def t18 : Term := (.app .not [t1])
+def t19 : Term := (.app .or [t17, t18])
+def t20 : Term := (.app .or [t0, t2])
+def t21 : Term := (.app .not [t2])
+def t22 : Term := (.app .or [t17, t21])
+def t23 : Term := (.app .or [t1, t2])
+def t24 : Term := (.app .or [t18, t21])
+def t25 : Term := (.app .or [t1, t21])
+def t26 : Term := (.app .or [t21, t21])
+def t27 : Term := (.app .eq [t26, t21])
 def facts : List Term := [t3]
 def commands : List Command := [
   .assume t3,
   .step .distinctElim [] [t11] none,
   .step .eqResolve [0, 1] [] none,
-  .step .andElim [2] [(.int (0))] none,
-  .step .andElim [2] [(.int (1))] none,
-  .step .andElim [2] [(.int (2))] none,
-  .step .notEquivElim1 [3] [] (some t12),
-  .step .notEquivElim2 [3] [] (some t15),
+  .step .cnfAndPos [] [.true_, t5, t12] none,
+  .step .resolution [2, 3] [.true_, t10] (some t5),
+  .step .cnfAndPos [] [t13, t7, t14] none,
+  .step .resolution [2, 5] [.true_, t10] (some t7),
+  .step .cnfAndPos [] [t15, t9, .true_] none,
+  .step .resolution [2, 7] [.true_, t10] (some t9),
   .step .notEquivElim1 [4] [] (some t16),
-  .step .notEquivElim2 [4] [] (some t18),
-  .step .notEquivElim1 [5] [] (some t19),
-  .step .notEquivElim2 [5] [] (some t20),
-  .step .resolution [6, 9] [.true_, t0] (some t21),
-  .step .resolution [12, 11] [.true_, t1] (some t22),
-  .step .factoring [13] [] (some t17),
-  .step .resolution [8, 14] [.true_, t2] (some t0),
-  .step .resolution [10, 14] [.true_, t2] (some t1),
-  .step .resolution [7, 15] [.false_, t0] (some t14),
-  .step .contra [16, 17] [] (some .false_)]
+  .step .notEquivElim2 [4] [] (some t19),
+  .step .notEquivElim1 [6] [] (some t20),
+  .step .notEquivElim2 [6] [] (some t22),
+  .step .notEquivElim1 [8] [] (some t23),
+  .step .notEquivElim2 [8] [] (some t24),
+  .step .resolution [9, 12] [.true_, t0] (some t25),
+  .step .resolution [15, 14] [.true_, t1] (some t26),
+  .step .aciNorm [] [t27] none,
+  .step .eqResolve [16, 17] [] (some t21),
+  .step .resolution [11, 18] [.true_, t2] (some t0),
+  .step .resolution [13, 18] [.true_, t2] (some t1),
+  .step .resolution [10, 19] [.false_, t0] (some t18),
+  .step .contra [20, 21] [] (some .false_)]
 
 /-- Both checkers accept this proof. -/
 theorem accepted : accepts signature [] facts commands = true := by
