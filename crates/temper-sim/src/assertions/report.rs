@@ -403,13 +403,16 @@ const HOLDER_ROUTES: [(&str, Doctor, Doctor); 3] = [
 fn answered_though_replaced(event: &Event) -> Vec<Event> {
     let mut shown = as_it_was(event);
     if let Event::Finished {
+        node,
         actor,
         body: Some(body),
         replaced: true,
         ..
     } = event
     {
+        // The replaced holder's node, as the one whose reply it would have been.
         shown.push(Event::Answered {
+            node: *node,
             call: 0,
             actor: actor.clone(),
             body: body.clone(),

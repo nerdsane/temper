@@ -27,7 +27,7 @@ use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
 use temper_host::program::{ProgramSeam, asks_before_a_request, asks_on_a_commit, node_program};
-use temper_host::start::{AtTheLog, StartWork, Starting};
+use temper_host::start::{StartWork, Starting};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
@@ -841,35 +841,27 @@ impl ProgramSeam for ServeSeam {
     }
     /// Its first start, on this thread to its end, as each of this host's calls holds its thread until done: what it
     /// asks the cluster's log when it boots, which records the issuer the operator named if none is recorded
-    /// (S-CLUSTER-02), each ask through the log's door, as `temper_host::start` says. This loop is serve's own again, as
-    /// it was before 169 (A): the simulator's seam runs `temper_host::program::asks_of_the_cluster_log`, which this
-    /// restates, until a first start that 43-no-issuer can read through a seam is found (inventory A1-7).
+    /// (S-CLUSTER-02), each ask through the log's door. Every decision is `temper_host::start::Starting`'s: this is only
+    /// serve's driver of it, doing what it says on this node's calls, as the simulator's seam drives it through
+    /// `temper_host::program::asks_of_the_cluster_log` (inventory A1-7), and concrete, so 43-no-issuer reads the first
+    /// start by what this node calls.
     fn first_start<'a>(&'a self, config: &'a OperatorConfig) -> Self::Starting<'a> {
         let mut starting = Starting::booted_on(config);
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
         loop {
-            let at_ms = now_ms();
-            match starting.next(at_ms) {
+            match starting.next(now_ms()) {
                 None | Some(StartWork::Done) => break,
                 Some(StartWork::Wait(ms)) => Node::<Hosted<PlatformMachine>>::wait_ms(ms),
                 Some(StartWork::List) => {
-                    let reply = match starting.listed(mint_running(CLUSTER_LOG), self.0.has_files(CLUSTER_LOG), at_ms) {
-                        Some(AtTheLog::Ask(ask)) => reply_of(self.0.ask(CLUSTER_LOG, &ask)),
-                        Some(AtTheLog::Told(reply)) => Some(reply),
-                        Some(AtTheLog::ListingFailed) => {
-                            say(&format!("serve: a listing of {CLUSTER_LOG} failed"));
-                            None
-                        }
-                        Some(AtTheLog::Unreadable(why)) => {
-                            say(&format!(
-                                "serve: the cluster's log could not read what a start asked: {why:?}"
-                            ));
-                            None
-                        }
-                        None => None,
-                    };
+                    starting.listed(mint_running(CLUSTER_LOG), self.0.has_files(CLUSTER_LOG), now_ms())
+                }
+                Some(StartWork::Ask(ask)) => {
+                    let reply = reply_of(self.0.ask(CLUSTER_LOG, &ask));
                     starting.heard(reply.as_deref(), now_ms());
                 }
+            }
+            for said in starting.said() {
+                say(&format!("serve: {said}"));
             }
         }
         Done(Some(starting.starts().reports()))
@@ -1140,8 +1132,10 @@ mod outside {
             }))
         }
 
-        /// This node has no way yet to keep an actor loaded, so the wake-up behind what is pending brings it back.
-        fn keep_loaded(&self, _actor: &str, _keep: bool) {}
+        /// The node keeps the actor loaded while its outside work is pending (S-CLUSTER-06), by the engine's own pin.
+        fn keep_loaded(&self, actor: &str, keep: bool) {
+            self.node.keep_loaded(actor, keep);
+        }
 
         /// A call reaches the modules of its actor's own app, or none, and fails as one that could not be made.
         fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value) -> Running<'a> {

@@ -730,6 +730,8 @@ fn names_its_actor_whole(request: &Request) -> bool {
 pub enum Event {
     /// A caller got this reply.
     Answered {
+        /// The caller's node, which answered it.
+        node: u64,
         call: u64,
         actor: String,
         body: Vec<u8>,
@@ -2417,6 +2419,7 @@ impl<M: MakesMachine> Sim<M> {
         let (call, actor, body) = (self.next_call, actor.to_owned(), body.to_vec());
         let event = match told {
             Ok(reply) => Event::Answered {
+                node: from,
                 call,
                 actor,
                 body,
@@ -4278,6 +4281,15 @@ impl<M: MakesMachine> Sim<M> {
                     let (cluster, work) = (&self.cluster, &mut self.outside_work);
                     let asks = cluster.on_its_clock(node, || work.turn(node, cluster.elapsed_ms()));
                     asked.extend(asks.into_iter().map(|ask| (node, ask)));
+                    // What the work said to keep loaded reaches the node's engine as `Node::keep_loaded` sends it there.
+                    for (actor, keep) in self.outside_work.kept(node) {
+                        let step = if keep {
+                            Step::Pin(node, actor)
+                        } else {
+                            Step::Unpin(node, actor)
+                        };
+                        self.take_alone(step, scenario)?;
+                    }
                 }
             }
             if asked.is_empty() {
@@ -4865,6 +4877,7 @@ impl<M: MakesMachine> Sim<M> {
                 let Request { actor, body } = self.calls.remove(&call)?;
                 Some(match result {
                     Ok(reply) => Event::Answered {
+                        node,
                         call,
                         actor,
                         body,
