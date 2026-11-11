@@ -225,7 +225,8 @@ pub enum FaultKind {
     /// either the connection its answer waits on breaks (`Step::NetBreak`), so the answer goes with it and the sender's
     /// messaging core hears the break, or the handler it waits on holds its thread (`Step::Block`) past its asker's limit
     /// (`ASK_HEARD_WITHIN_MS`), so the asker hears a handler may have run, as a real node's `Node::ask` says once its time
-    /// is up, and the answer that comes after reaches no one.
+    /// is up, and the answer that comes after reaches no one. Either way it lands only on an ask that was out then and
+    /// heard nothing by its limit, as the simulator's own lost answer did before it moved to the boundary.
     AskAnswerLost,
     /// The cluster rolls: each node drains, exits and comes back, one at a time. It is no fault, but
     /// it comes from the seed as they do, a run can leave it out, and a seed set must reach it.
@@ -236,7 +237,7 @@ pub enum FaultKind {
     /// A node's disk fails its reads for one poll of a handler at work there (`Step::FailReads`), then reads again.
     DiskReadsFail,
     /// The next timer entries a node writes meet another write at the bucket, which answers S3's 409
-    /// (`Step::ContendEntries`).
+    /// (`Step::ContendEntries`). It lands on those entries alone, not on a 409 a script sets.
     StoreConflict,
     /// A handler holds its thread for a while, so it can be neither polled nor cancelled (`Step::Block`), as a node's
     /// thread does when it is not scheduled.
@@ -1494,6 +1495,10 @@ pub struct Sim<M: MakesMachine> {
     waiting_out_an_ask: bool,
     /// Asks whose handler a fault held past their asker's limit, not yet heard to end.
     asks_held: BTreeSet<u64>,
+    /// Asks out from a node when a drawn AskAnswerLost broke its connection and lost answers on their way to it. Each
+    /// lands as AskAnswerLost only once its asker has heard nothing by its limit, as a held one does, so a lost answer
+    /// that was no ask's, or an ask heard after all, is no landing.
+    asks_broken: BTreeSet<u64>,
     /// Handlers holding their threads by a fault, by node, that node's life and the work: until when on the run's clock
     /// their thread stays held. Until then the scheduler offers no `Step::Unblock` for them.
     held_handlers: BTreeMap<(u64, u64, u64), u64>,
@@ -1507,6 +1512,8 @@ pub struct Sim<M: MakesMachine> {
     contended_seen: u64,
     /// The node whose timer entries a drawn fault set to meet contention last, if one has: a 409 a script set is no landing.
     contended_node: Option<u64>,
+    /// How many of the entries that drawn fault set to meet contention have not met it yet: once none, a 409 is no landing.
+    contended_left: u64,
     /// The step of the harness's trace at which each asker whose handler a fault held heard nothing by its limit.
     unheard_by_their_limit: Vec<usize>,
     /// Nodes whose disks fail their reads now because a DiskReadsFail drew it, until its end is taken.
@@ -1700,11 +1707,13 @@ impl<M: MakesMachine> Sim<M> {
             ask_to_wait_out: None,
             waiting_out_an_ask: false,
             asks_held: BTreeSet::new(),
+            asks_broken: BTreeSet::new(),
             held_handlers: BTreeMap::new(),
             seen_fault: None,
             seen_landed: vec![],
             contended_seen: 0,
             contended_node: None,
+            contended_left: 0,
             unheard_by_their_limit: vec![],
             reads_failing: BTreeSet::new(),
             read_failures_drawn: BTreeSet::new(),
@@ -2954,7 +2963,12 @@ impl<M: MakesMachine> Sim<M> {
         match (kind, step) {
             (FaultKind::AskAnswerLost, Step::NetBreak(from, to)) => {
                 if self.answers_on((*from, *to)) < answers_before {
-                    self.land_seen(kind, *from);
+                    let life = self.cluster.boots(*from);
+                    let asking = self
+                        .asks_out
+                        .iter()
+                        .filter(|(_, out)| out.node == *from && out.life == life);
+                    self.asks_broken.extend(asking.map(|(call, _)| *call));
                 }
             }
             (FaultKind::AskAnswerLost, Step::Block(node, work)) => {
@@ -2981,7 +2995,10 @@ impl<M: MakesMachine> Sim<M> {
                 self.land_seen(kind, *node);
             }
             (FaultKind::StoreRequestTimedOut, Step::Timeout(id)) => self.land_seen(kind, id.process().node),
-            (FaultKind::StoreConflict, Step::ContendEntries(node, _)) => self.contended_node = Some(*node),
+            (FaultKind::StoreConflict, Step::ContendEntries(node, count)) => {
+                self.contended_node = Some(*node);
+                self.contended_left = u64::from(*count);
+            }
             (FaultKind::DiskReadsFail, Step::FailReads(node, true)) => {
                 self.reads_failing.insert(*node);
                 self.read_fail_wanted = self.read_fail_polls.get(node).map(|work| (*node, *work));
@@ -3002,8 +3019,10 @@ impl<M: MakesMachine> Sim<M> {
         let bitten = self.cluster.bitten();
         let contended = self.cluster.entries_contended();
         if contended > self.contended_seen {
+            let met = contended - self.contended_seen;
             self.contended_seen = contended;
-            if let Some(node) = self.contended_node {
+            if let Some(node) = self.contended_node.filter(|_| self.contended_left > 0) {
+                self.contended_left = self.contended_left.saturating_sub(met);
                 self.land_seen(FaultKind::StoreConflict, node);
             }
         }
@@ -4102,6 +4121,7 @@ impl<M: MakesMachine> Sim<M> {
         let (asks_out, asks_held) = (&self.asks_out, &mut self.asks_held);
         asks_held.retain(|call| asks_out.contains_key(call));
         self.asked_of.retain(|call, _| asks_out.contains_key(call));
+        self.asks_broken.retain(|call| asks_out.contains_key(call));
         let out_of_time = |out: &AskOut| {
             cluster.next_wakeup_ms(out.node) != Some(0) && waited_out(out.asked_at_ms, cluster.mono_ms(out.node))
         };
@@ -4115,6 +4135,11 @@ impl<M: MakesMachine> Sim<M> {
         for (call, out) in due {
             self.asks_out.remove(&call);
             self.asked_of.remove(&call);
+            // A drawn break lost answers on their way to this asker while it was out, and it has heard nothing by its
+            // limit: an ask's answer lost, landing as the base's did, at the limit.
+            if self.asks_broken.remove(&call) && !self.asks_held.contains(&call) {
+                self.land_seen(FaultKind::AskAnswerLost, out.node);
+            }
             // The handler this ask waited on was held past its asker's limit, and its asker has now heard nothing by it.
             if self.asks_held.contains(&call) {
                 self.unheard_by_their_limit.push(self.cluster.trace.len());
