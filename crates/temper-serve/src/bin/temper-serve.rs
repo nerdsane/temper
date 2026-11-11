@@ -486,14 +486,6 @@ fn bundles_of(
     Ok((bundles, followed, outside_work))
 }
 
-/// The app an actor's name is of, as the one door reads a name, so a module call reaches only its own app's modules.
-fn app_of(actor: &str) -> Option<ScopeHandle<AppScope>> {
-    match mint_running(actor) {
-        Ok(RunningScope::Actor(held)) => Some(held.app()),
-        Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
-    }
-}
-
 /// Asks a control actor what its log holds of its app's grants, and adopts the answer.
 fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, one: &FollowedGrants, body: &[u8]) {
     one.heard(ended_of(&node.ask(one.control(), body)).reply());
@@ -958,7 +950,6 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     outside::start(
         &shell.node,
         outside_work,
-        app_of,
         host.deadline_clock(),
         (jitter, &trusted),
         hear_grants,
@@ -1017,11 +1008,11 @@ mod outside {
     use temper_ir::kinds::door::Door;
     use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
     use temper_ir::values::{Name, Value};
-    use temper_kernel::module_call::{FailedCall, ModuleEnded};
+    use temper_kernel::module_call::ModuleEnded;
     use temper_kernel::platform::PlatformMachine;
     use temper_kernel::scope::{AppScope, ScopeHandle, ScopedMap};
     use temper_kernel::seal::KeyBytes;
-    use temper_wasm::{AppModules, DeadlineClock};
+    use temper_wasm::{AppModules, DeadlineClock, run_in_its_app};
     use temperd_runtime::node::{Asked, Confirmed, Node, on_a_thread, run_here};
 
     use super::{WillNotServe, node_failed};
@@ -1116,21 +1107,16 @@ mod outside {
         }
     }
 
-    /// Every app's modules on this node, each reached only through its app's handle, and what says which app an actor's
-    /// name is of, from the one door that reads a name.
+    /// Every app's modules on this node, each reached only through its app's handle.
     #[derive(Clone)]
     struct ModulesHere {
         held: Arc<ScopedMap<AppModules>>,
-        app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
     }
 
     impl ModulesHere {
         /// A call of a module of this actor's own app, or of none, which fails as a call that could not be made.
         fn run(&self, actor: &str, module: &Name, input: &Value) -> (ModuleEnded, Count) {
-            match (self.app_of)(actor).and_then(|app| self.held.get(&app)) {
-                Some(modules) => modules.run(module, input),
-                None => (ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0)),
-            }
+            run_in_its_app(&self.held, actor, module, input)
         }
     }
 
@@ -1142,14 +1128,12 @@ mod outside {
         pub modules: AppModules,
     }
 
-    /// Starts this node's outside work: each app here, what says which app an actor is of, the clock its module calls'
-    /// deadlines count, a seed of jitter with the authorities its https calls trust, and what else hears of each commit,
+    /// Starts this node's outside work: each app here, the clock its module calls' deadlines count, a seed of jitter with the authorities its https calls trust, and what else hears of each commit,
     /// since a node tells one reader. An app that
     /// declares no destination and no module can ask nothing, so its commits cost nothing here.
     pub fn start(
         node: &ThisNode,
         apps: Vec<AppHeld>,
-        app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
         clock: DeadlineClock,
         (seed, trusted): (KeyBytes, &Authorities),
         mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
@@ -1164,10 +1148,7 @@ mod outside {
         for app in apps {
             held.insert(&app.app, app.modules);
         }
-        let modules = ModulesHere {
-            held: Arc::new(held),
-            app_of,
-        };
+        let modules = ModulesHere { held: Arc::new(held) };
         let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
             let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted.clone()));
             (prefix, seam)
