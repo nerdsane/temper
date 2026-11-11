@@ -3056,6 +3056,17 @@ impl<M: MakesMachine> Sim<M> {
         let stored = self.cluster.stored_objects("");
         stored.map(|(key, bytes)| (key.to_owned(), bytes.to_vec())).collect()
     }
+    /// What a restore of this actor would hold, as temperd's own replay rebuilds it from the bucket as it stands, an
+    /// independent reader (`temperd_dst::replay::restorable_rows`): each row of its newest epoch with a first commit, in
+    /// key order. `None` when no epoch of its files has one. What a judge reads, as the suite's audit does, not anything a
+    /// node or a caller can see; a read mid-run may move SQLite's random generator, as the audit's own reads do.
+    ///
+    /// # Errors
+    /// What the replay says of files it can't rebuild or an image it can't read.
+    pub fn rebuilt_rows(&self, actor: &str) -> Rows {
+        let prefix = Self::bucket_prefix(actor);
+        temperd_dst::replay::restorable_rows(prefix.trim_end_matches('/'), self.cluster.stored_objects(&prefix))
+    }
     /// The name this actor's files sit under in the bucket.
     #[must_use]
     pub fn bucket_prefix(actor: &str) -> String {
