@@ -3,6 +3,7 @@
 use crate::{Ending, Entry};
 
 pub mod apps;
+mod inv_door;
 mod inv_holder;
 mod inv_no_gap;
 mod inv_timers_messages;

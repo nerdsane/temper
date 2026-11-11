@@ -23,6 +23,11 @@ const NODES: [u64; 3] = [3, 4, 5];
 const STEPS: [usize; 3] = [40, 80, 160];
 /// How many records of each app a storm's callers ask of, each as likely: a storm draw.
 const RECORDS: [usize; 3] = [2, 4, 8];
+/// One seed in this many puts its first tenant's counter in the simulator's own run scope (tenant 1's app 1), the scope
+/// whose actors the assertion library once named two ways (DST-FINDINGS 178), so that path stays judged: a storm draw.
+const RUN_SCOPE_ONE_IN: usize = 4;
+/// The simulator's own run scope, tenant 1's app 1 (crates/temper-sim's `RUN_APP`): a name, not a bound.
+const RUN_SCOPE: Place = Place { tenant: 1, app: 1 };
 /// How many tenants a seed's cluster serves, each holding one counter and one relay: a storm draw.
 const TENANTS: [usize; 2] = [2, 3];
 /// One caller in this many is of a kind the apps' policies refuse (an app or no one), and one relay in this many names
@@ -81,7 +86,7 @@ impl Swarm {
         let steps = STEPS[draw.choose(STEPS.len())];
         let records = RECORDS[draw.choose(RECORDS.len())];
         let tenant_count = TENANTS[draw.choose(TENANTS.len())];
-        let tenants = (0..tenant_count)
+        let mut tenants = (0..tenant_count)
             .map(|_| {
                 let tenant = an_id(&mut draw);
                 Tenant {
@@ -95,11 +100,17 @@ impl Swarm {
                     },
                 }
             })
-            .collect();
+            .collect::<Vec<Tenant>>();
         let kinds = KINDS
             .iter()
             .map(|(kind, weight)| (*kind, weight.saturating_mul(SCALES[draw.choose(SCALES.len())])))
             .collect();
+        if let Some(first) = tenants.first_mut()
+            && draw.choose(RUN_SCOPE_ONE_IN) == 0
+        {
+            first.counter = RUN_SCOPE;
+            first.relay.tenant = RUN_SCOPE.tenant;
+        }
         Self {
             nodes: (1..=count).collect(),
             steps,
