@@ -38,3 +38,7 @@ scenario=a_head_in_an_answer_is_the_logs seed=0 commit=d73f300c0da788e87797a5cd5
 scenario=a_head_in_an_answer_is_the_logs seed=1 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 263: the receipt of two at position 0 names no head
 scenario=a_head_in_an_answer_is_the_logs seed=2 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 969: node 3: two's log came to BrokenAt(1)
 scenario=a_head_in_an_answer_is_the_logs seed=3 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 281: the receipt of three at position 0 names no head
+
+## Restorations that are red on today's code, landed strict beside the gate (stream D, r5)
+
+History rows 38 (e1ffdf71d), 40 (56a3ae8f6) and 87 (d831c113b), restored in `chained.rs` at d73f300c0, failed seeds of 0-19 with no plant in (at 3bc3ab1b4, job 1-20261111025125-r5-A2), so `chained.rs` and both scenarios are back at main's text, and the restored checks are known-failing scenarios of their own in this folder's `KNOWN_FAILING` (`crate::known`), out of `--list`: `the_chain_stays_whole_on_every_view_under_every_fault` and `a_head_in_an_answer_is_the_logs_on_every_view_under_every_fault`, on `chained_as_restored.rs`, which is `chained.rs` as it stood before those three commits. Their lines above, at d73f300c0, were those scenarios'.

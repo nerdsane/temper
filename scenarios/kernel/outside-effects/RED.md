@@ -119,3 +119,7 @@ scenario=each_answer_takes_its_own_path seed=2 commit=d73f300c0da788e87797a5cd54
 scenario=an_answer_no_statement_permits_writes_nothing seed=0 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 640: the far side answered paying-script, and no view of its log holds that answer's refusal
 scenario=an_answer_no_statement_permits_writes_nothing seed=1 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 657: the far side answered paying-script, and no view of its log holds that answer's refusal
 scenario=an_answer_no_statement_permits_writes_nothing seed=2 commit=d73f300c0da788e87797a5cd54efe58afd42f2b3 assertion=transition 538: the far side answered paying-script, and no view of its log holds that answer's refusal
+
+## A restoration that is red on today's code, landed strict beside the gate (stream D, r5)
+
+History row 70 (dbabbdd29), restored at d73f300c0, failed every seed 0-19 with no plant in (at 3bc3ab1b4, job 1-20261111025125-r5-A2): the lost effect had journaled no outcome 100 s after its holder was lost. So `at_most_once_is_never_sent_twice` is back at main's text, and the restored wait is a known-failing scenario of its own, `a_lost_at_most_once_effect_ends_within_its_wait`, in this folder's `KNOWN_FAILING` (`crate::known`), out of `--list`, held for Sesh because S-WORK-07 names no time for a new holder to journal a lost start unknown. Its lines above, at d73f300c0, were that scenario's.
