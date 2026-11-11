@@ -217,6 +217,17 @@ mod target {
     }
 }
 
+/// The host a name is to the one parse, if the name is a host's name or address and nothing more: the host of the
+/// target `http://<name>/` parses to, when that is the whole name, in lower case and with no brackets. A name for this
+/// cluster's own API is held to this, so that the door compares it with a call's host as the parse reads that
+/// (S-DOOR-07), and a name with a scheme, port or path in it is refused rather than never matching.
+#[must_use]
+pub fn host_alone(name: &str) -> Option<String> {
+    let target = Target::parse(&format!("http://{name}/")).ok()?;
+    let bare = name.strip_prefix('[').and_then(|inner| inner.strip_suffix(']')).unwrap_or(name);
+    (target.host() == bare.to_ascii_lowercase()).then(|| target.host().to_owned())
+}
+
 /// What a request asks the far side to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {

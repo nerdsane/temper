@@ -22,7 +22,7 @@ use temper_api::http::{Framing, frame, framed};
 use temper_api::shell::{self, AskEnded, ShellsNode};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles};
 use temper_egress::authorities::Authorities;
-use temper_egress::client::{Client, Target};
+use temper_egress::client::{Client, host_alone};
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
@@ -163,18 +163,12 @@ struct Settings {
     overdue_fires: Vec<StatedFires>,
 }
 
-/// One name this cluster's API answers under, as the door compares it: the host the client's one parse reads in
-/// `http://<name>/`, which must be the whole name, so a scheme, port or path given with it is refused here rather than
-/// never matching a call.
+/// One name this cluster's API answers under, as the door compares it: a host as the client's one parse reads it, and
+/// nothing more, so a scheme, port or path given with it is refused here rather than never matching a call.
 fn api_name_of(name: &str) -> Result<String, WillNotServe> {
-    let refused = || WillNotServe::Usage("--api-name takes a host's name or address alone, with no scheme, port or path");
-    let target = Target::parse(&format!("http://{name}/")).map_err(|_| refused())?;
-    let bare = name.strip_prefix('[').and_then(|inner| inner.strip_suffix(']')).unwrap_or(name);
-    if target.host() == bare.to_ascii_lowercase() {
-        Ok(target.host().to_owned())
-    } else {
-        Err(refused())
-    }
+    host_alone(name).ok_or(WillNotServe::Usage(
+        "--api-name takes a host's name or address alone, with no scheme, port or path",
+    ))
 }
 
 fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
