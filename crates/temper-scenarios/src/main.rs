@@ -45,6 +45,7 @@ mod kernel_timers;
 mod kernel_typed_status;
 #[path = "../../../scenarios/kernel/unique-key-claims/mod.rs"]
 mod kernel_unique_key_claims;
+mod known;
 #[path = "../../../scenarios/policy/authorized-door/mod.rs"]
 mod policy_authorized_door;
 #[path = "../../../scenarios/policy/policy-engine/mod.rs"]
@@ -134,8 +135,16 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_quint_apps::SCENARIOS)
 }
 
+/// The known-failing facts of folders past host/conformance, each list kept in its own folder.
+fn known_elsewhere() -> impl Iterator<Item = &'static known::KnownFailing> {
+    read_real_app_inputs::KNOWN_FAILING
+        .iter()
+        .chain(read_api_and_install::KNOWN_FAILING)
+}
+
 fn run(name: &str, seed: u64) -> ExitCode {
     let listed = every_scenario().find(|e| e.name == name).map(|e| e.run);
+    let listed = listed.or_else(|| known_elsewhere().find(|k| k.scenario == name).map(|k| k.run));
     let known = host_conformance::KNOWN_FAILING.iter().find(|k| k.scenario == name);
     let Some(scenario) = listed.or_else(|| known.map(|k| k.run)) else {
         eprintln!("no scenario named {name}");
@@ -167,6 +176,17 @@ fn main() -> ExitCode {
                 println!(
                     "{}\t{}\t{}\t{}",
                     known.scenario, known.fact, known.seed, known.description
+                );
+            }
+            for known in known_elsewhere() {
+                let seeds = if known.every_seed { "every seed" } else { "its seed" };
+                println!(
+                    "{}\t{}\t{}\t{}\t{seeds}\t{}",
+                    known.scenario,
+                    known.fact,
+                    known.seed,
+                    known.description,
+                    known.fails_with.join(" | ")
                 );
             }
             ExitCode::SUCCESS
