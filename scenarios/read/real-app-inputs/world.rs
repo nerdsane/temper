@@ -1370,7 +1370,6 @@ impl<N: MakesMachine> World<N> {
             .collect();
         self.run_out(&going)
     }
-
 }
 
 /// A run of one script over the sample app, as an ending.
