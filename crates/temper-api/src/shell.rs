@@ -9,9 +9,9 @@
 //! is asked once: the API, and the caller past it, decide what comes of an ask that ended without a reply. The verdict
 //! an admission is told of is the one that lets its bundle load, if one does, and else the last ([`verdict_among`]).
 //!
-//! What a status asks of the node itself, rather than of an actor, the node answers (S-CLUSTER-07): what each node says
-//! of itself, and a wait held until the node hears something that may have moved what the wait reads, which costs nothing
-//! while nothing does (S-WORK-04).
+//! What a status asks of the node itself, rather than of an actor, the node answers (S-CLUSTER-07): what each node
+//! says of itself, and a wait held until the node hears something that may have moved what the wait reads, which costs
+//! nothing while nothing does (S-WORK-04).
 
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load};

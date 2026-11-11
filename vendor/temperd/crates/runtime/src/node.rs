@@ -178,6 +178,8 @@ pub enum StartHeard {
         epoch: u64,
         reason: StartFailed,
     },
+    /// This node holds the actor no more: it closed its activation, or handed it to another node.
+    Unloaded { actor: String },
 }
 
 /// How this node holds one actor it has a place for, as its program may read it of the runtime's view: the epoch of
@@ -191,19 +193,21 @@ pub struct ActorHeld {
 }
 
 impl StartHeard {
-    fn actor(&self) -> &str {
+    /// Which actor it is of, and whether it says the actor went: what is kept of it until a hearer asks.
+    fn kept_as(&self) -> (String, bool) {
         match self {
-            Self::Ended { actor, .. } | Self::StoreFailed { actor, .. } => actor,
+            Self::Ended { actor, .. } | Self::StoreFailed { actor, .. } => (actor.clone(), false),
+            Self::Unloaded { actor } => (actor.clone(), true),
         }
     }
 }
 
-/// Who hears how each start ended, once someone has asked to, and until then the latest end of each actor's start, which
-/// is told first: a node's first starts end before its program can ask.
+/// Who hears how each start ended and each unload, once someone has asked to, and until then the latest of each actor,
+/// which is told first: a node's first starts end before its program can ask.
 #[derive(Default)]
 struct Starts {
     hear: Option<Box<dyn FnMut(StartHeard) + Send>>,
-    before: BTreeMap<String, StartHeard>,
+    before: BTreeMap<(String, bool), StartHeard>,
 }
 
 type StartHearing = Arc<Mutex<Starts>>;
@@ -266,13 +270,18 @@ struct Running<A: Actor> {
 
 /// A node that stopped holds nothing and never will again, so its process goes, for whatever
 /// restarts it to start a new one.
-fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling, starts: &StartHearing) {
+fn hear_events(
+    events: &Receiver<Event>,
+    waiting: &Waiting,
+    telling: &Telling,
+    starts: &StartHearing,
+) {
     let tell_start = |heard: StartHeard| {
         let mut starts = held(starts);
         match starts.hear.as_mut() {
             Some(hear) => hear(heard),
             None => {
-                starts.before.insert(heard.actor().to_owned(), heard);
+                starts.before.insert(heard.kept_as(), heard);
             }
         }
     };
@@ -324,8 +333,10 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling, s
                     ended: ended.map_err(|failure| StartFailed::of(&failure)),
                 });
             }
+            Event::HandedOff(actor) | Event::Unloaded { actor, .. } => {
+                tell_start(StartHeard::Unloaded { actor });
+            }
             Event::LeaseReady
-            | Event::HandedOff(_)
             | Event::Reply { .. }
             | Event::Refuse { .. }
             | Event::Deliver { .. }
@@ -472,9 +483,9 @@ impl<A: Actor> Node<A> {
             .collect()
     }
 
-    /// Tells `hear` how each start of an actor on this node ends from now on, on the thread that hears the runtime's
-    /// events, so it must not wait: first the latest end of each start that ended before this was asked, then each as it
-    /// comes. One hearer at a time; a later one takes the place of an earlier.
+    /// Tells `hear` how each start of an actor on this node ends, and each unload, from now on, on the thread that
+    /// hears the runtime's events, so it must not wait: first the latest of each actor before this was asked, then each
+    /// as it comes. One hearer at a time; a later one takes the place of an earlier.
     pub fn hear_starts(&self, mut hear: impl FnMut(StartHeard) + Send + 'static) {
         let mut starts = held(&self.0.starts);
         for (_, heard) in std::mem::take(&mut starts.before) {

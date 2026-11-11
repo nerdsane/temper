@@ -147,8 +147,9 @@ pub struct AppReading {
     /// The bundle it serves: the latest any node's program names for it, or none if no node's does.
     pub bundle: Option<String>,
     /// The latest position of its control log that every node holding any of its actors serves under, which is what a
-    /// deploy's caller waits for (S-EVOLVE-03, decision 191 (o)): none while one of them serves none of its bundles, or
-    /// while no node serves it at all. A node that holds none of its actors decides nothing for it, so it doesn't count.
+    /// deploy's caller waits for (S-EVOLVE-03, decision 191 (o)): none while one of them serves none of its bundles,
+    /// or while no node serves it at all. A node that holds none of its actors decides nothing for it, so it doesn't
+    /// count.
     pub adopted_through: Option<u64>,
     /// The earliest timer any node knows of among its actors. An actor no node holds has none to say.
     pub next_due_ms: Option<u64>,

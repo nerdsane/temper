@@ -1304,6 +1304,7 @@ impl Node {
             Event::LeaseReady
             | Event::StartEnded { .. }
             | Event::StoreFailed { .. }
+            | Event::Unloaded { .. }
             | Event::Confirmed { .. } => {}
             Event::Stopped(reason) => {
                 if self.stopped.is_none() {

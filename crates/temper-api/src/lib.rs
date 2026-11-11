@@ -2014,8 +2014,8 @@ impl Api {
         self.changed_under(asked, now_ms, &Nonce(NonceBytes::default()))
     }
 
-    /// The same, under the nonce the shell drew for this request, as a node's shell goes on with a wait: who waits on an
-    /// app's status may be a person of its tenant, whose request may seal what any request of theirs seals.
+    /// The same, under the nonce the shell drew for this request, as a node's shell goes on with a wait: who waits on
+    /// an app's status may be a person of its tenant, whose request may seal what any request of theirs seals.
     pub fn changed_under(&self, asked: Asking, now_ms: u64, nonce: &Nonce) -> Turn {
         if let At::Status(StatusAt::Change(waiting)) = asked.at.as_ref() {
             self.begin(&waiting.request, now_ms, nonce)

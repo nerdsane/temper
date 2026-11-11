@@ -118,6 +118,11 @@ pub enum Event {
     Stopped(String),
     /// A planned handoff of this actor finished.
     HandedOff(String),
+    /// This node closed this actor's activation under this epoch, so it holds it no more.
+    Unloaded {
+        actor: String,
+        epoch: u64,
+    },
     /// This actor's activation hook ended, with what its instance says of its start or why there
     /// is no instance.
     StartEnded {
@@ -914,6 +919,12 @@ impl<A: Actor> Executor<A> {
             }
             Output::Owner(temperd_ownership::Effect::HandedOff(activation)) => {
                 let _ = self.to_owner.send(Event::HandedOff(activation.actor));
+            }
+            Output::Owner(temperd_ownership::Effect::Evicted(activation)) => {
+                let _ = self.to_owner.send(Event::Unloaded {
+                    actor: activation.actor,
+                    epoch: activation.epoch,
+                });
             }
             // A node with no Messaging loads the actor itself. Under Messaging the router takes this.
             Output::Wake { actor, entry } => {

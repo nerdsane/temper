@@ -176,6 +176,7 @@ impl Node {
             }
             Event::Stopped(reason) => panic!("the node stopped: {reason}"),
             Event::HandedOff(_)
+            | Event::Unloaded { .. }
             | Event::Deliver { .. }
             | Event::DeliveryEnded { .. }
             | Event::Confirmed { .. } => {}

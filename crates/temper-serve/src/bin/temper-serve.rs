@@ -159,8 +159,8 @@ struct Settings {
     /// The one file of authorities, as PEM, whose certificates this node takes from an https address it calls. A node
     /// told of none reaches no https address (decision 143, item 12).
     egress_authorities: Option<String>,
-    /// The commit this node's kernel was built from, as its operator says it, for a program no release stamped: a status
-    /// names each node's (S-CLUSTER-07), and a node that can say none answers no status.
+    /// The commit this node's kernel was built from, as its operator says it, for a program no release stamped: a
+    /// status names each node's (S-CLUSTER-07), and a node that can say none answers no status.
     kernel_commit: Option<String>,
     /// The names this cluster's own API answers under, as the operator names them, each a host as the client's one parse
     /// reads it. The door refuses an app's call to any of them on every hop (S-DOOR-07): reading or changing another app
@@ -1025,10 +1025,13 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let boot = Node::<Hosted<PlatformMachine>>::now_ms();
     // What a status says of this node: the commit a release stamped, or else the one its operator names, and how each
     // start here ended, which the runtime tells from now on, the starts before now first.
-    let commit = built_from::stamped().map(|from| from.commit.to_owned()).or_else(|| settings.kernel_commit.clone());
+    let commit = built_from::stamped()
+        .map(|from| from.commit.to_owned())
+        .or_else(|| settings.kernel_commit.clone());
     let kernel_commit = match commit {
         Some(commit) => Some(
-            KernelCommit::parse(&commit).ok_or(WillNotServe::Usage("--kernel-commit takes a commit in lower-case hex"))?,
+            KernelCommit::parse(&commit)
+                .ok_or(WillNotServe::Usage("--kernel-commit takes a commit in lower-case hex"))?,
         ),
         None => None,
     };
@@ -1049,6 +1052,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
                 starts.store_failed(&actor, epoch, said_by(reason.kind));
                 actor
             }
+            StartHeard::Unloaded { actor } => actor,
         };
         drop(starts);
         told.tell(StatusMoved::Start(actor));

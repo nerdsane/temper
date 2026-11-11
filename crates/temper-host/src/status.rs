@@ -12,7 +12,12 @@ use crate::pointers::BoardApp;
 /// How a node holds one actor, by what its runtime says of it: the epoch of its activation there if it has one, whether
 /// that activation serves, and whether its activation hook is running; with its earliest timer if the node knows it.
 #[must_use]
-pub fn placed(actor: String, epoch: Option<u64>, (serving, in_its_hook): (bool, bool), next_due_ms: Option<u64>) -> Placed {
+pub fn placed(
+    actor: String,
+    epoch: Option<u64>,
+    (serving, in_its_hook): (bool, bool),
+    next_due_ms: Option<u64>,
+) -> Placed {
     let holding = match epoch {
         Some(epoch) if serving => Holding::Serving { epoch },
         _ if in_its_hook => Holding::InItsHook,
@@ -54,6 +59,8 @@ pub fn start_ended(starts: &mut NodeStarts, (actor, epoch): (&str, u64), ended: 
     match ended {
         Ok(said) => starts.hook_said(actor, epoch, said),
         Err((StoreSaid::Other, said)) => starts.hook_failed(actor, epoch, said),
-        Err((said @ (StoreSaid::FileUnreadable | StoreSaid::DiskRefused), _)) => starts.store_failed(actor, epoch, said),
+        Err((said @ (StoreSaid::FileUnreadable | StoreSaid::DiskRefused), _)) => {
+            starts.store_failed(actor, epoch, said);
+        }
     }
 }
