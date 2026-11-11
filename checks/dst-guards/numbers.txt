@@ -1184,7 +1184,7 @@ scenarios/suite/storm.rs RECORDS [2,4,8] | new: storm draw (decision 189): how m
 scenarios/suite/storm.rs RUN_SCOPE sha256:ae4112225ab3c39f | new: a name, not a bound (decision 189): the simulator's own run scope, tenant 1's app 1 (temper-sim's RUN_APP), which DST-FINDINGS 178's path runs through
 scenarios/suite/storm.rs RUN_SCOPE_ONE_IN 4 | new: storm draw (decision 189): one seed in this many puts its first tenant's counter in the run scope, so the path DST-FINDINGS 178 fixed stays judged
 scenarios/suite/storm.rs SCALES [1,2,4] | new: storm draw (decision 189): what a seed multiplies a kind's weight by, as temperd's swarm.rs scales its kinds
-scenarios/suite/storm.rs STEPS [40,80,160] | new: storm draw (decision 189): how many steps a seed's storm draws, and how many its setup may take before them, until an app is installed through the front (the lead, 11 November)
+scenarios/suite/storm.rs STEPS [40,80,160] | new: storm draw (decision 189): how many steps a seed's storm draws, and how many requests of the install path its setup may make before them, until an app is installed through the front (the lead, 11 November)
 scenarios/suite/storm.rs TENANTS [2,3] | new: storm draw (decision 189): how many tenants a seed's cluster serves
 scenarios/suite/storm.rs of.nodes (1..=count).collect() | new: storm draw: nodes 1 to the count a seed draws from NODES
 scenarios/suite/storm.rs of.steps shorthand:steps | new: storm draw: the length a seed draws from STEPS
