@@ -852,11 +852,6 @@ impl ValueSide for OnTerms {
         self.apply("id_of", vec![record, *id])
     }
 
-    fn made_id(&mut self, record: &Name, text: &TermId) -> Step<TermId> {
-        let record = self.word(record.as_str())?;
-        self.apply("id_named", vec![record, *text])
-    }
-
     fn person_of(&mut self, principal: &TermId) -> Step<TermId> {
         self.apply("person_of", vec![*principal])
     }
