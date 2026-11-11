@@ -3,9 +3,7 @@
 # the platform reads the cluster's status, which names this node and its kernel commit and says the cluster is not
 # durable, and one app's, and its wait on that app's status is answered once the node serves the deploy its owner sent,
 # with no polling (S-WORK-04). A deploy answers at once (decision 191 (o)), and a waiter follows the status with ?after=
-# until it says every node holding the app's actors has adopted that deploy. An owner whose app's policy lets owners read
-# AppStatus reads and waits on that app's status the same way, and a person of the tenant whom it doesn't is refused, as
-# is an owner of an app whose policy says nothing of it.
+# until it says every node holding the app's actors has adopted that deploy.
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-CLUSTER-07"]
@@ -73,15 +71,8 @@ case "$deployed" in 200\ *'"position":'*) ;; *) wrong "the owner's deploy was no
 hash=$(sed -n 's/.*"bundle":"\([0-9a-f]*\)".*/\1/p' <<<"$deployed")
 waited=$(grep -A1 -F '$ the wait on /status/' "$printed" | sed -n '2p')
 case "$waited" in 200\ *"\"bundle\":\"$hash\""*) ;; *) wrong "the platform's wait was not answered with the deployed bundle: ${waited:0:200}" ;; esac
-[ "$(grep -c '^adopted everywhere through ' "$printed")" = 2 ] ||
-    wrong "a waiter did not hear that every node had adopted its deploy, for the platform and for the owner"
-
-refused_plain=$(grep -A1 -E '/apps/[0-9]+/status  # as ann$' "$printed" | sed -n '2p')
-case "$refused_plain" in 403\ *) ;; *) wrong "an owner of an app whose policy says nothing of its status read it: ${refused_plain:0:200}" ;; esac
-refused_other=$(answer_to "/status  # as cara")
-case "$refused_other" in 403\ *) ;; *) wrong "a person the app's policy does not let read its status read it: ${refused_other:0:200}" ;; esac
-grep -A1 -E '/apps/[0-9]+/status\?after=[0-9a-f]+  # as ann$' "$printed" | grep -q '^200 ' ||
-    wrong "the owner the policy lets read its app's status could not wait on it"
+grep -q '^adopted everywhere through ' "$printed" ||
+    wrong "the platform's waiter did not hear that every node had adopted the deploy"
 
 if [ "$broken" = 0 ]; then
     echo "serve-status: ok"

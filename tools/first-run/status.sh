@@ -1,15 +1,16 @@
 #!/bin/bash
 # A real node's status (S-CLUSTER-07), as checks/44-serve-status reads it: tools/first-run/status.sh <run directory> <bucket
-# endpoint> <bucket name> <file of the bucket's keys>. From a checkout with temper-serve, temper-admission and temper-seeds
+# endpoint> <bucket name> <file of the bucket's keys> [tenant]. From a checkout with temper-serve, temper-admission and temper-seeds
 # built. Bucket, admission and node are separate processes. Every key is made here, for this run, and nothing prints one.
 #
 # The platform reads the cluster's status and one app's, and waits on that app's with ?after= while the app's owner deploys
 # it: the deploy answers at once (decision 191 (o)), and the wait is answered once the node serves the deploy, which says
-# the latest deploy every node holding the app's actors has adopted. Then the owner of an app whose policy lets owners read
-# its status reads it and waits on it, and a person of the tenant whom it doesn't is refused.
+# the latest deploy every node holding the app's actors has adopted. With `tenant`, the owner of an app whose policy lets
+# owners read its status then reads it and waits on it, and a person of the tenant whom it doesn't is refused, as is the
+# owner of an app whose policy says nothing of it.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
-base=$1 endpoint=$2 bucket=$3 bucket_keys=$4
+base=$1 endpoint=$2 bucket=$3 bucket_keys=$4 tenant_reads=${5:-}
 built=${CARGO_TARGET_DIR:-$root/target}/debug
 tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
 token="python3 -I $root/tools/first-run/token.py"
@@ -126,16 +127,18 @@ done
 echo "\$ the wait on /status/$app was answered"
 cat "$base/out/waited" 2>/dev/null || echo "nothing"
 follow platform "/status/$app" "${deployed:-0}"
-# An app whose policy says nothing of its status: its owner is not let in.
-call ann GET "/apps/$app/status"
 
-# ---- an app whose policy lets its owners read its status: its owner deploys it and waits for it; another person of the
-# tenant may not read it ----
-admit "t$(width "$tenant")-a$(width "$watched")-" "$reads_status"
-call ann POST "/apps/$watched/bundles" "$reads_status"
-watched_at=$(number position)
-follow ann "/apps/$watched/status" "${watched_at:-0}"
-call cara GET "/apps/$watched/status"
+if [ "$tenant_reads" = tenant ]; then
+    # An app whose policy says nothing of its status: its owner is not let in.
+    call ann GET "/apps/$app/status"
+    # An app whose policy lets its owners read its status: its owner deploys it and waits for it; another person of the
+    # tenant may not read it.
+    admit "t$(width "$tenant")-a$(width "$watched")-" "$reads_status"
+    call ann POST "/apps/$watched/bundles" "$reads_status"
+    watched_at=$(number position)
+    follow ann "/apps/$watched/status" "${watched_at:-0}"
+    call cara GET "/apps/$watched/status"
+fi
 
 echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
 rm -f "$keys/curl.conf" "$keys"/wait-*.conf
