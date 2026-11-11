@@ -9,7 +9,7 @@
 //! deploys a new version waits on a node taking up the pointer (`RED.md`).
 use std::collections::BTreeSet;
 
-use super::notes::{PAST_ANY_LEASE_MS, app, move_body, name, stopped, under_faults};
+use super::notes::{Way, app, move_body, name, reply_to, stopped, under_faults};
 use crate::Ending;
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
@@ -92,8 +92,6 @@ struct OwnStatements {
     working: bool,
     keys: u64,
     unread: BTreeSet<(u64, String)>,
-    reply: Option<Vec<u8>>,
-    not_answered: Option<String>,
 }
 
 impl OwnStatements {
@@ -141,8 +139,6 @@ impl Scenario for OwnStatements {
             Event::Finished { node, actor, .. } | Event::Restored { node, actor, .. } => {
                 self.unread.insert((*node, actor.clone()));
             }
-            Event::Answered { reply, .. } => self.reply = Some(reply.clone()),
-            Event::NotAnswered { error, .. } => self.not_answered = Some(error.clone()),
             _ => {}
         }
         Ok(())
@@ -157,7 +153,8 @@ impl Scenario for OwnStatements {
     }
 }
 
-/// One move from a person, with no faults drawn and no time passing unless the work needs it, and its answer.
+/// One move from a person, past the door as a node's shell sends it, from the node a script asks from, by the scenarios'
+/// one client ([`reply_to`]), and what its last try was answered.
 fn ask(
     sim: &mut Sim<ServedMachine>,
     checks: &mut OwnStatements,
@@ -166,29 +163,20 @@ fn ask(
 ) -> Result<MoveReply, Failure> {
     let key = checks.key();
     let body = move_body(called, actor, Person, &key);
-    checks.reply = None;
-    checks.not_answered = None;
-    sim.send(ASKS_FROM, actor, &body, checks)?;
-    sim.drive(checks, |_| true, |_| false)?;
-    if checks.reply.is_none() && checks.not_answered.is_none() {
-        let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
-        sim.pass(PAST_ANY_LEASE_MS, &up, checks)?;
-    }
-    if let Some(reply) = checks.reply.take() {
-        return MoveReply::from_bytes(&reply).map_err(|why| {
+    match reply_to(sim, checks, (Way::Shell, ASKS_FROM), actor, &body)? {
+        Ok(reply) => MoveReply::from_bytes(&reply).map_err(|why| {
             stopped(
                 sim,
                 seed,
                 format!("{called} on {actor} got a reply that does not read: {why:?}"),
             )
-        });
+        }),
+        Err(said) => Err(stopped(
+            sim,
+            seed,
+            format!("{called} on {actor} was asked and said {said}"),
+        )),
     }
-    let said = checks.not_answered.take().unwrap_or_else(|| "nothing".to_owned());
-    Err(stopped(
-        sim,
-        seed,
-        format!("{called} on {actor} was asked and said {said}"),
-    ))
 }
 
 fn applies(
