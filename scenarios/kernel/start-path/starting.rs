@@ -15,11 +15,13 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
-use temper_kernel::commit::{CommitRecord, MachineFrom, MoveRequest, MoveTable, Serving};
+use temper_kernel::claims::name_at_the_door;
+use temper_kernel::commit::{CommitRecord, MoveRequest, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{ReadOutcome, ReadRequest, WriteOutcome};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, field};
 use temper_kernel::scope::{RunningScope, mint_running};
+use temper_kernel::served::{HeldBundle, ServedMachine};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, ReadAnswer, StartFailure, StartStatus};
 use temper_kernel::{MakesMachine, Row};
 use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World};
@@ -36,8 +38,8 @@ pub const PAST_ANY_LEASE_MS: u64 = 25_000;
 pub const EXPIRY_MS: i128 = 60_000;
 /// The hash of the bundle these actors run under.
 pub const BUNDLE: &str = "822d14d1a8fc7cd0e5ba89cdac8b9c4a9578a5dc0d1748b509d222df3276f092";
-/// The position of the control actor's log these actors run under.
-pub const CONTROL_POSITION: u64 = 1;
+/// The position of the control actor's log these actors run under: the first, as serve starts every app it holds.
+pub const CONTROL_POSITION: u64 = 0;
 /// How many times, with time passing, one ask is sent before what it last heard stands.
 const ATTEMPTS: usize = 6;
 /// How many times a caller asks a door whose listing keeps failing, under faults that end.
@@ -189,23 +191,34 @@ pub fn the_table() -> TransitionTable {
     TransitionTable::new(app())
 }
 
-/// What the orders' actors serve: this app's table, under this bundle and control position.
-#[derive(Debug)]
-pub struct OrdersApp;
-impl MoveTable for OrdersApp {
-    fn table() -> TransitionTable {
-        the_table()
-    }
-    fn serving() -> Serving {
-        Serving {
-            bundle: BUNDLE.to_owned(),
-            control_position: CONTROL_POSITION,
-        }
-    }
+/// The tenant and the app the orders' actors are held under, by which a node names them.
+pub const ORDERS_TENANT: u128 = 3;
+pub const ORDERS_APP: u128 = 31;
+
+/// The name a node's door gives the actor of the order with this id.
+pub fn an_order(id: &str) -> String {
+    actor_of(ORDERS_TENANT, ORDERS_APP, &name_at_the_door(&name("Order"), id))
 }
 
-/// The real machine serving that app, as a host makes one.
-pub type Orders = MachineFrom<OrdersApp>;
+/// The one real machine a node runs, serving the orders' app as the node holds it (`orders_on_the_seam`), not a table
+/// of its own (inventory E-W85).
+pub type Orders = ServedMachine;
+
+/// `on_the_seam`, with the orders' app held as a node holds it: this app's table under its bundle, from the control
+/// actor's first position.
+pub fn orders_on_the_seam() -> Options {
+    let serving = Serving {
+        bundle: BUNDLE.to_owned(),
+        control_position: CONTROL_POSITION,
+    };
+    Options {
+        apps: vec![(
+            actor_of(ORDERS_TENANT, ORDERS_APP, "any"),
+            HeldBundle::of(app(), serving),
+        )],
+        ..on_the_seam()
+    }
+}
 
 /// An agent acting for a person, as the door would verify one.
 pub fn the_agent() -> Principal {
@@ -217,10 +230,14 @@ pub fn the_agent() -> Principal {
 }
 
 /// The id of the record an actor of this name holds, which is the name past its scope: the scope is the kernel's, and no
-/// part of an id.
+/// part of an id. An order's actor goes by the door's name, `Order-` and its id, which for the ids here, letters, digits
+/// and `-` alone, is that id unchanged.
 pub fn id_held_by(actor: &str) -> OpaqueId {
     match mint_running(actor) {
-        Ok(RunningScope::Actor(actor)) => OpaqueId::new(actor.scope().actor().as_str().to_owned()),
+        Ok(RunningScope::Actor(actor)) => {
+            let own = actor.scope().actor().as_str();
+            OpaqueId::new(own.strip_prefix("Order-").unwrap_or(own).to_owned())
+        }
         Ok(RunningScope::PlatformLog(_)) | Err(_) => OpaqueId::new(actor.to_owned()),
     }
 }

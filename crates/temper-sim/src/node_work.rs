@@ -17,6 +17,7 @@ use temper_egress::door::EgressDoor;
 use temper_egress::effects::{DoorCall, DoorCalling};
 use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting};
 use temper_host::program::{self, ProgramSeam};
+use temper_io::listen::Ready;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::Milliseconds;
 use temper_ir::values::{Name, Value};
@@ -416,6 +417,8 @@ pub(crate) struct ProgramOfALife {
     seam: ProgramSeamHere,
     starting: Option<Underway>,
     pub(crate) reports: Option<Vec<StartReport>>,
+    /// Opened once its start has ended, as serve opens its listener's (`temper_io::listen::Ready`).
+    ready: Ready,
 }
 
 impl Debug for ProgramOfALife {
@@ -445,6 +448,7 @@ impl ProgramOfALife {
             seam,
             starting: Some(starting),
             reports: None,
+            ready: Ready::not_yet(),
         }
     }
 
@@ -460,6 +464,7 @@ impl ProgramOfALife {
         {
             self.starting = None;
             self.reports = Some(reports);
+            self.ready.open();
         }
         let mut desk = self.seam.desk();
         ProgramAsked {
@@ -486,6 +491,11 @@ impl ProgramOfALife {
     /// Its node's outside work has begun, and it hears each commit it confirms.
     pub(crate) fn runs_off_handlers(&self) -> bool {
         self.seam.desk().handlers_on
+    }
+
+    /// What its node's callers are held until: opened once its start has ended.
+    pub(crate) fn ready(&self) -> Ready {
+        self.ready.clone()
     }
 
     /// When the wait its start is in ends, on its node's monotonic clock, if it is in one.

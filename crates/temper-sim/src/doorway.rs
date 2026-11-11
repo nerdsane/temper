@@ -12,15 +12,22 @@
 //! caller after the close, resets it, and the caller loses what it hadn't yet read of what was written back.
 //!
 //! Its faults come from the seed: what a caller sent arrives in pieces of a size the seed picks.
+//!
+//! A caller the simulator runs without a connection, a scenario's own call or a workload's request, is held at its node
+//! by the same rule a node's listener holds each whole request by, `temper_io::listen::held_for_its_node`, until its node
+//! is ready or its deadline comes ([`HeldAtItsNode`]): what stands in is only that node's clock and a look at each turn.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
-use temper_io::listen::{Answers, Connection, Ended, Listener, Turns, Waiting, take_connections};
-pub use temper_io::listen::{Reading, Reads, Ready};
+use temper_io::listen::{
+    Answers, Connection, Ended, Listener, Turns, Waiting, deadline_from, held_for_its_node, take_connections,
+};
+pub use temper_io::listen::{Held, Reading, Reads, Ready};
 use temper_ir::limits::Milliseconds;
 use temperd_dst::Schedule;
 
@@ -421,5 +428,82 @@ impl<R> Future for Answered<R> {
             }
             None => Poll::Pending,
         }
+    }
+}
+
+/// A node's clock, for a caller the simulator runs without a connection, held at that node: the time on the node's
+/// monotonic clock, told it before each look, and a wait looked at again each time. It runs no connection's work.
+#[derive(Debug, Default)]
+struct NodeTurns {
+    now_ms: AtomicU64,
+}
+
+impl Turns for NodeTurns {
+    fn now_ms(&self) -> u64 {
+        self.now_ms.load(Ordering::Relaxed)
+    }
+
+    /// No connection's work runs here: the caller is the simulator's own.
+    fn spawn(&self, _work: Work) -> bool {
+        false
+    }
+
+    /// Looked at each time the run looks at the caller it holds, at the node's time then.
+    fn until_ready<'a>(&'a self, ready: &'a Ready, until_ms: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(std::future::poll_fn(move |_| {
+            if ready.is_open() || self.now_ms() >= until_ms {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        }))
+    }
+}
+
+/// A caller's whole request held at its node until that node is ready or the request's deadline comes, by the rule a
+/// node's listener holds each it reads by (`temper_io::listen::held_for_its_node`, S-CLUSTER-03), on its node's clock.
+pub(crate) struct HeldAtItsNode {
+    turns: Arc<NodeTurns>,
+    holding: Pin<Box<dyn Future<Output = Held> + Send>>,
+    until_ms: u64,
+}
+
+impl std::fmt::Debug for HeldAtItsNode {
+    /// When it is held until, as what it holds is a future.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeldAtItsNode")
+            .field("until_ms", &self.until_ms)
+            .finish_non_exhaustive()
+    }
+}
+
+impl HeldAtItsNode {
+    /// A whole request that came at this time on its node's clock, to a node that is ready once this is.
+    pub(crate) fn from(now_ms: u64, ready: Ready) -> Self {
+        let turns = Arc::new(NodeTurns {
+            now_ms: AtomicU64::new(now_ms),
+        });
+        let until_ms = deadline_from(now_ms);
+        let on = turns.clone();
+        let holding = Box::pin(async move { held_for_its_node(on.as_ref(), &ready, until_ms).await });
+        Self {
+            turns,
+            holding,
+            until_ms,
+        }
+    }
+
+    /// How it stands at this time on its node's clock: how its hold ended, or `None` while it is held.
+    pub(crate) fn look(&mut self, now_ms: u64) -> Option<Held> {
+        self.turns.now_ms.store(now_ms, Ordering::Relaxed);
+        match self.holding.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(held) => Some(held),
+            Poll::Pending => None,
+        }
+    }
+
+    /// When on its node's clock its hold ends if its node is not ready by then.
+    pub(crate) const fn until_ms(&self) -> u64 {
+        self.until_ms
     }
 }

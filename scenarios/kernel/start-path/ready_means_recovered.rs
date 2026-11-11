@@ -12,7 +12,8 @@
 //! that fails is no corrupt record. A read that came early waits for the ready actor's answer or its typed failure, and
 //! sees everything answered before the nodes died. A fire runs as the principal that armed it.
 use super::starting::{
-    EXPIRY_MS, Heard, NODES, Orders, Run, commits_in, move_of, name, on_the_seam, read_of, scripted, the_agent,
+    EXPIRY_MS, Heard, NODES, Orders, Run, an_order, commits_in, move_of, name, orders_on_the_seam, read_of, scripted,
+    the_agent,
 };
 use crate::Ending;
 use temper_kernel::outcome::ReadOutcome;
@@ -30,31 +31,32 @@ const WORKLOAD: usize = 40;
 const WATCHED_MS: u64 = 20 * 60_000;
 
 fn script(run: &mut Script) -> Result<(), Failure> {
+    let held = HELD.map(an_order);
     let mut last_answered = Vec::new();
-    for (from, order) in NODES.into_iter().zip(HELD) {
+    for (from, order) in NODES.into_iter().zip(&held) {
         run.committed(from, order, "Hold")?;
         last_answered.push(run.committed(from, order, "Note")?);
     }
     run.every_node_dies()?;
-    for (order, position) in HELD.into_iter().zip(&last_answered) {
+    for (order, position) in held.iter().zip(&last_answered) {
         run.heard.reads_as(order, ReadAnswer::Found);
         run.heard.answered(order, *position);
     }
     let down = DOWN_MS[Schedule::stream(run.seed, "down").choose(DOWN_MS.len())];
     run.every_node_boots_after(down)?;
-    for order in HELD {
+    for order in &held {
         run.send_now(NODES[0], order, &read_of(order))?;
     }
     for at in 0..WORKLOAD {
-        let order = HELD[at % HELD.len()];
+        let order = &held[at % held.len()];
         run.heard.sends(Request {
-            actor: order.to_owned(),
+            actor: order.clone(),
             body: move_of("Note", order, &format!("work-{at}")),
         });
     }
     run.under_the_seeds_faults()?;
 
-    for (order, position) in HELD.into_iter().zip(&last_answered) {
+    for (order, position) in held.iter().zip(&last_answered) {
         let outcome = run.read(NODES[0], order)?;
         let reflects = match &outcome {
             ReadOutcome::Found { reflects, .. } => reflects.position,
@@ -72,7 +74,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
             ));
         }
     }
-    if run.heard.ready_seen() < HELD.len() {
+    if run.heard.ready_seen() < held.len() {
         return run.fail(format!(
             "{} starts were seen ready: nothing tested",
             run.heard.ready_seen()
@@ -80,7 +82,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     }
 
     run.pass(WATCHED_MS)?;
-    for order in HELD {
+    for order in &held {
         let ended = run.ask(NODES[0], order, &read_of(order))?;
         if !matches!(ended, Event::Answered { .. }) {
             return run.fail(format!("{order} was read after the faults and ended as {ended:?}"));
@@ -105,5 +107,5 @@ fn script(run: &mut Script) -> Result<(), Failure> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    scripted::<Orders>(seed, on_the_seam(), Heard::holding_ready_to_its_word(), script)
+    scripted::<Orders>(seed, orders_on_the_seam(), Heard::holding_ready_to_its_word(), script)
 }
