@@ -32,9 +32,9 @@ each simulator function named `weight...` (the fault weights, arm by arm) and of
 
 Each guard's list sits beside this file. A line of `copies.txt` or a row of `fault-free.txt` marked `owed` is a
 pathology found on main at `BASE` that may only shrink: it must still be found at `BASE`, as many times or more, so no
-line can be written in for a new copy or phase, and a line no longer found fails, saying "a listed violation is gone;
-delete its row", until the change that removed its thing removes it too. A row of `fault-free.txt` that names a SPEC ID and says why is a phase that draws no faults on
-purpose. A pin of `numbers.txt` marked `base` must hold how the number was written at `BASE`; anything else takes
+line can be written in for a new copy or phase, and a line no longer found fails, saying "a listed violation is
+gone; delete its row" (for a pin, "a pinned number is gone"), until the change that removed its thing removes it too.
+A row of `fault-free.txt` that names a SPEC ID and says why is a phase that draws no faults on purpose. A pin of `numbers.txt` marked `base` must hold how the number was written at `BASE`; anything else takes
 `decision <n>`, and a number new to its file `decision <n>` or `new: <why>`. A file that `BASE` did not have needs no
 pins (a new scenario's numbers change nothing), but a pin it has must hold.
 
@@ -684,10 +684,11 @@ def run_fault_free(root):
             continue
         listed, spec, why = row
         if count < listed:
-            print(f"a listed violation is gone ({listed - count} of {listed}); lower its row's count to {count} in {HERE}/fault-free.txt in the change that removed it: {where}")
+            gone = "a listed violation is gone" if spec == "owed" else "a listed phase is gone"
+            print(f"{gone} ({listed - count} of {listed}); lower its row's count to {count} in {HERE}/fault-free.txt in the change that removed it: {where}")
             broken = 1
         elif count > listed:
-            print(f"a phase with no faults beyond its row: {where} is in the tree {count} times and {HERE}/fault-free.txt says {listed}; make it draw faults, or give the new one a row with its SPEC ID and why")
+            print(f"a phase with no faults beyond its row: {where} is in the tree {count} times and {HERE}/fault-free.txt says {listed}; make the new one draw faults, or, if it must not, make the row's count {count} with a SPEC ID and why in place of owed")
             broken = 1
         if spec == "owed":
             if then.get(key, 0) < listed:
@@ -697,7 +698,8 @@ def run_fault_free(root):
             print(f"{HERE}/fault-free.txt: {where} needs a SPEC ID that says why it draws no faults, and its reason: {spec!r}")
             broken = 1
     for key in sorted(set(rows) - set(now)):
-        print(f"a listed violation is gone; delete its row from {HERE}/fault-free.txt in the change that removed it: {' '.join(key)}")
+        gone = "a listed violation is gone" if rows[key][1] == "owed" else "a listed phase is gone"
+        print(f"{gone}; delete its row from {HERE}/fault-free.txt in the change that removed it: {' '.join(key)}")
         broken = 1
     if not broken:
         owed = sum(1 for r in rows.values() if r[1] == "owed")
@@ -748,7 +750,7 @@ def run_numbers(root):
             print(f"{HERE}/numbers.txt: {where}'s pin says {said!r}, which is not base, decision <n> or new: <why>")
             broken = 1
     for key in sorted(set(pins) - set(now)):
-        print(f"a listed violation is gone; delete its row from {HERE}/numbers.txt in the change that removed it: {' '.join(key)}")
+        print(f"a pinned number is gone; delete its row from {HERE}/numbers.txt in the change that removed it: {' '.join(key)}")
         broken = 1
     if not broken:
         print(f"dst numbers: {len(now)} pinned, none changed without a decision row")
