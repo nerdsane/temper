@@ -135,6 +135,30 @@ fn binary(op: BinaryOp, one: Expr, two: Expr) -> Expr {
     Expr::Binary(op, Box::new(one), Box::new(two))
 }
 
+/// A guard's link saying that a message caused the move, `require(by_message(c), ...)`.
+fn by_message() -> Require {
+    Require {
+        condition: Expr::CausedBy(Cause::Message),
+        sentence: sentence("A message brings this."),
+    }
+}
+
+/// A guard's link that reads the move's sender.
+fn reads_its_sender() -> Require {
+    Require {
+        condition: binary(BinaryOp::NotEqual, Expr::Sender, Expr::Literal(Value::Text("".to_string().into()))),
+        sentence: sentence("Some record sent it."),
+    }
+}
+
+/// The move's sender as text.
+fn sender_as_text() -> Expr {
+    Expr::Format {
+        template: "{}".to_string().into(),
+        values: vec![Expr::Sender],
+    }
+}
+
 fn set(field: &str, value: Expr) -> Effect {
     Effect::Set {
         on: Target::This,
@@ -1955,6 +1979,169 @@ fn action_breaks() -> Vec<Break> {
             kind: Kind::Action,
             problem: Problem::Undeclared(name("Ghost")),
         },
+        // Decision 164 (s): a move reads its own id in a make's id, and nowhere else. Decision 191 (j): a message's input
+        // never holds it, since its receiver reads its sender.
+        Break {
+            what: "a message to the record the sender's own id names",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    action: name("Greet"),
+                    to: Expr::OwnId,
+                    input: [(name("note"), number(1))].into(),
+                    paths: OutcomePaths::default(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::OwnIdOutsideAMakesId,
+        },
+        Break {
+            what: "a message whose input holds the sender's own id",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    action: name("Greet"),
+                    to: this_field("Order", "customer"),
+                    input: [(
+                        name("note"),
+                        Expr::Format {
+                            template: "{}".to_string().into(),
+                            values: vec![Expr::OwnId],
+                        },
+                    )]
+                    .into(),
+                    paths: OutcomePaths::default(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::OwnIdOutsideAMakesId,
+        },
+        Break {
+            what: "a guard that reads the move's own id",
+            change: |app| {
+                the_action(app, "Close").guard.push(Require {
+                    condition: binary(BinaryOp::Equal, Expr::OwnId, this_field("Order", "customer")),
+                    sentence: sentence("It is its own customer."),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::OwnIdOutsideAMakesId,
+        },
+        // Decision 191 (j): only a move a message caused reads its sender, past the guard's link that says so.
+        Break {
+            what: "a move no message names that reads its sender",
+            change: |app| {
+                let close = the_action(app, "Close");
+                close.guard.push(by_message());
+                close.guard.push(reads_its_sender());
+            },
+            kind: Kind::Action,
+            problem: Problem::SenderOutsideAMessage,
+        },
+        Break {
+            what: "a message's receiver that reads its sender with no link saying a message caused it",
+            change: |app| {
+                let greet = the_action(app, "Greet");
+                greet.published = false;
+                greet.effects = vec![set("nick", sender_as_text())];
+            },
+            kind: Kind::Action,
+            problem: Problem::SenderOutsideAMessage,
+        },
+        Break {
+            what: "a message's receiver that reads its sender before the link saying a message caused it",
+            change: |app| {
+                let greet = the_action(app, "Greet");
+                greet.published = false;
+                greet.guard.push(reads_its_sender());
+                greet.guard.push(by_message());
+            },
+            kind: Kind::Action,
+            problem: Problem::SenderOutsideAMessage,
+        },
+        Break {
+            what: "a published message's receiver that reads its sender, which another app may send",
+            change: |app| {
+                let greet = the_action(app, "Greet");
+                greet.guard.push(by_message());
+                greet.effects = vec![set("nick", sender_as_text())];
+            },
+            kind: Kind::Action,
+            problem: Problem::SenderOutsideAMessage,
+        },
+        Break {
+            what: "how a message ended, read as though a record sent it, by an action a message names too",
+            change: |app| {
+                // A message names Settled, so what refuses its sender is that it is a path: how a message ended runs as a
+                // message, and no record sent it.
+                the_action(app, "Greet").follow_ons.push(FollowOn::Message {
+                    action: name("Settled"),
+                    to: Expr::Literal(Value::Id {
+                        record: name("Order"),
+                        id: OpaqueId::new("o1".to_string()),
+                    }),
+                    input: Default::default(),
+                    paths: OutcomePaths::default(),
+                });
+                let settled = the_action(app, "Settled");
+                settled.guard.push(by_message());
+                settled.effects.push(set("summary", sender_as_text()));
+            },
+            kind: Kind::Action,
+            problem: Problem::SenderOutsideAMessage,
+        },
+        Break {
+            what: "a message's receiver that answers its sender by an action of another type",
+            change: |app| {
+                let greet = the_action(app, "Greet");
+                greet.published = false;
+                greet.guard.push(by_message());
+                greet.follow_ons.push(FollowOn::Message {
+                    action: name("Greet"),
+                    to: Expr::Sender,
+                    input: [(name("note"), input("note"))].into(),
+                    paths: OutcomePaths::default(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::AnswersItsSenderAsAnotherType(name("Greet")),
+        },
+        Break {
+            what: "a message's receiver that answers its sender, held in a branch, by an action of another type",
+            change: |app| {
+                let greet = the_action(app, "Greet");
+                greet.published = false;
+                greet.guard.push(by_message());
+                greet.follow_ons.push(FollowOn::Message {
+                    action: name("Greet"),
+                    to: Expr::If {
+                        condition: Box::new(Expr::Literal(Value::Bool(true))),
+                        then: Box::new(Expr::Sender),
+                        otherwise: Box::new(Expr::Sender),
+                    },
+                    input: [(name("note"), input("note"))].into(),
+                    paths: OutcomePaths::default(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::AnswersItsSenderAsAnotherType(name("Greet")),
+        },
+        Break {
+            what: "a make of the sender's own type under the sender's own id",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Make {
+                    record: name("Order"),
+                    id: Expr::Format {
+                        template: "{}".to_string().into(),
+                        values: vec![Expr::OwnId],
+                    },
+                    action: name("OpenOrder"),
+                    input: Default::default(),
+                    paths: OutcomePaths::default(),
+                    if_missing: true,
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::MakesItselfUnderItsOwnId(name("Order")),
+        },
         Break {
             what: "an intent that gives a key its target does not declare",
             change: |app| {
@@ -2160,6 +2347,17 @@ fn rule_breaks() -> Vec<Break> {
             },
             kind: Kind::Rule,
             problem: Problem::Repeated(name("total_not_below_zero")),
+        },
+        Break {
+            what: "a single-record rule that reads a sender, which only a move a message caused has (decision 191 (j))",
+            change: |app| {
+                the_rule(app, "total_not_below_zero").form = RuleForm::SingleRecord {
+                    record: name("Order"),
+                    holds: binary(BinaryOp::Equal, Expr::Sender, Expr::This),
+                };
+            },
+            kind: Kind::Rule,
+            problem: Problem::SenderOutsideAMessage,
         },
         Break {
             what: "a rule with no sentence",
@@ -3423,6 +3621,8 @@ fn places(expr: &Expr) -> usize {
         Expr::Literal(_)
         | Expr::Bound(_)
         | Expr::This
+        | Expr::OwnId
+        | Expr::Sender
         | Expr::Table(_)
         | Expr::NextTable(_)
         | Expr::Input(_)

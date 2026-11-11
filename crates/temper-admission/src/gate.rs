@@ -96,6 +96,7 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
         admitted: None,
         review: Default::default(),
         modules: Vec::new(),
+        trusted: Vec::new(),
     }
 }
 

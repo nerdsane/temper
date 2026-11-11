@@ -24,6 +24,7 @@ use temper_ir::kinds::expr::{Expr, MatchArm};
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Decision, Grantable, ReadFields, Statement, What, Who};
+use temper_ir::kinds::principal::Cause;
 use temper_ir::kinds::record::{
     Field, KERNEL_COMMIT_ACTION, OUTSIDE_BLOB_FIELD, OUTSIDE_CHANGE_FIELD, OUTSIDE_CHANGE_RECORD, Record, STAMP_NAMES,
 };
@@ -116,6 +117,19 @@ pub enum Problem {
     NoRecordHere,
     /// What the kernel hands a move is read outside a move.
     ContextOutsideAMove,
+    /// A move's own id is read other than in a make's id (S-IR-02, S-WORK-05, decision 164 (s)), a message's input
+    /// included, whose receiver reads its sender instead (decision 191 (j)).
+    OwnIdOutsideAMakesId,
+    /// A make of the sender's own type under the sender's own id, which names the sender itself: the sender's own id
+    /// names a record of another type (S-WORK-05, decision 164 (s)).
+    MakesItselfUnderItsOwnId(Name),
+    /// A move's sender is read other than in a move a message caused, after the guard's `by_message` link: by a move
+    /// that is no message's receiver, by one a request, a timer, an intent or how a message ended could start, by a
+    /// published action, which another app may message, or outside a move (S-IR-02, S-WORK-05, decision 191 (j)).
+    SenderOutsideAMessage,
+    /// A message to the move's sender runs an action of this record type, and a record of another type sends this move
+    /// its message, so the answer would name an action its sender has none of (decision 191 (j)).
+    AnswersItsSenderAsAnotherType(Name),
     /// A guard or a statement's condition reads this agent kind where its being true stops a move or could. It reads
     /// false for a caller whose kind is unknown, so that caller would get past what stops one of this kind.
     AgentKindReadStops(Name),
@@ -284,6 +298,10 @@ struct Site<'a> {
     next_tables: bool,
     input: Option<&'a InputSchema>,
     context: bool,
+    /// In a make's id, the one place a move's own id may be read.
+    own_id: bool,
+    /// In a move a message caused, past its guard's `by_message` link, the one place its sender may be read.
+    sender: bool,
     /// In a rule: what the format function's text reached, which a rule may not read.
     format_text: Option<&'a FormatText<'a>>,
     /// In a converter: field reads name the old version's fields.
@@ -301,6 +319,8 @@ impl<'a> Site<'a> {
             next_tables: false,
             input: None,
             context: false,
+            own_id: false,
+            sender: false,
             format_text: None,
             reads_old_version: false,
         }
@@ -371,6 +391,17 @@ fn walk<'e>(expr: &'e Expr, site: &Site<'_>, scope: &mut Vec<&'e Name>, depth: D
         Expr::This => {
             if site.this.is_none() {
                 return site.refuse(Problem::NoRecordHere);
+            }
+        }
+        // A first move's own id is the one it makes its record under, so a first move may read it too.
+        Expr::OwnId => {
+            if !site.own_id {
+                return site.refuse(Problem::OwnIdOutsideAMakesId);
+            }
+        }
+        Expr::Sender => {
+            if !site.sender {
+                return site.refuse(Problem::SenderOutsideAMessage);
             }
         }
         Expr::Table(record) => site.check_table(record)?,
@@ -876,11 +907,21 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
             context: true,
             ..Site::new(app, kind, &action.name)
         };
-        for require in &action.guard {
+        // Only a move a message caused has a sender, so the guard reads it only past the link that says the move is one.
+        let by_message = link_saying_a_message_caused_it(app, action);
+        for (at, require) in action.guard.iter().enumerate() {
             must_have_sentence(require.sentence.is_blank(), kind, &action.name)?;
-            site.check(&require.condition)?;
+            let link = Site {
+                sender: by_message.is_some_and(|said| at > said),
+                ..site
+            };
+            link.check(&require.condition)?;
             check_agent_kind_reads(&require.condition, Leaning::LetsThrough, kind, &action.name)?;
         }
+        let site = Site {
+            sender: by_message.is_some(),
+            ..site
+        };
         check_effects(app, action, record, &site)?;
         for follow_on in &action.follow_ons {
             check_follow_on(app, action, follow_on, &site)?;
@@ -888,6 +929,92 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
         check_conditions(action, record)?;
     }
     Ok(())
+}
+
+/// Where this action's guard first says that a message caused its move, if every move of it is one a message of this app
+/// caused (decision 191 (j)): a link that is `by_message` alone stops a request, a timer, an intent, a module's or an
+/// effect's answer, and no follow-on of the app takes this action as a path, since how a message ended runs as a message
+/// too and was sent by none. A published action may be messaged by another app, whose record no id of this one names,
+/// and an action no message of this app names is no message's receiver.
+fn link_saying_a_message_caused_it(app: &App, action: &Action) -> Option<usize> {
+    if action.published {
+        return None;
+    }
+    let mut messaged = false;
+    for one in app.actions.iter().flat_map(|sender| &sender.follow_ons) {
+        match one {
+            FollowOn::Message { action: target, .. } | FollowOn::Make { action: target, .. } => {
+                messaged |= *target == action.name;
+            }
+            FollowOn::Intent { .. }
+            | FollowOn::ToOtherApp(_)
+            | FollowOn::ArmTimer { .. }
+            | FollowOn::CancelTimer { .. }
+            | FollowOn::OutsideCall { .. }
+            | FollowOn::ModuleCall { .. }
+            | FollowOn::Grant(_)
+            | FollowOn::WhenLeft { .. }
+            | FollowOn::WhenHolds { .. } => {}
+        }
+        if paths_of(one).is_some_and(|paths| paths.named().any(|path| *path == action.name)) {
+            return None;
+        }
+    }
+    if !messaged {
+        return None;
+    }
+    action
+        .guard
+        .iter()
+        .position(|link| link.condition == Expr::CausedBy(Cause::Message))
+}
+
+/// The paths a follow-on's outcome goes on to, if it has any.
+fn paths_of(follow_on: &FollowOn) -> Option<&OutcomePaths> {
+    match follow_on {
+        FollowOn::Message { paths, .. }
+        | FollowOn::OutsideCall { paths, .. }
+        | FollowOn::ModuleCall { paths, .. }
+        | FollowOn::Make { paths, .. } => Some(paths),
+        FollowOn::ToOtherApp(message) => Some(&message.paths),
+        FollowOn::Grant(change) => Some(&change.paths),
+        FollowOn::Intent { .. }
+        | FollowOn::ArmTimer { .. }
+        | FollowOn::CancelTimer { .. }
+        | FollowOn::WhenLeft { .. }
+        | FollowOn::WhenHolds { .. } => None,
+    }
+}
+
+/// Does this expression read the move's sender anywhere inside it?
+fn reads_the_sender(expr: &Expr) -> bool {
+    let mut pending = alloc::vec![expr];
+    while let Some(current) = pending.pop() {
+        if *current == Expr::Sender {
+            return true;
+        }
+        pending.extend(current.parts());
+    }
+    false
+}
+
+/// The record types whose moves message this action, by a message or a make, each of which is a sender it may have.
+fn sender_types<'a>(app: &'a App, action: &Name) -> impl Iterator<Item = &'a Name> {
+    app.actions.iter().filter_map(move |sender| {
+        let sends = sender.follow_ons.iter().any(|one| match one {
+            FollowOn::Message { action: target, .. } | FollowOn::Make { action: target, .. } => target == action,
+            FollowOn::Intent { .. }
+            | FollowOn::ToOtherApp(_)
+            | FollowOn::ArmTimer { .. }
+            | FollowOn::CancelTimer { .. }
+            | FollowOn::OutsideCall { .. }
+            | FollowOn::ModuleCall { .. }
+            | FollowOn::Grant(_)
+            | FollowOn::WhenLeft { .. }
+            | FollowOn::WhenHolds { .. } => false,
+        });
+        sends.then_some(&sender.record)
+    })
 }
 
 /// Each condition on a follow-on stands right before the follow-on it is for, which is no condition itself, so a
@@ -1177,12 +1304,24 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
         }
         FollowOn::Message {
             action: target,
+            to,
             input,
             paths,
-            ..
         } => {
             check_action_input(app, action, target, input)?;
             check_paths(app, action, paths)?;
+            // An answer to the sender runs an action of the sender's own type, whichever record sent this move its message,
+            // however the receiver is read: the sender itself, or a branch or an option that may hold it.
+            if reads_the_sender(to) {
+                let answers = app.action(target).map(|found| &found.record);
+                let other = sender_types(app, &action.name).find(|sender| Some(*sender) != answers);
+                refuse_if(
+                    other.is_some(),
+                    kind,
+                    &action.name,
+                    Problem::AnswersItsSenderAsAnotherType(target.clone()),
+                )?;
+            }
         }
         FollowOn::ToOtherApp(message) => check_paths(app, action, &message.paths)?,
         FollowOn::ArmTimer { timer, input } => {
@@ -1212,6 +1351,7 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
         FollowOn::Grant(change) => check_grant(app, action, change)?,
         FollowOn::Make {
             record,
+            id,
             action: target,
             input,
             paths,
@@ -1225,6 +1365,12 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
                 kind,
                 &action.name,
                 Problem::MakesNoRootRecord(record.clone()),
+            )?;
+            refuse_if(
+                *record == action.record && is_the_own_id(id),
+                kind,
+                &action.name,
+                Problem::MakesItselfUnderItsOwnId(record.clone()),
             )?;
             let Some(first) = app.action(target) else {
                 return refuse(kind, &action.name, Problem::Undeclared(target.clone()));
@@ -1247,10 +1393,41 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
         // A condition is the action's to check, with the follow-on it is for, and what it reads is checked below.
         FollowOn::WhenLeft { .. } | FollowOn::WhenHolds { .. } => {}
     }
+    // A move reads its own id only in a make's id (S-IR-02, S-WORK-05, decision 164 (s)), and never in a message's input,
+    // whose receiver reads its sender from the kernel (decision 191 (j)).
+    let made_under = match follow_on {
+        FollowOn::Make { id, .. } => Some(id),
+        FollowOn::Message { .. }
+        | FollowOn::Intent { .. }
+        | FollowOn::ToOtherApp(_)
+        | FollowOn::ArmTimer { .. }
+        | FollowOn::CancelTimer { .. }
+        | FollowOn::OutsideCall { .. }
+        | FollowOn::ModuleCall { .. }
+        | FollowOn::Grant(_)
+        | FollowOn::WhenLeft { .. }
+        | FollowOn::WhenHolds { .. } => None,
+    };
+    let own = Site { own_id: true, ..*site };
     for expr in follow_on_exprs(follow_on) {
-        site.check(expr)?;
+        if made_under.is_some_and(|id| core::ptr::eq(id, expr)) {
+            own.check(expr)?;
+        } else {
+            site.check(expr)?;
+        }
     }
     Ok(())
+}
+
+/// Is this the move's own id, as the move reads it or as its text, and nothing more?
+fn is_the_own_id(expr: &Expr) -> bool {
+    let bare = matches!(expr, Expr::OwnId);
+    let as_text = matches!(
+        expr,
+        Expr::Format { template, values }
+            if template.as_str() == "{}" && matches!(values.as_slice(), [Expr::OwnId])
+    );
+    bare || as_text
 }
 
 fn check_same_actor_action(app: &App, action: &Action, target: &Name) -> Result<(), LoaderRefusal> {
@@ -1882,6 +2059,8 @@ fn check_agent_kind_reads(expr: &Expr, leaning: Leaning, kind: Kind, within: &Na
             Expr::Literal(_)
             | Expr::Bound(_)
             | Expr::This
+            | Expr::OwnId
+            | Expr::Sender
             | Expr::Table(_)
             | Expr::NextTable(_)
             | Expr::Input(_)

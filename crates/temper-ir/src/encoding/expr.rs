@@ -29,6 +29,8 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Literal(p0) => seq![0u8] + p0.encoded(),
 //@         Expr::Bound(p0) => seq![1u8] + p0.encoded(),
 //@         Expr::This => seq![2u8],
+//@         Expr::OwnId => seq![28u8],
+//@         Expr::Sender => seq![29u8],
 //@         Expr::Table(p0) => seq![3u8] + p0.encoded(),
 //@         Expr::NextTable(p0) => seq![4u8] + p0.encoded(),
 //@         Expr::Input(p0) => seq![5u8] + p0.encoded(),
@@ -138,6 +140,8 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Literal(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
 //@         Expr::Bound(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
 //@         Expr::This => levels > 1,
+//@         Expr::OwnId => levels > 1,
+//@         Expr::Sender => levels > 1,
 //@         Expr::Table(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
 //@         Expr::NextTable(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
 //@         Expr::Input(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
@@ -237,6 +241,8 @@ use crate::values::{Name, Text, Value};
 //@         (Expr::Literal(p0), Expr::Literal(p0_b)) => p0.same_as(&p0_b),
 //@         (Expr::Bound(p0), Expr::Bound(p0_b)) => p0.same_as(&p0_b),
 //@         (Expr::This, Expr::This) => true,
+//@         (Expr::OwnId, Expr::OwnId) => true,
+//@         (Expr::Sender, Expr::Sender) => true,
 //@         (Expr::Table(p0), Expr::Table(p0_b)) => p0.same_as(&p0_b),
 //@         (Expr::NextTable(p0), Expr::NextTable(p0_b)) => p0.same_as(&p0_b),
 //@         (Expr::Input(p0), Expr::Input(p0_b)) => p0.same_as(&p0_b),
@@ -332,6 +338,8 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Literal(p0) => input[at] == 0u8 && holds_at(input, at + 1, p0.encoded()) && levels > 0 && p0.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (p0.encoded()).len(),
 //@         Expr::Bound(p0) => input[at] == 1u8 && holds_at(input, at + 1, p0.encoded()) && levels > 0 && p0.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (p0.encoded()).len(),
 //@         Expr::This => input[at] == 2u8 && levels > 0 && expr_form(v).len() == 1,
+//@         Expr::OwnId => input[at] == 28u8 && levels > 0 && expr_form(v).len() == 1,
+//@         Expr::Sender => input[at] == 29u8 && levels > 0 && expr_form(v).len() == 1,
 //@         Expr::Table(p0) => input[at] == 3u8 && holds_at(input, at + 1, p0.encoded()) && levels > 0 && p0.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (p0.encoded()).len(),
 //@         Expr::NextTable(p0) => input[at] == 4u8 && holds_at(input, at + 1, p0.encoded()) && levels > 0 && p0.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (p0.encoded()).len(),
 //@         Expr::Input(p0) => input[at] == 5u8 && holds_at(input, at + 1, p0.encoded()) && levels > 0 && p0.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (p0.encoded()).len(),
@@ -389,6 +397,12 @@ use crate::values::{Name, Text, Value};
 //@         }
 //@         Expr::This => {
 //@             lemma_holds_at_tag(input, at, 2u8);
+//@         }
+//@         Expr::OwnId => {
+//@             lemma_holds_at_tag(input, at, 28u8);
+//@         }
+//@         Expr::Sender => {
+//@             lemma_holds_at_tag(input, at, 29u8);
 //@         }
 //@         Expr::Table(p0) => {
 //@             lemma_holds_at_both(input, at, seq![3u8], p0.encoded());
@@ -536,6 +550,8 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Literal(p0) => seq![0u8] + p0.encoded(),
 //@         Expr::Bound(p0) => seq![1u8] + p0.encoded(),
 //@         Expr::This => seq![2u8],
+//@         Expr::OwnId => seq![28u8],
+//@         Expr::Sender => seq![29u8],
 //@         Expr::Table(p0) => seq![3u8] + p0.encoded(),
 //@         Expr::NextTable(p0) => seq![4u8] + p0.encoded(),
 //@         Expr::Input(p0) => seq![5u8] + p0.encoded(),
@@ -581,6 +597,8 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Literal(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
 //@         Expr::Bound(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
 //@         Expr::This => levels > 1,
+//@         Expr::OwnId => levels > 1,
+//@         Expr::Sender => levels > 1,
 //@         Expr::Table(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
 //@         Expr::NextTable(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
 //@         Expr::Input(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
@@ -624,6 +642,8 @@ use crate::values::{Name, Text, Value};
 //@         (Expr::Literal(p0), Expr::Literal(p0_b)) => p0.same_as(&p0_b),
 //@         (Expr::Bound(p0), Expr::Bound(p0_b)) => p0.same_as(&p0_b),
 //@         (Expr::This, Expr::This) => true,
+//@         (Expr::OwnId, Expr::OwnId) => true,
+//@         (Expr::Sender, Expr::Sender) => true,
 //@         (Expr::Table(p0), Expr::Table(p0_b)) => p0.same_as(&p0_b),
 //@         (Expr::NextTable(p0), Expr::NextTable(p0_b)) => p0.same_as(&p0_b),
 //@         (Expr::Input(p0), Expr::Input(p0_b)) => p0.same_as(&p0_b),
@@ -1102,6 +1122,8 @@ pub(crate) fn encode_expr(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> 
         Expr::Literal(..)
         | Expr::Bound(..)
         | Expr::This
+        | Expr::OwnId
+        | Expr::Sender
         | Expr::Table(..)
         | Expr::NextTable(..)
         | Expr::Input(..)
@@ -1133,7 +1155,7 @@ pub(crate) fn encode_expr(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> 
 
 //@ /// Is this one of the forms that hold no expression?
 //@ pub open(crate) spec fn expr_is_leaf(value: Expr) -> bool {
-//@     match value { Expr::Literal(..) => true, Expr::Bound(..) => true, Expr::This => true, Expr::Table(..) => true, Expr::NextTable(..) => true, Expr::Input(..) => true, Expr::Context(..) => true, Expr::CausedBy(..) => true, Expr::CallerIs(..) => true, Expr::AgentKindIs(..) => true, _ => false }
+//@     match value { Expr::Literal(..) => true, Expr::Bound(..) => true, Expr::This => true, Expr::OwnId => true, Expr::Sender => true, Expr::Table(..) => true, Expr::NextTable(..) => true, Expr::Input(..) => true, Expr::Context(..) => true, Expr::CausedBy(..) => true, Expr::CallerIs(..) => true, Expr::AgentKindIs(..) => true, _ => false }
 //@ }
 
 /// The forms that hold no expression, apart from the rest.
@@ -1159,6 +1181,12 @@ fn encode_expr_leaf(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> Result
         }
         Expr::This => {
             out.push(b'\x02');
+        }
+        Expr::OwnId => {
+            out.push(b'\x1c');
+        }
+        Expr::Sender => {
+            out.push(b'\x1d');
         }
         Expr::Table(p0) => {
             out.push(b'\x03');
@@ -1311,6 +1339,8 @@ fn encode_expr_far(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> Result<
         Expr::Literal(..)
         | Expr::Bound(..)
         | Expr::This
+        | Expr::OwnId
+        | Expr::Sender
         | Expr::Table(..)
         | Expr::NextTable(..)
         | Expr::Input(..)
@@ -1477,9 +1507,8 @@ pub(crate) fn decode_expr(input: &[u8], at: usize, depth: DepthLeft) -> Result<(
             //@ }
             Ok((found, n3))
         }
-        b'\x00' | b'\x01' | b'\x02' | b'\x03' | b'\x04' | b'\x05' | b'\x06' | b'\x07' | b'\x08' | b'\x1b' => {
-            decode_expr_leaf(input, at, below.child())
-        }
+        b'\x00' | b'\x01' | b'\x02' | b'\x03' | b'\x04' | b'\x05' | b'\x06' | b'\x07' | b'\x08' | b'\x1b' | b'\x1c'
+        | b'\x1d' => decode_expr_leaf(input, at, below.child()),
         b'\x0a' | b'\x0f' | b'\x10' | b'\x11' | b'\x12' | b'\x13' | b'\x14' | b'\x15' | b'\x16' | b'\x17' | b'\x18'
         | b'\x19' | b'\x1a' => decode_expr_far(input, at, below.child()),
         _ => {
@@ -1498,7 +1527,7 @@ pub(crate) fn decode_expr(input: &[u8], at: usize, depth: DepthLeft) -> Result<(
 
 /// The forms that hold no expression, apart from the rest.
 fn decode_expr_leaf(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Expr, usize), InputError>
-//@ requires at < input@.len() <= usize::MAX, input@[at as int] == 0u8 || input@[at as int] == 1u8 || input@[at as int] == 2u8 || input@[at as int] == 3u8 || input@[at as int] == 4u8 || input@[at as int] == 5u8 || input@[at as int] == 6u8 || input@[at as int] == 7u8 || input@[at as int] == 8u8 || input@[at as int] == 27u8,
+//@ requires at < input@.len() <= usize::MAX, input@[at as int] == 0u8 || input@[at as int] == 1u8 || input@[at as int] == 2u8 || input@[at as int] == 3u8 || input@[at as int] == 4u8 || input@[at as int] == 5u8 || input@[at as int] == 6u8 || input@[at as int] == 7u8 || input@[at as int] == 8u8 || input@[at as int] == 27u8 || input@[at as int] == 28u8 || input@[at as int] == 29u8,
 //@ ensures
 //@     result matches Ok((found, next)) ==> at < next <= input@.len() && expr_ok(found, depth.left() + 1)
 //@         && input@.subrange(at as int, next as int) == expr_form(found),
@@ -1566,6 +1595,42 @@ fn decode_expr_leaf(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Expr, 
             //@     }
             //@ }
             let found = Expr::This;
+            //@ proof {
+            //@     lemma_expr_form(found);
+            //@     lemma_expr_ok(found, levels);
+            //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
+            //@         implies expr_same(found, other) by {
+            //@         lemma_expr_same(found, other);
+            //@     }
+            //@ }
+            Ok((found, n0))
+        }
+        b'\x1c' => {
+            //@ proof {
+            //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
+            //@         implies match other { Expr::OwnId => expr_form(other).len() == 1, _ => false } by {
+            //@         lemma_expr_at(input@, at as int, other, levels);
+            //@     }
+            //@ }
+            let found = Expr::OwnId;
+            //@ proof {
+            //@     lemma_expr_form(found);
+            //@     lemma_expr_ok(found, levels);
+            //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
+            //@         implies expr_same(found, other) by {
+            //@         lemma_expr_same(found, other);
+            //@     }
+            //@ }
+            Ok((found, n0))
+        }
+        b'\x1d' => {
+            //@ proof {
+            //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
+            //@         implies match other { Expr::Sender => expr_form(other).len() == 1, _ => false } by {
+            //@         lemma_expr_at(input@, at as int, other, levels);
+            //@     }
+            //@ }
+            let found = Expr::Sender;
             //@ proof {
             //@     lemma_expr_form(found);
             //@     lemma_expr_ok(found, levels);
