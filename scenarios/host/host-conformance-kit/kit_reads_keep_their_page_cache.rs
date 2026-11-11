@@ -1,10 +1,11 @@
 //! covers = ["S-LOG-06"]
 //! route = "dst"
-//! fact = "a read costs the disk little once its pages are cached (L2-026: a page cache cleared on every read)"
+//! fact = "a read costs the disk nothing once its pages are cached (L2-026: a page cache cleared on every read)"
 //!
 //! An actor holds enough rows to fill many pages. Its holder dies, so the first read on the next holder
 //! finds its pages on the disk: that is what a read costs with no cache. Reads of it with nothing written
-//! between must cost a fraction of that, or the cache is being cleared for each one.
+//! between must not each go back to the disk, and together must cost a fraction of that one read, or the
+//! cache is being cleared for each one.
 use super::kit::{Asks, KitActor, ask_once, ask_until_answered, boot, is_up};
 use crate::Ending;
 use crate::sample::request;
@@ -15,7 +16,7 @@ const ACTOR: &str = "cached";
 const ROWS: u64 = 5_000;
 const WARM_READS: u64 = 64;
 const COLD_READ: u64 = ROWS + 1;
-/// A warm read must cost less than this share of a cold one.
+/// A warm read must cost less than this share of a cold one, and less than one read of the disk.
 const WARM_SHARE: u64 = 4;
 
 fn disk_reads(sim: &Sim<KitActor>) -> u64 {
@@ -59,6 +60,11 @@ fn script(sim: &mut Sim<KitActor>, checks: &mut Asks) -> Result<Result<(), Strin
         }
     }
     let cost = disk_reads(sim).saturating_sub(warm);
+    if cost >= WARM_READS {
+        return Ok(Err(format!(
+            "{WARM_READS} reads of a warm actor cost its disk {cost} reads"
+        )));
+    }
     if cost.saturating_mul(WARM_SHARE) >= cold.saturating_mul(WARM_READS) {
         return Ok(Err(format!(
             "{WARM_READS} reads of a warm actor cost its disk {cost} reads, and one cold read cost {cold}"

@@ -78,7 +78,7 @@ pub fn run(seed: u64) -> Ending {
         armed: false,
         ran: false,
     };
-    let mut sim = start::<TimerRuns>(seed, condition, condition.options(120_000));
+    let mut sim = start::<TimerRuns>(seed, condition, condition.options(40_000));
     let failure = run_through(&mut sim, condition, &mut checks).err();
     let fact = if !checks.armed {
         Err("the timer's setting was never answered: nothing tested".to_owned())
