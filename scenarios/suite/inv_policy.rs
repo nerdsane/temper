@@ -1,0 +1,702 @@
+//! The policy holds by its text: what each fixture bundle's policy says of a caller's move, written out by hand as a
+//! table read off that bundle's own text, and every outcome an observer sees held to it.
+//!
+//! `inv_door` asks the real door again, so it can't see a door that is itself wrong, nor a kernel that asks the door
+//! about something other than the move itself (plants/S-AUTH-04). This file evaluates no policy: no Cedar, no statement,
+//! no condition. Each fixture bundle the storm loads has a table here. A row reads `(kind of caller, actions, record
+//! type, the state the record is in) -> permit or refuse`, and cites the statement of that bundle's text it comes from,
+//! or that no statement names that caller, so the default deny decides (S-POLICY-01). A row is data its author read off
+//! the text, not a rule the suite works out. No statement of these bundles has a condition, so each row holds from every
+//! state, the record's absence included. None names a group, a role or the owners, so no row turns on a grant.
+//!
+//! What it holds, after every step:
+//! - (a) A write commits only where the table permits it. This is checked on each write of each commit in each node's
+//!   log of each app actor, as that node serves it, by the commit's principal's kind, its action and the record type it
+//!   wrote. It is also checked on each move the one client heard applied, by its request's.
+//! - (b) A move the table permits is never refused by the policy (`PolicyRefused`) or for want of a decision
+//!   (`EngineError`). That holds for a client's request, as its client heard it. It holds as well for a move made by a
+//!   message, a message's outcome, a timer or a module's answer, whose refusal its own actor's log commits (S-WORK-05).
+//! - (c) A refusal names what refused it, in its own bundle. A policy refusal a client heard names no statement, since
+//!   no fixture holds a forbid ("a move no statement permits has no statement to name", S-POLICY-01's reading). It says
+//!   that the callers the table permits that action to would pass. A guard's refusal, heard or committed, names a
+//!   sentence that the bundle's text gives that action's guard (S-POLICY-06).
+//!
+//! What it doesn't judge, and why:
+//! - A commit the kernel made on its own (S-AUTH-04: a bookkeeping commit writes no record of the app, and a
+//!   conversion takes its authority from its converter).
+//! - An app's control actor, whose requests no statement of the bundle decides.
+//! - A tenant's platform log.
+//!
+//! A commit under a bundle no table here holds breaks it, so an app or a version added to the storm comes with its
+//! table. Some looks see nothing of a log: a read that fails, whatever failed, and a log on a disk a fault changed where
+//! it lay. Such a log is kept and read again at every later look. One still unread at the run's end, after the quiet
+//! phase, breaks it (`at_the_end`).
+//!
+//! It names no SPEC promise in `covers` until its plants are filed (run/unit-notes/new-dst-design.md):
+//! - plants/S-AUTH-04's the-door-is-asked-as-a-person-whoever-calls, which needs the ticket fixture in the storm;
+//! - a-message-is-asked-of-the-door-as-the-platform;
+//! - triage T3's the-door-asked-as-a-person.
+//!
+//! Known gaps:
+//! - A row that held from one state only couldn't judge a policy refusal its client heard, since such a refusal doesn't
+//!   tell its caller how far the record's log had come (Sesh, decision 99). No row does.
+//! - Nothing yet asks a floor of how much a run judged.
+//! - A version a deploy serves is judged only once its table is here.
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
+
+use super::apps::{self, Loaded};
+use super::invariant::{Broken, Heard, Invariant, Observed, SpecId};
+
+use temper_ir::kinds::App;
+use temper_ir::kinds::policy::Who;
+use temper_ir::kinds::principal::CallerKind;
+use temper_ir::values::Name;
+use temper_kernel::commit::{CommitCause, CommitRecord, MoveReply, MoveRequest, RefusedFor};
+use temper_kernel::control::CONTROL_ACTOR;
+use temper_kernel::outcome::{CallEnded, heard_refusal};
+use temper_kernel::refusal::{LetThrough, RefusedBy, WouldLetThrough};
+use temper_kernel::scope::{RunningScope, mint_running};
+use temper_sim::Event;
+
+/// The SPEC IDs this invariant covers: none until its plants are filed by the per-invariant filing (the doc above).
+pub const fn covers() -> &'static [SpecId] {
+    &[]
+}
+
+/// What a bundle's policy says of a move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Says {
+    Permit,
+    Refuse,
+}
+
+/// The states of its record a row holds from. A row that held from one state only would be another variant here, and
+/// would need that state: a commit's log gives it, and a policy refusal its client heard doesn't (decision 99).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum From {
+    /// Every state, the record's absence included: the statement the row comes from has no condition, and the default
+    /// deny has none.
+    Any,
+}
+
+/// One row of a bundle's table: what its policy says of moves of these actions of this record type, by this kind of
+/// caller, from these states, and what in the bundle's text it is read off.
+#[derive(Debug)]
+struct Row {
+    who: CallerKind,
+    actions: &'static [&'static str],
+    record: &'static str,
+    from: From,
+    says: Says,
+    because: &'static str,
+}
+
+/// One fixture bundle: how the storm loads it, its table, and each of its guards' sentences by action, as its text gives
+/// them.
+struct Table {
+    name: &'static str,
+    /// How the storm loads it, or `None` while the storm doesn't load it yet.
+    loaded: Option<fn() -> Result<Loaded, String>>,
+    rows: &'static [Row],
+    guards: &'static [(&'static str, &'static str)],
+}
+
+/// Why the default deny decides a kind of caller no statement names.
+const NO_AGENT: &str = "no statement names an agent acting for a person: each names CallerPerson or CallerApp, a kind of \
+                        caller of its own (S-POLICY-01's default deny)";
+const NO_APP: &str = "no statement names an app (S-POLICY-01's default deny)";
+const NO_PLATFORM: &str = "no statement names the platform, which holds no permit of its own (S-POLICY-01's default deny, \
+                           S-AUTH-04)";
+const NO_ONE: &str = "no statement names an anonymous caller (S-POLICY-01's default deny)";
+const NO_PERSON: &str = "no statement names a person for this move (S-POLICY-01's default deny)";
+
+/// The counter's moves.
+const COUNTER_MOVES: &[&str] = &["start", "bump", "stop"];
+/// The counter's one statement, in `checks/admission-binary/app.qnt`'s module `counter`.
+const COUNTER_STATEMENT: &str = "counter's one statement: Permit CallerPerson MovesOf Counter [start, bump, stop] when Always";
+
+/// The counter (`checks/admission-binary/app.qnt`).
+const COUNTER: Table = Table {
+    name: "counter",
+    loaded: Some(apps::counter),
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            actions: COUNTER_MOVES,
+            record: "Counter",
+            from: From::Any,
+            says: Says::Permit,
+            because: COUNTER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            actions: COUNTER_MOVES,
+            record: "Counter",
+            from: From::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            actions: COUNTER_MOVES,
+            record: "Counter",
+            from: From::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            actions: COUNTER_MOVES,
+            record: "Counter",
+            from: From::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            actions: COUNTER_MOVES,
+            record: "Counter",
+            from: From::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    guards: &[("start", "A count starts at zero or more."), ("bump", "A bump adds something.")],
+};
+
+/// The relay's desk's moves, and its runner's.
+const DESK_MOVES: &[&str] = &["open_desk", "take"];
+const RUNNER_MOVES: &[&str] = &["send_run", "run_landed", "run_turned"];
+/// The relay's two statements of moves, in `scenarios/suite/apps/relay.qnt`'s module `relay` (its other two are of
+/// reads, which no move is).
+const RELAY_DESK: &str = "relay's first statement: Permit CallerPerson MovesOf Desk [open_desk, take] when Always";
+const RELAY_RUNNER: &str =
+    "relay's second statement: Permit CallerPerson MovesOf Runner [send_run, run_landed, run_turned] when Always";
+
+/// The relay (`scenarios/suite/apps/relay.qnt`).
+const RELAY: Table = Table {
+    name: "relay",
+    loaded: Some(apps::relay),
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            actions: DESK_MOVES,
+            record: "Desk",
+            from: From::Any,
+            says: Says::Permit,
+            because: RELAY_DESK,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            actions: DESK_MOVES,
+            record: "Desk",
+            from: From::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            actions: DESK_MOVES,
+            record: "Desk",
+            from: From::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            actions: DESK_MOVES,
+            record: "Desk",
+            from: From::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            actions: DESK_MOVES,
+            record: "Desk",
+            from: From::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Person,
+            actions: RUNNER_MOVES,
+            record: "Runner",
+            from: From::Any,
+            says: Says::Permit,
+            because: RELAY_RUNNER,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            actions: RUNNER_MOVES,
+            record: "Runner",
+            from: From::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            actions: RUNNER_MOVES,
+            record: "Runner",
+            from: From::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            actions: RUNNER_MOVES,
+            record: "Runner",
+            from: From::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            actions: RUNNER_MOVES,
+            record: "Runner",
+            from: From::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    guards: &[
+        ("take", "A desk takes what is sent by a message."),
+        ("run_landed", "A runner lands by how its message ended."),
+        ("run_turned", "A runner turns back by how its message ended."),
+    ],
+};
+
+/// The ticket's moves: a person's and an app's.
+const OPEN_TICKET: &[&str] = &["open_ticket"];
+const CLOSE_TICKET: &[&str] = &["close_ticket"];
+/// The ticket's two statements, in `scenarios/suite/apps/ticket.qnt`'s module `ticket`.
+const TICKET_OPEN: &str = "ticket's first statement: Permit CallerPerson MovesOf Ticket [open_ticket] when Always";
+const TICKET_CLOSE: &str = "ticket's second statement: Permit CallerApp MovesOf Ticket [close_ticket] when Always";
+
+/// The ticket (`scenarios/suite/apps/ticket.qnt`): a move only a person may make and one only an app may, so a door
+/// asked under another kind than its caller's decides one of them wrongly. The storm doesn't load it yet: its stream
+/// adds it to the apps a tenant installs once that path is on main, and its loader comes here then.
+const TICKET: Table = Table {
+    name: "ticket",
+    loaded: None,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            actions: OPEN_TICKET,
+            record: "Ticket",
+            from: From::Any,
+            says: Says::Permit,
+            because: TICKET_OPEN,
+        },
+        Row {
+            who: CallerKind::Person,
+            actions: CLOSE_TICKET,
+            record: "Ticket",
+            from: From::Any,
+            says: Says::Refuse,
+            because: NO_PERSON,
+        },
+        Row {
+            who: CallerKind::App,
+            actions: OPEN_TICKET,
+            record: "Ticket",
+            from: From::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::App,
+            actions: CLOSE_TICKET,
+            record: "Ticket",
+            from: From::Any,
+            says: Says::Permit,
+            because: TICKET_CLOSE,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            actions: &["open_ticket", "close_ticket"],
+            record: "Ticket",
+            from: From::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::Platform,
+            actions: &["open_ticket", "close_ticket"],
+            record: "Ticket",
+            from: From::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            actions: &["open_ticket", "close_ticket"],
+            record: "Ticket",
+            from: From::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    guards: &[],
+};
+
+/// Every fixture bundle's table.
+const TABLES: [&Table; 3] = [&COUNTER, &RELAY, &TICKET];
+
+/// A table, with the bundle the storm loads it as.
+struct Bundle {
+    table: &'static Table,
+    hash: String,
+    app: App,
+}
+
+impl Table {
+    /// The rows of this table for this kind of caller's move of this action of this record type: what it says, and why.
+    /// `Err` where no row names it, or two that do disagree, so the table is not complete.
+    fn says(&self, who: CallerKind, record: &str, action: &str) -> Result<&Row, String> {
+        let named = |row: &&Row| row.who == who && row.record == record && row.actions.contains(&action);
+        let rows: Vec<&Row> = self.rows.iter().filter(named).collect();
+        let Some(first) = rows.first() else {
+            return Err(format!(
+                "the {} table holds no row for {who:?}'s {action} of a {record}, so it is not complete",
+                self.name
+            ));
+        };
+        if rows.iter().any(|row| row.says != first.says) {
+            return Err(format!(
+                "the {} table's rows for {who:?}'s {action} of a {record} disagree: {rows:?}",
+                self.name
+            ));
+        }
+        Ok(first)
+    }
+
+    /// The callers this table permits this action to from every state, as a policy refusal says who would pass.
+    fn would_pass(&self, record: &str, action: &str) -> Vec<LetThrough> {
+        let permits = self.rows.iter().filter(|row| {
+            row.says == Says::Permit && row.record == record && row.actions.contains(&action) && row.from == From::Any
+        });
+        let each = permits.map(|row| LetThrough {
+            who: Who::Caller(row.who),
+            on_condition: false,
+        });
+        each.collect()
+    }
+
+    /// Whether this sentence is one the bundle's text gives this action's guard.
+    fn guards_with(&self, action: &str, sentence: &str) -> bool {
+        self.guards.iter().any(|(of, said)| *of == action && *said == sentence)
+    }
+}
+
+/// What the invariant keeps between looks.
+#[derive(Default)]
+struct Kept {
+    /// Each fixture as the storm loads it, made at the first look.
+    bundles: Option<Vec<Bundle>>,
+    /// What each node's log of each actor has been judged at, by position: a position a node filled again with another
+    /// commit is judged again.
+    judged: BTreeMap<(u64, String), BTreeMap<u64, CommitRecord>>,
+    /// Each node's log of an actor that a look could not read, with why: read again at every later look until it reads.
+    unread: BTreeMap<(u64, String), String>,
+    /// How many of the client's finished asks have been judged.
+    looked: usize,
+}
+
+/// The suite's invariant (run/unit-notes/new-dst-design.md): every outcome an observer sees is what the bundle's text
+/// says, by its table here.
+#[derive(Default)]
+pub struct PolicyHolds {
+    kept: Mutex<Kept>,
+}
+
+impl Invariant for PolicyHolds {
+    fn name(&self) -> &'static str {
+        "policy_holds"
+    }
+    fn covers(&self) -> &'static [SpecId] {
+        covers()
+    }
+    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+        self.look(seen).map_err(|what| self.broken(what))
+    }
+    fn at_the_end(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+        self.look(seen).map_err(|what| self.broken(what))?;
+        let kept = self
+            .kept
+            .lock()
+            .map_err(|_| self.broken("a check before this one panicked".to_owned()))?;
+        match kept.unread.iter().next() {
+            Some(((node, actor), why)) => Err(self.broken(format!(
+                "{actor} on node {node}: its log never read again before the run's end, so what it holds was never \
+                 held to its bundle's table: {why} ({} log(s) unread in all)",
+                kept.unread.len()
+            ))),
+            None => Ok(()),
+        }
+    }
+}
+
+impl PolicyHolds {
+    fn broken(&self, what: String) -> Broken {
+        Broken {
+            invariant: self.name(),
+            what,
+        }
+    }
+
+    /// One look: each log each node holds, and each one no look could read before, read now and judged where it reads;
+    /// then each ask the client finished since the last look.
+    fn look(&self, seen: &Observed<'_>) -> Result<(), String> {
+        let mut kept = self.kept.lock().map_err(|_| "a check before this one panicked".to_owned())?;
+        if kept.bundles.is_none() {
+            kept.bundles = Some(bundles()?);
+        }
+        let Kept {
+            bundles,
+            judged,
+            unread,
+            looked,
+        } = &mut *kept;
+        let bundles = bundles.as_deref().unwrap_or_default();
+        let mut to_read: BTreeSet<(u64, String)> = unread.keys().cloned().collect();
+        for node in seen.nodes() {
+            to_read.extend(seen.held(node).into_iter().map(|actor| (node, actor)));
+        }
+        for (node, actor) in to_read {
+            if !is_an_app_actor(&actor) {
+                unread.remove(&(node, actor));
+                continue;
+            }
+            if seen.disk_damaged(node) {
+                let why = format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing");
+                unread.insert((node, actor), why);
+                continue;
+            }
+            // A read that fails, whatever failed, is no look at that log: it waits for a look that reads it.
+            let log = match seen.served_log(node, &actor) {
+                Ok(Some(log)) => log,
+                Ok(None) => {
+                    unread.remove(&(node, actor));
+                    continue;
+                }
+                Err(why) => {
+                    unread.insert((node, actor), why);
+                    continue;
+                }
+            };
+            unread.remove(&(node, actor.clone()));
+            let at = judged.entry((node, actor.clone())).or_default();
+            for (_, commit) in log {
+                if at.get(&commit.position) == Some(&commit) {
+                    continue;
+                }
+                judge_commit(bundles, (node, &actor), &commit)?;
+                at.insert(commit.position, commit);
+            }
+        }
+        let heard = seen.heard();
+        for one in heard.get(*looked..).unwrap_or_default() {
+            judge_heard(seen, bundles, one)?;
+        }
+        *looked = heard.len();
+        Ok(())
+    }
+}
+
+/// Each fixture the storm loads, as it loads it.
+fn bundles() -> Result<Vec<Bundle>, String> {
+    let mut made = vec![];
+    for table in TABLES {
+        let Some(loaded) = table.loaded else {
+            continue;
+        };
+        let loaded = loaded().map_err(|why| format!("the {} fixture did not load: {why}", table.name))?;
+        made.push(Bundle {
+            table,
+            hash: loaded.hash,
+            app: loaded.app,
+        });
+    }
+    Ok(made)
+}
+
+/// Whether this runtime name is of an actor of an app's records: not a tenant's platform log, nor an app's control
+/// actor.
+fn is_an_app_actor(actor: &str) -> bool {
+    matches!(mint_running(actor), Ok(RunningScope::Actor(handle)) if handle.scope().actor().as_str() != CONTROL_ACTOR)
+}
+
+/// The record type this action moves, as the app declares it.
+fn record_of(app: &App, action: &Name) -> Option<String> {
+    app.action(action).map(|declared| declared.record.as_str().to_owned())
+}
+
+/// One commit of a node's log of an app actor, held to its bundle's table.
+fn judge_commit(bundles: &[Bundle], (node, actor): (u64, &str), commit: &CommitRecord) -> Result<(), String> {
+    // The kernel's own commit decides nothing of the app's policy (S-AUTH-04).
+    let CommitCause::Move(cause) = commit.cause else {
+        return Ok(());
+    };
+    let at = || format!("{actor} on node {node} at position {}", commit.position);
+    let Some(bundle) = bundles.iter().find(|bundle| bundle.hash == commit.bundle) else {
+        return Err(format!(
+            "{}: a {cause:?} move ({}) committed under bundle {}, which no table here holds",
+            at(),
+            commit.action.as_str(),
+            commit.bundle
+        ));
+    };
+    let table = bundle.table;
+    let who = commit.principal.kind();
+    let action = commit.action.as_str();
+    match &commit.refused {
+        Some(RefusedFor::PolicyRefused | RefusedFor::EngineError { .. }) => {
+            let Some(record) = record_of(&bundle.app, &commit.action) else {
+                return Err(format!("{}: {action} is no action of the {} bundle", at(), table.name));
+            };
+            let row = table.says(who, &record, action)?;
+            if row.says == Says::Permit {
+                return Err(format!(
+                    "{}: a {cause:?} move, {who:?}'s {action} of a {record}, was refused {:?}, where the {} table \
+                     permits it ({})",
+                    at(),
+                    commit.refused,
+                    table.name,
+                    row.because
+                ));
+            }
+        }
+        Some(RefusedFor::Guard { sentence }) => {
+            if !table.guards_with(action, sentence.0.as_str()) {
+                return Err(format!(
+                    "{}: a {cause:?} move, {action}, was refused by a guard saying {:?}, which the {} bundle's text \
+                     gives no guard of {action}",
+                    at(),
+                    sentence.0.as_str(),
+                    table.name
+                ));
+            }
+        }
+        Some(_) => {}
+        None => {
+            for written in &commit.written {
+                let record = written.record.as_str();
+                let row = table.says(who, record, action)?;
+                if row.says == Says::Refuse {
+                    return Err(format!(
+                        "{}: a {cause:?} move, {who:?}'s {action}, wrote {record} {}, where the {} table refuses it \
+                         ({})",
+                        at(),
+                        written.id.as_str(),
+                        table.name,
+                        row.because
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One ask the client finished, held to its bundle's table by what its client heard: an applied move the table
+/// refuses, a policy refusal of one it permits, and what a refusal names.
+fn judge_heard(seen: &Observed<'_>, bundles: &[Bundle], heard: &Heard) -> Result<(), String> {
+    let Some(Event::Answered { node, reply, .. }) = &heard.ended else {
+        return Ok(());
+    };
+    // An ask that is no move of an app's records (a read, a control actor's request, a platform's) is no move a
+    // table names.
+    let (Ok(request), true) = (MoveRequest::from_bytes(&heard.body), is_an_app_actor(&heard.actor)) else {
+        return Ok(());
+    };
+    let Ok((answer, _)) = MoveReply::reflecting(reply) else {
+        return Ok(());
+    };
+    let at = || format!("{} answered by node {node}", heard.actor);
+    let served = seen.app_served(&heard.actor);
+    let Some(bundle) = bundles.iter().find(|bundle| Some(&bundle.app) == served) else {
+        return Err(format!(
+            "{}: the client asked a move of an app no table here holds",
+            at()
+        ));
+    };
+    let table = bundle.table;
+    let who = request.principal.kind();
+    let action = request.action.as_str();
+    // A move of no action the app declares is refused before any policy (UndeclaredAction), and names none.
+    let Some(record) = record_of(&bundle.app, &request.action) else {
+        return Ok(());
+    };
+    let row = table.says(who, &record, action)?;
+    let told = heard_refusal(CallEnded::Replied(reply));
+    match &answer {
+        MoveReply::Applied { .. } | MoveReply::Replayed { .. } if row.says == Says::Refuse => Err(format!(
+            "{}: {who:?}'s {action} of a {record} was heard {answer:?}, where the {} table refuses it ({})",
+            at(),
+            table.name,
+            row.because
+        )),
+        MoveReply::Applied { .. } | MoveReply::Replayed { .. } => Ok(()),
+        MoveReply::Refused {
+            reason: reason @ (RefusedFor::PolicyRefused | RefusedFor::EngineError { .. }),
+        } if row.says == Says::Permit => Err(format!(
+            "{}: {who:?}'s {action} of a {record} was refused {reason:?}, where the {} table permits it ({})",
+            at(),
+            table.name,
+            row.because
+        )),
+        MoveReply::Refused {
+            reason: RefusedFor::PolicyRefused,
+        } => {
+            let Some(told) = told else {
+                return Err(format!("{}: {who:?}'s {action} was refused by the policy, naming nothing", at()));
+            };
+            if told.refused_by != RefusedBy::NoStatement {
+                return Err(format!(
+                    "{}: {who:?}'s {action} was refused by the policy naming {:?}, where the {} bundle holds no \
+                     forbid, so no statement refuses it",
+                    at(),
+                    told.refused_by,
+                    table.name
+                ));
+            }
+            let would = table.would_pass(&record, action);
+            // Who would pass is said of each kind once, in no order the promise names.
+            let says_so = if let WouldLetThrough::Callers { who } = &told.would_pass {
+                who.len() == would.len() && would.iter().all(|one| who.contains(one))
+            } else {
+                would.is_empty() && told.would_pass == WouldLetThrough::Nothing
+            };
+            if !says_so {
+                return Err(format!(
+                    "{}: {who:?}'s {action} was refused by the policy saying {:?} would pass, where the {} table \
+                     permits {action} to {would:?}",
+                    at(),
+                    told.would_pass,
+                    table.name
+                ));
+            }
+            Ok(())
+        }
+        MoveReply::Refused {
+            reason: RefusedFor::Guard { sentence },
+        } => {
+            let named = matches!(&told, Some(told) if matches!(&told.refused_by,
+                RefusedBy::Guard { action: of, sentence: said, .. } if of == &request.action && said == sentence));
+            if !table.guards_with(action, sentence.0.as_str()) || !named {
+                return Err(format!(
+                    "{}: {who:?}'s {action} was refused by a guard saying {:?}, told as {told:?}, where the {} \
+                     bundle's text gives {action}'s guards {:?}",
+                    at(),
+                    sentence.0.as_str(),
+                    table.name,
+                    table.guards
+                ));
+            }
+            Ok(())
+        }
+        MoveReply::Refused { .. } => Ok(()),
+    }
+}
