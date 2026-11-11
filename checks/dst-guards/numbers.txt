@@ -876,7 +876,6 @@ scenarios/kernel/timers/timers_fire_once_under_heavy_load.rs load.steps STEPS | 
 scenarios/kernel/typed-status/a_status_stays_typed_under_faults.rs WORKLOAD 40 | base
 scenarios/kernel/typed-status/a_wait_on_a_status_costs_nothing.rs A_LONG_WAIT_MS 2*60*60*1_000 | base
 scenarios/kernel/typed-status/a_wait_on_a_status_costs_nothing.rs SHORT_LIVED_S 60 | base
-scenarios/kernel/typed-status/world.rs ATTEMPTS 6 | base
 scenarios/kernel/typed-status/world.rs GOOD_FOR_S 2*24*60*60 | base
 scenarios/kernel/typed-status/world.rs IDLE_MS 5_000 | base
 scenarios/kernel/typed-status/world.rs LEASE_PASSED_MS 25_000 | base
