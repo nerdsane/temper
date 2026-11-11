@@ -11,6 +11,7 @@ mod a_request_says_what_it_was_built_for;
 mod an_app_is_described_from_what_it_serves;
 mod an_owner_by_grant_deploys_and_one_taken_does_not;
 mod authorize_answers_each_move_and_writes_nothing;
+mod each_log_holds_its_heads_with_no_ask_again;
 mod each_log_names_its_head_on_a_receipt;
 mod what_is_outside_the_subset_is_refused_by_name;
 mod world;
@@ -65,3 +66,15 @@ pub const SCENARIOS: &[Entry] = &[
         run: a_first_move_on_anothers_app_records_the_mover::run,
     },
 ];
+
+/// This folder's known-failing facts (`crate::known`): strict checks restored from main's history that fail on today's
+/// code, kept out of `--list` until what each waits on is settled.
+pub const KNOWN_FAILING: &[crate::known::KnownFailing] = &[crate::known::KnownFailing {
+    scenario: "each_log_holds_its_heads_with_no_ask_again",
+    run: each_log_holds_its_heads_with_no_ask_again::run,
+    fact: "every head a log's answers named holds in a copy of that log, with no ask of it again",
+    seed: 1,
+    every_seed: false,
+    fails_with: &["no copy of"],
+    description: "DST-FINDINGS 163, a harness bug (Part 2): the world's copies_of_log reads only nodes' copies, so a log whose holder the seed killed has none to walk; it failed seeds 1, 2, 3, 5, 9, 12, 13, 14, 16, 17, 18 and 19 of 0-19 at e6df11361 (history row 90, 3e69e273e)",
+}];
