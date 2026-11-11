@@ -9,8 +9,8 @@
 
 use temper_ir::limits::BOOT_ASK_AGAIN;
 use temper_kernel::MachineError;
-use temper_kernel::platform::{CLUSTER_LOG, a_start_told_on_nothing};
-use temper_kernel::scope::mint_running;
+use temper_kernel::platform::a_start_told_on_nothing;
+use temper_kernel::scope::{InputError, RunningScope};
 use temper_kernel::start::{NodeStarts, OperatorConfig};
 
 /// What a node's start does next.
@@ -72,12 +72,6 @@ impl Starting {
         &mut self.starts
     }
 
-    /// The start has asked everything it asks.
-    #[must_use]
-    pub const fn is_done(&self) -> bool {
-        self.done
-    }
-
     /// What to do next, at this time on the node's clock. Once an ask is out, nothing, until [`Self::heard`] is told what
     /// came of it.
     pub fn next(&mut self, now_ms: u64) -> Option<StartWork> {
@@ -101,13 +95,19 @@ impl Starting {
     }
 
     /// What the listing of the cluster's log's files found, `None` if it failed, for the ask it was made for, which was
-    /// to go at this time on the node's clock: what that ask comes to at the log's door. `None` if no listing was out.
-    pub fn listed(&self, has_files: Option<bool>, asked_at_ms: u64) -> Option<AtTheLog> {
+    /// to go at this time on the node's clock: what that ask comes to at the log's door, the log named as the one door
+    /// reads its name (`mint_running(CLUSTER_LOG)`, which the node's program makes). `None` if no listing was out.
+    pub fn listed(
+        &self,
+        log: Result<RunningScope, InputError>,
+        has_files: Option<bool>,
+        asked_at_ms: u64,
+    ) -> Option<AtTheLog> {
         let ask = self.asking.clone()?;
         Some(match has_files {
             None => AtTheLog::ListingFailed,
             Some(true) => AtTheLog::Ask(ask),
-            Some(false) => match a_start_told_on_nothing(mint_running(CLUSTER_LOG), &ask, asked_at_ms) {
+            Some(false) => match a_start_told_on_nothing(log, &ask, asked_at_ms) {
                 Ok(Some(reply)) => AtTheLog::Told(reply),
                 Ok(None) => AtTheLog::Ask(ask),
                 Err(why) => AtTheLog::Unreadable(why),

@@ -49,8 +49,10 @@ use temper_host::pointers::{
 use temper_host::start::{AtTheLog, StartWork, Starting};
 use temper_host::store_said;
 use temper_host::{FollowsGrants, Given};
+use temper_ir::encoding::from_ir_bytes;
+use temper_ir::kinds::App;
 use temper_ir::kinds::door::Door;
-use temper_ir::limits::{ACTOR_IDLE_PERIOD, WAKE_SCAN_EVERY};
+use temper_ir::limits::{ACTOR_IDLE_PERIOD, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::control::position_on_board;
 use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
@@ -1237,6 +1239,8 @@ struct PointersOfALife {
     boots: u64,
     turns: PointerTurns,
     next_turn_ms: u64,
+    /// A turn has begun and not yet ended: its work, or the ask it waits on, is still to do.
+    turn_open: bool,
 }
 
 impl PointersOfALife {
@@ -1246,6 +1250,7 @@ impl PointersOfALife {
             boots,
             turns: PointerTurns::default(),
             next_turn_ms: now_ms,
+            turn_open: false,
         }
     }
 }
@@ -1259,8 +1264,11 @@ struct OnThisNode<'a, A: SimActor> {
 }
 
 impl<A: SimActor> NodeFacts for OnThisNode<'_, A> {
+    /// The node's own wall clock, skewed as its machine's is, as serve's turn reads `Node::now_ms`.
     fn now_ms(&self) -> u64 {
-        self.cluster.elapsed_ms()
+        self.cluster
+            .now_on(self.node)
+            .map_or_else(|| self.cluster.elapsed_ms(), |now| now.wall_ms)
     }
     fn open_work(&self, actor: &str) -> OpenWork {
         let view = self.cluster.engine(self.node).and_then(|e| e.execution().view(actor));
@@ -1355,8 +1363,10 @@ pub struct Sim<M: MakesMachine> {
     trace: Trace,
     transitions: usize,
     next_call: u64,
-    /// How many requests of the bucket the nodes' doors have made.
+    /// How many listings of an actor's files the nodes' doors have made, a caller's and a node's own start's.
     door_asks: u64,
+    /// The listings a node made for itself, its start's, which are no caller's door ask whatever came of them.
+    own_listings: BTreeSet<IoId>,
     /// A scenario has said the next ask of the bucket a door makes is dropped on its way.
     drop_a_doors_next_ask: bool,
     /// How many of the doors' asks of the bucket were dropped on their way, or had their answer lost.
@@ -1545,6 +1555,7 @@ impl<M: MakesMachine> Sim<M> {
             transitions: 0,
             next_call: 0,
             door_asks: 0,
+            own_listings: BTreeSet::new(),
             drop_a_doors_next_ask: false,
             door_asks_lost: 0,
             calls: BTreeMap::new(),
@@ -1730,10 +1741,11 @@ impl<M: MakesMachine> Sim<M> {
     /// and no bundle) and each app a node is started with, and only those that declare a destination or have a module
     /// (`node_task::asks_outside`, which serve's `outside::start` asks too). An app whose modules no node can load serves
     /// nothing, so it has none. An app with modules declares the doors its decoded bundle does, as serve reads them from
-    /// its verdict; any other declares the doors `Options::outside` names, since the run holds no bundle bytes to read
-    /// them from: that list stands in for each such app's own (inventory row E-S6). This choice is the simulator's own,
-    /// made from `Options` where serve makes it from its `--app` verdicts in `bundles_of`, and is fixed at the start, as
-    /// serve starts its outside work once.
+    /// its verdict, and a stored app those its bytes declare, as serve decodes them, or none if they don't read. Any
+    /// other declares the doors `Options::outside` names, since the run holds no bundle bytes to read them from: that
+    /// list stands in for each such app's own (inventory row E-S6). This choice is the simulator's own, made from
+    /// `Options` where serve makes it from its `--app` verdicts in `bundles_of`, and is fixed at the start, as serve starts
+    /// its outside work once.
     fn apps_with_outside_work(&self, modules: &ScopedMap<AppModules>) -> Vec<(String, Vec<Door>)> {
         let Some(outside) = &self.options.outside else {
             return vec![];
@@ -1742,36 +1754,40 @@ impl<M: MakesMachine> Sim<M> {
             Ok(RunningScope::Actor(actor)) => Some(actor.app()),
             _ => None,
         };
+        // Each app by an actor's name, the doors it declares, and whether a verdict named modules for it.
         let with_modules = self
             .options
             .modules
             .iter()
-            .map(|of| (of.of.clone(), Some(of.app.doors.clone())));
+            .map(|of| (of.of.clone(), of.app.doors.clone(), true));
+        // A stored app declares what its bytes say, as serve decodes them; one whose bytes don't read serves nothing.
+        let stored = self.options.stored_apps.iter().filter_map(|(named, stored, _)| {
+            let decoded = from_ir_bytes::<App>(stored, DepthLeft::of(RECURSION)).ok()?;
+            Some((named.clone(), decoded.doors, false))
+        });
         let others = std::iter::once(runtime_name("the-one-app"))
             .chain(self.options.apps.iter().map(|(named, _)| named.clone()))
-            .chain(self.options.stored_apps.iter().map(|(named, ..)| named.clone()))
-            .map(|named| (named, None));
-        let mut apps: Vec<(ScopeHandle<AppScope>, Option<Vec<Door>>)> = vec![];
-        for (named, doors) in with_modules.chain(others) {
+            .map(|named| (named, outside.doors.clone(), false));
+        let mut apps: Vec<(ScopeHandle<AppScope>, Vec<Door>, bool)> = vec![];
+        for (named, doors, named_modules) in with_modules.chain(stored).chain(others) {
             let Some(app) = app_of(&named) else {
                 continue;
             };
             if !apps
                 .iter()
-                .any(|(seen, _)| seen.app_key_prefix() == app.app_key_prefix())
+                .any(|(seen, ..)| seen.app_key_prefix() == app.app_key_prefix())
             {
-                apps.push((app, doors));
+                apps.push((app, doors, named_modules));
             }
         }
         apps.into_iter()
-            .filter_map(|(app, doors)| {
+            .filter_map(|(app, doors, named_modules)| {
                 let loaded = modules.get(&app);
-                let has_modules = loaded.is_some_and(|held| !held.is_empty());
                 // Named modules none loaded: the app serves nothing, and so asks nothing.
-                let doors = match doors {
-                    Some(declared) => loaded.map(|_| declared)?,
-                    None => outside.doors.clone(),
-                };
+                if named_modules && loaded.is_none() {
+                    return None;
+                }
+                let has_modules = loaded.is_some_and(|held| !held.is_empty());
                 node_task::asks_outside(&doors, has_modules).then(|| (app.app_key_prefix(), doors))
             })
             .collect()
@@ -3282,9 +3298,11 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
         let went = self.a_nodes_turn_goes_on(node, &mut life, scenario);
-        // What the turn's work did may have ended this life, and the next starts over.
+        // What the turn's work did may have ended this life, and the next starts over, its asks with it.
         if self.cluster.boots(node) == life.boots {
             self.pointers.insert(node, life);
+        } else {
+            self.node_calls.retain(|_, (on, _)| *on != node);
         }
         went
     }
@@ -3296,9 +3314,17 @@ impl<M: MakesMachine> Sim<M> {
     ) -> Result<bool, Failure> {
         let mut did = false;
         if !life.turns.is_turning() {
+            // A turn whose last ask has just been heard, with nothing left, ends now, and the next begins
+            // `POINTER_TURN_EVERY` from here, as serve's driver waits that long once its turn returns.
+            if life.turn_open {
+                life.turn_open = false;
+                life.next_turn_ms = self.cluster.mono_ms(node).saturating_add(PointerTurns::every_ms());
+                return Ok(false);
+            }
             if self.cluster.mono_ms(node) < life.next_turn_ms {
                 return Ok(false);
             }
+            life.turn_open = true;
             let board = self.cluster.board_rows(node);
             let facts = OnThisNode {
                 cluster: &self.cluster,
@@ -3331,6 +3357,7 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
         if !life.turns.is_turning() {
+            life.turn_open = false;
             life.next_turn_ms = self.cluster.mono_ms(node).saturating_add(PointerTurns::every_ms());
         }
         Ok(did)
@@ -3425,7 +3452,7 @@ impl<M: MakesMachine> Sim<M> {
         }
         // A caller's door's asks, and not a start's listing of the cluster's log, which is its node's own.
         if let Step::Drop(id @ IoId::Door(_)) | Step::Lose(id @ IoId::Door(_)) = &step
-            && !self.start_listings.contains_key(id)
+            && !self.own_listings.contains(id)
         {
             self.door_asks_lost += 1;
         }
@@ -3532,6 +3559,7 @@ impl<M: MakesMachine> Sim<M> {
                     let id = IoId::Door(RequestId { process, sequence });
                     self.start_listings
                         .insert(id, (node, self.cluster.boots(node), wall_ms));
+                    self.own_listings.insert(id);
                     let actor = CLUSTER_LOG.to_owned();
                     self.take(Step::ListFiles { node, sequence, actor }, scenario)?;
                 }
@@ -3555,7 +3583,7 @@ impl<M: MakesMachine> Sim<M> {
             let at_the_log = self
                 .starts
                 .get(&node)
-                .and_then(|starting| starting.listed(has_files, asked_at_ms));
+                .and_then(|starting| starting.listed(mint_running(CLUSTER_LOG), has_files, asked_at_ms));
             let reply = match at_the_log {
                 Some(AtTheLog::Ask(body)) => {
                     self.next_call += 1;

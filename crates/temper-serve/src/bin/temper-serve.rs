@@ -848,7 +848,7 @@ fn first_start(shell: &Shell, config: &OperatorConfig) {
             None | Some(StartWork::Done) => break,
             Some(StartWork::Wait(ms)) => Node::<Hosted<PlatformMachine>>::wait_ms(ms),
             Some(StartWork::List) => {
-                let reply = match starting.listed(shell.node.has_files(CLUSTER_LOG), at_ms) {
+                let reply = match starting.listed(mint_running(CLUSTER_LOG), shell.node.has_files(CLUSTER_LOG), at_ms) {
                     Some(AtTheLog::Ask(ask)) => reply_of(shell.node.ask(CLUSTER_LOG, &ask)),
                     Some(AtTheLog::Told(reply)) => Some(reply),
                     Some(AtTheLog::ListingFailed) => {
