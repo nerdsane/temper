@@ -261,11 +261,13 @@ impl Run {
             let credential = self.platform.signed(&Claims::of("platform", "operator", self.now_ms()));
             let key = self.a_key();
             let answer = self.at_a_door(&front::post("/tenants", &key, Some(&credential), "{}"))?;
-            if let (true, Some(tenant), Some(log)) = (
-                front::goes_through(&answer),
-                front::said(&answer, "tenant"),
-                front::said(&answer, "log"),
-            ) {
+            if !front::goes_through(&answer) {
+                continue;
+            }
+            let (Some(tenant), Some(log)) = (front::said(&answer, "tenant"), front::said(&answer, "log")) else {
+                return Err(self.failed(format!("a made tenant's answer names no tenant or log: {answer:?}")));
+            };
+            {
                 let issuer = Issuer::drawn(self.swarm.seed, &format!("https://t{tenant}.example/site"), 1);
                 self.made.push(Made {
                     tenant,
@@ -348,29 +350,37 @@ impl Run {
             let key = self.a_key();
             let body = format!(r#"{{"readable_name":"{readable}"}}"#);
             let answer = self.at_a_door(&front::post("/apps", &key, Some(&person), &body))?;
-            if let (true, Some(app)) = (front::goes_through(&answer), front::said(&answer, "app"))
-                && let Some(made) = self.made.get_mut(at)
-            {
+            if !front::goes_through(&answer) {
+                continue;
+            }
+            let Some(app) = front::said(&answer, "app") else {
+                return Err(self.failed(format!("a made app's answer names no app: {answer:?}")));
+            };
+            if let Some(made) = self.made.get_mut(at) {
                 made.apps.push((readable.to_owned(), app));
             }
         }
         Ok(())
     }
 
-    /// One request at the front of a node that takes work, by production's shell loop: one refused ends the run, since
-    /// the storm's own requests are well formed and no fault makes one wrong.
+    /// One request at the front of a node that takes work, by production's shell loop: an answer that neither goes
+    /// through nor says the node is unavailable ends the run, since the storm's own requests are well formed and under
+    /// faults the API answers only 503.
     fn at_a_door(&mut self, request: &temper_api::ApiRequest) -> Result<temper_api::ApiAnswer, Failure> {
-        let taking = {
+        let taking: Vec<u64> = {
             let world = self.sim.world();
             let nodes = world.nodes();
             nodes
                 .iter()
-                .find(|node| node.admitting() && !node.stalled())
+                .filter(|node| node.admitting() && !node.stalled())
                 .map(temper_sim::NodeView::id)
+                .collect()
         };
-        let node = taking.or_else(|| self.swarm.nodes.first().copied()).unwrap_or(1);
+        // A caller's request goes in by whichever node takes work that the seed draws, as the storm's own do.
+        let drawn = taking.get(self.draw.choose(taking.len().max(1))).copied();
+        let node = drawn.or_else(|| self.swarm.nodes.first().copied()).unwrap_or(1);
         let answer = front::http(self, node, request)?;
-        if front::refused(&answer) {
+        if !front::goes_through(&answer) && !front::unavailable(&answer) {
             return Err(self.failed(format!(
                 "{} {} was refused: {} {}",
                 request.method,
