@@ -26,6 +26,7 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | The root key and the bucket's keys are files the operator names, and nothing rotates them | `run` | log-schema-and-key-table |
 | What it says goes to standard output as plain lines, each request's path among them, and not through the typed views | `Shell::answer`, `tell_a_moves_end` | telemetry |
 | What runs it: `checks/44-serve-runs`, the real program on a real bucket in docker, so what runs that check needs docker and the bucket's image | `checks/44-serve-runs` | start-path |
+| A node told to stop dies at once: `temper-serve` handles no signal and never calls the runtime's `Runtime::shutdown`, so nothing moves an actor off a node before it stops, which S-CLUSTER-01 promises for a roll ("moving each actor off a node before that node stops"). The simulator's roll (`crates/temper-sim/src/roll.rs`) drains each node through that same `Shutdown`, the runtime's real one, so DST runs the promised roll on a path no shipped node takes yet (inventory E-S10, C-6) | `run` | S-CLUSTER-01's unit |
 
 ## What is thin on the first routes
 
