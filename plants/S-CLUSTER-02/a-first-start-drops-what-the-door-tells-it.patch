@@ -1,0 +1,15 @@
+check: first_start_records_the_platform_issuer_once
+why: S-CLUSTER-02: a node's program, which serve and the simulator both run (temper_host::program), drops what its first start is told at the log's door on a log with no files, so a cluster's very first start never hears that no issuer is recorded and never records the one its operator named; the simulator runs this same code, so a run's first start must fail to record it.
+
+diff --git a/crates/temper-host/src/program.rs b/crates/temper-host/src/program.rs
+--- a/crates/temper-host/src/program.rs
++++ b/crates/temper-host/src/program.rs
+@@ -102,7 +102,7 @@
+                 let listed = seam.has_files(CLUSTER_LOG).await;
+                 let reply = match starting.listed(seam.cluster_log(), listed, at_ms) {
+                     Some(AtTheLog::Ask(ask)) => seam.ask(CLUSTER_LOG, ask).await,
+-                    Some(AtTheLog::Told(reply)) => Some(reply),
++                    Some(AtTheLog::Told(_)) => None,
+                     Some(AtTheLog::ListingFailed) => {
+                         seam.say(&format!("a listing of {CLUSTER_LOG} failed"));
+                         None

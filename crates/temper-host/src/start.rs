@@ -1,6 +1,7 @@
 //! A node's first start (S-CLUSTER-02) as a node's program runs it: what it asks the cluster's log when it boots, and how,
-//! the one `temper-serve` runs before it takes a request and the simulator runs on each of its nodes. Nothing here does
-//! I/O. A node lists the log's files, asks the log and waits, each its own way, and tells this what came.
+//! the one `temper-serve` runs before it answers a request and the simulator runs on each of its nodes, both through
+//! [`crate::program::first_start`]. Nothing here does I/O. A node lists the log's files, asks the log and waits, each
+//! its own way, and tells this what came.
 //!
 //! Each ask goes as the log's door would take it: the log's files are listed first, and on a log with none, the one read
 //! a start asks is told what it finds on no rows, with no claim, as a caller's read is at the door
@@ -65,11 +66,6 @@ impl Starting {
     #[must_use]
     pub const fn starts(&self) -> &NodeStarts {
         &self.starts
-    }
-
-    /// What this life keeps of its starts, for its actors' hooks to say how theirs ended.
-    pub const fn starts_mut(&mut self) -> &mut NodeStarts {
-        &mut self.starts
     }
 
     /// What to do next, at this time on the node's clock. Once an ask is out, nothing, until [`Self::heard`] is told what
