@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex};
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, MoveReply, MoveRequest, MoveWatch, RefusedFor, Serving, WrittenRecord,
 };
+use temper_kernel::claims::actor_at_the_door;
 use temper_kernel::dedup::minted_id;
 use temper_kernel::effects::WAKE_TIMER;
 use temper_kernel::log::log_key;
@@ -628,9 +629,9 @@ fn the_minted_ids_delivered(table: &TransitionTable) -> Result<(), String> {
     if stored != [false, true, true] || commit.follow_on_keys.len() != stored.len() {
         return Err(format!("the desk's commit holds {:?} under {} keys", commit.follow_ons, commit.follow_on_keys.len()));
     }
-    let minted: Vec<String> = commit.follow_on_keys[1..]
+    let minted: Vec<OpaqueId> = commit.follow_on_keys[1..]
         .iter()
-        .map(|key| minted_id(key).map(|id| id.as_str().to_string()))
+        .map(minted_id)
         .collect::<Result<_, _>>()
         .map_err(|why| format!("a stored key mints no id: {why:?}"))?;
     let wake_up = DueTimer {
@@ -641,11 +642,12 @@ fn the_minted_ids_delivered(table: &TransitionTable) -> Result<(), String> {
     };
     desk.on_timer(&wake_up, &mut desks).map_err(|why| why.0)?;
     let to: Vec<String> = desks.sent.iter().map(|(to, _)| to.clone()).collect();
-    let goes = |one: &str, id: &str| one.contains(id) && one.contains("Note");
-    let apart = minted[0] != minted[1] && minted.iter().all(|id| id.starts_with('~') && !id.contains("d-1"));
-    if !(to.len() == 3 && goes(&to[0], "d-1") && goes(&to[1], &minted[0]) && goes(&to[2], &minted[1]) && apart) {
+    let note = |id: &OpaqueId| actor_at_the_door(table.app(), &name("Note"), id);
+    let by_hand = vec![note(&OpaqueId::new("d-1".to_string())), note(&minted[0]), note(&minted[1])];
+    let apart = minted[0] != minted[1] && minted.iter().all(|id| id.as_str().starts_with('~'));
+    if to != by_hand || !apart {
         return Err(format!(
-            "the desk's wake-up sent to {to:?}; by hand its own id's make goes to its note d-1 and the others to the notes {minted:?}, each apart"
+            "the desk's wake-up sent to {to:?}; by hand its own id's make goes to its note d-1 and the others to the notes {minted:?}, each apart: {by_hand:?}"
         ));
     }
     let mut restored = Rows {
@@ -661,7 +663,7 @@ fn the_minted_ids_delivered(table: &TransitionTable) -> Result<(), String> {
     let line = vec![("line".to_string(), Value::Int(Int::from_i128(1)))];
     let mut notes = Rows::default();
     let mut note = under_the_door(table.clone(), serving.clone());
-    let forged = format!("~{}", "ab".repeat(minted[0].len().saturating_sub(1) / 2));
+    let forged = format!("~{}", "ab".repeat(minted[0].as_str().len().saturating_sub(1) / 2));
     let asked = request("write", &forged, line.clone()).to_bytes().map_err(|why| why.0)?;
     let refused = MoveReply::from_bytes(&note.handle(&asked, &mut notes).map_err(|why| why.0)?).map_err(|why| why.0)?;
     let asked = request("write", "n-plain", line).to_bytes().map_err(|why| why.0)?;
