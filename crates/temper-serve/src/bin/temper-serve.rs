@@ -25,7 +25,7 @@ use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
-use temper_host::program::{Asking, Listing, ProgramSeam, Waiting, asks_on_a_commit, node_program};
+use temper_host::program::{ProgramSeam, asks_on_a_commit, node_program};
 use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
@@ -840,21 +840,25 @@ struct ServeSeam(Node<Hosted<PlatformMachine>>);
 impl ProgramSeam for ServeSeam {
     type Parts = OutsideBegins;
     type Failed = WillNotServe;
+    // Each of this host's calls holds its thread until it is done, so what is under way is already done.
+    type Listing<'a> = core::future::Ready<Option<bool>>;
+    type Asking<'a> = core::future::Ready<Option<Vec<u8>>>;
+    type Waiting<'a> = core::future::Ready<()>;
     fn now_ms(&self) -> u64 {
         Node::<Hosted<PlatformMachine>>::now_ms()
     }
     fn cluster_log(&self) -> Result<RunningScope, InputError> {
         mint_running(CLUSTER_LOG)
     }
-    fn wait(&self, ms: u64) -> Waiting<'_> {
+    fn wait(&self, ms: u64) -> Self::Waiting<'_> {
         Node::<Hosted<PlatformMachine>>::wait_ms(ms);
-        Box::pin(core::future::ready(()))
+        core::future::ready(())
     }
-    fn has_files<'a>(&'a self, actor: &'a str) -> Listing<'a> {
-        Box::pin(core::future::ready(self.0.has_files(actor)))
+    fn has_files<'a>(&'a self, actor: &'a str) -> Self::Listing<'a> {
+        core::future::ready(self.0.has_files(actor))
     }
-    fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a> {
-        Box::pin(core::future::ready(reply_of(self.0.ask(actor, &body))))
+    fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Self::Asking<'a> {
+        core::future::ready(reply_of(self.0.ask(actor, &body)))
     }
     fn say(&self, said: &str) {
         say(&format!("serve: {said}"));

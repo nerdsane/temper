@@ -7,7 +7,6 @@
 //! says what happened, and how its long-running parts begin.
 
 use core::future::Future;
-use core::pin::Pin;
 
 use temper_kernel::grants::FollowedGrants;
 use temper_kernel::platform::CLUSTER_LOG;
@@ -16,29 +15,37 @@ use temper_kernel::start::{OperatorConfig, StartReport};
 
 use crate::start::{AtTheLog, StartWork, Starting};
 
-/// A listing of an actor's files under way: whether there are any, or `None` if the listing failed.
-pub type Listing<'a> = Pin<Box<dyn Future<Output = Option<bool>> + Send + 'a>>;
-/// An ask of an actor under way: its reply, or `None` if none came.
-pub type Asking<'a> = Pin<Box<dyn Future<Output = Option<Vec<u8>>> + Send + 'a>>;
-/// A wait under way.
-pub type Waiting<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
-
-/// What a node's program needs of the node it runs on, as it starts.
+/// What a node's program needs of the node it runs on, as it starts. What each listing, ask and wait is while under way
+/// is a type the seam names, not a trait object, so what the program reaches through its seam is what that seam does:
+/// a first start records the platform issuer, and nothing it calls may reach what makes a key or a credential
+/// (checks/43-no-issuer reads a trait object as reaching everything that could stand behind it).
 pub trait ProgramSeam: Send + Sync {
     /// What the node's long-running parts begin with, handed to the program when it begins and on to them.
     type Parts: Send;
     /// What a long-running part says when it could not begin.
     type Failed: Send;
+    /// A listing of an actor's files under way: whether there are any, or `None` if the listing failed.
+    type Listing<'a>: Future<Output = Option<bool>> + Send + 'a
+    where
+        Self: 'a;
+    /// An ask of an actor under way: its reply, or `None` if none came.
+    type Asking<'a>: Future<Output = Option<Vec<u8>>> + Send + 'a
+    where
+        Self: 'a;
+    /// A wait under way.
+    type Waiting<'a>: Future<Output = ()> + Send + 'a
+    where
+        Self: 'a;
     /// The node's wall clock, in milliseconds.
     fn now_ms(&self) -> u64;
     /// The cluster's log, as the node's one door reads its name (`mint_running`, which only the door's callers make).
     fn cluster_log(&self) -> Result<RunningScope, InputError>;
     /// Ends this many milliseconds from now, on the node's clock.
-    fn wait(&self, ms: u64) -> Waiting<'_>;
+    fn wait(&self, ms: u64) -> Self::Waiting<'_>;
     /// Whether the bucket holds any file of this actor, read-only, as the node's door lists it.
-    fn has_files<'a>(&'a self, actor: &'a str) -> Listing<'a>;
+    fn has_files<'a>(&'a self, actor: &'a str) -> Self::Listing<'a>;
     /// Asks this actor this, through the node, as the node asks for its own work.
-    fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a>;
+    fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Self::Asking<'a>;
     /// Says what happened, for whoever runs the node.
     fn say(&self, said: &str);
     /// The node's turns at its apps' pointers begin, for as long as it runs, or why they could not, and then the program
@@ -52,19 +59,31 @@ pub trait ProgramSeam: Send + Sync {
 impl<S: ProgramSeam + ?Sized> ProgramSeam for &S {
     type Parts = S::Parts;
     type Failed = S::Failed;
+    type Listing<'a>
+        = S::Listing<'a>
+    where
+        Self: 'a;
+    type Asking<'a>
+        = S::Asking<'a>
+    where
+        Self: 'a;
+    type Waiting<'a>
+        = S::Waiting<'a>
+    where
+        Self: 'a;
     fn now_ms(&self) -> u64 {
         (**self).now_ms()
     }
     fn cluster_log(&self) -> Result<RunningScope, InputError> {
         (**self).cluster_log()
     }
-    fn wait(&self, ms: u64) -> Waiting<'_> {
+    fn wait(&self, ms: u64) -> Self::Waiting<'_> {
         (**self).wait(ms)
     }
-    fn has_files<'a>(&'a self, actor: &'a str) -> Listing<'a> {
+    fn has_files<'a>(&'a self, actor: &'a str) -> Self::Listing<'a> {
         (**self).has_files(actor)
     }
-    fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a> {
+    fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Self::Asking<'a> {
         (**self).ask(actor, body)
     }
     fn say(&self, said: &str) {
