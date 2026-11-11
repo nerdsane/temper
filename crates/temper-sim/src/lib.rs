@@ -52,7 +52,7 @@ use temper_host::{FollowsGrants, Given};
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::kinds::App;
 use temper_ir::kinds::door::Door;
-use temper_ir::limits::{ACTOR_IDLE_PERIOD, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
+use temper_ir::limits::{DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::control::position_on_board;
 use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
@@ -533,7 +533,8 @@ impl Default for Options {
                 .filter(|kind| *kind != FaultKind::DiskCorrupted)
                 .collect(),
             stay_dead: vec![],
-            idle_ms: ACTOR_IDLE_PERIOD.value().0,
+            // What a node's program runs on, as `temperd_runtime::node` starts it.
+            idle_ms: temperd_execution::Config::of_a_node().idle_ms,
             log_limit_frames: ExecTuning::default().log_limit_frames,
             peer_waiting_limit: None,
             plant: None,
