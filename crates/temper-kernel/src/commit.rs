@@ -1539,7 +1539,7 @@ impl LogSoFar {
             self.records = records.with_stored(&written.record, &written.id, fields);
             self.converts.remove(&(written.record.clone(), written.id.clone()));
             for (at, converter) in app.converters.iter().enumerate() {
-                if converter.record == written.record {
+                if converter.record == written.record && converter.from_version.as_slice() == commit.bundle.as_bytes() {
                     self.converts.insert((written.record.clone(), written.id.clone()), at);
                 }
             }
@@ -2600,7 +2600,6 @@ impl MoveMachine {
     fn may_hold(&self, declared: &Action, request: &MoveRequest, log: &LogSoFar) -> bool {
         self.own_name.as_deref().is_none_or(|me| {
             is_actor_of(me, self.table.app(), &declared.record, &request.record)
-                || declared.sources == Sources::Absent
                 || log
                     .wrote
                     .contains_key(&(declared.record.clone(), request.record.clone()))

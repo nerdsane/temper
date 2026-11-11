@@ -80,7 +80,7 @@ pub(crate) fn bytes_of_hex(text: &str) -> Option<Vec<u8>> {
         let digits = core::str::from_utf8(pair).ok()?;
         bytes.push(u8::from_str_radix(digits, 16).ok()?);
     }
-    (odd.is_empty() && hex_of(&bytes).eq_ignore_ascii_case(text)).then_some(bytes)
+    (odd.is_empty() && hex_of(&bytes) == text).then_some(bytes)
 }
 
 fn opaque_of_hex(text: &str) -> Option<OpaqueId> {

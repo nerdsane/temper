@@ -249,12 +249,12 @@ impl Pointers {
         facts: &impl NodeFacts,
     ) -> Result<Vec<NodeWork>, MachineError> {
         let mut work = Vec::new();
-        for (asked, reply) in replies {
-            self.heard(asked, reply.as_deref(), board, facts, &mut work)?;
-        }
-        // What is open is read once a reply has been heard, so a swap and its drain come in one turn.
+        // Whatever drives the node did the last turn's work before it asked for this one, so a row that turn moved has moved.
         for (app, on) in &mut self.apps {
             on.read_what_is_open(app, facts);
+        }
+        for (asked, reply) in replies {
+            self.heard(asked, reply.as_deref(), board, facts, &mut work)?;
         }
         for (key, value) in board {
             match node_signal(key, value) {
@@ -270,7 +270,7 @@ impl Pointers {
                         on.pass_of = Some(deploy);
                         on.pass = Some(Pass {
                             deploy,
-                            due_ms: facts.now_ms(),
+                            due_ms: facts.now_ms().saturating_add(CONVERSION_PASS_AFTER.value().0),
                             left: None,
                             asking_since_ms: None,
                         });
@@ -349,11 +349,13 @@ impl OnNode {
         if self.adopted.is_some_and(|adopted| adopted >= position) {
             return;
         }
+        let swapped = self.adopted.is_some();
         self.adopted = Some(position);
         work.push(NodeWork::Put {
             key: key_of(NodeRow::Pointer, app.prefix()),
             value: body.to_vec(),
         });
+        self.drain_unread |= swapped;
         let waiting = waiting_key(app.prefix());
         for (key, _) in board.iter().filter(|(key, _)| key.starts_with(&waiting)) {
             work.push(NodeWork::Remove { key: key.clone() });
@@ -415,6 +417,7 @@ impl OnNode {
         };
         if !self.drain_unread
             && self.older.is_empty()
+            && self.older_life_settled
             && self.passed.is_none_or(|passed| passed < adopted)
         {
             self.passed = Some(adopted);
