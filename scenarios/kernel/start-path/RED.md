@@ -353,6 +353,14 @@ Main changed `starting.rs` again (a caller's asking again at a door, and a propo
 
 scenario=a_start_reads_through_its_door seed=1 commit=9ee24d2d465a8f17c28216ffce897724b3aa8045 assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused
 
+## Red of finding 169 on the listener a node runs
+
+On main, the listener a node runs answered whatever came, whether or not its node was ready, so a caller of a node coming back was answered from a start not yet ended or, from `temper-serve`, refused a connection. `a_held_request_is_answered_by_its_deadline` runs that listener with a node not ready; at the commit below it fails on seeds 0 to 2, through `ws-run` (ws-10).
+
+scenario=a_held_request_is_answered_by_its_deadline seed=0 commit=e10f1a038583ee1aeeb62e7a5a86a41aa2e177da assertion=at 3000 ms a request was handed on to be answered, and its node was not ready
+scenario=a_held_request_is_answered_by_its_deadline seed=1 commit=e10f1a038583ee1aeeb62e7a5a86a41aa2e177da assertion=at 3000 ms a request was handed on to be answered, and its node was not ready
+scenario=a_held_request_is_answered_by_its_deadline seed=2 commit=e10f1a038583ee1aeeb62e7a5a86a41aa2e177da assertion=at 4000 ms a request was handed on to be answered, and its node was not ready
+
 ## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
 
 With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
