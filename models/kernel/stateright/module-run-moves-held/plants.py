@@ -74,7 +74,7 @@ PLANTS = [
     Plant("unknown-while-its-own-life-may-hear", "check --size=crash",
           [(M, '                if (life == s.life && self.has("unknown_only_when_the_kernel_cannot_yet_tell")) || Self::end_of(s, place).is_some() {',
             "                if Self::end_of(s, place).is_some() {")],
-          "guard weakened: the life that journaled a start may journal it unknown while its own answer may still come (S-MODULE-11, S-WORK-07)"),
+          "guard weakened: the life that journaled a start may journal it unknown while its own answer may still come (S-MODULE-11, S-WORK-07). The same change as the race of unknown_only_when_the_kernel_cannot_yet_tell, as in ../module-run-held, where the guard is a rule"),
     Plant("the-same-life-sends-a-start-twice", "check --size=crash",
           [(M, "                if s.sent.contains(&this) {", "                if s.sent.iter().filter(|sent| **sent == this).count() >= 2 {")],
           "guard weakened: a life sends a journaled start a second time (S-MODULE-11)"),
