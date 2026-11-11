@@ -1,19 +1,48 @@
-//! What the LocalStack tests share: a bucket on LocalStack, a proxy that records and can sabotage each
-//! request, the nodes and Docker's faults.
+//! What the store tests share: a store of their own on LocalStack or on Postgres, a wrapper around
+//! each node's store that records and can sabotage each operation, the nodes and Docker's faults.
 //!
-//! Every test does nothing unless `TEMPERD_LOCALSTACK_ENDPOINT` named an endpoint at build time, in the
-//! way `crates/s3/tests/real_s3.rs` reads its bucket, because the determinism lints reject reading the
-//! environment at run time. Credentials are dummies and the endpoint must be on loopback.
+//! Two recorders. [`Recorder`] wraps a node's [`ObjectStore`]: it sees operations and answers, not
+//! bytes, so it works in front of any store. [`HttpRecorder`] is an HTTP proxy in front of an S3 client,
+//! for the few tests that check what the S3 adapter makes of S3's own answers; those only mean
+//! something on S3.
 //!
-//! LocalStack imitates S3. A pass here does not show that AWS behaves the same, and a time measured here
-//! says nothing about real storage.
+//! Which store is read at build time, in the way `crates/s3/tests/real_s3.rs` reads its bucket, because
+//! the determinism lints reject reading the environment at run time:
+//!
+//! - `TEMPERD_POSTGRES_URL`, set by `scripts/postgres_tests.py`: Postgres, with
+//!   `TEMPERD_POSTGRES_CONTAINER` naming its container. Each test empties the one table first, since the
+//!   runner runs the tests one at a time on one database.
+//! - otherwise `TEMPERD_LOCALSTACK_ENDPOINT`, set by `scripts/localstack_tests.py`: a bucket of each
+//!   test's own on LocalStack, with `TEMPERD_LOCALSTACK_CONTAINER` naming its container. Credentials are
+//!   dummies.
+//! - neither: every test does nothing.
+//!
+//! The store must be on loopback. A test whose question only S3 can answer prints
+//! [`NOT_CARRIED_OVER`] and its reason on Postgres, and does nothing more. Those are:
+//!
+//! | Test | Reason |
+//! | --- | --- |
+//! | the six whose names say 409 or `conditional_request_conflict` | 409 is an answer only S3 gives. Postgres makes a second writer wait. |
+//! | `errors_map_to_responses_with_one_attempt_each` | It checks what the S3 adapter makes of S3's own HTTP statuses. |
+//! | `control_racing_writes_with_no_conditions_have_many_winners` | Its fault, a write with its condition taken off, can only be made below the store. |
+//!
+//! Three tests skip one check on Postgres and say so with `ONE CHECK NOT CARRIED OVER`: that a tag is
+//! quoted (twice), and that a conditional write with a bad checksum hears Conflict rather than Failed.
+//! Postgres and the simulated store check the checksum first. Two tests need Postgres and say so on
+//! LocalStack with [`POSTGRES_ONLY`]: the kill test and its control.
+//!
+//! LocalStack imitates S3, and Postgres here is one server in a container with no replica. A pass here
+//! does not show that AWS or a production Postgres behaves the same, and a time measured here says
+//! nothing about real storage.
 #![allow(dead_code)]
 use aws_sdk_s3::config::{Builder as S3Config, Credentials, Region};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
+use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
@@ -25,17 +54,72 @@ use temperd_execution::{Config, Message, Outcome, RefuseReason};
 use temperd_messaging::SendError;
 use temperd_messaging::retry::send_with_budget;
 use temperd_messaging::router::Input as Routed;
-use temperd_ownership::store::{Condition, Operation, Response};
+use temperd_ownership::store::{Condition, ObjectStore, Operation, Response};
 use temperd_ownership::{Now, Process};
+use temperd_runtime::store_choice::{StoreChoice, open_store};
 use temperd_runtime::{Event, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
 use temperd_s3::Bucket;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::{Builder, Handle, Runtime as Tokio};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 pub const ENDPOINT: Option<&str> = option_env!("TEMPERD_LOCALSTACK_ENDPOINT");
-pub const CONTAINER: Option<&str> = option_env!("TEMPERD_LOCALSTACK_CONTAINER");
+pub const LOCALSTACK_CONTAINER: Option<&str> = option_env!("TEMPERD_LOCALSTACK_CONTAINER");
+pub const POSTGRES_URL: Option<&str> = option_env!("TEMPERD_POSTGRES_URL");
+pub const POSTGRES_CONTAINER: Option<&str> = option_env!("TEMPERD_POSTGRES_CONTAINER");
+/// B's runner: a shell command prefix taking `pause`, `resume`, `stop` or `restart`.
+pub const POSTGRES_CTL: Option<&str> = option_env!("TEMPERD_POSTGRES_CTL");
+
+/// What a test prints on LocalStack when it needs Postgres.
+pub const POSTGRES_ONLY: &str = "POSTGRES ONLY, nothing run on LocalStack:";
+
+/// False on S3, after saying that this test needs Postgres and why: the caller then returns.
+pub fn postgres_only(why: &str) -> bool {
+    if kind() == Some(Kind::S3) {
+        println!("{POSTGRES_ONLY} {why}");
+        return false;
+    }
+    kind().is_some()
+}
+
+/// What a test prints on Postgres when its question is one only S3 can answer.
+pub const NOT_CARRIED_OVER: &str = "NOT CARRIED OVER to Postgres:";
+
+/// Which store the tests were built for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    S3,
+    Postgres,
+}
+
+/// False on Postgres, after saying that this test is not carried over and why: the caller then
+/// returns. True on S3, and with no store at all, where the test does nothing anyway.
+pub fn s3_only(why: &str) -> bool {
+    if kind() == Some(Kind::Postgres) {
+        println!("{NOT_CARRIED_OVER} {why}");
+        return false;
+    }
+    true
+}
+
+/// The container the store runs in, if one was named at build time.
+pub fn container_name() -> Option<&'static str> {
+    match kind() {
+        Some(Kind::Postgres) => POSTGRES_CONTAINER,
+        _ => LOCALSTACK_CONTAINER,
+    }
+}
+
+pub fn kind() -> Option<Kind> {
+    if POSTGRES_URL.is_some() {
+        Some(Kind::Postgres)
+    } else if ENDPOINT.is_some() {
+        Some(Kind::S3)
+    } else {
+        None
+    }
+}
 
 /// Long enough for a node to answer through its threads and a Python server on a shared machine.
 pub const ANSWER: Duration = Duration::from_secs(90);
@@ -64,7 +148,7 @@ pub fn noise(seed: u64, bytes: usize) -> Vec<u8> {
     out
 }
 
-// ---- The recording proxy ----
+// ---- The HTTP proxy, for the S3 adapter's own tests ----
 
 /// One request a node made, as the proxy saw it.
 #[derive(Clone, Debug)]
@@ -79,7 +163,11 @@ pub struct Logged {
     /// The object's key, decoded once as a server would, with no bucket.
     pub key: String,
     pub query: String,
+    /// The status of the answer, or for the store wrapper, the status S3 gives for the answer the store
+    /// gave: 200, 204, 404, 409, 412, or 500 for `Failed`.
     pub status: Option<u16>,
+    /// The store carried the operation out, and the node heard a failure instead of its answer.
+    pub lost: bool,
 }
 
 /// What the proxy does to requests that match.
@@ -90,8 +178,17 @@ pub struct Rules {
     /// A request whose `METHOD key` contains this gets this status and S3 error, without reaching the
     /// server. The count says how many more to answer so. Zero leaves the rule in place doing nothing.
     pub fail: Vec<Failure>,
-    /// Remove `If-Match` and `If-None-Match`, as a store that ignores conditions would.
+    /// Remove `If-Match` and `If-None-Match`, as a store that ignores conditions would. The HTTP proxy
+    /// only: an [`Operation`] has no write without a condition.
     pub strip_conditions: bool,
+    /// The store wrapper only. An operation whose `METHOD key` contains this is carried out, and the
+    /// node hears `Failed` in place of the store's answer. The count says how many more to treat so.
+    pub lose_answer: Vec<Lose>,
+}
+#[derive(Clone, Debug)]
+pub struct Lose {
+    pub matches: String,
+    pub left: u64,
 }
 #[derive(Clone, Debug)]
 pub struct Failure {
@@ -104,7 +201,7 @@ pub struct Failure {
 /// A proxy for one client, which forwards bytes unchanged unless a rule says otherwise. It keeps a
 /// connection to the server for each connection from the client, so connection reuse stays as it is.
 #[derive(Clone)]
-pub struct Recorder {
+pub struct HttpRecorder {
     pub address: SocketAddr,
     client: u64,
     upstream: SocketAddr,
@@ -114,7 +211,7 @@ pub struct Recorder {
     cut: watch::Sender<u64>,
     down: Arc<AtomicBool>,
 }
-impl Recorder {
+impl HttpRecorder {
     fn start(on: &Handle, client: u64, upstream: SocketAddr, log: Arc<Mutex<Vec<Logged>>>) -> Self {
         let std = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         std.set_nonblocking(true).unwrap();
@@ -214,6 +311,7 @@ impl Recorder {
                     key: key.clone(),
                     query: query.to_owned(),
                     status: None,
+                    lost: false,
                 });
                 log.len() - 1
             };
@@ -269,9 +367,7 @@ impl Recorder {
         }
     }
     fn note(&self, index: usize, at_ms: u128, status: u16) {
-        let mut log = self.log.lock().unwrap();
-        log[index].took_ms = Some(now_ms() - at_ms);
-        log[index].status = Some(status);
+        note(&self.log, index, at_ms, status, false);
     }
     fn failure_for(&self, named: &str) -> Option<Failure> {
         let mut rules = self.rules.lock().unwrap();
@@ -308,6 +404,221 @@ impl Recorder {
             })
             .collect()
     }
+}
+
+// ---- The store wrapper ----
+
+/// How the log names an operation: as the S3 request it stands for, so that one log reads the same
+/// whichever store is under it. A listing is a `GET` of the bucket with its prefix in the query.
+fn describe(op: &Operation) -> (String, String, String) {
+    match op {
+        Operation::Get { key } => ("GET".into(), key.clone(), String::new()),
+        Operation::Put { key, .. } => ("PUT".into(), key.clone(), String::new()),
+        Operation::Delete { key } => ("DELETE".into(), key.clone(), String::new()),
+        Operation::List { prefix, token } => {
+            let mut query = format!("list-type=2&prefix={prefix}");
+            if let Some(token) = token {
+                query.push_str(&format!("&continuation-token={token}"));
+            }
+            ("GET".into(), String::new(), query)
+        }
+    }
+}
+
+/// The status S3 gives for this answer.
+pub fn status_of(response: &Response) -> u16 {
+    match response {
+        Response::Found { .. } | Response::Stored { .. } | Response::Listed { .. } => 200,
+        Response::Deleted => 204,
+        Response::Missing => 404,
+        Response::Conflict => 412,
+        Response::Contended => 409,
+        Response::Failed(_) => 500,
+    }
+}
+
+/// What a node hears for an injected failure: what the S3 adapter makes of that status, without the
+/// operation reaching the store.
+fn injected(failure: &Failure) -> Response {
+    match failure.status {
+        409 => Response::Contended,
+        412 => Response::Conflict,
+        _ => Response::Failed(format!("injected {} {}", failure.status, failure.code)),
+    }
+}
+
+/// A wrapper around one node's store, which passes each operation on unchanged unless a rule says
+/// otherwise. It does what the HTTP proxy did, one level up:
+///
+/// - `hold`: an operation waits before it reaches the store, and goes on when lifted.
+/// - `fail`: an operation gets an answer without reaching the store.
+/// - `lose_answer`: an operation is carried out, and the node hears `Failed`.
+/// - `cut`: operations in flight are carried out, and the node hears `Failed` at once; held ones never
+///   reach the store. `set_down` also fails each new one without reaching the store.
+#[derive(Clone)]
+pub struct Recorder {
+    client: u64,
+    inner: Arc<dyn ObjectStore>,
+    /// Where an operation in flight runs, so that it finishes after a cut, as a request that reached a
+    /// server does.
+    on: Handle,
+    log: Arc<Mutex<Vec<Logged>>>,
+    rules: Arc<Mutex<Rules>>,
+    changed: watch::Sender<u64>,
+    cut: watch::Sender<u64>,
+    down: Arc<AtomicBool>,
+}
+impl Recorder {
+    pub fn wrap(
+        on: &Handle,
+        client: u64,
+        inner: Arc<dyn ObjectStore>,
+        log: Arc<Mutex<Vec<Logged>>>,
+    ) -> Self {
+        Self {
+            client,
+            inner,
+            on: on.clone(),
+            log,
+            rules: Arc::default(),
+            changed: watch::channel(0).0,
+            cut: watch::channel(0).0,
+            down: Arc::default(),
+        }
+    }
+    pub fn set_rules(&self, change: impl FnOnce(&mut Rules)) {
+        change(&mut self.rules.lock().unwrap());
+        self.changed.send_modify(|c| *c += 1);
+    }
+    /// Hold operations that match until `lift`.
+    pub fn hold(&self, what: &str) {
+        self.set_rules(|r| r.hold.push(what.to_owned()));
+    }
+    pub fn lift(&self) {
+        self.set_rules(|r| r.hold.clear());
+    }
+    /// Every operation in flight now hears `Failed`. Those already passed on still happen.
+    pub fn cut(&self) {
+        self.cut.send_modify(|c| *c += 1);
+    }
+    /// While down, a new operation hears `Failed` and never reaches the store.
+    pub fn set_down(&self, down: bool) {
+        self.down.store(down, Ordering::SeqCst);
+        if down {
+            self.cut();
+        }
+    }
+    fn note(&self, index: usize, at_ms: u128, status: u16, lost: bool) {
+        note(&self.log, index, at_ms, status, lost);
+    }
+    fn failure_for(&self, named: &str) -> Option<Failure> {
+        let mut rules = self.rules.lock().unwrap();
+        let rule = rules
+            .fail
+            .iter_mut()
+            .find(|f| f.left > 0 && named.contains(&f.matches))?;
+        rule.left -= 1;
+        Some(rule.clone())
+    }
+    fn loses_answer(&self, named: &str) -> bool {
+        let mut rules = self.rules.lock().unwrap();
+        let Some(rule) = rules
+            .lose_answer
+            .iter_mut()
+            .find(|l| l.left > 0 && named.contains(&l.matches))
+        else {
+            return false;
+        };
+        rule.left -= 1;
+        true
+    }
+    fn held(&self, named: &str) -> bool {
+        self.rules
+            .lock()
+            .unwrap()
+            .hold
+            .iter()
+            .any(|h| named.contains(h))
+    }
+    async fn carry(&self, op: Operation) -> Response {
+        let at_ms = now_ms();
+        let (method, key, query) = describe(&op);
+        let named = format!("{method} {key}");
+        let index = {
+            let mut log = self.log.lock().unwrap();
+            log.push(Logged {
+                client: self.client,
+                at_ms,
+                took_ms: None,
+                method,
+                key,
+                query,
+                status: None,
+                lost: false,
+            });
+            log.len() - 1
+        };
+        if self.down.load(Ordering::SeqCst) {
+            return Response::Failed("the store wrapper is down".into());
+        }
+        let mut cutting = self.cut.subscribe();
+        let mut changes = self.changed.subscribe();
+        while self.held(&named) {
+            tokio::select! {
+                _ = cutting.changed() => return Response::Failed("cut while held".into()),
+                changed = changes.changed() => if changed.is_err() {
+                    return Response::Failed("the store wrapper went away".into());
+                },
+            }
+        }
+        if self.down.load(Ordering::SeqCst) {
+            return Response::Failed("the store wrapper is down".into());
+        }
+        if let Some(failure) = self.failure_for(&named) {
+            self.note(index, at_ms, failure.status, false);
+            return injected(&failure);
+        }
+        let lose = self.loses_answer(&named);
+        let (send, answer) = oneshot::channel();
+        let inner = self.inner.clone();
+        let log = self.log.clone();
+        spawn::task(&self.on, async move {
+            let response = inner.execute(&op).await;
+            note(&log, index, at_ms, status_of(&response), lose);
+            let _ = send.send(response);
+        });
+        tokio::select! {
+            _ = cutting.changed() => {
+                self.log.lock().unwrap()[index].lost = true;
+                Response::Failed("cut in flight".into())
+            }
+            response = answer => match response {
+                Ok(_) if lose => Response::Failed("the answer was lost".into()),
+                Ok(response) => response,
+                Err(_) => Response::Failed("the store task ended with no answer".into()),
+            },
+        }
+    }
+}
+impl std::fmt::Debug for Recorder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Recorder({})", self.client)
+    }
+}
+impl ObjectStore for Recorder {
+    fn execute<'a>(
+        &'a self,
+        op: &'a Operation,
+    ) -> Pin<Box<dyn Future<Output = Response> + Send + 'a>> {
+        Box::pin(self.carry(op.clone()))
+    }
+}
+
+fn note(log: &Mutex<Vec<Logged>>, index: usize, at_ms: u128, status: u16, lost: bool) {
+    let mut log = log.lock().unwrap();
+    log[index].took_ms = Some(now_ms() - at_ms);
+    log[index].status = Some(status);
+    log[index].lost |= lost;
 }
 
 fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
@@ -481,13 +792,34 @@ async fn relay_chunks(
 
 // ---- The bucket ----
 
-/// A bucket of its own on LocalStack for one test.
+/// A store of its own for one test: a bucket on LocalStack, or the emptied table on Postgres.
 pub struct Cloud {
+    /// The bucket's name, or on Postgres a name for this test's run. Names files too.
     pub bucket: String,
+    /// LocalStack's endpoint, or the Postgres URL.
     upstream: String,
+    pub kind: Kind,
     pub threads: Tokio,
-    admin: Bucket,
+    admin: Arc<dyn ObjectStore>,
     log: Arc<Mutex<Vec<Logged>>>,
+}
+
+/// A Postgres store on this URL at the default commit setting, built as a node built from the flags
+/// `--store postgres --postgres-url URL` is: E's parsing and E's `open_store`, which creates the table
+/// if it is missing.
+pub fn postgres_store(url: &str) -> Arc<dyn ObjectStore> {
+    let choice = StoreChoice::from_flags(Some("postgres"), Some(url), None).unwrap();
+    open_store(&choice, || {
+        unreachable!("a Postgres choice builds no S3 bucket")
+    })
+    .unwrap()
+}
+
+/// A Postgres store that opens no connection until asked, for a database that may not be there.
+pub fn postgres_store_unchecked(url: &str) -> Arc<dyn ObjectStore> {
+    Arc::new(
+        temperd_postgres::PostgresStore::new(url, temperd_postgres::Commit::default()).unwrap(),
+    )
 }
 
 fn adapter(name: &str, endpoint: &str) -> Bucket {
@@ -498,19 +830,21 @@ fn adapter(name: &str, endpoint: &str) -> Bucket {
 }
 
 impl Cloud {
-    /// `None`, and the test does nothing, when no endpoint was named at build time.
+    /// Whether a store was named at build time, so that tests run.
+    pub fn configured() -> bool {
+        kind().is_some()
+    }
+    /// `None`, and the test does nothing, when no store was named at build time.
     pub fn new(test: &str) -> Option<Self> {
-        let Some(endpoint) = ENDPOINT else {
-            println!("skipped: TEMPERD_LOCALSTACK_ENDPOINT was not set at build time");
+        let Some(kind) = kind() else {
+            println!(
+                "skipped: neither TEMPERD_POSTGRES_URL nor TEMPERD_LOCALSTACK_ENDPOINT was set at build time"
+            );
             return None;
         };
-        assert!(
-            endpoint.starts_with("http://127.0.0.1:") || endpoint.starts_with("http://localhost:"),
-            "these tests only ever talk to a local endpoint, not {endpoint}"
-        );
         let threads = Builder::new_multi_thread()
             .worker_threads(4)
-            .thread_name("localstack-proxy")
+            .thread_name("store-wrapper")
             .enable_all()
             .build()
             .unwrap();
@@ -521,6 +855,14 @@ impl Cloud {
             .take(30)
             .collect();
         let bucket = format!("t-{}-{wall}", short.to_ascii_lowercase());
+        if kind == Kind::Postgres {
+            return Some(Self::on_postgres(bucket, threads));
+        }
+        let endpoint = ENDPOINT.unwrap();
+        assert!(
+            endpoint.starts_with("http://127.0.0.1:") || endpoint.starts_with("http://localhost:"),
+            "these tests only ever talk to a local endpoint, not {endpoint}"
+        );
         // Create the bucket with the SDK.
         let config = S3Config::new()
             .behavior_version_latest()
@@ -532,15 +874,57 @@ impl Cloud {
         threads
             .block_on(client.create_bucket().bucket(&bucket).send())
             .expect("could not create a bucket on LocalStack");
-        let admin = adapter(&bucket, endpoint);
+        let admin = Arc::new(adapter(&bucket, endpoint));
         Some(Self {
             bucket,
             upstream: endpoint.to_owned(),
+            kind,
             threads,
             admin,
             log: Arc::default(),
         })
     }
+    /// The one table, created if missing through C's call and emptied through the store itself.
+    fn on_postgres(name: String, threads: Tokio) -> Self {
+        let url = POSTGRES_URL.unwrap();
+        assert!(
+            url.contains("@127.0.0.1:") || url.contains("@localhost:"),
+            "these tests only ever talk to a local database, not {url}"
+        );
+        let cloud = Self {
+            bucket: name,
+            upstream: url.to_owned(),
+            kind: Kind::Postgres,
+            threads,
+            admin: postgres_store(url),
+            log: Arc::default(),
+        };
+        let left = cloud.keys("");
+        for key in &left {
+            // A delete of a large object can take longer than the store's 2 s limit, and then it is
+            // answered Failed while Postgres goes on and finishes it. Ask again until it says Deleted.
+            let mut tries = 0;
+            loop {
+                tries += 1;
+                match cloud.execute(&Operation::delete(key)) {
+                    Response::Deleted => break,
+                    other => {
+                        println!("emptying: a delete of {key} answered {other:?}, try {tries}");
+                        assert!(tries < 30, "{key} would not delete");
+                        spin(Duration::from_secs(1));
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            cloud.keys(""),
+            Vec::<String>::new(),
+            "the table did not empty"
+        );
+        println!("emptied the objects table of {} keys", left.len());
+        cloud
+    }
+
     fn upstream_address(&self) -> SocketAddr {
         let host = self
             .upstream
@@ -548,9 +932,11 @@ impl Cloud {
             .replace("localhost", "127.0.0.1");
         host.trim_end_matches('/').parse().unwrap()
     }
-    /// A proxy for one client, with the client that goes through it.
-    pub fn client(&self, client: u64) -> (Bucket, Recorder) {
-        let recorder = Recorder::start(
+    /// An HTTP proxy for one S3 client, with the client that goes through it. For the tests of the S3
+    /// adapter itself.
+    pub fn client(&self, client: u64) -> (Bucket, HttpRecorder) {
+        assert_eq!(self.kind, Kind::S3, "an HTTP proxy is for S3 only");
+        let recorder = HttpRecorder::start(
             self.threads.handle(),
             client,
             self.upstream_address(),
@@ -559,8 +945,26 @@ impl Cloud {
         let url = format!("http://{}", recorder.address);
         (adapter(&self.bucket, &url), recorder)
     }
-    /// A client with nothing between it and LocalStack.
-    pub fn direct(&self) -> Bucket {
+    /// A node's store, behind a wrapper that records and can sabotage each operation.
+    pub fn store(&self, client: u64) -> Recorder {
+        Recorder::wrap(
+            self.threads.handle(),
+            client,
+            self.direct(),
+            self.log.clone(),
+        )
+    }
+    /// A client of its own with nothing between it and the store.
+    pub fn direct(&self) -> Arc<dyn ObjectStore> {
+        match self.kind {
+            Kind::S3 => Arc::new(adapter(&self.bucket, &self.upstream)),
+            // Not through `open_store`: this is also called while the store is paused or down.
+            Kind::Postgres => postgres_store_unchecked(&self.upstream),
+        }
+    }
+    /// The S3 client with nothing between it and LocalStack.
+    pub fn direct_bucket(&self) -> Bucket {
+        assert_eq!(self.kind, Kind::S3);
         adapter(&self.bucket, &self.upstream)
     }
     pub fn endpoint(&self) -> &str {
@@ -827,7 +1231,7 @@ pub fn options(node: u64, boot: u64, root: String) -> Options {
     }
 }
 
-/// A running node, with or without Messaging, that goes through its own recording proxy.
+/// A running node, with or without Messaging, whose store goes through its own recorder.
 pub struct Node {
     pub runtime: Option<Runtime<Kv>>,
     pub events: Receiver<Event>,
@@ -860,13 +1264,13 @@ impl Node {
         }
     }
     pub fn start(cloud: &Cloud, options: Options) -> Self {
-        let (client, recorder) = cloud.client(options.process.node);
-        let runtime = Runtime::start(options.clone(), client).unwrap();
+        let recorder = cloud.store(options.process.node);
+        let runtime = Runtime::start(options.clone(), recorder.clone()).unwrap();
         Self::around(runtime, recorder, &options)
     }
     /// A node with nothing between its client and LocalStack. Its recorder is there and unused.
     pub fn start_direct(cloud: &Cloud, options: Options) -> Self {
-        let (_, recorder) = cloud.client(options.process.node);
+        let recorder = cloud.store(options.process.node);
         let runtime = Runtime::start(options.clone(), cloud.direct()).unwrap();
         Self::around(runtime, recorder, &options)
     }
@@ -874,10 +1278,10 @@ impl Node {
     pub fn start_with_messaging(cloud: &Cloud, mut options: Options, tls: Tls) -> Self {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         options.address = listener.local_addr().unwrap().to_string();
-        let (client, recorder) = cloud.client(options.process.node);
+        let recorder = cloud.store(options.process.node);
         let runtime = Runtime::start_with_messaging(
             options.clone(),
-            client,
+            recorder.clone(),
             MessagingOptions::new(listener, tls),
         )
         .unwrap();
@@ -1115,7 +1519,23 @@ fn docker(args: &[&str]) -> String {
 }
 
 pub fn container() -> &'static str {
-    CONTAINER.expect("TEMPERD_LOCALSTACK_CONTAINER must name the container at build time")
+    container_name().expect("the store's container must be named at build time")
+}
+
+/// One of B's calls on the Postgres container: `stop` kills it with no clean shutdown, `restart`
+/// starts it and waits until it answers.
+pub fn postgres_ctl(verb: &str) {
+    let ctl = POSTGRES_CTL.expect("TEMPERD_POSTGRES_CTL must be set at build time");
+    let out = Command::new("sh")
+        .args(["-c", &format!("{ctl} {verb}")])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{ctl} {verb}: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// A `docker pause` that ends when this goes away, even if the test fails.

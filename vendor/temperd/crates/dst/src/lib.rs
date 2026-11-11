@@ -34,7 +34,7 @@ pub mod timers_observations;
 pub mod timers_scenarios;
 
 pub use audit::{Audit, Call, Ended};
-pub use bucket::{MemoryBucket, sha256_base64};
+pub use bucket::{MemoryBucket, PAGE_KEYS, sha256_base64};
 pub use checks::{ProbeBits, all_probes, messaging_probes, timer_probes};
 pub use conditions::Bitten;
 pub use disk::local_disk;
@@ -1528,16 +1528,11 @@ impl<A: SimActor> Cluster<A> {
                         run_wall.saturating_add(limit),
                     )
                 });
-                // What it moved by, counted wide: a wall past `i64::MAX` milliseconds has no `as i64`.
-                let moved = i64::try_from(i128::from(skewed) - i128::from(wall))
-                    .unwrap_or(if skewed > wall { i64::MAX } else { i64::MIN });
+                let moved = skewed as i64 - wall as i64;
                 h.clock
                     .wall_ms
                     .store(skewed.saturating_add(ahead), Ordering::Relaxed);
-                let skew = h.clock.skew_ms.load(Ordering::Relaxed);
-                h.clock
-                    .skew_ms
-                    .store(skew.saturating_add(moved), Ordering::Relaxed);
+                h.clock.skew_ms.fetch_add(moved, Ordering::Relaxed);
                 if moved != 0 {
                     self.harmed(n, Harm::Skewed);
                 }
@@ -2139,7 +2134,7 @@ impl<A: SimActor> Cluster<A> {
                 });
         let response = if contended {
             self.entries_contended += 1;
-            Response::to_a_refused_write(409).ok_or("a 409 refuses no write")?
+            Response::Contended
         } else {
             self.bucket.execute(&f.op)
         };

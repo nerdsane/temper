@@ -1996,6 +1996,9 @@ impl Canonical for FollowOn {
     //@         FollowOn::OutsideCall { destination, request, paths } => seq![5u8] + fields3(destination, request, paths),
     //@         FollowOn::ModuleCall { module, input, paths } => seq![6u8] + fields3(module, input, paths),
     //@         FollowOn::Grant(p0) => seq![7u8] + fields1(p0),
+    //@         FollowOn::Make { record, id, action, input, paths, if_missing } => seq![8u8] + fields3(record, id, action) + fields3(input, paths, if_missing),
+    //@         FollowOn::WhenLeft { statuses } => seq![9u8] + fields1(statuses),
+    //@         FollowOn::WhenHolds { of, variant } => seq![10u8] + fields2(of, variant),
     //@     }
     //@ }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
@@ -2008,6 +2011,9 @@ impl Canonical for FollowOn {
     //@         FollowOn::OutsideCall { destination, request, paths } => levels > 1 && destination.is_value((levels - 2) as nat) && request.is_value((levels - 2) as nat) && paths.is_value((levels - 2) as nat),
     //@         FollowOn::ModuleCall { module, input, paths } => levels > 1 && module.is_value((levels - 2) as nat) && input.is_value((levels - 2) as nat) && paths.is_value((levels - 2) as nat),
     //@         FollowOn::Grant(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
+    //@         FollowOn::Make { record, id, action, input, paths, if_missing } => levels > 1 && record.is_value((levels - 2) as nat) && id.is_value((levels - 2) as nat) && action.is_value((levels - 2) as nat) && input.is_value((levels - 2) as nat) && paths.is_value((levels - 2) as nat) && if_missing.is_value((levels - 2) as nat),
+    //@         FollowOn::WhenLeft { statuses } => levels > 0 && statuses.is_value((levels - 1) as nat),
+    //@         FollowOn::WhenHolds { of, variant } => levels > 1 && of.is_value((levels - 2) as nat) && variant.is_value((levels - 2) as nat),
     //@     }
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool {
@@ -2020,6 +2026,9 @@ impl Canonical for FollowOn {
     //@         (FollowOn::OutsideCall { destination, request, paths }, FollowOn::OutsideCall { destination: destination_b, request: request_b, paths: paths_b }) => destination.same_as(&destination_b) && request.same_as(&request_b) && paths.same_as(&paths_b),
     //@         (FollowOn::ModuleCall { module, input, paths }, FollowOn::ModuleCall { module: module_b, input: input_b, paths: paths_b }) => module.same_as(&module_b) && input.same_as(&input_b) && paths.same_as(&paths_b),
     //@         (FollowOn::Grant(p0), FollowOn::Grant(p0_b)) => p0.same_as(&p0_b),
+    //@         (FollowOn::Make { record, id, action, input, paths, if_missing }, FollowOn::Make { record: record_b, id: id_b, action: action_b, input: input_b, paths: paths_b, if_missing: if_missing_b }) => record.same_as(&record_b) && id.same_as(&id_b) && action.same_as(&action_b) && input.same_as(&input_b) && paths.same_as(&paths_b) && if_missing.same_as(&if_missing_b),
+    //@         (FollowOn::WhenLeft { statuses }, FollowOn::WhenLeft { statuses: statuses_b }) => statuses.same_as(&statuses_b),
+    //@         (FollowOn::WhenHolds { of, variant }, FollowOn::WhenHolds { of: of_b, variant: variant_b }) => of.same_as(&of_b) && variant.same_as(&variant_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2070,6 +2079,27 @@ impl Canonical for FollowOn {
                 out.push(b'\x07');
                 //@ proof { lemma_fields1(*p0); }
                 p0.encode(out, below.child())?;
+            }
+            FollowOn::Make {
+                record,
+                id,
+                action,
+                input,
+                paths,
+                if_missing,
+            } => {
+                out.push(b'\x08');
+                write3(record, id, action, out, below.child())?;
+                write3(input, paths, if_missing, out, below.child())?;
+            }
+            FollowOn::WhenLeft { statuses } => {
+                out.push(b'\x09');
+                //@ proof { lemma_fields1(*statuses); }
+                statuses.encode(out, below.child())?;
+            }
+            FollowOn::WhenHolds { of, variant } => {
+                out.push(b'\x0a');
+                write2(of, variant, out, below.child())?;
             }
         }
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
@@ -2181,6 +2211,49 @@ impl Canonical for FollowOn {
                 let (got_p0, next) = <Box<GrantChange>>::decode(input, n0, below.child())?;
                 //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
                 Ok((FollowOn::Grant(got_p0), next))
+            }
+            b'\x08' => {
+                let ((got_record, got_id, got_action), n1) = read3::<Name, Expr, Name>(input, n0, below.child())?;
+                let ((got_input, got_paths, got_if_missing), next) =
+                    read3::<SortedMap<Name, Expr>, OutcomePaths, bool>(input, n1, below.child())?;
+                //@ proof {
+                //@     lemma_subrange_join(input@, n0 as int, n1 as int, next as int);
+                //@     lemma_subrange_join(input@, at as int, n0 as int, next as int);
+                //@ }
+                Ok((
+                    FollowOn::Make {
+                        record: got_record,
+                        id: got_id,
+                        action: got_action,
+                        input: got_input,
+                        paths: got_paths,
+                        if_missing: got_if_missing,
+                    },
+                    next,
+                ))
+            }
+            b'\x09' => {
+                //@ proof {
+                //@     assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded()) && value is WhenLeft
+                //@         implies holds_at(input@, n0 as int, value->WhenLeft_statuses.encoded())
+                //@             && fields1(value->WhenLeft_statuses) == value->WhenLeft_statuses.encoded() by {
+                //@         lemma_fields1(value->WhenLeft_statuses);
+                //@     }
+                //@ }
+                let (got_statuses, next) = <Vec<Name>>::decode(input, n0, below.child())?;
+                //@ proof { lemma_fields1(got_statuses); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((FollowOn::WhenLeft { statuses: got_statuses }, next))
+            }
+            b'\x0a' => {
+                let ((got_of, got_variant), next) = read2::<Expr, Name>(input, n0, below.child())?;
+                //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((
+                    FollowOn::WhenHolds {
+                        of: got_of,
+                        variant: got_variant,
+                    },
+                    next,
+                ))
             }
             _ => Err(InputError::Malformed { reading: "a follow-on" }),
         }

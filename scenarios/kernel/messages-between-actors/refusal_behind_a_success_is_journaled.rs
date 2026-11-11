@@ -5,10 +5,11 @@
 //! with success, and its message is refused: by a depot that is closed, and by one that was never made. Each refusal
 //! must be a commit in its receiver holding its key and nothing else. Each must be journaled in the sender too, readable
 //! from the call's receipt position, with the receiver's reason, in the commit that takes the path the sender declared.
-//! Beside them a message that is applied ends the same way, on its own path.
+//! Beside them a message that is applied ends the same way, on its own path. Each record is asked as a node's door asks
+//! it, by its type and id, and each log is read under the name the door gives its actor.
 use super::parcels::{
-    CLOSED_DEPOT, NO_DEPOT, NODES, Parcels, READY_DEPOT, SOON_MS, Watching, actions_of, ask, committed_at,
-    decisions_of, move_of, moved, name, no_faults, outcomes_of, scripted, stopped,
+    CLOSED_DEPOT, NO_DEPOT, NODES, Parcels, READY_DEPOT, SOON_MS, Watching, actions_of, ask, at_the_door, committed_at,
+    decisions_of, move_of, moved_at_the_door, name, no_faults, outcomes_of, scripted, stopped,
 };
 use crate::Ending;
 use temper_ir::values::Value;
@@ -106,15 +107,17 @@ fn refused_both_ways(
 }
 
 fn script(sim: &mut Sim<Parcels>, checks: &mut Watching, seed: u64) -> Result<(), Failure> {
-    moved(sim, checks, seed, (3, READY_DEPOT), "Stock")?;
-    moved(sim, checks, seed, (3, CLOSED_DEPOT), "Stock")?;
-    moved(sim, checks, seed, (3, CLOSED_DEPOT), "Close")?;
-    for order in [TO_CLOSED, TO_NOWHERE, TO_READY] {
-        moved(sim, checks, seed, (2, order), "Open")?;
+    let order = |id: &str| at_the_door("Order", id);
+    let depot = |id: &str| at_the_door("Depot", id);
+    moved_at_the_door(sim, checks, seed, (3, READY_DEPOT), "Stock")?;
+    moved_at_the_door(sim, checks, seed, (3, CLOSED_DEPOT), "Stock")?;
+    moved_at_the_door(sim, checks, seed, (3, CLOSED_DEPOT), "Close")?;
+    for id in [TO_CLOSED, TO_NOWHERE, TO_READY] {
+        moved_at_the_door(sim, checks, seed, (2, id), "Open")?;
     }
-    let sent = |sim: &mut Sim<Parcels>, checks: &mut Watching, order: &str, action: &str| {
+    let sent = |sim: &mut Sim<Parcels>, checks: &mut Watching, id: &str, action: &str| {
         let key = checks.next_key();
-        let reply = ask(sim, checks, seed, (1, order), &move_of(action, order, &key))?;
+        let reply = ask(sim, checks, seed, (1, &order(id)), &move_of(action, id, &key))?;
         committed_at(sim, seed, "a call the kernel answered with success", &reply)
     };
     let to_closed = sent(sim, checks, TO_CLOSED, "ShipToClosed")?;
@@ -122,18 +125,20 @@ fn script(sim: &mut Sim<Parcels>, checks: &mut Watching, seed: u64) -> Result<()
     let to_ready = sent(sim, checks, TO_READY, "Ship")?;
     sim.pass(SOON_MS, &NODES, checks)?;
 
+    let (to_closed_order, closed_depot) = (order(TO_CLOSED), depot(CLOSED_DEPOT));
     let refused = refused_both_ways(
-        TO_CLOSED,
-        CLOSED_DEPOT,
-        (checks.seen(TO_CLOSED), checks.seen(CLOSED_DEPOT)),
+        &to_closed_order,
+        &closed_depot,
+        (checks.seen(&to_closed_order), checks.seen(&closed_depot)),
         to_closed,
         CLOSED_LOG,
     );
     refused.map_err(|why| stopped(sim, seed, why))?;
+    let (to_nowhere_order, no_depot) = (order(TO_NOWHERE), depot(NO_DEPOT));
     let refused = refused_both_ways(
-        TO_NOWHERE,
-        NO_DEPOT,
-        (checks.seen(TO_NOWHERE), checks.seen(NO_DEPOT)),
+        &to_nowhere_order,
+        &no_depot,
+        (checks.seen(&to_nowhere_order), checks.seen(&no_depot)),
         to_nowhere,
         0,
     );
@@ -142,23 +147,24 @@ fn script(sim: &mut Sim<Parcels>, checks: &mut Watching, seed: u64) -> Result<()
         return Err(stopped(
             sim,
             seed,
-            format!("{NO_DEPOT} holds no such record, and its refusal says {reason:?}"),
+            format!("{no_depot} holds no such record, and its refusal says {reason:?}"),
         ));
     }
 
     // `Ship`'s message is the last of its follow-ons.
-    let applied = outcome_on_its_path(TO_READY, checks.seen(TO_READY), (to_ready, 2), "Received")
+    let (to_ready_order, ready_depot) = (order(TO_READY), depot(READY_DEPOT));
+    let applied = outcome_on_its_path(&to_ready_order, checks.seen(&to_ready_order), (to_ready, 2), "Received")
         .map_err(|why| stopped(sim, seed, why))?;
     let ended = applied.message_outcome.as_ref().map(|one| &one.ended);
-    let decided = decisions_of(checks.seen(READY_DEPOT));
+    let decided = decisions_of(checks.seen(&ready_depot));
     let applied_there = matches!(decided[..], [one] if one.refused.is_none() && !one.written.is_empty());
     if !matches!(ended, Some(MessageEnded::Applied)) || !applied_there {
         return Err(stopped(
             sim,
             seed,
             format!(
-                "{TO_READY} journaled {ended:?}, and {READY_DEPOT} holds {:?}",
-                actions_of(checks.seen(READY_DEPOT))
+                "{to_ready_order} journaled {ended:?}, and {ready_depot} holds {:?}",
+                actions_of(checks.seen(&ready_depot))
             ),
         ));
     }

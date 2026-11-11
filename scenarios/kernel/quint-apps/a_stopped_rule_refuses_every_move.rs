@@ -8,15 +8,17 @@
 //! rule, on the real machine, and that message's sender hears why. The seed's workload then runs under its faults over
 //! that same record, every node dies and comes back, and the same moves are refused again. On every log of every node,
 //! read here from the fields a commit wrote and with no generated check, no commit ever leaves a count at the edge or
-//! a count that fell.
+//! a count that fell. The script asks the tally and the feeder as a node's door asks them, by type and id, and reads each
+//! log under the name the door gives its actor.
 use super::running::{COMMITS_IN_A_RUN, PAST_ANY_LEASE_MS, Run, STEPS, committed_at_least, ended, started, stopped};
-use super::table_workload::scripted;
+use super::table_workload::scripted_on;
 use super::texts::TALLIES;
 use crate::Ending;
 use std::collections::BTreeMap;
 use temper_check::checker::verdict::{Assumes, Exploration, Facts, ProofOutcome, Reach, RuleKind, Verdict, verdict_of};
 use temper_ir::kinds::principal::Cause;
 use temper_ir::values::{Name, OpaqueId, Value};
+use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{CommitCause, CommitRecord, MessageEnded, MoveReply, RefusedFor};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::served::ServedMachine;
@@ -36,6 +38,23 @@ const TRIES: usize = 8;
 const CLIENTS_AT_THE_EDGE: usize = 16;
 /// Past a follow-on's delivery.
 const PAST_A_DELIVERY_MS: u64 = 5_000;
+
+/// The actor a node's door names for the record of this type and id, `<Set>-<id>`: the one it asks, and the one every
+/// message to that record reaches.
+fn at_the_door(record: &str, id: &str) -> String {
+    let record = Name::parse(record).expect("a record type here is a name");
+    name_at_the_door(&record, id)
+}
+
+/// The tally's actor, as the door names it.
+fn tally() -> String {
+    at_the_door("Tally", TALLY)
+}
+
+/// The feeder's actor, as the door names it.
+fn feeder() -> String {
+    at_the_door("Feeder", FEEDER)
+}
 
 /// Each script's key is its own.
 #[derive(Default)]
@@ -119,7 +138,7 @@ fn must_commit(
     keys: &mut Keys,
     action: &str,
 ) -> Result<u64, Failure> {
-    let request = scripted(TALLY, action, vec![], &keys.next());
+    let request = scripted_on(&tally(), TALLY, action, vec![], &keys.next());
     let reply = ask_until_answered(sim, run, seed, &request)?;
     moved(sim, seed, action, &reply)
 }
@@ -132,7 +151,7 @@ fn must_be_broken(
     action: &str,
     rule: &str,
 ) -> Result<(), Failure> {
-    let request = scripted(TALLY, action, vec![], &keys.next());
+    let request = scripted_on(&tally(), TALLY, action, vec![], &keys.next());
     match ask_until_answered(sim, run, seed, &request)? {
         MoveReply::Refused {
             reason: RefusedFor::RuleBroken { rule: broke, .. },
@@ -171,7 +190,7 @@ fn refused_commits(
     cause: Cause,
     rule: &str,
 ) -> Result<usize, Failure> {
-    let log = log_of(sim, TALLY).map_err(|why| stopped(sim, seed, why))?;
+    let log = log_of(sim, &tally()).map_err(|why| stopped(sim, seed, why))?;
     let refused = log.iter().filter(|commit| {
         commit.action.as_str() == action
             && commit.cause == CommitCause::Move(cause)
@@ -190,7 +209,7 @@ fn refused_commits(
 
 /// How many messages this sender's log says the rule refused, each by its typed outcome.
 fn senders_heard_the_rule(sim: &Sim<ServedMachine>, seed: u64) -> Result<usize, Failure> {
-    let log = log_of(sim, FEEDER).map_err(|why| stopped(sim, seed, why))?;
+    let log = log_of(sim, &feeder()).map_err(|why| stopped(sim, seed, why))?;
     let heard = log.iter().filter(|commit| {
         commit.message_outcome.as_ref().is_some_and(|outcome| {
             matches!(
@@ -293,7 +312,7 @@ fn every_way_is_refused(
 
     let sent_before = refused_commits(sim, seed, "add", Cause::Message, STAYS_LOW)?;
     let heard_before = senders_heard_the_rule(sim, seed)?;
-    let request = scripted(FEEDER, "feed", vec![], &keys.next());
+    let request = scripted_on(&feeder(), FEEDER, "feed", vec![], &keys.next());
     let reply = ask_until_answered(sim, run, seed, &request)?;
     moved(sim, seed, "feed", &reply)?;
     let up = up_nodes(sim);
@@ -330,11 +349,17 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     for _ in 1..EDGE {
         must_commit(sim, run, seed, &mut keys, "add")?;
     }
-    let tally = Value::Id {
+    let its_tally = Value::Id {
         record: Name::parse("Tally").map_err(|why| stopped(sim, seed, format!("{why:?}")))?,
         id: OpaqueId::new(TALLY.to_owned()),
     };
-    let start = scripted(FEEDER, "start", vec![("tally".to_owned(), tally)], &keys.next());
+    let start = scripted_on(
+        &feeder(),
+        FEEDER,
+        "start",
+        vec![("tally".to_owned(), its_tally)],
+        &keys.next(),
+    );
     let reply = ask_until_answered(sim, run, seed, &start)?;
     moved(sim, seed, "start", &reply)?;
     every_way_is_refused(sim, run, seed, &mut keys)?;
@@ -347,7 +372,7 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     let at_the_edge: Vec<_> = (0..CLIENTS_AT_THE_EDGE)
         .map(|at| {
             let action = if at % 2 == 0 { "add" } else { "take_back" };
-            scripted(TALLY, action, vec![], &keys.next())
+            scripted_on(&tally(), TALLY, action, vec![], &keys.next())
         })
         .collect();
     run.ask_again(at_the_edge);

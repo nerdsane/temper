@@ -32,6 +32,8 @@ const TALLIES: &str = "scenarios/kernel/quint-apps/texts/tallies.qnt";
 const REGISTRY: &str = "checks/kernel-generic/registry/registry.qnt";
 const FORMS: &str = "checks/quint-skin/forms/forms.qnt";
 const SHOP: &str = "checks/quint-skin/shop";
+const STATUS_LEFT: &str = "checks/explorer/gate_apps/status_left.qnt";
+const IF_ANY: &str = "checks/explorer/gate_apps/if_any.qnt";
 
 fn ceilings() -> Ceilings {
     Ceilings {
@@ -479,6 +481,139 @@ pub fn a_stale_follow_on_has_no_proof(tools: &Tools, log: &mut Log) -> Result<()
             outcome_of(&judged, "seats_are_seats"),
             judged.defect
         ),
+    );
+    Ok(())
+}
+
+/// A follow-on that depends on the status its move leaves (decision 146), as admission's explorer and prover read it. A
+/// touch that leaves a pager ringing nudges it, so a rule that no pager is nudged is false on a run the explorer finds, with
+/// no solver asked, and asked directly, no proof of it is accepted. A touch that leaves it quiet sends nothing, so nothing
+/// nudges a quiet pager, and a rule saying so is not rejected: a reading that sent the nudge from quiet too would find a run
+/// against it. A loader that refuses the form fails this, which is what `main` did before the form was built.
+pub fn a_follow_on_on_the_status_left_is_seen(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let app = match app_of(STATUS_LEFT) {
+        Ok(app) => app,
+        Err(why) => {
+            log.check(
+                false,
+                format!("status left: the loader takes a follow-on that depends on the status its move leaves: {why}"),
+            );
+            return Ok(());
+        }
+    };
+    let judged = judge_rules(&app, tools, &mut ProofStore::default()).map_err(|failure| format!("{failure:?}"))?;
+    let never = judged.rules.iter().find(|one| one.verdict.rule == "never_nudged");
+    log.check(
+        never.is_some_and(|rule| {
+            rule.verdict.outcome == RuleOutcome::RejectedFalse
+                && rule.spent.cvc5 == 0
+                && rule.spent.z3 == 0
+                && rule.spent.steps == 0
+        }),
+        format!(
+            "status left: a touch that leaves a pager ringing nudges it, so never_nudged is false on a run and no solver is asked: {:?}",
+            never.map(|rule| (rule.verdict.outcome, &rule.spent))
+        ),
+    );
+    let quiet = outcome_of(&judged, "a_quiet_pager_is_never_nudged");
+    log.check(
+        quiet.is_some_and(|outcome| !outcome.is_rejected()),
+        format!("status left: a touch that leaves a pager quiet has no follow-on, so no run nudges a quiet pager: {quiet:?}"),
+    );
+    log.check(
+        judged.defect.is_none(),
+        format!("status left: no defect in the search: {:?}", judged.defect),
+    );
+    let proofs: Vec<RuleQuestions> = questions_of(&app, Asking::OnePerRule)
+        .into_iter()
+        .filter(|(question, why)| why.is_none() && question.rule == "never_nudged")
+        .map(|(question, _)| question)
+        .collect();
+    log.check(
+        !proofs.is_empty(),
+        "status left: the obligation builder gives never_nudged a question",
+    );
+    let proved = prove_app(tools, &proofs, &open_budget(), &mut ProofStore::default())
+        .map_err(|failure| format!("{failure:?}"))?;
+    log.check(
+        !proved
+            .rules
+            .iter()
+            .any(|rule| matches!(rule.outcome, ProofOutcome::Accepted(_))),
+        "status left: and asked directly, no proof that no pager is nudged is accepted",
+    );
+    Ok(())
+}
+
+/// A message to the record an optional id names, sent only while it names one (decision 146), as admission's explorer
+/// and prover read it. A nudge of a watched ticket tells its desk, so a rule that no desk hears is false on a run the
+/// explorer finds, with no solver asked, and asked directly, no proof of it is accepted: a reading that never sent the
+/// message finds no such run. A nudge of a ticket no desk watches sends nothing and still happens, so a rule that no
+/// such ticket is nudged is false on a run too: a reading that sent the message with no id would stop that nudge. Each
+/// nudge sends one message at most, so a rule that a ticket is told no more often than it is nudged is not rejected. A
+/// loader that refuses the form fails this, which is what `main` did before the form was built.
+pub fn a_message_if_any_is_seen(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let app = match app_of(IF_ANY) {
+        Ok(app) => app,
+        Err(why) => {
+            log.check(
+                false,
+                format!("if any: the loader takes a message to the record an optional id names: {why}"),
+            );
+            return Ok(());
+        }
+    };
+    let judged = judge_rules(&app, tools, &mut ProofStore::default()).map_err(|failure| format!("{failure:?}"))?;
+    let false_on_a_run = [
+        ("no_desk_hears", "a nudge of a watched ticket tells its desk"),
+        (
+            "an_unwatched_ticket_is_never_nudged",
+            "a nudge of a ticket no desk watches sends nothing and still happens",
+        ),
+    ];
+    for (name, why) in false_on_a_run {
+        let found = judged.rules.iter().find(|one| one.verdict.rule == name);
+        log.check(
+            found.is_some_and(|rule| {
+                rule.verdict.outcome == RuleOutcome::RejectedFalse
+                    && rule.spent.cvc5 == 0
+                    && rule.spent.z3 == 0
+                    && rule.spent.steps == 0
+            }),
+            format!(
+                "if any: {why}, so {name} is false on a run and no solver is asked: {:?}",
+                found.map(|rule| (rule.verdict.outcome, &rule.spent))
+            ),
+        );
+    }
+    let once = outcome_of(&judged, "told_at_most_once_a_nudge");
+    log.check(
+        once.is_some_and(|outcome| !outcome.is_rejected()),
+        format!(
+            "if any: each nudge sends one message at most, so no run tells a ticket more often than it is nudged: {once:?}"
+        ),
+    );
+    log.check(
+        judged.defect.is_none(),
+        format!("if any: no defect in the search: {:?}", judged.defect),
+    );
+    let proofs: Vec<RuleQuestions> = questions_of(&app, Asking::OnePerRule)
+        .into_iter()
+        .filter(|(question, why)| why.is_none() && question.rule == "no_desk_hears")
+        .map(|(question, _)| question)
+        .collect();
+    log.check(
+        !proofs.is_empty(),
+        "if any: the obligation builder gives no_desk_hears a question",
+    );
+    let proved = prove_app(tools, &proofs, &open_budget(), &mut ProofStore::default())
+        .map_err(|failure| format!("{failure:?}"))?;
+    log.check(
+        !proved
+            .rules
+            .iter()
+            .any(|rule| matches!(rule.outcome, ProofOutcome::Accepted(_))),
+        "if any: and asked directly, no proof that no desk hears is accepted",
     );
     Ok(())
 }

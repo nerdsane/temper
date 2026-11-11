@@ -192,7 +192,7 @@ fn next_node(world: &World<'_>, tried: Option<u64>) -> Option<u64> {
 struct Hearing<'a, S> {
     checks: &'a mut S,
     /// The actor asked and what it was asked: an end is this ask's only if both are, since another actor, or a node's
-    /// own ask, can be sent the same bytes (DST-FINDINGS 157).
+    /// own ask, can be sent the same bytes (DST-FINDINGS 157, on work/erasure-routes).
     actor: &'a str,
     awaited: &'a [u8],
     ended: Option<Event>,
