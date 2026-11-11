@@ -2599,11 +2599,15 @@ impl MoveMachine {
         })
     }
 
-    /// What a move's follow-ons are keyed by: its record's actor as the door names it, of its type and its id, since one id
-    /// may name records of several types, each in an actor of its own (decision 164 (s)), and two of them committing at
-    /// one place under one key would otherwise send one key twice, which their receiver takes as one message's repeat
-    /// (DST findings 173). A move of no action this bundle declares sends nothing, and is keyed by its id.
+    /// What a move's follow-ons are keyed by: the sending actor, by its own name, which for an app's record is what the door
+    /// names it, of its type and its id. One id may name records of several types, each in an actor of its own (decision
+    /// 164 (s)), and two of them committing at one place under one key would otherwise send one key twice, which their
+    /// receiver takes as one message's repeat (DST findings 173). A machine with no host behind it has no name of its own,
+    /// so it takes the door's name of its record; a move of no action this bundle declares sends nothing.
     fn sender_of(&self, request: &MoveRequest) -> String {
+        if let Some(me) = &self.own_name {
+            return me.clone();
+        }
         let app = self.table.app();
         app.action(&request.action).map_or_else(
             || String::from(request.record.as_str()),

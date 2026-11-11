@@ -296,6 +296,7 @@ scenarios/kernel/outside-effects/world.rs pass_until pass 1 | owed | on main at 
 scenarios/kernel/outside-effects/world.rs scripted end-seeded-faults 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/outside-effects/world.rs scripted no-faults 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/outside-effects/world.rs settle quiet 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
+scenarios/kernel/quint-apps/a_message_from_each_of_two_types_one_id_is_taken_twice.rs script quiet 1 | S-WORK-05 | the desk's takes are counted once the seed's faults, which run first, have ended and each message, sent again until it lands, has landed
 scenarios/kernel/quint-apps/a_quint_app_does_what_its_text_says.rs script pass 2 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/quint-apps/a_quint_apps_answers_survive_recovery.rs every_node_dies_and_comes_back faults-end 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep
 scenarios/kernel/quint-apps/a_quint_follow_on_goes_by_the_status_its_move_left.rs no_nag_left pass 1 | owed | on main at 40cbc331a; inventory E-L21, E-L26 and the sweep

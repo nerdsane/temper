@@ -54,8 +54,10 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
             format!("the two first moves came at {at:?} in their logs, so this tests no two commits at one place"),
         ));
     }
-    // The seed's run goes on, its faults with it, and both messages are sent again until each lands.
+    // The seed's run goes on, its faults with it, and both messages are sent again until each lands. Then the faults end
+    // and what is under way settles, so the desk is read as it came to stand (S-WORK-05).
     sim.run(run)?;
+    sim.quiet(run)?;
 
     let log = held_log(sim, run, seed, DESK_ACTOR, &open)?;
     let from_of = |commit: &CommitRecord| {
