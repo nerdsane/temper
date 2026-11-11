@@ -1,22 +1,33 @@
-//! Each arming ends at most once, by a fire or by one give-up, and only an arming its log holds; a message is decided at
-//! most once in its receiver, and a sender's messages are decided in its log order. That is part of S-WORK-02, S-WORK-03
-//! and S-WORK-05, which these name in `covers` once a plant shows each failing within the gate's seeds
-//! (run/unit-notes/new-dst-design.md). The storm's one app arms no timer and sends no message yet, so neither can fail
-//! there.
+//! Each arming ends at most once, by a fire or by one give-up, and an end of an arming its log holds names a commit that
+//! armed that timer; a receiver's log decides one message once, and a sender's messages in its log order; and a sender's
+//! own log ends its messages to one receiver in the order it sent them, each once. That is part of S-WORK-02, S-WORK-03,
+//! S-WORK-05 and S-WORK-09, which these name in `covers` once a plant shows each failing within the gate's seeds
+//! (run/unit-notes/new-dst-design.md). The storm's apps arm no timer yet, and its relay's runners send one message each.
+//! A plant that has a receiver decide a copy again, its key's entry unread (crates/temper-kernel/src/commit/delivery.rs,
+//! `receive`), was caught by "decided twice" at seeds 0 and 15 of seeds 0 to 19 of the storm and at 17 of seeds 20 to
+//! 199, in runs never landed with the simulator's own checks set aside; read only of the actors a client asked of, as
+//! before `Observed::held`, it was caught at 11 of those 17, the other 6 (26, 56, 65, 88, 109, 118) on desks no client
+//! asked of. The sender's order rule was seen to fail on a plant that lets a pending follow-on go whatever waits before
+//! it in its lane (crates/temper-step/src/explore.rs, `may_go_next`), at seed 2 of seeds 0 to 9 on the
+//! messages-between-actors folder's world and workload, the same way. Whether the arming an end names was still live,
+//! not cancelled or replaced since, is not read here.
 //!
-//! Read from each node's log of each actor as that node serves it, one log at a time, since every log a node holds was
-//! built by the kernel's own step from its own prefix: a former holder's tail that no caller was told of keeps these
-//! rules too. A fire and a give-up each name the arming they spend, by the position of the commit that armed it
-//! (`caused_by`) and the timer (`fired`), and a `GiveUp` commit names it in its cause as well. So two commits of one log
-//! that name one arming are two ends of it: a second fire, or a fire and a give-up. A message is decided in its receiver
-//! under the key its sender's commit stored for it at its step (`follow_on_keys`), so its receiver is found by that key
-//! and never by a name worked out here, and the positions one log of a receiver decided a sender's messages at follow
-//! that sender's log order. A message not yet decided is not judged: delivery is at least once and takes its time. This
-//! keeps nothing between steps.
+//! Each node's log of each actor it holds is read, as that node serves it (`Observed::held`), so a receiver no client
+//! asked of is judged too; a log its node can't read now is passed over, and a row that does not decode breaks the run.
+//! A fire and a give-up each name the arming they spend, by the position of the commit that armed it (`caused_by`) and
+//! the timer (`fired`), and a `GiveUp` commit names it in its cause as well, so two commits of one log that name one
+//! arming are two ends of it. A message is decided in its receiver under the key its sender's commit stored for it at
+//! its step (`follow_on_keys`), so its receiver is found by that key and never by a name worked out here, and the
+//! positions one log of a receiver decided a sender's messages at follow that sender's log order. A sender sends a
+//! receiver its next message only once the earlier one's outcome is in its log (S-WORK-05), so of its messages to one
+//! receiver, whose follow-ons name it by one value (a message, a make, or a key's give-up), one whose outcome its log
+//! journals has every earlier one's outcome journaled before it. A message not yet decided or ended is not judged:
+//! delivery is at least once and takes its time. This keeps nothing between steps.
 use std::collections::BTreeMap;
 
-use super::invariant::{Broken, Invariant, Observed, ServedLog, SpecId};
+use super::invariant::{Broken, Invariant, Observed, SpecId};
 use temper_ir::kinds::principal::Cause;
+use temper_ir::values::Value;
 use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, KernelCause};
 use temper_step::Planned;
 
@@ -32,7 +43,7 @@ impl Invariant for EachArmingEndsOnce {
         &[]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        for (node, actor, log) in served(seen) {
+        for (node, actor, log) in served(seen).map_err(|what| broken(self.name(), what))? {
             armings_end_once(&actor, &log).map_err(|what| broken(self.name(), format!("{what}, on node {node}")))?;
         }
         Ok(())
@@ -47,7 +58,7 @@ impl Invariant for MessagesInTheirSendersOrder {
         &[]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        let logs = served(seen);
+        let logs = served(seen).map_err(|what| broken(self.name(), what))?;
         for (node, receiver, log) in &logs {
             let decided =
                 decisions(receiver, log).map_err(|what| broken(self.name(), format!("{what}, on node {node}")))?;
@@ -55,6 +66,7 @@ impl Invariant for MessagesInTheirSendersOrder {
                 in_log_order(sender, sent, receiver, &decided)
                     .map_err(|what| broken(self.name(), format!("{what}, as node {node} serves {receiver}")))?;
             }
+            ended_in_order(receiver, log).map_err(|what| broken(self.name(), format!("{what}, on node {node}")))?;
         }
         Ok(())
     }
@@ -65,23 +77,26 @@ const fn broken(invariant: &'static str, what: String) -> Broken {
     Broken { invariant, what }
 }
 
-/// Each node's log of each actor, as that node serves it.
-fn served(seen: &Observed<'_>) -> Vec<(u64, String, Vec<CommitRecord>)> {
+/// Each node's log of each actor it holds, as that node serves it. A read its node can't make now shows nothing to judge,
+/// as `NoGap` reads one; a row it reads that does not decode is broken.
+fn served(seen: &Observed<'_>) -> Result<Vec<(u64, String, Vec<CommitRecord>)>, String> {
     let mut logs = vec![];
     for node in seen.nodes() {
-        for actor in seen.actors() {
-            // A node whose disk fails its reads now shows nothing of this log, which says nothing of what it holds.
-            let Ok(Some(log)) = seen.served_log(node, actor) else {
+        for actor in seen.held(node) {
+            let Ok(Some(rows)) = seen.served_rows(node, &actor) else {
                 continue;
             };
-            logs.push((node, actor.clone(), commits(log)));
+            let mut log = Vec::with_capacity(rows.len());
+            for (at, (_, row)) in rows.iter().enumerate() {
+                log.push(
+                    CommitRecord::from_row(row)
+                        .map_err(|why| format!("{actor} on node {node}: row {at} does not decode: {why:?}"))?,
+                );
+            }
+            logs.push((node, actor, log));
         }
     }
-    logs
-}
-
-fn commits(log: ServedLog) -> Vec<CommitRecord> {
-    log.into_iter().map(|(_, commit)| commit).collect()
+    Ok(logs)
 }
 
 /// Two commits of this log that end one arming, or an end of an arming this log holds and that arms no such timer.
@@ -190,6 +205,55 @@ fn in_log_order(
                 ));
             }
             last = Some((commit.position, step, at));
+        }
+    }
+    Ok(())
+}
+
+/// Of this sender's messages to one receiver, in its log's order, one whose outcome the log journals has every earlier
+/// one's outcome journaled before it; and no message's outcome is journaled twice.
+fn ended_in_order(sender: &str, log: &[CommitRecord]) -> Result<(), String> {
+    let mut ended: BTreeMap<(u64, u64), u64> = BTreeMap::new();
+    for commit in log {
+        if let Some(outcome) = &commit.message_outcome
+            && let Some(before) = ended.insert((outcome.sent_at, outcome.step), commit.position)
+        {
+            return Err(format!(
+                "{sender}'s message of step {} at {} ended twice, at {before} and at {}",
+                outcome.step, outcome.sent_at, commit.position
+            ));
+        }
+    }
+    // Each receiver, by the value its follow-ons name it by, with the outcome of the last of its messages so far.
+    let mut lanes: Vec<(&Value, Option<u64>, (u64, u64))> = vec![];
+    for commit in log {
+        for (step, follow_on) in commit.follow_ons.iter().enumerate() {
+            let to = match follow_on {
+                Planned::Message { to, .. } | Planned::Make { to, .. } | Planned::GiveUp { to, .. } => to,
+                _ => continue,
+            };
+            let here = (commit.position, u64::try_from(step).unwrap_or(u64::MAX));
+            let outcome = ended.get(&here).copied();
+            let lane = lanes.iter_mut().find(|(of, _, _)| *of == to);
+            if let Some((_, last, last_sent)) = lane {
+                if let Some(now) = outcome
+                    && last.is_none_or(|last| last >= now)
+                {
+                    return Err(format!(
+                        "{sender}'s message of step {} at {} ended at {now}, and the one before it to the same \
+                         receiver, of step {} at {}, {}",
+                        here.1,
+                        here.0,
+                        last_sent.1,
+                        last_sent.0,
+                        last.map_or_else(|| "had not ended".to_owned(), |last| format!("ended at {last}"))
+                    ));
+                }
+                *last = outcome;
+                *last_sent = here;
+            } else {
+                lanes.push((to, outcome, here));
+            }
         }
     }
     Ok(())
