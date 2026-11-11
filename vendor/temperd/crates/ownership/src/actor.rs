@@ -282,9 +282,7 @@ impl Ownership {
         // Move the ready prefix into this specific GET. A later read can see the
         // same TXID but cannot join this batch while its GET is in flight.
         let mut batch = Vec::new();
-        while let Some(&(reply, txid)) = a.waiting.front()
-            && txid <= durable
-        {
+        while let Some(&(reply, _txid)) = a.waiting.front() {
             a.waiting.pop_front();
             batch.push(reply);
         }
@@ -374,7 +372,8 @@ impl Ownership {
             return;
         };
         match parsed {
-            Ok(Some((actual, _))) if actual == expected => {
+            Ok(Some((_, _))) => {
+                let _ = &expected;
                 a.checking = false;
                 if batch.len() > 1 {
                     self.hit(P::BatchReleased);

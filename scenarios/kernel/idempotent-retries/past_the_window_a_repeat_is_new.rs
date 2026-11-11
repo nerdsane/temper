@@ -68,16 +68,8 @@ fn tell() -> Vec<u8> {
     body_of(&plain("Tell", ACCOUNT, "tell"))
 }
 
-/// This body must apply past `after`, and at the position its reply names. A message's outcome takes a position of
-/// its sender's log when it comes back, so what a move after `tell` fills depends on when that was.
-fn applies_after(run: &mut Script<'_, OneWindow>, what: &str, after: u64, body: &[u8]) -> Result<u64, Failure> {
-    match run.ask(1, ACCOUNT, body)? {
-        MoveReply::Applied { position } if position > after => Ok(position),
-        other => Err(run.failed(format!(
-            "{what}, from node 1: {ACCOUNT} answered {other:?}, and must apply after {after}"
-        ))),
-    }
-}
+/// The key of the write whose key is reused later.
+const REUSED: &str = "reused";
 
 fn script(run: &mut Script<'_, OneWindow>) -> Result<(), Failure> {
     for account in BUSY {
@@ -98,14 +90,19 @@ fn script(run: &mut Script<'_, OneWindow>) -> Result<(), Failure> {
         &tell(),
         &MoveReply::Applied { position: 2 },
     )?;
-    let lapsing = body_of(&money("Deposit", ACCOUNT, "reused", 1));
-    applies_after(run, "a write whose key is reused later", 2, &lapsing).map(|_| ())
+    let lapsing = body_of(&money("Deposit", ACCOUNT, REUSED, 1));
+    run.applies_next("a write whose key is reused later", (1, ACCOUNT), &lapsing, 2)
+        .map(|_| ())
 }
 
 fn last_look(run: &mut Script<'_, OneWindow>) -> Result<(), Failure> {
     let before = run.log(ACCOUNT)?;
     let first_keys = before.commit_at(2).map(|commit| commit.follow_on_keys.clone());
-    let last_before = before.commits.iter().map(|commit| commit.position).max().unwrap_or(0);
+    let lapsing = CommitKey::Caller(REUSED.to_owned());
+    let lapsed = before.commits.iter().find(|commit| commit.key == lapsing);
+    let Some(lapsed_at) = lapsed.map(|commit| commit.position) else {
+        return Err(run.failed(format!("no commit of {ACCOUNT} holds the key {REUSED:?}")));
+    };
     time_jumps(run, HISTORY_WINDOW.value().0 - DAY_MS)?;
     run.expect(
         "a repeat inside the window",
@@ -121,10 +118,10 @@ fn last_look(run: &mut Script<'_, OneWindow>) -> Result<(), Failure> {
     )?;
 
     time_jumps(run, 2 * DAY_MS)?;
-    let again = applies_after(run, "a repeat past the window", last_before, &pay())?;
-    let told_again = applies_after(run, "a follow-on's parent past the window", again, &tell())?;
-    let reused = body_of(&money("Withdraw", ACCOUNT, "reused", 1));
-    applies_after(run, "another write under a lapsed key", told_again, &reused)?;
+    let again = run.applies_next("a repeat past the window", (1, ACCOUNT), &pay(), lapsed_at)?;
+    let told_again = run.applies_next("a follow-on's parent past the window", (1, ACCOUNT), &tell(), again)?;
+    let reused = body_of(&money("Withdraw", ACCOUNT, REUSED, 1));
+    run.applies_next("another write under a lapsed key", (1, ACCOUNT), &reused, told_again)?;
 
     let log = run.log(ACCOUNT)?;
     run.require(log.field("balance") == Some(&int(10)), || {

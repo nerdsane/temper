@@ -55,6 +55,9 @@ const SENDS: usize = 5;
 /// How long a script looks for what a timer's fire should leave, a little at a time, before it says so.
 const WAITS: usize = 120;
 const WAIT_MS: u64 = 1_000;
+/// How long a script waits for a deploy's answer, a little at a time.
+const DEPLOY_WAITS: usize = 240;
+const DEPLOY_WAIT_MS: u64 = 1_000;
 
 pub fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this app is a name")
@@ -601,9 +604,8 @@ impl<R: Rule> Script<'_, R> {
         Err(self.failed(format!("{request:?} was asked {SENDS} times and never answered")))
     }
 
-    /// The deploy, through the app's control actor as far as its commit, and every node starts again. Its answer waits on a
-    /// barrier across nodes, which this cluster of three doesn't have yet (`docs/NOT-WIRED.md`). The verdict is what
-    /// admission's tools wrote of it, made beforehand and read as a store holds it.
+    /// The deploy, through the app's control actor as far as its answer, and every node starts again. The verdict is
+    /// what admission's tools wrote of it, made beforehand and read as a store holds it.
     pub fn deploy(&mut self) -> Result<(), Failure> {
         let person = Principal::verified(
             CallerKind::Person,
@@ -642,9 +644,23 @@ impl<R: Rule> Script<'_, R> {
             principal: person,
             key: "deploy-the-version-after".to_owned(),
         };
-        let ControlReply::Committed { .. } = self.of_control(&deploy)? else {
+        let ControlReply::Committed { position } = self.of_control(&deploy)? else {
             return Err(self.failed("a deploy of an admitted version did not commit".to_owned()));
         };
+        let mut answered = false;
+        for _ in 0..DEPLOY_WAITS {
+            match self.of_control(&ControlRequest::AnswerOf { deploy: position })? {
+                ControlReply::Answered { .. } => {
+                    answered = true;
+                    break;
+                }
+                ControlReply::Waiting { .. } => self.time_passes(DEPLOY_WAIT_MS)?,
+                other => return Err(self.failed(format!("a deploy's answer was asked for: {other:?}"))),
+            }
+        }
+        if !answered {
+            return Err(self.failed("the deploy of the version after was never answered".to_owned()));
+        }
         for node in self.nodes_up() {
             self.sim.apply(Step::Crash(node), self.checks)?;
         }
@@ -712,6 +728,57 @@ impl<R: Rule> Script<'_, R> {
         self.require(reply == *wanted, || {
             format!("{what}, from node {from}: {actor} answered {reply:?}, and must answer {wanted:?}")
         })
+    }
+
+    /// This body must apply at the next position after `after`, and that position comes back. Only the outcome of a
+    /// message a commit up to `after` sent may come between, since it takes a position of its sender's log when it
+    /// comes back (S-WORK-05). Any other commit there, a position skipped, or one message's outcome twice, is a move
+    /// nobody made.
+    pub fn applies_next(
+        &mut self,
+        what: &str,
+        (from, actor): (u64, &str),
+        body: &[u8],
+        after: u64,
+    ) -> Result<u64, Failure> {
+        let reply = self.ask(from, actor, body)?;
+        let MoveReply::Applied { position } = reply else {
+            return Err(self.failed(format!(
+                "{what}, from node {from}: {actor} answered {reply:?}, and must apply next after {after}"
+            )));
+        };
+        let log = self.log(actor)?;
+        let between: Vec<&CommitRecord> = log
+            .commits
+            .iter()
+            .filter(|commit| commit.position > after && commit.position < position)
+            .collect();
+        let sent_up_to_after = |commit: &&CommitRecord| {
+            commit.message_outcome.as_ref().is_some_and(|outcome| {
+                outcome.sent_at <= after
+                    && log.commit_at(outcome.sent_at).is_some_and(|sender| {
+                        usize::try_from(outcome.step).is_ok_and(|step| step < sender.follow_ons.len())
+                    })
+            })
+        };
+        let outcomes = log.commits.iter().filter(|commit| commit.position < position);
+        let outcomes: Vec<(u64, u64)> = outcomes
+            .filter_map(|commit| commit.message_outcome.as_ref())
+            .map(|outcome| (outcome.sent_at, outcome.step))
+            .collect();
+        let once_each = outcomes.iter().collect::<BTreeSet<_>>().len() == outcomes.len();
+        let filled = |between: u64| between + 1 == position - after;
+        let next = position > after && u64::try_from(between.len()).is_ok_and(filled);
+        self.require(next && between.iter().all(sent_up_to_after) && once_each, || {
+            format!(
+                "{what}, from node {from}: {actor} applied it at {position}, and after {after} its log holds {:?}",
+                between
+                    .iter()
+                    .map(|commit| (commit.position, commit.action.as_str(), &commit.message_outcome))
+                    .collect::<Vec<_>>()
+            )
+        })?;
+        Ok(position)
     }
 
     /// The log of this actor as its holder last left it.

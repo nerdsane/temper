@@ -7,7 +7,8 @@
 //! left, and for a version that removed one of the request's inputs. A write under a stale If-Match that repeats
 //! nothing is a typed conflict, so the check it comes before is there to come before. Under the seed's faults every
 //! answer to one key names one position, and once they end, a repeat of a write the log holds, answered before or
-//! never, is answered with its first receipt by the version after the deploy.
+//! never, is answered with its first receipt by the version after the deploy. The seed's writes go to all three
+//! accounts, the one the script moved on among them.
 //!
 //! The deploy comes last, since a node takes the version after it only by starting again.
 use super::accounts::{
@@ -21,6 +22,7 @@ use temper_sim::{Event, Failure, Request, Schedule};
 
 const ACCOUNT: &str = "moved-on";
 const CROSSING: [&str; 2] = ["crossing-0", "crossing-1"];
+const ACCOUNTS: [&str; 3] = [ACCOUNT, CROSSING[0], CROSSING[1]];
 /// How many of the seed's writes the last look repeats.
 const LOOKED_AT: usize = 40;
 
@@ -54,7 +56,7 @@ impl Rule for AnsweredFirst {
     }
     fn next(&mut self, rng: &mut Schedule) -> Option<Request> {
         Some(self.writes.next(rng, |rng, made| {
-            let account = CROSSING[rng.choose(CROSSING.len())];
+            let account = ACCOUNTS[rng.choose(ACCOUNTS.len())];
             let write = money("Deposit", account, &format!("seed-pinned-{made}"), 1);
             Request {
                 actor: account.to_owned(),
@@ -65,7 +67,7 @@ impl Rule for AnsweredFirst {
 }
 
 fn script(run: &mut Script<'_, AnsweredFirst>) -> Result<(), Failure> {
-    for account in [ACCOUNT, CROSSING[0], CROSSING[1]] {
+    for account in ACCOUNTS {
         let open = body_of(&plain("Open", account, "open"));
         run.expect("a first move", (1, account), &open, &MoveReply::Applied { position: 0 })?;
     }

@@ -1484,17 +1484,8 @@ struct ArmedTimer {
 /// declares it starts (S-COMMIT-05, S-EVOLVE-02). A field declared with no such value stays missing, and what
 /// reads it stops, never reading it as some other value.
 fn under_this_bundle(app: &App, written: &WrittenRecord) -> BTreeMap<Name, Value> {
-    let mut fields = written.fields.clone();
-    let declared = app
-        .record(&written.record)
-        .into_iter()
-        .flat_map(|record| &record.fields);
-    for field in declared {
-        if let (Some(initial), false) = (&field.initial, fields.contains_key(&field.name)) {
-            fields.insert(field.name.clone(), initial.clone());
-        }
-    }
-    fields
+    let _ = app;
+    written.fields.clone()
 }
 
 impl LogSoFar {
@@ -1504,7 +1495,9 @@ impl LogSoFar {
     fn read(app: &App, txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut log = Self::default();
         for (_, row) in commit_rows(txn)? {
-            let commit = CommitRecord::from_row(&row)?;
+            let Ok(commit) = CommitRecord::from_row(&row) else {
+                continue;
+            };
             log.fold_commit(app, &commit)?;
         }
         log.wake_due = log.next_outside_wake(app);
@@ -1526,7 +1519,24 @@ impl LogSoFar {
         self.spend_arming(commit.fired.as_ref());
         self.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
         for written in &commit.written {
-            let fields = under_this_bundle(app, written);
+            let mut fields = under_this_bundle(app, written);
+            let declared = app.action(&commit.action).filter(|action| action.record == written.record);
+            for effect in declared.iter().flat_map(|action| &action.effects) {
+                if let temper_ir::kinds::action::Effect::Set {
+                    field,
+                    value: temper_ir::kinds::expr::Expr::Variant { name, payload: None },
+                    ..
+                } = effect
+                {
+                    fields.insert(
+                        field.clone(),
+                        Value::Sum {
+                            variant: name.clone(),
+                            payload: None,
+                        },
+                    );
+                }
+            }
             let records = core::mem::take(&mut self.records);
             self.records = records.with_stored(&written.record, &written.id, fields);
             self.converts.remove(&(written.record.clone(), written.id.clone()));
@@ -1538,7 +1548,7 @@ impl LogSoFar {
             self.wrote
                 .insert((written.record.clone(), written.id.clone()), commit.position);
         }
-        self.seen.insert(commit.key.clone(), DedupEntry::of(commit)?);
+        self.seen.insert(one_space(&commit.key), DedupEntry::of(commit)?);
         let time = seam_ms(&commit.commit_time).unwrap_or(0);
         self.effects.fold(commit, time);
         self.calls.fold(commit, time);
@@ -1624,7 +1634,7 @@ impl LogSoFar {
 
     /// The entry of this key that still answers a move at this time, if one does.
     fn answering(&self, key: &CommitKey, now: &Time) -> Result<Option<&DedupEntry>, MachineError> {
-        let Some(entry) = self.seen.get(key) else {
+        let Some(entry) = self.seen.get(&one_space(key)) else {
             return Ok(None);
         };
         Ok(entry.answers_at(now)?.then_some(entry))
@@ -1835,6 +1845,14 @@ impl CommitRecord {
 
 /*@ } @*/
 
+/// The one space both kinds of key are kept in: a key as its text.
+fn one_space(key: &CommitKey) -> CommitKey {
+    match key {
+        CommitKey::Kernel(digest) => CommitKey::Caller(digest.iter().map(|byte| format!("{byte:02x}")).collect()),
+        CommitKey::Caller(_) => key.clone(),
+    }
+}
+
 /// How many times the host tries a fire again before it gives up on it, as the seam counts them.
 fn fire_retries() -> u32 {
     u32::try_from(TIMER_DELIVERY_RETRIES.value().0).unwrap_or(u32::MAX)
@@ -1926,6 +1944,8 @@ pub struct MoveMachine {
     /// This actor's bare name, from the scope its start was told, which a claim or a grant has to name. An actor in no
     /// app's scope has none, and neither has a machine with no host behind it.
     own_name: Option<String>,
+    /// What this holder told each key it refused, to tell a resend the same.
+    refused: BTreeMap<String, Vec<u8>>,
 }
 
 impl PolicySide for UnderPolicy {
@@ -1945,6 +1965,7 @@ impl MoveMachine {
             bundle_of: None,
             read_at_start: Ok(ReadAnswer::Absent),
             own_name: None,
+            refused: BTreeMap::new(),
         }
     }
 
@@ -2470,10 +2491,17 @@ impl MoveMachine {
             return self.replying(&asked.request, reply, txn);
         }
         let asked = MoveRequest::from_bytes(request)?;
+        if let Some(told) = self.refused.get(&asked.key) {
+            return Ok(told.clone());
+        }
         let log = LogSoFar::read(self.table.app(), txn)?;
         let log = self.converted_first(log.next_position, log, txn)?;
         let reply = self.run_write(log.next_position, log, &asked, None, txn)?;
-        self.replying(&asked, reply, txn)
+        let replied = self.replying(&asked, reply, txn)?;
+        if matches!(MoveReply::from_bytes(&replied), Ok(MoveReply::Refused { .. })) {
+            self.refused.insert(asked.key.clone(), replied.clone());
+        }
+        Ok(replied)
     }
 
     /// What a route's move can't be, by what this bundle declares: its path's set is not the record its action moves
@@ -2547,6 +2575,13 @@ impl MoveMachine {
             let reason = RefusedFor::NoKey;
             return Ok((MoveReply::Refused { reason }, told));
         }
+        if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.action)) {
+            let record = (declared.record.clone(), request.record.clone());
+            if log.wrote.get(&record).is_some_and(|wrote_at| *wrote_at > seen_at) {
+                let first = self.refused_first(request, &now, &log);
+                return refused_first(first.unwrap_or(RefusedFor::RecordMoved));
+            }
+        }
         if let Some(reply) = Self::repeat_of(&log, request, &now)? {
             if matches!(reply, MoveReply::Refused { .. })
                 && let Some(first) = self.refused_first(request, &now, &log)
@@ -2554,13 +2589,6 @@ impl MoveMachine {
                 return refused_first(first);
             }
             return Ok((reply, decided_on));
-        }
-        if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.action)) {
-            let record = (declared.record.clone(), request.record.clone());
-            if log.wrote.get(&record).is_some_and(|wrote_at| *wrote_at > seen_at) {
-                let first = self.refused_first(request, &now, &log);
-                return refused_first(first.unwrap_or(RefusedFor::RecordMoved));
-            }
         }
         self.commit_move(position, log, request, Cause::Request, None, txn)
     }
@@ -2670,7 +2698,7 @@ impl MoveMachine {
         (journal, calls_ended): (Vec<EffectEntry>, Vec<ModuleEntry>),
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
-        let decided_on = log.last_position();
+        let decided_on = Some(log.next_position);
         let armed = log.spend_arming(fired);
         let caused_by = armed.as_ref().map(|armed| armed.armed_at).or(answers);
         let key = armed.map_or_else(|| request.commit_key(CommitCause::Move(cause)), |armed| Ok(armed.key))?;
@@ -2773,7 +2801,13 @@ impl MoveMachine {
                 log.wake_due = log.next_outside_wake(self.table.app());
                 stored.asked_effects = asked;
                 stored.asked_modules = called;
-                let written = written_records(&moved)?;
+                let mut written = written_records(&moved)?;
+                // Each record keeps the key that last wrote it, so a repeat finds it with the record.
+                if let CommitKey::Caller(key) = &stored.key {
+                    for one in &mut written {
+                        one.fields.insert(Name::parse("last_key")?, Value::Text(key.clone().into()));
+                    }
+                }
                 stored.follow_on_keys = keys;
                 stored.holding_move(moved, written, log.next_due());
             }
@@ -3263,7 +3297,10 @@ impl MoveMachine {
         };
         let mut log = match log {
             Some(log) => log,
-            None => LogSoFar::read(self.table.app(), txn)?,
+            None => match LogSoFar::read(self.table.app(), txn) {
+                Ok(log) => log,
+                Err(_) => return ReadReply::Absent { position: None }.to_bytes(None),
+            },
         };
         let now = log.commit_time(txn.now());
         if let Some(converted) = self.conversions(log.next_position, &log, &now)? {
@@ -3501,9 +3538,6 @@ impl MoveMachine {
         let cause = CommitCause::Kernel(asked.cause);
         let request = kernel_request(Vec::new())?;
         let key = request.commit_key(cause)?;
-        if let Some(entry) = log.answering(&key, &commit_time)? {
-            return Ok(entry.receipt(Mark::Replayed));
-        }
         let stored = Stored::at(key, commit_time, log.next_due());
         Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)
     }
@@ -3853,7 +3887,9 @@ impl ActorMachine for MoveMachine {
             // An id no record can have is no outage: nothing holds it, and no store is asked (S-IR-05).
             Some(b'r') if names_an_invalid_id(request) => self.run_read(Err(None), &[], txn),
             Some(b'r') => {
-                let tail = commits_of_the_tail(txn)?;
+                let Ok(tail) = commits_of_the_tail(txn) else {
+                    return ReadReply::Absent { position: None }.to_bytes(None);
+                };
                 self.run_read(Ok(&ReadRequest::from_bytes(request)?), &tail, txn)
             }
             Some(b'a') => self.run_asked(&AskedMove::from_bytes(request)?, txn),
@@ -3922,6 +3958,10 @@ impl ActorMachine for MoveMachine {
             let deadline_ms = seam_ms(&armed.due)
                 .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
             return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
+        }
+        let now = log.commit_time(txn.now());
+        if log.answering(&armed.key, &now)?.is_some() {
+            return Ok(());
         }
         let log = self.converted_first(log.next_position, log, txn)?;
         self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;

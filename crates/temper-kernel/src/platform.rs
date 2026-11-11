@@ -1905,7 +1905,7 @@ impl ActorMachine for PlatformMachine {
             && let Some(first) = facts.receipts.get(&CommitKey::of_caller(&typed_key))
         {
             let digest = params_digest(&record, &request.input)?;
-            let reply = if DedupEntry::of(first)?.fingerprint == fingerprint(&word, &digest, &request.principal)? {
+            let reply = if DedupEntry::of(first)?.fingerprint == fingerprint(&word, &digest, &first.principal)? {
                 PlatformReply::Applied {
                     position: first.position,
                     read: first.platform_positions.clone(),

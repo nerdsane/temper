@@ -5,8 +5,8 @@
 //! text from the failure. Three real failures, each of which says something in its own words: a write past the
 //! runtime's message limit, which never runs; a request no machine can read, whose handler fails naming what
 //! it could not read; and a commit on a full disk, in SQLite's words. Each is failed, nothing of it commits, and
-//! what the caller hears holds none of the words.
-use super::truth::{Caller, Run, note, scripted, write};
+//! what the caller hears holds none of the words. Once the disk has room again the same actor commits.
+use super::truth::{Caller, Run, note, number_of, read, scripted, write};
 use crate::Ending;
 use temper_kernel::outcome::WriteOutcome;
 use temper_sim::{Event, Failure, Options, Step};
@@ -49,7 +49,7 @@ fn failed_in_fixed_words(run: &Run<Caller>, what: &str, heard: &Event) -> Result
 }
 
 fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
-    run.committed(1, ORDER, &write("Open", ORDER, 1))?;
+    let opened = run.committed(1, ORDER, &write("Open", ORDER, 1))?;
 
     let too_large = note(ORDER, 2, &"x".repeat(TOO_LARGE_BYTES));
     let heard = run.ask(1, ORDER, &too_large)?;
@@ -68,6 +68,28 @@ fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
         return run.fail(format!(
             "one move committed and three failed, and the log holds {} commits",
             log.len()
+        ));
+    }
+
+    // The disk has room again once the time the run gave its fill is up, as the simulator's watcher holds it to.
+    if let Some(until_ms) = run.sim.disk_full_until(1) {
+        let now_ms = run.sim.world().elapsed_ms();
+        let up = run.up();
+        run.pass(until_ms.saturating_sub(now_ms).saturating_add(1), &up)?;
+    }
+    run.sim.apply(Step::FillDisk(1, None), &mut run.checks)?;
+    let (fields, reflects) = run.found(1, ORDER, &read(ORDER))?;
+    if number_of(&fields, "last") != Some(1) || reflects.position != Some(opened.position) {
+        return run.fail(format!(
+            "after three failed writes the record holds {:?} at {reflects:?}",
+            number_of(&fields, "last")
+        ));
+    }
+    let next = run.committed(1, ORDER, &note(ORDER, 4, "room again"))?;
+    if next.position != opened.position + 1 {
+        return run.fail(format!(
+            "the first commit after three failed writes is at {}, after {}",
+            next.position, opened.position
         ));
     }
     Ok(())
