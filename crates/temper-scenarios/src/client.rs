@@ -158,8 +158,10 @@ fn send<M: MakesMachine>(
     }
 }
 
-/// May a client ask this again, having heard this of it (`None`: nothing, in all the time it waits)?
-fn may_ask_again(is: Asks, ended: Option<&Event>) -> bool {
+/// May a client ask this again, having heard this of it (`None`: nothing, in all the time it waits)? The one rule for
+/// asking again, for [`ask`]'s own tries and for an ask a world sent another way and heard the end of by [`hear_ends`].
+#[must_use]
+pub fn may_ask_again(is: Asks, ended: Option<&Event>) -> bool {
     let Some(ended) = ended else {
         // Heard of no end, as an answer the runtime lost: it may have run.
         return is != Asks::UnderNoKey;
