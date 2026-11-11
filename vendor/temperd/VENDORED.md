@@ -164,8 +164,9 @@ production code run in DST, and none copies temperd's logic into v2. Each is dro
   `ASK_HEAR_ITS_END_MS`. They went at f258f6ed9, where the simulator named the runtime's two. Reading them from node.rs
   took temper-sim's dependencies from 316 packages to 438 by the lead's count (tokio, tonic, the S3 SDK and rustls 0.21), none of them used.
   Reading them from `temperd_messaging::retry`, a crate temper-sim already links, lets that link go.
-  `checks/46-ask-limits-are-the-nodes` holds that the simulator names them there and states neither number itself, and
-  that node.rs defines neither of its own.
+  `checks/46-ask-limits-are-the-nodes` holds that the simulator names them there and states neither number itself, that
+  node.rs defines neither of its own, and that it takes both by the one line
+  `pub use temperd_messaging::retry::{ASK_WITHIN_MS, HEAR_ITS_END_MS};`. A plant of each kind is under `plants/C-04/`.
 - **The determinism linter's `SIMULATOR` rows for the listener a node runs, and for the vault**
   (determinism/linter/src/structure.rs). The listener rows are `temper_io::listen`'s seam traits, `take_connections`,
   `held_for_its_node`, `deadline_from`, `Held` and `Ready`, which the simulator's doorway and its callers run over
