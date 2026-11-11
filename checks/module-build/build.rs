@@ -11,17 +11,19 @@ mod common;
 #[path = "../module-host/compiled.rs"]
 mod compiled;
 
-use common::{Found, app_files, name, pure_contract};
+use common::{Found, PassesAll, app_files, name, pure_contract};
 use compiled::{Compiler, Read};
-use temper_admission::modules::{BUILT_IN_MODULES, build_file, built_module_path};
-use temper_check::gate::{ModuleTools, PARSE, bundle_of_files, verdict_on};
+use temper_admission::modules::{BUILT_IN_MODULES, build_file, built_module_path, trusted_lines};
+use temper_admission::opaque_std::{Home, every_one};
+use temper_check::checker::basis::TRUSTED_BASE;
+use temper_check::gate::{ModuleSteps, ModuleTools, PARSE, bundle_of_files, verdict_on, verdict_with_modules};
 use temper_check::loader::{BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::values::{Int, Name, Type, Value};
-use temper_kernel::module_call::{DeclaredInputs, Given};
+use temper_kernel::module_call::{DeclaredInputs, FailedCall, Given};
 use temper_wasm::ModuleHost;
 
 /// What a module's interface can hold, all of it through one call.
@@ -157,12 +159,257 @@ fn runs_as_it_says(found: &Found, compiler: &Compiler, broken: &mut Vec<String>)
     Ok(())
 }
 
+/// A module of f64's floor, ceil, abs and sqrt, which are Rust's standard library's (Sesh, decision 191 (o): "On
+/// modules, yes, so let's do it").
+const FLOATS: &str = r#"
+pub fn call(input: Input) -> Option<Answer> {
+    if input < -1000000 || input > 1000000 {
+        return None;
+    }
+    let x = input as f64 / 4.0;
+    let whole = x.floor() * 1000.0 + x.ceil();
+    let root = x.abs().sqrt();
+    Some((whole * 1000.0 + root * 1000.0) as i64)
+}
+"#;
+
+/// What [`FLOATS`] gives here, by the same Rust.
+fn floats_here(input: i64) -> Option<i64> {
+    if !(-1000000..=1000000).contains(&input) {
+        return None;
+    }
+    let x = input as f64 / 4.0;
+    let whole = x.floor() * 1000.0 + x.ceil();
+    let root = x.abs().sqrt();
+    Some((whole * 1000.0 + root * 1000.0) as i64)
+}
+
+/// A module that calls f64's floor, ceil and sqrt proves and builds, reads as taking nothing but its one import, and
+/// answers on the real engine what the same Rust gives here, bit for bit: floor, ceil, abs and sqrt are each one exact
+/// WebAssembly instruction.
+fn floats_are_their_own(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
+    let contract = pure_contract("floats", FLOATS, Type::Int, Type::Int);
+    if let Err(why) = found.builder("floats").prove_and_build(&contract, FLOATS) {
+        broken.push(format!("a module of f64's floor, ceil and sqrt was refused: {why}"));
+        return Ok(());
+    }
+    let bytes = built_bytes("floats", found, &contract)?;
+    let read = compiler.read(&ModuleForm::Pure, &bytes);
+    if read != Read::Taken {
+        broken.push(format!("a module of f64's floor, ceil and sqrt reads as {read:?}"));
+    }
+    let host = ModuleHost::new().map_err(|why| format!("{why:?}"))?;
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    let source = "pub fn call(input: Input) -> Option<Answer> { None }\n";
+    let app = load(&app_files("true", "", "", "", source), &ceilings)
+        .map_err(|why| format!("the fixture app did not load: {why:?}"))?
+        .ir;
+    let compiled = compiler.compile(&bytes);
+    let module = host
+        .load(&app, &contract, &compiled.named, &compiled.bytes)
+        .map_err(|why| format!("a module of f64's floor, ceil and sqrt did not load: {why:?}"))?;
+    for input in [-1000001, -1000000, -7, -1, 0, 1, 9, 17, 1000000, 1000001] {
+        let given: BTreeMap<Name, Given<'_>> = [(name("floats"), Given::Built(int(i128::from(input))))].into();
+        let inputs = DeclaredInputs::gather(&contract, &given).map_err(|why| format!("{why:?}"))?;
+        let expected = floats_here(input).map(|answer| int(i128::from(answer)));
+        let ended = module.call(&inputs).ended;
+        if !matches!(&ended, Ok(answer) if *answer == expected) {
+            broken.push(format!("f64's floor, ceil and sqrt of {input} came to {ended:?} in a module, and {expected:?} here"));
+        }
+    }
+    // What it trusts is named, and nothing else: each of the four as opaque (decision 175).
+    let named = called_in(&trusted_lines(&contract, FLOATS), "floats");
+    if named != ["f64::abs", "f64::floor", "f64::ceil", "f64::sqrt"] {
+        broken.push(format!("a module of f64's abs, floor, ceil and sqrt is said to trust {named:?}"));
+    }
+    // Through the real gate, a module that reads its text as an f64 and calls the four is admitted, and its verdict names
+    // each of the five after the kernel's trusted base.
+    let scorer = "use core::str::FromStr;\npub fn call(input: Input) -> Option<Answer> {\n    match f64::from_str(input.says.as_str()) {\n        Ok(read) => Some((read.floor() + read.ceil() + read.abs().sqrt()) as i64),\n        Err(_) => None,\n    }\n}\n";
+    let mut builder = found.builder("floats-gate");
+    let mut reviewer = PassesAll;
+    let steps = ModuleSteps {
+        tools: &mut builder,
+        reviewer: Some(&mut reviewer),
+        stored: &[],
+    };
+    let verdict = verdict_with_modules(&bundle_of_files(&app_files("true", "", "", "", scorer)), Vec::new(), steps);
+    let kernels: Vec<String> = TRUSTED_BASE.iter().map(ToString::to_string).collect();
+    let named = called_in(&verdict.basis.trusted_base, "scorer");
+    // In opaque_std's order: core's, then the standard library's.
+    let expected = ["f64::abs", "<f64 as FromStr>::from_str", "f64::floor", "f64::ceil", "f64::sqrt"];
+    if !verdict.is_admitting()
+        || verdict.basis.trusted_base.get(..kernels.len()) != Some(kernels.as_slice())
+        || named != expected
+        || verdict.basis.trusted_base.len() != kernels.len() + expected.len()
+    {
+        broken.push(format!(
+            "a module of f64's from_str, abs, floor, ceil and sqrt should be admitted, its verdict naming those five after the kernel's trusted base, and it was {:?} naming {named:?} in {:?}",
+            verdict.refused_at, verdict.basis.trusted_base
+        ));
+    }
+    Ok(())
+}
+
+/// What these trusted-base lines say a module calls, by its name.
+fn called_in(lines: &[String], module: &str) -> Vec<String> {
+    let prefix = format!("module {module} calls ");
+    let called = lines.iter().filter_map(|line| line.strip_prefix(&prefix));
+    called.filter_map(|rest| rest.split_once(',').map(|(called, _)| called.to_string())).collect()
+}
+
+/// For each float, a module that calls every function of the standard library's a source may of it, and adds what each
+/// gives into its answer, so none is built away: Verus reads every stand-in admission gives, rustc builds each from the
+/// toolchain's own code with nothing imported for it, and the module runs on the real engine.
+fn every_float_function_builds(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
+    let host = ModuleHost::new().map_err(|why| format!("{why:?}"))?;
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    let app = load(&app_files("true", "", "", "", "pub fn call(input: Input) -> Option<Answer> { None }\n"), &ceilings)
+        .map_err(|why| format!("the fixture app did not load: {why:?}"))?
+        .ir;
+    for float in ["f64", "f32"] {
+        let module_name = format!("every_{float}");
+        let mut source = format!(
+            "pub fn call(input: Input) -> Option<Answer> {{\n    let x = input as {float} / 1000.0{float};\n    let y = 0.5{float};\n    let mut total = 0.0{float};\n"
+        );
+        let mut called = Vec::new();
+        for one in every_one().iter().filter(|one| one.home == Home::Std) {
+            let Some(function) = one.path.strip_prefix(&format!("{float}::")) else {
+                continue;
+            };
+            let call = match function {
+                "powi" => "x.powi(2)".to_string(),
+                "mul_add" => "x.mul_add(y, y)".to_string(),
+                "sin_cos" => "x.sin_cos().0".to_string(),
+                "powf" | "log" | "hypot" | "atan2" | "div_euclid" | "rem_euclid" => format!("x.{function}(y)"),
+                _ => format!("x.{function}()"),
+            };
+            source.push_str(&format!("    total = total + {call};\n"));
+            called.push(one.path.clone());
+        }
+        source.push_str(&format!("    Some((total * 1000.0{float}) as i64)\n}}\n"));
+        let contract = pure_contract(&module_name, &source, Type::Int, Type::Int);
+        if let Err(why) = found.builder(&module_name).prove_and_build(&contract, &source) {
+            broken.push(format!("a module that calls each of the standard library's {float} functions was refused: {why}"));
+            continue;
+        }
+        let mut named = called_in(&trusted_lines(&contract, &source), &module_name);
+        named.sort();
+        called.sort();
+        if named != called {
+            broken.push(format!("a module that calls {called:?} is said to trust {named:?}"));
+        }
+        let bytes = built_bytes(&module_name, found, &contract)?;
+        let read = compiler.read(&ModuleForm::Pure, &bytes);
+        if read != Read::Taken {
+            broken.push(format!("a module of every {float} function of the standard library's reads as {read:?}"));
+        }
+        let compiled = compiler.compile(&bytes);
+        let module = host
+            .load(&app, &contract, &compiled.named, &compiled.bytes)
+            .map_err(|why| format!("a module of every {float} function did not load: {why:?}"))?;
+        let given: BTreeMap<Name, Given<'_>> = [(name(&module_name), Given::Built(int(375)))].into();
+        let inputs = DeclaredInputs::gather(&contract, &given).map_err(|why| format!("{why:?}"))?;
+        let first = module.call(&inputs).ended;
+        if !matches!(first, Ok(Some(Value::Int(_)))) {
+            broken.push(format!("a module of every {float} function answered {first:?}"));
+        }
+        if module.call(&inputs).ended != first {
+            broken.push(format!("a module of every {float} function answered one input two ways"));
+        }
+    }
+    Ok(())
+}
+
+/// What reads the host, one source each: the wall clock, the monotonic clock, a file and a map, which the standard library
+/// keys from where it allocates.
+const WALL_CLOCK: &str = "pub fn call(input: Input) -> Option<Answer> {\n    let at = std::time::SystemTime::now();\n    let _ = at.duration_since(std::time::UNIX_EPOCH);\n    Some(input)\n}\n";
+const MONOTONIC_CLOCK: &str = "pub fn call(input: Input) -> Option<Answer> {\n    let at = std::time::Instant::now();\n    let _ = at.elapsed();\n    Some(input)\n}\n";
+const A_FILE: &str = "pub fn call(input: Input) -> Option<Answer> {\n    match std::fs::read(\"x\") {\n        Ok(_) => Some(1),\n        Err(_) => Some(0),\n    }\n}\n";
+const A_MAP: &str = "pub fn call(input: Input) -> Option<Answer> {\n    let mut seen = std::collections::HashMap::new();\n    for key in 0..16i64 {\n        seen.insert(key, input);\n    }\n    let mut order = 0i64;\n    for (key, _) in seen.iter() {\n        order = order.wrapping_mul(16).wrapping_add(*key);\n    }\n    Some(order)\n}\n";
+
+/// A module built past Verus, by a driver that says it proved all, as a module whose source Verus refuses never is.
+fn built_past_verus(found: &Found, compiler: &Compiler, called: &str, source: &str) -> Result<(ModuleContract, Vec<u8>, Read), String> {
+    let contract = pure_contract(called, source, Type::Int, Type::Int);
+    let mut builder = found.builder("past-verus");
+    builder.tools.rust_verify = format!("{}/says-proved/rust_verify", found.built);
+    builder.prove_and_build(&contract, source).map_err(|why| format!("{called} built past Verus: {why}"))?;
+    let bytes = fs::read(built_module_path(&builder.store, &contract)).map_err(|why| format!("{called}: {why}"))?;
+    let read = compiler.read(&ModuleForm::Pure, &bytes);
+    Ok((contract, bytes, read))
+}
+
+/// What keeps a module from the host is that nothing outside it is given (Sesh, decision 191 (o)). A source that reads the
+/// clock is refused by Verus, as no stand-in gives one. Built past Verus, a module still reaches nothing: each reads as
+/// taking its one import alone, and on the real engine reading either clock stops the call where it is read, a file
+/// answers that it is unsupported, and a map's order is one on every call and every load.
+fn the_host_gives_nothing(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
+    for (what, source) in [("the wall clock", WALL_CLOCK), ("the monotonic clock", MONOTONIC_CLOCK)] {
+        let contract = pure_contract("clock", source, Type::Int, Type::Int);
+        if found.builder("refused-clock").prove_and_build(&contract, source).is_ok() {
+            broken.push(format!("a module that reads {what} was proved and built"));
+        }
+    }
+    let host = ModuleHost::new().map_err(|why| format!("{why:?}"))?;
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    let app = load(&app_files("true", "", "", "", "pub fn call(input: Input) -> Option<Answer> { None }\n"), &ceilings)
+        .map_err(|why| format!("the fixture app did not load: {why:?}"))?
+        .ir;
+    let ask = |called: &str, contract: &ModuleContract, bytes: &[u8]| -> Result<[Result<Option<Value>, FailedCall>; 3], String> {
+        let compiled = compiler.compile(bytes);
+        let first = host
+            .load(&app, contract, &compiled.named, &compiled.bytes)
+            .map_err(|why| format!("{called} did not load: {why:?}"))?;
+        let again = host
+            .load(&app, contract, &compiled.named, &compiled.bytes)
+            .map_err(|why| format!("{called} did not load again: {why:?}"))?;
+        let given: BTreeMap<Name, Given<'_>> = [(name(called), Given::Built(int(7)))].into();
+        let inputs = DeclaredInputs::gather(contract, &given).map_err(|why| format!("{why:?}"))?;
+        Ok([first.call(&inputs).ended, first.call(&inputs).ended, again.call(&inputs).ended])
+    };
+    let cases = [
+        ("wall_clock", "the wall clock", WALL_CLOCK, None),
+        ("monotonic_clock", "the monotonic clock", MONOTONIC_CLOCK, None),
+        ("a_file", "a file", A_FILE, Some(int(0))),
+        ("a_map", "a map's order", A_MAP, Some(int(0))),
+    ];
+    for (called, what, source, answer) in cases {
+        let (contract, bytes, read) = built_past_verus(found, compiler, called, source)?;
+        if read != Read::Taken {
+            broken.push(format!("a module that reads {what}, built past Verus, reads as {read:?}: it takes from the host"));
+            continue;
+        }
+        let ended = ask(called, &contract, &bytes)?;
+        match answer {
+            None if ended.iter().any(|one| *one != Err(FailedCall::Trapped)) => {
+                broken.push(format!("a module that reads {what} should stop where it reads it, and it ended {ended:?}"));
+            }
+            Some(_) if called == "a_map" => {
+                let one = &ended[0];
+                if !matches!(one, Ok(Some(Value::Int(_)))) || ended.iter().any(|other| other != one) {
+                    broken.push(format!("a map's order should be one answer on every call and every load, and it was {ended:?}"));
+                }
+            }
+            Some(expected) if ended.iter().any(|one| *one != Ok(Some(expected.clone()))) => {
+                broken.push(format!("a module that reads {what} should hear it is unsupported, and it ended {ended:?}"));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// What can't be taken from elsewhere: a binary in a bundle, a crate past the allowlist, or a build of what did not prove.
 fn nothing_else_builds(found: &Found, broken: &mut Vec<String>) {
     let mut builder = found.builder("refused");
     for (what, source) in [
         ("a crate outside the vendored allowlist", "use serde_json::Value;\npub fn call(input: Input) -> (answer: Option<Answer>) { None }\n"),
-        ("the standard library's reach", "pub fn call(input: Input) -> (answer: Option<Answer>) { let _ = std::fs::read(\"x\"); None }\n"),
+        ("the standard library's I/O, which no stand-in gives", "pub fn call(input: Input) -> (answer: Option<Answer>) { let _ = std::fs::read(\"x\"); None }\n"),
         ("a crate brought in by name", "extern crate serde_json;\npub fn call(input: Input) -> (answer: Option<Answer>) { None }\n"),
     ] {
         let contract = pure_contract("reaches", source, Type::Int, Type::Int);
@@ -279,6 +526,9 @@ fn none_in_the_tree(broken: &mut Vec<String>) -> Result<(), String> {
 
 fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
     runs_as_it_says(found, compiler, broken)?;
+    floats_are_their_own(found, compiler, broken)?;
+    every_float_function_builds(found, compiler, broken)?;
+    the_host_gives_nothing(found, compiler, broken)?;
     nothing_else_builds(found, broken);
     built_ins_are_their_source(found, broken)?;
     none_in_the_tree(broken)

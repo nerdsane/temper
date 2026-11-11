@@ -155,6 +155,9 @@ pub struct Judged {
     pub review: ModuleReviews,
     /// What a node may run of each module, `<name> <hash of what admission compiled>`, once every module passed.
     pub modules: Vec<String>,
+    /// What those modules trust and do not prove, a line for each function of f64's and f32's each one calls as opaque,
+    /// once every module passed: what the verdict's trusted base names beside the kernel's (Sesh, decision 175).
+    pub trusted: Vec<String>,
 }
 
 impl Judged {
@@ -172,6 +175,7 @@ impl Judged {
             admitted: None,
             review: ModuleReviews::default(),
             modules: Vec::new(),
+            trusted: Vec::new(),
         }
     }
 
@@ -187,6 +191,7 @@ impl Judged {
             admitted: None,
             review: ModuleReviews::default(),
             modules: Vec::new(),
+            trusted: Vec::new(),
         }
     }
 
@@ -203,6 +208,7 @@ impl Judged {
             admitted: None,
             review: ModuleReviews::default(),
             modules: Vec::new(),
+            trusted: Vec::new(),
         }
     }
 }
@@ -349,6 +355,7 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
     } = steps;
     let mut asks = Vec::new();
     let mut compiled = Vec::new();
+    let mut trusted = Vec::new();
     for contract in &app.module_contracts {
         let name = contract.name.as_str();
         let Some(source) = source_named(contract, sources) else {
@@ -364,7 +371,10 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
             return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why.to_string())));
         }
         match tools.compile_for_a_node(contract) {
-            Ok(hash) => compiled.push(format!("{name} {hash}")),
+            Ok(hash) => {
+                compiled.push(format!("{name} {hash}"));
+                trusted.extend(tools.trusted_calls(contract, source));
+            }
             Err(why) => {
                 return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why.to_string())));
             }
@@ -437,8 +447,12 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
         Some(_) => [REVIEW, VACUITY].map(ToString::to_string).to_vec(),
         None => [VACUITY].map(ToString::to_string).to_vec(),
     };
-    // A node runs only what passed every step, so a refused bundle names nothing to run.
-    let modules = if refused_at.is_none() { compiled } else { Vec::new() };
+    // A node runs only what passed every step, so a refused bundle names nothing to run, and nothing it would trust.
+    let (modules, trusted) = if refused_at.is_none() {
+        (compiled, trusted)
+    } else {
+        (Vec::new(), Vec::new())
+    };
     Judged {
         refused_at,
         rules: Vec::new(),
@@ -447,6 +461,7 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
         admitted: None,
         review,
         modules,
+        trusted,
     }
 }
 
@@ -529,6 +544,9 @@ pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord
 /// clock, variable or machine.
 pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<PinnedTool>) -> VerdictRecord {
     let list = |lines: &[&str]| lines.iter().map(ToString::to_string).collect();
+    // The kernel's trusted base, and what this bundle's modules call of f64's and f32's, as opaque.
+    let mut trusted_base: Vec<String> = list(&TRUSTED_BASE);
+    trusted_base.extend(judged.trusted);
     let mut record = VerdictRecord {
         key: VerdictKey {
             bundle: bundle_hash(bundle),
@@ -539,7 +557,7 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         log_positions: Vec::new(),
         basis: Basis {
             pinned_tools,
-            trusted_base: list(&TRUSTED_BASE),
+            trusted_base,
             not_yet_proven: list(&NOT_YET_PROVEN),
             kernel_facts: Vec::new(),
             bounds: judged.bounds,
@@ -660,6 +678,12 @@ pub trait ModuleTools {
     /// the hash a verdict names it under, in hex (S-MODULE-03, C-15).
     fn compile_for_a_node(&mut self, _: &ModuleContract) -> Result<String, ModuleStepFailed> {
         Err(ModuleStepFailed::NoCompiler)
+    }
+    /// What a verdict names as trusted for this module, its source proved and built: a line for each function of f64's
+    /// and f32's the source calls as opaque, with why it is trusted (Sesh, decision 175). None, for tools that give a
+    /// module nothing of either.
+    fn trusted_calls(&self, _: &ModuleContract, _: &str) -> Vec<String> {
+        Vec::new()
     }
 }
 
