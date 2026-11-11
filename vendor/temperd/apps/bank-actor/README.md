@@ -18,6 +18,16 @@ The last line is the result: `VERDICT: PASS` or `VERDICT: FAIL`. The exit code a
 | `--sabotage no-timer` | A check timer does nothing. | Timers, and the money a held credit never delivers. |
 | `--sabotage wipe-bucket` | The script deletes everything in the bucket but the leases, before the restart. | The restart and everything after it. |
 
+On Postgres, `wipe-bucket` empties the whole `objects` table, leases included, where on S3 it keeps the leases.
+
+### On Postgres
+
+```sh
+python3 apps/bank-actor/run_e2e.py --store postgres [--postgres-url URL] [--postgres-commit local|on|off] [--seed N]
+```
+
+The nodes run with `--store postgres`, and every check is the same. The URL is `--postgres-url`, else `TEMPERD_POSTGRES_URL`, else the script starts a `pg-h-e2e-bank-actor-PID` container of Postgres 16 on 127.0.0.1 and removes it. It reads the `objects` table with `psql`, which must be on the PATH. `run_machines.py` runs on S3 only.
+
 `--call-timeout-ms N` sets how long a call waits (500 by default). `0` leaves a call to the node's budget of 20 s, which blocks a client worker the way `apps/bank`'s do.
 
 ## Run it across machines

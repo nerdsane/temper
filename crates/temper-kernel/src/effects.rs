@@ -940,7 +940,8 @@ impl EffectsSoFar {
             | Planned::CancelTimer { .. }
             | Planned::ModuleCall { .. }
             | Planned::Grant { .. }
-            | Planned::GiveUp { .. } => None,
+            | Planned::GiveUp { .. }
+            | Planned::Make { .. } => None,
         });
         for (asked, (request, paths)) in asked.iter().zip(calls) {
             self.waiting.push(WaitingEffect {

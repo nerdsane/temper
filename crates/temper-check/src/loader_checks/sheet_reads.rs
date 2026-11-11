@@ -227,7 +227,10 @@ pub fn personal_flows(app: &App) -> Vec<PersonalFlow<'_>> {
                 | FollowOn::ToOtherApp(_)
                 | FollowOn::ArmTimer { .. }
                 | FollowOn::CancelTimer { .. }
-                | FollowOn::Grant(_) => {}
+                | FollowOn::Grant(_)
+                | FollowOn::Make { .. }
+                | FollowOn::WhenLeft { .. }
+                | FollowOn::WhenHolds { .. } => {}
             }
         }
     }

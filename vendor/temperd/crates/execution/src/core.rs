@@ -1626,13 +1626,8 @@ impl Execution {
                 self.finish_part(now_ms, work, Part::Disk);
                 self.build(now_ms, &activation);
             }
-            // A library run holds no instance, so nothing needs rebuilding. A retry that could not
-            // commit leaves its timer overdue, and the next run of it waits for the next look at the
-            // timers: what stopped the commit, a full disk say, takes time to clear.
-            RunKind::Library(run) => {
-                if matches!(run, LibraryRun::Retry(_)) {
-                    s.timer_due = false;
-                }
+            // A library run holds no instance, so nothing needs rebuilding.
+            RunKind::Library(_) => {
                 self.finish_part(now_ms, work, Part::Disk);
                 self.try_start(now_ms, &actor);
             }

@@ -1,7 +1,7 @@
 //! One node as a program runs it, on plain settings: what that program would otherwise have to
 //! say in threads, channels and a clock, kept here where those belong.
 //!
-//! [`Node::start`] makes a real [`Runtime`] on a real bucket and real disk and takes its events, and
+//! [`Node::start`] makes a real [`Runtime`] on a real store and real disk and takes its events, and
 //! [`Node::ask`] sends one message and waits for how it ended. A refused message never reached a
 //! handler, so it goes again until its time is up. Nothing else is sent twice, since a handler may
 //! have run.
@@ -19,7 +19,7 @@ use temperd_execution::Config;
 use temperd_execution::actor::Actor;
 use temperd_messaging::SendError;
 use temperd_messaging::retry::send_with_budget;
-use temperd_ownership::store::{Operation, Response};
+use temperd_ownership::store::{ObjectStore, Operation, Response};
 use temperd_ownership::{Now, Owner, Process, actor_prefix, is_shortened, named_in, owner_key};
 use temperd_s3::{Bucket, PlainSettings};
 use temperd_storage::names::{Listed, Listing};
@@ -44,6 +44,7 @@ pub struct NodeSettings {
     pub node: u64,
     /// The directory that holds each actor's files.
     pub root: String,
+    /// The S3 bucket that is this node's store, the one [`ObjectStore`] a node here starts on.
     pub bucket_endpoint: String,
     pub bucket_name: String,
     pub bucket_keys: PlainSettings,
@@ -86,7 +87,7 @@ pub struct OpenWork {
     pub no_caller: bool,
 }
 
-/// How an actor stands in the bucket, as far as an older life of its holder goes.
+/// How an actor stands in the store, as far as an older life of its holder goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
     /// No owner record names a holder, so it was handed off clean.
@@ -95,7 +96,7 @@ pub enum Standing {
     Stored,
     /// This life holds it, and its first snapshot is on its way.
     Claimed,
-    /// A holder other than this life is named, or the bucket did not say.
+    /// A holder other than this life is named, or the store did not say.
     Older,
 }
 
@@ -193,10 +194,11 @@ struct Running<A: Actor> {
     next: AtomicU64,
     /// What its actors' code starts with, which a door reads as well.
     given: Arc<A::Given>,
-    bucket: Bucket,
+    /// The store the runtime holds, which a door's listing asks.
+    store: Arc<dyn ObjectStore>,
     /// The node's own pool, where a door's listing runs while the thread that asks waits. A runtime of
     /// its own here, on the same client, left a connection it opened with nobody to drive it once the
-    /// listing was over, and the node's next bucket call that took it never heard back.
+    /// listing was over, and the node's next store call that took it never heard back.
     listing: Handle,
     /// The actors this node has seen a file of. A file stays, so these need no listing.
     with_files: Mutex<BTreeSet<String>>,
@@ -270,7 +272,7 @@ fn say_open_files() {
 }
 
 impl<A: Actor> Node<A> {
-    /// A node on a real bucket and real disk, whose actors' code starts with `given`. Each start is
+    /// A node on a real S3 bucket as its store and real disk, whose actors' code starts with `given`. Each start is
     /// a new boot of its node, by the clock.
     pub fn start(settings: NodeSettings, given: A::Given) -> io::Result<Self> {
         say_open_files();
@@ -290,11 +292,11 @@ impl<A: Actor> Node<A> {
             record: false,
             shared: Arc::new(()),
         };
-        let bucket = Bucket::new(
+        let store: Arc<dyn ObjectStore> = Arc::new(Bucket::new(
             settings.bucket_keys,
             settings.bucket_name,
             Some(&settings.bucket_endpoint),
-        );
+        ));
         let given = Arc::new(given);
         let messaging = MessagingOptions::new(
             listener,
@@ -306,7 +308,7 @@ impl<A: Actor> Node<A> {
         );
         let mut runtime = Runtime::start_with_given_and_messaging(
             options,
-            bucket.clone(),
+            Arc::clone(&store),
             given.clone(),
             messaging,
         )?;
@@ -326,7 +328,7 @@ impl<A: Actor> Node<A> {
             telling,
             next: AtomicU64::new(1),
             given,
-            bucket,
+            store,
             listing,
             with_files: Mutex::new(BTreeSet::new()),
         })))
@@ -338,8 +340,8 @@ impl<A: Actor> Node<A> {
         &self.0.given
     }
 
-    /// Whether the bucket holds any file of this actor, read-only, for a door to ask before anything claims it, or
-    /// nothing if the listing failed, which says nothing of what is there. A page the bucket failed to answer is asked
+    /// Whether the store holds any file of this actor, read-only, for a door to ask before anything claims it, or
+    /// nothing if the listing failed, which says nothing of what is there. A page the store failed to answer is asked
     /// again after the listing's wait, on this thread, which waits for it anyway.
     #[must_use]
     pub fn has_files(&self, actor: &str) -> Option<bool> {
@@ -351,7 +353,7 @@ impl<A: Actor> Node<A> {
             let answer = self
                 .0
                 .listing
-                .block_on(self.0.bucket.execute(&listing.next_ask()));
+                .block_on(self.0.store.execute(&listing.next_ask()));
             match listing.heard(answer) {
                 Listed::GoesOn => {}
                 Listed::AskAgainAfter(ms) => Self::wait_ms(ms),
@@ -491,7 +493,7 @@ impl<A: Actor> Node<A> {
             .collect()
     }
 
-    /// The actors the bucket has an owner record for, whose names start with this. A listing that failed
+    /// The actors the store has an owner record for, whose names start with this. A listing that failed
     /// names none, and so settles nothing for whoever asked it to wait for them: see [`Self::standing`].
     #[must_use]
     pub fn stored_under(&self, start: &str) -> Vec<String> {
@@ -507,7 +509,7 @@ impl<A: Actor> Node<A> {
                 if !is_shortened(segment) {
                     return Some(segment.to_owned());
                 }
-                match self.of_bucket(Operation::get(key.clone()))? {
+                match self.of_store(Operation::get(key.clone()))? {
                     Response::Found { bytes, .. } => named_in(segment, &bytes),
                     _ => None,
                 }
@@ -515,10 +517,10 @@ impl<A: Actor> Node<A> {
             .collect()
     }
 
-    /// How this actor stands in the bucket. A read that said nothing reads as a holder still to be claimed.
+    /// How this actor stands in the store. A read that said nothing reads as a holder still to be claimed.
     #[must_use]
     pub fn standing(&self, actor: &str) -> Standing {
-        let asked = self.of_bucket(Operation::get(owner_key(actor)));
+        let asked = self.of_store(Operation::get(owner_key(actor)));
         let Some(read) = asked.map(Response::object::<Owner>) else {
             return Standing::Older;
         };
@@ -557,14 +559,14 @@ impl<A: Actor> Node<A> {
         self.views().remove(actor)
     }
 
-    fn of_bucket(&self, operation: Operation) -> Option<Response> {
-        let hears = held(&self.0.runtime).of_bucket(operation);
+    fn of_store(&self, operation: Operation) -> Option<Response> {
+        let hears = held(&self.0.runtime).of_store(operation);
         hears
             .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
             .ok()
     }
 
-    /// Every key under this, page by page, as far as the bucket answers.
+    /// Every key under this, page by page, as far as the store answers.
     fn listed(&self, prefix: &str) -> Vec<String> {
         let mut keys = Vec::new();
         let mut token = None;
@@ -573,7 +575,7 @@ impl<A: Actor> Node<A> {
                 prefix: prefix.to_owned(),
                 token: token.take(),
             };
-            let Some(Response::Listed { keys: page, next }) = self.of_bucket(asked) else {
+            let Some(Response::Listed { keys: page, next }) = self.of_store(asked) else {
                 return keys;
             };
             keys.extend(page);

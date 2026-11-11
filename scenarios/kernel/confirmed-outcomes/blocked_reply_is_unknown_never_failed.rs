@@ -11,11 +11,12 @@
 //!
 //! In the first two the later owner's snapshot carries the move and its check passes, so the move is confirmed
 //! by that, from when it was written: a read finds it at the position it was written at, and the next commit
-//! comes after it. In the last the move never happened: a read finds what the new owner committed.
-use super::truth::{Caller, Run, Script, each_path, note, number_of, read, write};
+//! comes after it. In the last the move never happened: a read finds what the new owner committed. Each run then
+//! goes on under the seed's faults, with the same order kept to what its callers heard.
+use super::truth::{Run, Script, Truth, after_a_script, each_path, note, number_of, read, write};
 use crate::Ending;
 use temper_kernel::outcome::WriteOutcome;
-use temper_sim::{Failure, IoId, Options, Step, node_of};
+use temper_sim::{Failure, IoId, Step, node_of};
 
 const ORDER: &str = "late";
 const OPENED: i128 = 1;
@@ -35,13 +36,13 @@ fn to_the_bucket_from(node: u64) -> impl Fn(&Step) -> bool {
     move |step| matches!(step, Step::Apply(IoId::Storage(request)) if request.process.node == node)
 }
 
-fn node_1_stalls(run: &mut Run<Caller>) -> Result<(), Failure> {
+fn node_1_stalls(run: &mut Run<Truth>) -> Result<(), Failure> {
     run.sim.apply(Step::Pause(1), &mut run.checks)?;
     run.pass(LEASE_PASSED_MS, &[2, 3])
 }
 
 /// Node 2 claims the actor and has stored nothing yet.
-fn node_2_claims(run: &mut Run<Caller>) -> Result<(), Failure> {
+fn node_2_claims(run: &mut Run<Truth>) -> Result<(), Failure> {
     run.send(2, ORDER, &read(ORDER))?;
     let (off_node_1, stored) = (not_on(1), to_the_bucket_from(2));
     run.sim.drive(
@@ -53,7 +54,7 @@ fn node_2_claims(run: &mut Run<Caller>) -> Result<(), Failure> {
 }
 
 /// What the late move's caller heard must be unknown.
-fn told_unknown(run: &mut Run<Caller>, late: &[u8]) -> Result<(), Failure> {
+fn told_unknown(run: &mut Run<Truth>, late: &[u8]) -> Result<(), Failure> {
     run.settle()?;
     let Some(heard) = run.heard_of(late) else {
         return run.fail("a replaced holder's caller heard nothing");
@@ -67,7 +68,7 @@ fn told_unknown(run: &mut Run<Caller>, late: &[u8]) -> Result<(), Failure> {
 }
 
 /// A read from this node finds the late move at the position it was written at, and the next commit follows.
-fn confirmed_from_when_it_was_written(run: &mut Run<Caller>, node: u64, position: u64) -> Result<(), Failure> {
+fn confirmed_from_when_it_was_written(run: &mut Run<Truth>, node: u64, position: u64) -> Result<(), Failure> {
     let (fields, reflects) = run.found(node, ORDER, &read(ORDER))?;
     if number_of(&fields, "last") != Some(LATE) || reflects.position != Some(position) {
         return run.fail(format!(
@@ -85,7 +86,7 @@ fn confirmed_from_when_it_was_written(run: &mut Run<Caller>, node: u64, position
     Ok(())
 }
 
-fn the_next_owner_dies(run: &mut Run<Caller>) -> Result<(), Failure> {
+fn the_next_owner_dies(run: &mut Run<Truth>) -> Result<(), Failure> {
     let opened = run.committed(1, ORDER, &write("Open", ORDER, OPENED))?;
     node_1_stalls(run)?;
     node_2_claims(run)?;
@@ -99,7 +100,7 @@ fn the_next_owner_dies(run: &mut Run<Caller>) -> Result<(), Failure> {
     told_unknown(run, &late)
 }
 
-fn the_file_lands_before_the_listing(run: &mut Run<Caller>) -> Result<(), Failure> {
+fn the_file_lands_before_the_listing(run: &mut Run<Truth>) -> Result<(), Failure> {
     let opened = run.committed(1, ORDER, &write("Open", ORDER, OPENED))?;
     let from_1 = to_the_bucket_from(1);
     let late = note(ORDER, LATE, "late");
@@ -114,7 +115,7 @@ fn the_file_lands_before_the_listing(run: &mut Run<Caller>) -> Result<(), Failur
     told_unknown(run, &late)
 }
 
-fn after_the_next_owners_first_snapshot(run: &mut Run<Caller>) -> Result<(), Failure> {
+fn after_the_next_owners_first_snapshot(run: &mut Run<Truth>) -> Result<(), Failure> {
     let opened = run.committed(1, ORDER, &write("Open", ORDER, OPENED))?;
     node_1_stalls(run)?;
     let answered = note(ORDER, ANSWERED, "answered");
@@ -141,11 +142,7 @@ fn after_the_next_owners_first_snapshot(run: &mut Run<Caller>) -> Result<(), Fai
 }
 
 pub fn run(seed: u64) -> Ending {
-    let options = Options {
-        faults: vec![],
-        ..Options::default()
-    };
-    let paths: [(&str, Script<Caller>); 3] = [
+    let paths: [(&str, Script<Truth>); 3] = [
         ("the next owner dies", the_next_owner_dies),
         ("the file lands before the listing", the_file_lands_before_the_listing),
         (
@@ -153,5 +150,5 @@ pub fn run(seed: u64) -> Ending {
             after_the_next_owners_first_snapshot,
         ),
     ];
-    each_path(seed, &options, &paths)
+    each_path(seed, &after_a_script(), &paths)
 }

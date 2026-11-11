@@ -863,6 +863,7 @@ pub type Rows = Result<Option<Vec<Row>>, String>;
 trait Peek {
     fn booted(&self, node: u64) -> bool;
     fn up(&self, node: u64) -> bool;
+    fn paused(&self, node: u64) -> bool;
     fn can_serve(&self, node: u64) -> bool;
     fn engine(&self, node: u64) -> Option<&Engine>;
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows;
@@ -893,6 +894,9 @@ impl<A: SimActor> Peek for Cluster<A> {
     }
     fn can_serve(&self, node: u64) -> bool {
         Self::can_serve(self, node)
+    }
+    fn paused(&self, node: u64) -> bool {
+        Self::paused(self, node)
     }
     fn engine(&self, node: u64) -> Option<&Engine> {
         Self::engine(self, node)
@@ -949,6 +953,16 @@ impl NodeView<'_> {
     #[must_use]
     pub const fn id(&self) -> u64 {
         self.id
+    }
+    /// This node takes new work, as a caller can tell from its answers: it is not shutting down.
+    #[must_use]
+    pub fn admitting(&self) -> bool {
+        self.cluster.engine(self.id).is_some_and(|e| e.execution().admitting())
+    }
+    /// This node's process is stalled, as a caller can tell from its silence: what it is sent waits until it runs again.
+    #[must_use]
+    pub fn stalled(&self) -> bool {
+        self.cluster.paused(self.id)
     }
     /// The actors this node has a place for.
     #[must_use]
@@ -1319,9 +1333,9 @@ impl<A: SimActor> NodeFacts for OnThisNode<'_, A> {
 /// How long a real node's `Node::ask` has the core go on with an ask, its goes again included: `temperd_runtime::node`'s
 /// `ASK_WITHIN_MS`, which that module keeps to itself. temperd is not v2's to change (decision 169), so a run holds its
 /// nodes' asks to these numbers as that module states them, and DST-FINDINGS 151 says where they come from.
-const ASK_WITHIN_MS: u64 = 60_000;
+pub const ASK_WITHIN_MS: u64 = 60_000;
 /// How long past that an ask's caller waits to hear so: that module's `HEAR_ITS_END_MS`.
-const ASK_HEAR_ITS_END_MS: u64 = 5_000;
+pub const ASK_HEAR_ITS_END_MS: u64 = 5_000;
 /// How long an ask a node makes, its own or a request's at its door, waits for its end before its asker hears that a
 /// handler may have run, as a real node's `Node::ask` waits on its channel, and every node of a run (S-WORK-07).
 pub const ASK_HEARD_WITHIN_MS: u64 = ASK_WITHIN_MS.saturating_add(ASK_HEAR_ITS_END_MS);

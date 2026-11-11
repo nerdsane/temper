@@ -25,6 +25,7 @@ use temperd_execution::Config;
 use temperd_messaging::SendError;
 use temperd_messaging::retry::send_with_budget;
 use temperd_ownership::Process;
+use temperd_runtime::store_choice::{StoreChoice, open_store};
 use temperd_runtime::{Event, MessagingOptions, Options, Runtime, TLS_NAME, Threads, Tls};
 use temperd_s3::Bucket;
 
@@ -163,6 +164,11 @@ fn answer(reply_to: &Mutex<TcpStream>, tag: &str, kind: &str, text: &str) {
 }
 
 fn node(flags: &Flags) -> Result {
+    let choice = StoreChoice::from_flags(
+        flags.named.get("store").map(String::as_str),
+        flags.named.get("postgres-url").map(String::as_str),
+        flags.named.get("postgres-commit").map(String::as_str),
+    )?;
     let id = flags.number("node")?;
     let sabotage = Sabotage::parse(&flags.text("sabotage").unwrap_or_else(|_| "none".to_owned()))?;
     configure(Settings { node: id, sabotage });
@@ -209,22 +215,25 @@ fn node(flags: &Flags) -> Result {
         shared: Arc::new(()),
     };
 
-    let env = |name: &str| std::env::var(name).map_err(|_| format!("{name} is not set"));
-    let s3 = S3Config::new()
-        .region(Region::new(env("AWS_REGION")?))
-        .credentials_provider(Credentials::new(
-            env("AWS_ACCESS_KEY_ID")?,
-            env("AWS_SECRET_ACCESS_KEY")?,
-            None,
-            None,
-            "environment",
-        ));
-    let endpoint = flags.named.get("s3-endpoint").map(String::as_str);
-    let bucket = Bucket::new(s3, flags.text("bucket")?, endpoint);
+    let store = open_store(&choice, || {
+        let env = |name: &str| std::env::var(name).map_err(|_| format!("{name} is not set"));
+        let s3 = S3Config::new()
+            .region(Region::new(env("AWS_REGION")?))
+            .credentials_provider(Credentials::new(
+                env("AWS_ACCESS_KEY_ID")?,
+                env("AWS_SECRET_ACCESS_KEY")?,
+                None,
+                None,
+                "environment",
+            ));
+        let endpoint = flags.named.get("s3-endpoint").map(String::as_str);
+        let bucket = Bucket::new(s3, flags.text("bucket")?, endpoint);
+        Ok(Arc::new(bucket))
+    })?;
 
     let mut runtime = Runtime::<Account>::start_with_messaging(
         options,
-        bucket,
+        store,
         MessagingOptions::new(listener, tls),
     )
     .map_err(|e| e.to_string())?;
