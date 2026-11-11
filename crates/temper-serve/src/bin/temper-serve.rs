@@ -704,7 +704,7 @@ impl ShellsNode for Shell {
 }
 
 /// How an ask of an actor ended, as a node's shell hears it.
-const fn asked_ended(asked: Asked) -> AskEnded {
+fn asked_ended(asked: Asked) -> AskEnded {
     match asked {
         Asked::Replied(reply) => AskEnded::Replied(reply),
         Asked::HandlerFailed => AskEnded::HandlerFailed,
