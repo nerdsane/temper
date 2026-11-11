@@ -303,7 +303,11 @@ fn verdict_to_serve(app: &NamedApp) -> Result<Option<VerdictRecord>, WillNotServ
 /// What this verdict names of each of an app's modules: its hash, and what is held under that name beside the verdicts, as
 /// hex, since this program reads text. A file that is not there is no artefact, and what names it is what refuses.
 fn artefacts_named(app: &NamedApp, verdict: &VerdictRecord) -> Result<Vec<NamedArtefact>, WillNotServe> {
-    let read_file = |file: &str| read_text(&file_under(&app.verdicts, &[file])).ok().map(String::into_bytes);
+    let read_file = |file: &str| {
+        read_text(&file_under(&app.verdicts, &[file]))
+            .ok()
+            .map(String::into_bytes)
+    };
     let named = modules::artefacts_named(&verdict.modules, read_file)
         .map_err(|_| WillNotServe::Malformed("a verdict's module line says no module"))?;
     Ok(named.into_iter().map(as_loaded).collect())
@@ -986,7 +990,9 @@ mod outside {
     use temper_egress::client::Client;
     use temper_egress::door::{EgressDoor, Outcome};
     use temper_egress::effects::{DoorCall, DoorCalling};
+    use temper_host::BundleStore;
     use temper_host::Hosted;
+    use temper_host::modules::{FoundApp, FoundBundles, ModulesStore};
     use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting, asks_outside};
     use temper_ir::hash::sha256;
     use temper_ir::kinds::door::Door;
@@ -994,8 +1000,6 @@ mod outside {
     use temper_ir::values::{Name, Value};
     use temper_kernel::module_call::{ModuleEnded, RunStopped};
     use temper_kernel::platform::PlatformMachine;
-    use temper_host::BundleStore;
-    use temper_host::modules::{FoundApp, FoundBundles, ModulesStore};
     use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, ScopedMap, mint_running};
     use temper_kernel::seal::KeyBytes;
     use temper_wasm::{AppModules, DeadlineClock, ModuleDoor, ModuleHost, run_in_its_app};
@@ -1112,7 +1116,12 @@ mod outside {
                         held: Arc::new(held),
                         host: Arc::clone(&self.modules.host),
                     };
-                    Some(Self::of(self.node.clone(), &found.ir.doors, modules, (self.drawn(), self.trusted.clone())))
+                    Some(Self::of(
+                        self.node.clone(),
+                        &found.ir.doors,
+                        modules,
+                        (self.drawn(), self.trusted.clone()),
+                    ))
                 }
                 Err(refused) => {
                     say(&format!(
@@ -1167,7 +1176,11 @@ mod outside {
     /// declares no destination and no module can ask nothing, so its commits cost nothing here.
     pub fn start(
         node: &ThisNode,
-        (apps, finding, host): (Vec<AppHeld>, Option<(FoundBundles, (BundleStore, ModulesStore))>, Arc<ModuleHost>),
+        (apps, finding, host): (
+            Vec<AppHeld>,
+            Option<(FoundBundles, (BundleStore, ModulesStore))>,
+            Arc<ModuleHost>,
+        ),
         clock: DeadlineClock,
         (seed, trusted): (KeyBytes, &Authorities),
         mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,

@@ -4267,7 +4267,12 @@ impl<M: MakesMachine> Sim<M> {
             }
             for (node, actor, epoch) in std::mem::take(&mut self.confirmed_heard) {
                 if self.cluster.booted(node) {
-                    let finding = match (self.found.get(&node), &self.options.store, &self.modules_store, &self.found_host) {
+                    let finding = match (
+                        self.found.get(&node),
+                        &self.options.store,
+                        &self.modules_store,
+                        &self.found_host,
+                    ) {
                         (Some(found), Some(store), Some(modules), Some(host)) => Some((found, (store, modules), host)),
                         _ => None,
                     };

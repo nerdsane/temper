@@ -202,7 +202,11 @@ pub(crate) struct Reach<'a> {
     pub(crate) modules: &'a Arc<HeldModules>,
     /// What this node's life finds in the run's store as it runs, that store, and the engine an app found there has its
     /// modules loaded by: the node's program finds such an app's work by these (`temper_host::node_task::OutsideWork`).
-    pub(crate) finding: Option<(&'a FoundBundles, (&'a BundleStore, &'a ModulesStore), &'a Arc<ModuleHost>)>,
+    pub(crate) finding: Option<(
+        &'a FoundBundles,
+        (&'a BundleStore, &'a ModulesStore),
+        &'a Arc<ModuleHost>,
+    )>,
 }
 
 /// Every node's outside work in a run.
