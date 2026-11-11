@@ -115,10 +115,22 @@ impl<'a> Observed<'a> {
         self.world.nodes().iter().map(temper_sim::NodeView::id).collect()
     }
 
-    /// Each actor a client has asked of.
+    /// Each actor a client has asked of, by its runtime name: its tenant's and app's scope, then the name its app's door
+    /// gives it (`t<tenant>-a<app>-<Set>-<id>`), as `temper_kernel::scope::mint_running` reads it.
     #[must_use]
     pub const fn actors(&self) -> &[String] {
         self.actors
+    }
+
+    /// Each actor this node has a place for now, by its runtime name: a message's receiver among them, which no client
+    /// may have asked of.
+    #[must_use]
+    pub fn held(&self, node: u64) -> Vec<String> {
+        let nodes = self.world.nodes();
+        nodes
+            .iter()
+            .find(|view| view.id() == node)
+            .map_or_else(Vec::new, temper_sim::NodeView::actors)
     }
 
     /// Each ask the one client has finished, and how its last try ended.

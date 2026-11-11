@@ -11,7 +11,8 @@ use temper_ir::kinds::App;
 use temper_kernel::served::ServedMachine;
 use temper_sim::{Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
 
-use super::apps;
+use super::apps::{self, Place};
+use temper_ir::kinds::principal::CallerKind;
 use super::invariant::{self, Heard, Invariant, Observed};
 use crate::Ending;
 use crate::client::{self, Ask, Asked, Asks, To, Way};
@@ -22,6 +23,19 @@ const NODES: [u64; 3] = [3, 4, 5];
 const STEPS: [usize; 3] = [40, 80, 160];
 /// How many records of each app a storm's callers ask of, each as likely: a storm draw.
 const RECORDS: [usize; 3] = [2, 4, 8];
+/// How many tenants a seed's cluster serves, each holding one counter and one relay: a storm draw.
+const TENANTS: [u128; 2] = [2, 3];
+/// One caller in this many is of a kind the apps' policies refuse (an app or no one), and one relay in this many names
+/// a desk of another tenant's: a storm draw.
+const ONE_IN: usize = 4;
+
+/// Each tenant's apps, by their place in it.
+const COUNTER: u128 = 1;
+const RELAY: u128 = 2;
+/// The record types the storm's moves name.
+const COUNTER_SET: &str = "Counter";
+const DESK_SET: &str = "Desk";
+const RUNNER_SET: &str = "Runner";
 
 /// The kinds of step a storm draws from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +57,7 @@ pub struct Swarm {
     pub nodes: Vec<u64>,
     pub steps: usize,
     pub records: usize,
+    pub tenants: u128,
     kinds: Vec<(Kind, u32)>,
 }
 
@@ -54,6 +69,7 @@ impl Swarm {
         let count = NODES[draw.choose(NODES.len())];
         let steps = STEPS[draw.choose(STEPS.len())];
         let records = RECORDS[draw.choose(RECORDS.len())];
+        let tenants = TENANTS[draw.choose(TENANTS.len())];
         let kinds = KINDS
             .iter()
             .map(|(kind, weight)| (*kind, weight.saturating_mul(SCALES[draw.choose(SCALES.len())])))
@@ -62,6 +78,7 @@ impl Swarm {
             nodes: (1..=count).collect(),
             steps,
             records,
+            tenants,
             kinds,
         }
     }
@@ -114,17 +131,25 @@ pub struct Run {
     pub swarm: Swarm,
     draw: Schedule,
     asked: u64,
+    /// Each actor a caller has written to, with its app's place, its record's type and its id.
+    written: Vec<(String, (Place, String, String))>,
 }
 
 impl Run {
     /// The seed's cluster up, holding the storm's apps.
     pub fn start(seed: u64) -> Result<Self, Ending> {
         let swarm = Swarm::of(seed);
-        let counter = apps::counter().map_err(|why| Ending::failed(String::new(), why))?;
-        let served = (counter.hash.clone(), counter.app.clone());
+        let refused = |why: String| Ending::failed(String::new(), why);
+        let (counter, relay) = (apps::counter().map_err(refused)?, apps::relay().map_err(refused)?);
+        // Each tenant holds a counter and a relay, as each node is started with every app's bundles.
+        let mut held = vec![];
+        for tenant in 1..=swarm.tenants {
+            held.push((Place { tenant, app: COUNTER }.control(), counter.bundle.clone()));
+            held.push((Place { tenant, app: RELAY }.control(), relay.bundle.clone()));
+        }
         let options = Options {
             nodes: swarm.nodes.clone(),
-            bundle: Some(counter.bundle),
+            apps: held,
             ..Options::default()
         };
         let mut judge = Judge {
@@ -132,7 +157,7 @@ impl Run {
             heard: vec![],
             asking: None,
             actors: vec![],
-            apps: vec![served],
+            apps: vec![(counter.hash, counter.app), (relay.hash, relay.app)],
         };
         let sim = Sim::<ServedMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
@@ -142,6 +167,7 @@ impl Run {
             swarm,
             draw: Schedule::stream(seed, "suite storm steps"),
             asked: 0,
+            written: vec![],
         })
     }
 
@@ -198,7 +224,14 @@ impl Run {
     pub fn a_write(&mut self, actor: &str) -> Option<Request> {
         self.asked = self.asked.saturating_add(1);
         let key = format!("storm-{}", self.asked);
-        apps::counter_move(actor, "bump", vec![("amount".to_owned(), apps::int(1))], &key).ok()
+        let (place, set, record) = self.written.iter().find(|(name, _)| name == actor).map(|(_, at)| at.clone())?;
+        let (action, input) = if set == COUNTER_SET {
+            ("bump", vec![("amount".to_owned(), apps::int(1))])
+        } else {
+            ("open_desk", vec![])
+        };
+        let principal = apps::caller(place.tenant, CallerKind::Person);
+        apps::a_move(place, (set.as_str(), record.as_str()), (action, input), principal, &key).ok()
     }
 
     /// Each actor a caller has asked of.
@@ -233,17 +266,48 @@ impl Run {
         Ok(())
     }
 
-    /// A caller's next request: a move of one of the storm's records, under a key of its own.
+    /// A caller's next request: a move of one of the storm's records, in one tenant's app, by one of that tenant's
+    /// callers, under a key of its own.
     fn a_request(&mut self) -> Option<Request> {
         self.asked = self.asked.saturating_add(1);
-        let record = format!("counter-{}", self.draw.choose(self.swarm.records.max(1)));
         let key = format!("storm-{}", self.asked);
-        let (action, input) = match self.draw.choose(3) {
-            0 => ("start", vec![("from_count".to_owned(), apps::int(0))]),
-            1 => ("bump", vec![("amount".to_owned(), apps::int(1))]),
-            _ => ("stop", vec![]),
+        let tenant = self.one_of(self.swarm.tenants);
+        let record = format!("r{}", self.draw.choose(self.swarm.records.max(1)));
+        let kind = if self.draw.choose(ONE_IN) == 0 {
+            [CallerKind::App, CallerKind::Anonymous][self.draw.choose(2)]
+        } else {
+            CallerKind::Person
         };
-        apps::counter_move(&record, action, input, &key).ok()
+        let principal = apps::caller(tenant, kind);
+        let (app, set, action, input) = match self.draw.choose(5) {
+            0 => (COUNTER, COUNTER_SET, "start", vec![("from_count".to_owned(), apps::int(0))]),
+            1 => (COUNTER, COUNTER_SET, "bump", vec![("amount".to_owned(), apps::int(1))]),
+            2 => (COUNTER, COUNTER_SET, "stop", vec![]),
+            3 => (RELAY, DESK_SET, "open_desk", vec![]),
+            _ => {
+                // A runner's desk is one of its own app's, or now and then another tenant's, by its whole name.
+                let desk = format!("r{}", self.draw.choose(self.swarm.records.max(1)));
+                let desk = if self.draw.choose(ONE_IN) == 0 {
+                    let other = self.one_of(self.swarm.tenants);
+                    Place { tenant: other, app: RELAY }.record(DESK_SET, &desk)
+                } else {
+                    desk
+                };
+                (RELAY, RUNNER_SET, "send_run", vec![("desk".to_owned(), apps::id(DESK_SET, &desk)?)])
+            }
+        };
+        let place = Place { tenant, app };
+        let request = apps::a_move(place, (set, &record), (action, input), principal, &key).ok()?;
+        if !self.written.iter().any(|(name, _)| *name == request.actor) {
+            self.written.push((request.actor.clone(), (place, set.to_owned(), record)));
+        }
+        Some(request)
+    }
+
+    /// One of 1 to `count`, each as likely.
+    fn one_of(&mut self, count: u128) -> u128 {
+        let at = self.draw.choose(usize::try_from(count).unwrap_or(1).max(1));
+        u128::try_from(at).unwrap_or(0).saturating_add(1)
     }
 
     /// How the run ended: what broke, if anything did.
