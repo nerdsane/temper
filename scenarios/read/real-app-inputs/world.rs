@@ -24,7 +24,6 @@ use temper_ir::kinds::policy::Grantable;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, POLICY_WORK, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
-use temper_ir::verdict_record::THIS_RELEASE;
 use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveTable, Serving};
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
@@ -1037,8 +1036,8 @@ impl<N: MakesMachine> World<N> {
     /// The later version, deployed through the app's control actor as far as its commit. A route refuses a new version
     /// until the evolution check lands, so this asks the actor as the route would. Its answer needs a barrier across this
     /// run's nodes, which waits on `cluster-and-barrier`, so a script goes on from here by starting every node again, and
-    /// each start reads the pointer. The verdict is what admission's tools wrote of it, made beforehand and read as a store
-    /// holds it. Only an owner may deploy (S-POLICY-09), so it asks as the app's owner, the one its control actor's grants
+    /// each start reads the pointer. The verdict is what the gate makes of the later version's bytes, as admission writes
+    /// it. Only an owner may deploy (S-POLICY-09), so it asks as the app's owner, the one its control actor's grants
     /// name: the person who made it.
     pub fn deploys_the_later_version(&mut self, actors: &str) -> Result<(), Stop> {
         let control = format!("{actors}{CONTROL_ACTOR}");
@@ -1049,7 +1048,6 @@ impl<N: MakesMachine> World<N> {
             return Err("the app's control actor names no owner".into());
         };
         let person = Principal::verified(CallerKind::Person, owner.holder.clone(), Some(owner.holder));
-        let versions = THIS_RELEASE;
         let propose = ControlRequest::Propose {
             bundle: later_hash(),
             parent: bundle_hash(earlier_bundle().as_bytes()),
@@ -1059,12 +1057,11 @@ impl<N: MakesMachine> World<N> {
         let ControlReply::Proposed { position: proposal } = self.of_control(&control, &propose)? else {
             return Err("a proposal of the later version was not journaled".into());
         };
-        let bundle = later_hash();
-        let verdict = format!(
-            "temper-verdict\nbundle {bundle}\nkernel {}\nverifier {}\nproof-checker {}\nreviewer {}\nbudget {}\n\
-         tool z3 4.13.0 0000000000000000000000000000000000000000000000000000000000000000\ntrusted-base rustc\nnot-yet-proven the-step\nend\n",
-            versions.kernel, versions.verifier, versions.proof_checker, versions.reviewer, versions.calibration
-        );
+        // What the gate makes of the later version's own bytes, as admission records it (inventory E-W39), with no solver
+        // or module tool named, which a version with no rule or module needs none of.
+        let verdict = verdict_on(written(LATER_SPEC).as_bytes(), Vec::new())
+            .text()
+            .map_err(|why| format!("the later version's verdict has no text: {why:?}"))?;
         let end = ControlRequest::EndAdmission { proposal, verdict };
         if !matches!(
             self.of_control(&control, &end)?,
