@@ -605,7 +605,6 @@ scenarios/kernel/module-node/every_call_is_a_fresh_instance_on_any_node.rs FRESH
 scenarios/kernel/module-node/under_faults_each_call_ends_once.rs FRESH 42_011 | base
 scenarios/kernel/module-node/under_faults_each_call_ends_once.rs MOVES 32 | base
 scenarios/kernel/module-node/under_faults_each_call_ends_once.rs STEPS 4_000 | base
-scenarios/kernel/module-node/world.rs ANSWERED_WITHIN_MS 60_000 | base
 scenarios/kernel/module-node/world.rs COMES_TO_ITS_OUTCOME_WITHIN_MS 60_000 | base
 scenarios/kernel/module-node/world.rs CONTROL_POSITION 1 | base
 scenarios/kernel/module-node/world.rs ONE_PAGE 65_536 | base
@@ -616,7 +615,6 @@ scenarios/kernel/module-node/world.rs STEPS_BEFORE_A_SCRIPT 2_000 | base
 scenarios/kernel/module-node/world.rs TENANT 5 | base
 scenarios/kernel/module-node/world.rs THE_APP 21 | base
 scenarios/kernel/module-node/world.rs TICK_MS 1_000 | base
-scenarios/kernel/module-node/world.rs TRIES 4 | base
 scenarios/kernel/module-node/world.rs WORK_BEFORE_A_SCRIPT 16 | base
 scenarios/kernel/module-node/world.rs WORK_ODDS 4 | base
 scenarios/kernel/outside-effects/a_nodes_ask_ends_at_its_limit.rs AFTER_MS 30_000 | base
@@ -650,7 +648,6 @@ scenarios/kernel/outside-effects/retries_end_inside_every_window.rs SIX_HOURS_MS
 scenarios/kernel/outside-effects/retries_end_inside_every_window.rs SLACK_MS 120_000 | base
 scenarios/kernel/outside-effects/retries_end_inside_every_window.rs TEN_MINUTES_MS 600_000 | base
 scenarios/kernel/outside-effects/status_query_settles_an_unknown_before_any_resend.rs THEN_MS 600_000 | base
-scenarios/kernel/outside-effects/world.rs ANSWERED_WITHIN_MS 60_000 | base
 scenarios/kernel/outside-effects/world.rs DEADLINE_MS 120_000 | base
 scenarios/kernel/outside-effects/world.rs FINE_FOR_MS 600_000 | base
 scenarios/kernel/outside-effects/world.rs KEEPS_KEYS_MS 3_600_000 | base
@@ -662,7 +659,6 @@ scenarios/kernel/outside-effects/world.rs REACHES_WITHIN_MS 60_000 | base
 scenarios/kernel/outside-effects/world.rs SHORT_MS 30_000 | base
 scenarios/kernel/outside-effects/world.rs THIRTY_ONE_DAYS_MS 31*24*ONE_HOUR_MS | base
 scenarios/kernel/outside-effects/world.rs TICK_MS 1_000 | base
-scenarios/kernel/outside-effects/world.rs TRIES 4 | base
 scenarios/kernel/outside-effects/world.rs WORK_ODDS 4 | base
 scenarios/kernel/outside-effects/world.rs scripted.faults vec![] | base
 scenarios/kernel/quint-apps/a_quint_app_does_what_its_text_says.rs PAST_THE_WAIT_MS 40_000 | base
@@ -997,7 +993,6 @@ scenarios/read/api-and-install/a_first_move_on_anothers_app_records_the_mover.rs
 scenarios/read/api-and-install/a_first_move_on_anothers_app_records_the_mover.rs REPLACED_ONE_IN 8 | base
 scenarios/read/api-and-install/each_log_names_its_head_on_a_receipt.rs ASKED_AGAIN 3 | base
 scenarios/read/api-and-install/each_log_names_its_head_on_a_receipt.rs UNDER_FAULTS 10 | base
-scenarios/read/api-and-install/mod.rs KNOWN_FAILING sha256:16f879d8708934f6 | new: the folder's known-failing facts (crate::known, decision 183), run beside the gate and never by it
 scenarios/read/api-and-install/world.rs ATTEMPTS 4 | base
 scenarios/read/api-and-install/world.rs LEASE_PASSED_MS 25_000 | base
 scenarios/read/api-and-install/world.rs MOST_ASKS 512 | base
@@ -1079,7 +1074,6 @@ scenarios/read/real-app-inputs/a_value_is_claimed_through_the_route.rs WORK 6 | 
 scenarios/read/real-app-inputs/an_input_option_takes_what_it_holds.rs WORK 8 | base
 scenarios/read/real-app-inputs/any_id_names_one_actor.rs THE_LONGEST 1024 | base
 scenarios/read/real-app-inputs/any_id_names_one_actor.rs WORK 3 | base
-scenarios/read/real-app-inputs/mod.rs KNOWN_FAILING sha256:e92dc8cf1678de25 | new: the folder's known-failing facts (crate::known, decision 183), run beside the gate and never by it
 scenarios/read/real-app-inputs/world.rs ATTEMPTS 4 | base
 scenarios/read/real-app-inputs/world.rs LEASE_PASSED_MS 25_000 | base
 scenarios/read/real-app-inputs/world.rs MOST_OUT 4 | base

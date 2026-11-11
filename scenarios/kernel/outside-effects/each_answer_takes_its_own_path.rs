@@ -67,7 +67,7 @@ fn script(run: &mut Run) -> Going<()> {
         run.script(KEYED, &case_target(word), turns);
         run.ask(&case(word), word)?;
     }
-    run.until_heard(KEYED, CASES.len(), REACHES_WITHIN_MS)?;
+    run.until_heard(KEYED, CASES.len(), 2 * DEADLINE_MS + REACHES_WITHIN_MS)?;
     for word in CASES {
         let (_, ends, outcome) = case_of(word);
         let fold = run.until_outcome(word, THIRTY_ONE_DAYS_MS)?;

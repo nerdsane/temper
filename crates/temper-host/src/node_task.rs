@@ -16,8 +16,10 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard};
+use temper_ir::kinds::door::Door;
 use temper_ir::limits::{Count, EFFECT_JOURNAL_ASKS, Milliseconds};
 use temper_ir::values::{Name, Value};
+use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
 use temper_kernel::module_call::ModuleEnded;
 
@@ -159,6 +161,62 @@ impl<S: NodeSeam + Clone + 'static> NodeWork<S> {
                 continue;
             }
             going.steps.insert(record, self.step_of(actor, work, working.epoch));
+        }
+    }
+}
+
+/// One app's outside work on a node: every name of it starts with its prefix.
+struct AppsWork<S> {
+    prefix: String,
+    /// Its control actor, whose commits are its log's: no record's effect rides them.
+    control: String,
+    work: NodeWork<S>,
+}
+
+/// A node's outside work, app by app (S-WORK-07): what a node's program runs off its handlers, and the simulator runs on
+/// each of its nodes. Only an app that declares a destination or a module can ask anything of the outside, so only such
+/// an app has work here, each over a seam of its own, which reaches only that app's doors. Each commit this node confirms
+/// goes to the work of the app its actor is of, unless it is that app's control actor's, and every app's work then takes
+/// its turn.
+pub struct OutsideWork<S> {
+    apps: Vec<AppsWork<S>>,
+}
+
+/// Whether an app that declares these doors, and has modules or none, has outside work on a node: a destination to call
+/// or a module to run. One that has neither can ask nothing, so its commits cost nothing there.
+#[must_use]
+pub fn asks_outside(doors: &[Door], has_modules: bool) -> bool {
+    has_modules || doors.iter().any(|door| matches!(door, Door::Destination(..)))
+}
+
+impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
+    /// The work of each of these apps, by its key prefix, each over its own seam. An app [`asks_outside`] says has nothing
+    /// to ask should not be among them.
+    pub fn new(apps: impl IntoIterator<Item = (String, S)>) -> Self {
+        let apps = apps
+            .into_iter()
+            .map(|(prefix, seam)| AppsWork {
+                control: format!("{prefix}{CONTROL_ACTOR}"),
+                work: NodeWork::new(seam),
+                prefix,
+            })
+            .collect();
+        Self { apps }
+    }
+
+    /// This node holds this actor, by the name the runtime holds it under, under this epoch, and a commit of it is
+    /// confirmed. Its app's work hears it, if its app has any and it is not that app's control actor.
+    pub fn heard(&mut self, actor: &str, epoch: u64) {
+        let its_app = self.apps.iter_mut().find(|app| actor.starts_with(&app.prefix));
+        if let Some(app) = its_app.filter(|app| actor != app.control) {
+            app.work.heard(actor, epoch);
+        }
+    }
+
+    /// Every app's work moves as far as it goes.
+    pub fn turn(&mut self, cx: &mut Context<'_>) {
+        for app in &mut self.apps {
+            app.work.turn(cx);
         }
     }
 }

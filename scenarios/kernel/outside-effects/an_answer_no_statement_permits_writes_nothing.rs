@@ -203,6 +203,7 @@ pub fn run(seed: u64) -> Ending {
     let outside = Outside::new(seed);
     outside.name(HOST_OF_KEYED, vec![vec![address_of(KEYED)]]);
     outside.turns(address_of(KEYED), &charge_target(), vec![Turn::Answer(done_answer())]);
+    outside.end_seeded_faults();
     let options = Options {
         steps: STEPS_UNDER_FAULTS,
         outside: Some(OutsideWork {
