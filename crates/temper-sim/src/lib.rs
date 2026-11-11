@@ -730,6 +730,8 @@ fn names_its_actor_whole(request: &Request) -> bool {
 pub enum Event {
     /// A caller got this reply.
     Answered {
+        /// The caller's node, which answered it.
+        node: u64,
         call: u64,
         actor: String,
         body: Vec<u8>,
@@ -2418,6 +2420,7 @@ impl<M: MakesMachine> Sim<M> {
         let (call, actor, body) = (self.next_call, actor.to_owned(), body.to_vec());
         let event = match told {
             Ok(reply) => Event::Answered {
+                node: from,
                 call,
                 actor,
                 body,
@@ -3072,6 +3075,12 @@ impl<M: MakesMachine> Sim<M> {
     #[must_use]
     pub fn bucket_prefix(actor: &str) -> String {
         format!("{}/", temperd_ownership::actor_prefix(&runtime_name(actor)))
+    }
+    /// The name the runtime holds this actor under, as a step that names an actor whole takes it (`Step::Load`), for a
+    /// named schedule that loads an actor with no one asking, as a host does on a wake.
+    #[must_use]
+    pub fn runtime_actor(actor: &str) -> String {
+        runtime_name(actor)
     }
     /// The world as it stands.
     #[must_use]
@@ -4869,6 +4878,7 @@ impl<M: MakesMachine> Sim<M> {
                 let Request { actor, body } = self.calls.remove(&call)?;
                 Some(match result {
                     Ok(reply) => Event::Answered {
+                        node,
                         call,
                         actor,
                         body,
