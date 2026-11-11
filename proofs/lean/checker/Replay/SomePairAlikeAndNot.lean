@@ -34,12 +34,11 @@ def t16 : Term := (.app .eq [t10, t9])
 def t17 : Term := (.app .eq [t6, t10])
 def facts : List Term := [t6]
 def commands : List Command := [
-  .read t1,
-  .read t0,
   .read t2,
   .read t3,
   .read t4,
   .read t6,
+  .read t7,
   .read t8,
   .read t9,
   .read t10,
@@ -49,19 +48,19 @@ def commands : List Command := [
   .step .boolOrTaut2 [] [.false_, t2, .false_, .false_] none,
   .step .boolDoubleNotElim [] [t2] none,
   .step .refl [] [t3] none,
-  .step .naryCong [14, 13] [t15] none,
+  .step .naryCong [13, 12] [t15] none,
   .step .boolAndDeMorgan [] [t2, t3, .true_] none,
-  .step .trans [16, 15] [] none,
-  .step .trans [17, 12] [] none,
-  .step .cong [18] [t8] none,
-  .step .trans [19, 11] [] none,
-  .step .cong [20] [t9] none,
-  .step .trans [21, 10] [] none,
+  .step .trans [15, 14] [] none,
+  .step .trans [16, 11] [] none,
+  .step .cong [17] [t8] none,
+  .step .trans [18, 10] [] none,
+  .step .cong [19] [t9] none,
+  .step .trans [20, 9] [] none,
   .step .existsElim [] [t16] none,
-  .step .trans [23, 22] [] none,
+  .step .trans [22, 21] [] none,
   .step .quantMergePrenex [] [t17] none,
-  .step .trans [25, 24] [] none,
-  .step .eqResolve [9, 26] [] (some .false_)]
+  .step .trans [24, 23] [] none,
+  .step .eqResolve [8, 25] [] (some .false_)]
 
 /-- Both checkers accept this proof. -/
 theorem accepted : accepts signature [] facts commands = true := by
