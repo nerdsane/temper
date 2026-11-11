@@ -9,8 +9,8 @@
 //! takeovers around each repeat. Read from the log that survives, each arming fired at most once, none before it
 //! was due, each fire names the commit that armed it, and no fire's key repeats.
 use super::tickets::{
-    NODES, Tickets, WATCHED_MS, Watching, Work, is_fire, live_armings, log_when_asked, moved, scripted, settle, stopped,
-    watch,
+    NODES, Tickets, WATCHED_MS, Watching, Work, is_fire, live_armings, log_when_asked, moved, scripted, settle,
+    stopped, watch,
 };
 use crate::Ending;
 use std::collections::BTreeMap;
