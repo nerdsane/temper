@@ -195,12 +195,23 @@ impl Asking {
         }
     }
 
+    /// The apps a status asks the node's reports of, by what each of their actors' names starts with, for an ask of
+    /// [`NodeAsk::Reports`]: the node says nothing of any other.
+    pub fn status_apps(&self) -> Vec<String> {
+        if let At::Status(StatusAt::Reports(reading)) = self.at.as_ref() {
+            reading.app_prefixes()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Whether what a node heard can have moved what this wait reads, for an ask of [`NodeAsk::Change`].
     pub fn moved_by(&self, heard: &NodeHeard<'_>) -> bool {
         if let At::Status(StatusAt::Change(waiting)) = self.at.as_ref() {
             match heard {
                 NodeHeard::Start(actor) => waiting.moved_by_start_of(actor),
                 NodeHeard::Commit(actor) => waiting.moved_by_commit_of(actor),
+                NodeHeard::Adopted(actors) => waiting.moved_by_adoption_of(actors),
                 NodeHeard::NodeWent => true,
             }
         } else {
@@ -2010,8 +2021,14 @@ impl Api {
     /// goes on under no decision made before it waited. A status seals nothing, so it needs no nonce of its own: it is
     /// the platform's alone, and the platform has no identity record to make.
     pub fn changed(&self, asked: Asking, now_ms: u64) -> Turn {
+        self.changed_under(asked, now_ms, &Nonce(NonceBytes::default()))
+    }
+
+    /// The same, under the nonce the shell drew for this request, as a node's shell goes on with a wait: who waits on
+    /// an app's status may be a person of its tenant, whose request may seal what any request of theirs seals.
+    pub fn changed_under(&self, asked: Asking, now_ms: u64, nonce: &Nonce) -> Turn {
         if let At::Status(StatusAt::Change(waiting)) = asked.at.as_ref() {
-            self.begin(&waiting.request, now_ms, &Nonce(NonceBytes::default()))
+            self.begin(&waiting.request, now_ms, nonce)
         } else {
             done(unavailable())
         }
