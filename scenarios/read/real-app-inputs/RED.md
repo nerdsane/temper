@@ -778,3 +778,12 @@ Each line says what it said and why, as far as that is known:
 - `an_input_option_takes_what_it_holds` seeds 0,2,3: "the cluster's first start got no answer from the cluster's p". Cause: under faults in waits (F: reproduce and triage) (seeds 0); one ask under faults, none again under its key (B: the one client) (seeds 2,3).
 - `any_id_names_one_actor` seeds 1: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
 - `any_valid_id_reaches_its_record` seeds 1,2,5,7: "a tenant, under the platform's credential should have gone t". Cause: one ask under faults, none again under its key (B: the one client).
+
+## DST findings 171: a child under an id that spells its own actor's name (stream F)
+
+`a_spawn_makes_only_its_own_records_child`, with its line under an id that spells o1's own actor's name (the commit below, on DST findings 155's fix), ran through `temper-v2 dst` on workspace 7, seeds 0 to 3. Each failed on the world's own check that a commit writes only its own actor's records: o1's `add_line` under `Order-o1` committed `Line('Order-o1.l1')` in o1's actor, `Order-o1`, though the door names that line's actor `Order-Order-o1`. The kernel's `is_actor_of` took an actor's bare name as a record's root id, so 155's check let the line through.
+
+scenario=a_spawn_makes_only_its_own_records_child seed=0 commit=017c58569c1395da86753cf15f4520924eaaec24 assertion=transition 2634: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Order-o1, add_line at position 1: it wrote Order-Order-o1, which is another actor's
+scenario=a_spawn_makes_only_its_own_records_child seed=1 commit=017c58569c1395da86753cf15f4520924eaaec24 assertion=transition 1806: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote Order-Order-o1, which is another actor's
+scenario=a_spawn_makes_only_its_own_records_child seed=2 commit=017c58569c1395da86753cf15f4520924eaaec24 assertion=transition 1960: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote Order-Order-o1, which is another actor's
+scenario=a_spawn_makes_only_its_own_records_child seed=3 commit=017c58569c1395da86753cf15f4520924eaaec24 assertion=transition 1733: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Order-o1, add_line at position 1: it wrote Order-Order-o1, which is another actor's

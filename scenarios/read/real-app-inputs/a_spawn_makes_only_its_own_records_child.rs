@@ -4,10 +4,11 @@
 //! A record is committed in the actor its id names, and a child's id holds its parent's, so a move makes a child only
 //! of its own record: a record of another actor is made by a make. Here an order's move puts a line under whichever
 //! order its input names. Under its own order's id the line goes, in that order's actor. Under an order no one made it
-//! is refused, typed, and writes nothing, so no line sits where its id doesn't lead. Under an order whose own line
-//! holds that id, it is refused as a typed conflict and leaves both orders as they were. Each line reads where its id
-//! leads, and what no commit wrote is absent. Under the seed's faults a line asked for under another order's id never
-//! goes, and each line its own order made reads as that order made it.
+//! is refused, typed, and writes nothing, so no line sits where its id doesn't lead, and so is one under an id that
+//! only spells its own order's actor's name. Under an order whose own line holds that id, it is refused as a typed
+//! conflict and leaves both orders as they were. Each line reads where its id leads, and what no commit wrote is
+//! absent. Under the seed's faults a line asked for under another order's id never goes, and each line its own order
+//! made reads as that order made it.
 use super::groups::{get, in_a_path, its_actor, record_path, status_said};
 use super::world::{
     Claims, Issuer, SIGNS_PEOPLE, Stop, Work, World, code_of, goes, loaded, move_path, name, ran_on, refused, shown,
@@ -264,6 +265,34 @@ fn script(world: &mut SpawnsWorld, seed: u64) -> Result<(), Stop> {
         &absent,
         "no_such_record",
         "a read of the order ghost, which no one made",
+    )?;
+
+    // Under an id that spells o1's own actor's name: Line('Order-o1.l1') is a child of Order('Order-o1'), which no one
+    // made, and its id leads to that order's actor, which only shares a spelling with o1's. Refused, typed, and nothing
+    // is written anywhere (DST-FINDINGS 171).
+    let spelled = o1
+        .strip_prefix(&prefix)
+        .ok_or_else(|| format!("the order o1's move ran in {o1}"))?
+        .to_owned();
+    let named = moved(
+        world,
+        &app,
+        ("Order", "o1", "add_line"),
+        &ann,
+        &under(&spelled, "by-o1"),
+    )?;
+    refused_typed(&named, "o1's line under an id that spells o1's own actor's name")?;
+    if moves_in_the_log(world, &o1)? != o1_log {
+        return Err("o1's refused line under an id that spells its actor's name wrote to o1's log".into());
+    }
+    if !moves_in_the_log(world, &format!("{prefix}Order-{spelled}"))?.is_empty() {
+        return Err("a refused line under an id that spells o1's actor's name wrote to that order's actor".into());
+    }
+    let absent = world.http_until_told(&get(&record_path(&app, "Line", &format!("{spelled}.l1")), &ann))?;
+    refused(
+        &absent,
+        "no_such_record",
+        "a read of the line under the id that spells o1's actor's name, which no commit may write",
     )?;
 
     // Under o2's id, which o2's own line holds: a spawn onto an existing id, refused as a typed conflict, and every
