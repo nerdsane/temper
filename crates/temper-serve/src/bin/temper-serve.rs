@@ -19,7 +19,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use temper_api::http::{Framing, frame, framed};
-use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, Turn};
+use temper_api::shell::{self, AskEnded, ShellsNode};
+use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles};
 use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
@@ -38,9 +39,8 @@ use temper_ir::limits::{Count, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load, verdicts_among};
-use temper_kernel::asks::Asks;
 use temper_kernel::commit::{MoveReply, Serving};
-use temper_kernel::control::{CONTROL_ACTOR, ControlRequest};
+use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
 use temper_kernel::keys::{KeyTable, RootKey};
 use temper_kernel::outcome::CallEnded;
@@ -600,35 +600,7 @@ impl Shell {
                 adopt_grants(&self.node, &one, &body);
             }
         }
-        let mut turn = self
-            .api
-            .begin(request, Node::<Hosted<PlatformMachine>>::now_ms(), &self.nonce());
-        loop {
-            match turn {
-                Turn::Done(answer) => return answer,
-                Turn::Ask(asking) => {
-                    if asking.wait_ms > 0 {
-                        Node::<Hosted<PlatformMachine>>::wait_ms(asking.wait_ms);
-                    }
-                    let asked = self.ask(&asking.actor, &asking.body);
-                    let ended = ended_of(&asked);
-                    if is_of_a_move(&asking.body) {
-                        tell_a_moves_end(&asking.actor, ended);
-                    }
-                    let carried = ended
-                        .reply()
-                        .is_none_or(|reply| self.carried_out(&asking.actor, &asking.body, reply, &request.body));
-                    let ended = if carried { ended } else { CallEnded::MayHaveRun };
-                    turn = self.api.heard(asking, ended, Node::<Hosted<PlatformMachine>>::now_ms());
-                }
-                Turn::Admit(asked) => {
-                    let verdict = self.verdict_for(&asked);
-                    turn = self
-                        .api
-                        .admitted(asked, verdict.as_ref(), Node::<Hosted<PlatformMachine>>::now_ms());
-                }
-            }
-        }
+        shell::answer(&self.api, self, request, &self.nonce())
     }
 
     /// What a platform move just committed changed outside every actor, carried out before it is answered: the key
@@ -738,12 +710,32 @@ fn vault_of(
     Ok(Some(Arc::new(vault)))
 }
 
-/// Whether this ask is of a move's: one that may change its record, as the kernel reads what a request asks
-/// ([`Asks::of`]), and no platform log's or control actor's.
-fn is_of_a_move(body: &[u8]) -> bool {
-    Asks::of(body) != Asks::Nothing
-        && PlatformRequest::from_bytes(body).is_err()
-        && ControlRequest::from_bytes(body).is_err()
+/// This node as its shell meets it while it answers a request, the one answer loop a simulated node's runs too
+/// (`temper_api::shell`).
+impl ShellsNode for Shell {
+    fn now_ms(&self) -> u64 {
+        Node::<Hosted<PlatformMachine>>::now_ms()
+    }
+    fn wait_ms(&self, ms: u64) {
+        Node::<Hosted<PlatformMachine>>::wait_ms(ms);
+    }
+    fn ask(&self, actor: &str, body: &[u8]) -> AskEnded {
+        match Self::ask(self, actor, body) {
+            Asked::Replied(reply) => AskEnded::Replied(reply),
+            Asked::HandlerFailed => AskEnded::HandlerFailed,
+            Asked::NeverRan => AskEnded::NeverRan,
+            Asked::MayHaveRun => AskEnded::MayHaveRun,
+        }
+    }
+    fn carried_out(&self, log: &str, asked: &[u8], reply: &[u8], value: &[u8]) -> bool {
+        Self::carried_out(self, log, asked, reply, value)
+    }
+    fn verdict_for(&self, asked: &Admitting) -> Option<VerdictRecord> {
+        Self::verdict_for(self, asked)
+    }
+    fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>) {
+        tell_a_moves_end(actor, ended);
+    }
 }
 
 /// What a move came to, in the kernel's own terms, for whoever runs this node: only that, as its reply holds no
