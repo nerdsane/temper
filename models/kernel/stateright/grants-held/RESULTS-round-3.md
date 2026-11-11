@@ -78,3 +78,7 @@ To add to `RESULTS.md` (a change to an existing file under `models/`, so held, `
 ## Not run
 
 `races` (unchanged by this round); any plant at `lease` with two lapses or with the bounds the author's `control-lease-bounds-lifted` lifts; F1's reading at `two-versions` TAILS_LOST=1 with no plant (it ran with the plant there); F4's reading at sizes other than `default` and `long`. Nothing here is tied to code: `models/grants-tie` walks `../grants`.
+
+## After decision 164 (d)
+
+Sesh answered the question above on 10 November: an agent acting for an owner may do "Everything an owner can", changing the owners included. The door and both properties now read it so, and `an-agent-for-an-owner-adds-an-owner` changes nothing (rerun at `d1bebf68f`: not caught, 68,399 states, the control's). `RESULTS.md` has the rerun of every plant here.

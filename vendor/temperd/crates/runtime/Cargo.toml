@@ -18,6 +18,8 @@ unknown_lints = "allow"
 temperd-execution = { path = "../execution" }
 temperd-messaging = { path = "../messaging" }
 temperd-ownership = { path = "../ownership" }
+temperd-postgres = { path = "../postgres" }
+# `node::Node` starts a node on an S3 bucket from plain settings, so a program need not name the SDK's config.
 temperd-s3 = { path = "../s3" }
 temperd-storage = { path = "../storage" }
 http = "1"
@@ -36,4 +38,6 @@ serde_json = "1"
 temper-sdk = { path = "../../sdk" }
 temperd-dst = { path = "../dst" }
 temperd-loopback = { path = "../loopback" }
+temperd-postgres = { path = "../postgres" }
+temperd-s3 = { path = "../s3" }
 tokio = { version = "1", features = ["io-util", "macros", "sync"] }

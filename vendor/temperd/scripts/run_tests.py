@@ -32,12 +32,15 @@ from gate_jobs import cores
 
 ROOT = Path(__file__).resolve().parents[1]
 CRATES = """temperd-probe temperd-ownership temperd-storage temperd-simdisk temperd-execution temperd-dst
-temperd-s3 temperd-loopback temperd-runtime temperd-messaging temperd-timers temperd temperd-testing""".split()
+temperd-s3 temperd-postgres temperd-loopback temperd-runtime temperd-messaging temperd-timers temperd temperd-testing""".split()
 # Test files whose tests use real threads and real time, by crate.
 TIMED = {
     "temperd-runtime": {"real_threads", "messaging", "tonic_behaviour", "node_start", "node_listing"},
-    "temperd": {"transfer", "real_threads", "design_example"},
+    "temperd": {"transfer", "real_threads", "design_example", "memory_store"},
     "temperd-testing": {"outside"},
+    # These run against a Postgres container through scripts/postgres_tests.py. Here they have no
+    # database, say that they were skipped, and pass.
+    "temperd-postgres": {"statements", "faults"},
 }
 
 

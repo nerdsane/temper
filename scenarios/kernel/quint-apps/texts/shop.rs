@@ -171,6 +171,7 @@ module order_record {
     | DoGreet({ note: str })
     | DoChange_item({ quantity: int })
     | DoInvoice({ amount: int })
+    | DoJoin({ nick: str })
   type Ask = AskCharge({ amount: int }) | AskScore({ total: int })
   type OpenIn = {
     total: int,
@@ -306,9 +307,16 @@ module order_record {
     follow: [],
   }
   pure def remind_guard(v: View, i: NoInput, c: Ctx): bool = true
+  /// A reminder makes a customer under the order's code, and makes it again only if missing, so the second hears the first
+  /// is there and goes on by its path for applied. It greets the order's customer only while the order holds a total,
+  /// by a message sent only while an optional Id holds an Id.
   pure def remind_apply(v: View, i: NoInput, c: Ctx): Move[View, Do, Msg, Ask] = {
     next: { ...v, self: { ...v.self, total: total_kept(v.self) } },
-    follow: [],
+    follow: [
+      Make({ record: "Customer", id: v.self.code, msg: DoJoin({ nick: v.self.code }), paths: settled_paths }),
+      MakeIfMissing({ record: "Customer", id: v.self.code, msg: DoJoin({ nick: "again" }), paths: no_paths }),
+      SendToRecordIfAny({ to: if (v.self.total > 0) Some(v.self.customer) else None, msg: DoGreet({ note: "reminded" }), paths: no_paths }),
+    ],
   }
   pure def add_item_guard(v: View, i: AddIn, c: Ctx): bool = and {
     require(i.quantity > 0, "An item has a quantity."),
