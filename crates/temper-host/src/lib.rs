@@ -384,8 +384,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             Some(replied) => replied,
             None => self.0.handle(&message, &mut txn),
         };
-        // A machine's refusal is its answer to the caller, so it goes back as the reply.
-        Ok(replied.unwrap_or_else(|e| e.0.into_bytes()))
+        replied.map_err(|e| e.0)
     }
     async fn on_timer(&mut self, given: &Given, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = DueTimer {
@@ -396,9 +395,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         };
         let mut txn = HandlerTxn::new(ctx);
         following_the_pointer(&mut self.0, given, &txn).map_err(|e| e.0)?;
-        // A timer's failure is the machine's to handle: running it again would run what it did twice.
-        self.0.on_timer(&timer, &mut txn).ok();
-        Ok(())
+        self.0.on_timer(&timer, &mut txn).map_err(|e| e.0)
     }
     async fn on_give_up(&mut self, given: &Given, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = DueTimer {
@@ -409,8 +406,10 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         };
         let mut txn = HandlerTxn::new(ctx);
         following_the_pointer(&mut self.0, given, &txn).map_err(|e| e.0)?;
-        // The record goes once the timer is set again, as the runtime does for any setting.
-        let _journaled = self.0.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
+        let journaled = self.0.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
+        if journaled {
+            txn.ctx.forget_give_up(&timer.name)?;
+        }
         Ok(())
     }
 }

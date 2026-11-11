@@ -42,8 +42,7 @@ pub fn barrier(leases: &[Lease], adopted: impl Fn(u64) -> bool) -> Barrier {
 pub fn members(leases: &[Lease], wall_ms: u64) -> Vec<u64> {
     let mut nodes: Vec<u64> = leases
         .iter()
-        // A lease no one took away is a member's.
-        .filter(|lease| !lease.revoked)
+        .filter(|lease| lease.expires_ms > wall_ms)
         .map(|lease| lease.holder.node)
         .collect();
     nodes.sort_unstable();

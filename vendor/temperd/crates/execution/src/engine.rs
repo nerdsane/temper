@@ -794,8 +794,9 @@ impl Engine {
                     Notice::Installed { activation, .. } => {
                         let restored_at = self.node.status(&activation.actor).committed_seq;
                         self.confirmed.insert(activation.actor.clone(), restored_at);
-                        // The database is ready, so the start can go on.
-                        self.tell_core(Event::Installed(activation.clone()));
+                        if !self.core.start_after_snapshot() {
+                            self.tell_core(Event::Installed(activation.clone()));
+                        }
                     }
                     // Its first file is in the bucket, which is what its start was waiting for. Without the seam
                     // nothing else rechecks the owner, so the hook waits for that here.

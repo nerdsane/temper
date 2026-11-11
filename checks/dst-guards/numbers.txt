@@ -165,7 +165,6 @@ scenarios/host/conformance/kit_actor.rs OUTBOX_RETRIES 8 | base
 scenarios/host/conformance/kit_journals.rs ALWAYS_FAILS 99 | base
 scenarios/host/conformance/kit_journals.rs DUE_MS 500 | base
 scenarios/host/conformance/kit_journals.rs RETRIES 1 | base
-scenarios/host/conformance/kit_timer_runs.rs SPARE_RETRIES 32 | base
 scenarios/host/conformance/list_takes_a_start_and_a_limit.rs FIRST 2 | base
 scenarios/host/conformance/list_takes_a_start_and_a_limit.rs PAGE 3 | base
 scenarios/host/conformance/list_takes_a_start_and_a_limit.rs ROWS 7 | base
@@ -280,8 +279,9 @@ scenarios/host/host-conformance-kit/kit_machine_commits_a_give_ups_outcome.rs FI
 scenarios/host/host-conformance-kit/kit_machine_commits_a_give_ups_outcome.rs LOOKS 4*ATTEMPTS | base
 scenarios/host/host-conformance-kit/kit_membership_and_placement.rs LOST_NODE 1 | base
 scenarios/host/host-conformance-kit/kit_membership_and_placement.rs NODES [1,2,3] | base
-scenarios/host/host-conformance-kit/kit_membership_and_placement.rs RECORD_PASSED_MS 2*LEASE_PASSED_MS+2*WIDEST_SKEW_MS | base
 scenarios/host/host-conformance-kit/kit_no_restore_holds_replaced_writes_after_first_snapshot.rs ROUNDS 16 | base
+scenarios/host/host-conformance-kit/kit_node_task_gets_its_go_ahead.rs FROM_ANOTHER_NODE FROM_THE_HOLDER+1 | decision 183; restorer r1 (history row restored): which node a task asks from, beside its holder
+scenarios/host/host-conformance-kit/kit_node_task_gets_its_go_ahead.rs FROM_A_REPLACED_HOLDER FROM_THE_HOLDER+2 | decision 183; restorer r1 (history row restored): a replaced holder asks, as before the loosening
 scenarios/host/host-conformance-kit/kit_node_task_gets_its_go_ahead.rs FROM_THE_HOLDER 1<<50 | base
 scenarios/host/host-conformance-kit/kit_one_handler_at_a_time.rs HANDLERS_WANTED 32 | base
 scenarios/host/host-conformance-kit/kit_point_in_time_read_and_actor_from_image.rs AFTER [FIRST_ID+4,FIRST_ID+5] | base

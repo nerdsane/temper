@@ -213,8 +213,7 @@ impl Ctx {
             sends: vec![],
             read_only: false,
             change: None,
-            // Each handler reads the disk afresh, so it never sees a page a crash took away.
-            forgets_first: true,
+            forgets_first: false,
             store_failure: None,
         }
     }

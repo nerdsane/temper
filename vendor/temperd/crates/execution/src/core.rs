@@ -814,9 +814,9 @@ impl Execution {
                         self.reached.hit(Probe::HandedOffAtShutdown);
                     }
                     self.out.push(if self.shutting_down {
-                        Effect::Evict(a)
-                    } else {
                         Effect::Handoff(a)
+                    } else {
+                        Effect::Evict(a)
                     });
                 }
             }
@@ -1471,13 +1471,6 @@ impl Execution {
                 change,
             });
         }
-        // The commit is in, so what it sent can go now, ahead of its reply.
-        for sent in sends {
-            self.out.push(Effect::Deliver {
-                from: actor.clone(),
-                message: sent,
-            });
-        }
         let ticket = self.next_ticket;
         self.next_ticket += 1;
         s.tickets.insert(
@@ -1486,7 +1479,7 @@ impl Execution {
                 message,
                 paced: run.paced,
                 outcome: Outcome::Ok(reply),
-                sends: vec![],
+                sends,
                 retire: retire.clone(),
                 seq,
             },
@@ -1654,8 +1647,7 @@ impl Execution {
                 if let Some(group) = &t.paced {
                     self.paces.ended(group);
                 }
-                // Whoever waits on the reply hears the commit confirmed.
-                if (self.config.seam || self.config.tell_commits) && t.message.is_some() {
+                if self.config.seam || self.config.tell_commits {
                     out.push(Effect::Confirmed {
                         activation: a.clone(),
                         seq: t.seq,

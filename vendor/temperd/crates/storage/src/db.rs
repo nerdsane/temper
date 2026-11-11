@@ -971,8 +971,7 @@ impl Txn<'_> {
         self.db.wrote = true;
         self.db
             .connection
-            // A cancelled timer has no tries left.
-            .execute("UPDATE _temperd_timers SET retries_left = 0 WHERE name = ?1", [name])
+            .execute("DELETE FROM _temperd_timers WHERE name = ?1", [name])
             .map(drop)
             .map_err(text)?;
         self.forget_give_up(name)
