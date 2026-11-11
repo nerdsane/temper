@@ -2014,10 +2014,6 @@ impl MoveMachine {
         let Some(under) = &self.door else {
             return Ok(one);
         };
-        // A record that is there is decided at the end of its step, on what the step wrote of it.
-        if log.stored(&declared.record, &one.record).is_some() {
-            return Ok(one);
-        }
         let said = self.policy_says_first(
             under,
             (declared, &one, log),
@@ -2701,10 +2697,7 @@ impl MoveMachine {
                 let told = decided_on.filter(|_| self.may_hear_how_far(&reason, request, &stored.commit_time, &log));
                 return Ok((MoveReply::Refused { reason }, told));
             }
-            Err(reason) => {
-                stored.refused = Some(reason);
-                stored.effect_journal.clear();
-            }
+            Err(reason) => stored.refused = Some(reason),
             Ok(moved) => {
                 // What the door let through is for this position and no other.
                 if moved.position() != position {
@@ -2860,8 +2853,7 @@ impl MoveMachine {
                 epoch,
                 jitter,
             } => {
-                let own = log.effects.in_flight(&key).is_some_and(|effect| effect.open == Some(epoch));
-                if epoch == txn.epoch() && own {
+                if epoch == txn.epoch() {
                     self.attempt_ended(position, log, &key, (attempt, jitter), AttemptHeard::Unknown, txn)?;
                 }
                 Ok(Vec::new())
@@ -3056,6 +3048,7 @@ impl MoveMachine {
             }
             AttemptHeard::Failed => (AttemptEnd::Failed, Some(EffectOutcome::Failed), Vec::new()),
             AttemptHeard::Refused(input) => (AttemptEnd::Refused, Some(EffectOutcome::Refused), input),
+            AttemptHeard::Transient if at_most_once => (AttemptEnd::Transient, Some(EffectOutcome::Failed), Vec::new()),
             AttemptHeard::Transient => {
                 let come_to = retry_at.is_none().then_some(EffectOutcome::Unknown);
                 (AttemptEnd::Transient, come_to, Vec::new())
@@ -3177,12 +3170,8 @@ impl MoveMachine {
             position: effect.position,
         });
         let request = kernel_request(effect.trace_context.clone())?;
-        let resends = stored
-            .effect_journal
-            .iter()
-            .any(|entry| matches!(entry, EffectEntry::Ended { retry_at: Some(_), .. }));
         Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
-        set_wake(if resends { None } else { log.wake_after_commit(false, time_ms) }, txn)
+        set_wake(log.wake_after_commit(false, time_ms), txn)
     }
 
     /// The effect's final outcome, journaled with the declared move it feeds, as whoever the asking commit stored
@@ -3656,7 +3645,7 @@ impl MoveMachine {
 
 /// What a move's caller hears: its reply, and if the move is in the log, the chain head at its position (S-LOG-07).
 fn naming_its_head(reply: &MoveReply, mut answer: Vec<u8>, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-    if let &MoveReply::Applied { position } = reply {
+    if let &(MoveReply::Applied { position } | MoveReply::Replayed { position }) = reply {
         put_bytes(&head_at(position, txn)?.unwrap_or_default(), &mut answer)?;
     }
     Ok(answer)

@@ -213,7 +213,7 @@ pub(crate) fn is_an_issuer(text: &str) -> bool {
     let starts_a_host = |letter: char| letter.is_ascii_alphanumeric() || letter == '[';
     let in_a_host = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '-' | '.' | ':' | '[' | ']');
     let in_a_path =
-        |letter: char| !letter.is_whitespace() && !letter.is_control() && !matches!(letter, '#' | '\\');
+        |letter: char| !letter.is_whitespace() && !letter.is_control() && !matches!(letter, '?' | '#' | '\\');
     host.starts_with(starts_a_host) && host.chars().all(in_a_host) && path.chars().all(in_a_path)
 }
 
