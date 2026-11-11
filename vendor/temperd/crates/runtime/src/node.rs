@@ -471,6 +471,13 @@ impl<A: Actor> Node<A> {
         held(&self.0.runtime).load(actor.to_owned());
     }
 
+    /// Keeps this actor loaded however long it is idle, or stops doing so, its idle time starting now: for work this node
+    /// carries out for it off any handler, which nothing in the actor's own state holds it loaded for. An actor not loaded
+    /// here is not loaded by this, and one this node lets go or loses is let go of as ever.
+    pub fn keep_loaded(&self, actor: &str, keep: bool) {
+        held(&self.0.runtime).keep_loaded(actor.to_owned(), keep);
+    }
+
     /// What is open on this actor now.
     #[must_use]
     pub fn open_work(&self, actor: &str) -> OpenWork {
