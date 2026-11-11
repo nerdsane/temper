@@ -201,6 +201,7 @@ impl Asking {
             match heard {
                 NodeHeard::Start(actor) => waiting.moved_by_start_of(actor),
                 NodeHeard::Commit(actor) => waiting.moved_by_commit_of(actor),
+                NodeHeard::Adopted(actors) => waiting.moved_by_adoption_of(actors),
                 NodeHeard::NodeWent => true,
             }
         } else {
@@ -2010,8 +2011,14 @@ impl Api {
     /// goes on under no decision made before it waited. A status seals nothing, so it needs no nonce of its own: it is
     /// the platform's alone, and the platform has no identity record to make.
     pub fn changed(&self, asked: Asking, now_ms: u64) -> Turn {
+        self.changed_under(asked, now_ms, &Nonce(NonceBytes::default()))
+    }
+
+    /// The same, under the nonce the shell drew for this request, as a node's shell goes on with a wait: who waits on an
+    /// app's status may be a person of its tenant, whose request may seal what any request of theirs seals.
+    pub fn changed_under(&self, asked: Asking, now_ms: u64, nonce: &Nonce) -> Turn {
         if let At::Status(StatusAt::Change(waiting)) = asked.at.as_ref() {
-            self.begin(&waiting.request, now_ms, &Nonce(NonceBytes::default()))
+            self.begin(&waiting.request, now_ms, nonce)
         } else {
             done(unavailable())
         }

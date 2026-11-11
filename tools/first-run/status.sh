@@ -40,7 +40,7 @@ umask 022
     --bucket-keys "$bucket_keys" --node 1 --data "$base/data" --root-key "$keys/root" \
     --platform-issuer "$keys/operator-issuer" --messaging ":$((port + 1))" --node-authority "$keys/node-authority.pem" \
     --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" --stores "$base/stores" \
-    >>"$base/out/node.log" 2>&1 &
+    --kernel-commit "$(git -C "$root" rev-parse HEAD)" >>"$base/out/node.log" 2>&1 &
 pid=$!
 echo "\$ temper-serve --listen :$port --bucket-endpoint $endpoint --bucket $bucket --data $base/data --stores $base/stores  # pid $pid"
 for _ in $(seq 1 900); do

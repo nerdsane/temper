@@ -8,6 +8,10 @@
 //! a carry-out that fails reads as an ask that may have run, and the same request again carries it out again. Each ask
 //! is asked once: the API, and the caller past it, decide what comes of an ask that ended without a reply. The verdict
 //! an admission is told of is the one that lets its bundle load, if one does, and else the last ([`verdict_among`]).
+//!
+//! What a status asks of the node itself, rather than of an actor, the node answers (S-CLUSTER-07): what each node says
+//! of itself, and a wait held until the node hears something that may have moved what the wait reads, which costs nothing
+//! while nothing does (S-WORK-04).
 
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load};
@@ -17,8 +21,10 @@ use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::platform::{PlatformAction, PlatformReply, PlatformRequest, changes_in_commit, commit_ask};
 use temper_kernel::seal::Nonce;
+use temper_kernel::status::NodeReport;
 
-use crate::{Admitting, Api, ApiAnswer, ApiRequest, Turn};
+use crate::refusal::unavailable;
+use crate::{Admitting, Api, ApiAnswer, ApiRequest, NodeAsk, NodeHeard, Turn};
 
 /// How an ask of an actor through a node's door ended, as its shell hears it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +75,12 @@ pub trait ShellsNode {
     fn say(&self, said: &str);
     /// How a move of this actor ended, for whoever runs the node.
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>);
+    /// What each node of the cluster says of itself now, as this node can learn it (S-CLUSTER-07), or nothing if this
+    /// node can't say what it is, such as which kernel commit it runs: a status is never told a node it doesn't know.
+    fn reports(&self) -> Option<Vec<NodeReport>>;
+    /// Holds a wait until this node hears something `moved` says may have moved what it reads, or until the longest it
+    /// holds one, after which the wait reads again and, if nothing has moved, waits again.
+    fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool);
 }
 
 /// What this request comes to, on this node.
@@ -77,6 +89,16 @@ pub fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> ApiAns
     loop {
         match turn {
             Turn::Done(answer) => return answer,
+            Turn::Ask(asking) if asking.of_the_node() == Some(NodeAsk::Reports) => {
+                turn = match node.reports() {
+                    Some(reports) => api.reported(asking, &reports, node.now_ms()),
+                    None => Turn::Done(unavailable()),
+                };
+            }
+            Turn::Ask(asking) if asking.of_the_node() == Some(NodeAsk::Change) => {
+                node.hold_until(&|heard| asking.moved_by(heard));
+                turn = api.changed_under(asking, node.now_ms(), &node.nonce());
+            }
             Turn::Ask(asking) => {
                 if asking.wait_ms > 0 {
                     node.wait_ms(asking.wait_ms);
