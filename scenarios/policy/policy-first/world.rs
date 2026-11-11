@@ -31,7 +31,7 @@ use temper_kernel::commit::{Conditional, MachineFrom, MoveReply, MoveRequest, Mo
 use temper_kernel::history::HistoryRequest;
 use temper_kernel::outcome::{ReadRequest, WriteOutcome};
 use temper_kernel::policy::{Authority, HeldGrant, PolicyDoor};
-use temper_kernel::refusal::{Passes, TypedRefusal};
+use temper_kernel::refusal::{LetThrough, TypedRefusal};
 use temper_policy::CedarDoor;
 use temper_sim::{Event, Failure, FaultKind, Options, Request, Scenario, Schedule, Sim, World};
 use temper_step::TransitionTable;
@@ -797,8 +797,8 @@ pub fn reply_of(answered: &Event) -> Option<MoveReply> {
     }
 }
 
-pub fn passes_on_staff() -> Passes {
-    Passes {
+pub fn passes_on_staff() -> LetThrough {
+    LetThrough {
         who: staff(),
         on_condition: false,
     }
