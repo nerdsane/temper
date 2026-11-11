@@ -890,6 +890,23 @@ This record starts from what was written down by 9 November, so some details are
   - **An ask with no answer.** `due()` moves the time when the ask goes out, so an ask that finds no answer leaves its node on the older grants for another 10 s. Under message loss the bound is not kept.
   - **Apps found as the node runs.** Once one has been heard, it is asked before a request no more, the same fault as this one. In serve its mark of a confirmed commit is lost too, since a new following is made each call.
 
+## 189. A node that found an app in its store after a restart answered that app's first request 503 before hearing its grants, and said the store had failed
+
+- **Scenario:** `checks/44-serve-runs` on `work/restart-503-red`. It now runs `tools/first-run/run.sh` a second time with the later life started with no `--app` (`FIRST_RUN_NO_APP=1`), so the node finds the app in its store after boot, and wants the answers the run with `--app` gives. It is red at main 01d0b90a4 on the 30th answer, the owner's read of the first note after kill -9:
+  - with `--app`: 200;
+  - with no `--app`: `503 {"code":"unavailable","failed":"store","words":"the store could not answer"}`.
+  - The node's log: "a handler of `<tenant>-<app>-Note-first` failed: this node has not yet heard what this app's control actor holds of its grants". Every later answer is the same as with `--app`.
+- **Found at:** fd0748d24, in a private port run on the laptop (UniKon's ports, every app installed through the front only): four apps' first read after kill -9 and a restart with no `--app` answered so, and none did with `--app`. Reproduced on `docs/first-run/spec.qnt` at 01d0b90a4 on ws-9. `crates/temper-host/src/grants.rs` and `crates/temper-kernel/src/served.rs` are the same at both.
+- **Found by:** (d) a real-socket test. DST has not run it.
+- **Wrong**, in two parts:
+  - **(a) The request isn't held for the grants.** S-POLICY-04 has a node ask the app's control actor before deciding a caller's request, and S-CLUSTER-03 has a request that comes before an actor can answer "wait for the ready actor's answer or its typed failure, never an answer from partly recovered or older state". The node's following says the same for an app it found as it ran: before a caller's ask of one of its actors, ask that app's control actor if nothing of it has been heard yet (`NodeGrants::before_asking`). A node started with `--app` asks at its start and holds requests until that has ended, as NOT-WIRED's readiness row says, so it never shows this. On a found app's first touch in a life, though, the app has no place among those the life found yet, so `before_asking` returns at `let one = &found.get(&app)?.followed;` and nothing is asked. The place is made only when the actor's machine is made (`FollowsGrants::of_app`), after the ask. The machine has adopted nothing, so `ServedMachine::decide_under_the_grants` fails the request and marks the app needed. The next request finds the place, asks, and is decided.
+  - **(b) The failure claims a store failure.** S-COMMIT-02: every operation that can fail "answers a closed typed outcome that never claims more than the kernel knows". The shell carries the machine's error as `HandlerFailed`, and `history.rs` maps every `HandlerFailed` to `FailureCode::Store`. So the answer says "the store could not answer" where the store answered, and what was missing was the app's grants.
+- **Where:** our code:
+  - `NodeGrants::before_asking` and `FollowsGrants::of_app` in `crates/temper-host/src/grants.rs`, which `Shell::ask` in `crates/temper-serve/src/bin/temper-serve.rs` and the simulator's shell (`crates/temper-sim/src/lib.rs`, `asks_before_a_request`) call;
+  - `decide_under_the_grants` in `crates/temper-kernel/src/served.rs`;
+  - `HandlerFailed => FailureCode::Store` in `crates/temper-kernel/src/history.rs`.
+- **Fixed:** open. The red is `checks/44-serve-runs` on `work/restart-503-red`. Part (b) shows in it only while part (a) stands. Finding 181's last open case, an app found as the node runs and asked before a request no more once heard, is the same following's.
+
 # Part 2: bugs in the DST harness itself
 
 ## 178. The assertion library saw a reply under its caller's name for the actor and its release under the simulator's, so a reply a current holder let go broke a_reply_comes_only_from_a_current_holder
