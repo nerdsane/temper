@@ -1159,8 +1159,7 @@ scenarios/sim/trace_check/rare_steps_are_judged.rs IDLE_MS 1_000 | base
 scenarios/sim/trace_check/rare_steps_are_judged.rs LEASE_SPENT_MS 25_000 | base
 scenarios/sim/trace_check/rare_steps_are_judged.rs RENEWED_MS 7_000 | base
 scenarios/sim/trace_check/rare_steps_are_judged.rs run.faults vec![] | base
-scenarios/suite/mbt.rs LEASES_THAT_RUN_OUT 2 | new: the model's steal is a stall past a lease (kernel.qnt): two of the run's own leases (Sim::lease_ms) pass while the holder stands still, so the lease it took last has run out
-scenarios/suite/mbt.rs STEPS_A_MODEL_STEP_TAKES 4_096 | new: a bound on the replay's driver, not on what it judges: a node that has not reached the model's boundary by then fails the replay, as temperd's mbt advance_node_until stops at 64
+scenarios/suite/mbt.rs STEPS_TO_A_BOUNDARY 64 | new: the bound temperd's own model-trace replay holds the same drive to (vendor/temperd/crates/dst/src/mbt.rs, advance_node_until's 64); the longest drive a model step took, over the 13 traces at seeds 0 to 7 on ws-5 (11 Nov), was 16 of these steps, a quarter of it
 scenarios/suite/mbt.rs replay.faults vec![] | new: decision 189, a model-trace replay's faults are its model's own steps (its row in fault-free.txt)
 scenarios/suite/storm.rs KINDS [(Kind::Request,2_000),(Kind::Schedule,8_000)] | new: storm draw (decision 189): how often a storm draws each kind of step, out of 10,000, before its seed scales the mix, as temperd's swarm.rs weighs its kinds
 scenarios/suite/storm.rs NODES [3,4,5] | new: storm draw (decision 189): a seed's cluster has 3 to 5 nodes, as run/unit-notes/new-dst-design.md says
