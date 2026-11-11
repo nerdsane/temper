@@ -146,11 +146,18 @@ pub struct Judge {
     pub actors: Vec<String>,
     /// Each app the storm loaded, by the hash of the bundle it is served under.
     pub apps: Vec<(String, App)>,
+    /// Each app's control actor, by its runtime name, with the hash of the bundle its app was loaded under there.
+    pub served: Vec<(String, String)>,
 }
 
 impl Scenario for Judge {
     fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
-        let seen = Observed::of(world, (&self.heard, self.asking.as_ref()), &self.actors, &self.apps);
+        let seen = Observed::of(
+            world,
+            (&self.heard, self.asking.as_ref()),
+            &self.actors,
+            (&self.apps, &self.served),
+        );
         for invariant in &self.invariants {
             let covers = invariant.covers().join(", ");
             invariant
@@ -180,9 +187,12 @@ impl Run {
         let (counter, relay) = (apps::counter().map_err(refused)?, apps::relay().map_err(refused)?);
         // Each tenant holds a counter and a relay, as each node is started with every app's bundles.
         let mut held = vec![];
+        let mut served = vec![];
         for tenant in &swarm.tenants {
             held.push((tenant.counter.control(), counter.bundle.clone()));
             held.push((tenant.relay.control(), relay.bundle.clone()));
+            served.push((tenant.counter.control(), counter.hash.clone()));
+            served.push((tenant.relay.control(), relay.hash.clone()));
         }
         let options = Options {
             nodes: swarm.nodes.clone(),
@@ -195,6 +205,7 @@ impl Run {
             asking: None,
             actors: vec![],
             apps: vec![(counter.hash, counter.app), (relay.hash, relay.app)],
+            served,
         };
         let sim = Sim::<ServedMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;

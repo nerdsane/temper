@@ -8,7 +8,10 @@
 use crate::client::{Asks, To};
 use temper_ir::kinds::App;
 use temper_kernel::commit::CommitRecord;
+use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::log::{LOG_PREFIX, log_key};
+use temper_kernel::scope::{RunningScope, mint_running};
+use temper_kernel::start::Holding;
 use temper_sim::{Event, Request, StoredFile, World};
 
 /// A SPEC promise, by its id.
@@ -44,6 +47,7 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_timers_messages::EachArmingEndsOnce),
         Box::new(super::inv_timers_messages::MessagesInTheirSendersOrder),
         Box::new(super::inv_door::DoorHolds::default()),
+        Box::new(super::inv_door::RefusalsHold::default()),
     ]
 }
 
@@ -81,13 +85,20 @@ pub const fn answered(ended: Option<&Event>) -> bool {
     matches!(ended, Some(Event::Answered { .. }))
 }
 
+/// Each app a storm loaded, by the hash of the bundle it is served under.
+pub type Loaded = [(String, App)];
+
+/// Each app's control actor, by its runtime name, with the hash of the bundle its app was loaded under there.
+pub type ServedAt = [(String, String)];
+
 /// What a real observer of the run can see at one moment.
 pub struct Observed<'a> {
     world: &'a World<'a>,
     heard: &'a [Heard],
     asking: Option<&'a Heard>,
     actors: &'a [String],
-    apps: &'a [(String, App)],
+    apps: &'a Loaded,
+    served: &'a ServedAt,
 }
 
 impl<'a> Observed<'a> {
@@ -96,7 +107,7 @@ impl<'a> Observed<'a> {
         world: &'a World<'a>,
         (heard, asking): (&'a [Heard], Option<&'a Heard>),
         actors: &'a [String],
-        apps: &'a [(String, App)],
+        (apps, served): (&'a Loaded, &'a ServedAt),
     ) -> Self {
         Self {
             world,
@@ -104,6 +115,7 @@ impl<'a> Observed<'a> {
             asking,
             actors,
             apps,
+            served,
         }
     }
 
@@ -111,6 +123,12 @@ impl<'a> Observed<'a> {
     #[must_use]
     pub fn now_ms(&self) -> u64 {
         self.world.elapsed_ms()
+    }
+
+    /// The time now on a clock with no skew, which each node's own clock is within the stated skew of.
+    #[must_use]
+    pub fn wall_ms(&self) -> u64 {
+        self.world.wall_ms()
     }
 
     /// The nodes there are.
@@ -154,6 +172,34 @@ impl<'a> Observed<'a> {
     #[must_use]
     pub fn app_of(&self, bundle: &str) -> Option<&App> {
         self.apps.iter().find(|(hash, _)| hash == bundle).map(|(_, app)| app)
+    }
+
+    /// The app this actor is one of, as the storm loaded it at that app's place: what a caller knows of what it asks,
+    /// where no commit names a bundle (a refused first move's actor has none).
+    #[must_use]
+    pub fn app_served(&self, actor: &str) -> Option<&App> {
+        let Ok(RunningScope::Actor(actor)) = mint_running(actor) else {
+            return None;
+        };
+        let control = format!("{}{CONTROL_ACTOR}", actor.app().app_key_prefix());
+        let (_, bundle) = self.served.iter().find(|(named, _)| *named == control)?;
+        self.app_of(bundle)
+    }
+
+    /// Each actor this node holds now, by its runtime name: each its status reports it serves (S-CLUSTER-07) at the epoch
+    /// the bucket's owner record names, so the one node the runtime says owns it.
+    #[must_use]
+    pub fn holding(&self, node: u64) -> Vec<String> {
+        let nodes = self.world.nodes();
+        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
+            return vec![];
+        };
+        let owns = |actor: &str, epoch: u64| self.world.owner_epoch(actor) == Some(epoch);
+        let holds = view.actor_reports().into_iter().filter(|report| match report.holding {
+            Holding::Serving { epoch } => owns(&report.actor, epoch),
+            Holding::NotHeld | Holding::InItsHook | Holding::OnItsWay => false,
+        });
+        holds.map(|report| report.actor).collect()
     }
 
     /// The change files the bucket holds for this actor.
