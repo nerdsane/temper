@@ -97,7 +97,9 @@ const BUILD_SETTINGS: [&str; 7] = [
 /// Names that change what git sees in the tree, in whatever directory.
 const GIT_SETTINGS: [&str; 3] = [".gitignore", ".gitattributes", ".gitmodules"];
 /// Paths where adding is free but changing or deleting needs approval. The scenarios crate holds what
-/// scenarios share, and a line there can loosen every one of them.
+/// scenarios share, and a line there can loosen every one of them. The simulator is what every scenario runs on, so a
+/// line there can loosen all of them too: a fault it stops drawing, a bound it widens, a copy of production it holds
+/// in place of production (decision 183, rule 11).
 const PROTECTED_IF_CHANGED: &[&str] = &[
     "checks/",
     "models/",
@@ -105,6 +107,7 @@ const PROTECTED_IF_CHANGED: &[&str] = &[
     "plants/",
     "guard-canaries/",
     "crates/temper-scenarios/",
+    "crates/temper-sim/",
 ];
 /// Files in `checks/` that are its data. Every other file there is a check.
 const CHECK_DATA: [&str; 2] = ["crates.txt", "dst-seeds"];
