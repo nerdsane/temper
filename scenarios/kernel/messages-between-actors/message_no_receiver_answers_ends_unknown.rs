@@ -7,8 +7,8 @@
 //! takes its declared path. Before that it says nothing. After it no copy of the message leaves. Each record is asked
 //! as a node's door asks it, by its type and id, and each log is read under the name the door gives its actor.
 use super::parcels::{
-    BROKEN_DEPOT, MINUTE_MS, NODES, PAST_ANY_LEASE_MS, Parcels, WATCHED_MS, Watching, actions_of, at_the_door,
-    moved_at_the_door, no_faults, outcomes_of, pass_days, scripted, stopped, time_ms,
+    BROKEN_DEPOT, NODES, PAST_ANY_LEASE_MS, Parcels, WATCHED_MS, Watching, actions_of, at_the_door, moved_at_the_door,
+    no_faults, outcomes_of, pass_days, scripted, stopped, time_ms,
 };
 use crate::Ending;
 use temper_ir::limits::{ALLOWED_CLOCK_SKEW, MESSAGE_RESEND_BOUND};
@@ -16,8 +16,8 @@ use temper_kernel::commit::MessageEnded;
 use temper_sim::{Failure, Sim};
 
 const ORDER: &str = "o-lost";
-/// How long past its bound a message is watched, for a copy still leaving.
-const WATCHED_AFTER_MS: u64 = 60 * MINUTE_MS;
+/// How long past its bound a message is watched, for a copy still leaving: an hour.
+const WATCHED_AFTER_MS: u64 = 3_600_000;
 
 fn script(sim: &mut Sim<Parcels>, checks: &mut Watching, seed: u64) -> Result<(), Failure> {
     let order = at_the_door("Order", ORDER);

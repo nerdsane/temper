@@ -778,6 +778,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `crates/temper-serve/src/bin/temper-serve.rs` `run`, and `crates/temper-io/src/listen.rs` `take_connections`.
 - **Fixed:** this push. Serve binds and takes connections before its start (`listen_from_now`) and opens a `Ready` once it has ended. `take_connections` holds each whole request until its node is ready, counted under `REQUESTS_AT_ONCE`, and one still held at `REQUEST_READ_WITHIN` hears `not_ready`, a 503 `unavailable` that nothing of it committed, which a caller may ask again under its key (the lead's design, 11 November). What still says nothing of a node's readiness is NOT-WIRED's row "A node's readiness".
 
+## 176. A node-local task's kernel move was read as a write under no key, so a caller gave up on a repeat its log answers by its first receipt
+
+- **Scenario:** `a_follow_on_acts_as_its_cause_stored` seed 2 (caller-identity), on that world moved onto the scenarios' one client (`work/dstp-B2-caller-identity`, first at d49fd87bc, again at 361dc0172): "a kernel move was never answered". On main cdf83ef4a it is green: that world's own caller sent anything again.
+- **Found at:** d49fd87bc, B2's move of caller-identity onto the one client (decision 164 (h)), not on main.
+- **Found by:** (a) DST, with the fault it needed: the scenario sends `KernelMove { cause: Period { period: 1 } }` through the one client under the seed's faults, its attempt is told it may have run, and the client asks nothing more, since `Asks::of` says a write under no key may not be asked again after "may have run" (B2's triage, 11 November).
+- **Wrong:** a kernel move is kept under its cause's key, and its actor's log answers a repeat of the same cause by its first receipt (S-COMMIT-01, S-COMMIT-03): `MoveMachine::run_kernel_move` keys it by `commit_key(cause)`, which is `kernel_move_key`, and answers `log.answering(&key, ..)` as `Replayed`; a conversion's repeat finds its log converted already. `Asks::of`, the kernel's one saying of what a request asks, had no form for a `KernelMove` and read it as a write under no key, so a caller that asks by it gave up on a repeat that production answers safely. temper-serve's `is_of_a_move` reads it as no read either way, so nothing serve decides changed.
+- **Where:** our code: `Asks::of` in `crates/temper-kernel/src/asks.rs`.
+- **Fixed:** this push. `Asks::of` reads a `KernelMove` as `UnderItsKey`. Red, then green, on ws-9 (11 November): seed 2 at 361dc0172, "a kernel move was never answered"; at 4eebbe537, 361dc0172 with only this change, it passes.
+
 # Part 2: bugs in the DST harness itself
 
 ## 167. A drawn fault handed a restore torn bytes as if whole, which no real node's bucket client does

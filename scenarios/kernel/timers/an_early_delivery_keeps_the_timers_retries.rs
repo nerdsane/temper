@@ -9,7 +9,7 @@ use crate::kernel_commit_core::books::{self, Script, action, arm, from, move_of,
 use crate::kernel_commit_core::orders::{LogRule, LogView};
 use std::collections::BTreeMap;
 use temper_ir::kinds::App;
-use temper_ir::limits::TIMER_DELIVERY_RETRIES;
+use temper_ir::limits::{TIMER_DELIVERY_RETRIES, WAKE_SCAN_EVERY};
 use temper_kernel::commit::{CommitCause, KernelCause, MachineFrom, MoveTable, Serving};
 use temper_sim::{Event, Failure, Options, Step};
 use temper_step::TransitionTable;
@@ -19,8 +19,9 @@ const SOON_MS: i128 = 2_000;
 const LATE_MS: i128 = 40_000;
 /// Past the year 9999, where the host refuses to set a timer, so the move that arms this fails in its commit.
 const PAST_ANY_DEADLINE_MS: i128 = 253_402_300_800_000;
-const MINUTE_MS: u64 = 60_000;
-/// How long the host may go on with its retries, at a worst backoff of two minutes.
+/// How many of the elected scanner's periods the host may go on with its retries for, at a worst backoff of two minutes.
+/// The wait looks once a period (`WAKE_SCAN_EVERY`, which a run's nodes scan by): the host's backoff paces the retries
+/// themselves, inside it.
 const MOST_MINUTES: u64 = 60;
 const LOOK_EVERY_MS: u64 = 1_000;
 const WAIT_FOR_THE_EARLY_ONE_MS: u64 = 30_000;
@@ -127,7 +128,7 @@ fn script(run: &mut Run) -> Result<(), Failure> {
         if run.log_on(1, ACCOUNT)?.iter().any(is_give_up) {
             break;
         }
-        run.pass(MINUTE_MS)?;
+        run.pass(WAKE_SCAN_EVERY.value().0)?;
     }
     if !run.log_on(1, ACCOUNT)?.iter().any(is_give_up) {
         return run.fail(format!(
