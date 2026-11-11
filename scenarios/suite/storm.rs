@@ -722,11 +722,14 @@ impl Run {
         };
         let principal = apps::caller(tenant.counter.or(tenant.relay)?.tenant, kind);
         // A caller asks a move of an app its tenant has installed.
-        let moves: Vec<usize> = [(tenant.counter, [0, 1, 2].as_slice()), (tenant.relay, [3, 4].as_slice())]
-            .iter()
-            .filter(|(app, _)| app.is_some())
-            .flat_map(|(_, moves)| moves.iter().copied())
-            .collect();
+        let moves: Vec<usize> = [
+            (tenant.counter, [0, 1, 2].as_slice()),
+            (tenant.relay, [3, 4].as_slice()),
+        ]
+        .iter()
+        .filter(|(app, _)| app.is_some())
+        .flat_map(|(_, moves)| moves.iter().copied())
+        .collect();
         let (place, set, action, input) = match moves.get(self.draw.choose(moves.len().max(1))).copied()? {
             0 => (
                 tenant.counter?,
