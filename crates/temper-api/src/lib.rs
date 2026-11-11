@@ -90,7 +90,7 @@ use crate::refusal::{
     Status, answer, by_policy, document, failed, of_caller, of_control, of_move, of_platform, refused, refused_for,
     refused_naming, refused_past, telling, unavailable,
 };
-use crate::route::{Describing, Route, actor_of, route_of};
+use crate::route::{Describing, actor_of};
 pub use crate::route::{Route, route_of};
 pub use crate::status::{NodeAsk, NodeHeard};
 use crate::status::{StatusAsked, StatusAt};
