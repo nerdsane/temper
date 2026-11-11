@@ -330,419 +330,433 @@ scenario=a_body_past_its_cap_is_heard_refused seed=3 commit=8c13c1d58c09021d72f9
 
 ## On the one client, faults drawn in every wait
 
-`work/dstp-B3-real-app-inputs` @ 51a92961b, on first-path's and api-and-install's, on `work/real-client-pf` @ aeb90268e:
-the world's own `ask_now`, `Shell::raw` (replies matched by a request's bytes alone, DST-FINDINGS 157's kind) and
-`round`/`run_out` removed; a request a script makes alone, `of_control`, `commits`, `log_of`, the first start and what
-`under_faults` leaves out ask one ask at a time through the node's door by crates/temper-scenarios/src/client.rs; an
-ask `under_faults` leaves still out hears its own end within its time (`client::hear_ends`) before the API is told;
-a turn's `wait_ms` and `http_until_told`'s wait run under the seed's schedule (`client::wait`).
-`deploys_the_later_version` waits for the deploy's answer again (stream D's restoration row 85; row B3-15 names
-docs/NOT-WIRED.md:58, by which that answer may never come on a cluster). Seeds 0-19, twice (run rai-51a92961b, ws-4,
-06:53-06:57 UTC, 11 Nov; no trace differed between the two): 378 of 420 red, by cause below (rows of
-run/unit-notes/dst-pathologies.md); the same seeds and traces as at 498222703 (run rai-498222703) before the tail
-waited. No seed reached the restored deploy wait: a_repeat_is_read_as_it_was_sent's 20 stop earlier (12 at its setup,
-8 at its first moves). No assertion of a script changed.
+`work/dstp-B3-real-app-inputs` @ b0a215f57, merged with main 49c792e7c: the world's own `ask_now` and `Shell::raw`
+(replies matched by a request's bytes alone, DST-FINDINGS 157's kind) removed; a request a script makes alone (`http`),
+`of_control`, `commits`, `log_of` and the first start ask one ask at a time through the node's door by
+crates/temper-scenarios/src/client.rs, and a turn's `wait_ms` and `http_until_told`'s wait run under the seed's schedule
+(`client::wait`). `deploys_the_later_version` waits for the deploy's answer again (stream D's restoration row 85; row
+B3-15 names docs/NOT-WIRED.md:58, by which that answer may never come on a cluster). What `under_faults` leaves is
+main's racing loop (`round`/`run_out`), the world's own client still (inventory row B-23). Seeds 0-19 once at this
+commit (run pre-rai-b0a215f57, ws-9, 13:50-13:52 UTC, 11 Nov): 397 of 440 red, by cause below (rows of
+run/unit-notes/dst-pathologies.md), main's new a_spawn_makes_only_its_own_records_child among them (17, every one a
+setup request or a log's read under the faults). No seed reached the restored deploy wait. No assertion of a script
+changed. The red this move shows: a planted door that answers an actor with files as one with none (scratch, never
+committed) fails every seed 0-2 here with "a tenant, under the platform's credential should have gone through, and got
+401 {"code":"unknown_issuer"}", and passes at main 8c72881f6 on the world's own client, whose asks went past the door.
 
 The world's setup and the script under default faults (row B3-9; stream F traced a red of this kind, typed-status's
 seed 5, F-10: a full disk, then a partition from the bucket that nothing could answer through; not production's): a
 script's request answered 503 "unavailable" or "unknown", or heard a listener's 503, the cluster's first start
-unanswered, a log's read that reached no handler, and one key_held refusal that named no line holding the value
-(a_conflict_names_the_child_that_holds_a_value seed 17). The world runs three nodes under `Options::default()`'s
-faults, which every wait now meets.
+unanswered, a log's read that reached no handler, and key_held refusals that named no line holding the value
+(a_conflict_names_the_child_that_holds_a_value, row B3-16, for stream F). The world runs three nodes under
+`Options::default()`'s faults, which every wait now meets.
 
-scenario=a_child_is_reached_after_a_live_deploy seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_after_a_live_deploy seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_after_a_live_deploy seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_after_a_live_deploy seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_after_a_live_deploy seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_child_is_reached_after_a_live_deploy seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_after_a_live_deploy seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the first move of the order o1 should have gone through, and got 503 {"code":"unknown"}
-scenario=a_child_is_reached_after_a_live_deploy seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_after_a_live_deploy seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_child_is_reached_after_a_live_deploy seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_after_a_live_deploy seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_after_a_live_deploy seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_after_a_live_deploy seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_by_its_id seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_by_its_id seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_by_its_id seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_by_its_id seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_by_its_id seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_child_is_reached_by_its_id seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_by_its_id seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the first move of the order o1 should have gone through, and got 503 {"code":"unknown"}
-scenario=a_child_is_reached_by_its_id seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a line under the part "x.y" should have been refused as effect, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_by_its_id seed=12 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a move of the line o1.none should have been refused as no_such_record, and got 503 {"code":"unknown"}
-scenario=a_child_is_reached_by_its_id seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_by_its_id seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_child_is_reached_by_its_id seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_by_its_id seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_by_its_id seed=17 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a move of the line o1.none should have been refused as no_such_record, and got 503 {"code":"unknown"}
-scenario=a_child_is_reached_by_its_id seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_child_is_reached_by_its_id seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_id_names_one_actor seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_id_names_one_actor seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_id_names_one_actor seed=2 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a line under customer:one/two should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_id_names_one_actor seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_id_names_one_actor seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_id_names_one_actor seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=any_id_names_one_actor seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_id_names_one_actor seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a first move on an order with the id plain should have gone through, and got 503 {"code":"unknown"}
-scenario=any_id_names_one_actor seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a line under customer:one/two should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_id_names_one_actor seed=9 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a line under plain should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_id_names_one_actor seed=10 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a line under café 日本語 should have gone through, and got 503 {"code":"unknown"}
-scenario=any_id_names_one_actor seed=11 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a read of a line under dot.in.it should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_id_names_one_actor seed=12 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a line under café 日本語 should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_id_names_one_actor seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_id_names_one_actor seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=any_id_names_one_actor seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_id_names_one_actor seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_id_names_one_actor seed=17 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a line under plain should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_id_names_one_actor seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_id_names_one_actor seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_conflict_names_the_child_that_holds_a_value seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_conflict_names_the_child_that_holds_a_value seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_conflict_names_the_child_that_holds_a_value seed=2 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a reviewer's read of a line should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_conflict_names_the_child_that_holds_a_value seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_conflict_names_the_child_that_holds_a_value seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_conflict_names_the_child_that_holds_a_value seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_conflict_names_the_child_that_holds_a_value seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_conflict_names_the_child_that_holds_a_value seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the first move of the order o1 should have gone through, and got 503 {"code":"unknown"}
-scenario=a_conflict_names_the_child_that_holds_a_value seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a line whose sku another holds, by one who can't read that line should have been refused as key_held, and got 503 {"code":"unavailable"}
-scenario=a_conflict_names_the_child_that_holds_a_value seed=9 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a line whose sku another holds, by one who can't read that line should have been refused as key_held, and got 503 {"code":"unknown"}
-scenario=a_conflict_names_the_child_that_holds_a_value seed=10 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a line whose sku another holds, by one who may read that line and not its sku should have been refused as key_held, and got 503 {"code":"unknown"}
-scenario=a_conflict_names_the_child_that_holds_a_value seed=12 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a line under o1b should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_conflict_names_the_child_that_holds_a_value seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_conflict_names_the_child_that_holds_a_value seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_conflict_names_the_child_that_holds_a_value seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_conflict_names_the_child_that_holds_a_value seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_conflict_names_the_child_that_holds_a_value seed=17 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a conflict should name the line that holds it, and said 409 {"code":"key_held","key":"by_sku","refused_by":{"kind":"key_held","key":"by_sku"},"would_pass":{"kind":"another_value_of_the_key"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the unique key by_sku, whose value another record holds; another value of that key would pass. No decision would change this."}
-scenario=a_conflict_names_the_child_that_holds_a_value seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_conflict_names_the_child_that_holds_a_value seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_message_reaches_a_child_of_another_group seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_message_reaches_a_child_of_another_group seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_message_reaches_a_child_of_another_group seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_message_reaches_a_child_of_another_group seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_message_reaches_a_child_of_another_group seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_message_reaches_a_child_of_another_group seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_message_reaches_a_child_of_another_group seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the first move of the order o3 should have gone through, and got 503 {"code":"unknown"}
-scenario=a_message_reaches_a_child_of_another_group seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_message_reaches_a_child_of_another_group seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_message_reaches_a_child_of_another_group seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_message_reaches_a_child_of_another_group seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_message_reaches_a_child_of_another_group seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_message_reaches_a_child_of_another_group seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_move_reads_what_its_app_declares seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_move_reads_what_its_app_declares seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_move_reads_what_its_app_declares seed=2 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a read of ta426317831d3dc446094186ffe2755ef-a88e1cf5ccb3249b766e973e6cda4eea9-Note-case-4 reached no handler: it ended MayHaveRun
-scenario=a_move_reads_what_its_app_declares seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_move_reads_what_its_app_declares seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_move_reads_what_its_app_declares seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_move_reads_what_its_app_declares seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_move_reads_what_its_app_declares seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a write that leaves its options out should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_move_reads_what_its_app_declares seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a write that leaves its options out should have gone through, and got 503 {"code":"unknown"}
-scenario=a_move_reads_what_its_app_declares seed=9 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=also_tag given as "None" should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_move_reads_what_its_app_declares seed=10 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=aside given as "None" should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_move_reads_what_its_app_declares seed=11 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=says given as "a \"quoted\" word" should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_move_reads_what_its_app_declares seed=12 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=says given as "a \"quoted\" word" should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_move_reads_what_its_app_declares seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_move_reads_what_its_app_declares seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_move_reads_what_its_app_declares seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_move_reads_what_its_app_declares seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_move_reads_what_its_app_declares seed=17 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=count given as {"Some":7} should have gone through, and got 503 {"code":"unknown"}
-scenario=a_move_reads_what_its_app_declares seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_move_reads_what_its_app_declares seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_wrong_value_moves_nothing seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_wrong_value_moves_nothing seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_wrong_value_moves_nothing seed=2 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=count given as "Some" should have been refused as bad_input, and got 503 {"code":"unavailable"}
-scenario=a_wrong_value_moves_nothing seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_wrong_value_moves_nothing seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_wrong_value_moves_nothing seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_wrong_value_moves_nothing seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_wrong_value_moves_nothing seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a write with every key of its type should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_wrong_value_moves_nothing seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a write with every key of its type should have gone through, and got 503 {"code":"unknown"}
-scenario=a_wrong_value_moves_nothing seed=9 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=says given as ["never_a_value"] should have been refused as bad_input, and got 503 {"code":"unavailable"}
-scenario=a_wrong_value_moves_nothing seed=10 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=says given as {"never_a_value":1} should have been refused as bad_input, and got 503 {"code":"unavailable"}
-scenario=a_wrong_value_moves_nothing seed=11 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=says given as {"never_a_value":1} should have been refused as bad_input, and got 503 {"code":"unavailable"}
-scenario=a_wrong_value_moves_nothing seed=12 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=count given as "7" should have been refused as bad_input, and got 503 {"code":"unavailable"}
-scenario=a_wrong_value_moves_nothing seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_wrong_value_moves_nothing seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_wrong_value_moves_nothing seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_wrong_value_moves_nothing seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_wrong_value_moves_nothing seed=17 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=aside given as 5 should have been refused as bad_input, and got 503 {"code":"unavailable"}
-scenario=a_wrong_value_moves_nothing seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_wrong_value_moves_nothing seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_path_names_its_actions_record seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_path_names_its_actions_record seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_path_names_its_actions_record seed=2 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=an action no record declares should have been refused as undeclared_action, and got 503 {"code":"unavailable"}
-scenario=a_path_names_its_actions_record seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_path_names_its_actions_record seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_path_names_its_actions_record seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_path_names_its_actions_record seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_path_names_its_actions_record seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the first tag under an id, in its own set should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_path_names_its_actions_record seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the first tag under an id, in its own set should have gone through, and got 503 {"code":"unknown"}
-scenario=a_path_names_its_actions_record seed=9 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a move at /apps/d43f9971da3f83f9f2c9332a15d2328c/tdata/Tag('one')/App.write should have been refused as undeclared_action, and got 503 {"code":"unavailable"}
-scenario=a_path_names_its_actions_record seed=10 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a move at /apps/a12914a44c02a3979932086b2193a4f6/tdata/Elsewhere('one')/App.write should have been refused as undeclared_action, and got 503 {"code":"unavailable"}
-scenario=a_path_names_its_actions_record seed=11 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a move at /apps/6f975a03c365100fee98037f396bc42/tdata/Note('one')/App.make_tag should have been refused as undeclared_action, and got 503 {"code":"unavailable"}
-scenario=a_path_names_its_actions_record seed=12 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a move at /apps/592bfa09801a8b14b49a21ba055660/tdata/Elsewhere('one')/App.make_tag should have been refused as undeclared_action, and got 503 {"code":"unavailable"}
-scenario=a_path_names_its_actions_record seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_path_names_its_actions_record seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_path_names_its_actions_record seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_path_names_its_actions_record seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_path_names_its_actions_record seed=17 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a second first move in the tag's own set should have been refused as record_exists, and got 503 {"code":"unknown"}
-scenario=a_path_names_its_actions_record seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_path_names_its_actions_record seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_repeat_is_read_as_it_was_sent seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_repeat_is_read_as_it_was_sent seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a move this version's record declares should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_repeat_is_read_as_it_was_sent seed=2 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_repeat_is_read_as_it_was_sent seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the same body in another order should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_repeat_is_read_as_it_was_sent seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_repeat_is_read_as_it_was_sent seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_repeat_is_read_as_it_was_sent seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a move this version's record declares should have gone through, and got 503 {"code":"unknown"}
-scenario=a_repeat_is_read_as_it_was_sent seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_repeat_is_read_as_it_was_sent seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a move whose input a record reads should have gone through, and got 503 {"code":"unknown"}
-scenario=a_repeat_is_read_as_it_was_sent seed=9 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the same body in another order should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_repeat_is_read_as_it_was_sent seed=10 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a move this version's record declares should have gone through, and got 503 {"code":"unknown"}
-scenario=a_repeat_is_read_as_it_was_sent seed=11 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a move whose input a record reads should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_repeat_is_read_as_it_was_sent seed=12 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_repeat_is_read_as_it_was_sent seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_repeat_is_read_as_it_was_sent seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_repeat_is_read_as_it_was_sent seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_repeat_is_read_as_it_was_sent seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_repeat_is_read_as_it_was_sent seed=17 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the same body in another order should have gone through, and got 503 {"code":"unknown"}
-scenario=a_repeat_is_read_as_it_was_sent seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_repeat_is_read_as_it_was_sent seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_value_is_claimed_through_the_route seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_value_is_claimed_through_the_route seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_value_is_claimed_through_the_route seed=2 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a read of ta426317831d3dc446094186ffe2755ef-a88e1cf5ccb3249b766e973e6cda4eea9-Account-a3 reached no handler: it ended NeverRan
-scenario=a_value_is_claimed_through_the_route seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_value_is_claimed_through_the_route seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_value_is_claimed_through_the_route seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_value_is_claimed_through_the_route seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_value_is_claimed_through_the_route seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the first account under a value should have gone through, and got 503 {"code":"unknown"}
-scenario=a_value_is_claimed_through_the_route seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=an account that gives its option should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_value_is_claimed_through_the_route seed=9 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a sign-up under a set of no record should have been refused as undeclared_action, and got 503 {"code":"unavailable"}
-scenario=a_value_is_claimed_through_the_route seed=10 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the first account under a value should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_value_is_claimed_through_the_route seed=12 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the first account under a value should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_value_is_claimed_through_the_route seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_value_is_claimed_through_the_route seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_value_is_claimed_through_the_route seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_value_is_claimed_through_the_route seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_value_is_claimed_through_the_route seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_value_is_claimed_through_the_route seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=an_input_option_takes_what_it_holds seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=an_input_option_takes_what_it_holds seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=an_input_option_takes_what_it_holds seed=2 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=count given as -7 should have gone through, and got 503 {"code":"unknown"}
-scenario=an_input_option_takes_what_it_holds seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=an_input_option_takes_what_it_holds seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=an_input_option_takes_what_it_holds seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=an_input_option_takes_what_it_holds seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=an_input_option_takes_what_it_holds seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=an option given as what it holds should have gone through, and got 503 {"code":"unknown"}
-scenario=an_input_option_takes_what_it_holds seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the stated form under a bare value's key should have been refused as key_conflict, and got 503 {"code":"unknown"}
-scenario=an_input_option_takes_what_it_holds seed=9 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=also_tag given as 5 should have been refused as bad_input, and got 503 {"code":"unavailable"}
-scenario=an_input_option_takes_what_it_holds seed=10 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a text option given the string None should have gone through, and got 503 {"code":"unavailable"}
-scenario=an_input_option_takes_what_it_holds seed=12 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=aside given as "Some" should have gone through, and got 503 {"code":"unavailable"}
-scenario=an_input_option_takes_what_it_holds seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=an_input_option_takes_what_it_holds seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=an_input_option_takes_what_it_holds seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=an_input_option_takes_what_it_holds seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=an_input_option_takes_what_it_holds seed=17 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=aside given as "a word" should have gone through, and got 503 {"code":"unknown"}
-scenario=an_input_option_takes_what_it_holds seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=an_input_option_takes_what_it_holds seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_read_gives_what_a_move_takes seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_read_gives_what_a_move_takes seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_read_gives_what_a_move_takes seed=2 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a write of what a read gave should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_read_gives_what_a_move_takes seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_read_gives_what_a_move_takes seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_read_gives_what_a_move_takes seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_read_gives_what_a_move_takes seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_read_gives_what_a_move_takes seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a write of a big total should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_read_gives_what_a_move_takes seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a write of a big total should have gone through, and got 503 {"code":"unknown"}
-scenario=a_read_gives_what_a_move_takes seed=9 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a write of what a read gave should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_read_gives_what_a_move_takes seed=10 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a read of the copy should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_read_gives_what_a_move_takes seed=11 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a read of it should have gone through, and got 503 {"code":"unavailable","failed":"runtime","words":"the runtime could not answer"}
-scenario=a_read_gives_what_a_move_takes seed=12 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app's OpenAPI document should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_read_gives_what_a_move_takes seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_read_gives_what_a_move_takes seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_read_gives_what_a_move_takes seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_read_gives_what_a_move_takes seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_read_gives_what_a_move_takes seed=17 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a read that selects total should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_read_gives_what_a_move_takes seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_read_gives_what_a_move_takes seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_refused_page_says_why seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_refused_page_says_why seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_refused_page_says_why seed=2 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a refused page should have been refused as not_allowed, and got 503 {"code":"unavailable"}
-scenario=a_refused_page_says_why seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_refused_page_says_why seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_refused_page_says_why seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_refused_page_says_why seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_refused_page_says_why seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a person's first move should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_refused_page_says_why seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a person's first move should have gone through, and got 503 {"code":"unknown"}
-scenario=a_refused_page_says_why seed=9 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a refused page should have been refused as not_allowed, and got 503 {"code":"unavailable"}
-scenario=a_refused_page_says_why seed=11 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a page for someone who may read should have gone through, and got 503 {"code":"unavailable","failed":"runtime","words":"the runtime could not answer"}
-scenario=a_refused_page_says_why seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_refused_page_says_why seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_refused_page_says_why seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_refused_page_says_why seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_refused_page_says_why seed=17 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a refused read should have been refused as not_allowed, and got 503 {"code":"unavailable"}
-scenario=a_refused_page_says_why seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_refused_page_says_why seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=2 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a move that names what a first move made should have gone through, and got 503 {"code":"unknown"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_create_with_no_id_gets_one_by_its_key seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a first move that names no id should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a first move that names no id should have gone through, and got 503 {"code":"unknown"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=9 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=another body under one key should have been refused as key_conflict, and got 503 {"code":"unavailable"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=10 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=another body under one key should have been refused as key_conflict, and got 503 {"code":"unavailable"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=11 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a move that names what a first move made should have gone through, and got 503 {"code":"unknown"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=12 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=another person's first move under one key should have gone through, and got 503 {"code":"unknown"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_create_with_no_id_gets_one_by_its_key seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=17 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a later move that names no id should have been refused as no_such_record, and got 503 {"code":"unavailable"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_create_with_no_id_gets_one_by_its_key seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_binding_lists_its_agents_kinds seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_binding_lists_its_agents_kinds seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_binding_lists_its_agents_kinds seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_kind_comes_from_its_credential_alone seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_kind_comes_from_its_credential_alone seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/other's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_kind_comes_from_its_credential_alone seed=2 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_kind_comes_from_its_credential_alone seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_kind_comes_from_its_credential_alone seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_kind_comes_from_its_credential_alone seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_kind_comes_from_its_credential_alone seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_kind_comes_from_its_credential_alone seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_kind_comes_from_its_credential_alone seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_kind_comes_from_its_credential_alone seed=9 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a program of no kind should have been refused as not_allowed, and got 503 {"code":"unknown"}
-scenario=a_kind_comes_from_its_credential_alone seed=10 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_kind_comes_from_its_credential_alone seed=11 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a program of no kind should have been refused as not_allowed, and got 503 {"code":"unknown"}
-scenario=a_kind_comes_from_its_credential_alone seed=12 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a program of no kind should have been refused as not_allowed, and got 503 {"code":"unavailable"}
-scenario=a_kind_comes_from_its_credential_alone seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/other's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_kind_comes_from_its_credential_alone seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_kind_comes_from_its_credential_alone seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_kind_comes_from_its_credential_alone seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/other's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_kind_comes_from_its_credential_alone seed=17 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a person's first move should have gone through, and got 503 {"code":"unknown"}
-scenario=a_kind_comes_from_its_credential_alone seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_kind_comes_from_its_credential_alone seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_long_id_is_kept_as_a_short_one seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_long_id_is_kept_as_a_short_one seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_long_id_is_kept_as_a_short_one seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_long_id_is_kept_as_a_short_one seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_long_id_is_kept_as_a_short_one seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_long_id_is_kept_as_a_short_one seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_long_id_is_kept_as_a_short_one seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tag under a short id should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_long_id_is_kept_as_a_short_one seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tag under a short id should have gone through, and got 503 {"code":"unknown"}
-scenario=a_long_id_is_kept_as_a_short_one seed=10 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a second first move on a tag of 183 bytes, once its holder has died should have been refused as record_exists, and got 503 {"code":"unknown"}
-scenario=a_long_id_is_kept_as_a_short_one seed=12 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tag under an id of 800 bytes should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_long_id_is_kept_as_a_short_one seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_long_id_is_kept_as_a_short_one seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_long_id_is_kept_as_a_short_one seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_long_id_is_kept_as_a_short_one seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_long_id_is_kept_as_a_short_one seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_long_id_is_kept_as_a_short_one seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_program_id_that_is_no_text_is_no_person seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_program_id_that_is_no_text_is_no_person seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_program_id_that_is_no_text_is_no_person seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_program_id_that_is_no_text_is_no_person seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_program_id_that_is_no_text_is_no_person seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_program_id_that_is_no_text_is_no_person seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_program_id_that_is_no_text_is_no_person seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a person's first move should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_program_id_that_is_no_text_is_no_person seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a person's first move should have gone through, and got 503 {"code":"unknown"}
-scenario=a_program_id_that_is_no_text_is_no_person seed=11 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a program's amend should have been refused as not_allowed, and got 503 {"code":"unknown"}
-scenario=a_program_id_that_is_no_text_is_no_person seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_program_id_that_is_no_text_is_no_person seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_program_id_that_is_no_text_is_no_person seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_program_id_that_is_no_text_is_no_person seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_program_id_that_is_no_text_is_no_person seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_program_id_that_is_no_text_is_no_person seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a note's first move should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a note's first move should have gone through, and got 503 {"code":"unknown"}
-scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=9 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the same read once the silent connections were let go should have been answered with the note, and heard "HTTP/1.1 503 -\r\nconnection: close\r\ncontent-type: application/json\r\nx-temper-bundle: ce8262ffc4809e7c5b42dac6b2eb0ca774cc94dc51efa98c647ed375a6fcc78c\r\ncontent-length: 80\r\n\r\n{\"code\":\"unavailable\",\"failed\":\"runtime\",\"words\":\"the runtime could not answer\"}"
-scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=12 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the same read once the silent connections were let go should have been answered with the note, and heard "HTTP/1.1 503 -\r\nconnection: close\r\ncontent-type: application/json\r\ncontent-length: 22\r\n\r\n{\"code\":\"unavailable\"}"
-scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_body_past_its_cap_is_heard_refused seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_body_past_its_cap_is_heard_refused seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_body_past_its_cap_is_heard_refused seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_body_past_its_cap_is_heard_refused seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_body_past_its_cap_is_heard_refused seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_body_past_its_cap_is_heard_refused seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_body_past_its_cap_is_heard_refused seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a write within the limits after a refused one should have gone through, and heard "HTTP/1.1 503 -\r\nconnection: close\r\ncontent-type: application/json\r\ncontent-length: 22\r\n\r\n{\"code\":\"unavailable\"}"
-scenario=a_body_past_its_cap_is_heard_refused seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a write within the limits after a refused one should have gone through, and heard "HTTP/1.1 503 -\r\nconnection: close\r\ncontent-type: application/json\r\nx-temper-bundle: ce8262ffc4809e7c5b42dac6b2eb0ca774cc94dc51efa98c647ed375a6fcc78c\r\ncontent-length: 18\r\n\r\n{\"code\":\"unknown\"}"
-scenario=a_body_past_its_cap_is_heard_refused seed=11 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a read within the limits after a refused one should have been answered with the note, and heard "HTTP/1.1 503 -\r\nconnection: close\r\ncontent-type: application/json\r\nx-temper-bundle: ce8262ffc4809e7c5b42dac6b2eb0ca774cc94dc51efa98c647ed375a6fcc78c\r\ncontent-length: 80\r\n\r\n{\"code\":\"unavailable\",\"failed\":\"runtime\",\"words\":\"the runtime could not answer\"}"
-scenario=a_body_past_its_cap_is_heard_refused seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_body_past_its_cap_is_heard_refused seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=a_body_past_its_cap_is_heard_refused seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_body_past_its_cap_is_heard_refused seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_body_past_its_cap_is_heard_refused seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=a_body_past_its_cap_is_heard_refused seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_valid_id_reaches_its_record seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_valid_id_reaches_its_record seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_valid_id_reaches_its_record seed=2 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a note under the id "customer:one/two" should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_valid_id_reaches_its_record seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_valid_id_reaches_its_record seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_valid_id_reaches_its_record seed=5 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=any_valid_id_reaches_its_record seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_valid_id_reaches_its_record seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a note under a plain id should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_valid_id_reaches_its_record seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a note under a plain id should have gone through, and got 503 {"code":"unknown"}
-scenario=any_valid_id_reaches_its_record seed=10 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a read of the note under the id "-" once it was written should have found "note 6", and got 503 {"code":"unavailable","failed":"runtime","words":"the runtime could not answer"}
-scenario=any_valid_id_reaches_its_record seed=12 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=an amend of the note under the id "café 日本語" should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_valid_id_reaches_its_record seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_valid_id_reaches_its_record seed=14 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=any_valid_id_reaches_its_record seed=15 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_valid_id_reaches_its_record seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_valid_id_reaches_its_record seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
-scenario=any_valid_id_reaches_its_record seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_after_a_live_deploy seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_after_a_live_deploy seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_after_a_live_deploy seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_after_a_live_deploy seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_after_a_live_deploy seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_child_is_reached_after_a_live_deploy seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_after_a_live_deploy seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the first move of the order o1 should have gone through, and got 503 {"code":"unknown"}
+scenario=a_child_is_reached_after_a_live_deploy seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_after_a_live_deploy seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_child_is_reached_after_a_live_deploy seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_after_a_live_deploy seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_after_a_live_deploy seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_after_a_live_deploy seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_by_its_id seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_by_its_id seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_by_its_id seed=2 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a read of the line none.l1 should have been refused as no_such_record, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_by_its_id seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_by_its_id seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_by_its_id seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_child_is_reached_by_its_id seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_by_its_id seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the first move of the order o1 should have gone through, and got 503 {"code":"unknown"}
+scenario=a_child_is_reached_by_its_id seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a line under the part "x.y" should have been refused as effect, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_by_its_id seed=12 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a move of the line o1.none should have been refused as no_such_record, and got 503 {"code":"unknown"}
+scenario=a_child_is_reached_by_its_id seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_by_its_id seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_child_is_reached_by_its_id seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_by_its_id seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_by_its_id seed=17 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a move of the line o1.none should have been refused as no_such_record, and got 503 {"code":"unknown"}
+scenario=a_child_is_reached_by_its_id seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_child_is_reached_by_its_id seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_id_names_one_actor seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_id_names_one_actor seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_id_names_one_actor seed=2 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a line under customer:one/two should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_id_names_one_actor seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_id_names_one_actor seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_id_names_one_actor seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=any_id_names_one_actor seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_id_names_one_actor seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a first move on an order with the id plain should have gone through, and got 503 {"code":"unknown"}
+scenario=any_id_names_one_actor seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a line under customer:one/two should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_id_names_one_actor seed=9 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a line under customer:one/two should have gone through, and got 503 {"code":"unknown"}
+scenario=any_id_names_one_actor seed=10 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a line under a'b should have gone through, and got 503 {"code":"unknown"}
+scenario=any_id_names_one_actor seed=11 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a line under dot.in.it should have gone through, and got 503 {"code":"unknown"}
+scenario=any_id_names_one_actor seed=12 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a line under café 日本語 should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_id_names_one_actor seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_id_names_one_actor seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=any_id_names_one_actor seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_id_names_one_actor seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_id_names_one_actor seed=17 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a first move on an order with the id _plain should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_id_names_one_actor seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_id_names_one_actor seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=2 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a line whose sku another line holds should have been refused as key_held, and got 503 {"code":"unknown"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_conflict_names_the_child_that_holds_a_value seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the first move of the order o1 should have gone through, and got 503 {"code":"unknown"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a line whose sku another holds, by one who can't read that line should have been refused as key_held, and got 503 {"code":"unavailable"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=9 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a line whose sku another holds, by one who can't read that line should have been refused as key_held, and got 503 {"code":"unknown"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=10 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a line whose sku another holds, by one who may read that line and not its sku should have been refused as key_held, and got 503 {"code":"unknown"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=11 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a conflict should name the line that holds it, and said 409 {"code":"key_held","key":"by_sku","refused_by":{"kind":"key_held","key":"by_sku"},"would_pass":{"kind":"another_value_of_the_key"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the unique key by_sku, whose value another record holds; another value of that key would pass. No decision would change this."}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=12 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a line under o1b should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_conflict_names_the_child_that_holds_a_value seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=17 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a line under o1b should have gone through, and got 503 {"code":"unknown"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_message_reaches_a_child_of_another_group seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_message_reaches_a_child_of_another_group seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_message_reaches_a_child_of_another_group seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_message_reaches_a_child_of_another_group seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_message_reaches_a_child_of_another_group seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_message_reaches_a_child_of_another_group seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_message_reaches_a_child_of_another_group seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the first move of the order o3 should have gone through, and got 503 {"code":"unknown"}
+scenario=a_message_reaches_a_child_of_another_group seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_message_reaches_a_child_of_another_group seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_message_reaches_a_child_of_another_group seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_message_reaches_a_child_of_another_group seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_message_reaches_a_child_of_another_group seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_message_reaches_a_child_of_another_group seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_move_reads_what_its_app_declares seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_move_reads_what_its_app_declares seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_move_reads_what_its_app_declares seed=2 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a read of ta426317831d3dc446094186ffe2755ef-a88e1cf5ccb3249b766e973e6cda4eea9-Note-case-4 reached no handler: it ended MayHaveRun
+scenario=a_move_reads_what_its_app_declares seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_move_reads_what_its_app_declares seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_move_reads_what_its_app_declares seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_move_reads_what_its_app_declares seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_move_reads_what_its_app_declares seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a write that leaves its options out should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_move_reads_what_its_app_declares seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a write that leaves its options out should have gone through, and got 503 {"code":"unknown"}
+scenario=a_move_reads_what_its_app_declares seed=9 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=also_tag given as "None" should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_move_reads_what_its_app_declares seed=10 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=aside given as "None" should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_move_reads_what_its_app_declares seed=11 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=says given as "a \"quoted\" word" should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_move_reads_what_its_app_declares seed=12 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=says given as "a \"quoted\" word" should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_move_reads_what_its_app_declares seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_move_reads_what_its_app_declares seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_move_reads_what_its_app_declares seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_move_reads_what_its_app_declares seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_move_reads_what_its_app_declares seed=17 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=count given as {"Some":7} should have gone through, and got 503 {"code":"unknown"}
+scenario=a_move_reads_what_its_app_declares seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_move_reads_what_its_app_declares seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_wrong_value_moves_nothing seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_wrong_value_moves_nothing seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_wrong_value_moves_nothing seed=2 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=count given as "Some" should have been refused as bad_input, and got 503 {"code":"unavailable"}
+scenario=a_wrong_value_moves_nothing seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_wrong_value_moves_nothing seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_wrong_value_moves_nothing seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_wrong_value_moves_nothing seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_wrong_value_moves_nothing seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a write with every key of its type should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_wrong_value_moves_nothing seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a write with every key of its type should have gone through, and got 503 {"code":"unknown"}
+scenario=a_wrong_value_moves_nothing seed=9 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=says given as ["never_a_value"] should have been refused as bad_input, and got 503 {"code":"unavailable"}
+scenario=a_wrong_value_moves_nothing seed=10 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=says given as {"never_a_value":1} should have been refused as bad_input, and got 503 {"code":"unavailable"}
+scenario=a_wrong_value_moves_nothing seed=11 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=says given as {"never_a_value":1} should have been refused as bad_input, and got 503 {"code":"unavailable"}
+scenario=a_wrong_value_moves_nothing seed=12 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=count given as "7" should have been refused as bad_input, and got 503 {"code":"unavailable"}
+scenario=a_wrong_value_moves_nothing seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_wrong_value_moves_nothing seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_wrong_value_moves_nothing seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_wrong_value_moves_nothing seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_wrong_value_moves_nothing seed=17 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=aside given as 5 should have been refused as bad_input, and got 503 {"code":"unavailable"}
+scenario=a_wrong_value_moves_nothing seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_wrong_value_moves_nothing seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_path_names_its_actions_record seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_path_names_its_actions_record seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_path_names_its_actions_record seed=2 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=an action no record declares should have been refused as undeclared_action, and got 503 {"code":"unavailable"}
+scenario=a_path_names_its_actions_record seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_path_names_its_actions_record seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_path_names_its_actions_record seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_path_names_its_actions_record seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_path_names_its_actions_record seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the first tag under an id, in its own set should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_path_names_its_actions_record seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the first tag under an id, in its own set should have gone through, and got 503 {"code":"unknown"}
+scenario=a_path_names_its_actions_record seed=9 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a move at /apps/d43f9971da3f83f9f2c9332a15d2328c/tdata/Tag('one')/App.write should have been refused as undeclared_action, and got 503 {"code":"unavailable"}
+scenario=a_path_names_its_actions_record seed=10 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a move at /apps/a12914a44c02a3979932086b2193a4f6/tdata/Elsewhere('one')/App.write should have been refused as undeclared_action, and got 503 {"code":"unavailable"}
+scenario=a_path_names_its_actions_record seed=11 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a move at /apps/6f975a03c365100fee98037f396bc42/tdata/Note('one')/App.make_tag should have been refused as undeclared_action, and got 503 {"code":"unavailable"}
+scenario=a_path_names_its_actions_record seed=12 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a move at /apps/592bfa09801a8b14b49a21ba055660/tdata/Elsewhere('one')/App.make_tag should have been refused as undeclared_action, and got 503 {"code":"unavailable"}
+scenario=a_path_names_its_actions_record seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_path_names_its_actions_record seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_path_names_its_actions_record seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_path_names_its_actions_record seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_path_names_its_actions_record seed=17 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a second first move in the tag's own set should have been refused as record_exists, and got 503 {"code":"unknown"}
+scenario=a_path_names_its_actions_record seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_path_names_its_actions_record seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_repeat_is_read_as_it_was_sent seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_repeat_is_read_as_it_was_sent seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a move whose input a record reads should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_repeat_is_read_as_it_was_sent seed=2 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_repeat_is_read_as_it_was_sent seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the same body in another order should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_repeat_is_read_as_it_was_sent seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_repeat_is_read_as_it_was_sent seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_repeat_is_read_as_it_was_sent seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a move this version's record declares should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_repeat_is_read_as_it_was_sent seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_repeat_is_read_as_it_was_sent seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_repeat_is_read_as_it_was_sent seed=9 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the same body again should have gone through, and got 503 {"code":"unknown"}
+scenario=a_repeat_is_read_as_it_was_sent seed=10 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the same body in another order should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_repeat_is_read_as_it_was_sent seed=11 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the same body again should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_repeat_is_read_as_it_was_sent seed=12 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a move this version's record declares should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_repeat_is_read_as_it_was_sent seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_repeat_is_read_as_it_was_sent seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_repeat_is_read_as_it_was_sent seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_repeat_is_read_as_it_was_sent seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_repeat_is_read_as_it_was_sent seed=17 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_repeat_is_read_as_it_was_sent seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_repeat_is_read_as_it_was_sent seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_value_is_claimed_through_the_route seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_value_is_claimed_through_the_route seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_value_is_claimed_through_the_route seed=2 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=an account that gives its option should have gone through, and got 503 {"code":"unknown"}
+scenario=a_value_is_claimed_through_the_route seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_value_is_claimed_through_the_route seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_value_is_claimed_through_the_route seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_value_is_claimed_through_the_route seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_value_is_claimed_through_the_route seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the first account under a value should have gone through, and got 503 {"code":"unknown"}
+scenario=a_value_is_claimed_through_the_route seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=an account that gives its option should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_value_is_claimed_through_the_route seed=9 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a sign-up under a set of no record should have been refused as undeclared_action, and got 503 {"code":"unavailable"}
+scenario=a_value_is_claimed_through_the_route seed=10 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the first account under a value should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_value_is_claimed_through_the_route seed=12 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the first account under a value should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_value_is_claimed_through_the_route seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_value_is_claimed_through_the_route seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_value_is_claimed_through_the_route seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_value_is_claimed_through_the_route seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_value_is_claimed_through_the_route seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_value_is_claimed_through_the_route seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=an_input_option_takes_what_it_holds seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=an_input_option_takes_what_it_holds seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=an_input_option_takes_what_it_holds seed=2 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=count given as -7 should have gone through, and got 503 {"code":"unknown"}
+scenario=an_input_option_takes_what_it_holds seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=an_input_option_takes_what_it_holds seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=an_input_option_takes_what_it_holds seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=an_input_option_takes_what_it_holds seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=an_input_option_takes_what_it_holds seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=an option given as what it holds should have gone through, and got 503 {"code":"unknown"}
+scenario=an_input_option_takes_what_it_holds seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the stated form under a bare value's key should have been refused as key_conflict, and got 503 {"code":"unknown"}
+scenario=an_input_option_takes_what_it_holds seed=9 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=also_tag given as 5 should have been refused as bad_input, and got 503 {"code":"unavailable"}
+scenario=an_input_option_takes_what_it_holds seed=10 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a text option given the string None should have gone through, and got 503 {"code":"unavailable"}
+scenario=an_input_option_takes_what_it_holds seed=12 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=aside given as "Some" should have gone through, and got 503 {"code":"unavailable"}
+scenario=an_input_option_takes_what_it_holds seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=an_input_option_takes_what_it_holds seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=an_input_option_takes_what_it_holds seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=an_input_option_takes_what_it_holds seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=an_input_option_takes_what_it_holds seed=17 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=aside given as "a word" should have gone through, and got 503 {"code":"unknown"}
+scenario=an_input_option_takes_what_it_holds seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=an_input_option_takes_what_it_holds seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_read_gives_what_a_move_takes seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_read_gives_what_a_move_takes seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_read_gives_what_a_move_takes seed=2 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a write of what a read gave should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_read_gives_what_a_move_takes seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_read_gives_what_a_move_takes seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_read_gives_what_a_move_takes seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_read_gives_what_a_move_takes seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_read_gives_what_a_move_takes seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a write of a big total should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_read_gives_what_a_move_takes seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a write of a big total should have gone through, and got 503 {"code":"unknown"}
+scenario=a_read_gives_what_a_move_takes seed=9 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a write of what a read gave should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_read_gives_what_a_move_takes seed=10 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a read of the copy should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_read_gives_what_a_move_takes seed=11 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a read of it should have gone through, and got 503 {"code":"unavailable","failed":"runtime","words":"the runtime could not answer"}
+scenario=a_read_gives_what_a_move_takes seed=12 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app's OpenAPI document should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_read_gives_what_a_move_takes seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_read_gives_what_a_move_takes seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_read_gives_what_a_move_takes seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_read_gives_what_a_move_takes seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_read_gives_what_a_move_takes seed=17 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a read that selects total should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_read_gives_what_a_move_takes seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_read_gives_what_a_move_takes seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_refused_page_says_why seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_refused_page_says_why seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_refused_page_says_why seed=2 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a refused page should have been refused as not_allowed, and got 503 {"code":"unavailable"}
+scenario=a_refused_page_says_why seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_refused_page_says_why seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_refused_page_says_why seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_refused_page_says_why seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_refused_page_says_why seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a person's first move should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_refused_page_says_why seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a person's first move should have gone through, and got 503 {"code":"unknown"}
+scenario=a_refused_page_says_why seed=9 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a refused page should have been refused as not_allowed, and got 503 {"code":"unavailable"}
+scenario=a_refused_page_says_why seed=11 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a page for someone who may read should have gone through, and got 503 {"code":"unavailable","failed":"runtime","words":"the runtime could not answer"}
+scenario=a_refused_page_says_why seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_refused_page_says_why seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_refused_page_says_why seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_refused_page_says_why seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_refused_page_says_why seed=17 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a refused read should have been refused as not_allowed, and got 503 {"code":"unavailable"}
+scenario=a_refused_page_says_why seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_refused_page_says_why seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=2 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a move that names what a first move made should have gone through, and got 503 {"code":"unknown"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_create_with_no_id_gets_one_by_its_key seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a first move that names no id should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a first move that names no id should have gone through, and got 503 {"code":"unknown"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=9 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=another body under one key should have been refused as key_conflict, and got 503 {"code":"unavailable"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=10 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=another body under one key should have been refused as key_conflict, and got 503 {"code":"unavailable"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=11 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a move that names what a first move made should have gone through, and got 503 {"code":"unknown"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=12 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=another person's first move under one key should have gone through, and got 503 {"code":"unknown"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_create_with_no_id_gets_one_by_its_key seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=17 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a later move that names no id should have been refused as no_such_record, and got 503 {"code":"unavailable"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_binding_lists_its_agents_kinds seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_binding_lists_its_agents_kinds seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_binding_lists_its_agents_kinds seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_kind_comes_from_its_credential_alone seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_kind_comes_from_its_credential_alone seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/other's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_kind_comes_from_its_credential_alone seed=2 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_kind_comes_from_its_credential_alone seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_kind_comes_from_its_credential_alone seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_kind_comes_from_its_credential_alone seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_kind_comes_from_its_credential_alone seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_kind_comes_from_its_credential_alone seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_kind_comes_from_its_credential_alone seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_kind_comes_from_its_credential_alone seed=9 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a program of no kind should have been refused as not_allowed, and got 503 {"code":"unknown"}
+scenario=a_kind_comes_from_its_credential_alone seed=10 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_kind_comes_from_its_credential_alone seed=11 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a program of no kind should have been refused as not_allowed, and got 503 {"code":"unknown"}
+scenario=a_kind_comes_from_its_credential_alone seed=12 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a program of no kind should have been refused as not_allowed, and got 503 {"code":"unavailable"}
+scenario=a_kind_comes_from_its_credential_alone seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/other's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_kind_comes_from_its_credential_alone seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_kind_comes_from_its_credential_alone seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_kind_comes_from_its_credential_alone seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/other's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_kind_comes_from_its_credential_alone seed=17 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a person's first move should have gone through, and got 503 {"code":"unknown"}
+scenario=a_kind_comes_from_its_credential_alone seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_kind_comes_from_its_credential_alone seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_long_id_is_kept_as_a_short_one seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_long_id_is_kept_as_a_short_one seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_long_id_is_kept_as_a_short_one seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_long_id_is_kept_as_a_short_one seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_long_id_is_kept_as_a_short_one seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_long_id_is_kept_as_a_short_one seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_long_id_is_kept_as_a_short_one seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tag under a short id should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_long_id_is_kept_as_a_short_one seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tag under a short id should have gone through, and got 503 {"code":"unknown"}
+scenario=a_long_id_is_kept_as_a_short_one seed=10 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a second first move on a tag of 183 bytes, once its holder has died should have been refused as record_exists, and got 503 {"code":"unknown"}
+scenario=a_long_id_is_kept_as_a_short_one seed=12 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tag under an id of 800 bytes should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_long_id_is_kept_as_a_short_one seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_long_id_is_kept_as_a_short_one seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_long_id_is_kept_as_a_short_one seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_long_id_is_kept_as_a_short_one seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_long_id_is_kept_as_a_short_one seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_long_id_is_kept_as_a_short_one seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_program_id_that_is_no_text_is_no_person seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_program_id_that_is_no_text_is_no_person seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_program_id_that_is_no_text_is_no_person seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_program_id_that_is_no_text_is_no_person seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_program_id_that_is_no_text_is_no_person seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_program_id_that_is_no_text_is_no_person seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_program_id_that_is_no_text_is_no_person seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a person's first move should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_program_id_that_is_no_text_is_no_person seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a person's first move should have gone through, and got 503 {"code":"unknown"}
+scenario=a_program_id_that_is_no_text_is_no_person seed=11 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a program's amend should have been refused as not_allowed, and got 503 {"code":"unknown"}
+scenario=a_program_id_that_is_no_text_is_no_person seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_program_id_that_is_no_text_is_no_person seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_program_id_that_is_no_text_is_no_person seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_program_id_that_is_no_text_is_no_person seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_program_id_that_is_no_text_is_no_person seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_program_id_that_is_no_text_is_no_person seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a note's first move should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a note's first move should have gone through, and got 503 {"code":"unknown"}
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=9 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the same read once the silent connections were let go should have been answered with the note, and heard "HTTP/1.1 503 -\r\nconnection: close\r\ncontent-type: application/json\r\nx-temper-bundle: f029c8be0b65b8efcf9d83a344fae65427298afac3ececdc8487efe0404fe925\r\ncontent-length: 80\r\n\r\n{\"code\":\"unavailable\",\"failed\":\"runtime\",\"words\":\"the runtime could not answer\"}"
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=12 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the same read once the silent connections were let go should have been answered with the note, and heard "HTTP/1.1 503 -\r\nconnection: close\r\ncontent-type: application/json\r\ncontent-length: 22\r\n\r\n{\"code\":\"unavailable\"}"
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_caller_past_the_cap_is_told_the_node_is_busy seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_body_past_its_cap_is_heard_refused seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_body_past_its_cap_is_heard_refused seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_body_past_its_cap_is_heard_refused seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_body_past_its_cap_is_heard_refused seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_body_past_its_cap_is_heard_refused seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_body_past_its_cap_is_heard_refused seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_body_past_its_cap_is_heard_refused seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a write within the limits after a refused one should have gone through, and heard "HTTP/1.1 503 -\r\nconnection: close\r\ncontent-type: application/json\r\ncontent-length: 22\r\n\r\n{\"code\":\"unavailable\"}"
+scenario=a_body_past_its_cap_is_heard_refused seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a write within the limits after a refused one should have gone through, and heard "HTTP/1.1 503 -\r\nconnection: close\r\ncontent-type: application/json\r\nx-temper-bundle: f029c8be0b65b8efcf9d83a344fae65427298afac3ececdc8487efe0404fe925\r\ncontent-length: 18\r\n\r\n{\"code\":\"unknown\"}"
+scenario=a_body_past_its_cap_is_heard_refused seed=11 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a read within the limits after a refused one should have been answered with the note, and heard "HTTP/1.1 503 -\r\nconnection: close\r\ncontent-type: application/json\r\nx-temper-bundle: f029c8be0b65b8efcf9d83a344fae65427298afac3ececdc8487efe0404fe925\r\ncontent-length: 80\r\n\r\n{\"code\":\"unavailable\",\"failed\":\"runtime\",\"words\":\"the runtime could not answer\"}"
+scenario=a_body_past_its_cap_is_heard_refused seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_body_past_its_cap_is_heard_refused seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_body_past_its_cap_is_heard_refused seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_body_past_its_cap_is_heard_refused seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_body_past_its_cap_is_heard_refused seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_body_past_its_cap_is_heard_refused seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_valid_id_reaches_its_record seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_valid_id_reaches_its_record seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_valid_id_reaches_its_record seed=2 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a note under the id "customer:one/two" should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_valid_id_reaches_its_record seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_valid_id_reaches_its_record seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_valid_id_reaches_its_record seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=any_valid_id_reaches_its_record seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_valid_id_reaches_its_record seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a note under a plain id should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_valid_id_reaches_its_record seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a note under a plain id should have gone through, and got 503 {"code":"unknown"}
+scenario=any_valid_id_reaches_its_record seed=10 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a read of the note under the id "-" once it was written should have found "note 6", and got 503 {"code":"unavailable","failed":"runtime","words":"the runtime could not answer"}
+scenario=any_valid_id_reaches_its_record seed=12 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=an amend of the note under the id "café 日本語" should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_valid_id_reaches_its_record seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_valid_id_reaches_its_record seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=any_valid_id_reaches_its_record seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_valid_id_reaches_its_record seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_valid_id_reaches_its_record seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=any_valid_id_reaches_its_record seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_spawn_makes_only_its_own_records_child seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_spawn_makes_only_its_own_records_child seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_spawn_makes_only_its_own_records_child seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_spawn_makes_only_its_own_records_child seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_spawn_makes_only_its_own_records_child seed=5 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_spawn_makes_only_its_own_records_child seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_spawn_makes_only_its_own_records_child seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the first move of the order o1 should have gone through, and got 503 {"code":"unknown"}
+scenario=a_spawn_makes_only_its_own_records_child seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a read of teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o2 reached no handler: it ended MayHaveRun
+scenario=a_spawn_makes_only_its_own_records_child seed=11 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a read of teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Order-o1 reached no handler: it ended MayHaveRun
+scenario=a_spawn_makes_only_its_own_records_child seed=12 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a read of teaca29d548843eae4646f3be4859ff31-a00592bfa09801a8b14b49a21ba055660-Order-o1 reached no handler: it ended MayHaveRun
+scenario=a_spawn_makes_only_its_own_records_child seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_spawn_makes_only_its_own_records_child seed=14 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_spawn_makes_only_its_own_records_child seed=15 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a tenant, under the platform's credential should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_spawn_makes_only_its_own_records_child seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the app sample should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_spawn_makes_only_its_own_records_child seed=17 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a read of teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o2 reached no handler: it ended MayHaveRun
+scenario=a_spawn_makes_only_its_own_records_child seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=the owner's proposal of the app's bundle should have gone through, and got 503 {"code":"unavailable"}
+scenario=a_spawn_makes_only_its_own_records_child seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=https://t.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
 
 Under study (row B3-11): `commits` reads a log through the client and takes its holder's copy; here the read was
 answered and no node holds the log ready.
 
-scenario=a_binding_lists_its_agents_kinds seed=0 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
-scenario=a_binding_lists_its_agents_kinds seed=1 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
-scenario=a_binding_lists_its_agents_kinds seed=2 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=ta426317831d3dc446094186ffe2755ef-platform answered and no node holds it
-scenario=a_binding_lists_its_agents_kinds seed=3 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=ta426317831d3dc446094186ffe2755ef-platform answered and no node holds it
-scenario=a_binding_lists_its_agents_kinds seed=4 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=t10421e25a0cd8f0ea5b592d9a8d7b508-platform answered and no node holds it
-scenario=a_binding_lists_its_agents_kinds seed=6 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
-scenario=a_binding_lists_its_agents_kinds seed=7 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
-scenario=a_binding_lists_its_agents_kinds seed=8 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
-scenario=a_binding_lists_its_agents_kinds seed=9 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
-scenario=a_binding_lists_its_agents_kinds seed=10 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=t261c6b3e229663c314935bf7c4b2343d-platform answered and no node holds it
-scenario=a_binding_lists_its_agents_kinds seed=11 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
-scenario=a_binding_lists_its_agents_kinds seed=12 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
-scenario=a_binding_lists_its_agents_kinds seed=13 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
-scenario=a_binding_lists_its_agents_kinds seed=16 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
-scenario=a_binding_lists_its_agents_kinds seed=17 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
-scenario=a_binding_lists_its_agents_kinds seed=18 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=t261c6b3e229663c314935bf7c4b2343d-platform answered and no node holds it
-scenario=a_binding_lists_its_agents_kinds seed=19 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
+scenario=a_binding_lists_its_agents_kinds seed=0 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
+scenario=a_binding_lists_its_agents_kinds seed=1 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
+scenario=a_binding_lists_its_agents_kinds seed=2 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=ta426317831d3dc446094186ffe2755ef-platform answered and no node holds it
+scenario=a_binding_lists_its_agents_kinds seed=3 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=ta426317831d3dc446094186ffe2755ef-platform answered and no node holds it
+scenario=a_binding_lists_its_agents_kinds seed=4 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=t10421e25a0cd8f0ea5b592d9a8d7b508-platform answered and no node holds it
+scenario=a_binding_lists_its_agents_kinds seed=6 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
+scenario=a_binding_lists_its_agents_kinds seed=7 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
+scenario=a_binding_lists_its_agents_kinds seed=8 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
+scenario=a_binding_lists_its_agents_kinds seed=9 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
+scenario=a_binding_lists_its_agents_kinds seed=10 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=t261c6b3e229663c314935bf7c4b2343d-platform answered and no node holds it
+scenario=a_binding_lists_its_agents_kinds seed=11 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
+scenario=a_binding_lists_its_agents_kinds seed=12 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
+scenario=a_binding_lists_its_agents_kinds seed=13 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
+scenario=a_binding_lists_its_agents_kinds seed=16 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
+scenario=a_binding_lists_its_agents_kinds seed=17 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
+scenario=a_binding_lists_its_agents_kinds seed=18 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=t261c6b3e229663c314935bf7c4b2343d-platform answered and no node holds it
+scenario=a_binding_lists_its_agents_kinds seed=19 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=teaca29d548843eae4646f3be4859ff31-platform answered and no node holds it
 
 The world's credentials outlive less than the run (row B3-14): any_valid_id_reaches_its_record signs its credentials
 once, good for an hour of the run's clock, and with every ask now waiting under the seed's faults the run passes that
 hour, so a later move or read is told "expired", which production says rightly of a credential past its time.
 
-scenario=any_valid_id_reaches_its_record seed=9 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=an amend of the note under the id of 1024 bytes should have gone through, and got 401 {"code":"expired"}
-scenario=any_valid_id_reaches_its_record seed=11 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a note under the id "27" should have gone through, and got 401 {"code":"expired"}
-scenario=any_valid_id_reaches_its_record seed=17 commit=51a92961b622db4fceeb9ee6eeedb71bb523ed59 assertion=a read of the note under the id "'" once it was written should have found "note 7", and got 401 {"code":"expired"}
-
-At the base, main 8c72881f6, with the world's own client, seeds 0-19 once (run main-8c72881f6, ws-4, 05:13-06:08 UTC, 11
-Nov): none red. With a planted door that answers an actor with files as one with none (scratch, never committed), seeds
-0-2 and every RED.md seed: here every run fails, "a tenant, under the platform's credential should have gone through,
-and got 401 {"code":"unknown_issuer"}" or at the first start; at the base the plant passes at seeds 0-2, the world's
-asks having gone past the door.
+scenario=any_valid_id_reaches_its_record seed=9 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=an amend of the note under the id of 1024 bytes should have gone through, and got 401 {"code":"expired"}
+scenario=any_valid_id_reaches_its_record seed=11 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a note under the id "27" should have gone through, and got 401 {"code":"expired"}
+scenario=any_valid_id_reaches_its_record seed=17 commit=b0a215f577c372b62fb355118d75d189b0766757 assertion=a read of the note under the id "'" once it was written should have found "note 7", and got 401 {"code":"expired"}
 
 ## A spawn under another order's id
 
