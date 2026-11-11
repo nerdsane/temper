@@ -750,16 +750,28 @@ SUITE_PHASE_FILES = {SUITE_QUIET, SUITE_MBT}
 PHASE_FILE_KINDS = {SUITE_QUIET: None, SUITE_MBT: {"fault-option"}}
 SUITE_ENTRY = f"{SUITE}/mod.rs"
 SUITE_MAY_USE = {"Ending", "Entry", "client", "suite"}
-# What the suite's entry may call after the quiet phase: only what makes the run's end in place.
-AFTER_QUIET = {"err", "failed", "passed", "trace_hash", "Some"}
+# What the suite's entry may call after the quiet phase: the invariants' one look at the run's end, over a snapshot of
+# the world read once (`run.judge.at_the_end(run.snapshot())`), and what makes the run's end in place.
+AFTER_QUIET = {"err", "or_else", "at_the_end", "snapshot", "failed", "passed", "trace_hash", "Some"}
+# The look after the quiet phase takes no step and so is no phase (new-dst-design.md, the lead): it judges an owned
+# snapshot of plain data, never a handle to the simulator or its world. These hold that by the code's shape alone, with
+# nothing taken on trust: the look and the snapshot's reader take their receiver as `&self`, the look takes nothing but a
+# `Snapshot` beside it, and the types it holds (END_LOOK_TYPES, with every suite type, alias or enum they name) take no
+# lifetime, no reference and no pointer, and name none of the simulator's handles, under no second name.
+END_LOOK = "at_the_end"
+SNAPSHOT_READ = "snapshot"
+END_LOOK_TYPES = {"Snapshot", "Judge"}
+SIM_HANDLES = {"World", "Sim", "NodeView", "Observed"}
 # Words the suite may not write at all, whatever shape it is put in: each names a way to reach code past the rules here
 # (another crate name, a second name for a file, code pulled in, macros, code that runs unasked).
 SUITE_REFUSED_WORDS = {"extern", "cfg_attr", "macro_use", "macro_rules", "include", "Drop"}
 # Words quiet.rs may not write: it holds functions, and no type of its own or method that another file could call.
 QUIET_REFUSED_WORDS = {"impl", "trait"}
-# The entry's whole tail from its quiet call on, token for token: the call, and the run's end made in place.
+# The entry's whole tail from its quiet call on, token for token: the call, the invariants' look at the run's end over a
+# snapshot, and the run's end made in place.
 ENTRY_TAIL = (
-    "quiet::settle(&mut run).err()); match failure { Some(failure) => Ending::failed(failure.trace, "
+    "quiet::settle(&mut run).err()).or_else(|| run.judge.at_the_end(run.snapshot()).err()); "
+    "match failure { Some(failure) => Ending::failed(failure.trace, "
     'format!("transition {}: {}", failure.transition, failure.message),), None => Ending::passed(run.sim.trace_hash()), } }'
 )
 
@@ -912,6 +924,73 @@ def suite_rules(tree, counts):
             for k in range(close + 1, last):
                 if toks[k][0] == "id" and toks[k + 1][1] == "(" and toks[k][1] not in AFTER_QUIET:
                     broken.append(f"{path}: {toks[k][1]} runs after the quiet phase, where only the run's end may")
+    broken.extend(end_look_rules(tree, suite_files))
+    return broken
+
+
+def end_look_rules(tree, suite_files):
+    """The look after the quiet phase holds no handle that could step the run (END_LOOK): by its functions' receivers and
+    parameters, and by the shape of every type it holds."""
+    broken = []
+    types = {}
+    for path in suite_files:
+        toks = tokens_of(tree.read(path))
+        for i in range(len(toks) - 2):
+            t = toks[i][1]
+            # Every function named as the look or the snapshot's reader: `&self`, and for the look at most a `Snapshot`.
+            if t == "fn" and toks[i + 1][1] in (END_LOOK, SNAPSHOT_READ):
+                name = toks[i + 1][1]
+                # The parameter list from `(` to `)`, rustfmt's trailing comma aside; generics before it fit no shape.
+                close = match_close(toks, i + 2, "(", ")") if toks[i + 2][1] == "(" else i + 2
+                params = [x[1] for x in toks[i + 2 : close + 1]]
+                if params[-2:] == [",", ")"]:
+                    params = params[:-2] + [")"]
+                shapes = [["(", "&", "self", ")"]]
+                if name == END_LOOK and len(params) > 4 and toks[i + 6][0] == "id":
+                    seen_as = params[4]
+                    shapes.append(["(", "&", "self", ",", seen_as, ":", "Snapshot", ")"])
+                    shapes.append(["(", "&", "self", ",", seen_as, ":", "&", "Snapshot", ")"])
+                if params not in shapes:
+                    took = " ".join(params)
+                    broken.append(f"{path}: fn {name} takes {took}, where it may take only `&self`" + (", and a Snapshot" if name == END_LOOK else ""))
+            # A second name for a handle of the simulator would pass the type rules below under it.
+            if t in SIM_HANDLES and toks[i][0] == "id" and toks[i + 1][1] == "as":
+                broken.append(f"{path} gives the simulator's {t} a second name, at token {i}")
+            # Each type the suite defines, with what its shape holds: its generics and where clause, and its body.
+            if t in ("struct", "enum", "type", "union") and toks[i + 1][0] == "id" and (i == 0 or toks[i - 1][1] != "::"):
+                name = toks[i + 1][1]
+                j = i + 2
+                while j < len(toks) and toks[j][1] not in ("{", "(", ";", "="):
+                    j += 1
+                if j < len(toks) and toks[j][1] == "=":
+                    end = j
+                    while end < len(toks) and toks[end][1] != ";":
+                        end += 1
+                elif j < len(toks) and toks[j][1] in ("{", "("):
+                    end = match_close(toks, j, toks[j][1], "}" if toks[j][1] == "{" else ")")
+                else:
+                    end = j
+                types.setdefault(name, []).append((path, i, toks[i + 2 : end + 1]))
+    for root in sorted(END_LOOK_TYPES):
+        if len(types.get(root, [])) != 1:
+            broken.append(f"the look after the quiet phase holds {root}, which the suite must define once, as a type of its own, and defines {len(types.get(root, []))} times")
+    seen, todo = set(), sorted(END_LOOK_TYPES)
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for path, at, shape in types.get(name, []):
+            for kind, t, _ in shape:
+                # A lifetime is a token of its own here (`'a`, `'static`, `'_`), as `tokens_of` reads one.
+                if (kind == "p" and t.startswith("'")) or t in ("&", "*"):
+                    broken.append(f"{path}: {name}, which the look after the quiet phase holds, takes a lifetime, a reference or a pointer ({t}) at token {at}")
+                    break
+                if kind == "id" and t in SIM_HANDLES:
+                    broken.append(f"{path}: {name}, which the look after the quiet phase holds, names the simulator's {t} at token {at}")
+                    break
+                if kind == "id" and t in types and t not in seen:
+                    todo.append(t)
     return broken
 
 
