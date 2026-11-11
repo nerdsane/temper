@@ -3,6 +3,7 @@
 use crate::{Ending, Entry};
 
 pub mod apps;
+mod audit;
 mod inv_door;
 mod inv_holder;
 mod inv_no_gap;
@@ -30,6 +31,6 @@ fn a_storm(seed: u64) -> Ending {
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    let failure = run.storm().err();
+    let failure = run.storm().and_then(|()| audit::after_the_storm(&mut run)).err();
     run.ended(failure)
 }
