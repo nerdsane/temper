@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use super::ledger::alice;
-use super::twins::{a_move, caller_key, field, name, opening, record_type, request_of, statement};
+use super::twins::{a_move, actor_of, caller_key, field, name, opening, record_type, request_of, statement};
 use crate::Ending;
 use temper_ir::kinds::App;
 use temper_ir::kinds::expr::{BinaryOp, Expr};
@@ -165,7 +165,7 @@ fn answer<M: MakesMachine>(
     let from = sim.world().nodes().first().map_or(1, |node| node.id());
     ear.awaited = Some(body.clone());
     ear.reply = None;
-    sim.send(from, account, &body, ear)?;
+    sim.send(from, &actor_of((ACCOUNT, account)), &body, ear)?;
     sim.drive(ear, |_| true, |_| false)?;
     if ear.reply.is_none() {
         let up: Vec<u64> = sim.world().nodes().iter().map(|node| node.id()).collect();

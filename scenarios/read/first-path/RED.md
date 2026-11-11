@@ -147,9 +147,11 @@ The world's setup and the script under default faults (row B3-9; stream F traced
 seed 5, F-10: a full disk, then a partition from the bucket that nothing could answer through; not production's): a script's request answered 503 "unavailable" or "unknown" (a tenant, a binding, an
 app, a proposal, a first move, a good credential, a refusal asked twice and answered differently once), the cluster's
 first start unanswered, or a read of a log never heard of. The world runs three nodes under `Options::default()`'s
-faults, which each ask of the one client meets; what checks/dst-guards/fault-free.txt still lists as owed for this world
-(`holder_dies`, `time_passes`, `disks_are_freed`, `outage_ends`, the racing tail's `round` and `run_out`, and
-`under_faults`' quiet end) drives or passes with none.
+faults, drawn in each ask of the one client, and, since stream C's waits (main 4d8f6bffc, after these lines ran), in
+`Sim::pass` too, and since main e172d4153 in `Sim::drive`, until the run goes quiet (`Sim::quiet` clears them, so the asks after `under_faults`,
+or after the history route's own quiet, draw none). checks/dst-guards/fault-free.txt still lists this folder's world.rs
+`holder_dies`, `time_passes`, `disks_are_freed`, `outage_ends`, `round`, `run_out` and `under_faults`' quiet end, and
+history_route_walks_a_records_pages.rs's `script quiet`, as owed.
 
 scenario=a_caller_the_policy_refuses_hears_only_that seed=0 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=https://a.example/site's binding of records should have gone through, and got 503 {"code":"unavailable"}
 scenario=a_caller_the_policy_refuses_hears_only_that seed=1 commit=4e6b2f4f93e47c2d7037b63ff905d4778e5d2fdc assertion=with no permit, write as a question of a note just written answered 503 {"code":"unavailable"}, and before it answered 200 {"caller":"1b9340606b157031b8db54ce87f2cb1cd44b7cff40222742e85731f93f10327c","answers":[{"set":"Note","id":"n1","action":"write","allowed":false,"position":null,"refusal":{"code":"not_allowed"}}]}

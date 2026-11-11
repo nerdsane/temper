@@ -19,7 +19,7 @@ use temper_policy::machine_for;
 use temper_sim::Schedule;
 
 use super::judge::{Asked, Ends, armings, names_of};
-use super::twins::{a_move, caller_key, field, name, opening, record_type, request_of, statement};
+use super::twins::{a_move, actor_of, caller_key, field, name, opening, record_type, request_of, statement};
 
 const ACCOUNT: &str = "Account";
 pub const OPEN: &str = "AccountOpen";
@@ -222,7 +222,7 @@ fn request(action: &str, account: &str, input: Vec<(String, Value)>) -> MoveRequ
 pub fn open(account: &str, amount: i128) -> Asked {
     let input = vec![("amount".to_owned(), number(amount))];
     Asked {
-        actor: account.to_owned(),
+        actor: actor_of((ACCOUNT, account)),
         request: request(OPEN, account, input),
         ends: Ends::Applied,
     }
@@ -231,7 +231,7 @@ pub fn open(account: &str, amount: i128) -> Asked {
 /// A move of an account that brings this number.
 pub fn with_number(action: &str, account: &str, value: i128, ends: Ends) -> Asked {
     Asked {
-        actor: account.to_owned(),
+        actor: actor_of((ACCOUNT, account)),
         request: request(action, account, vec![(INPUT.to_owned(), number(value))]),
         ends,
     }
@@ -241,7 +241,7 @@ pub fn with_number(action: &str, account: &str, value: i128, ends: Ends) -> Aske
 pub fn with_items(action: &str, account: &str, items: usize, ends: Ends) -> Asked {
     let list = (0..items).map(|_| Value::Text("item".into())).collect();
     Asked {
-        actor: account.to_owned(),
+        actor: actor_of((ACCOUNT, account)),
         request: request(action, account, vec![(INPUT.to_owned(), Value::List(list))]),
         ends,
     }
@@ -255,7 +255,7 @@ pub fn with_nesting(action: &str, account: &str, ends: Ends) -> Asked {
         _ => levels_deepest(),
     };
     Asked {
-        actor: account.to_owned(),
+        actor: actor_of((ACCOUNT, account)),
         request: request(action, account, vec![(INPUT.to_owned(), nested_value(levels))]),
         ends,
     }
@@ -264,7 +264,7 @@ pub fn with_nesting(action: &str, account: &str, ends: Ends) -> Asked {
 /// A move of an account that brings nothing.
 pub fn plain(action: &str, account: &str, ends: Ends) -> Asked {
     Asked {
-        actor: account.to_owned(),
+        actor: actor_of((ACCOUNT, account)),
         request: request(action, account, vec![]),
         ends,
     }

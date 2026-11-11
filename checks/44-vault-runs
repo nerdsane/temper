@@ -54,7 +54,10 @@ $token sign "$keys/site.pem" k1 "$site" records subject-ann first-run-agent >"$k
 $token sign "$keys/site.pem" k1 "$site" elsewhere subject-bea >"$keys/bea.token"
 (umask 077; "$root/tools/first-run/node-keys.sh" "$keys")
 
-port=$((20000 + RANDOM % 20000)) store_port=$((40000 + RANDOM % 10000)) node_port=$((50000 + RANDOM % 10000))
+# The bucket's, the store's, and the node's listener with its messaging port the next one up: each below the ephemeral
+# range and free, and no two the same (tools/first-run/free-ports.py).
+read -r port store_port node_port < <(python3 -I "$root/tools/first-run/free-ports.py" 1 1 2)
+[ -n "${node_port:-}" ] || { echo "vault-runs: no ports here are free, so this can't run"; exit 2; }
 docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
     -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
     -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null || { echo "vault-runs: the bucket did not start"; exit 2; }
