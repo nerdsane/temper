@@ -20,17 +20,15 @@
 //! nodes holds to the runtime's): it goes on asking for 60 s of the run's clock from when it is asked, and hears how its
 //! last try ended within 5 s more, or has heard nothing, which may have run. Between one try and the next it waits as a
 //! node's messaging waits between goes, its first delay doubling up to its longest. What it says came of a
-//! write is its last try's end, or nothing; of a read, the last end it heard of any try. The request goes in by
-//! production's own path and no other: through the node's door, which `Sim::call` runs as a node runs it before its
-//! messaging, or, for a world that asks an actor past the door, by the node's own send, `Sim::send`.
+//! write is its last try's end, or nothing; of a read, the last end it heard of any try. The request goes in through
+//! the node's door, which `Sim::call` runs as production's `at_the_door` runs before a node's messaging, or, for a world
+//! that asks an actor past the door, by the node's own send, `Sim::send`. That is not all of a served node's path: serve
+//! asks for its app's grants before it takes a request, and the simulator does not yet (DST-FINDINGS 73, A1's). What a
+//! request asks, and so whether it may be asked again, is the kernel's to say ([`Asks::of`]), not this module's.
 
 use temper_kernel::MakesMachine;
-use temper_kernel::asked::AskedMove;
-use temper_kernel::commit::{Conditional, MoveRequest};
-use temper_kernel::control::ControlRequest;
-use temper_kernel::history::HistoryRequest;
-use temper_kernel::outcome::{CallEnded, ReadRequest};
-use temper_kernel::platform::PlatformRequest;
+pub use temper_kernel::asks::Asks;
+use temper_kernel::outcome::CallEnded;
 use temper_sim::{
     ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeView, Request, Scenario, Schedule, Sim, World,
 };
@@ -53,64 +51,12 @@ pub enum Way {
     Shell,
 }
 
-/// What a request is, which says when a client may ask it again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Is {
-    /// It changes nothing, so it is asked again after any failure.
-    Read,
-    /// A write under a key: asked again, with the same body, after it never ran, or may have.
-    Write,
-    /// A write under no key: asked again only after it never ran.
-    Unkeyed,
-}
-
-impl Is {
-    /// What a request of the kernel's own forms is: a read of a record, a page of its history, an ask about a move and
-    /// a control actor's reads change nothing; a move, a move under an If-Match, a platform log's ask and a control
-    /// actor's keyed writes go under their keys; anything else, and any of those under no key, is asked again only
-    /// after it never ran.
-    #[must_use]
-    pub fn of(body: &[u8]) -> Self {
-        let keyed = |key: &str| if key.is_empty() { Self::Unkeyed } else { Self::Write };
-        if ReadRequest::from_bytes(body).is_ok() || HistoryRequest::from_bytes(body).is_ok() {
-            return Self::Read;
-        }
-        if AskedMove::from_bytes(body).is_ok() {
-            return Self::Read;
-        }
-        if let Ok(asked) = MoveRequest::from_bytes(body) {
-            return keyed(&asked.key);
-        }
-        if let Ok(asked) = Conditional::from_bytes(body) {
-            return keyed(&asked.request.key);
-        }
-        if let Ok(asked) = ControlRequest::from_bytes(body) {
-            return match asked {
-                ControlRequest::Pointer
-                | ControlRequest::Grants
-                | ControlRequest::AdmissionOf { .. }
-                | ControlRequest::AnswerOf { .. } => Self::Read,
-                ControlRequest::Propose { key, .. }
-                | ControlRequest::Deploy { key, .. }
-                | ControlRequest::RecordOwner { key, .. }
-                | ControlRequest::Give { key, .. }
-                | ControlRequest::Take { key, .. } => keyed(&key),
-                ControlRequest::EndAdmission { .. } | ControlRequest::AskDecision { .. } => Self::Unkeyed,
-            };
-        }
-        // One delivered twice is one move, as on any actor: a platform log's ask is under its key.
-        if PlatformRequest::from_bytes(body).is_ok() {
-            return Self::Write;
-        }
-        Self::Unkeyed
-    }
-}
-
 /// One ask, as its client sends it.
 #[derive(Clone, Copy, Debug)]
 pub struct Ask<'a> {
     pub way: Way,
-    pub is: Is,
+    /// What it asks of its actor, as the kernel reads it ([`Asks::of`]), which says when it may be asked again.
+    pub is: Asks,
     pub actor: &'a str,
     pub body: &'a [u8],
 }
@@ -155,7 +101,7 @@ pub fn ask<M: MakesMachine, S: Scenario>(sim: &mut Sim<M>, checks: &mut S, ask: 
         // What it heard last is its answer, unless it may ask again: then it waits out a delay first, and an end that
         // comes meanwhile, of a try still out, is heard as the last.
         loop {
-            if this_try.is_some() || ask.is != Is::Read {
+            if this_try.is_some() || ask.is != Asks::Nothing {
                 asked.ended.clone_from(&this_try);
             }
             let now_ms = sim.world().elapsed_ms();
@@ -213,15 +159,15 @@ fn send<M: MakesMachine>(
 }
 
 /// May a client ask this again, having heard this of it (`None`: nothing, in all the time it waits)?
-fn may_ask_again(is: Is, ended: Option<&Event>) -> bool {
+fn may_ask_again(is: Asks, ended: Option<&Event>) -> bool {
     let Some(ended) = ended else {
         // Heard of no end, as an answer the runtime lost: it may have run.
-        return is != Is::Unkeyed;
+        return is != Asks::UnderNoKey;
     };
     match ended.call_ended() {
         Some((_, CallEnded::NeverRan)) => true,
-        Some((_, CallEnded::MayHaveRun)) => is != Is::Unkeyed,
-        Some((_, CallEnded::HandlerFailed)) => is == Is::Read,
+        Some((_, CallEnded::MayHaveRun)) => is != Asks::UnderNoKey,
+        Some((_, CallEnded::HandlerFailed)) => is == Asks::Nothing,
         Some((_, CallEnded::Replied(_))) | None => false,
     }
 }

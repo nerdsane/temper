@@ -37,7 +37,7 @@ use temper_sim::{Event, Failure, FaultKind, Options, Request, Scenario, Schedule
 use temper_step::TransitionTable;
 
 use crate::Ending;
-use crate::client::{self, Ask, Is, Way};
+use crate::client::{self, Ask, Asks, Way};
 
 pub const CASE: &str = "Case";
 pub const STAFF: &str = "staff";
@@ -591,7 +591,7 @@ impl<M: MakesMachine> Script<M> {
     fn answered(&mut self, way: Way, actor: &str, body: &[u8]) -> Result<Event, Failure> {
         let ask = Ask {
             way,
-            is: Is::of(body),
+            is: Asks::of(body),
             actor,
             body,
         };
