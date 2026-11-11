@@ -1,0 +1,161 @@
+//! What a module call and a calling module's run keep, as an observer reads them (S-MODULE-11, S-COMMIT-05, S-WORK-09):
+//! each door call a run makes is journaled once before it is sent and ends at most once, a replay of the run never starts
+//! a call its log has already ended, each module call comes to at most one outcome, and the outside world hears each
+//! call's request at most once, and only one a log journaled as started. These name no SPEC promise in `covers` until a
+//! plant another hand writes shows each failing within the gate's seeds (run/unit-notes/suite-coverage.md).
+//!
+//! Each node's log of each actor it holds is read, as that node serves it (`Observed::held`), so a run's record that no
+//! client asked of is judged too. A read the storm's own disk fault failed shows nothing to judge at this step
+//! (`Observed::log_rows`) and is read again at a later one, so this defers it and never skips it: whatever needs every
+//! log, such as whether a request the outside world heard has a journaled start, waits for a step at which every log
+//! read. Any other failed read, or a row that does not decode, breaks the run. This keeps nothing between steps.
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::invariant::{Broken, Invariant, Observed, SpecId};
+use temper_kernel::commit::CommitRecord;
+use temper_kernel::module_call::DoorEntry;
+
+/// Each door call a run makes is journaled as started at most once and ended at most once, its end after its start, and
+/// no start comes after its end: a run replayed from its journal is handed what the journal holds, and never sends again.
+pub struct DoorCallsJournaledOnce;
+
+/// Each module call comes to at most one outcome in its log: a run that ends twice, on two holders, journals the first.
+pub struct EachCallEndsOnce;
+
+impl Invariant for DoorCallsJournaledOnce {
+    fn name(&self) -> &'static str {
+        "door_calls_journaled_once"
+    }
+    fn covers(&self) -> &'static [SpecId] {
+        &[]
+    }
+    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+        let (logs, _) = served(seen).map_err(|what| broken(self.name(), what))?;
+        for (node, actor, log) in &logs {
+            door_calls_once(log).map_err(|what| broken(self.name(), format!("{actor} on node {node}: {what}")))?;
+        }
+        Ok(())
+    }
+}
+
+impl Invariant for EachCallEndsOnce {
+    fn name(&self) -> &'static str {
+        "each_call_ends_once"
+    }
+    fn covers(&self) -> &'static [SpecId] {
+        &[]
+    }
+    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+        let (logs, _) = served(seen).map_err(|what| broken(self.name(), what))?;
+        for (node, actor, log) in &logs {
+            calls_end_once(log).map_err(|what| broken(self.name(), format!("{actor} on node {node}: {what}")))?;
+        }
+        Ok(())
+    }
+}
+
+/// What broke, as this invariant names it.
+const fn broken(invariant: &'static str, what: String) -> Broken {
+    Broken { invariant, what }
+}
+
+/// Each node's log of each actor it holds, as it serves it, each row decoded, and whether any read was deferred.
+fn served(seen: &Observed<'_>) -> Result<(Vec<(u64, String, Vec<CommitRecord>)>, bool), String> {
+    let mut logs = vec![];
+    let mut deferred = false;
+    for node in seen.nodes() {
+        for actor in seen.held(node) {
+            let Some(rows) = seen.log_rows(node, &actor)? else {
+                deferred = true;
+                continue;
+            };
+            let mut log = Vec::with_capacity(rows.len());
+            for (at, (_, row)) in rows.iter().enumerate() {
+                log.push(
+                    CommitRecord::from_row(row)
+                        .map_err(|why| format!("{actor} on node {node}: row {at} does not decode: {why:?}"))?,
+                );
+            }
+            logs.push((node, actor, log));
+        }
+    }
+    Ok((logs, deferred))
+}
+
+/// Where one door call stands in a log read so far: the position of its start and of its end, if journaled.
+#[derive(Default)]
+struct Journaled {
+    started: Option<u64>,
+    ended: Option<u64>,
+}
+
+/// One door call a log journals twice, or ends before it starts, or starts after it ended.
+fn door_calls_once(log: &[CommitRecord]) -> Result<(), String> {
+    let mut calls: BTreeMap<(&str, u32), Journaled> = BTreeMap::new();
+    for commit in log {
+        for entry in &commit.door_journal {
+            match entry {
+                DoorEntry::Started { key, place, .. } => {
+                    let call = calls.entry((key.as_str(), *place)).or_default();
+                    if let Some(ended) = call.ended {
+                        return Err(format!(
+                            "the call at place {place} of run {key} starts at position {} after it ended at {ended}: a \
+                             replay sent it again",
+                            commit.position
+                        ));
+                    }
+                    if let Some(started) = call.started {
+                        return Err(format!(
+                            "the call at place {place} of run {key} starts at position {} and at {started}",
+                            commit.position
+                        ));
+                    }
+                    call.started = Some(commit.position);
+                }
+                DoorEntry::Ended { key, place, .. } => {
+                    let call = calls.entry((key.as_str(), *place)).or_default();
+                    if let Some(ended) = call.ended {
+                        return Err(format!(
+                            "the call at place {place} of run {key} ends at position {} and at {ended}",
+                            commit.position
+                        ));
+                    }
+                    if call.started.is_none() {
+                        return Err(format!(
+                            "the call at place {place} of run {key} ends at position {} with no start journaled before it",
+                            commit.position
+                        ));
+                    }
+                    call.ended = Some(commit.position);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One module call whose outcome a log journals twice, or that a log journals and never asked.
+fn calls_end_once(log: &[CommitRecord]) -> Result<(), String> {
+    let mut asked: BTreeSet<&str> = BTreeSet::new();
+    let mut ended: BTreeMap<&str, u64> = BTreeMap::new();
+    for commit in log {
+        for call in &commit.asked_modules {
+            asked.insert(call.key.as_str());
+        }
+        for entry in &commit.module_journal {
+            if !asked.contains(entry.key.as_str()) {
+                return Err(format!(
+                    "position {} journals how module call {} ended, and no commit before it asked it",
+                    commit.position, entry.key
+                ));
+            }
+            if let Some(first) = ended.insert(entry.key.as_str(), commit.position) {
+                return Err(format!(
+                    "module call {} ends at position {} and at {first}",
+                    entry.key, commit.position
+                ));
+            }
+        }
+    }
+    Ok(())
+}

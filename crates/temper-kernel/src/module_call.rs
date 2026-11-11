@@ -26,6 +26,7 @@ use temper_step::Planned;
 
 use crate::MachineError;
 use crate::commit::CommitRecord;
+use crate::effects::{effect_key_text, effect_step_key};
 use crate::log::{Reader, feed, put_bytes, put_count, put_text, read_value, write_value};
 use crate::outcome::ReadOutcome;
 
@@ -398,6 +399,13 @@ impl DoorHeard {
 pub struct RunStopped;
 
 /// Writes what a commit row holds of its door calls.
+/// The key a run's door call at this place goes out under, as its idempotency key, at every node and on every replay: the
+/// run's own stored key and the place, never worked out from anything else (S-MODULE-11, S-WORK-07). What a destination
+/// is sent and what an observer of it reads name a call by this.
+pub fn door_call_key(run: &str, place: u32) -> Result<String, InputError> {
+    Ok(effect_key_text(&effect_step_key(run, b'k', place)?))
+}
+
 pub(crate) fn put_door_journal(journal: &[DoorEntry], out: &mut Vec<u8>) -> Result<(), InputError> {
     put_count(journal.len(), out);
     for entry in journal {

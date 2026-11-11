@@ -100,8 +100,8 @@ use crate::log::{
 };
 use crate::module_call::{
     AskedModule, CallLimits, CallsSoFar, DoorEntry, DoorGoAhead, DoorHeard, DoorReply, DoorRequest, FailedCall,
-    ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, put_door_journal, put_modules, read_door_journal,
-    read_modules,
+    ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, door_call_key, put_door_journal, put_modules,
+    read_door_journal, read_modules,
 };
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
@@ -3024,7 +3024,7 @@ impl MoveMachine {
             return Ok(DoorGoAhead::Reply(DoorReply::Refused));
         }
         let go = DoorGoAhead::Send {
-            key: effect_key_text(&effect_step_key(&run.asked.key, b'k', place)?),
+            key: door_call_key(&run.asked.key, place)?,
             deadline: deadline_of(declared),
         };
         self.journal_door(position, log, &run, (b'c', place), alloc::vec![started], txn)?;
