@@ -11,18 +11,23 @@
 //!   another form, is found.
 //! - Each frozen row of any other version is refused, so a build that reads an older version as its own is found.
 //! - This build's version has frozen rows, and every file here is a frozen file with rows in it.
+//! - Every refusal a kernel move can journal is held by some frozen row of this build's version. A refusal no frozen row of
+//!   the version holds is a new form: a reader of the version would meet it past the version, not by it, and stop on a
+//!   row it can't read (DST findings 155, which added one). So a new refusal moves the version.
 //!
 //! `frozen --freeze <file>` writes the rows the real cluster log's moves below leave, as this build's version's: the build
-//! that defines a version runs it once. The script builds this file against the real crates and runs it from the
+//! that defines a version runs it once. `frozen --freeze-refusals <file>` writes one row of each refusal a kernel move can
+//! journal, the cluster log's first commit with its writes left out and that refusal in, as this build's version's. The script builds this file against the real crates and runs it from the
 //! repository's root. Exit 1 is a broken rule.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::process::ExitCode;
 
+use temper_ir::kinds::Sentence;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::values::{Name, OpaqueId, Value};
-use temper_kernel::commit::CommitRecord;
+use temper_kernel::commit::{CommitRecord, RefusedFor};
 use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_VERSION, log_key};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, field};
 use temper_kernel::scope::mint_running;
@@ -201,6 +206,89 @@ fn frozen_rows_read_as_they_were_written(broken: &mut Vec<String>) {
     }
 }
 
+// ---- the refusals a row can hold ----
+
+/// Each refusal by the name of its form. A match on every one, so a refusal can't be added without a name here, and so
+/// without this check reading whether its version's frozen rows hold it.
+fn form(reason: &RefusedFor) -> &'static str {
+    match reason {
+        RefusedFor::UndeclaredAction => "undeclared action",
+        RefusedFor::InvalidId => "invalid id",
+        RefusedFor::BadInput { .. } => "bad input",
+        RefusedFor::RecordExists => "record exists",
+        RefusedFor::NoSuchRecord => "no such record",
+        RefusedFor::WrongStatus => "wrong status",
+        RefusedFor::Guard { .. } => "guard",
+        RefusedFor::NoSuchChild { .. } => "no such child",
+        RefusedFor::ChildExists { .. } => "child exists",
+        RefusedFor::ChildOfAnother { .. } => "child of another",
+        RefusedFor::RuleBroken { .. } => "rule broken",
+        RefusedFor::RuleUnreadable { .. } => "rule unreadable",
+        RefusedFor::EffectCannotApply { .. } => "effect cannot apply",
+        RefusedFor::CouldNotRun { .. } => "could not run",
+        RefusedFor::NeedsClaims { .. } => "needs claims",
+        RefusedFor::KeyHeld { .. } => "key held",
+        RefusedFor::DispatchTransient => "dispatch transient",
+        RefusedFor::PolicyRefused => "policy refused",
+        RefusedFor::EngineError { .. } => "engine error",
+        RefusedFor::NoKey => "no key",
+        RefusedFor::KeyConflict => "key conflict",
+        RefusedFor::RecordMoved => "record moved",
+    }
+}
+
+/// One of each refusal `form` names, in its order.
+fn one_of_each() -> Vec<RefusedFor> {
+    let sentence = || Sentence("a sentence".to_owned().into());
+    vec![
+        RefusedFor::UndeclaredAction,
+        RefusedFor::InvalidId,
+        RefusedFor::BadInput { why: "a reason".to_owned() },
+        RefusedFor::RecordExists,
+        RefusedFor::NoSuchRecord,
+        RefusedFor::WrongStatus,
+        RefusedFor::Guard { sentence: sentence() },
+        RefusedFor::NoSuchChild { record: name("Line") },
+        RefusedFor::ChildExists { record: name("Line") },
+        RefusedFor::ChildOfAnother { record: name("Line") },
+        RefusedFor::RuleBroken { rule: name("a_rule"), sentence: sentence() },
+        RefusedFor::RuleUnreadable { rule: name("a_rule"), why: "a reason".to_owned() },
+        RefusedFor::EffectCannotApply { effect: name("Line") },
+        RefusedFor::CouldNotRun { why: "a reason".to_owned() },
+        RefusedFor::NeedsClaims { epoch: 1, position: 1, claims: Vec::new() },
+        RefusedFor::KeyHeld { key: name("email"), by: Some(OpaqueId::new("o1".to_owned())) },
+        RefusedFor::DispatchTransient,
+        RefusedFor::PolicyRefused,
+        RefusedFor::EngineError { why: "a reason".to_owned() },
+        RefusedFor::NoKey,
+        RefusedFor::KeyConflict,
+        RefusedFor::RecordMoved,
+    ]
+}
+
+/// Every refusal a kernel move can journal is held by a frozen row of this build's version, so no row of this version holds
+/// a form its readers would meet past the version rather than by it.
+fn each_refusal_is_a_form_of_its_version(broken: &mut Vec<String>) {
+    let ours = String::from_utf8_lossy(LOG_SCHEMA_VERSION).into_owned();
+    let mut held = Vec::new();
+    for (_, version, rows) in frozen_files(&mut Vec::new()) {
+        if version != ours {
+            continue;
+        }
+        let refused = rows.iter().filter_map(|(_, value)| CommitRecord::from_row(value).ok()?.refused);
+        held.extend(refused.map(|reason| form(&reason)));
+    }
+    for reason in one_of_each() {
+        let named = form(&reason);
+        if !held.contains(&named) {
+            broken.push(format!(
+                "a kernel move can journal the refusal \"{named}\", and no frozen row of schema version {ours}, this build's, \
+                 holds it: a reader of version {ours} would meet it past its version, not by it. A new form moves the version"
+            ));
+        }
+    }
+}
+
 // ---- freezing ----
 
 fn name(text: &str) -> Name {
@@ -292,15 +380,60 @@ fn freeze(path: &str) -> ExitCode {
     }
 }
 
+/// One row of each refusal, from the cluster log's first commit with its writes left out and that refusal in, each at its
+/// own position after the log's.
+fn freeze_refusals(path: &str) -> ExitCode {
+    let first = cluster_log_rows().and_then(|rows| {
+        let (_, value) = rows.rows.iter().find(|(key, _)| key.starts_with(LOG_PREFIX)).ok_or("the cluster log wrote no commit")?;
+        CommitRecord::from_row(value).map_err(|why| why.0)
+    });
+    let mut first = match first {
+        Ok(first) => first,
+        Err(why) => {
+            println!("one-log-schema-frozen: the real cluster log could not go on: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
+    first.written.clear();
+    let version = String::from_utf8_lossy(LOG_SCHEMA_VERSION);
+    let mut text = format!(
+        "# Commit rows of log schema version {version}: one of each refusal a kernel move can journal, on the real cluster \
+         log's first commit, frozen by checks/log-frozen/frozen.rs --freeze-refusals.\n"
+    );
+    for (at, reason) in (100_u64..).zip(one_of_each()) {
+        let named = form(&reason);
+        first.position = at;
+        first.refused = Some(reason);
+        match first.to_row() {
+            Ok(row) => text.push_str(&format!("{} {}\n", hex(&log_key(at)), hex(&row))),
+            Err(why) => {
+                println!("one-log-schema-frozen: a row of the refusal \"{named}\" does not write: {}", why.0);
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    match fs::write(path, text) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            println!("one-log-schema-frozen: {path} could not be written: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if let [flag, path] = args.as_slice()
-        && flag == "--freeze"
-    {
-        return freeze(path);
+    if let [flag, path] = args.as_slice() {
+        if flag == "--freeze" {
+            return freeze(path);
+        }
+        if flag == "--freeze-refusals" {
+            return freeze_refusals(path);
+        }
     }
     let mut broken = Vec::new();
     frozen_rows_read_as_they_were_written(&mut broken);
+    each_refusal_is_a_form_of_its_version(&mut broken);
     for line in &broken {
         println!("one-log-schema-frozen: {line}");
     }

@@ -196,8 +196,6 @@ struct Exchange {
     tries: usize,
     /// How many of the workload's turns its ask has been out for.
     waited: usize,
-    /// When on the run's clock its ask last went out.
-    sent_ms: u64,
 }
 
 /// A shell's part of a run: it hears what the simulator says, moves each exchange on, and holds what must hold.
@@ -266,7 +264,6 @@ impl Shell {
             at: At::Abandoned,
             tries: 0,
             waited: 0,
-            sent_ms: 0,
         });
         let index = self.out.len() - 1;
         self.settle(index, turn, now_ms)?;
@@ -379,11 +376,8 @@ impl Shell {
 
     /// Sends this ask, as far as this shell knows: it is out from here on.
     fn going(&mut self, index: usize) -> Option<(String, Vec<u8>)> {
-        let clock_ms = self.clock_ms;
-        let exchange = &mut self.out[index];
-        if let At::Asking { asking, out } = &mut exchange.at {
+        if let At::Asking { asking, out } = &mut self.out[index].at {
             *out = true;
-            exchange.sent_ms = clock_ms;
             return Some((asking.actor.clone(), asking.body.clone()));
         }
         None
@@ -993,61 +987,10 @@ impl World {
         self.sim.run(&mut self.shell)?;
         self.sim.quiet(&mut self.shell)?;
         self.shell.work.clear();
-        self.finish_what_is_out()
-    }
-
-    /// Each exchange still going, one at a time to its answer by the one client. The asks still out are first given
-    /// the rest of a node's promise to their caller, from when each was sent, as the one client gives an ask
-    /// (`client::hear_ends`), the seed's schedule running; one the one client would ask again after that end (a read
-    /// after any failure, a write after it never ran, a write under its key after it may have) it asks again, by
-    /// `client::ask`. Each exchange's API then hears its ask's last end, at the time it came, or that it may have run
-    /// if none came. Meanwhile every exchange is out of the workload's reach, so none is sent but by the one client.
-    fn finish_what_is_out(&mut self) -> Result<(), Stop> {
-        let mut going = vec![];
-        for index in 0..self.shell.out.len() {
-            if self.shell.is_going(index) {
-                going.push((index, mem::replace(&mut self.shell.out[index].at, At::Abandoned)));
-            }
-        }
-        let sent: Vec<(String, Vec<u8>, u64)> = going
-            .iter()
-            .filter_map(|(index, at)| match at {
-                At::Asking { asking, out: true } => {
-                    Some((asking.actor.clone(), asking.body.clone(), self.shell.out[*index].sent_ms))
-                }
-                At::Asking { .. } | At::Over(_) | At::Abandoned => None,
-            })
+        let going: Vec<usize> = (0..self.shell.out.len())
+            .filter(|index| self.shell.is_going(*index))
             .collect();
-        let out: Vec<client::Out<'_>> = sent
-            .iter()
-            .map(|(actor, body, sent_ms)| (actor.as_str(), body.as_slice(), *sent_ms))
-            .collect();
-        let mut ends = client::hear_ends(&mut self.sim, &mut self.shell, &out)?.into_iter();
-        for (index, at) in going {
-            let At::Asking { asking, out } = at else {
-                continue;
-            };
-            if out {
-                let mut ended = ends.next().flatten();
-                // What the one client would ask again, having heard that of its own try, it asks again.
-                if client::may_ask_again(Asks::of(&asking.body), ended.as_ref().map(|(event, _)| event)) {
-                    let again = self.ask(&asking.actor, &asking.body)?;
-                    let now_ms = self.now_ms();
-                    ended = again.map(|event| (event, now_ms));
-                }
-                let at_ms = ended.as_ref().map_or_else(|| self.now_ms(), |(_, at_ms)| *at_ms);
-                let how = ended
-                    .as_ref()
-                    .and_then(|(event, _)| event.call_ended())
-                    .map_or(CallEnded::MayHaveRun, |(_, how)| how);
-                let turn = self.shell.api.heard(asking, how, at_ms);
-                self.shell.settle(index, turn, at_ms).map_err(Stop::Said)?;
-            } else {
-                self.shell.out[index].at = At::Asking { asking, out: false };
-            }
-            self.answer_of(index)?;
-        }
-        Ok(())
+        self.run_out(&going)
     }
 }
 
