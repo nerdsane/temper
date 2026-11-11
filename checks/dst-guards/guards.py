@@ -928,11 +928,23 @@ def suite_rules(tree, counts):
     return broken
 
 
+def last_name(toks):
+    """The name a path ends in (`a::b::Trait<T>` is `Trait`): its ids joined by `::`, up to the first other token."""
+    name, k = "", 0
+    while k < len(toks) and toks[k][0] == "id":
+        name = toks[k][1]
+        if k + 1 < len(toks) and toks[k + 1][1] == "::":
+            k += 2
+        else:
+            break
+    return name
+
+
 def end_look_rules(tree, suite_files):
     """The look after the quiet phase holds no handle that could step the run (END_LOOK): by its functions' receivers and
     parameters, and by the shape of every type it holds."""
     broken = []
-    types = {}
+    types, traits, implementors = {}, set(), {}
     for path in suite_files:
         toks = tokens_of(tree.read(path))
         for i in range(len(toks) - 2):
@@ -971,17 +983,39 @@ def end_look_rules(tree, suite_files):
                 else:
                     end = j
                 types.setdefault(name, []).append((path, i, toks[i + 2 : end + 1]))
+            # Each trait the suite defines, and each type of the suite that implements one: what a `dyn` of it can hold.
+            if t == "trait" and toks[i + 1][0] == "id":
+                traits.add(toks[i + 1][1])
+            if t == "impl" and (i == 0 or toks[i - 1][1] != "::"):
+                j = i + 1
+                if toks[j][1] == "<":
+                    j = match_close(toks, j, "<", ">") + 1
+                head = []
+                while j < len(toks) and toks[j][1] not in ("{", ";"):
+                    head.append(toks[j])
+                    j += 1
+                words = [x[1] for x in head]
+                if "for" in words:
+                    at_for = words.index("for")
+                    trait, implementor = last_name(head[:at_for]), last_name(head[at_for + 1 :])
+                    if trait and implementor:
+                        implementors.setdefault(trait, []).append((implementor, path))
     for root in sorted(END_LOOK_TYPES):
         if len(types.get(root, [])) != 1:
             broken.append(f"the look after the quiet phase holds {root}, which the suite must define once, as a type of its own, and defines {len(types.get(root, []))} times")
-    seen, todo = set(), sorted(END_LOOK_TYPES)
+    # The walk, from the look's own types to every type of the suite they hold, a name read as its own file defines it
+    # where it does: behind a `dyn` of a trait of the suite, every type of the suite that implements it, and a `dyn` of
+    # any other trait refused, since what it holds can't be read here.
+    seen = set()
+    todo = [(root, types[root][0][0]) for root in sorted(END_LOOK_TYPES) if len(types.get(root, [])) == 1]
     while todo:
-        name = todo.pop()
-        if name in seen:
-            continue
-        seen.add(name)
-        for path, at, shape in types.get(name, []):
-            for kind, t, _ in shape:
+        name, near = todo.pop()
+        defs = [d for d in types.get(name, []) if d[0] == near] or types.get(name, [])
+        for path, at, shape in defs:
+            if (path, at) in seen:
+                continue
+            seen.add((path, at))
+            for k, (kind, t, _) in enumerate(shape):
                 # A lifetime is a token of its own here (`'a`, `'static`, `'_`), as `tokens_of` reads one.
                 if (kind == "p" and t.startswith("'")) or t in ("&", "*"):
                     broken.append(f"{path}: {name}, which the look after the quiet phase holds, takes a lifetime, a reference or a pointer ({t}) at token {at}")
@@ -989,8 +1023,20 @@ def end_look_rules(tree, suite_files):
                 if kind == "id" and t in SIM_HANDLES:
                     broken.append(f"{path}: {name}, which the look after the quiet phase holds, names the simulator's {t} at token {at}")
                     break
-                if kind == "id" and t in types and t not in seen:
-                    todo.append(t)
+                # A type parameter, which a use could fill with anything.
+                if k == 0 and t == "<":
+                    broken.append(f"{path}: {name}, which the look after the quiet phase holds, takes a type parameter at token {at}")
+                    break
+                if kind == "id" and t == "dyn":
+                    trait = last_name(shape[k + 1 :])
+                    if trait not in traits:
+                        broken.append(f"{path}: {name}, which the look after the quiet phase holds, holds a dyn {trait}, a trait the suite does not define, so what it holds can't be read here, at token {at}")
+                        break
+                    for implementor, where in implementors.get(trait, []):
+                        todo.append((implementor, where))
+                    continue
+                if kind == "id" and t in types:
+                    todo.append((t, path))
     return broken
 
 
