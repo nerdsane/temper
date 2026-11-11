@@ -50,8 +50,13 @@ def t32 : Term := (.app .eq [t31, .false_])
 def t33 : Term := (.app (.ctor "Status" "opened") [])
 def t34 : Term := (.app .eq [t33, t28])
 def t35 : Term := (.app .eq [t34, .false_])
-def t36 : Term := (.app .not [t2])
-def t37 : Term := (.app .not [t0])
+def t36 : Term := (.app .eq [t1, t0])
+def t37 : Term := (.app .or [t0])
+def t38 : Term := (.app .not [t2])
+def t39 : Term := (.app .or [t3, t38])
+def t40 : Term := (.app .or [t2])
+def t41 : Term := (.app .not [t0])
+def t42 : Term := (.app .or [t3, t41])
 def facts : List Term := [t1, t4, t6, t7]
 def commands : List Command := [
   .assume t1,
@@ -67,10 +72,13 @@ def commands : List Command := [
   .step .dtCollapseTester [] [t30] none,
   .step .dtCollapseTester [] [t32] none,
   .step .dtConsEqClash [] [t35] none,
-  .step .factoring [0] [] (some t0),
-  .step .notOrElim [1] [(.int (0))] (some t36),
-  .step .notOrElim [1] [(.int (1))] (some t37),
-  .step .contra [13, 15] [] (some .false_)]
+  .step .aciNorm [] [t36] none,
+  .step .eqResolve [0, 13] [] (some t0),
+  .step .cnfOrNeg [] [.false_, t2, t37] (some t39),
+  .step .resolution [15, 1] [.true_, t3] (some t38),
+  .step .cnfOrNeg [] [t40, t0, .false_] (some t42),
+  .step .resolution [17, 1] [.true_, t3] (some t41),
+  .step .contra [14, 18] [] (some .false_)]
 
 /-- Both checkers accept this proof. -/
 theorem accepted : accepts signature [] facts commands = true := by
