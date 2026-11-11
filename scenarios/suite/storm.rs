@@ -227,6 +227,8 @@ pub struct Run {
     fixtures: Vec<Loaded>,
     /// What of the install path has not yet gone through.
     pending: Vec<Pending>,
+    /// Each actor one of the storm's callers asked of at a node's door.
+    callers: Vec<String>,
 }
 
 impl Run {
@@ -297,6 +299,7 @@ impl Run {
             places: vec![],
             fixtures: vec![counter, relay],
             pending: vec![],
+            callers: vec![],
             swarm,
         };
         if run.swarm.run_scope {
@@ -549,6 +552,9 @@ impl Run {
         if !self.judge.actors.contains(&request.actor) {
             self.judge.actors.push(request.actor.clone());
         }
+        if !self.callers.contains(&request.actor) {
+            self.callers.push(request.actor.clone());
+        }
         let is = Asks::of(&request.body);
         let ask = Ask {
             way: Way::Door,
@@ -619,10 +625,12 @@ impl Run {
         apps::a_move(place, (set.as_str(), record.as_str()), (action, input), principal, &key).ok()
     }
 
-    /// Each actor a caller has asked of.
+    /// Each actor one of the storm's callers has asked of at a node's door, each of which decides a write once the
+    /// faults stop (quiet.rs). A node's shell's asks for a request at its front are its caller's request's, which goes
+    /// through once the faults stop (`install_the_rest`).
     #[must_use]
     pub fn actors(&self) -> &[String] {
-        &self.judge.actors
+        &self.callers
     }
 
     /// The storm itself: each of the seed's steps, one draw at a time.
@@ -643,6 +651,9 @@ impl Run {
                         .map_or(To::Any, |node| To::Prefer(*node));
                     if let Some(request) = request {
                         self.ask(to, &request)?;
+                    } else if self.places.is_empty() {
+                        // No app is installed yet for a caller to ask of: its caller's step is the install path's.
+                        self.install_next(|_| true)?;
                     }
                 }
                 Kind::Schedule => self.steps(1)?,

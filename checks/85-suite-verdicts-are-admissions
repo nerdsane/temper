@@ -1,21 +1,25 @@
 #!/usr/bin/env bash
-# The verdicts the suite's storm installs its apps under are the real admission program's, byte for byte (C-04: the
-# simulator runs production). Each app the storm installs (scenarios/suite/apps/mod.rs) has the record admission
+# The verdicts the suite's storm installs its apps under are the real admission program's, as production reads them
+# (C-04: the simulator runs production). Each app the storm installs (scenarios/suite/apps/mod.rs) has the record admission
 # journals on its bundle held beside it, `<name>.verdict`, which the storm's operator puts in an app's place in the
 # storm's store before its people propose the bundle, and which the storm's nodes and the API read there, as
 # temper-serve's program reads its store. So no solver runs in a storm. This writes each app's marked part with the real
 # generator (checks/authoring-pilot/fill.rs, as an author's tool does), runs the real `temper-admission` on it with its
 # pinned tools and the seed program built beside it on the search path, as checks/85-vacuity-and-seeds does, and holds
-# the one file it journals to the one held, byte for byte: a change to admission, its tools' lock, the generator or an
-# app that changes what admission journals fails here until the held record is what admission journals now, which this
-# leaves under its own target directory and names. A held record no app here names fails too.
+# the one record it journals to the one held as production reads them (checks/suite-verdicts/as-production-reads.rs):
+# both read as records, a node decides alike on each and serves the same IR from each, and every field is equal but the
+# seed program's own lines (its pinned tool line, whose hash is its build's, and the bounds that say how each seed ran),
+# which no production crate reads, as that program shows each time, failing if one ever does. A change to admission, its
+# tools' lock, the generator or an app that changes what production reads of a record fails here until the held record
+# is what admission journals now, which this leaves under its own target directory and names; a change only to the seed
+# program's build or runs does not. A held record no app here names fails too.
 #
 # Exit 1 means a held record is not what admission journals, and exit 2 means this could not run, as it can't where the
 # pinned tools are not.
 # covers = ["C-04"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["scenarios/suite/apps", "checks/admission-binary/app.qnt", "checks/authoring-pilot/fill.rs", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+# reads = ["scenarios/suite/apps", "checks/suite-verdicts", "checks/admission-binary/app.qnt", "checks/authoring-pilot/fill.rs", "crates", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
 set -uo pipefail
 dir=scenarios/suite/apps
 # Each app the storm installs, by the name its held record goes by, and its author's file.
@@ -24,12 +28,18 @@ apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt")
 target="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/85-suite-verdicts-are-admissions}"
 built="$target/suite-verdicts"
 mkdir -p "$built/now" || exit 2
-CARGO_TARGET_DIR="$target" cargo build -q --locked -p temper-admission -p temper-check -p temper-ir -p temper-sim || exit 2
+CARGO_TARGET_DIR="$target" cargo build -q --locked -p temper-admission -p temper-check -p temper-ir -p temper-kernel -p temper-sim || exit 2
 if [ ! -x "$built/fill" ] || [ "$target/debug/libtemper_check.rlib" -nt "$built/fill" ] || [ checks/authoring-pilot/fill.rs -nt "$built/fill" ]; then
     rustc --edition 2024 -o "$built/fill" -L "dependency=$target/debug/deps" \
         --extern "temper_check=$target/debug/libtemper_check.rlib" \
         --extern "temper_ir=$target/debug/libtemper_ir.rlib" \
         checks/authoring-pilot/fill.rs || exit 2
+fi
+if [ ! -x "$built/as-production-reads" ] || [ "$target/debug/libtemper_kernel.rlib" -nt "$built/as-production-reads" ] || [ checks/suite-verdicts/as-production-reads.rs -nt "$built/as-production-reads" ]; then
+    rustc --edition 2024 -o "$built/as-production-reads" -L "dependency=$target/debug/deps" \
+        --extern "temper_ir=$target/debug/libtemper_ir.rlib" \
+        --extern "temper_kernel=$target/debug/libtemper_kernel.rlib" \
+        checks/suite-verdicts/as-production-reads.rs || exit 2
 fi
 scratch="$(mktemp -d)" || exit 2
 trap 'rm -rf "$scratch"' EXIT
@@ -62,11 +72,14 @@ for app in "${apps[@]}"; do
     cp "${journaled[0]}" "$built/now/$name.verdict" || exit 2
     if [ ! -f "$dir/$name.verdict" ]; then
         fail "$dir/$name.verdict is not there; what admission journals on $authored now ($last) is $built/now/$name.verdict"
-    elif ! cmp -s "${journaled[0]}" "$dir/$name.verdict"; then
-        fail "$dir/$name.verdict is not what admission journals on $authored now ($last), which is $built/now/$name.verdict"
-        diff "$dir/$name.verdict" "${journaled[0]}" | cut -c1-200 | head -20
     else
-        echo "suite-verdicts-are-admissions: $name.verdict is what admission journals on $authored ($last)"
+        said="$("$built/as-production-reads" "$PWD" "$dir/$name.verdict" "${journaled[0]}")"
+        case $? in
+            0) echo "suite-verdicts-are-admissions: $name.verdict is, as production reads it, what admission journals on $authored ($last)" ;;
+            1) fail "$dir/$name.verdict is not, as production reads it, what admission journals on $authored now ($last), which is $built/now/$name.verdict:"
+               printf '%s\n' "$said" | cut -c1-300 ;;
+            *) exit 2 ;;
+        esac
     fi
 done
 for held in "$dir"/*.verdict; do
