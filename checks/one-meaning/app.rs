@@ -568,7 +568,7 @@ fn following() -> Vec<(&'static str, FollowOn)> {
             "make_a_record",
             FollowOn::Make {
                 record: name(RECORD),
-                id: field("text"),
+                id: Expr::OwnId,
                 action: name("make"),
                 input: input_of_one().into(),
                 paths: paths(),
@@ -579,7 +579,7 @@ fn following() -> Vec<(&'static str, FollowOn)> {
             "make_if_missing",
             FollowOn::Make {
                 record: name(RECORD),
-                id: field("text"),
+                id: Expr::OwnId,
                 action: name("make"),
                 input: input_of_one().into(),
                 paths: paths(),
