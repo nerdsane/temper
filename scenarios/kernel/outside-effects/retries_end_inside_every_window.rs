@@ -1,10 +1,12 @@
 //! covers = ["S-WORK-07", "S-DOOR-12"]
 //! route = "dst"
 //!
-//! Resends stop inside the 30-day dedup window, so none outlives v2's record of its key, and inside the time a
-//! destination says its target keeps keys, and the effect then ends unknown. One destination stays unreachable
-//! for 31 simulated days and another answers 503 for good, and each must hear nothing past its bound.
-use temper_ir::limits::HISTORY_WINDOW;
+//! Resends stop at the stated bound, `EFFECT_RETRY_WINDOW`, which lies inside the 30-day dedup window, so none
+//! outlives v2's record of its key, and inside the time a destination says its target keeps keys, and the effect then
+//! ends unknown. One destination stays unreachable for 31 simulated days and another answers 503 for good, and each must
+//! hear nothing past its bound.
+use temper_ir::limits::{EFFECT_RETRY_WINDOW, HISTORY_WINDOW};
+use temper_ir::values::{Int, Time};
 use temper_kernel::effects::EffectOutcome;
 use temper_sim::outside::{Answer, Turn};
 
@@ -19,8 +21,7 @@ const SIX_HOURS_MS: u64 = 21_600_000;
 /// A little past the bound, for the commit that ends it to land.
 const SLACK_MS: u64 = 120_000;
 
-/// No attempt starts past the bound, and the effect ends unknown. A jump can leave a commit late, and a start
-/// reads the same clock, so a start is what a bound reads.
+/// No attempt starts past the bound, none is still trying past it, and the effect ends unknown.
 fn ended_unknown_inside(fold: &Fold, bound_ms: u64) -> Going<()> {
     holds(fold.outcome == Some(EffectOutcome::Unknown), || {
         format!("an effect past its retries came to {:?}", fold.outcome)
@@ -30,6 +31,14 @@ fn ended_unknown_inside(fold: &Fold, bound_ms: u64) -> Going<()> {
     holds(took <= i128::from(bound_ms), || {
         format!(
             "{} began an attempt {took} ms after its commit, past its bound of {bound_ms} ms",
+            fold.asked.key
+        )
+    })?;
+    let last_end = fold.ended.last().map_or(0, |(_, _, at)| *at);
+    let kept_on = last_end - fold.asked_at;
+    holds(kept_on <= i128::from(bound_ms), || {
+        format!(
+            "{} kept trying for {kept_on} ms, past its bound of {bound_ms} ms",
             fold.asked.key
         )
     })
@@ -62,19 +71,29 @@ fn script(run: &mut Run) -> Going<()> {
     let fold = run.until_outcome("brief", SIX_HOURS_MS)?;
     ended_unknown_inside(&fold, KEEPS_KEYS_MS)?;
 
+    // A destination that keeps keys for no stated time is held to the one bound every effect shares, which S-WORK-07
+    // states inside the dedup window: no attempt starts past it, and nothing at all goes out past the window.
+    let bound = EFFECT_RETRY_WINDOW.value().0;
+    holds(bound < window, || {
+        format!("the stated retry bound of {bound} ms is not inside the dedup window of {window} ms")
+    })?;
     let so_far = run.sim.world().elapsed_ms();
-    run.jump(window.saturating_sub(so_far), SIX_HOURS_MS)?;
-    let dials_at_the_window = run.dials_to(KEYED).len();
-    run.jump(THIRTY_ONE_DAYS_MS - window, SIX_HOURS_MS)?;
+    run.jump((bound + SLACK_MS).saturating_sub(so_far), SIX_HOURS_MS)?;
+    let dials_at_the_bound = run.dials_to(KEYED).len();
+    run.jump(THIRTY_ONE_DAYS_MS - (bound + SLACK_MS), SIX_HOURS_MS)?;
     let later = run.dials_to(KEYED).len();
-    holds(later == dials_at_the_window, || {
+    holds(later == dials_at_the_bound, || {
         format!(
-            "{} attempts went out past the dedup window",
-            later - dials_at_the_window
+            "{} attempts went out past the stated bound of {bound} ms",
+            later - dials_at_the_bound
         )
     })?;
     let fold = run.until_outcome("away", SIX_HOURS_MS)?;
-    ended_unknown_inside(&fold, window)
+    ended_unknown_inside(&fold, bound)?;
+    let asked_commit = run.ledger.log("away").first().map(|commit| commit.commit_time.clone());
+    holds(asked_commit != Some(Time(Int::from_i128(0))), || {
+        "the effect's commit has no time".to_owned()
+    })
 }
 
 pub fn run(seed: u64) -> Ending {

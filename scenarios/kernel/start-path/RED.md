@@ -360,3 +360,16 @@ On main, the listener a node runs answered whatever came, whether or not its nod
 scenario=a_held_request_is_answered_by_its_deadline seed=0 commit=e10f1a038583ee1aeeb62e7a5a86a41aa2e177da assertion=at 3000 ms a request was handed on to be answered, and its node was not ready
 scenario=a_held_request_is_answered_by_its_deadline seed=1 commit=e10f1a038583ee1aeeb62e7a5a86a41aa2e177da assertion=at 3000 ms a request was handed on to be answered, and its node was not ready
 scenario=a_held_request_is_answered_by_its_deadline seed=2 commit=e10f1a038583ee1aeeb62e7a5a86a41aa2e177da assertion=at 4000 ms a request was handed on to be answered, and its node was not ready
+
+## Red with faults drawn in waits and tonight's fault kinds (decision 183, stream C, 11 November)
+
+With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
+outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
+store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+here changed for it. Each line says what it said and why, as far as that is known (routed in
+run/unit-notes/dst-pathologies.md):
+
+- `a_first_ask_that_fails_is_asked_again` seeds 0,1,2,3,4: "every disk is full and the nodes were told to ask the cluste". Cause: under faults in waits (F: reproduce and triage).
+- `a_stored_bundle_that_reads_serves_beside_one_that_does_not` seeds 0: "app 61 stands as Starting, and should stand as Ready, with i". Cause: under faults in waits (F: reproduce and triage).
+- `no_later_start_adds_a_move` seeds 0,3: "node paused". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 0); under faults in waits (F: reproduce and triage) (seeds 3).
