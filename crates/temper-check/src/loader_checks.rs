@@ -985,6 +985,18 @@ fn paths_of(follow_on: &FollowOn) -> Option<&OutcomePaths> {
     }
 }
 
+/// Does this expression read the move's sender anywhere inside it?
+fn reads_the_sender(expr: &Expr) -> bool {
+    let mut pending = alloc::vec![expr];
+    while let Some(current) = pending.pop() {
+        if *current == Expr::Sender {
+            return true;
+        }
+        pending.extend(current.parts());
+    }
+    false
+}
+
 /// The record types whose moves message this action, by a message or a make, each of which is a sender it may have.
 fn sender_types<'a>(app: &'a App, action: &Name) -> impl Iterator<Item = &'a Name> {
     app.actions.iter().filter_map(move |sender| {
@@ -1297,8 +1309,9 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
         } => {
             check_action_input(app, action, target, input)?;
             check_paths(app, action, paths)?;
-            // An answer to the sender runs an action of the sender's own type, whichever record sent this move its message.
-            if *to == Expr::Sender {
+            // An answer to the sender runs an action of the sender's own type, whichever record sent this move its message,
+            // however the receiver is read: the sender itself, or a branch or an option that may hold it.
+            if reads_the_sender(to) {
                 let answers = app.action(target).map(|found| &found.record);
                 let other = sender_types(app, &action.name).find(|sender| Some(*sender) != answers);
                 refuse_if(
