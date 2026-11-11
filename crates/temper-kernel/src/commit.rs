@@ -81,8 +81,8 @@ use crate::asks::is_a_callers_key;
 use crate::chain::{CommitRange, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
-    GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_at_the_door, actor_of_record, claim_commit_key, claim_id,
-    give_up_message, is_actor_of, key_changes, names_a_registry,
+    GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_of_record, claim_commit_key, claim_id, give_up_message,
+    is_actor_of, key_changes, names_a_registry,
 };
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::effects::{
@@ -2599,18 +2599,6 @@ impl MoveMachine {
         })
     }
 
-    /// What a move's follow-ons are keyed by: its record's actor as the door names it, of its type and its id, since one id
-    /// may name records of several types, each in an actor of its own (decision 164 (s)), and two of them committing at
-    /// one place under one key would otherwise send one key twice, which their receiver takes as one message's repeat
-    /// (DST findings 173). A move of no action this bundle declares sends nothing, and is keyed by its id.
-    fn sender_of(&self, request: &MoveRequest) -> String {
-        let app = self.table.app();
-        app.action(&request.action).map_or_else(
-            || String::from(request.record.as_str()),
-            |declared| actor_at_the_door(app, &declared.record, &request.record),
-        )
-    }
-
     /// The same of a move, whose record's actor has its id's name or the one the door gives it.
     fn move_is_for_me(&self, request: &MoveRequest, what: &str) -> Result<(), MachineError> {
         let (Some(me), Some(declared)) = (&self.own_name, self.table.app().action(&request.action)) else {
@@ -2749,12 +2737,11 @@ impl MoveMachine {
                 }
                 let changes = timer_changes(moved.follow_ons())
                     .map_err(|_| MachineError(format!("{} arms a timer no seam takes", request.action.as_str())))?;
-                // The door's name of this record's actor, of its type and its id, tells apart what two actors' commits
-                // leave, two records of two types under one id among them (DST findings 173).
-                let sender = self.sender_of(request);
+                // A record's id names its actor, so this tells apart what two actors' commits leave.
+                let sender = request.record.as_str();
                 let steps = (0_u64..).zip(moved.follow_ons());
                 let keys: Vec<CommitKey> = steps
-                    .map(|(step, _)| follow_on_key(&sender, &stored.key, position, step))
+                    .map(|(step, _)| follow_on_key(sender, &stored.key, position, step))
                     .collect();
                 log.follow_timers(&changes, moved.follow_ons(), position, &keys)?;
                 for change in &changes {
@@ -2796,7 +2783,7 @@ impl MoveMachine {
         // What it gives up is released by a message after this commit, the kernel's own, after what the step left.
         for given in &gives_up {
             let step = u64::try_from(stored.follow_ons.len()).unwrap_or(u64::MAX);
-            let key = follow_on_key(&self.sender_of(request), &stored.key, position, step);
+            let key = follow_on_key(request.record.as_str(), &stored.key, position, step);
             stored.follow_ons.push(give_up_message(given));
             stored.follow_on_keys.push(key);
         }

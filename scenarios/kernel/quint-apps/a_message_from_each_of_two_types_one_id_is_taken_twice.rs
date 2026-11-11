@@ -5,8 +5,8 @@
 //! share the id `x`, and each sends the desk a message from its first move. Both moves come under one caller's key, which
 //! is a key of each actor's own log, and each commit sits at the same place in its log. A message is told apart from any
 //! other actor's by its key, so the desk takes each once: two takes, one from each sender and no other, and each
-//! sender lands.
-use super::held_logs::{held_log, last_of, up};
+//! sender lands, the seed's faults going on around them.
+use super::held_logs::{held_log, last_of};
 use super::running::{Run, STEPS, ask, committed, ended, started_as_a_node_runs, stopped};
 use super::table_workload::scripted_on;
 use super::texts::MESSENGERS;
@@ -22,8 +22,6 @@ const DESK_ACTOR: &str = "Desk-d1";
 const SHARED: &str = "x";
 /// The one key both first moves come under.
 const ONE_KEY: &str = "one-key-for-both";
-/// Past a lease, a scan and a resend, with nothing asking.
-const WATCHED_MS: u64 = 5 * 60_000;
 
 fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), Failure> {
     let open = scripted_on(DESK_ACTOR, DESK, "open_desk", vec![], "script-open");
@@ -56,8 +54,8 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
             format!("the two first moves came at {at:?} in their logs, so this tests no two commits at one place"),
         ));
     }
-    let up_now = up(sim);
-    sim.pass(WATCHED_MS, &up_now, run)?;
+    // The seed's run goes on, its faults with it, and both messages are sent again until each lands.
+    sim.run(run)?;
 
     let log = held_log(sim, run, seed, DESK_ACTOR, &open)?;
     let from_of = |commit: &CommitRecord| {
@@ -109,6 +107,6 @@ pub fn run(seed: u64) -> Ending {
         Ok(started) => started,
         Err(ending) => return ending,
     };
-    let went = script(&mut sim, &mut run, seed).and_then(|()| sim.run(&mut run));
+    let went = script(&mut sim, &mut run, seed);
     ended(&sim, went.err(), Ok(()))
 }
