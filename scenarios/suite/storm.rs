@@ -1368,7 +1368,12 @@ impl Run {
         let installed: Vec<Place> = self
             .places
             .get(at)
-            .map(|tenant| [tenant.counter, tenant.relay, tenant.pager].into_iter().flatten().collect())
+            .map(|tenant| {
+                [tenant.counter, tenant.relay, tenant.pager]
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            })
             .unwrap_or_default();
         let Some(place) = installed.get(self.grants_draw.choose(installed.len().max(1))).copied() else {
             return self.steps(1);
@@ -1389,7 +1394,11 @@ impl Run {
             made.issuer.name,
             person_of(person, &made.tenant)
         );
-        let path = format!("/tenants/{}/apps/{app}/grants{}", made.tenant, if take { "/take" } else { "" });
+        let path = format!(
+            "/tenants/{}/apps/{app}/grants{}",
+            made.tenant,
+            if take { "/take" } else { "" }
+        );
         let key = self.a_key();
         let platform = (self.platform.clone(), "platform".to_owned(), "operator".to_owned());
         let refusals = ["bad_grant", "no_such_grant"];

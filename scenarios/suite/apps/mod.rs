@@ -286,7 +286,10 @@ pub fn caller_as(tenant: u128, kind: CallerKind, person: usize) -> Principal {
 #[must_use]
 pub fn person_in(principal: &Principal) -> usize {
     let id = principal.id().as_str();
-    let number = id.split_once('-').and_then(|(_, rest)| rest.split_once("-of-")).map(|(number, _)| number);
+    let number = id
+        .split_once('-')
+        .and_then(|(_, rest)| rest.split_once("-of-"))
+        .map(|(number, _)| number);
     number.and_then(|number| number.parse().ok()).unwrap_or(0)
 }
 
