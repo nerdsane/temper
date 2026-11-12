@@ -35,8 +35,9 @@ const LEASES_TO_SETTLE: u64 = 12;
 /// How long on the run's clock each wait here may take, the end of the faults (`Sim::quiet`) as one of them: twelve of the
 /// run's leases and twice the widest skew a node's clock is set off by (`WIDEST_SKEW_MS`), as temperd's quiet phase
 /// allows, and one ask's whole wait, as a node promises its caller (`ASK_WITHIN_MS` and `ASK_HEAR_ITS_END_MS`, the
-/// simulator's statement of `Node::ask`'s limits).
-fn bound_ms(run: &Run) -> u64 {
+/// simulator's statement of `Node::ask`'s limits). A written schedule that runs this phase holds what it waits for to
+/// the same bound.
+pub fn bound_ms(run: &Run) -> u64 {
     LEASES_TO_SETTLE * run.sim.lease_ms() + 2 * WIDEST_SKEW_MS + ASK_WITHIN_MS + ASK_HEAR_ITS_END_MS
 }
 

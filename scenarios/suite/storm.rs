@@ -145,15 +145,16 @@ pub struct Judge {
     pub apps: Vec<(String, App)>,
     /// Each app's control actor, by its runtime name, with the hash of the bundle its app was loaded under there.
     pub served: Vec<(String, String)>,
-    /// Every event since a written schedule began to listen, in order, each with the transition it came at: what an
-    /// observer of the nodes' network and reports heard, for that schedule's own judging. `None` while none listens.
-    pub listened: Option<Vec<(usize, Event)>>,
+    /// Every event since a written schedule began to listen, in order, each with the transition it came at and the
+    /// run's clock then: what an observer of the nodes' network and reports heard, for that schedule's own judging.
+    /// `None` while none listens.
+    pub listened: Option<Vec<(usize, u64, Event)>>,
 }
 
 impl Scenario for Judge {
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         if let Some(listened) = self.listened.as_mut() {
-            listened.push((world.transition(), event.clone()));
+            listened.push((world.transition(), world.elapsed_ms(), event.clone()));
         }
         Ok(())
     }
@@ -362,6 +363,15 @@ impl Run {
             .iter()
             .filter(|heard| heard.is == Asks::UnderItsKey && (!heard.answered() || stopped_before_its_key(heard)));
         open.cloned().collect()
+    }
+
+    /// A written schedule's caller wrote to this actor, a record of this type and id in the app at this place: the
+    /// quiet phase asks it to decide a write too (`a_write`), as it asks each actor the storm's own callers wrote to.
+    pub fn wrote(&mut self, actor: &str, (place, set, record): (Place, &str, &str)) {
+        if !self.written.iter().any(|(name, _)| name == actor) {
+            self.written
+                .push((actor.to_owned(), (place, set.to_owned(), record.to_owned())));
+        }
     }
 
     /// A keyed write this actor's app takes, under a key of its own: its own rules may refuse it, which is an answer.

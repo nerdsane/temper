@@ -1,6 +1,7 @@
 //! A written schedule: starts that wait for their app's grants, reached under the run's faults, with a waiting request
-//! dropped while others still wait. Its app is the guarded counter (apps/guarded.qnt), whose stop takes a role, so its
-//! policy reads a grant and a node decides its moves only under what it has heard of the app's control actor's log.
+//! dropped while others still wait, and then the suite's quiet phase. Its app is the guarded counter
+//! (apps/guarded.qnt), whose stop takes a role, so its policy reads a grant and a node decides its moves only under
+//! what it has heard of the app's control actor's log.
 //!
 //! A try starts guarded counters through doors that don't hold the app's control actor, and restarts the node holding
 //! the most of them of those that don't. From just before the restart until the schedule lifts it, no life of that
@@ -11,9 +12,12 @@
 //! counters it holds, `OUT_EACH` out to each at a time; each that ends is followed by another caller's, up to
 //! `SENDS_EACH`. A drawn moment into the cut, the node of a caller whose request is out dies (a door that doesn't hold
 //! the control actor). The cut lasts at least a drawn short time, and past that until a request is seen waiting at a
-//! start and one seen dropped while another waited, or `CUT_MORE_MS` more has passed. Then it is lifted, and the run
-//! goes on until every request has ended or its callers' waits are over. The seed's faults stay on throughout, and the
-//! suite's invariants judge every step of it as they judge the storm's.
+//! start now and one seen dropped while another waited (in this try or an earlier one), or `CUT_MORE_MS` more has
+//! passed. Then it is lifted. If requests still wait at a start as it is, and a drop was seen, the suite's quiet phase
+//! runs (quiet.rs's `settle`, the faults' end and all it holds) and the run ends; otherwise the run goes on, its faults
+//! on, until every request has ended or its callers' waits are over, and another try follows on fresh counters, a
+//! lease of the run's clock between, up to `TRIES`. A run whose quiet phase never came says "nothing tested" and fails.
+//! The seed's faults stay on until the quiet phase, and the suite's invariants judge every step, as in the storm.
 //!
 //! What it judges, in SPEC's words: S-CLUSTER-03, "requests that arrive before then wait for the ready actor's answer
 //! or its typed failure, never an answer from partly recovered or older state"; S-POLICY-04, "the authority that
@@ -29,7 +33,13 @@
 //!   a node that ran it or began a start of its counter, or of the restarted node, while it was out (or one lasting
 //!   from before then, not yet lifted);
 //! - a dropped request doesn't release another's wait: the first rule holds for every request whatever became of the
-//!   others, so one dropped while others wait leaves them deciding nothing until the grants can have been heard.
+//!   others, so one dropped while others wait leaves them deciding nothing until the grants can have been heard;
+//! - once the faults have stopped and its node can hear its app's grants, a request that waits at a start for them is
+//!   decided: S-CLUSTER-03's "requests that arrive before then wait for the ready actor's answer", read as the lead
+//!   reads it (12 November): each request still waiting at a start as the quiet phase begins is answered applied,
+//!   replayed or refused by its first end, within the quiet phase's own bound from the faults' end
+//!   (`quiet::bound_ms`). Told it never ran, or unknown, or nothing at all, is no ready actor's answer, since what the
+//!   faults did is over and grants once heard are no failure of its start's.
 //!
 //! When the restarted node could first have heard its app's grants is read from what an observer sees: the first
 //! connection any life of it opened to another node after the restart, the only way out for what it asks, or the
@@ -38,22 +48,17 @@
 //!
 //! A request waited at a start when, while the node could not have heard, a look at the restarted node's status
 //! (S-CLUSTER-07's report, every `LOOK_EVERY_MS` of the cut) found its counter's start in its hook there while it was
-//! out and had not run. The run has tested what it is for once some try had a request wait across that moment, still
-//! out, unrun and its counter's start in its hook at the last look before it, and some try had one dropped while it
-//! waited (ended with nothing decided, never having run) while another request was waiting and went on waiting. Until
-//! then each try is followed by another on fresh counters, a lease of the run's clock between, up to `TRIES`; a run
-//! that never gets both says "nothing tested" and fails. Every try is judged, whatever it reached. A run that got
-//! both goes on, its faults on, for a lease and until no disk is failing its reads (`settle`), before the suite's look
-//! at its end.
+//! out and had not run; it waited across that moment when it was still out, unrun and its counter's start in its hook
+//! at the last look before it. A drop is a request that ended while it waited, with nothing decided and never having
+//! run, while another request was waiting and went on waiting. Every try is judged, whatever it reached.
 //!
-//! Not judged here: a fresh life of another node, which no cut holds; and whether a start left waiting goes on once its
-//! grants are heard. A start never woken ends at its hook's limit, and its requests are told they never ran, which the
-//! words above allow. It names no SPEC promise until a plant registered for it shows it can fail
-//! (run/unit-notes/new-dst-design.md).
+//! Not judged here: a fresh life of another node, which no cut holds. It names no SPEC promise until a plant
+//! registered for it shows it can fail (run/unit-notes/new-dst-design.md).
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use super::apps::{self, Place};
+use super::quiet;
 use super::storm::Run;
 use crate::Ending;
 use crate::client::To;
@@ -84,9 +89,6 @@ const SENDS_EACH: usize = 24;
 const OUT_EACH: usize = 2;
 /// How many tries a run makes before it says nothing was tested.
 const TRIES: usize = 20;
-/// How many leases, at most, a run that reached the race goes on for before its end, for any disk failing its reads to
-/// read again (`settle`).
-const SETTLE_LEASES: u64 = 4;
 /// How often, on the run's clock, a try looks at what the restarted node's status reports of its counters while the
 /// cut lasts.
 const LOOK_EVERY_MS: u64 = 500;
@@ -122,6 +124,8 @@ enum Told {
 /// came, whichever was first; across that moment, or dropped before it.
 #[derive(Clone, Copy, Debug)]
 struct Waited {
+    /// Its place among the requests sent.
+    one: usize,
     from: usize,
     until: usize,
     across: bool,
@@ -191,6 +195,9 @@ fn holder(run: &Run, actor: &str) -> Option<u64> {
         .find(|node| run.observed(|seen| seen.holding(*node)).iter().any(|held| held == actor));
     serving.or_else(|| run.sim.world().owner(actor).and_then(|(node, _)| node))
 }
+
+/// What a schedule heard (`Judge::listened`): each event, with the transition it came at and the run's clock then.
+type Listened = (usize, u64, Event);
 
 /// What the restarted node's status reported of a try's counters at each look while the cut lasted: by the transition
 /// of the look, each counter whose start was in its hook there (`Holding::InItsHook`).
@@ -334,9 +341,9 @@ fn told(event: &Event) -> Option<Told> {
 
 /// How each request ended, by its place among those sent: the first end its caller heard, and the transition it came
 /// at. Each request's body is its own, under a key of its own.
-fn ends(listened: &[(usize, Event)], sent: &[Sent]) -> BTreeMap<usize, (usize, Event)> {
+fn ends(listened: &[Listened], sent: &[Sent]) -> BTreeMap<usize, (usize, Event)> {
     let mut ended = BTreeMap::new();
-    for (at, event) in listened {
+    for (at, _, event) in listened {
         let (Event::Answered { actor, body, .. } | Event::NotAnswered { actor, body, .. }) = event else {
             continue;
         };
@@ -352,8 +359,8 @@ fn ends(listened: &[(usize, Event)], sent: &[Sent]) -> BTreeMap<usize, (usize, E
 }
 
 /// Each run of this request's handler up to this transition, by its transition and node.
-fn runs_of(listened: &[(usize, Event)], sent: &Sent, by: usize) -> Vec<(usize, u64)> {
-    let runs = listened.iter().filter_map(|(at, event)| match event {
+fn runs_of(listened: &[Listened], sent: &Sent, by: usize) -> Vec<(usize, u64)> {
+    let runs = listened.iter().filter_map(|(at, _, event)| match event {
         Event::Started { node, actor, body, .. }
             if *actor == sent.request.actor && *body == sent.request.body && *at <= by =>
         {
@@ -365,19 +372,19 @@ fn runs_of(listened: &[(usize, Event)], sent: &Sent, by: usize) -> Vec<(usize, u
 }
 
 /// The control actor's start, or a run of it, on the restarted node itself, from this transition on: the transition.
-fn control_on(listened: &[(usize, Event)], (node, control): (u64, &str), from: usize) -> Option<usize> {
-    let on = listened.iter().find(|(at, event)| match event {
+fn control_on(listened: &[Listened], (node, control): (u64, &str), from: usize) -> Option<usize> {
+    let on = listened.iter().find(|(at, _, event)| match event {
         Event::Started { node: on, actor, .. } | Event::RestoreBegan { node: on, actor, .. } => {
             *at >= from && actor == control && *on == node
         }
         _ => false,
     });
-    on.map(|(at, _)| *at)
+    on.map(|(at, _, _)| *at)
 }
 
 /// How the requests sent waited at a start, if they did, while the restarted node could not have heard its app's
 /// grants, which it could from `until` on.
-fn reached(sent: &[Sent], (listened, looks): (&[(usize, Event)], &Looks), until: usize) -> Reached {
+fn reached(sent: &[Sent], (listened, looks): (&[Listened], &Looks), until: usize) -> Reached {
     let ended = ends(listened, sent);
     let mut reached = Reached::default();
     for (one, request) in sent.iter().enumerate() {
@@ -395,6 +402,7 @@ fn reached(sent: &[Sent], (listened, looks): (&[(usize, Event)], &Looks), until:
         let in_its_hook_then = last_look.is_some_and(|(_, counters)| counters.contains(&request.counter));
         let decided = matches!(end.and_then(|(_, event)| told(event)), Some(Told::Decided(_)));
         reached.waited.push(Waited {
+            one,
             from: *from,
             until: waited_until,
             across: waited_until == until && ended_at >= until && in_its_hook_then,
@@ -404,15 +412,16 @@ fn reached(sent: &[Sent], (listened, looks): (&[(usize, Event)], &Looks), until:
     reached
 }
 
-/// One try at the race on fresh counters: what it reached if it was placed, and `Err` if something broke. `had` says
-/// whether an earlier try had a request wait across the moment its node could hear, and one dropped while another
-/// waited: its cut ends once what the run still lacks has been seen.
+/// One try at the race on fresh counters: what it reached if it was placed, and whether the run's quiet phase ran in
+/// it, which ends the run; and `Err` if something broke. `had_a_drop` says whether an earlier try had a request dropped
+/// while another waited: its cut ends once a request waits at a start, and one was dropped while another waited, in
+/// this try or before.
 fn a_try(
     run: &mut Run,
     seed: u64,
     (place, at): (Place, usize),
-    had: (bool, bool),
-) -> Result<Result<Reached, String>, Failure> {
+    had_a_drop: bool,
+) -> Result<Result<(Reached, bool), String>, Failure> {
     let control = place.control();
     let mut draw = Schedule::stream(seed, &format!("grants wait {at}"));
     // Counters started through doors that don't hold the app's control actor, from one the seed draws on, a counter a
@@ -433,6 +442,8 @@ fn a_try(
         let start = apps::a_move(place, (COUNTER, &record), ("start", input), principal.clone(), &key)
             .map_err(|why| failed(run, seed, why))?;
         let asked = run.ask(To::Prefer(door), &start)?;
+        // The quiet phase asks each actor a caller wrote to to decide a write, this one among them.
+        run.wrote(&start.actor, (place, COUNTER, &record));
         if matches!(asked.ended.as_ref().and_then(Event::write_outcome), Some(WriteOutcome::Committed { .. })) {
             started.push((record, start.actor));
         }
@@ -493,14 +504,14 @@ fn a_try(
                 run.send_now(door, &request)?;
             }
         }
-        // Past its least time, the cut ends once what the run still lacks has been seen (a request waiting at a start
-        // now, one dropped while another waited), or once the control actor has started on the restarted node itself,
+        // Past its least time, the cut ends once a request is seen waiting at a start now, and one dropped while
+        // another waited, in this try or before; or once the control actor has started on the restarted node itself,
         // so it could hear.
         let now = run.sim.world().transition();
         let listened = run.judge.listened.as_deref().unwrap_or_default();
         let heard_itself = control_on(listened, (restarted, &control), from).is_some();
         let so_far = reached(&sent, (listened, &looks), now);
-        let seen = (had.0 || so_far.across()) && (had.1 || so_far.dropped_while_another_waited());
+        let seen = so_far.across() && (had_a_drop || so_far.dropped_while_another_waited());
         if passed >= least_ms && (seen || heard_itself || passed >= least_ms + CUT_MORE_MS) {
             break;
         }
@@ -525,20 +536,91 @@ fn a_try(
     }
     run.sim.cut_connections_from(None);
     let released = run.sim.world().transition();
-    // The cut is lifted: the seed's schedule runs as ever until every request has ended, or its callers' waits are
-    // over.
-    let mut waited = 0;
-    while waited < WAITS_AFTER * ASK_HEARD_WITHIN_MS {
-        if ends(run.judge.listened.as_deref().unwrap_or_default(), &sent).len() == sent.len() {
-            break;
+    // The run's quiet phase comes in this try if a request waits at a start for its app's grants as the cut ends, still
+    // out, and one was dropped while another waited, in this try or before: the requests still waiting then are held to
+    // it.
+    let waiting = {
+        let listened = run.judge.listened.as_deref().unwrap_or_default();
+        let until = control_on(listened, (restarted, &control), from).map_or(released, |at| at.min(released));
+        let so_far = reached(&sent, (listened, &looks), until);
+        let ended = ends(listened, &sent);
+        let waiting: Vec<usize> = so_far
+            .waited
+            .iter()
+            .filter(|one| one.across && !ended.contains_key(&one.one))
+            .map(|one| one.one)
+            .collect();
+        let last = !waiting.is_empty() && (had_a_drop || so_far.dropped_while_another_waited());
+        last.then_some(waiting)
+    };
+    // What the quiet phase found broken of its own is told after this schedule's own judging of what it heard.
+    let mut settled = Ok(());
+    let quieted = match waiting {
+        Some(waiting) => {
+            let (from_ms, bound) = (run.sim.world().elapsed_ms(), quiet::bound_ms(run));
+            settled = quiet::settle(run);
+            Some((waiting, from_ms, bound))
         }
-        pass(run, LOOK_EVERY_MS)?;
-        waited += LOOK_EVERY_MS;
-    }
+        None => {
+            // The cut is lifted: the seed's schedule runs as ever until every request has ended, or its callers'
+            // waits are over.
+            let mut waited = 0;
+            while waited < WAITS_AFTER * ASK_HEARD_WITHIN_MS {
+                if ends(run.judge.listened.as_deref().unwrap_or_default(), &sent).len() == sent.len() {
+                    break;
+                }
+                pass(run, LOOK_EVERY_MS)?;
+                waited += LOOK_EVERY_MS;
+            }
+            None
+        }
+    };
     let listened = run.judge.listened.take().unwrap_or_default();
     let steps = steps_taken(run);
     let judged = judged(run, seed, (restarted, &control, from), (&sent, released), (&listened, &steps, &looks))?;
-    Ok(Ok(judged))
+    if let Some((waiting, from_ms, bound)) = &quieted {
+        decided_once_quiet(run, seed, (&sent, &listened), waiting, (*from_ms, *bound))?;
+    }
+    settled?;
+    Ok(Ok((judged, quieted.is_some())))
+}
+
+/// S-CLUSTER-03's "requests that arrive before then wait for the ready actor's answer": once the faults have stopped
+/// and its node can hear its app's grants, each request that waited at a start for them as the cut ended is answered
+/// decided (applied, replayed or refused) by its first end, within the quiet phase's own bound from the faults' end
+/// (`quiet::bound_ms`). Told it never ran, or unknown, or nothing at all, is no ready actor's answer: what the faults
+/// did is over, and grants once heard are no failure of its start's.
+fn decided_once_quiet(
+    run: &Run,
+    seed: u64,
+    (sent, listened): (&[Sent], &[Listened]),
+    waiting: &[usize],
+    (from_ms, bound): (u64, u64),
+) -> Result<(), Failure> {
+    let ended = ends(listened, sent);
+    for one in waiting {
+        let Some(request) = sent.get(*one) else {
+            continue;
+        };
+        let end = ended.get(one);
+        let at_ms = end.and_then(|(at, _)| listened.iter().find(|(heard, _, _)| heard == at)).map(|(_, ms, _)| *ms);
+        let told = end.and_then(|(_, event)| told(event));
+        let in_time = at_ms.is_some_and(|ms| ms <= from_ms.saturating_add(bound));
+        if !(in_time && matches!(told, Some(Told::Decided(_)))) {
+            return Err(failed(
+                run,
+                seed,
+                format!(
+                    "request {one} to {}, sent through node {} at transition {}, waited at a start for its app's \
+                     grants as its node's cut ended, and once the faults stopped (at {from_ms} ms) it was told \
+                     {told:?} at {at_ms:?} ms, not decided within the quiet phase's {bound} ms: S-CLUSTER-03, \
+                     \"requests that arrive before then wait for the ready actor's answer\"",
+                    request.counter, request.door, request.at
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The try judged, by what an observer saw of it: what it reached, or what broke.
@@ -547,7 +629,7 @@ fn judged(
     seed: u64,
     (restarted, control, from): (u64, &str, usize),
     (sent, released): (&[Sent], usize),
-    (listened, steps, looks): (&[(usize, Event)], &[(usize, Step)], &Looks),
+    (listened, steps, looks): (&[Listened], &[(usize, Step)], &Looks),
 ) -> Result<Reached, Failure> {
     // The first moment the restarted node could have heard its app's grants.
     let opened = steps
@@ -579,7 +661,7 @@ fn judged(
                 // and each that began a start of its counter while it was out.
                 let mut by: Vec<u64> = runs.iter().map(|(_, node)| *node).collect();
                 by.extend([request.door, restarted]);
-                by.extend(listened.iter().filter_map(|(at, event)| match event {
+                by.extend(listened.iter().filter_map(|(at, _, event)| match event {
                     Event::RestoreBegan { node, actor, .. }
                         if *actor == request.counter && *at >= request.at && *at <= ended_at =>
                     {
@@ -621,10 +703,10 @@ fn judged(
         }
         _ => false,
     };
-    let count = |what: fn(&Event) -> bool| listened.iter().filter(|(_, event)| on_it(event) && what(event)).count();
+    let count = |what: fn(&Event) -> bool| listened.iter().filter(|(_, _, event)| on_it(event) && what(event)).count();
     let restores = count(|event| matches!(event, Event::RestoreBegan { .. }));
     let mut stops: BTreeMap<&str, usize> = BTreeMap::new();
-    for (_, event) in listened {
+    for (_, _, event) in listened {
         if let Event::Stopped { node, reason } = event
             && *node == restarted
         {
@@ -639,26 +721,6 @@ fn judged(
         looks.len()
     );
     Ok(reached)
-}
-
-/// Before the run's end, the run goes on, its faults on, for a lease and then until no node's disk is failing its reads
-/// by the run's own record of that fault (`World::reads_failing`), for at most `SETTLE_LEASES` leases in all: the
-/// suite's look at the run's end judges each log a look could not read, which only a later look can read again.
-fn settle(run: &mut Run) -> Result<(), Failure> {
-    let lease_ms = run.sim.lease_ms();
-    let mut passed = 0;
-    while passed < SETTLE_LEASES * lease_ms {
-        let failing = {
-            let world = run.sim.world();
-            run.swarm.nodes.iter().any(|node| world.reads_failing(*node))
-        };
-        if passed >= lease_ms && !failing {
-            return Ok(());
-        }
-        pass(run, LOOK_EVERY_MS)?;
-        passed += LOOK_EVERY_MS;
-    }
-    Ok(())
 }
 
 /// The run: the storm's cluster with the guarded counter too, and the race placed on fresh counters until it is
@@ -677,22 +739,19 @@ pub fn a_start_waits_for_its_apps_grants(seed: u64) -> Ending {
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    // Once some try has had a request wait at a start across the moment its node could hear, and some try one dropped
-    // while another waited, the run has tested what it is for: each try is judged on its own all the same.
+    // Once some try has had a request dropped while another waited, the next to have a request wait at a start for its
+    // app's grants as the cut ends runs the quiet phase and ends the run. Each try is judged on its own all the same.
     let (mut missed, mut across, mut dropped) = (vec![], false, false);
     for at in 0..TRIES {
-        match a_try(&mut run, seed, (place, at), (across, dropped)) {
-            Ok(Ok(reached)) => {
+        match a_try(&mut run, seed, (place, at), dropped) {
+            Ok(Ok((_, true))) => return run.ended(None),
+            Ok(Ok((reached, false))) => {
                 across |= reached.across();
                 dropped |= reached.dropped_while_another_waited();
                 missed.push(format!("try {at}: {}", reached.said()));
             }
             Ok(Err(why)) => missed.push(format!("try {at} not placed: {why}")),
             Err(failure) => return run.ended(Some(failure)),
-        }
-        if across && dropped {
-            let settled = settle(&mut run);
-            return run.ended(settled.err());
         }
         // A lease passes before the next try, the seed's schedule running as ever, so a cluster the faults have left
         // with too few nodes up has the time a supervisor takes to bring them back.
@@ -711,7 +770,11 @@ pub fn a_start_waits_for_its_apps_grants(seed: u64) -> Ending {
             (false, true) => {
                 "no request waited at a start for its app's grants across the moment its node could hear them"
             }
-            (true, _) => "no request was dropped while it waited at a start while another waited",
+            (true, false) => "no request was dropped while it waited at a start while another waited",
+            (true, true) => {
+                "no try after a drop had a request still waiting at a start for its app's grants as its cut ended, \
+                 so the quiet phase never came"
+            }
         },
         missed.join("; ")
     );
