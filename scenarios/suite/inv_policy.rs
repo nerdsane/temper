@@ -19,9 +19,8 @@
 //! - The record's state: a commit's, the record as the log's commits before it left it. A refusal a client heard
 //!   doesn't say how far the log had come (Sesh, decision 99), so its record may have stood in any state from the log
 //!   as the last look before its ask saw it to the log as served now, and it is judged under each.
-//! - A timer's fire runs as the identity its arming stored (S-AUTH-07), so it is held to the table as its arming
-//!   commit's principal: a fire that ran as anyone else, the platform after a restart, is judged by what its arming
-//!   was permitted.
+//! - A timer's fire runs as the identity its arming stored (S-AUTH-07): a fire whose row names another principal than
+//!   the commit that armed it breaks it. Every commit, a fire's too, is held to the table as its own row names it.
 //!
 //! What it holds, after every step:
 //! - (a) A write commits only where the table permits it. This is checked on each write of each commit in each node's
@@ -405,6 +404,8 @@ const LEDGER_AMEND: &str =
     "ledger's second statement: Permit CallerPerson MovesOf Entry [amend] when WhenHolds(still_draft), a draft";
 const LEDGER_AMEND_POSTED: &str =
     "ledger's second statement's condition, still_draft, holds of no posted entry, and no other statement names amend";
+const LEDGER_AMEND_SETTLED: &str =
+    "ledger's second statement's condition, still_draft, holds of no settled entry, and no other statement names amend";
 const LEDGER_AMEND_ABSENT: &str =
     "ledger's second statement's condition reads the entry, which holds nothing of one that isn't there";
 const LEDGER_POST: &str = "ledger's third statement: Permit HasRole(clerk) MovesOf Entry [post] when Always";
@@ -453,6 +454,15 @@ const LEDGER: Table = Table {
             from: FromState::Status("Posted"),
             says: Says::Refuse,
             because: LEDGER_AMEND_POSTED,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: AMEND,
+            record: "Entry",
+            from: FromState::Status("Settled"),
+            says: Says::Refuse,
+            because: LEDGER_AMEND_SETTLED,
         },
         Row {
             who: CallerKind::Person,
@@ -1019,17 +1029,26 @@ fn judge_commit(
         )));
     };
     let table = table_of(bundle)?;
-    // A timer's fire runs as the identity its arming commit stored, after any restart (S-AUTH-07): it is held to the
-    // table as that commit's principal, so a fire that ran as anyone else is judged by what its arming was permitted.
-    // A fire whose arming this log doesn't hold is held as its own commit names it.
-    let armed = if cause == Cause::TimerFire {
-        commit
+    // A timer's fire runs as the identity its arming commit stored, after any restart (S-AUTH-07), so a fire whose row
+    // names anyone else breaks it, before the table is asked. Every commit is then held to the table as its own row
+    // names its principal.
+    if cause == Cause::TimerFire
+        && let Some(armed) = commit
             .caused_by
             .and_then(|armed_at| log.iter().find(|one| one.position == armed_at))
-    } else {
-        None
-    };
-    let principal = armed.map_or(&commit.principal, |armed| &armed.principal);
+        && armed.principal != commit.principal
+    {
+        return Err(Unjudged::Broken(format!(
+            "{}: a timer's fire of {} ran as {:?}, where the commit that armed it, at position {}, stored {:?} \
+             (S-AUTH-07)",
+            at(),
+            commit.action.as_str(),
+            commit.principal,
+            armed.position,
+            armed.principal
+        )));
+    }
+    let principal = &commit.principal;
     let who = principal.kind();
     let action = commit.action.as_str();
     let mut roles = |record: &str| -> Result<Vec<BTreeSet<String>>, Unjudged> {
