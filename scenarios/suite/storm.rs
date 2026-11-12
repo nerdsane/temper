@@ -119,7 +119,10 @@ const TELL_SCRIPTS: usize = 4;
 /// effect's resends run out at what its target keeps keys for, and anywhere else its connection breaks twice before it
 /// answers. Each tell is a record of its own, so a script is that tell's alone; the seed's own faults come on top.
 fn tell_turns(script: usize, brief: bool) -> Vec<Turn> {
-    let (answered, busy) = (Turn::Answer(Answer::plain(200, "ok")), Turn::Answer(Answer::plain(503, "")));
+    let (answered, busy) = (
+        Turn::Answer(Answer::plain(200, "ok")),
+        Turn::Answer(Answer::plain(503, "")),
+    );
     match script {
         0 => vec![answered],
         1 => vec![busy, answered],
@@ -708,7 +711,10 @@ impl Run {
             places: vec![],
             more: vec![None; more.len()],
             more_names,
-            fixtures: [counter, relay, pager, waits, keyed, teller].into_iter().chain(more).collect(),
+            fixtures: [counter, relay, pager, waits, keyed, teller]
+                .into_iter()
+                .chain(more)
+                .collect(),
             outside: outside.clone(),
             pending: vec![],
             callers: vec![],
@@ -1310,7 +1316,16 @@ impl Run {
         let place = self
             .places
             .iter()
-            .flat_map(|tenant| [tenant.counter, tenant.relay, tenant.pager, tenant.waits, tenant.keyed, tenant.teller])
+            .flat_map(|tenant| {
+                [
+                    tenant.counter,
+                    tenant.relay,
+                    tenant.pager,
+                    tenant.waits,
+                    tenant.keyed,
+                    tenant.teller,
+                ]
+            })
             .chain(self.more.iter().copied())
             .flatten()
             .find(|place| request.actor.starts_with(&place.actor("")));
@@ -1635,9 +1650,16 @@ impl Run {
     /// Whether an app is installed through the front for a caller to ask of.
     fn installed(&self) -> bool {
         self.places.iter().any(|tenant| {
-            [tenant.counter, tenant.relay, tenant.pager, tenant.waits, tenant.keyed, tenant.teller]
-                .iter()
-                .any(Option::is_some)
+            [
+                tenant.counter,
+                tenant.relay,
+                tenant.pager,
+                tenant.waits,
+                tenant.keyed,
+                tenant.teller,
+            ]
+            .iter()
+            .any(Option::is_some)
         })
     }
 
@@ -1807,7 +1829,8 @@ impl Run {
             13 => {
                 let place = tenant.teller?;
                 let tell = format!("t{}", self.asked);
-                let (_, [a, b, c, d], first) = *TELLER_DESTINATIONS.get(self.tells_draw.choose(TELLER_DESTINATIONS.len()))?;
+                let (_, [a, b, c, d], first) =
+                    *TELLER_DESTINATIONS.get(self.tells_draw.choose(TELLER_DESTINATIONS.len()))?;
                 let script = self.tells_draw.choose(TELL_SCRIPTS);
                 let path = format!("tell/{tell}");
                 self.outside.turns(
@@ -1825,7 +1848,12 @@ impl Run {
             // still in flight.
             14 => {
                 let place = tenant.teller?;
-                let tells: Vec<&String> = self.told.iter().filter(|(at, _)| *at == place).map(|(_, id)| id).collect();
+                let tells: Vec<&String> = self
+                    .told
+                    .iter()
+                    .filter(|(at, _)| *at == place)
+                    .map(|(_, id)| id)
+                    .collect();
                 let tell = (*tells.get(self.tells_draw.choose(tells.len().max(1)))?).clone();
                 let request = apps::a_move(place, (TELL_SET, &tell), ("tell_again", vec![]), principal, &key).ok()?;
                 self.wrote(&request.actor, (place, TELL_SET, &tell));
@@ -1868,10 +1896,17 @@ impl Run {
             .places
             .get(at)
             .map(|tenant| {
-                [tenant.counter, tenant.relay, tenant.pager, tenant.waits, tenant.keyed, tenant.teller]
-                    .into_iter()
-                    .flatten()
-                    .collect()
+                [
+                    tenant.counter,
+                    tenant.relay,
+                    tenant.pager,
+                    tenant.waits,
+                    tenant.keyed,
+                    tenant.teller,
+                ]
+                .into_iter()
+                .flatten()
+                .collect()
             })
             .unwrap_or_default();
         let Some(place) = installed.get(self.grants_draw.choose(installed.len().max(1))).copied() else {

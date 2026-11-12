@@ -139,6 +139,8 @@ struct Effect {
     /// That commit's own time.
     asked_at: u64,
     destination: Destination,
+    /// Its destination's name.
+    to: String,
     host: Option<String>,
     prefix: String,
     /// The "may repeat" label the commit stores.
@@ -260,14 +262,19 @@ fn asked_in(actor: &str, app: &App, commit: &CommitRecord) -> Result<Vec<Effect>
     for (step, (one, (destination, request, paths))) in stored.iter().zip(calls).enumerate() {
         if one.destination != *destination {
             return Err(format!(
-                "{actor} at position {}: its effect {} names {} where its outside call at that turn names {destination}",
-                commit.position, one.key, one.destination
+                "{actor} at position {}: its effect {} names {} where its outside call at that turn names {}",
+                commit.position,
+                one.key,
+                one.destination.as_str(),
+                destination.as_str()
             ));
         }
         let Some((declared, host, prefix)) = declared(app, destination) else {
             return Err(format!(
-                "{actor} at position {}: its effect {} goes to {destination}, which its bundle declares no destination",
-                commit.position, one.key
+                "{actor} at position {}: its effect {} goes to {}, which its bundle declares no destination",
+                commit.position,
+                one.key,
+                destination.as_str()
             ));
         };
         let (Some(method), Some(path)) = (text_field(request, "method"), text_field(request, "path")) else {
@@ -283,6 +290,7 @@ fn asked_in(actor: &str, app: &App, commit: &CommitRecord) -> Result<Vec<Effect>
             step,
             asked_at,
             destination: declared.clone(),
+            to: destination.as_str().to_owned(),
             host,
             prefix,
             labelled: one.may_repeat,
@@ -304,8 +312,10 @@ struct Log {
 
 impl Log {
     fn named(&self) -> String {
-        self.node
-            .map_or_else(|| format!("{} in the bucket", self.actor), |node| format!("{} on node {node}", self.actor))
+        self.node.map_or_else(
+            || format!("{} in the bucket", self.actor),
+            |node| format!("{} on node {node}", self.actor),
+        )
     }
 }
 
@@ -362,7 +372,10 @@ struct Folded {
 
 impl Folded {
     fn effect(&self, key: &str) -> Option<&Effect> {
-        self.effects.iter().find(|(own, _)| own == key).map(|(_, effect)| effect)
+        self.effects
+            .iter()
+            .find(|(own, _)| own == key)
+            .map(|(_, effect)| effect)
     }
 }
 
@@ -392,13 +405,20 @@ fn fold(log: &Log, app: &App, clause: Clause) -> Result<Folded, String> {
                     "{named} at position {at}: effect {} to {} is labelled may repeat {}, where its destination {} \
                      keys",
                     effect.key,
-                    effect.destination.name,
+                    effect.to,
                     effect.labelled,
-                    if effect.destination.honours_keys { "honours" } else { "honours no" }
+                    if effect.destination.honours_keys {
+                        "honours"
+                    } else {
+                        "honours no"
+                    }
                 ));
             }
             if clause == Clause::Work07 && folded.effect(&effect.key).is_some() {
-                return Err(format!("{named} at position {at}: effect {} is asked a second time", effect.key));
+                return Err(format!(
+                    "{named} at position {at}: effect {} is asked a second time",
+                    effect.key
+                ));
             }
             folded.journaled.entry(effect.key.clone()).or_default();
             folded.effects.push((effect.key.clone(), effect));
@@ -474,19 +494,22 @@ fn journal(
             if at_most_once && *attempt > 1 {
                 return Err(format!(
                     "{named} at position {at}: effect {key} to {}, which declares at most once, starts attempt {attempt}",
-                    effect.destination.name
+                    effect.to
                 ));
             }
             let started_at =
                 ms_of(&commit.commit_time).ok_or_else(|| format!("{named} at position {at}: its time is no time"))?;
-            let kept = effect.destination.keeps_keys_for.map_or(DEDUP_WINDOW_MS, |kept| kept.0.min(DEDUP_WINDOW_MS));
+            let kept = effect
+                .destination
+                .keeps_keys_for
+                .map_or(DEDUP_WINDOW_MS, |kept| kept.0.min(DEDUP_WINDOW_MS));
             if started_at.saturating_sub(effect.asked_at) > kept {
                 return Err(format!(
                     "{named} at position {at}: effect {key} starts attempt {attempt} {} ms after its asking commit at \
                      {}, past the {kept} ms its destination {}'s target keeps keys and the dedup window allow",
                     started_at.saturating_sub(effect.asked_at),
                     effect.position,
-                    effect.destination.name
+                    effect.to
                 ));
             }
             for earlier in &ahead {
@@ -516,7 +539,7 @@ fn journal(
                 return Err(format!(
                     "{named} at position {at}: effect {key} to {} starts attempt {attempt} after attempt {last} \
                      ended unknown, and no status query of it is journaled before",
-                    effect.destination.name
+                    effect.to
                 ));
             }
         }
@@ -534,8 +557,12 @@ fn journal(
             if !queries {
                 return Err(format!(
                     "{named} at position {at}: journals a status query of effect {key}, whose destination {} {}",
-                    effect.destination.name,
-                    if at_most_once { "declares at most once, which wins" } else { "declares no status query" }
+                    effect.to,
+                    if at_most_once {
+                        "declares at most once, which wins"
+                    } else {
+                        "declares no status query"
+                    }
                 ));
             }
             if journaled.ended.get(attempt) != Some(&AttemptEnd::Unknown) || journaled.queried.contains_key(attempt) {
@@ -543,7 +570,11 @@ fn journal(
                     "{named} at position {at}: journals a status query of effect {key}'s attempt {attempt}, which \
                      ended {:?}, with {} query of it before",
                     journaled.ended.get(attempt),
-                    if journaled.queried.contains_key(attempt) { "a" } else { "no" }
+                    if journaled.queried.contains_key(attempt) {
+                        "a"
+                    } else {
+                        "no"
+                    }
                 ));
             }
         }
@@ -561,7 +592,7 @@ fn journal(
                 return Err(format!(
                     "{named} at position {at}: effect {key} to {}, at most once, ended transient and comes to \
                      {outcome:?}, not failed",
-                    effect.destination.name
+                    effect.to
                 ));
             }
             let path = match outcome {
@@ -575,7 +606,7 @@ fn journal(
                 return Err(format!(
                     "{named} at position {at}: effect {key}'s outcome {outcome:?} is journaled with {} ({:?}), not the \
                      move its path declares, {path:?}, by the effect's answer",
-                    commit.action, commit.cause
+                    commit.action.as_str(), commit.cause
                 ));
             }
         }
@@ -594,7 +625,7 @@ fn journal(
                 return Err(format!(
                     "{named} at position {at}: effect {key} to {}, at most once, ended unknown and comes to \
                      {outcome:?}, not its final unknown",
-                    effect.destination.name
+                    effect.to
                 ));
             }
         }
@@ -615,11 +646,7 @@ fn journal(
 
 /// Each key's effect among these logs, the same at every log that asks it: one key is one effect's, at one position and
 /// step of one actor's log (S-WORK-07: a digest of the actor, the move's key, the position and the step).
-fn keep_effects(
-    known: &mut BTreeMap<String, Effect>,
-    folded: &Folded,
-    clause: Clause,
-) -> Result<(), String> {
+fn keep_effects(known: &mut BTreeMap<String, Effect>, folded: &Folded, clause: Clause) -> Result<(), String> {
     for (key, effect) in &folded.effects {
         match known.get(key) {
             Some(held)
@@ -669,11 +696,7 @@ fn shape_of(effect: &Effect, request: &Request) -> Result<bool, String> {
     if request.tls_name != effect.host {
         return Err(format!(
             "{} {} under an effect's key went to {:?}, not its destination {}'s {:?}",
-            request.method,
-            heard.1,
-            request.tls_name,
-            effect.destination.name,
-            effect.host
+            request.method, heard.1, request.tls_name, effect.to, effect.host
         ));
     }
     if heard == attempt {
@@ -768,7 +791,7 @@ impl Invariant for EffectsRunAfterTheCommit {
                         "the outside world heard attempt {heard_attempts} of {actor}'s effect {key} to {} while the \
                          bucket holds {started} start(s) of it: an attempt sent before its start was confirmed, or \
                          sent twice",
-                        effect.destination.name
+                        effect.to
                     ),
                 ));
             }
@@ -778,7 +801,7 @@ impl Invariant for EffectsRunAfterTheCommit {
                     format!(
                         "the outside world heard {heard_attempts} attempts of {actor}'s effect {key} to {}, which \
                          declares at most once",
-                        effect.destination.name
+                        effect.to
                     ),
                 ));
             }
@@ -914,7 +937,11 @@ impl Invariant for EffectsThatMayRepeatSaySo {
         let heard = seen.outside_heard();
         let mut new: Vec<Waiting> = std::mem::take(&mut so_far.waiting);
         let fresh = heard.get(so_far.judged..).unwrap_or_default();
-        let hosts = if fresh.is_empty() { BTreeSet::new() } else { hosts_of(seen) };
+        let hosts = if fresh.is_empty() {
+            BTreeSet::new()
+        } else {
+            hosts_of(seen)
+        };
         for request in fresh {
             so_far.judged = so_far.judged.saturating_add(1);
             let Ok(key) = key_of(request) else {
@@ -947,7 +974,7 @@ impl Invariant for EffectsThatMayRepeatSaySo {
                         format!(
                             "the outside world heard {attempts} attempts of {}'s effect {} to {}, which honours no keys, \
                              and its commit at position {} stores no \"may repeat\" label on it",
-                            effect.actor, waiting.key, effect.destination.name, effect.position
+                            effect.actor, waiting.key, effect.to, effect.position
                         ),
                     ));
                 }
@@ -962,7 +989,7 @@ impl Invariant for EffectsThatMayRepeatSaySo {
                     format!(
                         "the outside world heard a status query of {}'s effect {} to {}, which declares at most once, \
                          so its query is not asked",
-                        effect.actor, waiting.key, effect.destination.name
+                        effect.actor, waiting.key, effect.to
                     ),
                 ));
             }
