@@ -1335,14 +1335,17 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
     if !has_children || rest.iter().any(|table| app.group_root(table) != root) {
         return Reach::AcrossActorsUncovered;
     }
-    let mut binders = 0_u64;
+    // One actor holds one record of the root and its group's children of it, so a rule is one actor's when it ranges
+    // over the root's keys by one binder and reads no table's keys otherwise: a count, a sum, or a binder over a child's
+    // keys alone, reads every actor's records (DST findings 205).
+    let mut counts = (0_u64, 0_u64);
     for expr in over {
-        count_binders_over(root, expr, &mut binders);
+        count_binders_over(root, expr, &mut counts);
     }
-    if binders > 1 {
-        Reach::AcrossActorsUncovered
-    } else {
+    if counts == (1, 1) {
         Reach::OneActor
+    } else {
+        Reach::AcrossActorsUncovered
     }
 }
 
@@ -1358,7 +1361,9 @@ fn tables_read(expr: &Expr, tables: &mut Vec<Name>) {
     }
 }
 
-fn count_binders_over(root: &Name, expr: &Expr, count: &mut u64) {
+/// How many binders range over the root's keys, and how many times any table's keys are read, the binders' own
+/// included: a count or a sum reads them too.
+fn count_binders_over(root: &Name, expr: &Expr, (binders, keys_read): &mut (u64, u64)) {
     let mut pending = alloc::vec![expr];
     while let Some(current) = pending.pop() {
         if let Expr::Bind {
@@ -1370,7 +1375,12 @@ fn count_binders_over(root: &Name, expr: &Expr, count: &mut u64) {
             && let Expr::Table(record) = table.as_ref()
             && record == root
         {
-            *count = count.saturating_add(1);
+            *binders = binders.saturating_add(1);
+        }
+        if let Expr::Unary(UnaryOp::Keys, table) = current
+            && let Expr::Table(_) | Expr::NextTable(_) = table.as_ref()
+        {
+            *keys_read = keys_read.saturating_add(1);
         }
         pending.extend(current.parts());
     }
