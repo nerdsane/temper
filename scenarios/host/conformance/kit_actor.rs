@@ -46,7 +46,7 @@ impl ActorMachine for KitActor {
                 let id: u64 = number(id)?;
                 let position = txn.list(b"row/", b"", usize::MAX)?.len();
                 write_both(txn, id)?;
-                txn.send(to, id, format!("position {id} {position}").into_bytes());
+                txn.send(to, id, format!("position {id} {position}").into_bytes())?;
                 self.0.handle(&self::request("read", id), txn)
             }
             ["position", id, position] => {
@@ -57,13 +57,13 @@ impl ActorMachine for KitActor {
                 let id: u64 = number(id)?;
                 write_both(txn, id)?;
                 keep_message(txn, id, to, me)?;
-                txn.send(to, id, arrive(id, me));
+                txn.send(to, id, arrive(id, me))?;
                 self.0.handle(&self::request("read", id), txn)
             }
             ["arrive", id, from] => {
                 let id: u64 = number(id)?;
                 write_both(txn, id)?;
-                txn.send(from, ACK_OF + id, format!("ack for {id}").into_bytes());
+                txn.send(from, ACK_OF + id, format!("ack for {id}").into_bytes())?;
                 Ok(b"arrived".to_vec())
             }
             ["ack", "for", id] => {
@@ -102,7 +102,7 @@ impl ActorMachine for KitActor {
                 let (Some(id), Some((to, me))) = (id, kept.split_once(' ')) else {
                     return Err(MachineError(format!("a message kept under {key:?} as {kept:?}")));
                 };
-                txn.send(to, id, arrive(id, me));
+                txn.send(to, id, arrive(id, me))?;
             }
             if any {
                 let resend_at = txn.now() + OUTBOX_RESEND_MS;
