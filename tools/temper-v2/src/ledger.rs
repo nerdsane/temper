@@ -12,7 +12,7 @@ use crate::source::{attributes, is_plain_name, scan, source_files};
 use crate::structure;
 use crate::{
     Record, Result, all_records, cargo, check_scripts, git, git_opt, git_paths, git_raw, is_ancestor, is_executable,
-    kept, repo_root, stale_by, starts_otherwise,
+    kept, repo_root, stale_by, starts_otherwise, state_dir, write_part,
 };
 
 pub const ROUTES: [&str; 6] = ["proven", "runtime", "dst", "qa", "structure", "budget"];
@@ -1030,13 +1030,20 @@ impl RedCases {
     }
 
     fn answered(&mut self, commit: &str, check: &str, ok: bool) {
+        let time = self.history.records.values().map(Vec::len).sum::<usize>();
         let records = self.history.records.entry(commit.to_string()).or_default();
         records.push(Record {
             commit: commit.to_string(),
-            time: 0,
+            time: u64::try_from(time).unwrap_or(u64::MAX),
             ok,
             checks: vec![(check.to_string(), ok, 0.0)],
         });
+    }
+
+    fn seeds_ran(&mut self, commit: &str, seeds: &str) {
+        let line = format!("scenario=it first=1 {seeds} crash= mismatch=");
+        let lines = self.history.dst.entry(commit.to_string()).or_default();
+        lines.extend(DstLine::parse(&line));
     }
 
     fn verdict(&mut self, commit: &str, verdict: &str) {
@@ -1143,6 +1150,7 @@ const SAMPLE_AT_GREEN: [SampleAtGreen; 7] = [
 ];
 
 const READ: &str = "docs/read.md";
+const DST_RS: &str = "tools/temper-v2/src/dst.rs";
 const UNREAD: &str = "docs/unread.md";
 const READS_ONE: &str = "#!/bin/sh\n# reads = [\"docs/read.md\"]\ntest -f docs/read.md\n";
 const NO_READS: &str = "#!/bin/sh\ntrue\n";
@@ -1229,11 +1237,55 @@ fn answer_cases() -> Result<(usize, Vec<String>)> {
             EDITED,
         ),
         ("checks/60-dst changed since a pass", "checks/60-dst", WORDS),
+        ("the tool 60-dst runs changed since a pass", DST_RS, WORDS),
     ] {
         cases.back_to(&base)?;
         cases.commit(&[(path, text)])?;
         cases.expect_scenario(what, false, true)?;
     }
+
+    let reads_unread = READS_ONE.replace(READ, UNREAD);
+    for (what, path, counts) in [
+        ("the tip's reads line names the change, the file not", READ, false),
+        ("the file's reads line names the change, the tip not", UNREAD, true),
+    ] {
+        cases.back_to(&base)?;
+        cases.commit(&[(path, EDITED)])?;
+        let script = cases.history.root.join("checks/49-reads");
+        fs::write(script, &reads_unread).map_err(|e| e.to_string())?;
+        cases.expect_check(what, "49-reads", counts, !counts)?;
+    }
+
+    cases.back_to(&base)?;
+    let further = cases.commit(&[(UNREAD, "further\n")])?;
+    cases.seeds_ran(&further, "seeds=200 also= twice=true assertion=150");
+    let few = cases.commit(&[(UNREAD, "few\n")])?;
+    cases.seeds_ran(&few, "seeds=3 also= twice=true assertion=");
+    cases.expect_scenario("a 3-seed pass ran none of an older red's seeds", false, false)?;
+    let again = cases.commit(&[(UNREAD, "again\n")])?;
+    cases.seeds_ran(&again, "seeds=3 also=150 twice=true assertion=");
+    cases.expect_scenario("that further seed passes at a newer commit", true, false)?;
+
+    cases.back_to(&base)?;
+    let parted = cases.commit(&[(UNREAD, "parted\n")])?;
+    let state = state_dir(&cases.history.root)?;
+    let part = |commit: &str, check: &str, ok: bool, time: u64| Record {
+        commit: commit.to_string(),
+        time,
+        ok,
+        checks: vec![(check.to_string(), ok, 0.0)],
+    };
+    write_part(&state, &base, &part(&base, "49-reads", true, 1), "only:it")?;
+    write_part(&state, &parted, &part(&parted, "49-reads", false, 2), "only:it")?;
+    write_part(&state, &parted, &part(&parted, "49-no-reads", true, 3), "only:it")?;
+    cases.history.records = records_by_commit(&state);
+    cases.expect_check("a later part run at it ran other checks", "49-reads", false, false)?;
+    write_part(&state, &parted, &part(&parted, "49-reads", true, 2), "only:it")?;
+    cases.history.records = records_by_commit(&state);
+    cases.expect_check("a part passes in the second one failed", "49-reads", false, false)?;
+    write_part(&state, &parted, &part(&parted, "49-reads", true, 4), "only:it")?;
+    cases.history.records = records_by_commit(&state);
+    cases.expect_check("a part passes after one failed", "49-reads", true, false)?;
     Ok((cases.ran, cases.broken.clone()))
 }
 
@@ -1586,6 +1638,7 @@ struct Covering {
     last_pass: Option<String>,
     answer: Option<String>,
     stale: bool,
+    seed_red: Option<(u64, String)>,
     seeds: Option<u64>,
     twice_only_on: Option<u64>,
     red: Option<String>,
@@ -1618,6 +1671,18 @@ struct History {
     seeds_needed: u64,
     twice_first: Option<u64>,
     stale: RefCell<HashMap<String, bool>>,
+}
+
+fn records_by_commit(state: &Path) -> HashMap<String, Vec<Record>> {
+    let mut records: HashMap<String, Vec<Record>> = HashMap::new();
+    for record in all_records(state) {
+        records.entry(record.commit.clone()).or_default().push(record);
+    }
+    records
+}
+
+fn failed(line: &DstLine, seed: u64) -> bool {
+    line.assertion.contains(&seed) || line.crash.contains(&seed) || line.mismatch.contains(&seed)
 }
 
 fn read_lines<T>(path: &Path, parse: impl Fn(&str) -> Option<T>) -> Vec<T> {
@@ -1703,15 +1768,11 @@ impl History {
             }
             Ok(git(root, args)?.lines().map(str::to_string).collect())
         };
-        let mut records: HashMap<String, Vec<Record>> = HashMap::new();
-        for record in all_records(state) {
-            records.entry(record.commit.clone()).or_default().push(record);
-        }
         Ok(History {
             root: root.to_path_buf(),
             commits: behind(&["rev-list", main])?,
             line: behind(&["rev-list", "--first-parent", main])?,
-            records,
+            records: records_by_commit(state),
             dst,
             plants,
             seeds_needed: at_main
@@ -1731,10 +1792,11 @@ impl History {
     }
 
     /// A check's answer: the commit of its newest result on main's line at or before the tip, and whether it passed.
+    /// Of two results at one commit the later one is the answer, and of two in one second the red one.
     fn answer(&self, name: &str) -> Option<(&String, bool)> {
-        let said = |record: &Record| record.checks.iter().find(|c| c.0 == name).map(|c| c.1);
+        let said = |r: &Record| r.checks.iter().find(|c| c.0 == name).map(|c| (r.time, !c.1));
         let mut line = self.line.iter();
-        line.find_map(|commit| Some((commit, self.records.get(commit)?.iter().rev().find_map(said)?)))
+        line.find_map(|commit| Some((commit, !self.records.get(commit)?.iter().filter_map(said).max()?.1)))
     }
 
     fn counts(&self, name: &str) -> bool {
@@ -1754,7 +1816,7 @@ impl History {
         let stale = match git_paths(&self.root, &["diff", "--name-only", "--no-renames", since, tip]) {
             Ok(changed) if changed.is_empty() => false,
             Ok(changed) => {
-                let inputs = kept::inputs(&self.root, tip, name, &self.root.join("checks").join(name));
+                let inputs = kept::inputs_at(&self.root, tip, name);
                 let everything = starts_otherwise(&self.root, since, tip, &changed);
                 stale_by(name, &inputs, &changed, everything)
             }
@@ -1784,6 +1846,7 @@ impl History {
             last_pass: last_pass.cloned(),
             answer: answer.map(|(at, _)| at.clone()),
             stale,
+            seed_red: None,
             seeds: None,
             twice_only_on: None,
             red: None,
@@ -1799,16 +1862,33 @@ impl History {
 
     fn scenario(&self, decl: &Decl) -> Covering {
         let name = decl.check.as_str();
-        let mut line = self.line.iter();
-        let found = line.find_map(|commit| {
-            let lines = self.dst.get(commit).into_iter().flatten();
-            let lines: Vec<&DstLine> = lines.filter(|l| l.scenario == name).collect();
-            (!lines.is_empty()).then_some((commit, lines))
+        let along: Vec<(&String, Vec<&DstLine>)> = self
+            .line
+            .iter()
+            .filter_map(|commit| {
+                let lines = self.dst.get(commit)?.iter().filter(|l| l.scenario == name);
+                let lines: Vec<&DstLine> = lines.collect();
+                (!lines.is_empty()).then_some((commit, lines))
+            })
+            .collect();
+        // A seed's answer is its own newest: the newest commit where a line ran it, red if a line there failed it.
+        let seed_answer = |seed: u64| {
+            along.iter().find_map(|(at, lines)| {
+                let ran: Vec<&&DstLine> = lines.iter().filter(|l| l.ran(seed) || failed(l, seed)).collect();
+                let red = ran.iter().any(|l| failed(l, seed));
+                (!ran.is_empty()).then_some((*at, !red))
+            })
+        };
+        let lines_along = along.iter().flat_map(|(_, lines)| lines.iter());
+        let mut failed_seeds = lines_along.flat_map(|l| l.assertion.iter().chain(&l.crash).chain(&l.mismatch));
+        let seed_red = failed_seeds.find_map(|&seed| match seed_answer(seed) {
+            Some((at, false)) => Some((seed, at.clone())),
+            _ => None,
         });
-        let (answer, at_answer) = found.unzip();
+        let (answer, at_answer) = along.first().cloned().unzip();
         let at_answer = at_answer.unwrap_or_default();
         let stale = answer.is_some_and(|at| self.stale_since("60-dst", at));
-        let ran = !at_answer.is_empty() && at_answer.iter().all(|l| l.clean());
+        let ran = !at_answer.is_empty() && seed_red.is_none();
         let repeated = at_answer.iter().filter(|l| l.repeated_enough(self.twice_first));
         let answers = repeated.max_by_key(|l| (l.seeds, l.twice));
         let seeds = answers.map(|l| l.seeds);
@@ -1819,7 +1899,9 @@ impl History {
         };
         let mut passes = self.commits.iter().rev().filter(|c| self.passed_at(name, c));
         let green = passes.find(|c| as_it_stands(c));
-        let red = green.and_then(|green| self.red_before(name, &decl.file, green, &at_answer));
+        let fresh_pass = |(at, ok): (&String, bool)| ok && !self.stale_since("60-dst", at);
+        let passes_now = |seed: u64| seed_answer(seed).is_some_and(fresh_pass);
+        let red = green.and_then(|green| self.red_before(name, &decl.file, green, passes_now));
         let shown = decl.invariant.is_some() || red.is_some();
         Covering {
             name: name.to_string(),
@@ -1827,11 +1909,12 @@ impl History {
             owner: decl.owner.clone(),
             route: decl.route.clone(),
             ran,
-            failing: !at_answer.is_empty() && !ran,
+            failing: seed_red.is_some(),
             counts: ran && !stale && shown && seeds.is_some_and(|n| n >= self.seeds_needed),
             last_pass: self.commits.iter().find(|c| self.passed_at(name, c)).cloned(),
             answer: answer.cloned(),
             stale,
+            seed_red,
             seeds,
             twice_only_on: answers.filter(|l| !l.twice).map(|l| l.repeated),
             red,
@@ -1839,13 +1922,12 @@ impl History {
         }
     }
 
-    fn red_before(&self, name: &str, file: &str, green: &str, at_answer: &[&DstLine]) -> Option<String> {
+    fn red_before(&self, name: &str, file: &str, green: &str, passes_now: impl Fn(u64) -> bool) -> Option<String> {
         let tip = self.commits.first()?;
         let parent = git_opt(&self.root, &["rev-parse", "--verify", "--quiet", &format!("{green}^")])?;
         let lines = red_lines(&self.root, &Tree::At(parent));
         let reds = lines.iter().filter_map(|line| parse_red(line));
         let reds = reds.map(|red| red.with_full_commit(&self.root));
-        let passes_now = |seed: u64| at_answer.iter().any(|l| l.clean() && l.ran(seed));
         let mut reds = reds.filter(|red| red.scenario == name && self.seen_failing(red) && passes_now(red.seed));
         reds.find_map(|red| {
             let before = red.commit != green && is_ancestor(&self.root, &red.commit, green);
@@ -1989,6 +2071,7 @@ fn suite_cases() -> (usize, Vec<String>) {
         last_pass: None,
         answer: None,
         stale: false,
+        seed_red: None,
         seeds: None,
         twice_only_on: None,
         red: None,
@@ -2163,6 +2246,13 @@ fn short(commit: &str) -> &str {
     commit.get(..12).unwrap_or(commit)
 }
 
+fn red_seed(red: Option<&(u64, String)>) -> String {
+    match red {
+        Some((seed, at)) => format!("{{\"seed\":{seed},\"at\":{}}}", quote(at)),
+        None => "null".to_string(),
+    }
+}
+
 fn answered(commit: Option<&str>, stale: bool) -> String {
     match commit {
         Some(commit) if stale => format!(", stale since {}", short(commit)),
@@ -2220,6 +2310,9 @@ impl Ledger {
                     _ => " no answer",
                 });
                 line.push_str(&answered(check.answer.as_deref(), check.stale));
+                if let Some((seed, at)) = &check.seed_red {
+                    line.push_str(&format!(", seed {seed} red at {}", short(at)));
+                }
                 if let Some(commit) = &check.last_pass {
                     line.push_str(&format!(", last pass {}", short(commit)));
                 }
@@ -2276,7 +2369,7 @@ impl Ledger {
                     .iter()
                     .map(|c| {
                         format!(
-                            "{{\"check\":{},\"invariant\":{},\"route\":{},\"ran\":{},\"failing\":{},\"counts\":{},\"answer\":{},\"stale\":{},\"last_pass\":{},\"seeds\":{},\"twice_only_on\":{},\"red\":{},\"green\":{}}}",
+                            "{{\"check\":{},\"invariant\":{},\"route\":{},\"ran\":{},\"failing\":{},\"counts\":{},\"answer\":{},\"stale\":{},\"red_seed\":{},\"last_pass\":{},\"seeds\":{},\"twice_only_on\":{},\"red\":{},\"green\":{}}}",
                             quote(&c.name),
                             or_null(&c.invariant),
                             quote(&c.route),
@@ -2285,6 +2378,7 @@ impl Ledger {
                             c.counts,
                             or_null(&c.answer),
                             c.stale,
+                            red_seed(c.seed_red.as_ref()),
                             or_null(&c.last_pass),
                             c.seeds.map_or("null".to_string(), |n| n.to_string()),
                             c.twice_only_on.map_or("null".to_string(), |n| n.to_string()),

@@ -803,6 +803,20 @@ fn record_text(r: &Record) -> String {
     text
 }
 
+/// A part run's record, in a file of its own, `<commit>.part.<n>`, so that no part run at a commit replaces another's.
+fn write_part(state: &Path, commit: &str, record: &Record, word: &str) -> Result<()> {
+    let text = format!("{}part={word}\n", record_text(record));
+    for n in 1..=100_000_u32 {
+        let file = state.join("results").join(format!("{commit}.part.{n}"));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&file) {
+            Ok(mut new) => return new.write_all(text.as_bytes()).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("{}: {e}", file.display())),
+        }
+    }
+    Err(format!("{commit} has too many part records to add one"))
+}
+
 fn read_record(path: &Path) -> Option<Record> {
     let text = fs::read_to_string(path).ok()?;
     let mut r = Record {
@@ -884,16 +898,21 @@ fn touches(name: &str, inputs: &kept::Inputs, changed: &[String], everything: bo
 }
 
 /// Whether a check's answer from before `changed` is stale, by what `touches` reads of it: a check with no reads line
-/// is stale after any change, and 60-dst after a change to what the scenarios binary is built from or to itself.
+/// is stale after any change, and 60-dst after a change to what the scenarios binary is built from, to itself, to the
+/// tool it runs, or to how a check is started or kept.
 fn stale_by(name: &str, inputs: &kept::Inputs, changed: &[String], everything: bool) -> bool {
     if changed.is_empty() {
         return false;
     }
     let own = format!("checks/{name}");
+    let runs_it = |file: &String| *file == own || file.starts_with("tools/temper-v2/");
     match touches(name, inputs, changed, everything) {
         Touched::Take(_) => true,
         Touched::Not => false,
-        Touched::Background => name != "60-dst" || !matches!(inputs, kept::Inputs::NoLine) || changed.contains(&own),
+        Touched::Background if name == "60-dst" && matches!(inputs, kept::Inputs::NoLine) => {
+            everything || changed.iter().any(runs_it)
+        }
+        Touched::Background => true,
     }
 }
 
@@ -1009,9 +1028,7 @@ fn check_cmd(args: &[String]) -> Result<bool> {
         return Ok(ok);
     }
     if !dirty {
-        let text = format!("{}part={}\n", record_text(&record), part.word());
-        let file = state.join("results").join(format!("{commit}.part"));
-        fs::write(file, text).map_err(|e| e.to_string())?;
+        write_part(&state, &commit, &record, &part.word())?;
     }
     println!(
         "part of the checks, {}: {}",

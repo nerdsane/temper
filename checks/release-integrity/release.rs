@@ -684,14 +684,20 @@ fn checks_at(root: &Path, commit: &str) -> Result<Vec<String>> {
     Ok(names.filter(|name| !CHECK_DATA.contains(name)).map(str::to_string).collect())
 }
 
-/// Did every check pass at this commit, which main holds? Each check in `checks/` at that very commit has an answer in
-/// the commit's records here, whole runs' and parts' together, and each answer passed, so a run of some of the checks
-/// does not count, nor does a commit main doesn't hold. Why not, if not.
+/// Did every check pass at this commit, which main stood at? Each check in `checks/` at that very commit has an answer
+/// in the commit's records here, whole runs' and every part run's together, and each answer passed, so a run of some of
+/// the checks does not count, nor does a commit main's first-parent line doesn't hold. Why not, if not.
 fn landed(root: &Path, results: &Path, main: &str, commit: &str) -> std::result::Result<(), String> {
     let mut answers: BTreeMap<String, bool> = BTreeMap::new();
     let mut found = false;
-    for file in [commit.to_string(), format!("{commit}.check"), format!("{commit}.part")] {
-        let Ok(record) = fs::read_to_string(results.join(file)) else {
+    let (whole, check, part) = (commit.to_string(), format!("{commit}.check"), format!("{commit}.part"));
+    let of_it = |name: &str| name == whole || name == check || name == part || name.starts_with(&format!("{part}."));
+    let entries = fs::read_dir(results).into_iter().flatten().filter_map(|entry| entry.ok());
+    let named = entries.filter(|entry| of_it(&*entry.file_name().to_string_lossy()));
+    let mut files: Vec<PathBuf> = named.map(|entry| entry.path()).collect();
+    files.sort();
+    for file in files {
+        let Ok(record) = fs::read_to_string(file) else {
             continue;
         };
         found = true;
@@ -719,7 +725,10 @@ fn landed(root: &Path, results: &Path, main: &str, commit: &str) -> std::result:
             return Err(format!("{name} has no answer at {commit}"));
         }
     }
-    git(root, &["merge-base", "--is-ancestor", commit, main]).map_err(|_| format!("main does not hold {commit}"))?;
+    let line = git(root, &["rev-list", "--first-parent", main]).map_err(|_| format!("main does not hold {commit}"))?;
+    if !line.lines().any(|stood| stood == commit) {
+        return Err(format!("main's first-parent line does not hold {commit}"));
+    }
     Ok(())
 }
 
@@ -808,6 +817,33 @@ fn landed_refuses(root: &Path) -> Result<Vec<String>> {
         "a record written before, with its gate= line, answers with a part's",
         true,
         landed(root, &results, &head, &parent),
+    );
+    fs::remove_file(results.join(&part)).map_err(|e| e.to_string())?;
+    record(&parent, &format!("{part}.1"), true, one, "FAIL")?;
+    record(&parent, &format!("{part}.2"), true, one, "ok")?;
+    says(
+        "two part runs at the commit answer one check, and one of them is red",
+        false,
+        landed(root, &results, &head, &parent),
+    );
+    fs::remove_file(results.join(format!("{part}.1"))).map_err(|e| e.to_string())?;
+    says(
+        "a part run's own record answers for the check the rest left out",
+        true,
+        landed(root, &results, &head, &parent),
+    );
+    let line = git(root, &["rev-list", "--first-parent", &head])?;
+    let line: BTreeSet<&str> = line.lines().collect();
+    let merges = git(root, &["rev-list", "--first-parent", "--merges", &head])?;
+    let mut seconds = merges.lines().filter_map(|merge| git(root, &["rev-parse", &format!("{merge}^2")]).ok());
+    let Some(second) = seconds.find(|second| !line.contains(second.as_str())) else {
+        return Err("main's first-parent line has no merge, so a second parent can't be tried".to_string());
+    };
+    record(&second, &format!("{second}.check"), true, &checks_at(root, &second)?, "ok")?;
+    says(
+        "every check passed at a commit that reached main only as a merge's second parent",
+        false,
+        landed(root, &results, &head, &second),
     );
     fs::write(results.join(&parent), format!("commit={head}\nok=true\n")).map_err(|e| e.to_string())?;
     says(

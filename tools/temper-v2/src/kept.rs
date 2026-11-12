@@ -74,7 +74,7 @@ struct Held {
 }
 
 fn key(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String]) -> Option<String> {
-    let Held { paths, mut text, added } = held(tree, commit, name, script, reads, false)?;
+    let Held { paths, mut text, added } = held(tree, commit, name, script, reads, false, false)?;
     if !added.is_empty() {
         println!(
             "  ({name}: its kept pass also reads {}, which its reads line does not name)",
@@ -98,16 +98,51 @@ pub fn inputs(tree: &Path, commit: &str, name: &str, script: &Path) -> Inputs {
     let Ok(text) = fs::read_to_string(script) else {
         return Inputs::Unnamed;
     };
-    let Some(reads) = reads_of(&text) else {
+    inputs_of(tree, commit, name, &text, false)
+}
+
+/// What `checks/<name>` reads as `commit` holds it: its script and its helpers from `commit`, not from `tree`'s files,
+/// and a crate graph only while `tree`'s manifests are `commit`'s, since `cargo metadata` reads the files.
+pub fn inputs_at(tree: &Path, commit: &str, name: &str) -> Inputs {
+    let Ok(text) = git(tree, &["show", &format!("{commit}:checks/{name}")]) else {
+        return Inputs::Unnamed;
+    };
+    inputs_of(tree, commit, name, &text, true)
+}
+
+fn inputs_of(tree: &Path, commit: &str, name: &str, text: &str, from_commit: bool) -> Inputs {
+    let Some(reads) = reads_of(text) else {
         return Inputs::NoLine;
     };
-    match held(tree, commit, name, &text, &reads, true) {
+    match held(tree, commit, name, text, &reads, true, from_commit) {
         Some(held) => Inputs::Paths(held.paths),
         None => Inputs::Unnamed,
     }
 }
 
-fn held(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String], paths_only: bool) -> Option<Held> {
+fn manifests_are(tree: &Path, commit: &str) -> bool {
+    let specs = [
+        ":(glob)**/Cargo.toml",
+        ":(glob)**/Cargo.lock",
+        ":(glob)**/.cargo/**",
+        ":(glob)**/rust-toolchain*",
+    ];
+    let none = |args: [&str; 4]| {
+        let args: Vec<&str> = args.into_iter().chain(specs).collect();
+        git(tree, &args).is_ok_and(|said| said.is_empty())
+    };
+    none(["diff", "--name-only", commit, "--"]) && none(["ls-files", "--others", "--exclude-standard", "--"])
+}
+
+fn held(
+    tree: &Path,
+    commit: &str,
+    name: &str,
+    script: &str,
+    reads: &[String],
+    paths_only: bool,
+    from_commit: bool,
+) -> Option<Held> {
     let mut paths: Vec<String> = vec![format!("checks/{name}")];
     let mut text = format!("runner {} {:?}\n", crate::RUNNER, crate::INHERITED);
     let runs_tool = RUNS_THE_TOOL.iter().any(|word| script.contains(word));
@@ -127,6 +162,9 @@ fn held(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String], p
         || reads.iter().any(|read| read.starts_with("crate:"))
         || helper_builds();
     let members = if builds {
+        if from_commit && !manifests_are(tree, commit) {
+            return None;
+        }
         structure::members(tree).ok()?.0
     } else {
         Vec::new()
@@ -226,7 +264,7 @@ fn held(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String], p
     }
     paths.sort();
     paths.dedup();
-    let added = uncovered(tree, commit, name, script, &paths, &members)?;
+    let added = uncovered(tree, commit, name, script, &paths, &members, from_commit)?;
     for miss in &added {
         match miss.strip_prefix("crate:") {
             Some(krate) => linked(tree, &members, &root, krate, &mut paths)?,
@@ -245,6 +283,7 @@ fn uncovered(
     script: &str,
     paths: &[String],
     members: &[structure::Member],
+    from_commit: bool,
 ) -> Option<Vec<String>> {
     let files = tracked(tree, commit)?;
     let covered = |path: &str| {
@@ -267,7 +306,12 @@ fn uncovered(
             if (path.starts_with("checks/") || path.ends_with(".rs")) && !seen.contains(&path) && files.contains(&path)
             {
                 seen.push(path.clone());
-                if let Ok(helper) = fs::read_to_string(tree.join(&path)) {
+                let helper = if from_commit {
+                    git(tree, &["show", &format!("{commit}:{path}")])
+                } else {
+                    fs::read_to_string(tree.join(&path)).map_err(|e| e.to_string())
+                };
+                if let Ok(helper) = helper {
                     texts.push((helper, path.ends_with(".rs").then(|| path.clone())));
                 }
             }
