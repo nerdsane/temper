@@ -792,17 +792,28 @@ const STAND_IN_MARK: char = '~';
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 
 /// The explorer's stand-in for the id the kernel mints for a make. The kernel's is a digest of the sending actor by its
-/// type and id, the commit's key, its position and the make's step, so it names no record but that make's and no other
-/// actor's move changes it (decisions 174 and 191 (p)). This one is the sender's type and id, and the first count of that
-/// sender's stand-ins that no record of the made type and no message waiting on a lane names. So it is the sender's own
-/// as the kernel's is: a move of another actor in between gives it no other id, and the search may order the two either
-/// way. A renaming that renames the sender renames it too (`renamed_id`).
-fn minted_stand_in(state: &AppState, record: &Name, sender_type: &Name, sender: &OpaqueId) -> OpaqueId {
+/// type and id, the commit's key, its position and the make's step, so it names no record but that make's (decisions 174
+/// and 191 (p)). This one is the sender's type and id, and the first count of that sender's stand-ins that nothing in the
+/// state names: no record of any type, no lane's end, and no row's record or sender, so a refused make's reply keeps its
+/// count from a later make. It is the sender's own, as the kernel's is: no other sender's make can take it, and a
+/// renaming that renames the sender renames it too (`renamed_id`). It reads the state's records, so what a move that makes
+/// one leaves pending is kept under them (`pending_after`).
+fn minted_stand_in(state: &AppState, sender_type: &Name, sender: &OpaqueId) -> OpaqueId {
     let named = |id: &OpaqueId| {
-        state.record(record, id).is_some() || state.lanes().values().flatten().any(|row| row.record == *id)
+        state.records.values().any(|rows| rows.contains_key(id))
+            || state.lanes().iter().any(|(lane, rows)| {
+                lane.from.id == *id
+                    || lane.to.id == *id
+                    || rows.iter().any(|row| row.record == *id || row.sender == *id)
+            })
     };
-    let rows = state.records.get(record).map_or(0, BTreeMap::len);
-    let taken = state.lanes().values().map(Vec::len).fold(rows, usize::saturating_add);
+    // At most this many ids are named, so one of the counts up to it is free.
+    let records = state.records.values().map(BTreeMap::len).fold(0, usize::saturating_add);
+    let taken = state
+        .lanes()
+        .values()
+        .map(|rows| rows.len().saturating_mul(2).saturating_add(2))
+        .fold(records, usize::saturating_add);
     (0..=taken)
         .map(|count| stand_in(count, sender_type.as_str(), sender))
         .find(|id| !named(id))
@@ -1782,6 +1793,12 @@ impl AppOnTheStep {
             Some(Ran::Applied(moved)) => {
                 key.push(b'a');
                 key.extend_from_slice(&moved.number.to_le_bytes());
+                // A minted make's stand-in is read from what the state names, its records among them, so what such a
+                // move leaves pending is kept under them too: a state with other records gets its own (`minted_stand_in`).
+                if moved.follow_ons.iter().any(|one| matches!(one, Planned::MakeMinted { .. })) {
+                    key.push(b'm');
+                    key.extend_from_slice(&state.records.number(&self.met).to_le_bytes());
+                }
             }
             Some(Ran::Refused) => key.push(b'r'),
             Some(Ran::BrokeRule(_)) => key.push(b'b'),
@@ -1949,9 +1966,9 @@ impl AppOnTheStep {
                 push_queued(state, lane, row, delivered);
             }
             // A make is a message to the actor its type and id name, whoever sends it, as the kernel sends it. One whose
-            // id the kernel mints goes to the type it names, under its sender's stand-in, which no record or message of
-            // this state names and no other actor's move changes, as a minted id is a digest of what keys that make
-            // (decisions 174 and 191 (p); the made-records model's `a_minted_make_is_never_turned_back`).
+            // id the kernel mints goes to the type it names, under its sender's stand-in, which nothing in this state
+            // names, as a minted id is a digest of what keys that make (decisions 174 and 191 (p); the made-records
+            // model's `a_minted_make_is_never_turned_back`).
             Planned::Make {
                 action: target,
                 input,
@@ -1969,7 +1986,7 @@ impl AppOnTheStep {
                 // A make's id is typed, so it names the type it makes; a minted one goes to the type the make names
                 // (S-IR-05, decision 191 (o); decision 191 (p)).
                 let (receiver, to_id) = if let Planned::MakeMinted { record: made, .. } = follow_on {
-                    (made.clone(), minted_stand_in(state, made, actor_type, record))
+                    (made.clone(), minted_stand_in(state, actor_type, record))
                 } else if let Planned::Make {
                     to: Value::Id { record: of, id },
                     ..
