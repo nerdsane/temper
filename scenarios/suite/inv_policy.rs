@@ -967,8 +967,8 @@ fn judge_log(
     log: &[CommitRecord],
     judged_at: &mut BTreeMap<u64, CommitRecord>,
 ) -> Result<(), Unjudged> {
-    // The records as the commits before the first one not judged before left them, folded only once one is found, and
-    // then kept up past each commit: a look that finds nothing new folds nothing.
+    // The records as the commits before the first one not judged before left them, folded only once one is found,
+    // and then kept up past each commit: a look that finds nothing new folds nothing.
     let mut stood: Option<Stood> = None;
     // The app's control log, read once, and only where a row turns on the caller's roles.
     let mut control: Option<Vec<CommitRecord>> = None;
