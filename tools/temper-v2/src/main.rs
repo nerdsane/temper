@@ -108,6 +108,9 @@ const PROTECTED_IF_CHANGED: &[&str] = &[
     "guard-canaries/",
     "crates/temper-scenarios/",
     "crates/temper-sim/",
+    // The bundles the first-run scripts and the checks on a real process (the 44-serve-* checks) run, so a line changed in
+    // one can hollow out a protected check (the lead, 11 November, about 8:34 pm).
+    "docs/first-run/",
 ];
 /// Files in `checks/` that are its data. Every other file there is a check.
 const CHECK_DATA: [&str; 2] = ["crates.txt", "dst-seeds"];
