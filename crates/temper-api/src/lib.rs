@@ -985,7 +985,10 @@ fn ask_of(body: &[u8]) -> Option<(Asked, OpaqueId)> {
 /// What a grant's route says: who holds it, as an id or a subject, and the one thing it gives, in the words its row holds
 /// them by, and when it ends, if it does. How far it reaches short of the app, and its budget, are not read yet
 /// (`docs/NOT-WIRED.md`).
-fn grant_of(body: &[u8]) -> Option<(HolderNamed, Option<String>, (Grantable, Option<Value>))> {
+/// What a grant gives, and when it ends, if it does.
+type GrantOf = (Grantable, Option<Value>);
+
+fn grant_of(body: &[u8]) -> Option<(HolderNamed, Option<String>, GrantOf)> {
     let (mut holder, mut gives, mut expiry, mut issuer) = (None, None, None, None);
     let (mut module, mut destination) = (None, None);
     for (key, value) in fields_of(body)? {
