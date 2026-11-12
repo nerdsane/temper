@@ -21,12 +21,12 @@ use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, NodeHeard, Route, route_
 use temper_host::status::{node_report, served_on_board};
 use temper_ir::limits::{Milliseconds, STATUS_WAIT_HELD};
 use temper_ir::verdict_record::VerdictRecord;
+use temper_kernel::Row;
 use temper_kernel::admitted::verdicts_among;
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::seal::{KeyMaterial, Nonce};
-use temper_kernel::Row;
 use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
 use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, Schedule, Sim};
 
@@ -231,18 +231,21 @@ impl Front {
                 .saturating_add(ASK_WITHIN_MS)
                 .saturating_add(ASK_HEAR_ITS_END_MS);
             self.book.borrow_mut().until.insert(ask.id, until_ms);
-            judge.sending(Heard {
-                actor: ask.actor.clone(),
-                body: ask.body.clone(),
-                is,
-                to: ask.to,
-                ended: None,
-                id: ask.id,
-                sent_at: 0,
-                ended_at: None,
-                front_request: Some(ask.caller),
-                front_try: Some(ask.try_of),
-            }, ask.node);
+            judge.sending(
+                Heard {
+                    actor: ask.actor.clone(),
+                    body: ask.body.clone(),
+                    is,
+                    to: ask.to,
+                    ended: None,
+                    id: ask.id,
+                    sent_at: 0,
+                    ended_at: None,
+                    front_request: Some(ask.caller),
+                    front_try: Some(ask.try_of),
+                },
+                ask.node,
+            );
             let sent = Ask {
                 way: ask.way,
                 is,
@@ -265,7 +268,11 @@ impl Front {
             .iter()
             .map(|view| (view.id(), view.wall_ms().unwrap_or_else(|| world.elapsed_ms())))
             .collect();
-        let reading: Vec<u64> = self.callers.iter().filter_map(|calling| calling.reads_a_status_at).collect();
+        let reading: Vec<u64> = self
+            .callers
+            .iter()
+            .filter_map(|calling| calling.reads_a_status_at)
+            .collect();
         let mut said = BTreeMap::new();
         for view in world.nodes().iter().filter(|view| reading.contains(&view.id())) {
             let board = view.board();
@@ -282,7 +289,15 @@ impl Front {
             }
             let commit = view.kernel_commit().cloned();
             let actors = view.actor_reports();
-            said.insert(view.id(), Said { commit, actors, board, served });
+            said.insert(
+                view.id(),
+                Said {
+                    commit,
+                    actors,
+                    board,
+                    served,
+                },
+            );
         }
         book.said = said;
     }

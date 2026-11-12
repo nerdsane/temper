@@ -864,7 +864,11 @@ impl Run {
     /// A caller's request, by the one client, its first try at this node's front, kept with how its last try ended.
     pub fn ask(&mut self, to: To, request: &Request) -> Result<Asked, Failure> {
         let (path, key, signer, body) = self.at_its_front(request)?;
-        let caller = self.a_caller(to, Some(&request.actor), (("POST", &path), &key, signer.as_ref(), &body));
+        let caller = self.a_caller(
+            to,
+            Some(&request.actor),
+            (("POST", &path), &key, signer.as_ref(), &body),
+        );
         let answer = self.until_over(caller)?;
         self.the_callers(request, (caller, to), answer.as_ref())
     }
@@ -873,7 +877,11 @@ impl Run {
     /// was told is held to what its shell heard once it is over (`drive`), as `ask` holds it.
     pub fn begin(&mut self, to: To, request: &Request) -> Result<(), Failure> {
         let (path, key, signer, body) = self.at_its_front(request)?;
-        let caller = self.a_caller(to, Some(&request.actor), (("POST", &path), &key, signer.as_ref(), &body));
+        let caller = self.a_caller(
+            to,
+            Some(&request.actor),
+            (("POST", &path), &key, signer.as_ref(), &body),
+        );
         self.flying.push((caller, request.clone(), to));
         Ok(())
     }
