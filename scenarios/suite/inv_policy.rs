@@ -65,12 +65,12 @@ use super::apps::{self, Loaded};
 use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
 
 use temper_ir::kinds::App;
-use temper_ir::kinds::policy::Who;
-use temper_ir::kinds::principal::CallerKind;
-use temper_ir::values::Name;
+use temper_ir::kinds::policy::{Grantable, RoleRef, Who};
+use temper_ir::kinds::principal::{CallerKind, Principal};
+use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::{CommitCause, CommitRecord, MoveReply, MoveRequest, RefusedFor};
-use temper_kernel::control::CONTROL_ACTOR;
+use temper_kernel::control::{CONTROL_ACTOR, grants_in};
 use temper_kernel::outcome::{CallEnded, heard_refusal};
 use temper_kernel::refusal::{LetThrough, RefusedBy, WouldLetThrough};
 use temper_kernel::scope::{RunningScope, mint_running};
@@ -82,26 +82,41 @@ pub const fn covers() -> &'static [SpecId] {
 }
 
 /// What a bundle's policy says of a move.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Says {
     Permit,
     Refuse,
 }
 
-/// The states of its record a row holds from. A row that held from one state only would be another variant here, and
-/// would need that state: a commit's log gives it, and a policy refusal its client heard doesn't (decision 99).
+/// The states of its record a row holds from, read off its statement's condition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FromState {
     /// Every state, the record's absence included: the statement the row comes from has no condition, and the default
     /// deny has none.
     Any,
+    /// No record of its type stands: a statement whose condition reads the record holds nothing of one that isn't
+    /// there (`PolicyDoor::of_nothing`).
+    Absent,
+    /// The record stands in this status.
+    Status(&'static str),
+}
+
+/// The roles a row holds for, read off its statement's `who`. A caller holds a role by a grant in force that names it,
+/// and an agent acting for a person by that person's (Sesh, decision 134; S-POLICY-03).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Holding {
+    /// Whatever roles the caller holds: its statement names a kind of caller, or no statement names it.
+    Any,
+    Holds(&'static str),
+    Lacks(&'static str),
 }
 
 /// One row of a bundle's table: what its policy says of moves of these actions of this record type, by this kind of
-/// caller, from these states, and what in the bundle's text it is read off.
+/// caller holding these roles, from these states, and what in the bundle's text it is read off.
 #[derive(Debug)]
 struct Row {
     who: CallerKind,
+    holding: Holding,
     actions: &'static [&'static str],
     record: &'static str,
     from: FromState,
@@ -109,14 +124,60 @@ struct Row {
     because: &'static str,
 }
 
-/// One fixture bundle: how the storm loads it, its table, and each of its guards' sentences by action, as its text
-/// gives them.
+/// Who a permit of these actions lets through, as its statement's `who` names it, and whether its `when` must hold too:
+/// what a policy refusal of one of them says would pass (S-POLICY-06).
+#[derive(Clone, Copy, Debug)]
+struct Passes {
+    actions: &'static [&'static str],
+    by: PassBy,
+    on_condition: bool,
+}
+
+/// A permit's `who`, by a kind of caller or by a role.
+#[derive(Clone, Copy, Debug)]
+enum PassBy {
+    Kind(CallerKind),
+    Role(&'static str),
+}
+
+/// One fixture bundle: how the storm loads it, its table, who each of its permits lets through, and each of its guards'
+/// sentences by action, as its text gives them.
 struct Table {
     name: &'static str,
     /// How the storm loads it.
     loaded: fn() -> Result<Loaded, String>,
     rows: &'static [Row],
+    passes: &'static [Passes],
     guards: &'static [(&'static str, &'static str)],
+}
+
+/// The state a move found its record in, as a log shows it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum State {
+    Absent,
+    Status(String),
+}
+
+impl Holding {
+    /// Whether a caller holding these roles is one this row holds for.
+    fn holds_for(self, roles: &BTreeSet<String>) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Holds(role) => roles.contains(role),
+            Self::Lacks(role) => !roles.contains(role),
+        }
+    }
+}
+
+impl FromState {
+    /// Whether a record in this state is one this row holds from.
+    fn holds_for(self, state: &State) -> bool {
+        match (self, state) {
+            (Self::Any, _) | (Self::Absent, State::Absent) => true,
+            (Self::Status(status), State::Status(stood)) => status == stood,
+            (Self::Absent, State::Status(_)) | (Self::Status(_), State::Absent) => false,
+        }
+    }
 }
 
 /// Why the default deny decides a kind of caller no statement names.
@@ -139,6 +200,7 @@ const COUNTER: Table = Table {
     rows: &[
         Row {
             who: CallerKind::Person,
+            holding: Holding::Any,
             actions: COUNTER_MOVES,
             record: "Counter",
             from: FromState::Any,
@@ -147,6 +209,7 @@ const COUNTER: Table = Table {
         },
         Row {
             who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
             actions: COUNTER_MOVES,
             record: "Counter",
             from: FromState::Any,
@@ -155,6 +218,7 @@ const COUNTER: Table = Table {
         },
         Row {
             who: CallerKind::App,
+            holding: Holding::Any,
             actions: COUNTER_MOVES,
             record: "Counter",
             from: FromState::Any,
@@ -163,6 +227,7 @@ const COUNTER: Table = Table {
         },
         Row {
             who: CallerKind::Platform,
+            holding: Holding::Any,
             actions: COUNTER_MOVES,
             record: "Counter",
             from: FromState::Any,
@@ -171,6 +236,7 @@ const COUNTER: Table = Table {
         },
         Row {
             who: CallerKind::Anonymous,
+            holding: Holding::Any,
             actions: COUNTER_MOVES,
             record: "Counter",
             from: FromState::Any,
@@ -178,6 +244,11 @@ const COUNTER: Table = Table {
             because: NO_ONE,
         },
     ],
+    passes: &[Passes {
+        actions: COUNTER_MOVES,
+        by: PassBy::Kind(CallerKind::Person),
+        on_condition: false,
+    }],
     guards: &[
         ("start", "A count starts at zero or more."),
         ("bump", "A bump adds something."),
@@ -200,6 +271,7 @@ const RELAY: Table = Table {
     rows: &[
         Row {
             who: CallerKind::Person,
+            holding: Holding::Any,
             actions: DESK_MOVES,
             record: "Desk",
             from: FromState::Any,
@@ -208,6 +280,7 @@ const RELAY: Table = Table {
         },
         Row {
             who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
             actions: DESK_MOVES,
             record: "Desk",
             from: FromState::Any,
@@ -216,6 +289,7 @@ const RELAY: Table = Table {
         },
         Row {
             who: CallerKind::App,
+            holding: Holding::Any,
             actions: DESK_MOVES,
             record: "Desk",
             from: FromState::Any,
@@ -224,6 +298,7 @@ const RELAY: Table = Table {
         },
         Row {
             who: CallerKind::Platform,
+            holding: Holding::Any,
             actions: DESK_MOVES,
             record: "Desk",
             from: FromState::Any,
@@ -232,6 +307,7 @@ const RELAY: Table = Table {
         },
         Row {
             who: CallerKind::Anonymous,
+            holding: Holding::Any,
             actions: DESK_MOVES,
             record: "Desk",
             from: FromState::Any,
@@ -240,6 +316,7 @@ const RELAY: Table = Table {
         },
         Row {
             who: CallerKind::Person,
+            holding: Holding::Any,
             actions: RUNNER_MOVES,
             record: "Runner",
             from: FromState::Any,
@@ -248,6 +325,7 @@ const RELAY: Table = Table {
         },
         Row {
             who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
             actions: RUNNER_MOVES,
             record: "Runner",
             from: FromState::Any,
@@ -256,6 +334,7 @@ const RELAY: Table = Table {
         },
         Row {
             who: CallerKind::App,
+            holding: Holding::Any,
             actions: RUNNER_MOVES,
             record: "Runner",
             from: FromState::Any,
@@ -264,6 +343,7 @@ const RELAY: Table = Table {
         },
         Row {
             who: CallerKind::Platform,
+            holding: Holding::Any,
             actions: RUNNER_MOVES,
             record: "Runner",
             from: FromState::Any,
@@ -272,11 +352,24 @@ const RELAY: Table = Table {
         },
         Row {
             who: CallerKind::Anonymous,
+            holding: Holding::Any,
             actions: RUNNER_MOVES,
             record: "Runner",
             from: FromState::Any,
             says: Says::Refuse,
             because: NO_ONE,
+        },
+    ],
+    passes: &[
+        Passes {
+            actions: DESK_MOVES,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: RUNNER_MOVES,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
         },
     ],
     guards: &[
@@ -286,8 +379,215 @@ const RELAY: Table = Table {
     ],
 };
 
+/// The ledger's moves.
+const OPEN_ENTRY: &[&str] = &["open_entry"];
+const AMEND: &[&str] = &["amend"];
+const POST: &[&str] = &["post"];
+const OPEN_AND_AMEND: &[&str] = &["open_entry", "amend"];
+/// The ledger's three statements, in `scenarios/suite/apps/ledger.qnt`'s module `ledger`, and what its default deny
+/// leaves.
+const LEDGER_OPEN: &str = "ledger's first statement: Permit CallerPerson MovesOf Entry [open_entry] when Always";
+const LEDGER_AMEND: &str =
+    "ledger's second statement: Permit CallerPerson MovesOf Entry [amend] when WhenHolds(still_draft), a draft";
+const LEDGER_AMEND_POSTED: &str =
+    "ledger's second statement's condition, still_draft, holds of no posted entry, and no other statement names amend";
+const LEDGER_AMEND_ABSENT: &str =
+    "ledger's second statement's condition reads the entry, which holds nothing of one that isn't there";
+const LEDGER_POST: &str = "ledger's third statement: Permit HasRole(clerk) MovesOf Entry [post] when Always";
+const LEDGER_POST_LACKS: &str =
+    "no statement permits post but to a holder of the clerk role (S-POLICY-01's default deny)";
+
+/// The ledger (`scenarios/suite/apps/ledger.qnt`): a move only a holder of a role a grant gives may make, and one the
+/// policy permits only from one status, so its rows turn on the caller's grants and on the entry's state.
+const LEDGER: Table = Table {
+    name: "ledger",
+    loaded: apps::ledger,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: OPEN_ENTRY,
+            record: "Entry",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: LEDGER_OPEN,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: AMEND,
+            record: "Entry",
+            from: FromState::Status("Draft"),
+            says: Says::Permit,
+            because: LEDGER_AMEND,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: AMEND,
+            record: "Entry",
+            from: FromState::Status("Posted"),
+            says: Says::Refuse,
+            because: LEDGER_AMEND_POSTED,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: AMEND,
+            record: "Entry",
+            from: FromState::Absent,
+            says: Says::Refuse,
+            because: LEDGER_AMEND_ABSENT,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Holds("clerk"),
+            actions: POST,
+            record: "Entry",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: LEDGER_POST,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Lacks("clerk"),
+            actions: POST,
+            record: "Entry",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: LEDGER_POST_LACKS,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Holds("clerk"),
+            actions: POST,
+            record: "Entry",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: LEDGER_POST,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Lacks("clerk"),
+            actions: POST,
+            record: "Entry",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: LEDGER_POST_LACKS,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Holds("clerk"),
+            actions: POST,
+            record: "Entry",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: LEDGER_POST,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Lacks("clerk"),
+            actions: POST,
+            record: "Entry",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: LEDGER_POST_LACKS,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Holds("clerk"),
+            actions: POST,
+            record: "Entry",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: LEDGER_POST,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Lacks("clerk"),
+            actions: POST,
+            record: "Entry",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: LEDGER_POST_LACKS,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Holds("clerk"),
+            actions: POST,
+            record: "Entry",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: LEDGER_POST,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Lacks("clerk"),
+            actions: POST,
+            record: "Entry",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: LEDGER_POST_LACKS,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: OPEN_AND_AMEND,
+            record: "Entry",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: OPEN_AND_AMEND,
+            record: "Entry",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: OPEN_AND_AMEND,
+            record: "Entry",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: OPEN_AND_AMEND,
+            record: "Entry",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    passes: &[
+        Passes {
+            actions: OPEN_ENTRY,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: AMEND,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: true,
+        },
+        Passes {
+            actions: POST,
+            by: PassBy::Role("clerk"),
+            on_condition: false,
+        },
+    ],
+    guards: &[],
+};
+
 /// Every fixture bundle's table.
-const TABLES: [&Table; 2] = [&COUNTER, &RELAY];
+const TABLES: [&Table; 3] = [&COUNTER, &RELAY, &LEDGER];
 
 /// A table, with the bundle the storm loads it as.
 struct Bundle {
@@ -298,39 +598,91 @@ struct Bundle {
 }
 
 impl Table {
-    /// The rows of this table for this kind of caller's move of this action of this record type: what it says, and why.
-    /// `Err` where no row names it, or two that do disagree, so the table is not complete.
-    fn says(&self, who: CallerKind, record: &str, action: &str) -> Result<&Row, String> {
+    /// This table's rows for this kind of caller's move of this action of this record type, whatever its roles and
+    /// state.
+    fn rows_for(&self, who: CallerKind, record: &str, action: &str) -> Vec<&Row> {
         let named = |row: &&Row| row.who == who && row.record == record && row.actions.contains(&action);
-        let rows: Vec<&Row> = self.rows.iter().filter(named).collect();
+        self.rows.iter().filter(named).collect()
+    }
+
+    /// Whether any of those rows turns on the caller's roles, and whether any turns on the record's state.
+    fn turns_on(&self, who: CallerKind, record: &str, action: &str) -> (bool, bool) {
+        let rows = self.rows_for(who, record, action);
+        (
+            rows.iter().any(|row| row.holding != Holding::Any),
+            rows.iter().any(|row| row.from != FromState::Any),
+        )
+    }
+
+    /// What this table says of this move by a caller holding these roles, its record in this state: the row that says
+    /// it. `Err` where no row names the case, or two that do disagree, so the table is not complete.
+    fn says(
+        &self,
+        (who, roles): (CallerKind, &BTreeSet<String>),
+        (record, action): (&str, &str),
+        state: &State,
+    ) -> Result<&Row, String> {
+        let rows = self.rows_for(who, record, action);
+        let rows: Vec<&Row> = rows
+            .into_iter()
+            .filter(|row| row.holding.holds_for(roles) && row.from.holds_for(state))
+            .collect();
         let Some(first) = rows.first() else {
             return Err(format!(
-                "the {} table holds no row for {who:?}'s {action} of a {record}, so it is not complete",
+                "the {} table holds no row for {who:?}'s {action} of a {record} holding {roles:?} from {state:?}, so \
+                 it is not complete",
                 self.name
             ));
         };
         if rows.iter().any(|row| row.says != first.says) {
             return Err(format!(
-                "the {} table's rows for {who:?}'s {action} of a {record} disagree: {rows:?}",
+                "the {} table's rows for {who:?}'s {action} of a {record} holding {roles:?} from {state:?} disagree: \
+                 {rows:?}",
                 self.name
             ));
         }
         Ok(first)
     }
 
-    /// The callers this table permits this action to from every state, as a policy refusal says who would pass.
-    fn would_pass(&self, record: &str, action: &str) -> Vec<LetThrough> {
-        let permits = self.rows.iter().filter(|row| {
-            row.says == Says::Permit
-                && row.record == record
-                && row.actions.contains(&action)
-                && row.from == FromState::Any
-        });
-        let each = permits.map(|row| LetThrough {
-            who: Who::Caller(row.who),
-            on_condition: false,
-        });
-        each.collect()
+    /// What it says over each roles the caller may have held and each state its record may have stood in, as the move
+    /// was decided: each verdict, with a row that says it.
+    fn verdicts(
+        &self,
+        who: CallerKind,
+        (record, action): (&str, &str),
+        (roles, states): (&[BTreeSet<String>], &[State]),
+    ) -> Result<BTreeMap<Says, &Row>, String> {
+        let mut said = BTreeMap::new();
+        for held in roles {
+            for state in states {
+                let row = self.says((who, held), (record, action), state)?;
+                said.entry(row.says).or_insert(row);
+            }
+        }
+        if said.is_empty() {
+            return Err(format!(
+                "{who:?}'s {action} of a {record} has no roles or no state it may have been decided under"
+            ));
+        }
+        Ok(said)
+    }
+
+    /// Who the permits of this action let through, as a policy refusal of it says would pass.
+    fn would_pass(&self, action: &str) -> Result<Vec<LetThrough>, String> {
+        let mut who = vec![];
+        for passes in self.passes.iter().filter(|passes| passes.actions.contains(&action)) {
+            let by = match passes.by {
+                PassBy::Kind(kind) => Who::Caller(kind),
+                PassBy::Role(role) => {
+                    Who::Role(RoleRef(Name::parse(role).map_err(|why| format!("no role {role}: {why:?}"))?))
+                }
+            };
+            who.push(LetThrough {
+                who: by,
+                on_condition: passes.on_condition,
+            });
+        }
+        Ok(who)
     }
 
     /// Whether this sentence is one the bundle's text gives this action's guard.
@@ -353,8 +705,30 @@ struct Kept {
     /// Each actor whose log went from a node while that node's log of it was unread, with why: a later look that reads
     /// its log on the node that owns it then judges what that node serves of it, and so the actor.
     waiting: BTreeMap<String, String>,
-    /// How many of the client's finished asks have been judged.
+    /// How many of the client's finished asks have been looked at.
     looked: usize,
+    /// How long each actor's log was at the last look, as the longest a node served it: what a move asked after that
+    /// look found, at the least.
+    lengths: BTreeMap<String, usize>,
+    /// For each ask the client sent, in order, how long its actor's log was at the last look before any look saw it.
+    floors: Vec<usize>,
+    /// Each finished ask, by its place among the client's, whose judging needs a log that didn't read: judged at a
+    /// later look, and at the run's end it must have been.
+    pending: BTreeMap<usize, String>,
+}
+
+/// Why a look couldn't hold something to its table.
+enum Unjudged {
+    /// What it needs didn't read now: a later look tries again, and the run's end must have read it.
+    NotYet(String),
+    /// What an observer sees breaks it.
+    Broken(String),
+}
+
+impl From<String> for Unjudged {
+    fn from(what: String) -> Self {
+        Self::Broken(what)
+    }
 }
 
 /// The suite's invariant (run/unit-notes/new-dst-design.md): every outcome an observer sees is what the bundle's text
@@ -385,6 +759,13 @@ impl Invariant for PolicyHolds {
                 "{actor} on node {node}: its log never read again before the run's end, so what it holds was never \
                  held to its bundle's table: {why} ({} log(s) unread in all)",
                 kept.unread.len()
+            )));
+        }
+        if let Some((at, why)) = kept.pending.iter().next() {
+            return Err(self.broken(format!(
+                "the client's ask {at} was never judged before the run's end, since a log it needs never read: {why} \
+                 ({} ask(s) unjudged in all)",
+                kept.pending.len()
             )));
         }
         match kept.waiting.iter().next() {
@@ -422,8 +803,16 @@ impl PolicyHolds {
             unread,
             waiting,
             looked,
+            lengths,
+            floors,
+            pending,
         } = &mut *kept;
         let bundles = bundles.as_deref().unwrap_or_default();
+        // How far each ask's actor's log had come by the last look before any look saw the ask.
+        let sent = seen.sent();
+        for ask in sent.get(floors.len()..).unwrap_or_default() {
+            floors.push(lengths.get(&ask.actor).copied().unwrap_or(0));
+        }
         let mut to_read: BTreeSet<(u64, String)> = unread.keys().cloned().collect();
         // Each actor each node owns now, by what its status reports.
         let mut owns: BTreeSet<(u64, String)> = BTreeSet::new();
@@ -464,19 +853,33 @@ impl PolicyHolds {
             if owns.contains(&(node, actor.clone())) {
                 read_now.insert(actor.clone());
             }
+            let longest = lengths.entry(actor.clone()).or_insert(0);
+            *longest = (*longest).max(log.len());
+            let log: Vec<CommitRecord> = log.into_iter().map(|(_, commit)| commit).collect();
             let at = judged.entry((node, actor.clone())).or_default();
-            for (_, commit) in log {
-                if at.get(&commit.position) == Some(&commit) {
-                    continue;
+            match judge_log(seen, bundles, (node, &actor), &log, at) {
+                Ok(()) => {}
+                Err(Unjudged::NotYet(why)) => {
+                    unread.insert((node, actor), why);
                 }
-                judge_commit(bundles, (node, &actor), &commit)?;
-                at.insert(commit.position, commit);
+                Err(Unjudged::Broken(what)) => return Err(what),
             }
         }
         waiting.retain(|actor, _| !read_now.contains(actor));
         let heard = seen.heard();
-        for one in heard.get(*looked..).unwrap_or_default() {
-            judge_heard(seen, bundles, one)?;
+        let mut asked: Vec<usize> = std::mem::take(pending).into_keys().collect();
+        asked.extend(*looked..heard.len());
+        for at in asked {
+            let (Some(one), Some(&floor)) = (heard.get(at), floors.get(at)) else {
+                return Err(format!("the client's ask {at} is not among the {} it has finished", heard.len()));
+            };
+            match judge_heard(seen, bundles, one, floor) {
+                Ok(()) => {}
+                Err(Unjudged::NotYet(why)) => {
+                    pending.insert(at, why);
+                }
+                Err(Unjudged::Broken(what)) => return Err(what),
+            }
         }
         *looked = heard.len();
         Ok(())
@@ -516,50 +919,98 @@ fn record_of(app: &App, action: &Name) -> Option<String> {
     app.action(action).map(|declared| declared.record.as_str().to_owned())
 }
 
-/// One commit of a node's log of an app actor, held to its bundle's table.
-fn judge_commit(bundles: &[Bundle], (node, actor): (u64, &str), commit: &CommitRecord) -> Result<(), String> {
+/// Each record of an actor, by its type and id, with its fields as its log last wrote them.
+type Stood = BTreeMap<(Name, OpaqueId), BTreeMap<Name, Value>>;
+
+/// One node's log of an app actor, each commit not judged before held to its bundle's table, in order, each on the
+/// records as the commits before it left them. Each commit judged is kept in `judged_at`.
+fn judge_log(
+    seen: &dyn Sees,
+    bundles: &[Bundle],
+    (node, actor): (u64, &str),
+    log: &[CommitRecord],
+    judged_at: &mut BTreeMap<u64, CommitRecord>,
+) -> Result<(), Unjudged> {
+    let mut stood: Stood = BTreeMap::new();
+    // The app's control log, read once, and only where a row turns on the caller's roles.
+    let mut control: Option<Vec<CommitRecord>> = None;
+    for commit in log {
+        if judged_at.get(&commit.position) != Some(commit) {
+            judge_commit(seen, bundles, (node, actor), commit, (&stood, &mut control))?;
+            judged_at.insert(commit.position, commit.clone());
+        }
+        for written in &commit.written {
+            stood.insert((written.record.clone(), written.id.clone()), written.fields.clone());
+        }
+    }
+    Ok(())
+}
+
+/// One commit of a node's log of an app actor, held to its bundle's table, under each roles its caller may have held
+/// and the state its record stood in before it.
+fn judge_commit(
+    seen: &dyn Sees,
+    bundles: &[Bundle],
+    (node, actor): (u64, &str),
+    commit: &CommitRecord,
+    (stood, control): (&Stood, &mut Option<Vec<CommitRecord>>),
+) -> Result<(), Unjudged> {
     // The kernel's own commit decides nothing of the app's policy (S-AUTH-04).
     let CommitCause::Move(cause) = commit.cause else {
         return Ok(());
     };
     let at = || format!("{actor} on node {node} at position {}", commit.position);
     let Some(bundle) = bundles.iter().find(|bundle| bundle.hash == commit.bundle) else {
-        return Err(format!(
+        return Err(Unjudged::Broken(format!(
             "{}: a {cause:?} move ({}) committed under bundle {}, which no table here holds",
             at(),
             commit.action.as_str(),
             commit.bundle
-        ));
+        )));
     };
     let table = table_of(bundle)?;
     let who = commit.principal.kind();
     let action = commit.action.as_str();
+    let mut roles = |record: &str| -> Result<Vec<BTreeSet<String>>, Unjudged> {
+        if !table.turns_on(who, record, action).0 {
+            return Ok(vec![BTreeSet::new()]);
+        }
+        if control.is_none() {
+            *control = Some(control_log(seen, actor).map_err(Unjudged::NotYet)?);
+        }
+        Ok(roles_held(control.as_deref().unwrap_or_default(), &commit.principal)?)
+    };
     match &commit.refused {
-        Some(RefusedFor::PolicyRefused | RefusedFor::EngineError { .. }) => {
+        Some(reason @ (RefusedFor::PolicyRefused | RefusedFor::EngineError { .. })) => {
             let Some(record) = record_of(&bundle.app, &commit.action) else {
-                return Err(format!("{}: {action} is no action of the {} bundle", at(), table.name));
-            };
-            let row = table.says(who, &record, action)?;
-            if row.says == Says::Permit {
-                return Err(format!(
-                    "{}: a {cause:?} move, {who:?}'s {action} of a {record}, was refused {:?}, where the {} table \
-                     permits it ({})",
+                return Err(Unjudged::Broken(format!(
+                    "{}: {action} is no action of the {} bundle",
                     at(),
-                    commit.refused,
+                    table.name
+                )));
+            };
+            let held = roles(&record)?;
+            let states = states_of_type(&bundle.app, &record, stood)?;
+            let said = table.verdicts(who, (&record, action), (&held, &states))?;
+            if let (false, Some(row)) = (said.contains_key(&Says::Refuse), said.get(&Says::Permit)) {
+                return Err(Unjudged::Broken(format!(
+                    "{}: a {cause:?} move, {who:?}'s {action} of a {record}, was refused {reason:?}, where the {} \
+                     table permits it under every grant state and record state it may have been decided under ({})",
+                    at(),
                     table.name,
                     row.because
-                ));
+                )));
             }
         }
         Some(RefusedFor::Guard { sentence }) => {
             if !table.guards_with(action, sentence.0.as_str()) {
-                return Err(format!(
+                return Err(Unjudged::Broken(format!(
                     "{}: a {cause:?} move, {action}, was refused by a guard saying {:?}, which the {} bundle's text \
                      gives no guard of {action}",
                     at(),
                     sentence.0.as_str(),
                     table.name
-                ));
+                )));
             }
         }
         Some(_) => {}
@@ -569,39 +1020,45 @@ fn judge_commit(bundles: &[Bundle], (node, actor): (u64, &str), commit: &CommitR
         None if commit.written.is_empty() => {
             let Some(record) = record_of(&bundle.app, &commit.action) else {
                 if commit.claims.is_empty() {
-                    return Err(format!(
+                    return Err(Unjudged::Broken(format!(
                         "{}: a {cause:?} move of {action}, no action of the {} bundle, committed with no claim's \
                          fact",
                         at(),
                         table.name
-                    ));
+                    )));
                 }
                 return Ok(());
             };
-            let row = table.says(who, &record, action)?;
-            if row.says == Says::Refuse {
-                return Err(format!(
+            let held = roles(&record)?;
+            let states = states_of_type(&bundle.app, &record, stood)?;
+            let said = table.verdicts(who, (&record, action), (&held, &states))?;
+            if let (false, Some(row)) = (said.contains_key(&Says::Permit), said.get(&Says::Refuse)) {
+                return Err(Unjudged::Broken(format!(
                     "{}: a {cause:?} move, {who:?}'s {action} of a {record}, committed writing nothing, where the {} \
-                     table refuses it ({})",
+                     table refuses it under every grant state and record state it may have been decided under ({})",
                     at(),
                     table.name,
                     row.because
-                ));
+                )));
             }
         }
         None => {
             for written in &commit.written {
                 let record = written.record.as_str();
-                let row = table.says(who, record, action)?;
-                if row.says == Says::Refuse {
-                    return Err(format!(
-                        "{}: a {cause:?} move, {who:?}'s {action}, wrote {record} {}, where the {} table refuses it \
-                         ({})",
+                let held = roles(record)?;
+                let found = stood.get(&(written.record.clone(), written.id.clone()));
+                let states = [state_of(&bundle.app, &written.record, found)?];
+                let said = table.verdicts(who, (record, action), (&held, &states))?;
+                if let (false, Some(row)) = (said.contains_key(&Says::Permit), said.get(&Says::Refuse)) {
+                    return Err(Unjudged::Broken(format!(
+                        "{}: a {cause:?} move, {who:?}'s {action}, wrote {record} {} from {:?}, where the {} table \
+                         refuses it under every grant state it may have been decided under ({})",
                         at(),
                         written.id.as_str(),
+                        states,
                         table.name,
                         row.because
-                    ));
+                    )));
                 }
             }
         }
@@ -609,9 +1066,140 @@ fn judge_commit(bundles: &[Bundle], (node, actor): (u64, &str), commit: &CommitR
     Ok(())
 }
 
+/// The state a record stands in, as its status field says: absent where it has no fields.
+fn state_of(app: &App, record: &Name, fields: Option<&BTreeMap<Name, Value>>) -> Result<State, String> {
+    let Some(fields) = fields else {
+        return Ok(State::Absent);
+    };
+    let Some(declared) = app.record(record) else {
+        return Err(format!("{} is no record type of the app", record.as_str()));
+    };
+    if let Some(Value::Sum { variant, .. }) = fields.get(&declared.status) {
+        return Ok(State::Status(variant.as_str().to_owned()));
+    }
+    Err(format!(
+        "a {}'s status field, {}, holds no status",
+        record.as_str(),
+        declared.status.as_str()
+    ))
+}
+
+/// Each state a record of this type stands in among these, or absent where none does: what a move of this type found,
+/// where its commit doesn't say which record it moved (a refusal writes nothing).
+fn states_of_type(app: &App, record: &str, stood: &Stood) -> Result<Vec<State>, String> {
+    let mut states = vec![];
+    for ((of, _), fields) in stood.iter().filter(|((of, _), _)| of.as_str() == record) {
+        let state = state_of(app, of, Some(fields))?;
+        if !states.contains(&state) {
+            states.push(state);
+        }
+    }
+    if states.is_empty() {
+        states.push(State::Absent);
+    }
+    Ok(states)
+}
+
+/// Each state this record stood in from the last look before its ask was sent, when its actor's log was `floor`
+/// commits long, to the log as served now: what its move was decided on, at the earliest and at the latest.
+fn states_since(
+    app: &App,
+    (record, id): (&str, &OpaqueId),
+    log: &[CommitRecord],
+    floor: usize,
+) -> Result<Vec<State>, String> {
+    let name = Name::parse(record).map_err(|why| format!("no record type {record}: {why:?}"))?;
+    let mut fields: Option<BTreeMap<Name, Value>> = None;
+    let mut states = vec![];
+    if floor == 0 {
+        states.push(State::Absent);
+    }
+    for (at, commit) in log.iter().enumerate() {
+        for written in commit.written.iter().filter(|written| written.record == name && written.id == *id) {
+            fields = Some(written.fields.clone());
+        }
+        if at.saturating_add(1) >= floor {
+            let state = state_of(app, &name, fields.as_ref())?;
+            if !states.contains(&state) {
+                states.push(state);
+            }
+        }
+    }
+    // A log served shorter now than that look saw it: the state it ends at.
+    if states.is_empty() {
+        states.push(state_of(app, &name, fields.as_ref())?);
+    }
+    Ok(states)
+}
+
+/// Each set of roles this caller holds under some state of its app's control log, from none of the log to all of it:
+/// a node decides under the grants it has adopted, which S-POLICY-04 lets lag the log, so any may have been the one.
+/// A role is held by a grant in force naming its holder: the caller itself, or for an agent acting for a person, that
+/// person (Sesh, decision 134).
+fn roles_held(control: &[CommitRecord], who: &Principal) -> Result<Vec<BTreeSet<String>>, String> {
+    let holder = if who.kind() == CallerKind::AgentForPerson {
+        who.person()
+    } else {
+        Some(who.id())
+    };
+    let mut each = vec![];
+    for end in 0..=control.len() {
+        let mut roles = BTreeSet::new();
+        for grant in grants_in(control.get(..end).unwrap_or_default()) {
+            let Grantable::Role(RoleRef(role)) = &grant.gives else {
+                continue;
+            };
+            if Some(&grant.holder) != holder {
+                continue;
+            }
+            if grant.scope.is_some() {
+                return Err(format!(
+                    "a grant of the role {} to {:?} has a scope, which no row of a table names",
+                    role.as_str(),
+                    grant.holder
+                ));
+            }
+            roles.insert(role.as_str().to_owned());
+        }
+        if !each.contains(&roles) {
+            each.push(roles);
+        }
+    }
+    Ok(each)
+}
+
+/// The longest log of this actor's app's control actor that a node holding a place for it serves: `Err` where one of
+/// them doesn't read, or lies on a disk a fault changed.
+fn control_log(seen: &dyn Sees, actor: &str) -> Result<Vec<CommitRecord>, String> {
+    let Ok(RunningScope::Actor(handle)) = mint_running(actor) else {
+        return Err(format!("{actor} is no actor of an app"));
+    };
+    longest_log(seen, &format!("{}{CONTROL_ACTOR}", handle.app().app_key_prefix()))
+}
+
+/// The longest log of this actor that a node holding a place for it serves: `Err` where one of them doesn't read, or
+/// lies on a disk a fault changed.
+fn longest_log(seen: &dyn Sees, actor: &str) -> Result<Vec<CommitRecord>, String> {
+    let mut longest = vec![];
+    for node in seen.nodes() {
+        if !seen.held(node).iter().any(|one| one == actor) {
+            continue;
+        }
+        if seen.disk_damaged(node) {
+            return Err(format!("{actor} on node {node}: its disk was changed by a fault where it lay"));
+        }
+        if let Some(log) = seen.served_log(node, actor)?
+            && log.len() > longest.len()
+        {
+            longest = log.into_iter().map(|(_, commit)| commit).collect();
+        }
+    }
+    Ok(longest)
+}
+
 /// One ask the client finished, held to its bundle's table by what its client heard: an applied move the table
 /// refuses, a policy refusal of one it permits, and what a refusal names.
-fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard) -> Result<(), String> {
+fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard, floor: usize) -> Result<(), Unjudged> {
     let Some(Event::Answered { node, reply, .. }) = &heard.ended else {
         return Ok(());
     };
@@ -626,10 +1214,10 @@ fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard) -> Result<(),
         return Ok(());
     };
     let Some(bundle) = bundles.iter().find(|bundle| bundle.app == *served) else {
-        return Err(format!(
-            "{}: the client asked a move of an app no table here holds",
+        return Err(Unjudged::Broken(format!(
+            "{}: the client asked something of an app no table here holds",
             at()
-        ));
+        )));
     };
     let table = table_of(bundle)?;
     // A read changes nothing and names no move. A write in a form this file doesn't read (a move with its claims, one
@@ -639,18 +1227,18 @@ fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard) -> Result<(),
         if Asks::of(&heard.body) == Asks::Nothing {
             return Ok(());
         }
-        return Err(format!(
+        return Err(Unjudged::Broken(format!(
             "{}: the client's write of a {} app is in a form this invariant does not read, so it would pass unjudged",
             at(),
             table.name
-        ));
+        )));
     };
     let Ok((answer, _)) = MoveReply::reflecting(reply) else {
-        return Err(format!(
+        return Err(Unjudged::Broken(format!(
             "{}: the answer to a move of the {} app is no move's reply, so it would pass unjudged",
             at(),
             table.name
-        ));
+        )));
     };
     let who = request.principal.kind();
     let action = request.action.as_str();
@@ -658,43 +1246,60 @@ fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard) -> Result<(),
     let Some(record) = record_of(&bundle.app, &request.action) else {
         return Ok(());
     };
-    let row = table.says(who, &record, action)?;
+    // Each roles its caller may have held and each state its record may have stood in as it was decided, read only
+    // where a row turns on them.
+    let (on_roles, on_state) = table.turns_on(who, &record, action);
+    let held = if on_roles {
+        roles_held(&control_log(seen, &heard.actor).map_err(Unjudged::NotYet)?, &request.principal)?
+    } else {
+        vec![BTreeSet::new()]
+    };
+    let states = if on_state {
+        let log = longest_log(seen, &heard.actor).map_err(Unjudged::NotYet)?;
+        states_since(&bundle.app, (&record, &request.record), &log, floor)?
+    } else {
+        vec![State::Absent]
+    };
+    let said = table.verdicts(who, (&record, action), (&held, &states))?;
+    let (permits, refuses) = (said.get(&Says::Permit), said.get(&Says::Refuse));
     let told = heard_refusal(CallEnded::Replied(reply));
     match &answer {
-        MoveReply::Applied { .. } | MoveReply::Replayed { .. } if row.says == Says::Refuse => Err(format!(
-            "{}: {who:?}'s {action} of a {record} was heard {answer:?}, where the {} table refuses it ({})",
+        MoveReply::Applied { .. } | MoveReply::Replayed { .. } if permits.is_none() => Err(Unjudged::Broken(format!(
+            "{}: {who:?}'s {action} of a {record} was heard {answer:?}, where the {} table refuses it under every \
+             grant state and record state it may have been decided under ({})",
             at(),
             table.name,
-            row.because
-        )),
+            refuses.map_or("", |row| row.because)
+        ))),
         MoveReply::Applied { .. } | MoveReply::Replayed { .. } => Ok(()),
         MoveReply::Refused {
             reason: reason @ (RefusedFor::PolicyRefused | RefusedFor::EngineError { .. }),
-        } if row.says == Says::Permit => Err(format!(
-            "{}: {who:?}'s {action} of a {record} was refused {reason:?}, where the {} table permits it ({})",
+        } if refuses.is_none() => Err(Unjudged::Broken(format!(
+            "{}: {who:?}'s {action} of a {record} was refused {reason:?}, where the {} table permits it under every \
+             grant state and record state it may have been decided under ({})",
             at(),
             table.name,
-            row.because
-        )),
+            permits.map_or("", |row| row.because)
+        ))),
         MoveReply::Refused {
             reason: RefusedFor::PolicyRefused,
         } => {
             let Some(told) = told else {
-                return Err(format!(
+                return Err(Unjudged::Broken(format!(
                     "{}: {who:?}'s {action} was refused by the policy, naming nothing",
                     at()
-                ));
+                )));
             };
             if told.refused_by != RefusedBy::NoStatement {
-                return Err(format!(
+                return Err(Unjudged::Broken(format!(
                     "{}: {who:?}'s {action} was refused by the policy naming {:?}, where the {} bundle holds no \
                      forbid, so no statement refuses it",
                     at(),
                     told.refused_by,
                     table.name
-                ));
+                )));
             }
-            let would = table.would_pass(&record, action);
+            let would = table.would_pass(action)?;
             // Who would pass is said of each kind once, in no order the promise names.
             let says_so = if let WouldLetThrough::Callers { who } = &told.would_pass {
                 who.len() == would.len() && would.iter().all(|one| who.contains(one))
@@ -702,13 +1307,13 @@ fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard) -> Result<(),
                 would.is_empty() && told.would_pass == WouldLetThrough::Nothing
             };
             if !says_so {
-                return Err(format!(
-                    "{}: {who:?}'s {action} was refused by the policy saying {:?} would pass, where the {} table \
-                     permits {action} to {would:?}",
+                return Err(Unjudged::Broken(format!(
+                    "{}: {who:?}'s {action} was refused by the policy saying {:?} would pass, where the {} bundle's \
+                     permits of {action} let {would:?} through",
                     at(),
                     told.would_pass,
                     table.name
-                ));
+                )));
             }
             Ok(())
         }
@@ -718,14 +1323,14 @@ fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard) -> Result<(),
             let named = matches!(&told, Some(told) if matches!(&told.refused_by,
                 RefusedBy::Guard { action: of, sentence: said, .. } if of == &request.action && said == sentence));
             if !table.guards_with(action, sentence.0.as_str()) || !named {
-                return Err(format!(
+                return Err(Unjudged::Broken(format!(
                     "{}: {who:?}'s {action} was refused by a guard saying {:?}, told as {told:?}, where the {} \
                      bundle's text gives {action}'s guards {:?}",
                     at(),
                     sentence.0.as_str(),
                     table.name,
                     table.guards
-                ));
+                )));
             }
             Ok(())
         }

@@ -19,6 +19,8 @@ use temper_sim::Request;
 const COUNTER: &str = include_str!("../../../checks/admission-binary/app.qnt");
 /// The relay's text.
 const RELAY: &str = include_str!("relay.qnt");
+/// The ledger's text.
+const LEDGER: &str = include_str!("ledger.qnt");
 
 /// An app a storm can load, as the one loader made it and as a node holds it.
 pub struct Loaded {
@@ -36,6 +38,11 @@ pub fn counter() -> Result<Loaded, String> {
 /// The relay, through the real generator and the one loader.
 pub fn relay() -> Result<Loaded, String> {
     loaded("relay.qnt", RELAY)
+}
+
+/// The ledger, through the real generator and the one loader.
+pub fn ledger() -> Result<Loaded, String> {
+    loaded("ledger.qnt", LEDGER)
 }
 
 /// An app's text, through the real generator and the one loader, held as a node holds it before any deploy.
