@@ -1,11 +1,3 @@
-//! What must eventually happen. A liveness rule is false when some real, fair run reaches a state where
-//! the rule asks for something and from there on never gives it, and fair means what the one fairness
-//! predicate says (S-VERIFY-04). No run counts that only a person or an agent could end: nobody has to
-//! act, so a run may stop anywhere the kernel owes nothing.
-//!
-//! This searches with no renaming: the predicate follows each pending row by name around a cycle, and a
-//! renamed state would change the name. It costs states, and that shows in the report's bounds.
-
 /*@ use alloc::string::String; @*/
 use alloc::vec::Vec;
 
@@ -25,31 +17,28 @@ use super::store::{filled, place_of, same_bytes};
 
 /*@ data { @*/
 
-/// What a search of a whole region found.
 pub(super) enum Found<M> {
-    /// A run that may never answer, from the start state at this place, to check.
     Run {
         start_at: usize,
         to_cycle: Vec<M>,
         cycle: Vec<M>,
     },
-    /// No run, by the states of this region, and these parts of it, in the order the search closed them.
-    NoRun { open: Vec<bool>, parts: Vec<Vec<u32>> },
+    NoRun {
+        open: Vec<bool>,
+        parts: Vec<Vec<u32>>,
+    },
 }
 
 /*@ } @*/
 
 /*@ verus! { @*/
 
-/// What finds a run in a region. Nothing here promises anything, so no proof rests on it: what the proofs below say
-/// holds whatever this answers, since they check what it says.
 pub(super) trait FindsRuns<S: ExploreStep> {
     fn find_for(&self, walk: &Walk<'_, S>, rule: usize) -> Result<Found<S::Move>, Defect>;
 }
 
 /*@ } @*/
 
-/// Finds a run by a search over the graph of what was stored.
 struct OverTheGraph;
 
 impl<S: ExploreStep> FindsRuns<S> for OverTheGraph {
@@ -58,7 +47,6 @@ impl<S: ExploreStep> FindsRuns<S> for OverTheGraph {
     }
 }
 
-/// S-VERIFY-04's search for one liveness rule, whose path has been replayed through the step.
 pub fn search_liveness<S: ExploreStep>(
     step: &S,
     instance: &Instance<S::Value>,
@@ -75,7 +63,6 @@ pub fn search_liveness<S: ExploreStep>(
     )
 }
 
-/// The rows of a stored state.
 fn rows_of<S: ExploreStep>(walk: &Walk<'_, S>, index: u32) -> Result<Vec<PendingRow<S::Move>>, Defect> {
     let state = walk.decode(index)?;
     let mut rows = Vec::new();
@@ -89,7 +76,6 @@ fn set(flags: &mut [bool], index: u32, value: bool) {
     }
 }
 
-/// A word per stored state, read and written without a chance of a panic.
 fn number_at(numbers: &[u32], index: u32) -> u32 {
     numbers.get(place_of(index)).copied().unwrap_or(0)
 }
@@ -100,8 +86,6 @@ fn set_number(numbers: &mut [u32], index: u32, value: u32) {
     }
 }
 
-/// The states from which a run can stay unanswered, having asked, and how each was reached from a state
-/// that asks. Each state's entry is the state before it, and a state that asks names none.
 struct OpenRegion {
     open: Vec<bool>,
     came_from: Vec<Option<u32>>,
@@ -140,8 +124,6 @@ fn open_region<S: ExploreStep>(walk: &Walk<'_, S>, graph: &Graph, rule: usize) -
     Ok(OpenRegion { open, came_from })
 }
 
-/// Tarjan's search for strongly connected parts, with a stack of its own, over the region's moves only.
-/// Returns the first part in its order with a fair cycle through it.
 fn first_fair_part<S: ExploreStep>(
     walk: &Walk<'_, S>,
     graph: &Graph,
@@ -218,8 +200,6 @@ fn first_fair_part<S: ExploreStep>(
     Ok(None)
 }
 
-/// The edges of the shortest way from `from`, over at least one move, to a state that `reached` likes,
-/// staying inside `within`.
 fn way_to(graph: &Graph, within: &[bool], from: u32, reached: impl Fn(u32) -> bool) -> Option<Vec<Edge>> {
     let mut seen = filled(false, within.len()).ok()?;
     let mut queue: Vec<(u32, Option<usize>, Option<Edge>)> = alloc::vec![(from, None, None)];
@@ -250,7 +230,6 @@ fn way_to(graph: &Graph, within: &[bool], from: u32, reached: impl Fn(u32) -> bo
     None
 }
 
-/// The moves the given edges stand for, from `from`.
 fn moves_along<S: ExploreStep>(walk: &Walk<'_, S>, from: u32, edges: &[Edge]) -> Result<Vec<S::Move>, Defect> {
     let mut moves = Vec::new();
     let mut offered = Vec::new();
@@ -266,7 +245,6 @@ fn moves_along<S: ExploreStep>(walk: &Walk<'_, S>, from: u32, edges: &[Edge]) ->
     Ok(moves)
 }
 
-/// A way round a fair part, back to `entry`, that leaves every row `entry` holds behind at some point.
 fn fair_cycle<S: ExploreStep>(
     walk: &Walk<'_, S>,
     graph: &Graph,
@@ -312,8 +290,6 @@ fn fair_cycle<S: ExploreStep>(
     Ok(cycle)
 }
 
-/// The moves from a start state to a state of the region: down the search's own tree to a state that
-/// asks, and from there along the way the region was found.
 fn run_to<S: ExploreStep>(
     walk: &Walk<'_, S>,
     graph: &Graph,
@@ -356,9 +332,6 @@ fn run_to<S: ExploreStep>(
     Ok((place_of(start_ordinal), moves))
 }
 
-/// The run that never answers the rule, if there is one, or what says there is none. Whichever it is, what it says is
-/// checked before it counts: a run replays and shows the rule asked and never was answered, fairly, and no run shows
-/// by its region and its parts.
 fn never_answered<S: ExploreStep>(walk: &Walk<'_, S>, rule: usize) -> Result<Found<S::Move>, Defect> {
     let Some(graph) = &walk.graph else {
         return Err(Defect::StateNotStored);
@@ -455,8 +428,6 @@ pub open spec fn never_answers_along<S: ExploreStep>(
 }
 @*/
 
-/// The start of a run the explorer may report as never answering this rule: the start state at this place, which
-/// has to be one, and the moves replayed through the step and held to all that the report claims of them.
 pub(super) fn run_that_never_answers<S: ExploreStep>(
     step: &S,
     instance: &Instance<S::Value>,
@@ -576,7 +547,6 @@ pub(super) fn run_that_never_answers<S: ExploreStep>(
     Ok(start)
 }
 
-/// Is a liveness rule waiting, if it was or not before this state said this of it?
 fn waits_after(before: bool, says: RuleAt) -> bool /*@ named after @*/
 /*@
     ensures
@@ -1313,14 +1283,12 @@ proof fn no_run_is_missed<S: ExploreStep>(
 }
 @*/
 
-/// Is this flag set? One past the end of them is not.
 fn is_set(flags: &[bool], index: u32) -> bool /*@ named set @*/
 /*@ ensures set == (index < flags@.len() && flags@[index as int]), @*/
 {
     flags.get(place_of(index)).copied().unwrap_or(false)
 }
 
-/// Does a way round lie in this part: more than one state, or one with a move to itself?
 fn has_a_way_round(graph: &Graph, part: &[u32], finished: u32) -> bool /*@ named round @*/
 /*@
     requires
@@ -1370,7 +1338,6 @@ fn has_a_way_round(graph: &Graph, part: &[u32], finished: u32) -> bool /*@ named
     false
 }
 
-/// The pending rows of these stored states, or why one does not read.
 fn rows_of_members<S: ExploreStep>(walk: &Walk<'_, S>, part: &[u32]) -> Result<Vec<Vec<PendingRow<S::Move>>>, Defect> /*@ named rows @*/
 /*@
     ensures
@@ -1415,8 +1382,6 @@ fn rows_of_members<S: ExploreStep>(walk: &Walk<'_, S>, part: &[u32]) -> Result<V
     Ok(rows)
 }
 
-/// Checks all that says a search has missed no run, from the region and the parts it went by, none of which is taken
-/// on trust. So how they were found needs no proof: what comes out of this holds however they were.
 fn misses_none<S: ExploreStep>(
     walk: &Walk<'_, S>,
     rule: usize,
@@ -1721,7 +1686,6 @@ fn misses_none<S: ExploreStep>(
     Ok(true)
 }
 
-/// How a search with nothing new left ends: a run that never answers, replayed, or nothing to say there is one, shown.
 fn ending_with_nothing_left<S: ExploreStep, F: FindsRuns<S>>(
     walk: &Walk<'_, S>,
     rule: usize,
@@ -1778,7 +1742,6 @@ fn ending_with_nothing_left<S: ExploreStep, F: FindsRuns<S>>(
     }
 }
 
-/// S-VERIFY-04's search for one liveness rule, from what it is given.
 pub(super) fn liveness_with<S: ExploreStep, F: FindsRuns<S>>(
     step: &S,
     instance: &Instance<S::Value>,

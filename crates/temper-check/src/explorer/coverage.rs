@@ -1,7 +1,3 @@
-//! What it means for a search to have covered what it says: S-VERIFY-04's report, and C-12's "its coverage claim is
-//! exactly true". Nothing here runs. `search.rs` proves its levels against these, and `checks/49-core-proofs` proves
-//! both. The Lean proof in `proofs/lean/explorer` says what these say of a model of the search, for any step function.
-
 /*@ use temper_step::explore::{ExploreStep, Instance, PendingRow, Renaming, Taken, may_go, offers, offers_all}; @*/
 /*@ use super::store::StateStore; @*/
 
