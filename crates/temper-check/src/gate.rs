@@ -350,8 +350,12 @@ impl Replaced {
         let Some(stored) = &record.stored else {
             return Err(format!("the verdict on {} holds no IR", record.key.bundle));
         };
-        let app = from_ir_bytes(stored, DepthLeft::of(RECURSION))
-            .map_err(|why| format!("the IR the verdict on {} holds does not read: {why:?}", record.key.bundle))?;
+        let app = from_ir_bytes(stored, DepthLeft::of(RECURSION)).map_err(|why| {
+            format!(
+                "the IR the verdict on {} holds does not read: {why:?}",
+                record.key.bundle
+            )
+        })?;
         let hash = Hash::of_hex(&record.key.bundle)
             .ok_or_else(|| format!("the verdict names {}, which is no bundle's hash", record.key.bundle))?;
         Ok(Self {
@@ -402,7 +406,10 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
     }
     let taken = not_additive(parent.app, app);
     if !taken.is_empty() {
-        said.push(format!("this version is not additive: {}: {NOT_ADDITIVE}", taken.join(", ")));
+        said.push(format!(
+            "this version is not additive: {}: {NOT_ADDITIVE}",
+            taken.join(", ")
+        ));
     }
     match compared {
         Ok(lines) if said.is_empty() => {
@@ -434,7 +441,11 @@ fn not_additive(old: &App, new: &App) -> Vec<String> {
         };
         for field in &was.fields {
             if now.field(&field.name).is_none() {
-                taken.push(format!("{}'s field {} is removed", was.name.as_str(), field.name.as_str()));
+                taken.push(format!(
+                    "{}'s field {} is removed",
+                    was.name.as_str(),
+                    field.name.as_str()
+                ));
             }
         }
         if was.superstates != now.superstates {
@@ -454,10 +465,18 @@ fn not_additive(old: &App, new: &App) -> Vec<String> {
         }
     }
     let (was, now) = (&old.policy, &new.policy);
-    if was.statements.iter().any(|statement| !now.statements.contains(statement)) {
+    if was
+        .statements
+        .iter()
+        .any(|statement| !now.statements.contains(statement))
+    {
         taken.push("a policy statement of the old version is removed or changed".to_string());
     }
-    if now.statements.iter().any(|statement| statement.decision == Decision::Forbid && !was.statements.contains(statement)) {
+    if now
+        .statements
+        .iter()
+        .any(|statement| statement.decision == Decision::Forbid && !was.statements.contains(statement))
+    {
         taken.push("a new policy statement forbids".to_string());
     }
     let gone = |names: &[Name], kept: &[Name]| names.iter().any(|name| !kept.contains(name));
