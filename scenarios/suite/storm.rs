@@ -568,6 +568,10 @@ pub struct Run {
     /// The key of each request of the install path that has gone through: one that goes through again under its key
     /// has come back after it went through.
     gone_through: BTreeSet<String>,
+    /// What each request of the install path that has gone through is (`Run::what_it_is`): its kind, tenant and app, a
+    /// tenant's making by the made number it gives. The install path holds one of each, so one that goes through again
+    /// as the same, under a key of its own, was queued twice.
+    gone_through_as: BTreeSet<String>,
     /// Each actor one of the storm's callers asked of at a node's door.
     callers: Vec<String>,
     /// How many requests of the install path the run has made, each with its tries.
@@ -697,6 +701,7 @@ impl Run {
             outside: outside.clone(),
             pending: vec![],
             gone_through: BTreeSet::new(),
+            gone_through_as: BTreeSet::new(),
             callers: vec![],
             install_requests: 0,
             installs_through: 0,
@@ -930,9 +935,14 @@ impl Run {
         if !through {
             return Ok(false);
         }
-        if !self.gone_through.insert(queued_under.clone()) {
+        let what = self.what_it_is(is);
+        let a_tenant_too_many = matches!(is, Install::Tenant) && self.made.len() >= self.swarm.tenants;
+        if !self.gone_through.insert(queued_under.clone())
+            || !self.gone_through_as.insert(what.clone())
+            || a_tenant_too_many
+        {
             return Err(self.failed(format!(
-                "the install path's {is:?} went through again under its key {queued_under}, after it had gone through"
+                "the install path's {what} went through again under its key {queued_under}, after it had gone through"
             )));
         }
         self.installs_through = self.installs_through.saturating_add(1);
@@ -1502,6 +1512,29 @@ impl Run {
     #[must_use]
     pub const fn installs_pending(&self) -> usize {
         self.pending.len()
+    }
+
+    /// What a request of the install path is: its kind, tenant and app, and for a tenant's making, the made number the
+    /// next one gives, since each of the run's tenants is made by a request of the same kind.
+    fn what_it_is(&self, is: Install) -> String {
+        match is {
+            Install::Tenant => format!("Tenant({})", self.made.len()),
+            other => format!("{other:?}"),
+        }
+    }
+
+    /// The first request of the install path not yet gone through, as the quiet phase names one that had not: what it
+    /// is, the key it was queued under, and how many are pending in all.
+    #[must_use]
+    pub fn the_first_pending(&self) -> String {
+        match self.pending.first() {
+            Some(Pending { is, key }) => format!(
+                "{} under its key {key}, of {} pending",
+                self.what_it_is(*is),
+                self.pending.len()
+            ),
+            None => "none pending".to_owned(),
+        }
     }
 
     /// How many requests the install path can hold in all, each going through once: for each of the run's tenants, one
