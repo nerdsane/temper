@@ -40,6 +40,7 @@ impl KernelRoute {
 use crate::described::ASKED_MS_HEADER;
 pub use crate::described::{VAULT_EXPECTED_HEADER, VAULT_USER_HEADER};
 use crate::query::CHECK_ONLY;
+use crate::source::{CLAIMED_BUNDLE_HEADER, CLAIMED_HASH_DIFFERS};
 
 const GET: &str = "GET";
 const POST: &str = "POST";
@@ -109,7 +110,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: true,
         body: RouteBody::Bytes,
         options: &[CHECK_ONLY],
-        headers: &[ASKED_MS_HEADER],
+        headers: &[ASKED_MS_HEADER, CLAIMED_BUNDLE_HEADER],
         outcomes: &[
             "bundle",
             "admission_running",
@@ -119,6 +120,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
             "not_admitted",
             "not_compiled",
             "not_a_bundle",
+            CLAIMED_HASH_DIFFERS,
             "conflict",
             "not_allowed",
             "no_such",

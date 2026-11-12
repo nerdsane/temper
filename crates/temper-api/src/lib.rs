@@ -92,6 +92,7 @@ use crate::refusal::{
     refused_naming, refused_past, telling, unavailable,
 };
 use crate::route::{Describing, actor_of};
+use crate::source::{CLAIMED_BUNDLE_HEADER, CLAIMED_HASH_DIFFERS};
 pub use crate::route::{Route, route_of};
 pub use crate::status::{NodeAsk, NodeHeard};
 use crate::status::{StatusAsked, StatusAt};
@@ -807,6 +808,24 @@ fn budget_of(request: &ApiRequest) -> Result<Option<u64>, ApiAnswer> {
     }
 }
 
+fn claim_holds(request: &ApiRequest) -> Result<(), ApiAnswer> {
+    let Some(claimed) = one_header(request, CLAIMED_BUNDLE_HEADER)? else {
+        return Ok(());
+    };
+    let computed = bundle_hash(&request.body);
+    if claimed == computed {
+        return Ok(());
+    }
+    Err(answer(
+        Status::Refused,
+        &[
+            ("code", quoted(CLAIMED_HASH_DIFFERS)),
+            ("bundle", quoted(&computed)),
+            ("claimed", quoted(claimed)),
+        ],
+    ))
+}
+
 /// The same answer, naming the bundle it was served under (S-READ-03).
 fn under_bundle(mut served: ApiAnswer, bundle: &str) -> ApiAnswer {
     served.headers.push((BUNDLE_HEADER.to_owned(), bundle.to_owned()));
@@ -1273,6 +1292,7 @@ impl Api {
         match route {
             Route::ProposeBundle { app } => {
                 let wait_ms = budget_of(request)?;
+                claim_holds(request)?;
                 if !options.yes_or_no_alone(CHECK_ONLY)? {
                     return Ok(Read::Write(Route::ProposeBundle { app }));
                 }

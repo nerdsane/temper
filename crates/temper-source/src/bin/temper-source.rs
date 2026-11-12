@@ -77,8 +77,12 @@ impl AppSource for GitDirectory {
         let under = format!("{}/", asked.path);
         let mut files = Vec::new();
         for named in listed.split(|byte| *byte == 0).filter(|named| !named.is_empty()) {
-            let named = core::str::from_utf8(named)
-                .map_err(|_| not_resolved(format!("a file under {} at {id} has a name that is not text", asked.path)))?;
+            let named = core::str::from_utf8(named).map_err(|_| {
+                not_resolved(format!(
+                    "a file under {} at {id} has a name that is not text",
+                    asked.path
+                ))
+            })?;
             let inside = named
                 .strip_prefix(under.as_str())
                 .ok_or_else(|| not_resolved(format!("{} at {id} is a file, not a bundle's directory", asked.path)))?;

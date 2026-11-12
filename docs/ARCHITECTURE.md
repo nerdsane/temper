@@ -26,6 +26,7 @@ Everything that decides anything is a pure step: `(state, input) -> (state, effe
 | Simulator | Seeded scheduler over the runtime's real engine and its simulated bucket, disk, network and clock. Runs real v2 actors on real nodes | `temper-sim` |
 | Serve | The serving binary. Links no solver or verifier | `temper-serve` |
 | Admission | The install gate binary. Pipes SMT-LIB text to solvers, runs Verus and rustc | `temper-admission` |
+| App source | A program outside the node, which no node links: it resolves a ref to one immutable id and the bundle's bytes, and claims their hash, which the bundle route recomputes (decision 190). Its first source is a git directory on disk, read by the git binary | `temper-source` |
 | Module compiler | Compiles a module for the engine a node runs it on, a program in a workspace of its own, so no feature in the root workspace can bring a compiler into serving | `tools/module-compile` |
 
 Core crates: `temper-ir`, `temper-step`, `temper-check`, `temper-kernel`, `temper-quint`, `temper-quint-parser`. They are no_std with alloc and declare no features. Beyond each other, a core crate may use only the outside no_std crates on its `uses` line in `checks/crates.txt`. So they can be built for a target with no operating system, and proved with Verus except for what those crates do.

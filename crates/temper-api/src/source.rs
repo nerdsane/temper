@@ -1,5 +1,8 @@
 use temper_ir::hash::bundle_hash;
 
+pub const CLAIMED_BUNDLE_HEADER: &str = "x-temper-claimed-bundle";
+pub const CLAIMED_HASH_DIFFERS: &str = "claimed_hash_differs";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceRef {
     pub locator: String,
