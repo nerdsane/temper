@@ -1,12 +1,3 @@
-//! One move over values, which is what the runtime, the simulator and the explorer run: the one step,
-//! then the app's generated rule checks on the records it computed (S-VERIFY-06).
-//!
-//! The types here are the semantics crate's own. [`Moved`], the only form next records leave in, has no
-//! public way in, and only [`step`] makes one, so a copy of the step elsewhere has no next records to
-//! hand to anything that takes these (C-01). There is no way past the checks either: [`TransitionTable`]
-//! generates them as it is made, [`step`] takes no verdict, no cause that skips them and no switch, and
-//! the step over values is private to this crate, so no other code runs a move that skips [`step`].
-
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -31,7 +22,6 @@ use crate::value_side::{Step, StepError, ValueSide, copy_of};
 
 /*@ data { @*/
 
-/// One app's transition table with the rule checks generated from it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TransitionTable {
     app: App,
@@ -74,7 +64,6 @@ impl TransitionTable {
 
 /*@ data { @*/
 
-/// One actor's records as the store gave them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ActorRecords {
     tables: Tables<Value>,
@@ -94,7 +83,6 @@ fn id_value(record: &Name, id: &OpaqueId) -> Value /*@ named made @*/
 }
 
 impl ActorRecords {
-    /// These tables with an empty one for each type of this entity group that has no record yet.
     pub fn tables_for_group(&self, app: &App, record: &Name) -> Tables<Value>
 /*@ requires names_are_ordered(), @*/ {
         let mut tables = self.tables.clone();
@@ -114,7 +102,6 @@ impl ActorRecords {
         Self::default()
     }
 
-    /// Adds one stored record, its stamps among its fields.
     pub fn with_stored(mut self, record: &Name, id: &OpaqueId, fields: BTreeMap<Name, Value>) -> Self {
         let table = self
             .tables
@@ -126,8 +113,6 @@ impl ActorRecords {
         self
     }
 
-    /// This stored record as this converter maps it (S-EVOLVE-03): each field the converter names from what the
-    /// record holds, the rest as they are, and updated at this time. It changes nothing here.
     pub fn converted(
         &self,
         app: &App,
@@ -175,9 +160,6 @@ impl ActorRecords {
         side.stamped(&Value::Record(next.into_iter().collect()), Stamp::Updated, &time)
     }
 
-    /// What this version's converters make of these records, as one move, the only other thing that makes a [`Moved`]: it
-    /// writes each of them as its converter maps it and leaves nothing for later (S-EVOLVE-03). It passes through the door
-    /// as any move does, and what lets it through there is the converter, not a statement (S-AUTH-04).
     pub fn conversion_of(
         &self,
         app: &App,
@@ -202,7 +184,6 @@ impl ActorRecords {
         })
     }
 
-    /// These records without this one, whether or not it is here: what a first move of it would find if it weren't.
     pub fn without(&self, record: &Name, id: &OpaqueId) -> Self {
         let mut tables = self.tables.clone();
         if let Some(Value::Map(rows)) = tables.get_mut(record) {
@@ -211,7 +192,6 @@ impl ActorRecords {
         Self { tables }
     }
 
-    /// One record's fields, its stamps among them, if it is there.
     pub fn record(&self, record: &Name, id: &OpaqueId) -> Option<BTreeMap<Name, Value>> {
         let Value::Map(rows) = self.tables.get(record)? else {
             return None;
@@ -227,7 +207,6 @@ impl ActorRecords {
         )
     }
 
-    /// The ids of every stored record of this type.
     pub fn ids_of(&self, record: &Name) -> impl Iterator<Item = &OpaqueId> {
         let table = self.tables.get(record).into_iter();
         let rows = table.flat_map(|table| if let Value::Map(rows) = table { Some(rows) } else { None });
@@ -238,29 +217,22 @@ impl ActorRecords {
 
 /*@ data { @*/
 
-/// One move, whatever caused it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Move {
-    /// The record type whose action it is: an action is named by its record type and its name (S-IR-05).
     pub set: Name,
     pub action: Name,
-    /// The record it moves, or for an initial action, the one it makes.
     pub record: OpaqueId,
     pub input: CheckedInput,
-    /// The commit's time, which the machine keeps from going back (S-COMMIT-01).
     pub now: Time,
     pub principal: Principal,
     pub cause: Cause,
 }
 
-/// A move that happened: the actor's next records, which of them it wrote, and what it left for later: first what its
-/// action declares, then what the step leaves of each timer on a status of its type (S-WORK-01).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Moved {
     next: ActorRecords,
     written: Vec<(Name, Value)>,
     follow_ons: Vec<Planned<Value>>,
-    /// How many of `follow_ons` come from what the action declares; the rest are the step's own.
     declared: usize,
 }
 
@@ -300,7 +272,6 @@ impl Moved {
         &self.next
     }
 
-    /// Each record the move wrote, by type and id.
     pub fn written(&self) -> &[(Name, Value)] {
         self.written.as_slice()
     }
@@ -310,7 +281,6 @@ impl Moved {
         self.follow_ons.as_slice()
     }
 
-    /// The same, for what keeps them: a commit stores what the move left, not a copy of it.
     pub fn into_follow_ons(self) -> Vec<Planned<Value>> /*@ named them @*/
     /*@ ensures them@ == self.planned(), @*/ {
         self.follow_ons
@@ -321,8 +291,6 @@ impl Moved {
 
 /*@ data { @*/
 
-/// A move that did not happen, with its cause and its typed reason. A refused request answers its caller.
-/// A refused kernel move has no caller to answer, so this is what S-WORK-09 journals with its cause.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RefusedMove {
     pub action: Name,
@@ -333,7 +301,6 @@ pub struct RefusedMove {
 /*@ } @*/
 
 impl RefusedMove {
-    /// Did the kernel start this move, so that only the journal can say what became of it?
     pub fn is_kernel_move(&self) -> bool {
         self.cause != Cause::Request
     }
@@ -376,7 +343,6 @@ pub open spec fn leaves_what_it_declares(action: Action, kept: Seq<bool>, planne
 }
 @*/
 
-/// Does this move's time have no calendar date?
 fn now_is_off_the_calendar<S: ValueSide>(side: &mut S) -> bool {
     match side.now() {
         Ok(now) => matches!(
@@ -402,8 +368,6 @@ pub open spec fn applied_as_declared(table: TransitionTable, one: Move, moved: M
 }
 @*/
 
-/// The one step, then every generated rule check on the records it computed, over whatever it runs over: what the
-/// move does, why it is refused, or what stopped it.
 fn checked_transition<S: ValueSide>(
     side: &mut S,
     table: &TransitionTable,
@@ -468,8 +432,6 @@ fn checked_transition<S: ValueSide>(
     Ok(Ok(moved))
 }
 
-/// One move: the one step, then every generated rule check on the records it computed. A refused move
-/// changes nothing, and what could not be read refuses too, so this has no error to return.
 fn step_within(
     table: &TransitionTable,
     actor: &ActorRecords,
@@ -501,14 +463,12 @@ fn step_within(
     let moved = match checked_transition(&mut side, table, action, &before, &id, depth) {
         Ok(Ok(moved)) => moved,
         Ok(Err(refusal)) => return refused(one, refusal),
-        // A time the calendar can't say is the move's and no effect's.
         Err(StepError::EffectCannotApply { .. }) if now_is_off_the_calendar(&mut side) => {
             return refused(one, Refusal::CouldNotRun(StepError::TimeOffTheCalendar));
         }
         Err(StepError::EffectCannotApply { effect }) => return refused(one, Refusal::EffectCannotApply { effect }),
         Err(why) => return refused(one, Refusal::CouldNotRun(why)),
     };
-    // What the action declares first, then what the step leaves of each timer on a status of its type.
     let mut follow_ons = moved.follow_ons;
     let declared = follow_ons.len();
     let mut status_timers = moved.status_timers;
@@ -542,22 +502,14 @@ fn step_within(
 
 /*@ } @*/
 
-/// One move: the one step, then every generated rule check on the records it computed. A refused move
-/// changes nothing, and what could not be read refuses too, so this has no error to return. No message caused it, so it
-/// has no sender: a move a message caused is [`step_on_message`]'s.
 pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOutcome {
     step_within(table, actor, one, None, &DepthLeft::whole(RECURSION))
 }
 
-/// The one step of a move a message caused, handed the record that sent it, as an id of its type, which the kernel
-/// takes from the message it delivered, as it takes the time from its clock (S-WORK-05, decision 191 (j)). The move reads
-/// it as `Expr::Sender`, and a move with none is [`step`]'s.
 pub fn step_on_message(table: &TransitionTable, actor: &ActorRecords, one: &Move, sender: &Value) -> StepOutcome {
     step_within(table, actor, one, Some(sender), &DepthLeft::whole(RECURSION))
 }
 
-/// Is this expression of a rule true on these tables, for a search over values? `this` is the record and the id
-/// a rule about one record reads. It reads as the rule's own check does, and what can't be read is not true.
 pub fn rule_reads_true(
     table: &TransitionTable,
     expr: &Expr,
@@ -593,8 +545,6 @@ pub fn rule_reads_true(
     side.may_go_on(&value).unwrap_or(false)
 }
 
-/// Is this expression of a rule across one move true of these tables before it and those after it, as the rule's
-/// own check reads them? What can't be read is not true.
 pub fn step_rule_reads_true(
     table: &TransitionTable,
     expr: &Expr,
